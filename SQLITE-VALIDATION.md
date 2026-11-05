@@ -15,6 +15,9 @@ requested. Session Design and Browser Design received the relevant constraints.
 Windows x64, .NET SDK **10.0.403**, runtime **10.0.14**,
 `Microsoft.Data.Sqlite` **10.0.14**; existing repository toolchain, no installs.
 Tested source: `experiments/transcript-harness/`, from the original validation snapshot. Shared/adapter source was not edited.
+These are historical repository paths: the tree was later [moved to local scratch](README.md#experimental-source-archive).
+Keep this report's tested revision distinct from the archive revision. Reproduction
+scripts below may still assume the old location; relocation was not a new test run.
 Configuration: **WAL, synchronous=NORMAL**, default auto-checkpoint; adapter calls
 return after transaction commit. This is process-crash evidence, not power-loss
 qualification or a new exact loss budget.

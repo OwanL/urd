@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium, type Browser } from "playwright";
 import { createServer } from "vite";
 
-void test("depth commits on Enter or blur, and protects invalid and stale edits", async (t) => {
+void test("max subagent depth autosaves native slider positions", async (t) => {
   const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
   let browser: Browser | undefined;
   t.after(async () => {
@@ -21,48 +21,44 @@ void test("depth commits on Enter or blur, and protects invalid and stale edits"
   browser = await chromium.launch();
   const page = await browser.newPage();
   await page.goto(`${server.resolvedUrls!.local[0]}depth-test`);
-  const input = page.getByRole("textbox", { name: "Max subagent depth" });
-  const commits = page.getByLabel("Committed values");
-  await input.waitFor();
-  assert.equal(await page.getByRole("button", { name: "Save", exact: true }).count(), 0);
-  assert.match((await input.getAttribute("aria-description")) ?? "", /0 disables delegation/);
-  await input.fill("0");
-  await input.press("Enter");
-  await page.locator("form[aria-busy=true]").waitFor();
-  assert.equal(await input.evaluate((field) => document.activeElement === field), true);
-  await input.blur();
-  await page.locator("form[aria-busy=false]").waitFor();
-  assert.equal(await commits.textContent(), "0");
-  assert.equal(await input.inputValue(), "0");
-  await input.fill("4");
-  await input.blur();
-  await page.locator("form[aria-busy=false]").waitFor();
-  assert.equal(await commits.textContent(), "0,4");
-  await input.fill("-1");
-  await input.press("Enter");
-  assert.match((await page.getByRole("alert").textContent()) ?? "", /whole number/);
-  await input.press("Escape");
-  await input.blur();
-  assert.equal(await input.inputValue(), "4");
-  assert.equal(await commits.textContent(), "0,4");
-  await page.getByRole("button", { name: "External change" }).click();
-  assert.equal(await input.inputValue(), "9");
-  await input.fill("6");
-  await input.press("Enter");
-  await page.locator("form[aria-busy=false]").waitFor();
-  await input.fill("7");
-  await page
-    .getByRole("button", { name: "External change" })
-    .evaluate((button) => (button as HTMLButtonElement).click());
-  await page.getByText("Saved depth changed.", { exact: false }).waitFor();
-  await input.press("Enter");
-  assert.equal(await commits.textContent(), "0,4,6");
-  assert.equal(await input.inputValue(), "7");
-  await page.getByRole("button", { name: "Use saved value" }).click();
-  assert.equal(await input.inputValue(), "9");
+  const slider = page.getByRole("slider", { name: "Max subagent depth" });
+  const saved = page.getByRole("status", { name: "Saved value" });
+  const commits = page.getByRole("status", { name: "Committed values" });
+  await slider.waitFor();
+  assert.equal(await slider.inputValue(), "8");
+  assert.equal(await slider.getAttribute("aria-valuetext"), "12");
+  assert.equal(await saved.textContent(), "12");
+  assert.match((await slider.getAttribute("aria-description")) ?? "", /main agent is not counted/i);
+
+  await slider.press("ArrowLeft");
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Saved value"]')?.textContent === "7",
+  );
+  assert.equal(await slider.inputValue(), "7");
+  assert.equal(await slider.getAttribute("aria-valuetext"), "7");
+  assert.equal(await commits.textContent(), "7");
+
+  await slider.press("End");
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Saved value"]')?.textContent === "2147483647",
+  );
+  assert.equal(await slider.inputValue(), "9");
+  assert.equal(await slider.getAttribute("aria-valuetext"), "Unlimited");
+  assert.equal(await commits.textContent(), "7,2147483647");
+
+  await slider.press("Home");
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Saved value"]')?.textContent === "0",
+  );
+  assert.equal(await slider.inputValue(), "0");
+  assert.equal(await slider.getAttribute("aria-valuetext"), "Off");
+  assert.equal(await commits.textContent(), "7,2147483647,0");
+
   await page.getByRole("button", { name: "Toggle failure" }).click();
-  await input.fill("2");
-  await input.press("Enter");
-  await page.getByText("Save failed.").waitFor();
-  assert.equal(await input.inputValue(), "2");
+  await slider.press("ArrowRight");
+  await page.getByText("Save failed.", { exact: true }).waitFor();
+  assert.equal(await saved.textContent(), "0");
+  assert.equal(await slider.inputValue(), "0");
+  assert.equal(await slider.getAttribute("aria-valuetext"), "Off");
+  assert.equal(await commits.textContent(), "7,2147483647,0,1");
 });

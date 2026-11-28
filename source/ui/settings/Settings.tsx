@@ -11,6 +11,7 @@ import type { ProviderClient } from "../providers/ProviderClient.ts";
 import { ProviderSettings } from "../providers/settings/ProviderSettings.tsx";
 import { useProviderSettings } from "../providers/settings/useProviderSettings.ts";
 import { GeneralSettings } from "./GeneralSettings.tsx";
+import { useMaxSubagentDepth } from "./MaxSubagentDepth.tsx";
 import { ModelPreferencesSettings } from "./ModelPreferencesSettings.tsx";
 import { ProtectedResourcesSettings } from "./ProtectedResourcesSettings.tsx";
 import "./settings.css";
@@ -65,6 +66,7 @@ export function Settings({
   );
   const [search, setSearch] = useState("");
   const compactionTrigger = useCompactionTrigger(preferences);
+  const maxSubagentDepth = useMaxSubagentDepth(preferences);
   const searchInput = useRef<HTMLInputElement>(null);
   const workingDirectoryButton = useRef<HTMLButtonElement>(null);
   const tabButtons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
@@ -175,6 +177,7 @@ export function Settings({
           attentionSounds={attentionSounds}
           onAttentionSoundsChange={onAttentionSoundsChange}
           compactionTrigger={compactionTrigger}
+          maxSubagentDepth={maxSubagentDepth}
         />
       </section>
       <section

@@ -56,9 +56,10 @@ new provider in Settings → Providers can offer another preview, limited to its
 applies those exact assignments, and later catalog/provider changes do not rewrite them. An empty
 chat with bucket setup missing shows a warning with inline assignment controls. Settings → Prepass
 configures independent tool/skill/instruction/title model choices. Protected resources load on
-expansion. General saves subagent depth on Enter or blur. Reset to root is in the working-directory
-picker. Instruction and skill sources are read only when expanded. Provider search shares the
-list's top row with Add provider and is not available on add or detail screens.
+expansion. General's subagent-depth slider offers Off, 1–8, and Unlimited. It saves on release or
+keyboard adjustment, and preserves an existing custom depth until adjusted. Reset to root is in
+the working-directory picker. Instruction and skill sources are read only when expanded. Provider
+search shares the list's top row with Add provider and is not available on add or detail screens.
 Missing models/resources remain visibly unavailable rather than rebinding. Protection pickers
 discover resources for the default directory; built-in instructions always remain. Response headers
 freeze the model, effort (`medium` shown as a bare label) and start time. Boundary-anchored

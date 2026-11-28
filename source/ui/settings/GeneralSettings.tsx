@@ -1,4 +1,4 @@
-import type { RefObject } from "preact";
+import type { ComponentProps, RefObject } from "preact";
 import { useId } from "preact/hooks";
 import type { CompactionTrigger } from "../preferences/useCompactionTrigger.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
@@ -19,6 +19,7 @@ interface GeneralSettingsProps {
   attentionSounds: boolean;
   onAttentionSoundsChange(enabled: boolean): void;
   compactionTrigger: CompactionTrigger;
+  maxSubagentDepth: ComponentProps<typeof MaxSubagentDepth>;
 }
 
 export function GeneralSettings({
@@ -29,6 +30,7 @@ export function GeneralSettings({
   attentionSounds,
   onAttentionSoundsChange,
   compactionTrigger,
+  maxSubagentDepth,
 }: GeneralSettingsProps) {
   const id = useId();
   return (
@@ -49,7 +51,7 @@ export function GeneralSettings({
       </label>
       <section class="general-settings-group" aria-labelledby={`${id}-subagents`}>
         <h3 id={`${id}-subagents`}>Subagents</h3>
-        <MaxSubagentDepth state={state} />
+        <MaxSubagentDepth {...maxSubagentDepth} />
         <DefaultSubagentProviders providers={providers} state={state} />
       </section>
       <SourceSettings active={active} />

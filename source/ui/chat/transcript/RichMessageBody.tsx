@@ -21,7 +21,7 @@ export function RichMessageBody(props: RichMessageBodyProps) {
     const element = host.current;
     if (!element || !root) return;
     let stopped = false;
-    let visible = false;
+    let nearViewport = false;
     let view: MarkdownMessageView | null = null;
     let restore = latest.current.saved;
     let releasing = false;
@@ -82,7 +82,7 @@ export function RichMessageBody(props: RichMessageBodyProps) {
     }
     async function refresh() {
       if (stopped || releasing) return;
-      if (!visible && !latest.current.paused && !pinned()) {
+      if (!nearViewport && !latest.current.paused && !pinned()) {
         release();
         return;
       }
@@ -139,7 +139,7 @@ export function RichMessageBody(props: RichMessageBodyProps) {
             restore,
           );
           if (publication === "published") restore = undefined;
-        } else {
+        } else if (nearViewport) {
           const port = root!.getBoundingClientRect();
           const gapVisible = [
             ...element!.querySelectorAll<HTMLElement>("[data-markdown-gap]"),
@@ -147,9 +147,9 @@ export function RichMessageBody(props: RichMessageBodyProps) {
             const rect = gap.getBoundingClientRect();
             return rect.bottom > port.top && rect.top < port.bottom;
           });
-          if (visible && gapVisible) await view.refreshWindow();
+          if (gapVisible) await view.refreshWindow();
         }
-        if (!stopped && visible && !latest.current.paused)
+        if (!stopped && nearViewport && !latest.current.paused)
           await capturePosition(new AbortController().signal);
       } catch (cause) {
         if (cause instanceof DOMException && cause.name === "AbortError") {
@@ -180,15 +180,16 @@ export function RichMessageBody(props: RichMessageBodyProps) {
       if (!latest.current.paused && view) schedule();
     }
     function scrolled() {
-      if (!latest.current.paused && visible) schedule();
+      if (!latest.current.paused && nearViewport) schedule();
     }
     update.current = schedule;
+    // Warm the body before it enters the scrollport and keep it on short reversals.
     const observer = new IntersectionObserver(
       ([intersection]) => {
-        visible = intersection?.isIntersecting ?? false;
+        nearViewport = intersection?.isIntersecting ?? false;
         schedule();
       },
-      { root },
+      { root, rootMargin: "160px 0px" },
     );
     observer.observe(element);
     root.addEventListener("scroll", scrolled, { passive: true });

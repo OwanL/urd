@@ -44,15 +44,6 @@ export function WorkingDirectorySetting({
           >
             {shown === null ? "Choose…" : "Edit…"}
           </button>
-          {resettable && (
-            <button
-              type="button"
-              disabled={state.pending || !state.loaded || workingDirectory === null}
-              onClick={() => void state.saveWorkingDirectory(null)}
-            >
-              Reset to root
-            </button>
-          )}
         </div>
       </div>
       {!pickerOpen && (
@@ -75,6 +66,8 @@ export function WorkingDirectorySetting({
           busy={state.pending}
           feedback={error && <p role="alert">{error}</p>}
           onChoose={onChoose}
+          {...(resettable ? { onReset: () => state.saveWorkingDirectory(null) } : {})}
+          resetAvailable={state.loaded && workingDirectory !== null}
           onDraftChange={state.clearError}
           onClose={(returnFocus) => {
             setPickerOpen(false);

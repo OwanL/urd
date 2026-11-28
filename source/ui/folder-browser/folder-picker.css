@@ -239,10 +239,12 @@
 }
 .folder-picker-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
-.folder-picker-actions .folder-picker-open {
+.folder-picker-actions .folder-picker-reset,
+.folder-picker-actions .folder-picker-open:first-child {
   margin-right: auto;
 }
 .folder-picker-actions .folder-picker-save {

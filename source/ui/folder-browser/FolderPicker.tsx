@@ -12,6 +12,8 @@ export interface FolderPickerProps {
   anchor: RefObject<HTMLElement | null>;
   initialPath: string | null;
   onChoose(path: string): Promise<boolean>;
+  onReset?(): Promise<boolean>;
+  resetAvailable?: boolean;
   onClose(returnFocus: boolean): void;
   onDraftChange?(): void;
   title?: string;
@@ -23,6 +25,8 @@ export function FolderPicker({
   anchor,
   initialPath,
   onChoose,
+  onReset,
+  resetAvailable = false,
   onClose,
   onDraftChange,
   title = "Working directory",
@@ -45,7 +49,7 @@ export function FolderPicker({
   const [listing, setListing] = useState<DirectoryListing | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<"select" | "reset" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -131,26 +135,28 @@ export function FolderPicker({
   };
   const candidate = selectedPath ?? listing?.path ?? null;
   const addressDirty = editingAddress && address !== (listing?.path ?? "");
-  const saveUnavailable = saving || busy || loading || !!error || addressDirty || !candidate;
+  const saveUnavailable = !!saving || busy || loading || !!error || addressDirty || !candidate;
   const canNavigate = !saving && !busy;
 
-  const save = async () => {
-    if (saveInProgress.current || saveUnavailable || !candidate) return;
+  const save = async (action: "select" | "reset", performSave: () => Promise<boolean>) => {
+    if (saveInProgress.current || busy) return;
     saveInProgress.current = true;
-    setSaving(true);
+    setSaving(action);
     setSaveError(null);
     try {
-      const saved = await onChoose(candidate);
+      const saved = await performSave();
       if (!mounted.current || closed.current) return;
       saveInProgress.current = false;
-      setSaving(false);
+      setSaving(null);
       if (saved) close(true);
     } catch {
       if (!mounted.current || closed.current) return;
       saveInProgress.current = false;
-      setSaving(false);
+      setSaving(null);
       setSaveError(
-        "Folder selection could not be confirmed. Check the current directory before trying again.",
+        action === "reset"
+          ? "Reset could not be confirmed. Check the current directory before trying again."
+          : "Folder selection could not be confirmed. Check the current directory before trying again.",
       );
     }
   };
@@ -309,6 +315,18 @@ export function FolderPicker({
         </code>
       </div>
       <footer class="folder-picker-actions">
+        {onReset && (resetAvailable || saving === "reset") && (
+          <button
+            class="folder-picker-reset"
+            type="button"
+            aria-disabled={!!saving || busy || !resetAvailable}
+            onClick={() => {
+              if (resetAvailable) void save("reset", onReset);
+            }}
+          >
+            {saving === "reset" ? "Resetting…" : "Reset to root"}
+          </button>
+        )}
         {selectedPath && (
           <button
             class="folder-picker-open"
@@ -326,9 +344,11 @@ export function FolderPicker({
           class="folder-picker-save"
           type="button"
           aria-disabled={saveUnavailable}
-          onClick={() => void save()}
+          onClick={() => {
+            if (!saveUnavailable && candidate) void save("select", () => onChoose(candidate));
+          }}
         >
-          {saving ? "Selecting…" : "Select folder"}
+          {saving === "select" ? "Selecting…" : "Select folder"}
         </button>
       </footer>
     </Popover>

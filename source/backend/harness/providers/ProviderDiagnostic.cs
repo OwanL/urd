@@ -9,12 +9,15 @@ public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, 
     string? SocketError, string? WebSocketError, string? WebSocketReceiveFailure) {
   public ProviderStreamTerminal? WireTerminal { get; init; }
   public ProviderStreamTerminalKind? SdkTerminal { get; init; }
+  public int? WebSocketCloseStatus { get; init; }
+  public bool? WebSocketReused { get; init; }
 
   internal sealed record Cause(int? HttpStatus, string? ExceptionType, string? HttpRequestError,
-      string? SocketError, string? WebSocketError, string? WebSocketReceiveFailure);
+      string? SocketError, string? WebSocketError, string? WebSocketReceiveFailure, int? WebSocketCloseStatus);
 
   internal static Cause Describe(Exception error, int? status) {
     string? httpRequestError = null, socketError = null, webSocketError = null, webSocketReceiveFailure = null;
+    int? webSocketCloseStatus = null;
     string? exceptionType = null;
     for (Exception? cause = error; cause is not null; cause = cause.InnerException) {
       exceptionType = cause.GetType().Name;
@@ -40,9 +43,11 @@ public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, 
           httpRequestError = receive.TransportCause?.HttpRequestError ?? httpRequestError;
           socketError = receive.TransportCause?.SocketError ?? socketError;
           webSocketError = receive.TransportCause?.WebSocketError ?? webSocketError;
+          webSocketCloseStatus = receive.WebSocketCloseStatus ?? receive.TransportCause?.WebSocketCloseStatus ?? webSocketCloseStatus;
           break;
       }
     }
-    return new(status, exceptionType, httpRequestError, socketError, webSocketError, webSocketReceiveFailure);
+    return new(status, exceptionType, httpRequestError, socketError, webSocketError, webSocketReceiveFailure,
+        webSocketCloseStatus);
   }
 }

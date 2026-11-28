@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace Urd.Core.Providers;
 
 // Owns a socket and its continuation for one sequential agent run.
-internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null) : IDisposable {
+internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGptSocketFallback? fallback = null) : IDisposable {
   internal const string PropertyName = "urd.chatgpt.socket-run";
   private static readonly TimeSpan handshakeTimeout = TimeSpan.FromSeconds(10);
   // Conservative client idle limit, not a provider TTL.
@@ -22,6 +22,8 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null) : IDis
   private bool completed;
   private bool turnOpen;
   private bool disposed;
+
+  internal bool ReusedConnection { get; private set; }
 
   internal static async Task<WebSocket> ConnectAsync(string accessToken, Guid sessionId, CancellationToken ct) {
     var client = new ClientWebSocket();
@@ -49,11 +51,18 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null) : IDis
     ct.ThrowIfCancellationRequested();
     if (httpOnly)
       return null;
+    if (fallback?.TryConsume(state) == true) {
+      // Keep this recovery run on HTTPS, including retries of explicit rejections.
+      Reset();
+      httpOnly = true;
+      return null;
+    }
 
     var nextScope = (sessionId, state.Connection.Id, state.Generation, state.CredentialVersion);
     if (scope != nextScope || socket?.State != WebSocketState.Open || responseIds.Count >= MaximumResponseIds ||
         (completed && clock.GetElapsedTime(completedAt) >= idleTimeout))
       Reset();
+    ReusedConnection = socket is not null;
     if (socket is null) {
       string? token = state.Credentials?.AccessToken;
       if (string.IsNullOrWhiteSpace(token)) {
@@ -86,6 +95,8 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null) : IDis
     turnOpen = true;
     return new HttpClient(new TurnHandler(this, observeTerminal), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
   }
+
+  internal void ScheduleHttpFallback(ProviderState state) => fallback?.Schedule(state);
 
   internal void EndTurn(bool accepted) {
     if (!turnOpen)

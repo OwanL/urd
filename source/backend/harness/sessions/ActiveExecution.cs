@@ -14,6 +14,7 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
     Func<ProviderConnection, LlmApi?, IChatClient> createChatClient, ToolCatalog tools, PendingToolCalls pending,
     ISubagentRunner? subagents) {
   private readonly StartingContextBuilder startingContextBuilder = new(tools, instructionDiscovery: store.InstructionDiscovery);
+  private ChatGptSocketFallback? socketFallback;
 
   internal SessionExecutionDriver? Current { get; private set; }
   internal Task? RetainedTask { get; private set; }
@@ -24,9 +25,10 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
     var executionStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var identity = new ExecutionIdentity(session.Id, executionId, session.HistoryRevision);
     var recorder = new SessionExecutionRecorder(session, store, sessionLock, identity, subagents);
+    var fallback = selection.Connection.Route == ProviderRoute.ChatGpt ? socketFallback ??= new() : null;
     var work = new SessionExecution(recorder, session, createChatClient, selection,
         startingContextBuilder, tools, pending, compaction, compactionSkipReason,
-        (subagents as SessionManager)?.RemoteMcpTools);
+        (subagents as SessionManager)?.RemoteMcpTools, fallback);
     Current = new SessionExecutionDriver(session, sessionLock, work);
     RetainedTask = Current.RunAsync(executionStart.Task, firstRequest);
     return executionStart;

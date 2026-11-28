@@ -47,12 +47,12 @@ internal sealed class SessionExecution : IDisposable {
       Func<ProviderConnection, LlmApi?, IChatClient> createChatClient, LlmSelection selection,
       StartingContextBuilder startingContextBuilder, ToolCatalog toolCatalog,
       PendingToolCalls? pendingToolCalls = null, ManualCompactionRequest? compaction = null, string? compactionSkipReason = null,
-      IRemoteMcpTools? remoteMcpTools = null) {
+      IRemoteMcpTools? remoteMcpTools = null, ChatGptSocketFallback? socketFallback = null) {
     this.recorder = recorder;
     this.session = session;
     this.createChatClient = createChatClient;
     this.selection = selection;
-    socketRun = selection.Connection.Route == ProviderRoute.ChatGpt ? new ChatGptSocketRun() : null;
+    socketRun = selection.Connection.Route == ProviderRoute.ChatGpt ? new ChatGptSocketRun(fallback: socketFallback) : null;
     this.startingContextBuilder = startingContextBuilder;
     this.toolCatalog = toolCatalog;
     IReadOnlyList<AgentTool> tools = toolCatalog.ForFamily(selection.Family);

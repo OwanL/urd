@@ -11,6 +11,7 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   internal CancellationToken Token => stop.Token;
   internal int? PreStreamHttpStatus => !receivedUpdate && Transport is "http" or "https" ? httpStatus : null;
   internal string Transport { get; set; } = "https";
+  internal bool? WebSocketReused { get; set; }
   internal ProviderStreamTerminal? WireTerminal { get; set; }
   internal ProviderStreamTerminalKind? SdkTerminal { get; set; }
   internal string Stage => (httpStatus is not null, receivedUpdate) switch {

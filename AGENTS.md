@@ -60,8 +60,6 @@ Browser-persisted UI state is separate: version its shape and discard incompatib
 - Prefer intuitive, composable interactions that expose richer behaviour without
   adding permanent chrome, such as direct manipulation through dragging. Give
   essential actions a keyboard-accessible alternative to gestures.
-- Use sliders for numeric choices with a meaningful range. Show the current value and
-  support keyboard adjustment. Keep exact entry for values that must match an external limit.
 - Keyboard operation, visible focus, adequate contrast and usable zoom are baseline
   requirements. Do not communicate important state through colour alone.
 - Depth on demand should also mean resource use on demand. Load and mount expensive

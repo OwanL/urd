@@ -53,9 +53,13 @@ public sealed class PromptCacheStorageTests {
       store.Usage.Begin(Request(session, turn, 9, new(900, 2, 800)) with { Purpose = purpose });
     store.Usage.Begin(Request(otherSession, Guid.NewGuid(), 10, new(900, 2, 800)));
     store.Usage.Begin(Request(null, null, 11, new(900, 2, 800)));
+    store.Usage.Begin(Request(session, turn, 12, new(600, null, 400)) with {
+      IsEstimate = true, HasMeasuredCacheInput = true, Problem = "Incomplete output and cache-write usage."
+    });
+    store.Usage.Begin(Request(session, turn, 13, new(900, 2, 800)) with { HasMeasuredCacheInput = false });
 
     PromptCacheSummary summary = store.Usage.ReadPromptCache(session);
-    Assert.Equal(new PromptCacheTotals(100, 0, 1, 8), summary.LastTurn);
+    Assert.Equal(new PromptCacheTotals(700, 400, 2, 10), summary.LastTurn);
     Assert.Equal(summary.LastTurn, summary.Session);
   }
 

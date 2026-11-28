@@ -106,7 +106,9 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
     return new(model, source, capturedAt, input.Base.Price, output.Base.Price, input.Base.Read,
         input.Base.Write30m, input.Base.Write12h, threshold, threshold is null ? null : longInput.Price,
         threshold is null ? null : longOutput.Price, threshold is null ? null : longInput.Read,
-        threshold is null ? null : longInput.Write30m, threshold is null ? null : longInput.Write12h);
+        threshold is null ? null : longInput.Write30m, threshold is null ? null : longInput.Write12h,
+        input.Base.Write5m, input.Base.Write1h, threshold is null ? null : longInput.Write5m,
+        threshold is null ? null : longInput.Write1h);
   }
 
   private static bool TryReadPrice(JsonElement element, out TextPrice price) {
@@ -139,7 +141,8 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
     if (cache.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Object)) return false;
     JsonElement read = Get(cache, "read"), write = Get(cache, "write");
     band = new(amount, read.ValueKind == JsonValueKind.Undefined ? inherited.Read : Amount(read),
-        WriteRate(write, "30m", inherited.Write30m), WriteRate(write, "12h", inherited.Write12h));
+        WriteRate(write, "30m", inherited.Write30m), WriteRate(write, "12h", inherited.Write12h),
+        WriteRate(write, "5m", inherited.Write5m), WriteRate(write, "1h", inherited.Write1h));
     return true;
   }
 
@@ -184,6 +187,7 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
     internal string QualifiedId => $"{Provider}/{Id}";
   }
 
-  private readonly record struct PriceBand(decimal Price, decimal? Read, decimal? Write30m, decimal? Write12h);
+  private readonly record struct PriceBand(decimal Price, decimal? Read, decimal? Write30m, decimal? Write12h,
+      decimal? Write5m, decimal? Write1h);
   private readonly record struct TextPrice(PriceBand Base, long? Above = null, PriceBand? Long = null);
 }

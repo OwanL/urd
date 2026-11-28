@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Urd.Core.Storage;
+using Urd.Core.Usage;
 using Xunit;
 using static Urd.Backend.Tests.Support.TestAsync;
 
@@ -113,6 +114,47 @@ public sealed class GitHubCopilotProviderTests {
     }
   }
 
+  [Theory]
+  [InlineData(100, true)]
+  [InlineData(99, false)]
+  public async Task AnthropicReportsCacheReadsEvenWhenWritesCannotBePriced(int writes5m, bool priceable) {
+    const string model = "claude-haiku-5.5";
+    string catalog = Catalog.Replace("fixture-messages", model, StringComparison.Ordinal);
+    string stream = AnthropicStream.Replace("fixture-messages", model, StringComparison.Ordinal).Replace(
+        "\"input_tokens\":3,\"output_tokens\":1,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0",
+        "\"input_tokens\":14,\"output_tokens\":1,\"cache_read_input_tokens\":750,\"cache_creation_input_tokens\":100," +
+        $"\"cache_creation\":{{\"ephemeral_5m_input_tokens\":{writes5m},\"ephemeral_1h_input_tokens\":0}}", StringComparison.Ordinal);
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    using var handler = new ControlledProviderHandler((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch {
+      "/models" => Reply(catalog, "application/json", request),
+      "/v1/messages" => Reply(stream, "text/event-stream", request),
+      _ => throw new InvalidOperationException($"Unexpected fixture request: {request.RequestUri}")
+    }));
+    using var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
+        copilotClientId: ClientId);
+    try {
+      ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
+      store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
+          new(null, AccessToken, "synthetic-github-access", null, DateTimeOffset.UtcNow.AddHours(1), []));
+      await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      using IChatClient client = manager.CreateChatClient(connection, LlmApi.AnthropicMessages);
+      var options = new ChatOptions {
+        ModelId = model,
+        AdditionalProperties = new() { [UsageContext.PropertyName] = new UsageContext(session, null, "conversation") }
+      };
+      await client.GetResponseAsync([new(ChatRole.User, "Say hello")], options).WaitAsync(TestTimeout);
+
+      UsageRequest request = Assert.Single(store.ReadUsage(session).Recent);
+      Assert.Equal(priceable ? 0.0000224m : null, request.CostUsd);
+      Assert.Equal(!priceable, request.IsEstimate);
+      Assert.Equal(new PromptCacheTotals(864, 750, 1, 1), store.Usage.ReadPromptCache(session).Session);
+    } finally {
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
   [Fact]
   public async Task ExpiredServiceTokenIsExchangedBeforeCatalogAccess() {
     const string githubToken = "synthetic-github-access";
@@ -218,7 +260,7 @@ public sealed class GitHubCopilotProviderTests {
 
   private const string AnthropicStream = """
       event: message_start
-      data: {"type":"message_start","message":{"id":"msg_fixture","type":"message","role":"assistant","model":"fixture-messages","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":3,"output_tokens":1}}}
+      data: {"type":"message_start","message":{"id":"msg_fixture","type":"message","role":"assistant","model":"fixture-messages","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":3,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
 
       event: content_block_start
       data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}

@@ -14,4 +14,8 @@ public record UsageRates(
     decimal? LongOutput = null,
     decimal? LongCachedInput = null,
     decimal? LongCacheWrite30m = null,
-    decimal? LongCacheWrite12h = null);
+    decimal? LongCacheWrite12h = null,
+    decimal? CacheWrite5m = null,
+    decimal? CacheWrite1h = null,
+    decimal? LongCacheWrite5m = null,
+    decimal? LongCacheWrite1h = null);

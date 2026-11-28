@@ -135,6 +135,82 @@ public sealed class AnthropicInferenceClientTests {
   }
 
   [Theory]
+  [InlineData("\"cache_creation_input_tokens\":8", 8L, 0L, 25L, false)]
+  [InlineData("\"cache_creation_input_tokens\":8,\"cache_creation\":{\"ephemeral_5m_input_tokens\":3,\"ephemeral_1h_input_tokens\":5}", 3L, 5L, 25L, false)]
+  [InlineData("\"cache_creation_input_tokens\":0", 0L, 0L, 17L, false)]
+  [InlineData("\"cache_creation_input_tokens\":8,\"cache_creation\":{\"ephemeral_5m_input_tokens\":2,\"ephemeral_1h_input_tokens\":5}", null, null, 25L, true)]
+  [InlineData("\"cache_creation_input_tokens\":8,\"cache_creation\":{\"ephemeral_5m_input_tokens\":8}", null, null, 25L, true)]
+  [InlineData("\"cache_creation_input_tokens\":8,\"cache_creation\":\"bad\"", null, null, 25L, true)]
+  [InlineData("\"cache_creation_input_tokens\":\"bad\"", null, null, null, true)]
+  [InlineData("\"cache_creation\":{\"ephemeral_5m_input_tokens\":3,\"ephemeral_1h_input_tokens\":5}", 3L, 5L, 25L, false)]
+  [InlineData("\"cache_creation\":{\"ephemeral_5m_input_tokens\":3}", null, null, null, true)]
+  [InlineData("\"unrelated\":0", null, null, null, false)]
+  public async Task NormalizesCacheCreationUsage(string fields, long? fiveMinutes, long? oneHour, long? input, bool invalid) {
+    string start = Event("message_start", $$"""
+        {"message":{"type":"message","id":"msg_usage","model":"resolved-alias","role":"assistant","content":[],"stop_reason":null,
+          "usage":{"input_tokens":14,"cache_read_input_tokens":3,"output_tokens":1,{{fields}} } } }
+        """);
+    using var handler = new FakeHandler(Replies(new FixtureStream(start + textBlock + End())));
+    using var transport = new HttpClient(handler);
+
+    UsageDetails usage = AddUsage(await CollectAsync(new(transport), State(), History(), Options()));
+
+    Assert.Equal(input, usage.InputTokenCount);
+    Assert.Equal(3, usage.CachedInputTokenCount);
+    Assert.Equal(fiveMinutes, Count("cache_write_5m_tokens"));
+    Assert.Equal(oneHour, Count("cache_write_1h_tokens"));
+    Assert.Equal(fiveMinutes is null ? null : 0L, Count("cache_write_30m_tokens"));
+    Assert.Equal(fiveMinutes is null ? null : 0L, Count("cache_write_12h_tokens"));
+    Assert.Equal(invalid ? 1L : null, Count(ProviderTokenUsage.InvalidCacheWrites));
+    Assert.Equal(invalid ? 1L : null, Count("unsupported_pricing_tokens"));
+
+    long? Count(string key) => usage.AdditionalCounts is { } counts && counts.TryGetValue(key, out long value) ? value : null;
+  }
+
+  [Theory]
+  [InlineData("{\"ephemeral_5m_input_tokens\":8,\"ephemeral_1h_input_tokens\":0}", false)]
+  [InlineData("{\"ephemeral_5m_input_tokens\":3,\"ephemeral_1h_input_tokens\":5}", true)]
+  public async Task LaterBreakdownCannotContradictAnEarlierAggregate(string breakdown, bool invalid) {
+    string start = Event("message_start", """
+        {"message":{"type":"message","id":"msg_usage","model":"resolved-alias","role":"assistant","content":[],"stop_reason":null,
+          "usage":{"input_tokens":14,"cache_read_input_tokens":3,"cache_creation_input_tokens":8,"output_tokens":1}}}
+        """);
+    string delta = Event("message_delta", $$"""
+        {"delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7,"cache_creation_input_tokens":8,"cache_creation":{{breakdown}} } }
+        """);
+    using var handler = new FakeHandler(Replies(new FixtureStream(start + textBlock + delta + messageStop)));
+    using var transport = new HttpClient(handler);
+
+    UsageDetails usage = AddUsage(await CollectAsync(new(transport), State(), History(), Options()));
+
+    Assert.Equal(25, usage.InputTokenCount);
+    Assert.Equal(3, usage.CachedInputTokenCount);
+    Assert.Equal(8, usage.AdditionalCounts!["cache_write_5m_tokens"]);
+    Assert.Equal(invalid, usage.AdditionalCounts.ContainsKey(ProviderTokenUsage.InvalidCacheWrites));
+  }
+
+  [Fact]
+  public async Task AggregateOnlyDeltaKeepsThePreviouslyReportedWriteSplit() {
+    string start = Event("message_start", """
+        {"message":{"type":"message","id":"msg_usage","model":"resolved-alias","role":"assistant","content":[],"stop_reason":null,
+          "usage":{"input_tokens":14,"cache_read_input_tokens":3,"cache_creation_input_tokens":8,"output_tokens":1,
+          "cache_creation":{"ephemeral_5m_input_tokens":3,"ephemeral_1h_input_tokens":5}}}}
+        """);
+    string delta = Event("message_delta", """
+        {"delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7,"cache_creation_input_tokens":9}}
+        """);
+    using var handler = new FakeHandler(Replies(new FixtureStream(start + textBlock + delta + messageStop)));
+    using var transport = new HttpClient(handler);
+
+    UsageDetails usage = AddUsage(await CollectAsync(new(transport), State(), History(), Options()));
+
+    Assert.Equal(26, usage.InputTokenCount);
+    Assert.Equal(4, usage.AdditionalCounts!["cache_write_5m_tokens"]);
+    Assert.Equal(5, usage.AdditionalCounts["cache_write_1h_tokens"]);
+    Assert.False(usage.AdditionalCounts.ContainsKey(ProviderTokenUsage.InvalidCacheWrites));
+  }
+
+  [Theory]
   [InlineData(true, true, false)]
   [InlineData(true, false, true)]
   [InlineData(true, false, false)]

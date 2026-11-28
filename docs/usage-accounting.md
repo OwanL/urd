@@ -74,9 +74,13 @@ validated `model-prices.json` from the profile or falls back to the embedded sna
 The cache is replaceable and independent of the usage database. Host shutdown cancels
 and joins any refresh before releasing its profile lease.
 
-Input, cached input, exclusive 30-minute/12-hour cache-write buckets and output
-are priced separately, including a supported long-context breakpoint. Other cache
-TTLs, audio and unknown pricing dimensions are not silently priced as ordinary text.
+Input, cached input, exclusive cache-write buckets and output are priced separately,
+including a supported long-context breakpoint. The supported write buckets are
+30 minutes and 12 hours for OpenAI, and 5 minutes and 1 hour for Copilot's Anthropic
+Messages route. That route uses the 5-minute ephemeral lifetime; an aggregate-only
+write count goes in that bucket, while an explicit breakdown uses its reported
+lifetimes. Other cache TTLs, audio and unknown pricing dimensions are not silently
+priced as ordinary text.
 Invalid or missing quantities remain unknown. An attempt keeps its quote unless the
 provider reports a different model ID. If it is still unpriced at settlement, it
 checks the current catalog once without waiting for refresh. Settled quotes, including
@@ -160,9 +164,10 @@ null if no such run exists. Session closure removes the detailed ledger.
 
 Each aggregate reports total eligible requests and the subset with a valid measured
 input/cached-input pair. Input must be positive and cached input must be between zero
-and input, inclusive. An explicit zero cached count is measured. Estimated records are
-excluded from the measured subset: the existing ledger cannot prove input provenance
-for partially reported requests. The token totals sum only measured pairs, so the
+and input, inclusive. An explicit zero cached count is measured. An estimate of the
+input count is not a measurement, but unknown cost, output or cache-write counts do
+not exclude an otherwise measured pair. Older records without input provenance still
+require complete reported usage. The token totals sum only measured pairs, so the
 weighted cache percentage is `100 * sum(cached input) / sum(input)`, not the average
 of request percentages. A zero denominator means unavailable, not a cache miss.
 Cached input tokens still occupy context; reuse does not make them free context space.

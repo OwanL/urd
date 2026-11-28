@@ -80,10 +80,10 @@ local prompt-cache store.
 The chat's prompt-cache detail presents the last successful conversation turn and
 the open session separately. It aggregates conversation-purpose requests only;
 other purposes such as titles and background work are excluded. The last-turn row
-uses the most recent successful primary or child execution run. Requests for which
-usage is absent, estimated, zero-input, or internally inconsistent do not contribute
-to the cached share. They remain in the request count, so the detail may show
-partial reporting coverage.
+uses the most recent successful primary or child execution run. Only a measured,
+valid input/cached-input pair contributes to the cached share. A missing cost or
+cache-write count doesn't hide a measured read. Requests without a measured pair
+remain in the request count, so the detail may show partial reporting coverage.
 
 The cached percentage is the sum of valid provider-reported cached input divided
 by the corresponding valid input-token sum. “Uncached” is the remainder of those

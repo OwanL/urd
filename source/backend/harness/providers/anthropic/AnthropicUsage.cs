@@ -6,38 +6,95 @@ namespace Urd.Core.Providers;
 
 // Claude reports cumulative counts; UsageStream expects additive updates.
 internal sealed class AnthropicUsage {
-  private long? regularInput, output, cacheReads, cacheWrites;
+  private long? regularInput, output, cacheReads, cacheWrites, writes5m, writes1h;
   private long? input, total;
+  private bool invalidWrites, writesTotalKnown;
 
   internal UsageDetails? Append(JsonElement envelope) {
     if (!envelope.TryGetProperty("usage", out var usage)) return null;
     if (usage.ValueKind != JsonValueKind.Object) throw Invalid("invalid Anthropic usage");
     long? cachedDelta = Read(usage, "cache_read_input_tokens", ref cacheReads);
-    long? writeDelta = Read(usage, "cache_creation_input_tokens", ref cacheWrites);
+    var counts = ReadWrites(usage);
     long? outputDelta = Read(usage, "output_tokens", ref output);
     Read(usage, "input_tokens", ref regularInput);
-    long? nextInput = regularInput is long count ? Add(Add(count, cacheReads ?? 0), cacheWrites ?? 0) : null;
+    long? nextInput = writesTotalKnown && regularInput is long count && cacheReads is long reads && cacheWrites is long writes
+        ? Add(Add(count, reads), writes) : null;
     long? inputDelta = Advance(ref input, nextInput);
     long? totalDelta = Advance(ref total, nextInput is long prompt && output is long completion ? Add(prompt, completion) : null);
     var details = new UsageDetails {
       InputTokenCount = inputDelta,
       CachedInputTokenCount = cachedDelta,
       OutputTokenCount = outputDelta,
-      TotalTokenCount = totalDelta
+      TotalTokenCount = totalDelta,
+      AdditionalCounts = counts
     };
-    if (writeDelta == 0 && cacheWrites == 0) {
-      details.AdditionalCounts = new() { ["cache_write_30m_tokens"] = 0, ["cache_write_12h_tokens"] = 0 };
-    } else if (writeDelta > 0) {
-      // Claude's 5-minute and 1-hour writes do not correspond to Urd's priced cache buckets.
-      details.AdditionalCounts = new() { [ProviderTokenUsage.InvalidCacheWrites] = 1, ["unsupported_pricing_tokens"] = 1 };
-    }
-    return (inputDelta, cachedDelta, writeDelta, outputDelta, totalDelta) == (null, null, null, null, null) ? null : details;
+    return (inputDelta, cachedDelta, outputDelta, totalDelta) == (null, null, null, null) && counts is null ? null : details;
   }
+
+  private AdditionalPropertiesDictionary<long>? ReadWrites(JsonElement usage) {
+    bool hasTotal = usage.TryGetProperty("cache_creation_input_tokens", out var totalValue) && totalValue.ValueKind != JsonValueKind.Null;
+    bool hasBreakdown = usage.TryGetProperty("cache_creation", out var breakdown) && breakdown.ValueKind != JsonValueKind.Null;
+    if (!hasTotal && !hasBreakdown) return null;
+
+    long? aggregate = hasTotal ? Count(totalValue) : null;
+    bool validAggregate = !hasTotal || aggregate is long reported && reported >= (cacheWrites ?? 0);
+    if (hasTotal) {
+      writesTotalKnown = validAggregate;
+      if (validAggregate) Advance(ref cacheWrites, aggregate);
+    }
+    if (invalidWrites) {
+      if (!hasTotal) writesTotalKnown = false;
+      return null;
+    }
+    // Any unattributed increase uses the only TTL this route sends. Keep earlier explicit one-hour counts.
+    long prior1h = writes1h ?? 0;
+    (long FiveMinutes, long OneHour)? split = null;
+    if (hasBreakdown) split = ReadWriteBreakdown(breakdown, aggregate == 0);
+    else if (aggregate is long cumulative) split = (cumulative - prior1h, prior1h);
+    if (!validAggregate || split is not { } counts || counts.FiveMinutes < (writes5m ?? 0) || counts.OneHour < prior1h ||
+        counts.FiveMinutes > long.MaxValue - counts.OneHour ||
+        (aggregate is long expected && expected != counts.FiveMinutes + counts.OneHour)) {
+      if (!hasTotal) writesTotalKnown = false;
+      invalidWrites = true;
+      return new() { [ProviderTokenUsage.InvalidCacheWrites] = 1, ["unsupported_pricing_tokens"] = 1 };
+    }
+
+    long? delta5m = Advance(ref writes5m, counts.FiveMinutes);
+    long? delta1h = Advance(ref writes1h, counts.OneHour);
+    if (!hasTotal) {
+      Advance(ref cacheWrites, counts.FiveMinutes + counts.OneHour);
+      writesTotalKnown = true;
+    }
+    if (delta5m is null && delta1h is null) return null;
+    return new() {
+      ["cache_write_5m_tokens"] = delta5m ?? 0,
+      ["cache_write_1h_tokens"] = delta1h ?? 0,
+      ["cache_write_30m_tokens"] = 0,
+      ["cache_write_12h_tokens"] = 0
+    };
+  }
+
+  private static (long FiveMinutes, long OneHour)? ReadWriteBreakdown(JsonElement breakdown, bool knownZero) {
+    if (breakdown.ValueKind != JsonValueKind.Object) return null;
+    long? fiveMinutes = knownZero ? 0 : null;
+    long? oneHour = knownZero ? 0 : null;
+    foreach (JsonProperty field in breakdown.EnumerateObject()) {
+      if (Count(field.Value) is not long count) return null;
+      switch (field.Name) {
+        case "ephemeral_5m_input_tokens": fiveMinutes = count; break;
+        case "ephemeral_1h_input_tokens": oneHour = count; break;
+        default: return null;
+      }
+    }
+    return fiveMinutes is long shortWrite && oneHour is long longWrite ? (shortWrite, longWrite) : null;
+  }
+
+  private static long? Count(JsonElement value) => value.ValueKind == JsonValueKind.Number &&
+      value.TryGetInt64(out long count) && count >= 0 ? count : null;
 
   private static long? Read(JsonElement usage, string key, ref long? previous) {
     if (!usage.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Null) return null;
-    if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long count) || count < 0)
-      throw Invalid("invalid Anthropic token count");
+    if (Count(value) is not long count) throw Invalid("invalid Anthropic token count");
     return Advance(ref previous, count);
   }
 

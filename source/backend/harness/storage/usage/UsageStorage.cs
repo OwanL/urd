@@ -119,6 +119,7 @@ internal sealed class UsageStorage(Database database) {
     if (sessionId == Guid.Empty)
       throw new ArgumentException("Session identity cannot be empty.", nameof(sessionId));
 
+    // Older records lack input provenance. Keep their conservative estimate filter.
     return database.Read(transaction => database.QuerySingleOrDefault(transaction, """
       WITH last_turn AS (
         SELECT run_id FROM execution_runs
@@ -128,11 +129,11 @@ internal sealed class UsageStorage(Database database) {
         SELECT json_extract(record_json, '$.executionId') = (SELECT run_id FROM last_turn) AS in_last_turn,
             json_extract(record_json, '$.tokens.inputTokens') AS input_tokens,
             json_extract(record_json, '$.tokens.cachedInputTokens') AS cached_tokens,
-            is_estimate
+            COALESCE(json_extract(record_json, '$.hasMeasuredCacheInput'), is_estimate = 0) AS measured_input
         FROM usage_requests
         WHERE session_id = $session AND purpose = 'conversation' AND finished_at IS NOT NULL
       ), measured AS (
-        SELECT *, is_estimate = 0 AND typeof(input_tokens) = 'integer' AND input_tokens > 0
+        SELECT *, measured_input = 1 AND typeof(input_tokens) = 'integer' AND input_tokens > 0
             AND typeof(cached_tokens) = 'integer' AND cached_tokens >= 0 AND cached_tokens <= input_tokens AS valid
         FROM eligible
       )

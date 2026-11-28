@@ -85,21 +85,30 @@ internal sealed class UsageObservation {
     long? cached = reported?.CachedInputTokenCount;
     long? write30 = Additional("cache_write_30m_tokens");
     long? write12 = Additional("cache_write_12h_tokens");
-    bool invalidCached = Additional(ProviderTokenUsage.InvalidCachedInput) is > 0 ||
-        cached < 0 || cached > reported?.InputTokenCount;
-    bool invalidWrites = Additional(ProviderTokenUsage.InvalidCacheWrites) is > 0 || write30 < 0 || write12 < 0 ||
-        (decimal)(write30 ?? 0) + (write12 ?? 0) + (invalidCached ? 0 : cached ?? 0) > reported?.InputTokenCount;
-    var tokens = new UsageTokens(reported?.InputTokenCount ?? estimatedInput,
+    long? defaultAnthropicWrite = connection.Api == LlmApi.AnthropicMessages ? null : 0;
+    long? write5m = Additional("cache_write_5m_tokens") ?? defaultAnthropicWrite;
+    long? write1h = Additional("cache_write_1h_tokens") ?? defaultAnthropicWrite;
+    long? reportedInput = reported?.InputTokenCount;
+    bool invalidCached = Additional(ProviderTokenUsage.InvalidCachedInput) is > 0 || cached < 0 || cached > reportedInput;
+    bool invalidWrites = Additional(ProviderTokenUsage.InvalidCacheWrites) is > 0 ||
+        write30 < 0 || write12 < 0 || write5m < 0 || write1h < 0 ||
+        (decimal)(write30 ?? 0) + (write12 ?? 0) + (write5m ?? 0) + (write1h ?? 0) +
+        (invalidCached ? 0 : cached ?? 0) > reportedInput;
+    var tokens = new UsageTokens(reportedInput ?? estimatedInput,
         reported?.OutputTokenCount ?? counter.OutputTokens, invalidCached ? null : cached,
         invalidWrites ? null : write30, invalidWrites ? null : write12,
-        reported?.ReasoningTokenCount, reported?.TotalTokenCount);
-    bool hasCompleteReportedUsage = reported?.InputTokenCount is not null && reported.OutputTokenCount is not null
-        && tokens.CachedInputTokens is >= 0 && tokens.CacheWrite30mTokens is >= 0 && tokens.CacheWrite12hTokens is >= 0;
+        reported?.ReasoningTokenCount, reported?.TotalTokenCount,
+        CacheWrite5mTokens: invalidWrites ? null : write5m, CacheWrite1hTokens: invalidWrites ? null : write1h);
+    bool hasCompleteReportedUsage = reportedInput is not null && reported?.OutputTokenCount is not null &&
+        tokens.CachedInputTokens is >= 0 && tokens.CacheWrite30mTokens is >= 0 && tokens.CacheWrite12hTokens is >= 0 &&
+        tokens.CacheWrite5mTokens is >= 0 && tokens.CacheWrite1hTokens is >= 0;
     // Quote missing cache decisions provisionally, but never persist an unknown quantity as zero.
     UsageTokens quote = tokens with {
       CachedInputTokens = tokens.CachedInputTokens ?? 0,
       CacheWrite30mTokens = tokens.CacheWrite30mTokens ?? 0,
-      CacheWrite12hTokens = tokens.CacheWrite12hTokens ?? 0
+      CacheWrite12hTokens = tokens.CacheWrite12hTokens ?? 0,
+      CacheWrite5mTokens = tokens.CacheWrite5mTokens ?? 0,
+      CacheWrite1hTokens = tokens.CacheWrite1hTokens ?? 0
     };
     bool hasUnsupportedPricingTokens = Additional("unsupported_pricing_tokens") is > 0;
     bool noEvidence = final && reported is null && !responseObserved;
@@ -110,6 +119,7 @@ internal sealed class UsageObservation {
       Tokens = tokens,
       CostUsd = nanoDollars / 1_000_000_000m,
       IsEstimate = !final || !hasCompleteReportedUsage,
+      HasMeasuredCacheInput = final && reportedInput > 0 && tokens.CachedInputTokens is >= 0,
       Problem = problem
     };
   }

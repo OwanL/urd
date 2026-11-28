@@ -14,4 +14,5 @@ public sealed record UsageSummary(UsageTotals Totals, IReadOnlyList<UsageBreakdo
 
 public sealed record UsageRequest(Guid Id, Guid? SessionId, string Provider, string Model, string Purpose,
     DateTimeOffset StartedAt, DateTimeOffset? FinishedAt, decimal? CostUsd, bool IsEstimate, string? Problem,
-    UsageTokens? Tokens, UsageRates? Rates, Guid ConnectionId, Guid? ExecutionId = null);
+    UsageTokens? Tokens, UsageRates? Rates, Guid ConnectionId, Guid? ExecutionId = null,
+    bool? HasMeasuredCacheInput = null);

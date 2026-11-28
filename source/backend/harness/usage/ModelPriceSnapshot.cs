@@ -112,5 +112,6 @@ internal sealed class ModelPriceSnapshot {
 internal sealed record ModelPriceAlias(string Scope, string Label, string Model, bool IsId = false);
 
 internal sealed record ModelPriceData(int Version, DateTimeOffset CapturedAt, UsageRates[] Rates, ModelPriceAlias[] Aliases) {
-  internal const int CurrentVersion = 1;
+  // Version 1 snapshots discarded 5-minute and 1-hour cache-write rates.
+  internal const int CurrentVersion = 2;
 }

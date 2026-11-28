@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
 import { useId } from "preact/hooks";
+import type { CompactionTrigger } from "../preferences/useCompactionTrigger.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 import type { ProviderSettingsState } from "../providers/settings/useProviderSettings.ts";
 import { CompactionSetting } from "./CompactionSetting.tsx";
@@ -17,9 +18,7 @@ interface GeneralSettingsProps {
   buttonRef: RefObject<HTMLButtonElement | null>;
   attentionSounds: boolean;
   onAttentionSoundsChange(enabled: boolean): void;
-  compactionTriggerDraft: string;
-  onCompactionTriggerDraftChange(value: string): void;
-  onCompactionTriggerSaved(value: number | null): void;
+  compactionTrigger: CompactionTrigger;
 }
 
 export function GeneralSettings({
@@ -29,9 +28,7 @@ export function GeneralSettings({
   buttonRef,
   attentionSounds,
   onAttentionSoundsChange,
-  compactionTriggerDraft,
-  onCompactionTriggerDraftChange,
-  onCompactionTriggerSaved,
+  compactionTrigger,
 }: GeneralSettingsProps) {
   const id = useId();
   return (
@@ -41,12 +38,7 @@ export function GeneralSettings({
       aria-busy={state.loading || state.pending}
     >
       <WorkingDirectorySetting state={state} buttonRef={buttonRef} />
-      <CompactionSetting
-        state={state}
-        draft={compactionTriggerDraft}
-        onDraftChange={onCompactionTriggerDraftChange}
-        onSaved={onCompactionTriggerSaved}
-      />
+      <CompactionSetting {...compactionTrigger} />
       <label class="attention-sounds-setting">
         <input
           type="checkbox"

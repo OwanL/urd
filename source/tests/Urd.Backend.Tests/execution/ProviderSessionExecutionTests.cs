@@ -396,9 +396,8 @@ public sealed class ProviderSessionExecutionTests {
         [ProviderModelStreams.Message.Replace("hello", "done").Replace("msg_fixture", "msg_done")], text: "done")
         .Replace("resp_fixture", "resp_done");
     string followupStream = doneStream.Replace("resp_done", "resp_followup").Replace("msg_done", "msg_followup");
-    using var first = new ScriptedOpenAIHandler(firstStream);
-    using var done = new ScriptedOpenAIHandler(doneStream);
-    using var transport = new ChatGptLoopTransport(identity, first, done);
+    using var https = new ScriptedOpenAIHandler(doneStream);
+    using var transport = new ChatGptLoopTransport(identity, https, https);
     using var store = UrdStore.Open(database.Path);
     var sockets = new List<LoopSocket>();
     var handshakes = new List<(string Token, Guid Session)>();
@@ -445,6 +444,22 @@ public sealed class ProviderSessionExecutionTests {
         Assert.Empty(ReadProviderResponses(database));
         Assert.Single(sockets[0].Requests);
         Assert.True(sockets[0].Disposed);
+
+        Assert.Equal(ExecutionOutcome.Completed, (await Send(session, "after disconnect")).Outcome);
+        ScriptedOpenAIRequest fallback = Assert.Single(transport.Requests);
+        Assert.Equal("https", fallback.Uri.Scheme);
+        Assert.Single(handshakes);
+        using var fallbackBody = JsonDocument.Parse(fallback.Body);
+        Assert.Equal(["go", "after disconnect"], UserInputs(fallbackBody.RootElement));
+
+        Assert.Equal(ExecutionOutcome.Completed, (await Send(session, "after HTTPS")).Outcome);
+        Assert.Equal(2, sockets.Count);
+        Assert.Equal(2, handshakes.Count);
+        Assert.Equal(("synthetic-access-1", record.Id), handshakes[1]);
+        JsonObject resumed = Assert.Single(sockets[1].Requests);
+        Assert.Null(resumed["previous_response_id"]);
+        Assert.Equal(["go", "after disconnect", "after HTTPS"], UserInputs(JsonSerializer.SerializeToElement(resumed)));
+        Assert.Single(transport.Requests);
         return;
       }
       Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
@@ -495,6 +510,10 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal(MessageAcceptance.Accepted, receipt.Acceptance);
       return await target.WaitForExecutionFinishAsync(Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(TestTimeout);
     }
+
+    static IEnumerable<string> UserInputs(JsonElement body) => body.GetProperty("input").EnumerateArray()
+        .Where(item => item.TryGetProperty("role", out var role) && role.GetString() == "user")
+        .Select(item => WireText(item.GetProperty("content")));
   }
 
   [Theory]

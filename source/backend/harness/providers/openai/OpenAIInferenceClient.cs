@@ -38,6 +38,9 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         if (!await stream.MoveNextAsync().ConfigureAwait(false))
           break;
       } catch (ProviderOperationException failure) when (!cancellationToken.IsCancellationRequested) {
+        // The current send is uncertain. Change transport only for later work, never replay it.
+        if (failure.IsSocketConnectionLost)
+          socketRun?.ScheduleHttpFallback(state);
         Report(state.Connection, sessionId, progress.Transport, progress.Stage, failure.Failure, failure.DiagnosticCause, progress);
         throw;
       }
@@ -51,7 +54,9 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           cause?.HttpStatus, cause?.ExceptionType, cause?.HttpRequestError, cause?.SocketError,
           cause?.WebSocketError, cause?.WebSocketReceiveFailure) {
         WireTerminal = progress?.WireTerminal,
-        SdkTerminal = progress?.SdkTerminal
+        SdkTerminal = progress?.SdkTerminal,
+        WebSocketCloseStatus = cause?.WebSocketCloseStatus,
+        WebSocketReused = progress?.WebSocketReused
       });
 
   private async IAsyncEnumerable<ChatResponseUpdate> ReadExchangeAsync(ProviderState state,
@@ -86,8 +91,10 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
               diagnose is null ? null : error => Report(state.Connection, sessionId, "websocket", "handshake-fallback",
                   ProviderFailure.ProviderUnavailable, ProviderDiagnostic.Describe(error, null)),
               diagnose is null ? null : terminal => progress.WireTerminal = terminal).ConfigureAwait(false);
-          if (turnClient is not null)
+          if (turnClient is not null) {
             progress.Transport = "websocket";
+            progress.WebSocketReused = socketRun.ReusedConnection;
+          }
         }
         GitHubCopilotRequest? copilotRequest = state.Connection.Route == ProviderRoute.GitHubCopilot
             ? new(history) : null;

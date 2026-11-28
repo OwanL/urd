@@ -21,13 +21,15 @@ internal sealed class ResponsesSocketStream(WebSocket socket, Action<JsonElement
 
   internal enum ReceiveFailure { PeerClosed, TransportRead, InvalidEvent }
 
-  internal sealed class ReceiveException(ReceiveFailure failure, ProviderDiagnostic.Cause? transportCause = null) : IOException(failure switch {
+  internal sealed class ReceiveException(ReceiveFailure failure, ProviderDiagnostic.Cause? transportCause = null,
+      int? webSocketCloseStatus = null) : IOException(failure switch {
     ReceiveFailure.PeerClosed => "Responses WebSocket peer closed the connection.",
     ReceiveFailure.TransportRead => "Responses WebSocket transport read failed.",
     _ => "Invalid or unexpected Responses WebSocket stream event."
   }) {
     internal ReceiveFailure Failure { get; } = failure;
     internal ProviderDiagnostic.Cause? TransportCause { get; } = transportCause;
+    internal int? WebSocketCloseStatus { get; } = webSocketCloseStatus;
   }
 
   public override bool CanRead => !disposed;
@@ -66,7 +68,8 @@ internal sealed class ResponsesSocketStream(WebSocket socket, Action<JsonElement
       do {
         result = await ReceiveFrame(cancellationToken).ConfigureAwait(false);
         if (result.MessageType == WebSocketMessageType.Close)
-          throw new ReceiveException(ReceiveFailure.PeerClosed);
+          throw new ReceiveException(ReceiveFailure.PeerClosed,
+              webSocketCloseStatus: socket.CloseStatus is { } closeStatus ? (int)closeStatus : null);
         if (result.MessageType != WebSocketMessageType.Text || message.Length + result.Count > MaximumMessageBytes)
           throw new IOException();
         await message.WriteAsync(receiveBuffer.AsMemory(0, result.Count), cancellationToken).ConfigureAwait(false);

@@ -25,6 +25,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
 
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
     Assert.Equal("ProviderUnavailable", error.Message);
+    Assert.False(error.IsSocketConnectionLost);
     Assert.NotNull(diagnostic.WireTerminal);
     Assert.Equal(kind, diagnostic.WireTerminal.Kind);
     Assert.Equal(kind, diagnostic.SdkTerminal);
@@ -57,16 +58,58 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     Assert.DoesNotContain("fixture-rate-limit", JsonSerializer.Serialize(diagnostic), StringComparison.Ordinal);
   }
 
-  [Fact]
-  public async Task PeerCloseHasNoTerminalAndRetainsReceiveFailure() {
-    var (error, diagnostic, socket) = await SocketFailure(Created);
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task PeerCloseHasNoTerminalAndRetainsReceiveFailure(bool responseStarted) {
+    var (error, diagnostic, socket) = await SocketFailure(responseStarted ? [Created] : []);
 
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
     Assert.Contains("The request may have been processed", error.Message, StringComparison.Ordinal);
     Assert.Null(diagnostic.WireTerminal);
     Assert.Null(diagnostic.SdkTerminal);
     Assert.Equal("PeerClosed", diagnostic.WebSocketReceiveFailure);
-    Assert.Equal(2, socket.Receives);
+    Assert.True(error.IsSocketConnectionLost);
+    Assert.Equal((int)WebSocketCloseStatus.EndpointUnavailable, diagnostic.WebSocketCloseStatus);
+    Assert.False(diagnostic.WebSocketReused);
+    Assert.DoesNotContain("fixture close reason", JsonSerializer.Serialize(diagnostic), StringComparison.Ordinal);
+    Assert.DoesNotContain("fixture close reason", error.Message, StringComparison.Ordinal);
+    if (!responseStarted)
+      Assert.Equal("first-stream-event", diagnostic.Stage);
+    Assert.Equal(responseStarted ? 2 : 1, socket.Receives);
+  }
+
+  [Fact]
+  public async Task CloseOnNextTurnIdentifiesReusedConnection() {
+    const string completed = """{"type":"response.completed","sequence_number":1,"response":{"id":"sentinel-id","object":"response","created_at":1700000000,"model":"fixture-model","status":"completed","output":[]}}""";
+    var socket = new ScriptedSocket([Created, completed]);
+    using var run = new ChatGptSocketRun();
+    using var handler = new ScriptedOpenAIHandler("unexpected");
+    using var http = new HttpClient(handler);
+    List<ProviderDiagnostic> diagnostics = [];
+    int connections = 0;
+    var inference = new OpenAIInferenceClient(http,
+        connectSocket: (_, _, _) => { connections++; return Task.FromResult<WebSocket>(socket); }, diagnose: diagnostics.Add);
+    var options = Options();
+    options.AdditionalProperties = new() {
+      [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid(),
+      [ChatGptSocketRun.PropertyName] = run
+    };
+    ProviderState state = CreateState(ProviderRoute.ChatGpt);
+
+    await Drain();
+    await Assert.ThrowsAsync<ProviderOperationException>(Drain);
+
+    Assert.Equal(1, connections);
+    Assert.Equal(2, socket.Sends.Count);
+    Assert.Empty(handler.Requests);
+    var diagnostic = Assert.Single(diagnostics);
+    Assert.True(diagnostic.WebSocketReused);
+    Assert.Equal((int)WebSocketCloseStatus.EndpointUnavailable, diagnostic.WebSocketCloseStatus);
+
+    async Task Drain() {
+      await foreach (var _ in inference.GetStreamingResponseAsync(state, History(), options, default)) { /* Drain the turn. */ }
+    }
   }
 
   [Theory]
@@ -252,8 +295,8 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     public int Receives { get; private set; }
     public Exception? SendFailure { get; init; }
     public List<string> Sends { get; } = [];
-    public override WebSocketCloseStatus? CloseStatus => null;
-    public override string? CloseStatusDescription => null;
+    public override WebSocketCloseStatus? CloseStatus => Receives > messages.Length ? WebSocketCloseStatus.EndpointUnavailable : null;
+    public override string? CloseStatusDescription => CloseStatus is null ? null : "fixture close reason";
     public override WebSocketState State => WebSocketState.Open;
     public override string? SubProtocol => null;
     public override void Abort() { }
@@ -268,7 +311,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
       cancellationToken.ThrowIfCancellationRequested();
       Receives++;
       if (index == messages.Length)
-        return Task.FromResult(new WebSocketReceiveResult(0, WebSocketMessageType.Close, true));
+        return Task.FromResult(new WebSocketReceiveResult(0, WebSocketMessageType.Close, true, CloseStatus, CloseStatusDescription));
       byte[] bytes = Encoding.UTF8.GetBytes(messages[index++]);
       bytes.CopyTo(buffer.AsSpan());
       return Task.FromResult(new WebSocketReceiveResult(bytes.Length, WebSocketMessageType.Text, true));

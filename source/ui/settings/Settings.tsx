@@ -1,14 +1,11 @@
 import type { TargetedKeyboardEvent } from "preact";
 import type { RefObject } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { useId, useRef, useState } from "preact/hooks";
 import { McpSettings } from "../mcp/McpSettings.tsx";
 import { useMcpSettings } from "../mcp/useMcpSettings.ts";
 import { IconButton } from "../controls/IconButton.tsx";
 import { Popover } from "../controls/Popover.tsx";
-import {
-  compactionTriggerInput,
-  reconcileCompactionTriggerDraft,
-} from "../preferences/CompactionTriggerInput.ts";
+import { useCompactionTrigger } from "../preferences/useCompactionTrigger.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
 import { ProviderSettings } from "../providers/settings/ProviderSettings.tsx";
@@ -67,21 +64,7 @@ export function Settings({
     preferences.refresh,
   );
   const [search, setSearch] = useState("");
-  const savedCompactionTriggerTokenCount =
-    preferences.preferences?.compactionTriggerTokenCount ?? null;
-  const [compactionTriggerDraft, setCompactionTriggerDraft] = useState(() => ({
-    value: compactionTriggerInput(savedCompactionTriggerTokenCount),
-    edited: false,
-  }));
-  useEffect(() => {
-    setCompactionTriggerDraft((current) =>
-      reconcileCompactionTriggerDraft(
-        current.value,
-        current.edited,
-        savedCompactionTriggerTokenCount,
-      ),
-    );
-  }, [savedCompactionTriggerTokenCount]);
+  const compactionTrigger = useCompactionTrigger(preferences);
   const searchInput = useRef<HTMLInputElement>(null);
   const workingDirectoryButton = useRef<HTMLButtonElement>(null);
   const tabButtons = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
@@ -191,15 +174,7 @@ export function Settings({
           buttonRef={workingDirectoryButton}
           attentionSounds={attentionSounds}
           onAttentionSoundsChange={onAttentionSoundsChange}
-          compactionTriggerDraft={compactionTriggerDraft.value}
-          onCompactionTriggerDraftChange={(value) =>
-            setCompactionTriggerDraft(
-              reconcileCompactionTriggerDraft(value, true, savedCompactionTriggerTokenCount),
-            )
-          }
-          onCompactionTriggerSaved={(value) =>
-            setCompactionTriggerDraft({ value: compactionTriggerInput(value), edited: false })
-          }
+          compactionTrigger={compactionTrigger}
         />
       </section>
       <section

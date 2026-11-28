@@ -10,9 +10,12 @@ export function SourceSettings({ active }: { active: boolean }) {
   const showPicker = active && expanded;
 
   return (
-    <details class="source-settings" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <details
+      class="settings-disclosure"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
       <summary>Instruction &amp; skill sources</summary>
-      <div class="source-settings-body">
+      <div class="settings-disclosure-body">
         <div class="source-settings-categories" role="group" aria-label="Source category">
           {sourceKinds.map((category) => (
             <button

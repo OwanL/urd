@@ -9,6 +9,7 @@ import type {
 } from "../preferences/PreferencesClient.ts";
 
 const noItems: readonly string[] = [];
+const noResources: readonly SelectableResource[] = [];
 const categories: readonly ProtectedResourceCategory[] = ["tools", "skills", "instructions"];
 const categoryNames: Record<ProtectedResourceCategory, string> = {
   tools: "Tools",
@@ -23,6 +24,7 @@ export function ProtectedResourcesSettings({
   state: PreferencesState;
   active: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const [resources, setResources] = useState<SelectableResources | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,42 +52,60 @@ export function ProtectedResourcesSettings({
   }, [getSelectableResources]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !expanded) return;
     readResources();
     return () => {
       readAbort.current?.abort();
       readAbort.current = null;
     };
-  }, [active, readResources, state.preferences?.workingDirectory]);
+  }, [active, expanded, readResources, state.preferences?.workingDirectory]);
 
+  const waitingForCatalog = resources === null && error === null;
+  const preferencesError = state.loaded ? null : state.error;
   return (
-    <section class="preference-protected-settings" aria-label="Protected resources">
-      <h3>Protected resources</h3>
-      <p class="general-settings-description">Checked resources bypass prepass filtering.</p>
-      {!state.loaded && <p role="status">Loading preferences…</p>}
-      {state.loaded && (
-        <>
-          {loading && <p role="status">Loading selectable resources…</p>}
-          {error && (
-            <div class="general-settings-feedback">
-              <p role="alert">{error}</p>
-              <button type="button" disabled={loading} onClick={readResources}>
-                Retry
-              </button>
-            </div>
-          )}
-          {categories.map((category) => (
-            <ProtectedCategory
-              key={category}
-              category={category}
-              state={state}
-              resources={resources?.[category] ?? []}
-              catalogLoaded={resources !== null}
-            />
-          ))}
-        </>
+    <details
+      class="settings-disclosure"
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary>Protected resources</summary>
+      {active && expanded && (
+        <div class="settings-disclosure-body">
+          <p class="general-settings-description">Checked resources bypass prepass filtering.</p>
+          <div class="general-settings-feedback" aria-live="polite">
+            {(waitingForCatalog || loading || (!state.loaded && !preferencesError)) && (
+              <p role="status">Loading protected resources…</p>
+            )}
+            {preferencesError && (
+              <>
+                <p role="alert">{preferencesError}</p>
+                <button type="button" disabled={state.loading} onClick={() => void state.refresh()}>
+                  Retry preferences
+                </button>
+              </>
+            )}
+            {error && (
+              <>
+                <p role="alert">{error}</p>
+                <button type="button" disabled={loading} onClick={readResources}>
+                  Retry
+                </button>
+              </>
+            )}
+          </div>
+          {state.loaded &&
+            !waitingForCatalog &&
+            categories.map((category) => (
+              <ProtectedCategory
+                key={category}
+                category={category}
+                state={state}
+                resources={resources?.[category] ?? noResources}
+                catalogLoaded={resources !== null}
+              />
+            ))}
+        </div>
       )}
-    </section>
+    </details>
   );
 }
 
@@ -123,13 +143,11 @@ function ProtectedCategory({
     if (!(await state.saveProtectedItems(category, next))) setDraft(saved);
   };
 
+  if (!entries.length && !catalogLoaded) return null;
   return (
     <fieldset class="preference-protected-category">
       <legend>{categoryNames[category]}</legend>
       {entries.length === 0 && catalogLoaded && <p>No selectable {category}.</p>}
-      {entries.length === 0 && !catalogLoaded && !state.pending && (
-        <p>Selectable resources have not loaded.</p>
-      )}
       <div class="preference-protected-list">
         {entries.map((resource) => {
           const name =

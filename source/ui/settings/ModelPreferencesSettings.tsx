@@ -165,9 +165,7 @@ export function ModelPreferencesSettings({
       )}
       {view === "buckets" && (
         <>
-          <p class="model-bucket-explanation">
-            Urd picks an available saved model at random. Empty buckets are unavailable.
-          </p>
+          <p class="model-bucket-explanation">Urd picks an available model at random.</p>
           {!state.loaded ? (
             <div class="general-settings-feedback">
               {state.error ? (

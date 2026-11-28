@@ -39,21 +39,20 @@ export function ProviderSettingsOverview({
 }) {
   return (
     <>
-      {search && (
-        <label class="provider-settings-search">
-          <Icon name="search" />
-          <input
-            ref={search.inputRef}
-            type="search"
-            aria-label="Search providers"
-            placeholder="Search providers…"
-            value={search.value}
-            onInput={(event) => search.onChange(event.currentTarget.value)}
-          />
-        </label>
-      )}
-      <header class="provider-settings-overview-heading">
-        <h3>Providers</h3>
+      <div class="provider-settings-overview-controls">
+        {search && (
+          <label class="provider-settings-search">
+            <Icon name="search" />
+            <input
+              ref={search.inputRef}
+              type="search"
+              aria-label="Search providers"
+              placeholder="Search providers…"
+              value={search.value}
+              onInput={(event) => search.onChange(event.currentTarget.value)}
+            />
+          </label>
+        )}
         <button
           ref={returnId && visible.some(({ id }) => id === returnId) ? null : overviewControl}
           type="button"
@@ -63,7 +62,7 @@ export function ProviderSettingsOverview({
         >
           <span aria-hidden="true">+</span> Add provider
         </button>
-      </header>
+      </div>
       {(!state.loaded || !!unknown.length) && (
         <p class="provider-settings-secondary">
           {unknown.some((item) => state.errors[`credentials:${item.id}`])

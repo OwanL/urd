@@ -5,7 +5,6 @@ import { IconButton } from "../controls/IconButton.tsx";
 import { ReasoningPicker, reasoningEffortOptions } from "../chat/composer/ReasoningPicker.tsx";
 import {
   addBucketModel,
-  describeBucket,
   modelKey,
   removeBucketModel,
   setBucketModelEffort,
@@ -58,7 +57,7 @@ export function ModelBucketSetting({
         <h4 ref={heading} tabIndex={-1}>
           {name}
         </h4>
-        <span class="model-bucket-summary">{describeBucket(members)}</span>
+        {members.length === 0 && <span class="model-bucket-summary">Empty</span>}
         <ModelPicker
           models={available}
           modelKey={null}

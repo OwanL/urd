@@ -24,7 +24,7 @@ internal static class AnthropicRequest {
     int? modelLimit = state.Catalog?.Models.FirstOrDefault(model => model.Id == options.ModelId)?.MaxOutputTokens;
     int maxTokens = options.MaxOutputTokens ?? (modelLimit is > 0 ? modelLimit.Value : FallbackMaxOutputTokens);
     // Opt in for conversation requests, without sending the local session ID to Copilot.
-    bool cachePrefix = options.AdditionalProperties?.TryGetValue(OpenAIInferenceClient.SessionIdProperty,
+    bool cacheConversation = options.AdditionalProperties?.TryGetValue(OpenAIInferenceClient.SessionIdProperty,
         out object? sessionId) == true && sessionId is Guid id && id != Guid.Empty;
 
     using var body = new MemoryStream();
@@ -42,9 +42,9 @@ internal static class AnthropicRequest {
         writer.WriteEndArray();
       }
       // A generic effort value cannot distinguish Claude's budgeted and adaptive thinking modes.
-      WriteSystem(writer, messages, options.Instructions, cachePrefix);
-      WriteMessages(writer, messages, cancellationToken);
-      WriteTools(writer, options, cachePrefix);
+      WriteSystem(writer, messages, options.Instructions, cacheConversation);
+      WriteMessages(writer, messages, cacheConversation, cancellationToken);
+      WriteTools(writer, options, cacheConversation);
       writer.WriteEndObject();
     }
 
@@ -101,11 +101,45 @@ internal static class AnthropicRequest {
     writer.WriteEndArray();
   }
 
-  private static void WriteMessages(Utf8JsonWriter writer, IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken) {
+  private static ((int Message, int Part)? Latest, (int Message, int Part)? Previous) FindConversationBreakpoints(
+      IReadOnlyList<ChatMessage> messages, CancellationToken cancellationToken) {
+    (int Message, int Part)? latest = null;
+    bool earlierUserGroup = false;
+    // Keep the previous user boundary in case the newest breakpoint is beyond Anthropic's lookback.
+    for (int i = messages.Count - 1; i >= 0; i--) {
+      cancellationToken.ThrowIfCancellationRequested();
+      ChatMessage message = messages[i];
+      if (message.Role == ChatRole.Assistant) {
+        earlierUserGroup = earlierUserGroup || latest is not null && HasAssistantContent(message);
+        continue;
+      }
+      if ((message.Role != ChatRole.User && message.Role != ChatRole.Tool) || latest is not null && !earlierUserGroup)
+        continue;
+      for (int j = message.Contents.Count - 1; j >= 0; j--) {
+        if (message.Contents[j] is not (TextContent { Text.Length: > 0 } or DataContent or FunctionResultContent))
+          continue;
+        if (latest is not null) return (latest, (i, j));
+        latest = (i, j);
+        break;
+      }
+    }
+    return (latest, null);
+  }
+
+  private static bool HasAssistantContent(ChatMessage message) =>
+      message.RawRepresentation is JsonElement { ValueKind: JsonValueKind.Array } blocks
+          ? blocks.GetArrayLength() > 0
+          : message.Contents.Any(part => part is not TextContent { Text.Length: 0 });
+
+  private static void WriteMessages(Utf8JsonWriter writer, IReadOnlyList<ChatMessage> messages, bool cacheConversation,
+      CancellationToken cancellationToken) {
+    var (latest, previous) = cacheConversation ? FindConversationBreakpoints(messages, cancellationToken) : default;
     writer.WriteStartArray("messages");
     string? role = null;
-    foreach (ChatMessage message in messages.Where(message => !IsSystem(message))) {
+    for (int i = 0; i < messages.Count; i++) {
       cancellationToken.ThrowIfCancellationRequested();
+      ChatMessage message = messages[i];
+      if (IsSystem(message)) continue;
       if (message.RawRepresentation is JsonElement { ValueKind: JsonValueKind.Array } blocks) {
         if (blocks.GetArrayLength() == 0) continue;
         StartRole("assistant");
@@ -113,10 +147,11 @@ internal static class AnthropicRequest {
         continue;
       }
       string nextRole = message.Role == ChatRole.Assistant ? "assistant" : "user";
-      foreach (AIContent part in message.Contents) {
+      for (int j = 0; j < message.Contents.Count; j++) {
+        AIContent part = message.Contents[j];
         if (part is TextContent { Text.Length: 0 }) continue;
         StartRole(nextRole);
-        WritePart(writer, part);
+        WritePart(writer, part, latest == (i, j) || previous == (i, j));
       }
     }
     if (role is null) throw Invalid("Anthropic requests require conversation messages");
@@ -139,13 +174,13 @@ internal static class AnthropicRequest {
     }
   }
 
-  private static void WritePart(Utf8JsonWriter writer, AIContent part) {
+  private static void WritePart(Utf8JsonWriter writer, AIContent part, bool cacheBreakpoint = false) {
     switch (part) {
       case TextContent text:
-        WriteText(writer, text.Text);
+        WriteText(writer, text.Text, cacheBreakpoint);
         break;
       case DataContent image:
-        WriteImage(writer, image);
+        WriteImage(writer, image, cacheBreakpoint);
         break;
       case FunctionCallContent { InformationalOnly: false, Exception: null } call when
           !string.IsNullOrWhiteSpace(call.CallId) && !string.IsNullOrWhiteSpace(call.Name):
@@ -158,14 +193,14 @@ internal static class AnthropicRequest {
         writer.WriteEndObject();
         break;
       case FunctionResultContent result when !string.IsNullOrWhiteSpace(result.CallId):
-        WriteResult(writer, result);
+        WriteResult(writer, result, cacheBreakpoint);
         break;
       default:
         throw Invalid("unsupported Anthropic message content");
     }
   }
 
-  private static void WriteResult(Utf8JsonWriter writer, FunctionResultContent result) {
+  private static void WriteResult(Utf8JsonWriter writer, FunctionResultContent result, bool cacheBreakpoint) {
     writer.WriteStartObject();
     writer.WriteString("type", "tool_result");
     writer.WriteString("tool_use_id", result.CallId);
@@ -181,6 +216,7 @@ internal static class AnthropicRequest {
       string? text = result.Result as string ?? (result.Result is null ? null : JsonSerializer.Serialize(result.Result));
       if (text is { Length: > 0 }) writer.WriteString("content", text);
     }
+    if (cacheBreakpoint) WriteCacheBreakpoint(writer);
     writer.WriteEndObject();
   }
 
@@ -198,7 +234,7 @@ internal static class AnthropicRequest {
     writer.WriteEndObject();
   }
 
-  private static void WriteImage(Utf8JsonWriter writer, DataContent image) {
+  private static void WriteImage(Utf8JsonWriter writer, DataContent image, bool cacheBreakpoint) {
     writer.WriteStartObject();
     writer.WriteString("type", "image");
     writer.WriteStartObject("source");
@@ -206,6 +242,7 @@ internal static class AnthropicRequest {
     writer.WriteString("media_type", image.MediaType);
     writer.WriteBase64String("data", image.Data.Span);
     writer.WriteEndObject();
+    if (cacheBreakpoint) WriteCacheBreakpoint(writer);
     writer.WriteEndObject();
   }
 

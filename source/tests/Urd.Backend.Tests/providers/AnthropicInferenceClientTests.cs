@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using Urd.Core.Providers;
 using Xunit;
@@ -96,7 +97,8 @@ public sealed class AnthropicInferenceClientTests {
     AssertEphemeralBreakpoint(tools[1]);
     JsonElement userContent = root.GetProperty("messages")[0].GetProperty("content");
     Assert.Equal("AQID", userContent[1].GetProperty("source").GetProperty("data").GetString());
-    Assert.All(userContent.EnumerateArray(), block => Assert.False(block.TryGetProperty("cache_control", out _)));
+    Assert.False(userContent[0].TryGetProperty("cache_control", out _));
+    AssertEphemeralBreakpoint(userContent[1]);
     Assert.False(root.TryGetProperty("cache_control", out _));
 
     Assert.Equal("agent", handler.Requests[1].Initiator);
@@ -118,7 +120,7 @@ public sealed class AnthropicInferenceClientTests {
     Assert.Equal("tool_result", resultBlock.GetProperty("type").GetString());
     Assert.Equal(call.CallId, resultBlock.GetProperty("tool_use_id").GetString());
     Assert.True(resultBlock.GetProperty("is_error").GetBoolean());
-    Assert.False(resultBlock.TryGetProperty("cache_control", out _));
+    AssertEphemeralBreakpoint(resultBlock);
     Assert.Equal("image/png", resultBlock.GetProperty("content")[1].GetProperty("source").GetProperty("media_type").GetString());
     Assert.All(resultBlock.GetProperty("content").EnumerateArray(),
         block => Assert.False(block.TryGetProperty("cache_control", out _)));
@@ -154,8 +156,67 @@ public sealed class AnthropicInferenceClientTests {
     Assert.Equal(tools, root.TryGetProperty("tools", out var toolBlocks));
     if (conversation && system) AssertEphemeralBreakpoint(Assert.Single(systemBlocks.EnumerateArray()));
     if (conversation && tools) AssertEphemeralBreakpoint(Assert.Single(toolBlocks.EnumerateArray()));
-    if (!conversation || !system && !tools)
-      Assert.DoesNotContain("cache_control", root.GetRawText(), StringComparison.Ordinal);
+    JsonElement userBlock = Assert.Single(root.GetProperty("messages")[0].GetProperty("content").EnumerateArray());
+    if (conversation) AssertEphemeralBreakpoint(userBlock);
+    else Assert.DoesNotContain("cache_control", root.GetRawText(), StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task ConversationBreakpointMovesAcrossGrowingHistory() {
+    using var handler = new FakeHandler(Replies(
+        new FixtureStream(messageStart + textBlock + End()),
+        new FixtureStream(messageStart + textBlock + End()),
+        new FixtureStream(messageStart + textBlock + End())));
+    using var transport = new HttpClient(handler);
+    var client = new AnthropicInferenceClient(transport);
+    ProviderState state = State();
+    ChatOptions options = Options();
+    options.Instructions = "stable instruction";
+    options.AdditionalProperties = new() { [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid() };
+    ChatMessage[] first = [new(ChatRole.User, "first question")];
+    // The first write falls outside the newest breakpoint's 20-block lookback.
+    ChatMessage[] second = [.. first, new(ChatRole.Assistant, "first answer"),
+      new(ChatRole.User, Enumerable.Range(0, 20).Select(i => (AIContent)new TextContent($"part {i}")).ToArray()),
+      new(ChatRole.User, [new DataContent(png, "image/png")])];
+    ChatMessage[] third = [.. second, new(ChatRole.Assistant, "second answer"),
+      new(ChatRole.User, "third question"), new(ChatRole.User, "")];
+
+    await CollectAsync(client, state, first, options);
+    await CollectAsync(client, state, second, options);
+    await CollectAsync(client, state, third, options);
+
+    using var firstBody = JsonDocument.Parse(handler.Requests[0].Body);
+    using var secondBody = JsonDocument.Parse(handler.Requests[1].Body);
+    using var thirdBody = JsonDocument.Parse(handler.Requests[2].Body);
+    JsonElement firstRoot = firstBody.RootElement;
+    JsonElement secondRoot = secondBody.RootElement;
+    JsonElement thirdRoot = thirdBody.RootElement;
+    foreach (string property in new[] { "system", "tools" }) {
+      JsonElement stable = firstRoot.GetProperty(property);
+      AssertEphemeralBreakpoint(Assert.Single(stable.EnumerateArray()));
+      Assert.Equal(stable.GetRawText(), secondRoot.GetProperty(property).GetRawText());
+      Assert.Equal(stable.GetRawText(), thirdRoot.GetProperty(property).GetRawText());
+    }
+    JsonElement firstMessages = firstRoot.GetProperty("messages");
+    JsonElement secondMessages = secondRoot.GetProperty("messages");
+    JsonElement thirdMessages = thirdRoot.GetProperty("messages");
+    JsonElement firstBlock = firstMessages[0].GetProperty("content")[0];
+    Assert.Equal("text", firstBlock.GetProperty("type").GetString());
+    AssertEphemeralBreakpoint(firstBlock);
+    Assert.Equal(firstMessages[0].GetRawText(), secondMessages[0].GetRawText());
+    Assert.Equal(WithoutBreakpoint(firstBlock), thirdMessages[0].GetProperty("content")[0].GetRawText());
+    Assert.Equal(secondMessages[1].GetRawText(), thirdMessages[1].GetRawText());
+    Assert.False(secondMessages[1].GetProperty("content")[0].TryGetProperty("cache_control", out _));
+    JsonElement secondContent = secondMessages[2].GetProperty("content");
+    Assert.Equal(21, secondContent.GetArrayLength());
+    Assert.All(secondContent.EnumerateArray().Take(20), block => Assert.False(block.TryGetProperty("cache_control", out _)));
+    Assert.Equal("image", secondContent[20].GetProperty("type").GetString());
+    AssertEphemeralBreakpoint(secondContent[20]);
+    Assert.Equal(secondMessages[2].GetRawText(), thirdMessages[2].GetRawText());
+    Assert.False(thirdMessages[3].GetProperty("content")[0].TryGetProperty("cache_control", out _));
+    JsonElement lastBlock = Assert.Single(thirdMessages[4].GetProperty("content").EnumerateArray());
+    Assert.Equal("text", lastBlock.GetProperty("type").GetString());
+    AssertEphemeralBreakpoint(lastBlock);
   }
 
   [Theory]
@@ -272,8 +333,14 @@ public sealed class AnthropicInferenceClientTests {
     Assert.Contains("[redacted]", error.Message, StringComparison.Ordinal);
   }
 
+  private static string WithoutBreakpoint(JsonElement block) {
+    var copy = JsonNode.Parse(block.GetRawText())!.AsObject();
+    Assert.True(copy.Remove("cache_control"));
+    return copy.ToJsonString();
+  }
+
   private static void AssertEphemeralBreakpoint(JsonElement block) {
-    JsonElement control = block.GetProperty("cache_control");
+    Assert.True(block.TryGetProperty("cache_control", out var control), $"Missing breakpoint: {block.GetRawText()}");
     Assert.Equal("type", Assert.Single(control.EnumerateObject()).Name);
     Assert.Equal("ephemeral", control.GetProperty("type").GetString());
   }

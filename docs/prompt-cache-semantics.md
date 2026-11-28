@@ -57,14 +57,18 @@ do not inherit this behavior. The identifier is a provider-facing correlation or
 affinity hint, not authentication, a cache guarantee, a cross-route key or a
 billing entitlement. Do not reuse it across account or project boundaries.
 
-On Copilot’s Anthropic Messages route, conversation requests opt in with ephemeral
-breakpoints on the last tool definition and the last system text block, when present.
-The tools precede the system text in the cache prefix, so an unchanged tool list can
-still be reused if system text changes. Urd does not send a session ID or mark chat
-history, tool results or signed thinking. Auxiliary requests do not opt in.
+On Copilot’s Anthropic Messages route, conversation requests mark the last tool
+and system blocks and the last eligible block (text, image or tool result) in each
+of the two most recent user messages on the wire. The tools precede the system text
+in the cache prefix, so unchanged tools can still be reused if the system text changes.
+The earlier history breakpoint keeps a previous write discoverable even when a new
+turn adds more blocks than the latest breakpoint can look back. Urd sends at most
+four ephemeral breakpoints and leaves assistant replay (including signed thinking)
+untouched. It does not send a session ID or opt auxiliary requests into caching.
 [Anthropic documents](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
-a five-minute default lifetime and model-specific minimum prefix sizes. Copilot’s
-actual cache behavior has not been verified live.
+a five-minute default lifetime, model-specific minimum prefix sizes and a 20-block
+lookback for finding earlier writes. Live Copilot tests confirmed writes and reads at
+the fixed prefix; growing-history reuse has not yet been verified live.
 
 Other providers and routes have their own cache semantics. Do not generalize a
 ChatGPT-plan observation to API-key, custom, or other provider traffic without

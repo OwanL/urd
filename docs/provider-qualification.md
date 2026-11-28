@@ -189,9 +189,12 @@ retires the socket before sending after two minutes idle. This local reuse limit
 a guarantee about when the provider closes a connection.
 Reopen starts from durable history, not a socket handle. Auxiliary calls and other
 routes stay on HTTP. Handshake failure before inference selects HTTPS for the run.
-A socket connection loss during inference fails the current request without replay.
-The next eligible run for the same open conversation and provider connection uses
-HTTPS; later runs prefer a fresh WebSocket again. The fallback is not saved to disk.
+If the socket drops before the model stream starts, Urd drains the failed attempt and
+retries the model request over HTTPS in the same run. It sends full input, including saved
+tool results, without rerunning tools. The remaining requests in that run use HTTPS.
+After the stream starts, a socket loss still fails the current request without replay, and
+the next eligible run in that conversation uses HTTPS instead. Neither fallback is saved
+to disk; later runs prefer a fresh WebSocket again.
 
 Offline managed-session tests exercise a namespaced tool loop, reopening with a
 fresh socket, partial streams, cancellation and stale completions without tool

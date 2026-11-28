@@ -96,6 +96,8 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGp
     return new HttpClient(new TurnHandler(this, observeTerminal), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
   }
 
+  internal void UseHttps() => httpOnly = true;
+
   internal void ScheduleHttpFallback(ProviderState state) => fallback?.Schedule(state);
 
   internal void EndTurn(bool accepted) {

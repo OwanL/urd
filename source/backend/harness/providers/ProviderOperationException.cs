@@ -28,6 +28,8 @@ public sealed class ProviderOperationException : Exception {
   internal bool IsRetryableRateLimit { get; private init; }
   internal bool IsPreStreamServiceUnavailable { get; private init; }
   internal bool IsSocketConnectionLost { get; private init; }
+  internal bool RetrySocketOnHttps { get; set; }
+  internal ProviderDiagnostic? SocketRecovery { get; set; }
   internal ProviderDiagnostic.Cause? DiagnosticCause { get; private init; }
 
   internal static ProviderOperationException FromProviderError(Exception error,
@@ -55,7 +57,7 @@ public sealed class ProviderOperationException : Exception {
         (cause.HttpRequestError == nameof(HttpRequestError.ConnectionError) || cause.SocketError is not null || cause.WebSocketError is not null ||
          cause.WebSocketReceiveFailure is "PeerClosed" or "TransportRead"))
       return new(ProviderFailure.ProviderUnavailable,
-          "The ChatGPT connection was lost. The request may have been processed. Check the conversation before sending another message.") {
+          "The ChatGPT connection was lost. The request may have been processed.") {
         DiagnosticCause = cause,
         IsSocketConnectionLost = true
       };

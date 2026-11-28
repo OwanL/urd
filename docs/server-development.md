@@ -91,9 +91,11 @@ capped at 1 MiB. Provider entries distinguish HTTP from WebSocket, include the r
 stage, and record an HTTP status only if one was received. If available, they include
 safe exception categories such as DNS failure or connection reset. ChatGPT WebSocket
 failures record whether the socket was reused and the numeric peer close code when
-available, not the close reason. The log does not contain request bodies, chat text,
-headers, URLs, or provider exception messages. It cannot see requests that never reach
-Urd, including browser-side connection failures.
+available, not the close reason. A dropped socket records whether Urd will retry on HTTPS
+or skip the retry because the model stream already started. A `provider-recovery` entry
+with the same recovery ID records whether the HTTPS request succeeded, failed or was cancelled.
+The log does not contain request bodies, chat text, headers, URLs, or provider exception
+messages. It cannot see requests that never reach Urd, including browser-side connection failures.
 Ctrl+C requests graceful shutdown. The run returns successfully only after its HTTP
 and Core shutdown operations both finish; it has no forced cleanup timeout.
 

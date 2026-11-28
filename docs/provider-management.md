@@ -209,7 +209,14 @@ Any model inference request that receives an explicit HTTP 503 before any stream
 one retry after a random delay of 500–999 ms, or longer if `Retry-After` requires it. If
 `Retry-After` exceeds two seconds or the retry also returns a 503, the caller handles the failure
 as usual (for example, prepass falls back). The same rule applies to chat, compaction, prepass
-and model tests. It does not retry connection failures, partial streams, authentication or catalog reads.
+and model tests. This policy does not retry connection failures, partial streams, authentication or catalog reads.
+
+If a ChatGPT WebSocket drops before the model stream starts, Urd switches the current run
+to HTTPS and retries that model request once with the usual HTTP retry rules. The lost attempt may also have reached
+ChatGPT and counted against usage. Urd resends only model input, including any saved tool
+results; it does not rerun tools or submit a new chat message. After the stream has started,
+Urd keeps partial output and does not retry the request. The next eligible run in that chat
+uses HTTPS instead.
 
 ChatGPT maps system instructions to `developer` messages at the request boundary; the plan
 Responses endpoint rejects `system` messages. Saved starting context and other routes keep

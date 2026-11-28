@@ -38,26 +38,47 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         if (!await stream.MoveNextAsync().ConfigureAwait(false))
           break;
       } catch (ProviderOperationException failure) when (!cancellationToken.IsCancellationRequested) {
-        // The current send is uncertain. Change transport only for later work, never replay it.
-        if (failure.IsSocketConnectionLost)
-          socketRun?.ScheduleHttpFallback(state);
-        Report(state.Connection, sessionId, progress.Transport, progress.Stage, failure.Failure, failure.DiagnosticCause, progress);
+        ReportFailure(state, sessionId, progress, socketRun, failure);
         throw;
       }
       yield return stream.Current;
     }
   }
 
-  private void Report(ProviderConnection connection, Guid? sessionId, string transport, string stage,
-      ProviderFailure failure, ProviderDiagnostic.Cause? cause, InferenceStreamProgress? progress = null) =>
-      diagnose?.Invoke(new(connection.Route, connection.Id, sessionId, transport, stage, failure,
+  private void ReportFailure(ProviderState state, Guid? sessionId, InferenceStreamProgress progress,
+      ChatGptSocketRun? socketRun, ProviderOperationException failure) {
+    ProviderRecovery? recovery = null;
+    if (failure.IsSocketConnectionLost && socketRun is not null) {
+      if (progress.StreamStarted) {
+        socketRun.ScheduleHttpFallback(state);
+        recovery = ProviderRecovery.SkippedAfterStreamStarted;
+      } else {
+        socketRun.UseHttps();
+        failure.RetrySocketOnHttps = true;
+        recovery = ProviderRecovery.RetryingOnHttps;
+      }
+    }
+    if (diagnose is null)
+      return;
+    ProviderDiagnostic diagnostic = CreateDiagnostic(state.Connection, sessionId, progress.Transport, progress.Stage,
+        failure.Failure, failure.DiagnosticCause, progress) with { Recovery = recovery };
+    if (failure.RetrySocketOnHttps) {
+      diagnostic = diagnostic with { RecoveryId = Guid.NewGuid() };
+      failure.SocketRecovery = diagnostic;
+    }
+    diagnose(diagnostic);
+  }
+
+  private static ProviderDiagnostic CreateDiagnostic(ProviderConnection connection, Guid? sessionId, string transport,
+      string stage, ProviderFailure failure, ProviderDiagnostic.Cause? cause, InferenceStreamProgress? progress = null) =>
+      new(connection.Route, connection.Id, sessionId, transport, stage, failure,
           cause?.HttpStatus, cause?.ExceptionType, cause?.HttpRequestError, cause?.SocketError,
           cause?.WebSocketError, cause?.WebSocketReceiveFailure) {
         WireTerminal = progress?.WireTerminal,
         SdkTerminal = progress?.SdkTerminal,
         WebSocketCloseStatus = cause?.WebSocketCloseStatus,
         WebSocketReused = progress?.WebSocketReused
-      });
+      };
 
   private async IAsyncEnumerable<ChatResponseUpdate> ReadExchangeAsync(ProviderState state,
       IEnumerable<ChatMessage> messages, ChatOptions options, ProviderCancellation readStop,
@@ -88,9 +109,9 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
             && state.Connection.Api == LlmApi.OpenAIResponses && state.Connection.Authentication == AuthenticationMethod.OAuth
             && state.Connection.Endpoint == openAIEndpoint) {
           turnClient = await socketRun.OpenTurnAsync(state, id, connectSocket, cancellationToken,
-              diagnose is null ? null : error => Report(state.Connection, sessionId, "websocket", "handshake-fallback",
-                  ProviderFailure.ProviderUnavailable, ProviderDiagnostic.Describe(error, null)),
-              diagnose is null ? null : terminal => progress.WireTerminal = terminal).ConfigureAwait(false);
+              diagnose is null ? null : error => diagnose(CreateDiagnostic(state.Connection, sessionId, "websocket",
+                  "handshake-fallback", ProviderFailure.ProviderUnavailable, ProviderDiagnostic.Describe(error, null))),
+              terminal => progress.WireTerminal = terminal).ConfigureAwait(false);
           if (turnClient is not null) {
             progress.Transport = "websocket";
             progress.WebSocketReused = socketRun.ReusedConnection;

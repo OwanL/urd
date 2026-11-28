@@ -1,5 +1,4 @@
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
-import "../controls/range-input.css";
 import "./settings-slider.css";
 
 interface SettingsSliderProps {
@@ -51,7 +50,6 @@ export function SettingsSlider({
         ref={slider}
         id={id}
         type="range"
-        class="range-input"
         min={min}
         max={max}
         step={step}

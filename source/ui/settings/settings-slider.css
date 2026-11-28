@@ -5,6 +5,20 @@
   gap: 4px 12px;
   min-width: 0;
 }
+.settings-slider input {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.settings-slider input:disabled {
+  cursor: default;
+}
+.settings-slider input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .settings-slider-value {
   min-width: 12ch;
   color: var(--text-secondary);

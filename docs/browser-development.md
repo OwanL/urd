@@ -107,10 +107,9 @@ active run and its pending input. The composer keeps its model
 and reasoning pickers and Send/Continue visible on one row at every width. Stop appears only
 while work is active and is disabled while stopping. More options holds session details; these
 never crowd or wrap the toolbar.
-Right-click a chat tab or press Shift+F10 on it and choose **Snooze…**. Adjust the day, hour and
-minute sliders by dragging or using the arrow keys. The picker defaults to 9:00 am local time
-tomorrow and shows the return time before you confirm. Only idle chats with no pending work can
-be snoozed.
+Right-click a chat tab or press Shift+F10 on it and choose **Snooze…**. Scroll or drag the day,
+hour and minute wheels, or use the arrow keys. The wheels default to 9:00 am local time tomorrow
+and show the return time before you confirm. Only idle chats with no pending work can be snoozed.
 History, drafts and local tab order are retained.
 The header moon lists snoozed chats and lets you restore them early. The deadline survives a
 restart; a returning tab is not selected or focused, and no work starts.

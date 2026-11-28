@@ -2,14 +2,13 @@ import type { RefObject } from "preact";
 import { useRef, useState } from "preact/hooks";
 import { Popover } from "../../controls/Popover.tsx";
 import { initialSnooze, maximumSnoozeMinutes, minuteMs, returnTime } from "./SnoozeDuration.ts";
-import "../../controls/range-input.css";
+import { SnoozeWheel } from "./SnoozeWheel.tsx";
 import "./snooze.css";
 
-const minutesPerDay = 24 * 60;
 const units = [
-  { label: "Days", minutesPerUnit: minutesPerDay, maximum: maximumSnoozeMinutes / minutesPerDay },
-  { label: "Hours", minutesPerUnit: 60, maximum: 23 },
-  { label: "Minutes", minutesPerUnit: 1, maximum: 59 },
+  { label: "Days", step: 1440, cycle: 366 },
+  { label: "Hours", step: 60, cycle: 24 },
+  { label: "Minutes", step: 1, cycle: 60 },
 ];
 
 export function SnoozePicker({
@@ -61,34 +60,24 @@ export function SnoozePicker({
       initialFocus={submitButton}
       onClose={onClose}
     >
-      <div class="snooze-sliders">
-        {units.map(({ label, minutesPerUnit, maximum }) => {
-          const value = Math.floor(minutes / minutesPerUnit) % (maximum + 1);
-          const max =
-            minutes === maximumSnoozeMinutes && minutesPerUnit < minutesPerDay ? 0 : maximum;
-          return (
-            <label class="snooze-unit" key={label}>
-              <span>{label}</span>
-              <input
-                class="range-input"
-                type="range"
-                min={0}
-                max={max}
-                step={1}
-                value={value}
-                disabled={pending || max === 0}
-                onInput={(event) => {
-                  const delta = (event.currentTarget.valueAsNumber - value) * minutesPerUnit;
-                  setMinutes(Math.min(maximumSnoozeMinutes, minutes + delta));
-                  setError(null);
-                }}
-              />
-              <span class="snooze-unit-value" aria-hidden="true">
-                {value}
-              </span>
-            </label>
-          );
-        })}
+      <div class="snooze-labels" aria-hidden="true">
+        {units.map(({ label }) => (
+          <span key={label}>{label}</span>
+        ))}
+      </div>
+      <div class="snooze-wheels">
+        {units.map((unit) => (
+          <SnoozeWheel
+            key={unit.label}
+            {...unit}
+            minutes={minutes}
+            disabled={pending}
+            adjust={(delta) => {
+              setError(null);
+              setMinutes((value) => Math.min(maximumSnoozeMinutes, Math.max(0, value + delta)));
+            }}
+          />
+        ))}
       </div>
       <div class="snooze-footer">
         <output>

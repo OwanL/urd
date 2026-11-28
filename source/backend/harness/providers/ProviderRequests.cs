@@ -12,7 +12,7 @@ internal sealed class ProviderRequests(
     AsyncLock gate, ProviderStorage storage, ModelSettingsStorage modelSettings, OpenAIInferenceClient inference,
     AnthropicInferenceClient anthropic, Func<Guid, long, CancellationToken, Task<ProviderState>> getCredentials,
     Action throwIfStopping, Action<ProviderState> ensureAvailable, Action<ProviderState> requireCurrentGrant,
-    UsageStorage usage, ModelPriceCatalog? prices, TimeProvider retryClock) {
+    UsageStorage usage, ModelPriceCatalog? prices, TimeProvider retryClock, Action<ProviderDiagnostic>? diagnose) {
   private readonly List<ProviderRequest> requests = [];
 
   internal async Task<T> RunRequestAsync<T>(Guid connectionId,
@@ -38,6 +38,7 @@ internal sealed class ProviderRequests(
         Timeout.InfiniteTimeSpan, expectedBinding);
     ChatResponseUpdate? completion = null;
     ProviderState? completedState = null;
+    ProviderDiagnostic? socketRecovery = null;
     try {
       CancellationToken token = request.Cancellation.Token;
       IReadOnlyList<ChatMessage> input = messages as IReadOnlyList<ChatMessage> ?? messages.ToArray();
@@ -62,6 +63,8 @@ internal sealed class ProviderRequests(
               rejected = failure;
               if (rejected?.IsRetryableRateLimit == true)
                 rateLimitRetry ??= new(retryClock);
+              if (rejected?.RetrySocketOnHttps == true)
+                socketRecovery = rejected.SocketRecovery;
               break;
             }
             ChatResponseUpdate update = stream.Current;
@@ -81,6 +84,8 @@ internal sealed class ProviderRequests(
           completedState = state;
           break;
         }
+        if (rejected.RetrySocketOnHttps)
+          continue; // The run now uses HTTPS; usage tracks the lost attempt separately.
         // Keep the original provider reservation through backoff; Stop and provider changes cancel it.
         if (rejected.IsRetryableRateLimit) {
           await rateLimitRetry!.WaitAsync(rejected.RetryAfter, publishRetry, token);
@@ -90,10 +95,29 @@ internal sealed class ProviderRequests(
         }
       }
     } finally {
-      await FinishRequestAsync(request, completedState, cancellationToken);
+      if (socketRecovery is null) {
+        await FinishRequestAsync(request, completedState, cancellationToken);
+      } else {
+        await FinishSocketRecoveryAsync(request, completedState, socketRecovery, cancellationToken);
+      }
     }
     // No executable calls or native-context completion escape before the manager accepts the result.
     yield return completion;
+  }
+
+  private async Task FinishSocketRecoveryAsync(ProviderRequest request, ProviderState? completedState,
+      ProviderDiagnostic socketRecovery, CancellationToken cancellationToken) {
+    bool cancelled = request.Cancellation.Token.IsCancellationRequested;
+    ProviderRecovery outcome = ProviderRecovery.HttpsRetryFailed;
+    try {
+      await FinishRequestAsync(request, completedState, cancellationToken);
+      if (completedState is not null)
+        outcome = ProviderRecovery.HttpsRetrySucceeded;
+    } finally {
+      if (outcome == ProviderRecovery.HttpsRetryFailed && (cancelled || cancellationToken.IsCancellationRequested))
+        outcome = ProviderRecovery.HttpsRetryCancelled;
+      diagnose?.Invoke(socketRecovery with { Recovery = outcome });
+    }
   }
 
   internal async Task<ProviderModelTestResult> TestCopilotModelAsync(ProviderState state, string modelId, CancellationToken token) {
@@ -167,7 +191,7 @@ internal sealed class ProviderRequests(
     try {
       return (await stream.MoveNextAsync(), null);
     } catch (ProviderOperationException failure) when (!observed &&
-        (failure.IsRetryableRateLimit || canRetryUnavailable && ServiceUnavailableRetry.CanRetry(failure))) {
+        (failure.RetrySocketOnHttps || failure.IsRetryableRateLimit || canRetryUnavailable && ServiceUnavailableRetry.CanRetry(failure))) {
       return (false, failure);
     } catch (ProviderOperationException failure) when (imageModel is not null && failure.Failure == ProviderFailure.ImageInputUnsupported) {
       using var held = await gate.AcquireAsync(cancellationToken);

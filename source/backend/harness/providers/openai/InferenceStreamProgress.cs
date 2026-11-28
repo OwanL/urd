@@ -14,6 +14,7 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
   internal bool? WebSocketReused { get; set; }
   internal ProviderStreamTerminal? WireTerminal { get; set; }
   internal ProviderStreamTerminalKind? SdkTerminal { get; set; }
+  internal bool StreamStarted => receivedUpdate || WireTerminal is not null;
   internal string Stage => (httpStatus is not null, receivedUpdate) switch {
     (_, true) => "stream",
     (true, false) => "first-stream-event",

@@ -102,7 +102,9 @@ internal static class Program {
       if (createClient is null && createProviders is null)
         prices = ModelPriceCatalog.Open(options.DataRoot);
       providers = createProviders?.Invoke(store, CallbackUri) ?? new ProviderManager(store, CallbackUri, prices,
-          diagnostic => errorLog.Write("provider-failure", diagnostic));
+          diagnostic => errorLog.Write(diagnostic.Recovery is ProviderRecovery.HttpsRetrySucceeded
+              or ProviderRecovery.HttpsRetryFailed or ProviderRecovery.HttpsRetryCancelled
+                ? "provider-recovery" : "provider-failure", diagnostic));
       var preferences = new PreferenceManager(store);
       if (warmInstructions)
         store.WarmInstructionResources();

@@ -11,6 +11,8 @@ public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, 
   public ProviderStreamTerminalKind? SdkTerminal { get; init; }
   public int? WebSocketCloseStatus { get; init; }
   public bool? WebSocketReused { get; init; }
+  public Guid? RecoveryId { get; init; }
+  public ProviderRecovery? Recovery { get; init; }
 
   internal sealed record Cause(int? HttpStatus, string? ExceptionType, string? HttpRequestError,
       string? SocketError, string? WebSocketError, string? WebSocketReceiveFailure, int? WebSocketCloseStatus);
@@ -50,4 +52,12 @@ public sealed record ProviderDiagnostic(ProviderRoute Route, Guid ConnectionId, 
     return new(status, exceptionType, httpRequestError, socketError, webSocketError, webSocketReceiveFailure,
         webSocketCloseStatus);
   }
+}
+
+public enum ProviderRecovery {
+  RetryingOnHttps,
+  SkippedAfterStreamStarted,
+  HttpsRetrySucceeded,
+  HttpsRetryFailed,
+  HttpsRetryCancelled
 }

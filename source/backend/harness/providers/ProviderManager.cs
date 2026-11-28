@@ -58,7 +58,7 @@ public sealed class ProviderManager : IDisposable {
     this.retryClock = retryClock ?? TimeProvider.System;
     copilotModels = new(client);
     requests = new(gate, storage, modelSettings, new(client, connectSocket: connectSocket, diagnose: diagnose), new(client),
-        GetCredentialsAsync, ThrowIfStopping, EnsureAvailable, RequireCurrentGrant, store.Usage, prices, this.retryClock);
+        GetCredentialsAsync, ThrowIfStopping, EnsureAvailable, RequireCurrentGrant, store.Usage, prices, this.retryClock, diagnose);
     signIns = new(storage, authentication, gate, callbackUri, id => requests.Cancel(id), copilot, RefreshModelCatalogAsync);
   }
 

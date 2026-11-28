@@ -382,37 +382,47 @@ public sealed class ProviderSessionExecutionTests {
     }
   }
 
+  public enum ChatGptSocketScenario { Healthy, PartialStream, Recovered, HttpsFailed, HttpsCancelled }
+
   [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task ChatGptNamespacedToolLoopUsesSocketContinuation(bool failBeforeCompletion) {
+  [InlineData(ChatGptSocketScenario.Healthy)]
+  [InlineData(ChatGptSocketScenario.PartialStream)]
+  [InlineData(ChatGptSocketScenario.Recovered)]
+  [InlineData(ChatGptSocketScenario.HttpsFailed)]
+  [InlineData(ChatGptSocketScenario.HttpsCancelled)]
+  public async Task ChatGptNamespacedToolLoopUsesSocketContinuation(ChatGptSocketScenario scenario) {
+    bool partialStream = scenario == ChatGptSocketScenario.PartialStream;
+    bool lostReusedSocket = scenario is not (ChatGptSocketScenario.Healthy or ChatGptSocketScenario.PartialStream);
+    bool httpsCancelled = scenario == ChatGptSocketScenario.HttpsCancelled;
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();
     string call = ProviderModelStreams.Call.Replace("\"name\":\"lookup\"", "\"namespace\":\"urd\",\"name\":\"lookup\"");
     string reasoning = ProviderModelStreams.Reasoning.Replace("\"summary\":[]", "\"summary\":[{\"type\":\"summary_text\",\"text\":\"thought\"}]");
     string firstStream = ReorderCompletedOutput(ProviderModelStreams.Responses([ProviderModelStreams.Message, reasoning, call],
-        terminal: failBeforeCompletion ? null : "response.completed"));
+        terminal: partialStream ? null : "response.completed"));
     string doneStream = ProviderModelStreams.Responses(
         [ProviderModelStreams.Message.Replace("hello", "done").Replace("msg_fixture", "msg_done")], text: "done")
         .Replace("resp_fixture", "resp_done");
     string followupStream = doneStream.Replace("resp_done", "resp_followup").Replace("msg_done", "msg_followup");
-    using var https = new ScriptedOpenAIHandler(doneStream);
+    string httpsStream = scenario is ChatGptSocketScenario.HttpsFailed or ChatGptSocketScenario.HttpsCancelled ? "" : doneStream;
+    using var https = new ScriptedOpenAIHandler(httpsStream) { HoldAtEnd = httpsCancelled };
     using var transport = new ChatGptLoopTransport(identity, https, https);
     using var store = UrdStore.Open(database.Path);
     var sockets = new List<LoopSocket>();
+    List<ProviderDiagnostic> diagnostics = [];
     var handshakes = new List<(string Token, Guid Session)>();
     Task<WebSocket> Connect(string token, Guid sessionId, CancellationToken cancellation) {
       cancellation.ThrowIfCancellationRequested();
       handshakes.Add((token, sessionId));
       string[] streams = [followupStream];
       if (sockets.Count == 0)
-        streams = failBeforeCompletion ? [firstStream] : [firstStream, doneStream];
+        streams = partialStream || lostReusedSocket ? [firstStream] : [firstStream, doneStream];
       var socket = new LoopSocket(streams);
       sockets.Add(socket);
       return Task.FromResult<WebSocket>(socket);
     }
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer,
-        connectSocket: Connect);
+        connectSocket: Connect, diagnose: diagnostics.Add);
     PrimarySession? session = null;
     IChatClient? client = null;
     LlmSelection selection = null!;
@@ -431,12 +441,45 @@ public sealed class ProviderSessionExecutionTests {
       SessionRecord record = store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)!);
       selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
       session = new(record, store, _ => client, tools);
-      SessionExecutionResult result = await Send(session, "go");
+      Task<SessionExecutionResult> run = Send(session, "go");
+      if (httpsCancelled) {
+        await https.ReachedEnd.Task.WaitAsync(TestTimeout);
+        await session.StopExecutionAsync().WaitAsync(TestTimeout);
+      }
+      SessionExecutionResult result = await run;
       Assert.Single(sockets);
       Assert.Equal(("synthetic-access-1", record.Id), Assert.Single(handshakes));
+      if (lostReusedSocket) {
+        var (execution, recoveryOutcome) = scenario switch {
+          ChatGptSocketScenario.HttpsFailed => (ExecutionOutcome.Failed, ProviderRecovery.HttpsRetryFailed),
+          ChatGptSocketScenario.HttpsCancelled => (ExecutionOutcome.Cancelled, ProviderRecovery.HttpsRetryCancelled),
+          _ => (ExecutionOutcome.Completed, ProviderRecovery.HttpsRetrySucceeded)
+        };
+        Assert.Equal(execution, result.Outcome);
+        ProviderDiagnostic[] recovery = diagnostics.Where(entry => entry.Recovery is not null).ToArray();
+        Assert.Equal([ProviderRecovery.RetryingOnHttps, recoveryOutcome], recovery.Select(entry => entry.Recovery));
+        Assert.NotNull(recovery[0].RecoveryId);
+        Assert.Equal(recovery[0].RecoveryId, recovery[1].RecoveryId);
+        Assert.True(recovery[0].WebSocketReused);
+        Assert.Equal(1, effects);
+        Assert.Equal(2, sockets[0].Requests.Count);
+        Assert.True(sockets[0].Disposed);
+        ScriptedOpenAIRequest retry = Assert.Single(transport.Requests);
+        Assert.Equal("https", retry.Uri.Scheme);
+        using var body = JsonDocument.Parse(retry.Body);
+        Assert.Equal(["go"], UserInputs(body.RootElement));
+        Assert.Contains(body.RootElement.GetProperty("input").EnumerateArray(),
+            item => item.TryGetProperty("type", out JsonElement type) && type.GetString() == "function_call_output"
+                && item.GetProperty("call_id").GetString() == "call_fixture");
+        Assert.Equal(ExecutionOutcome.Completed, (await Send(session, "after HTTPS")).Outcome);
+        Assert.Equal(2, sockets.Count);
+        Assert.Single(transport.Requests);
+        return;
+      }
       Assert.Empty(transport.Requests);
-      if (failBeforeCompletion) {
+      if (partialStream) {
         Assert.Equal(ExecutionOutcome.Failed, result.Outcome);
+        Assert.Equal(ProviderRecovery.SkippedAfterStreamStarted, Assert.Single(diagnostics).Recovery);
         Assert.Contains("The request may have been processed.", (await session.ReadSnapshotAsync()).LastSettlement?.Error,
             StringComparison.Ordinal);
         Assert.Equal(0, effects);

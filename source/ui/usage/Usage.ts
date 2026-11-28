@@ -26,6 +26,8 @@ export interface UsageTokens {
   cachedInputTokens: number | null;
   cacheWrite30mTokens: number | null;
   cacheWrite12hTokens: number | null;
+  cacheWrite5mTokens?: number | null;
+  cacheWrite1hTokens?: number | null;
   reasoningTokens?: number | null;
   totalTokens?: number | null;
 }
@@ -40,10 +42,14 @@ export interface UsageRates {
   cachedOutput?: number | null;
   cacheWrite30m?: number | null;
   cacheWrite12h?: number | null;
+  cacheWrite5m?: number | null;
+  cacheWrite1h?: number | null;
   longContextThreshold?: number | null;
   longInput?: number | null;
   longOutput?: number | null;
   longCachedInput?: number | null;
+  longCacheWrite5m?: number | null;
+  longCacheWrite1h?: number | null;
 }
 
 export interface UsageRequest {
@@ -56,6 +62,7 @@ export interface UsageRequest {
   finishedAt: string | null;
   costUsd: number | null;
   isEstimate: boolean;
+  hasMeasuredCacheInput?: boolean | null;
   problem: string | null;
   tokens: UsageTokens | null;
   rates: UsageRates | null;

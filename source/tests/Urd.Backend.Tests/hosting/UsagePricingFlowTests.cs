@@ -51,7 +51,8 @@ public sealed class UsagePricingFlowTests {
     Assert.Equal("6.2sol", test.Model);
     Assert.Equal("openai/gpt-6.2-sol", request.Rates?.Model);
     Assert.Equal(request.Rates, test.Rates);
-    Assert.Equal(new UsageTokens(input, 40, 10, 20, 30, 8, input + 40), request.Tokens);
+    Assert.Equal(new UsageTokens(input, 40, 10, 20, 30, 8, input + 40,
+        CacheWrite5mTokens: 0, CacheWrite1hTokens: 0), request.Tokens);
     Assert.Equal(request.Tokens, test.Tokens);
     Assert.False(request.IsEstimate);
     Assert.False(test.IsEstimate);

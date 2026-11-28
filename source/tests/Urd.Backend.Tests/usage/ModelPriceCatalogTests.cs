@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
@@ -48,6 +49,28 @@ public sealed class ModelPriceCatalogTests {
   }
 
   [Fact]
+  public void FeedImportsExactAnthropicCacheWriteDurationsAndLongRates() {
+    string feed = ChatCatalog.Replace("\"input\":{\"price\":7},\"output\":{\"price\":14}", """
+        "input":{"price":3,"cache":{"read":0.3,"write":{"5m":3.75,"1h":6,"15m":9}},
+          "overrides":[{"when":{"context":{"gt":200000}},"price":6,
+            "cache":{"read":0.6,"write":{"5m":7.5,"1h":12,"15m":18}}}]},
+        "output":{"price":15,"overrides":[{"when":{"context":{"gt":200000}},"price":22.5}]}
+        """);
+    using var document = JsonDocument.Parse(feed);
+    ModelPriceSnapshot snapshot = ModelsDevPriceSource.Import(document.RootElement, DateTimeOffset.UtcNow);
+    var rates = Assert.IsType<UsageRates>(snapshot.FindRates(OpenAI, "gpt-6.2-sol"));
+
+    Assert.Equal((3.75m, 6m, 7.5m, 12m),
+        (rates.CacheWrite5m, rates.CacheWrite1h, rates.LongCacheWrite5m, rates.LongCacheWrite1h));
+    Assert.Null(rates.CacheWrite30m);
+    Assert.Null(rates.CacheWrite12h);
+    Assert.Equal(200_000, rates.LongContextThreshold);
+    var tokens = new UsageTokens(200_000, 1, 100_000, CacheWrite5mTokens: 30_000, CacheWrite1hTokens: 20_000);
+    Assert.Equal(412_515_000L, UsagePricing.NanoDollars(rates, tokens));
+    Assert.Equal(825_028_500L, UsagePricing.NanoDollars(rates, tokens with { InputTokens = 200_001 }));
+  }
+
+  [Fact]
   public void NormalizedCollisionIsUnknownEvenWhenOneCandidateIsUnpriced() {
     var date = ModelPriceCatalog.Bundled.Data.CapturedAt;
     var rate = new UsageRates("maker/one", "test", date, 1, 1, null);
@@ -59,6 +82,26 @@ public sealed class ModelPriceCatalogTests {
     Assert.Null(snapshot.FindRates(Other, "GPT-6.2 Sol"));
     Assert.Equal(rate, snapshot.FindRates(Ollama, "gpt-6.2-sol"));
     Assert.Null(snapshot.FindRates(Ollama, "gpt-6.2sol"));
+  }
+
+  [Fact]
+  public async Task LegacyPriceCacheWithoutAnthropicWriteRatesFallsBackToSeed() {
+    using var profile = new TemporaryDatabase("urd-legacy-model-prices");
+    string path = Path.ChangeExtension(profile.Path, ".prices.json");
+    const string model = "claude-haiku-5.5";
+    var clock = new ManualClock();
+    var rate = Assert.IsType<UsageRates>(ModelPriceCatalog.Bundled.FindRates(Copilot, model));
+    var oldRate = rate with {
+      CapturedAt = clock.GetUtcNow(), CacheWrite5m = null, CacheWrite1h = null,
+      LongCacheWrite5m = null, LongCacheWrite1h = null
+    };
+    var legacy = new ModelPriceData(1, oldRate.CapturedAt, [oldRate], [new("github-copilot", model, oldRate.Model, true)]);
+    await File.WriteAllTextAsync(path, JsonSerializer.Serialize(legacy, JsonSerializerOptions.Web));
+    using var offline = new ModelsDevFeed(static (_, _) => throw new InvalidOperationException("Unexpected catalog network call."));
+    await using var catalog = new ModelPriceCatalog(path, offline, clock);
+
+    Assert.Equal(.125m, catalog.FindRates(Copilot, model, allowRefresh: false)?.CacheWrite5m);
+    Assert.Equal(0, offline.Calls);
   }
 
   [Fact]

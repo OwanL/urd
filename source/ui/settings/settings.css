@@ -48,7 +48,7 @@
   }
 }
 .settings-tabs button:hover,
-.source-settings summary:hover {
+.settings-disclosure summary:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
@@ -122,20 +122,20 @@
   padding-top: 0;
   border-top: 0;
 }
-.source-settings {
+.settings-disclosure {
   min-width: 0;
   border-block: 1px solid var(--border-subtle);
 }
-.source-settings + .host-browser-settings {
+.settings-disclosure + .host-browser-settings {
   padding-top: 0;
   border-top: 0;
 }
-.source-settings summary {
+.settings-disclosure summary {
   padding: 8px 4px;
   font-weight: 600;
   cursor: pointer;
 }
-.source-settings-body {
+.settings-disclosure-body {
   display: grid;
   gap: 8px;
   padding: 4px 0 10px;
@@ -249,18 +249,12 @@
 .general-settings-feedback [role="alert"] {
   color: var(--danger);
 }
-.preference-model-settings,
-.preference-protected-settings {
+.preference-model-settings {
   display: grid;
   gap: 10px;
   min-width: 0;
 }
-.preference-protected-settings {
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
-}
-.preference-model-settings h3,
-.preference-protected-settings h3 {
+.preference-model-settings h3 {
   margin: 0;
   font-size: 13px;
   font-weight: 600;

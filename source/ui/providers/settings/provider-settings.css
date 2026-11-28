@@ -52,8 +52,7 @@
   gap: 4px;
 }
 
-.provider-settings .provider-settings-panel-heading h3,
-.provider-settings .provider-settings-overview-heading h3 {
+.provider-settings .provider-settings-panel-heading h3 {
   font-size: 15px;
 }
 

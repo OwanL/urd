@@ -15,7 +15,9 @@ cp "$scripts/../.gitattributes" "$scripts/../.gitignore" .
 for file in README.md LICENSE AGENTS.md .editorconfig Build.sh Start.sh Package.sh \
   source/edited source/deleted docs/guide; do printf 'original\n' > "$file"; done
 for file in Build.cmd 'Run Staged Build.cmd' Package.cmd; do printf 'echo original\r\n' > "$file"; done
-chmod +x Build.sh Start.sh Package.sh
+mkdir -p source/vendor/fd/linux-x64
+echo fd > source/vendor/fd/linux-x64/fd
+chmod +x Build.sh Start.sh Package.sh source/vendor/fd/linux-x64/fd
 git init -q --initial-branch=main
 echo private > private-history; git add .; git commit -qm 'private builder history'
 private=$(git rev-parse HEAD:private-history); git rm -q private-history; git commit -qm release
@@ -24,10 +26,31 @@ mkdir data; printf 'private\n' > data/profile; printf 'private\n' > source/crede
 release=$(git rev-parse HEAD)
 old="$work/old copy"; new="$work/new copy"
 seed() {
-  case "$tool" in *.dll) dotnet "$tool" "$1" ;; *) "$tool" "$1" ;; esac
+  case "$tool" in *.dll) dotnet "$tool" "$@" ;; *) "$tool" "$@" ;; esac
 }
 capture() { node scripts/capture-source.mjs "$1"; seed "$1"; }
 capture "$old"
+# A Windows ZIP loses executable bits. Its installer rebuild and a cross-host
+# Windows seed must have the same commit and local platform configuration.
+node scripts/capture-source.mjs "$work/win-a"
+node scripts/capture-source.mjs "$work/win-b"
+chmod -x "$work/win-b/Build.sh" "$work/win-b/Package.sh" "$work/win-b/Start.sh"
+seed "$work/win-a" --target win-x64
+seed "$work/win-b" --target win-x64
+[ "$(git -C "$work/win-a" rev-parse HEAD)" = "$(git -C "$work/win-b" rev-parse HEAD)" ]
+[ "$(git -C "$work/win-a" config --local core.filemode)" = false ]
+[ "$(git -C "$work/win-a" config --local core.ignorecase)" = true ]
+[ "$(git -C "$work/win-a" ls-files -s Build.sh | cut -d' ' -f1)" = 100644 ]
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) [ "$(git -C "$old" rev-parse HEAD)" = "$(git -C "$work/win-a" rev-parse HEAD)" ] ;;
+esac
+node scripts/capture-source.mjs "$work/unix"
+printf '%s\0' Build.sh Package.sh Start.sh source/vendor/fd/linux-x64/fd > "$work/executables"
+seed "$work/unix" --target linux-x64 --executables "$work/executables"
+[ "$(git -C "$work/unix" config --local core.filemode)" = true ]
+[ "$(git -C "$work/unix" ls-files -s Build.sh | cut -d' ' -f1)" = 100755 ]
+[ "$(git -C "$work/unix" ls-files -s source/vendor/fd/linux-x64/fd | cut -d' ' -f1)" = 100755 ]
+if seed "$work/bad" --target unknown 2>/dev/null; then exit 1; fi
 printf 'release two\n' > docs/guide; capture "$new"
 cd "$old"
 [ -z "$(git status --porcelain)" ]; [ "$(git branch --show-current)" = custom ]

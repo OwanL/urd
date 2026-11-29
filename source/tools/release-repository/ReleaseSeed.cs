@@ -3,7 +3,7 @@ using LibGit2Sharp;
 namespace ReleaseRepository;
 
 internal static class ReleaseSeed {
-  public static void Create(SourceCapture capture) {
+  public static void Create(SourceCapture capture, bool? windowsTarget = null, HashSet<string>? executables = null) {
     foreach (var level in new[] { ConfigurationLevel.ProgramData, ConfigurationLevel.System, ConfigurationLevel.Xdg, ConfigurationLevel.Global })
       GlobalSettings.SetConfigSearchPaths(level);
 
@@ -11,7 +11,7 @@ internal static class ReleaseSeed {
     string stage = Path.Combine(capture.Root, $".urd-seed-{Guid.NewGuid():N}");
     Directory.CreateDirectory(stage);
     try {
-      Build(capture, stage);
+      Build(capture, stage, windowsTarget, executables);
       Directory.Move(stage, Path.Combine(capture.Root, ".git"));
     } finally {
       if (Directory.Exists(stage)) {
@@ -25,11 +25,11 @@ internal static class ReleaseSeed {
     }
   }
 
-  private static void Build(SourceCapture capture, string stage) {
+  private static void Build(SourceCapture capture, string stage, bool? windowsTarget, HashSet<string>? executables) {
     // Start without git-init templates, hooks, inherited refs or an existing object store.
     foreach (string directory in new[] { "objects", "refs/heads", "refs/tags", "info" })
       Directory.CreateDirectory(Path.Combine(stage, directory));
-    string config = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n" + (OperatingSystem.IsWindows()
+    string config = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n" + ((windowsTarget ?? OperatingSystem.IsWindows())
       ? "\tfilemode = false\n\tignorecase = true\n" : "\tfilemode = true\n");
     string configPath = Path.Combine(stage, "config");
     File.WriteAllText(Path.Combine(stage, "HEAD"), "ref: refs/heads/custom\n");
@@ -40,8 +40,16 @@ internal static class ReleaseSeed {
     using (var repository = new Repository(stage, new RepositoryOptions { WorkingDirectoryPath = capture.Root })) {
       repository.Config.Set("core.attributesFile", empty.Replace('\\', '/'));
       repository.Config.Set("core.excludesFile", empty.Replace('\\', '/'));
-      foreach (string path in capture.Paths)
+      foreach (string path in capture.Paths) {
         repository.Index.Add(path);
+        // Explicit targets have platform-appropriate modes even when produced on another OS.
+        if (windowsTarget.HasValue) {
+          var entry = repository.Index[path];
+          var mode = executables?.Contains(path) == true ? Mode.ExecutableFile : Mode.NonExecutableFile;
+          if (entry.Mode != mode)
+            repository.Index.Add(repository.Lookup<Blob>(entry.Id), path, mode);
+        }
+      }
       repository.Index.Write();
       var tree = repository.ObjectDatabase.CreateTree(repository.Index);
       var release = new Signature("Urd Release", "release@urd.invalid", DateTimeOffset.FromUnixTimeSeconds(946684800));

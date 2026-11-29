@@ -14,7 +14,8 @@ The runnable app, the user's editable source, generated builds and durable profi
 A portable copy can keep these in one writable folder. An installer must not require editing a system
 package directory or signed bundle. Likewise, uninstall must not remove the user's edits or profile.
 Trying a new release alongside an old one starts with separate data; no command here migrates a profile,
-opens the old database with a newer build, or merges Git branches. Windows setup uses a separate
+opens the old database with a newer build, or automatically merges Git branches. To review
+customizations or try a source merge, see [Track and update your source](source-tracking.md). Windows setup uses a separate
 per-user folder per release. Unix installed locations and profile transfer are not yet implemented. The browser and future VS Code sidebar should attach to the same backend.
 
 ## Try the Unix portable workflow

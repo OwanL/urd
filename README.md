@@ -43,6 +43,7 @@ distinguish approved requirements from delivered behavior. Reopening does not re
 
 - [Documentation index](docs/README.md): current guides, decisions and evidence.
 - [Portable release trials](docs/portable-releases.md): build, run and edit private Linux/macOS packages.
+- [Track and update your source](docs/source-tracking.md): see local edits and try a newer release without replacing your copy.
 - [Private Windows trial](docs/first-windows-release-plan.md#run-the-portable-trial): run, customize, or package a portable copy.
 - [Backend development](docs/backend-development.md) and [local server](docs/server-development.md):
   pinned SDK, builds, data ownership and run commands.

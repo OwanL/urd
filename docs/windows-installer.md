@@ -19,7 +19,8 @@ builds and profile in place. Reinstalling **the same installer** restores the ru
 reseeding the source: changed, added and deliberately deleted files remain as the user left them.
 The `.urd-install` marker identifies the original portable ZIP by SHA-256. A rebuilt ZIP is not
 necessarily identical; give a different release a different version. This is a side-by-side trial,
-not an in-place updater, Git merge tool or profile transfer.
+not an in-place updater or profile transfer. To review edits or merge a release's source yourself,
+see [Track and update your source](source-tracking.md).
 
 ## Build from the portable artifact
 

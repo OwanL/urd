@@ -1,7 +1,4 @@
 @echo off
 setlocal
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\portable.ps1" -Action Build
-set "result=%errorlevel%"
-if not "%result%"=="0" echo Build failed. See the message above.
-pause
-exit /b %result%
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0scripts\portable.ps1" -Action Build
+exit /b %errorlevel%

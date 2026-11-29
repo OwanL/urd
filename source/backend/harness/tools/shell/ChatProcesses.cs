@@ -5,7 +5,7 @@ namespace Urd.Core.Tools;
 
 // Owns the chat job and every nested call job, including completed-call survivors.
 [SupportedOSPlatform("windows")]
-internal sealed class ChatProcesses : IAsyncDisposable {
+internal sealed class ChatProcesses : IChatProcesses {
   private readonly object stateLock = new();
   private readonly GitBash bash;
   private readonly Func<SafeFileHandle, Task> terminateJob;
@@ -24,7 +24,9 @@ internal sealed class ChatProcesses : IAsyncDisposable {
     this.terminateJob = terminateJob;
   }
 
-  public ShellProcess StartBash(string command, string directory,
+  public string Executable => bash.Executable;
+
+  public IShellProcess StartBash(string command, string directory,
       IReadOnlyDictionary<string, string> environment, Action<ReadOnlyMemory<byte>> receiveOutput) {
     ArgumentNullException.ThrowIfNull(command);
     ArgumentNullException.ThrowIfNull(environment);

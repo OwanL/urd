@@ -16,7 +16,7 @@ public sealed class SubagentSession : SessionBase {
       : this(record, store, (connection, _) => createChatClient(connection)) { }
 
   internal SubagentSession(SessionRecord record, UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
-      ToolCatalog? tools = null, ChatProcesses? processes = null, PendingToolCalls? pending = null,
+      ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
       PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null,
       int depth = 1)
       : base(record, SessionKind.Subagent, store, createChatClient, tools, processes, pending, preferences,

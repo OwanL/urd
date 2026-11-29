@@ -1,14 +1,12 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
-using System.Runtime.Versioning;
 using System.Text.Json;
 
 namespace Urd.Core.Tools;
 
 // Runs one finite shell call; a completed shell may leave servers owned by the chat.
-[SupportedOSPlatform("windows")]
-internal sealed class BashCommand(ChatProcesses processes, GitBash bash, IReadOnlyDictionary<string, string> environment) {
+internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<string, string> environment) {
   internal async Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     var elapsed = Stopwatch.StartNew();
@@ -50,18 +48,18 @@ internal sealed class BashCommand(ChatProcesses processes, GitBash bash, IReadOn
       (int? exitCode, bool timedOut) = await RunShellAsync(command, context.WorkingDirectory,
           timeoutSeconds, ReceiveOutput, cancellation).ConfigureAwait(false);
       output.Finish();
-      return output.Result(elapsed.ElapsedMilliseconds, exitCode, timedOut, timeoutSeconds, bash.Executable);
+      return output.Result(elapsed.ElapsedMilliseconds, exitCode, timedOut, timeoutSeconds, processes.Executable);
     } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
       throw;
     } catch (Exception failure) when (failure is ArgumentException or InvalidOperationException or KeyNotFoundException
         or IOException or UnauthorizedAccessException or Win32Exception or NotSupportedException) {
-      return output.Failure(failure, elapsed.ElapsedMilliseconds, bash.Executable);
+      return output.Failure(failure, elapsed.ElapsedMilliseconds, processes.Executable);
     }
   }
 
   private async Task<(int? ExitCode, bool TimedOut)> RunShellAsync(string command, string directory,
       double? timeoutSeconds, Action<ReadOnlyMemory<byte>> receiveOutput, CancellationToken cancellation) {
-    ShellProcess shell;
+    IShellProcess shell;
     try {
       shell = processes.StartBash(command, directory, environment, receiveOutput);
     } catch (AggregateException failure) {
@@ -88,7 +86,7 @@ internal sealed class BashCommand(ChatProcesses processes, GitBash bash, IReadOn
   private static ToolCleanupException CleanupFailure(string message, Exception? execution, Exception cleanup) =>
       new(message, execution is null ? cleanup : new AggregateException(execution, cleanup));
 
-  private static async Task<(int? ExitCode, bool TimedOut)> WaitForShellAsync(ShellProcess shell,
+  private static async Task<(int? ExitCode, bool TimedOut)> WaitForShellAsync(IShellProcess shell,
       double? timeoutSeconds, CancellationToken cancellation) {
     using var timeout = new CancellationTokenSource();
     using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellation, timeout.Token);

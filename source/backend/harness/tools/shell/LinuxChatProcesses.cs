@@ -1,0 +1,85 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.Versioning;
+using System.Text;
+
+namespace Urd.Core.Tools;
+
+// A chat retains each independent supervisor until its entire call has been reaped.
+[SupportedOSPlatform("linux")]
+internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInfo>? startSupervisor = null) : IChatProcesses {
+  private readonly object stateLock = new();
+  private readonly List<LinuxShellProcess> calls = [];
+  private Task? shutdown;
+
+  public string Executable { get; } = executable;
+
+  public IShellProcess StartBash(string command, string directory, IReadOnlyDictionary<string, string> environment,
+      Action<ReadOnlyMemory<byte>> receiveOutput) {
+    ArgumentNullException.ThrowIfNull(command);
+    ArgumentNullException.ThrowIfNull(environment);
+    ArgumentNullException.ThrowIfNull(receiveOutput);
+    if (command.Contains('\0'))
+      throw new ArgumentException("Shell commands cannot contain NUL.", nameof(command));
+    foreach ((string name, string value) in environment) {
+      if (string.IsNullOrEmpty(name) || name.Contains('=') || name.Contains('\0') || value is null || value.Contains('\0'))
+        throw new ArgumentException("Shell environment requires nonempty names without '=' or NUL, and values without NUL.", nameof(environment));
+    }
+    var request = new LinuxShellRequest(Executable, command, new Dictionary<string, string>(environment, StringComparer.Ordinal));
+    byte[] payload = LinuxShellSupervisor.SerializeRequest(request);
+    string workingDirectory = Path.GetFullPath(directory);
+    lock (stateLock) {
+      ObjectDisposedException.ThrowIf(shutdown is not null, this);
+      calls.RemoveAll(call => call.IsReclaimed);
+      ProcessStartInfo info = startSupervisor?.Invoke() ?? CurrentHost();
+      // A supervisor runs one small control loop. Don't allocate server GC heaps per host CPU.
+      // Bash receives the caller's environment separately, not this runtime setting.
+      info.Environment["DOTNET_PROCESSOR_COUNT"] = "1";
+      info.ArgumentList.Add(LinuxShellSupervisor.Argument);
+      info.WorkingDirectory = workingDirectory;
+      info.UseShellExecute = false;
+      info.RedirectStandardInput = true;
+      info.RedirectStandardOutput = true;
+      info.RedirectStandardError = true;
+      info.StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+      info.StandardOutputEncoding = Encoding.UTF8;
+      Process supervisor = Process.Start(info) ?? throw new IOException("Could not start the Linux shell supervisor.");
+      var call = new LinuxShellProcess(supervisor, payload, receiveOutput);
+      calls.Add(call);
+      return call;
+    }
+  }
+
+  public Task KillAllAsync() {
+    lock (stateLock) {
+      if (shutdown is null || shutdown.IsFaulted)
+        shutdown = KillCoreAsync();
+      return shutdown;
+    }
+  }
+
+  public ValueTask DisposeAsync() => new(KillAllAsync());
+
+  private async Task KillCoreAsync() {
+    await Task.Yield(); // Fence admission before cleanup can run or complete.
+    Task cleanup = Task.WhenAll(calls.Select(call => call.CloseWithChatAsync()));
+    try {
+      await cleanup.ConfigureAwait(false);
+    } catch (Exception failure) {
+      throw new AggregateException("Chat process cleanup failed.", cleanup.Exception ?? failure);
+    }
+    calls.Clear();
+  }
+
+  private static ProcessStartInfo CurrentHost() {
+    string host = Environment.ProcessPath ?? throw new InvalidOperationException("Could not locate the Urd server executable.");
+    var info = new ProcessStartInfo(host);
+    if (Path.GetFileName(host) == "dotnet") {
+      string? assembly = Assembly.GetEntryAssembly()?.Location;
+      if (string.IsNullOrEmpty(assembly))
+        throw new InvalidOperationException("Could not locate the Urd server assembly.");
+      info.ArgumentList.Add(assembly);
+    }
+    return info;
+  }
+}

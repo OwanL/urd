@@ -5,7 +5,7 @@ namespace Urd.Core.Tools;
 
 // One shell and its nested job; a successful handoff leaves only the job chat-owned.
 [SupportedOSPlatform("windows")]
-internal sealed class ShellProcess : IAsyncDisposable {
+internal sealed class ShellProcess : IShellProcess {
   private readonly object stateLock = new();
   private readonly SafeFileHandle job;
   private readonly Task<int?> completion;

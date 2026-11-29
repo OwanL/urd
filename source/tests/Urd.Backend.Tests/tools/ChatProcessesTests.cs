@@ -23,7 +23,7 @@ public sealed class ChatProcessesTests {
       using var output = new MemoryStream();
       Dictionary<string, string> environment = ShellEnvironment();
       environment["URD_TEST"] = "supplied ☃ value";
-      await using ShellProcess call = chat.StartBash("""
+      await using IShellProcess call = chat.StartBash("""
           if shopt -q login_shell; then exit 90; fi
           printf '%s\n' '☃ "quoted" \tail\' "$URD_TEST"
           pwd

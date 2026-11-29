@@ -23,9 +23,9 @@ From `source/`, with `$dotnet` set to that SDK's executable:
 Choose your own absolute data directory. Both arguments are required; either order is
 accepted. Port `0` lets the OS select an available port; an explicit port must be within
 `1..65535`. Unknown, duplicate or malformed options fail before opening data.
-On Windows, file/shell tools and pending-call controls are enabled by default and require
-Git for Windows. Other platforms retain tool-free startup; explicitly requesting tools is
-unsupported. A new profile's browser setup runs before the workspace mounts and requires a
+New chats on Windows and Ubuntu 24.04 x64 have file and shell tools. Windows uses Git for
+Windows; Linux uses `/bin/bash`. The macOS trial does not enable these tools. Browser-backed
+tools still require Windows. A new profile's browser setup runs before the workspace mounts and requires a
 provider, assignments for all three model buckets (accept suggestions or configure them manually),
 and an explicit default working directory. It saves the same default edited in Settings → General;
 that preference applies only to new sessions and does not edit a current chat. Completed profiles
@@ -65,10 +65,16 @@ sessions 404, and locked/busy/fenced sessions 409. `canChangeWorkingDirectory` i
 snapshot reports eligibility. Any accepted input locks the directory, even if provider setup
 fails before transcript content appears; stored snapshots alone never grant this capability. The directory is not a sandbox: tools have the server
 user's full access, without per-call approvals. Existing sessions with an empty frozen tool list
-remain readable and tool-free. Optional `--git-bash` selects an
-absolute Git for Windows Bash executable, independently of the working-directory preference;
-otherwise Urd locates Git Bash. Shells receive a startup snapshot of the server environment
+remain readable and tool-free. On Windows, optional `--git-bash` selects an absolute Git Bash
+executable instead of locating Git for Windows automatically. Shells receive a startup snapshot of the server environment
 and run non-login `bash -c`.
+
+On Ubuntu each Bash call has its own supervisor. The call can finish while its background
+children continue; closing the chat stops them. Stopping an unfinished call affects only that
+call, including descendants that have changed process group or session. If the server dies,
+its private pipe closes and the supervisor cleans up. This is not a sandbox: commands run as
+the server user. Killing the supervisor itself can orphan descendants; if Urd cannot confirm
+cleanup, it reports a failure rather than claiming those processes stopped.
 
 The direct development command does not open a browser. The [portable Windows trial](first-windows-release-plan.md#run-the-portable-trial) has a separate `Start.exe` launcher.
 To include the browser in a development build, first run `npm run build` in `source/ui/`; the Server build

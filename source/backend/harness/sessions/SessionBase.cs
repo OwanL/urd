@@ -21,7 +21,7 @@ public abstract partial class SessionBase {
   private readonly SessionInputs inputs;
   private readonly ManualCompaction manualCompaction;
   private readonly MessageEditing messageEditing;
-  private readonly ChatProcesses? processes;
+  private readonly IChatProcesses? processes;
   private readonly ActiveExecution activeExecution;
   private readonly AsyncLock sessionLock = new();
   private readonly SessionNotifications notifications;
@@ -35,7 +35,7 @@ public abstract partial class SessionBase {
   private bool? hasAcceptedInput;
 
   private protected SessionBase(SessionRecord record, SessionKind kind, UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
-      ToolCatalog? tools = null, ChatProcesses? processes = null, PendingToolCalls? pending = null,
+      ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
       PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null,
       int subagentDepth = 0) {
     Id = record.Id;
@@ -207,8 +207,7 @@ public abstract partial class SessionBase {
       Transcript.ReadCompactionAsync(id, revision, cancellation);
 
   // Manager shutdown joins executions before terminating deliberately retained processes.
-  internal Task KillProcessesAsync() => OperatingSystem.IsWindows() && processes is not null
-      ? processes.KillAllAsync() : Task.CompletedTask;
+  internal Task KillProcessesAsync() => processes?.KillAllAsync() ?? Task.CompletedTask;
 
   public Task<UserMessageReceipt?> ReadUserMessageReceiptAsync(Guid submissionId, CancellationToken cancellation = default) =>
       inputs.ReadUserMessageReceiptAsync(submissionId, cancellation);

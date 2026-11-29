@@ -15,7 +15,7 @@ namespace Urd.Backend.Tests.Tools;
 public sealed class ToolCompositionTests {
   [Fact]
   public async Task ReopenedChatsKeepTheirSavedFoldersAndToolAvailability() {
-    if (!OperatingSystem.IsWindows())
+    if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
       return;
     using var database = new TemporaryDatabase();
     string first = Path.Combine(Path.GetDirectoryName(database.Path)!, "first");

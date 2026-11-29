@@ -6,7 +6,7 @@ internal sealed class GitBash {
 
   public GitBash(string? configuredPath = null) {
     if (!OperatingSystem.IsWindows())
-      throw new PlatformNotSupportedException("Bash tools currently require Windows and Git for Windows.");
+      throw new PlatformNotSupportedException("Git Bash discovery requires Windows.");
 
     if (configuredPath is not null) {
       Executable = Path.GetFullPath(configuredPath);

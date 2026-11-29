@@ -27,7 +27,7 @@ public sealed class ToolHostCrashTests {
   [Theory]
   [InlineData(true)]
   public async Task HostTerminationStopsToolChildWithoutReplay(bool crashRoot) {
-    if (!OperatingSystem.IsWindows())
+    if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
       return;
 
     using var database = new TemporaryDatabase("urd-host-crash");
@@ -38,9 +38,14 @@ public sealed class ToolHostCrashTests {
       builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
       await using WebApplication provider = builder.Build();
       int mainProviderCalls = 0;
-      string command = """
+      string command = OperatingSystem.IsWindows() ? """
           printf x >> effect.marker
           powershell.exe -NoProfile -WindowStyle Hidden -Command '$tmp="child.pid.tmp"; [IO.File]::WriteAllText($tmp, [string]$PID, [Text.Encoding]::ASCII); [IO.File]::Move($tmp, "child.pid"); Start-Sleep -Seconds 3600'
+          """ : """
+          printf x >> effect.marker
+          sleep 3600 & child=$!
+          printf '%s\n' "$child" >child.pid.tmp && mv child.pid.tmp child.pid
+          wait "$child"
           """;
       string arguments = JsonSerializer.Serialize(new { command });
       provider.MapPost("/v1/chat/completions", async (HttpContext context) => {
@@ -91,7 +96,7 @@ public sealed class ToolHostCrashTests {
       await WaitUntilAsync(() => File.Exists(pidPath) && StoredTools.Read(database).Any(tool => tool.Started));
       Assert.Equal("x", await File.ReadAllTextAsync(Path.Combine(workingDirectory, "effect.marker")));
       child = Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(pidPath), CultureInfo.InvariantCulture));
-      Assert.Equal("powershell", child.ProcessName, ignoreCase: true);
+      Assert.Equal(OperatingSystem.IsWindows() ? "powershell" : "sleep", child.ProcessName, ignoreCase: true);
       Assert.False(child.SafeHandle.IsInvalid);
       Assert.False(child.HasExited);
 

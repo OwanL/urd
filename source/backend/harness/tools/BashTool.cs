@@ -1,15 +1,13 @@
-using System.Runtime.Versioning;
 using System.Text.Json;
 
 namespace Urd.Core.Tools;
 
 // Runs one finite shell call; a completed shell may leave servers owned by the chat.
-[SupportedOSPlatform("windows")]
-internal sealed class BashTool(ChatProcesses processes, GitBash bash, IReadOnlyDictionary<string, string> environment) : AgentTool {
+internal sealed class BashTool(IChatProcesses processes, IReadOnlyDictionary<string, string> environment) : AgentTool {
   public override string Name => "bash";
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => $"""
-    Run a Git Bash command in the working directory, including directory listings and scoped file searches. Optional timeout; no default timeout.
+    Run a {(OperatingSystem.IsWindows() ? "Git Bash" : "Bash")} command in the working directory, including directory listings and scoped file searches. Optional timeout; no default timeout.
     Long output is truncated and saved to a temp file.
     """;
   public override JsonElement ParametersSchema => schema;
@@ -24,7 +22,7 @@ internal sealed class BashTool(ChatProcesses processes, GitBash bash, IReadOnlyD
       "required": ["command"]
     }
     """);
-  private readonly BashCommand command = new(processes, bash, environment);
+  private readonly BashCommand command = new(processes, environment);
 
   public override Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) =>
       command.RunAsync(arguments, context, cancellation);

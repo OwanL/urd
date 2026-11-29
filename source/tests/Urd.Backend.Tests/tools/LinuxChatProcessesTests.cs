@@ -1,0 +1,224 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.Versioning;
+using System.Text;
+using Urd.Core.Tools;
+using Xunit;
+
+namespace Urd.Backend.Tests.Tools;
+
+[SupportedOSPlatform("linux")]
+public sealed class LinuxChatProcessesTests {
+  private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
+  private const string Bash = "/bin/bash";
+  private const string StartDetached = """
+      setsid -f /bin/bash -c 'trap "" TERM HUP; echo "$BASHPID" > detached.pid; sleep 60 & echo "$!" > nested.pid; wait'
+      """;
+
+  [Fact]
+  public async Task NonzeroShellExitStreamsAndPreservesPipeHoldingChildrenUntilChatClose() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    await using var chat = NewChat();
+    using var output = new MemoryStream();
+    await using IShellProcess call = chat.StartBash("""
+        shopt -q login_shell && exit 90
+        read -r unexpected && exit 91
+        printf '%s\n' "$PWD" "$URD_TEST" "$urd_test"
+        printf '%s\n' 'stderr ☃' >&2
+        sleep 60 & echo "$!" > direct.pid
+        """ + "\n" + StartDetached + "\nexit 3", folder.Path,
+        new Dictionary<string, string> { ["PATH"] = "/usr/bin:/bin", ["URD_TEST"] = "supplied ☃", ["urd_test"] = "case sensitive" },
+        bytes => output.Write(bytes.Span));
+    Assert.Equal(3, await call.WaitForExitAsync().WaitAsync(Deadline));
+    call.KeepBackgroundProcesses();
+    await call.DisposeAsync();
+    string text = Encoding.UTF8.GetString(output.ToArray());
+    Assert.Contains(folder.Path, text, StringComparison.Ordinal);
+    Assert.Contains("supplied ☃\ncase sensitive\n", text, StringComparison.Ordinal);
+    Assert.Contains("stderr ☃", text, StringComparison.Ordinal);
+    int direct = await folder.ReadPidAsync("direct.pid");
+    int detached = await folder.ReadPidAsync("detached.pid");
+    int nested = await folder.ReadPidAsync("nested.pid");
+    Assert.All(new[] { direct, detached, nested }, pid => Assert.True(IsPresent(pid)));
+    await chat.KillAllAsync().WaitAsync(Deadline);
+    Assert.All(new[] { direct, detached, nested }, pid => Assert.False(IsPresent(pid)));
+    Assert.Throws<ObjectDisposedException>(() => chat.StartBash(":", folder.Path, EnvironmentVariables(), _ => { }));
+  }
+
+  [Fact]
+  public async Task CancellingRunningShellReapsDetachedDescendantsButNotSiblingCallsOrChats() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    await using var chat = NewChat();
+    await using var otherChat = NewChat();
+    await using IShellProcess earlier = chat.StartBash("sleep 60 & echo $! > earlier.pid", folder.Path, EnvironmentVariables(), _ => { });
+    Assert.Equal(0, await earlier.WaitForExitAsync().WaitAsync(Deadline));
+    earlier.KeepBackgroundProcesses();
+    int earlierPid = await folder.ReadPidAsync("earlier.pid");
+    await using IShellProcess sibling = otherChat.StartBash("sleep 60 & echo $! > sibling.pid", folder.Path, EnvironmentVariables(), _ => { });
+    Assert.Equal(0, await sibling.WaitForExitAsync().WaitAsync(Deadline));
+    sibling.KeepBackgroundProcesses();
+    int siblingPid = await folder.ReadPidAsync("sibling.pid");
+
+    await using IShellProcess active = chat.StartBash(StartDetached + "\necho $$ > shell.pid\nsleep 60", folder.Path,
+        EnvironmentVariables(), _ => { });
+    int shell = await folder.ReadPidAsync("shell.pid");
+    int detached = await folder.ReadPidAsync("detached.pid");
+    int nested = await folder.ReadPidAsync("nested.pid");
+    await active.CancelAsync().WaitAsync(Deadline);
+    Assert.Equal(137, await active.WaitForExitAsync().WaitAsync(Deadline));
+    Assert.All(new[] { shell, detached, nested }, pid => Assert.False(IsPresent(pid)));
+    Assert.True(IsPresent(earlierPid));
+    Assert.True(IsPresent(siblingPid));
+    await chat.KillAllAsync().WaitAsync(Deadline);
+    Assert.False(IsPresent(earlierPid));
+    Assert.True(IsPresent(siblingPid));
+    await otherChat.KillAllAsync().WaitAsync(Deadline);
+    Assert.False(IsPresent(siblingPid));
+  }
+
+  [Fact]
+  public async Task StopJoinsAnInFlightOutputCallback() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    await using var chat = NewChat();
+    using var release = new ManualResetEventSlim();
+    var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using IShellProcess call = chat.StartBash("echo $$ > shell.pid; echo ready; sleep 60", folder.Path,
+        EnvironmentVariables(), _ => {
+          reading.TrySetResult();
+          if (!release.Wait(Deadline))
+            throw new TimeoutException("Output callback was not released.");
+        });
+    await reading.Task.WaitAsync(Deadline);
+    int shell = await folder.ReadPidAsync("shell.pid");
+    Task stop = call.CancelAsync();
+    try {
+      await WaitUntilAsync(() => !IsPresent(shell));
+      Assert.False(stop.IsCompleted);
+    } finally {
+      release.Set();
+    }
+    await stop.WaitAsync(Deadline);
+  }
+
+  [Fact]
+  public async Task OutputFaultStillReapsOwnedProcesses() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    await using var chat = NewChat();
+    await using IShellProcess call = chat.StartBash("sleep 60 & echo $! > direct.pid\necho test\nwait", folder.Path,
+        EnvironmentVariables(), _ => throw new InvalidOperationException("fixture output fault"));
+    int child = await folder.ReadPidAsync("direct.pid");
+    var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => call.WaitForExitAsync().WaitAsync(Deadline));
+    Assert.Equal("fixture output fault", failure.Message);
+    Assert.False(IsPresent(child));
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task AbruptParentDeathReapsDetachedDescendants(bool shellStillRunning) {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    string command = shellStillRunning ? StartDetached + "\nsleep 60" : StartDetached;
+    byte[] request = LinuxShellSupervisor.SerializeRequest(new LinuxShellRequest(Bash, command, EnvironmentVariables()));
+    await File.WriteAllBytesAsync(System.IO.Path.Combine(folder.Path, "request.bin"), request);
+    // This Bash process represents the backend. It alone retains the stdin writer and is
+    // killed without running any graceful ownership cleanup. The dedicated owner reads EOF.
+    var backendInfo = new ProcessStartInfo(Bash) { WorkingDirectory = folder.Path, RedirectStandardInput = true };
+    backendInfo.ArgumentList.Add("-c");
+    backendInfo.ArgumentList.Add("""
+        running=$1; shift
+        coproc { exec "$@" 2> owner.output; }
+        cat request.bin >&"${COPROC[1]}"
+        read -r ready <&"${COPROC[0]}"
+        printf '%s\n' "$ready" > owner.status
+        if [[ $running == 'completed' ]]; then
+          read -r status <&"${COPROC[0]}"
+          printf '%s\n' "$status" >> owner.status
+        fi
+        read -r unused
+        """);
+    backendInfo.ArgumentList.Add("fake-backend");
+    backendInfo.ArgumentList.Add(shellStillRunning ? "running" : "completed");
+    ProcessStartInfo supervisor = SupervisorStartInfo();
+    backendInfo.ArgumentList.Add(supervisor.FileName);
+    foreach (string argument in supervisor.ArgumentList)
+      backendInfo.ArgumentList.Add(argument);
+    backendInfo.ArgumentList.Add(LinuxShellSupervisor.Argument);
+    using Process backend = Process.Start(backendInfo)!;
+    try {
+      int detached = await folder.ReadPidAsync("detached.pid");
+      int nested = await folder.ReadPidAsync("nested.pid");
+      string statusPath = System.IO.Path.Combine(folder.Path, "owner.status");
+      string expectedStatus = shellStillRunning ? "ready\n" : "ready\n0\n";
+      await WaitUntilAsync(() => File.Exists(statusPath) && File.ReadAllText(statusPath) == expectedStatus);
+      Assert.True(IsPresent(detached));
+      Assert.True(IsPresent(nested));
+      backend.Kill();
+      await backend.WaitForExitAsync().WaitAsync(Deadline);
+      await WaitUntilAsync(() => !IsPresent(detached) && !IsPresent(nested));
+    } finally {
+      if (!backend.HasExited) {
+        backend.Kill();
+        await backend.WaitForExitAsync().WaitAsync(Deadline);
+      }
+    }
+  }
+
+  [Fact]
+  public async Task MissingBashReportsLaunchFailureButCleanupIsConfirmed() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    await using var chat = new LinuxChatProcesses(System.IO.Path.Combine(folder.Path, "missing-bash"), SupervisorStartInfo);
+    await using IShellProcess call = chat.StartBash(":", folder.Path, EnvironmentVariables(), _ => { });
+    await Assert.ThrowsAsync<IOException>(() => call.WaitForExitAsync().WaitAsync(Deadline));
+    await chat.KillAllAsync().WaitAsync(Deadline);
+  }
+
+  private static LinuxChatProcesses NewChat() => new(Bash, SupervisorStartInfo);
+
+  private static ProcessStartInfo SupervisorStartInfo() {
+    string appHost = System.IO.Path.Combine(AppContext.BaseDirectory, "Urd.Server");
+    if (File.Exists(appHost))
+      return new ProcessStartInfo(appHost);
+    var info = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet");
+    info.ArgumentList.Add(typeof(Urd.Server.Program).Assembly.Location);
+    return info;
+  }
+
+  private static Dictionary<string, string> EnvironmentVariables() => new() { ["PATH"] = "/usr/bin:/bin" };
+
+  private static bool IsPresent(int pid) => Directory.Exists($"/proc/{pid.ToString(CultureInfo.InvariantCulture)}");
+
+  private static async Task WaitUntilAsync(Func<bool> condition) {
+    using var timeout = new CancellationTokenSource(Deadline);
+    while (!condition())
+      await Task.Delay(10, timeout.Token);
+  }
+
+  private sealed class LinuxShellTestFolder : IDisposable {
+    private readonly string root = Directory.CreateTempSubdirectory("urd-linux-shell-").FullName;
+    public string Path { get; }
+
+    public LinuxShellTestFolder() => Path = Directory.CreateDirectory(System.IO.Path.Combine(root, "sp ace ☃")).FullName;
+
+    public async Task<int> ReadPidAsync(string file) {
+      string fullPath = System.IO.Path.Combine(Path, file);
+      int pid = 0;
+      await WaitUntilAsync(() => File.Exists(fullPath) &&
+          int.TryParse(File.ReadAllText(fullPath), CultureInfo.InvariantCulture, out pid) && pid > 1);
+      return pid;
+    }
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
+  }
+}

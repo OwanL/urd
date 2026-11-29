@@ -41,6 +41,7 @@ internal sealed class SessionExecution : IDisposable {
   private readonly ManualCompactionRequest? manualCompactionRequest;
   private readonly string? compactionSkipReason;
   private const string NoCompactionCut = "No older history can be compacted without dropping recent context.";
+  private const string NoCompactionModel = "History compaction could not run: No eligible Small model is available, and the chat model's provider is not selected.";
   private const string UnexpectedCompactionError = "History compaction failed unexpectedly. Previous context kept.";
 
   internal SessionExecution(SessionExecutionRecorder recorder, SessionBase session,
@@ -173,8 +174,13 @@ internal sealed class SessionExecution : IDisposable {
       return null;
     await recorder.SetCompactingAsync(true);
     try {
-      GeneratedCompactionSummary result = await GenerateHistorySummaryAsync(plan);
+      GeneratedCompactionSummary? result = await GenerateHistorySummaryAsync(plan);
       stop.Token.ThrowIfCancellationRequested();
+      if (result is null) {
+        if (reason == CompactionReason.Threshold)
+          return null;
+        throw new CompactionFailureException(NoCompactionModel);
+      }
       bool saved;
       try {
         saved = await recorder.SaveCompactionAsync(plan, result);
@@ -209,11 +215,12 @@ internal sealed class SessionExecution : IDisposable {
     };
   }
 
-  private async Task<GeneratedCompactionSummary> GenerateHistorySummaryAsync(HistoryCompactionPlan plan) {
+  private async Task<GeneratedCompactionSummary?> GenerateHistorySummaryAsync(HistoryCompactionPlan plan) {
     try {
-      LlmSelection? small = await session.ResolveCompactionModelAsync(stop.Token);
-      LlmSelection summarySelection = small ?? selection;
-      IChatClient summaryClient = small is null
+      LlmSelection? summarySelection = await session.ResolveCompactionModelAsync(selection, stop.Token);
+      if (summarySelection is null)
+        return null;
+      IChatClient summaryClient = summarySelection == selection
           ? chatClient ??= createChatClient(selection.Connection, selection.ModelApi)
           : createChatClient(summarySelection.Connection, summarySelection.ModelApi);
       return await HistoryCompactor.GenerateSummaryAsync(summaryClient, summarySelection, plan, stop.Token,
@@ -525,7 +532,7 @@ internal sealed class SessionExecution : IDisposable {
   // The session no longer accepts output from this execution.
   private sealed class OutputRejectedException : Exception;
 
-  private sealed class CompactionFailureException(string message, Exception inner) : Exception(message, inner);
+  private sealed class CompactionFailureException(string message, Exception? inner = null) : Exception(message, inner);
 
   private sealed class CompactionSaveException(Exception inner) : Exception("Saving history compaction failed.", inner);
 

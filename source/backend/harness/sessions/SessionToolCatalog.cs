@@ -6,14 +6,35 @@ namespace Urd.Core.Sessions;
 // Builds each session's tool catalog from shared tool instances: file tools, one process owner
 // for working-directory sessions and the session-, call- and browser-scoped harness tools.
 // Catalog construction starts no processes; each session owns the process owner it receives.
-internal sealed class SessionToolCatalog(AgentToolSettings? toolSettings, GitBash? bash, FileMutationQueue files,
+internal sealed class SessionToolCatalog(AgentToolSettings? toolSettings,
     WebBrowser browser, Func<BrowserHost?> browserHost, IReadOnlyList<AgentTool> injectedTools,
     IUserQuestions userQuestions) {
 
-  // Only sessions with configured agent tools capture a saved working directory.
-  internal bool ProvidesWorkingDirectory => toolSettings is not null || injectedTools.Count > 0;
+  private readonly FileMutationQueue files = new();
+  private readonly GitBash? gitBash = toolSettings is null ? null : ResolveGitBash(toolSettings);
+  private readonly Dictionary<string, string>? environment = toolSettings?.Environment.ToDictionary(
+      pair => pair.Key, pair => pair.Value, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
-  internal ToolCatalog Create(SessionKind kind, PendingToolCalls pending, bool processTools, out ChatProcesses? processes) {
+  private static GitBash? ResolveGitBash(AgentToolSettings settings) {
+    if (OperatingSystem.IsWindows())
+      return new GitBash(settings.GitBashPath);
+    if (settings.GitBashPath is not null)
+      throw new PlatformNotSupportedException("The Git Bash override is only supported on Windows.");
+    return null;
+  }
+
+  private IChatProcesses CreateProcesses() {
+    if (OperatingSystem.IsWindows())
+      return new ChatProcesses(gitBash!);
+    if (OperatingSystem.IsLinux())
+      return new LinuxChatProcesses("/bin/bash");
+    throw new PlatformNotSupportedException("Native shell tools require Windows or Linux.");
+  }
+
+  // Only sessions with configured agent tools capture a saved working directory.
+  internal bool ProvidesWorkingDirectory => environment is not null || injectedTools.Count > 0;
+
+  internal ToolCatalog Create(SessionKind kind, PendingToolCalls pending, bool processTools, out IChatProcesses? processes) {
     processes = null;
     AgentTool[] shared = [new WebSearchTool(browser), new WebReadTool(browser),
       new ListPendingCallsTool(pending), new CancelPendingCallsTool(pending), new SubagentTool(), new ListAgentsTool(),
@@ -22,14 +43,12 @@ internal sealed class SessionToolCatalog(AgentToolSettings? toolSettings, GitBas
       shared = [.. shared, new AskUserTool(userQuestions)];
     if (browserHost() is { } host)
       shared = [.. shared, new BrowserTool(host)];
-    if (toolSettings is null || !processTools)
+    if (environment is null || !processTools)
       return new([.. injectedTools, .. shared]);
-    if (!OperatingSystem.IsWindows())
-      throw new PlatformNotSupportedException("Agent tools currently require Windows and Git for Windows.");
-    processes = new ChatProcesses(bash!);
+    processes = CreateProcesses();
     return new([
       new ReadTool(files), new WriteTool(files), new EditTool(files),
-      new BashTool(processes, bash!, toolSettings.Environment), .. shared
+      new BashTool(processes, environment), .. shared
     ]);
   }
 }

@@ -10,13 +10,13 @@ namespace Urd.Core.Sessions;
 // The user-facing session: accepts typed user messages and sends them to the LLM.
 public sealed partial class PrimarySession : SessionBase {
   internal PrimarySession(SessionRecord record, UrdStore store, Func<ProviderConnection, IChatClient> createChatClient,
-      ToolCatalog? tools = null, ChatProcesses? processes = null, PendingToolCalls? pending = null,
+      ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
       PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null)
       : this(record, store, (connection, _) => createChatClient(connection), tools, processes, pending,
           preferences, modelSelector, subagents) { }
 
   internal PrimarySession(SessionRecord record, UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
-      ToolCatalog? tools = null, ChatProcesses? processes = null, PendingToolCalls? pending = null,
+      ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
       PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null)
       : base(record, SessionKind.Primary, store, createChatClient, tools, processes, pending, preferences,
           modelSelector, subagents) {

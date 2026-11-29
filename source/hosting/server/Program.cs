@@ -21,6 +21,8 @@ namespace Urd.Server;
 // Owns the local process boundary: database lease, Core composition, HTTP and their ordered shutdown.
 internal static class Program {
   public static async Task<int> Main(string[] args) {
+    if (OperatingSystem.IsLinux() && LinuxShellSupervisor.TryRun(args, out int supervisorExitCode))
+      return supervisorExitCode;
     ServerOptions options;
     try {
       options = ServerOptions.Parse(args);
@@ -110,10 +112,11 @@ internal static class Program {
       var preferences = new PreferenceManager(store);
       if (warmInstructions)
         store.WarmInstructionResources();
-      AgentToolSettings? tools = OperatingSystem.IsWindows() || options.GitBashPath is not null
+      var environmentNames = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+      AgentToolSettings? tools = OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || options.GitBashPath is not null
           ? new AgentToolSettings(options.GitBashPath,
               Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-                  .ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!, StringComparer.OrdinalIgnoreCase))
+                  .ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!, environmentNames))
           : null;
       mcp = new McpConnections(store, () => new Uri(Volatile.Read(ref servedOrigin)
           ?? throw new InvalidOperationException("The server is not ready."), "/mcp/auth/callback"), options.DataRoot);

@@ -25,7 +25,7 @@ public sealed class BashToolTests {
       await using var processes = new ChatProcesses(bash);
       Dictionary<string, string> environment = ShellEnvironment();
       environment["URD_TEST"] = "supplied ☃";
-      var tool = new BashTool(processes, bash, environment);
+      var tool = new BashTool(processes, environment);
       ToolOutput result = await tool.RunAsync(Arguments($"printf '%s\\n' \"$URD_TEST\"; printf error >&2; pwd; exit {exitCode}"),
           Context(directory), CancellationToken.None).WaitAsync(Deadline);
       Assert.Equal(exitCode != 0, result.IsError);
@@ -50,7 +50,7 @@ public sealed class BashToolTests {
     try {
       var bash = new GitBash();
       await using var processes = new ChatProcesses(bash);
-      var tool = new BashTool(processes, bash, ShellEnvironment());
+      var tool = new BashTool(processes, ShellEnvironment());
       var progress = new ConcurrentQueue<ToolOutput>();
       ToolOutput result = await tool.RunAsync(
           Arguments("for ((i=1; i<=5; i++)); do printf 'line-%d\\n' \"$i\"; sleep 0.11; done"),
@@ -84,7 +84,7 @@ public sealed class BashToolTests {
     try {
       var bash = new GitBash();
       await using var processes = new ChatProcesses(bash);
-      var tool = new BashTool(processes, bash, ShellEnvironment());
+      var tool = new BashTool(processes, ShellEnvironment());
       ToolOutput timedOut = await tool.RunAsync(
           Arguments("while :; do printf 'alive\\n'; sleep 0.05; done", timeout: 1),
           Context(directory), CancellationToken.None).WaitAsync(Deadline);
@@ -114,7 +114,7 @@ public sealed class BashToolTests {
     try {
       var bash = new GitBash();
       await using var processes = new ChatProcesses(bash);
-      var tool = new BashTool(processes, bash, ShellEnvironment());
+      var tool = new BashTool(processes, ShellEnvironment());
       string command = singleLine ? "printf '☃%.0s' {1..40000}"
           : "for ((i=0; i<5000; i++)); do printf '☃-%04d\\n' \"$i\"; done";
       ToolOutput result = await tool.RunAsync(Arguments(command), Context(directory), CancellationToken.None).WaitAsync(Deadline);

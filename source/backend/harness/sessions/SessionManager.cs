@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using Microsoft.Extensions.AI;
 using Urd.Core.Storage;
 using Urd.Core.Context;
@@ -18,15 +17,11 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   public ValueTask DisposeAsync() => new(ShutdownSessionsAsync());
   private readonly UrdStore store;
   private readonly Func<ProviderConnection, LlmApi?, IChatClient> createChatClient;
-  private readonly AgentToolSettings? toolSettings;
   private readonly PreferenceManager preferences;
   private readonly ModelSelector? modelSelector;
   private readonly string? fallbackWorkingDirectory;
-  private readonly GitBash? bash;
-  private readonly FileMutationQueue files = new();
   private readonly WebBrowser browser;
   private readonly AgentQuestions agentQuestions = new();
-  private readonly ReadOnlyCollection<AgentTool> injectedTools;
   private readonly SessionRegistry registry = new();
   private readonly SessionToolCatalog toolCatalog;
   private readonly BrowserViewerAncestry browserViewers;
@@ -85,7 +80,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
       : this(store, createChatClient, toolSettings, preferences, modelSelector, remoteMcpTools, [],
           Path.GetPathRoot(Environment.CurrentDirectory)) { }
 
-  // Focused execution tests supply Urd-owned tools without composing Windows processes.
+  // Focused execution tests supply Urd-owned tools without composing shell processes.
   internal SessionManager(UrdStore store, Func<ProviderConnection, IChatClient> createChatClient,
       IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null)
       : this(store, IgnoreModelApi(createChatClient), tools, workingDirectory, modelSelector) { }
@@ -111,22 +106,12 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     this.preferences = preferences ?? new PreferenceManager(store);
     this.modelSelector = modelSelector;
     RemoteMcpTools = remoteMcpTools;
-    this.injectedTools = Array.AsReadOnly(injectedTools.ToArray());
     this.fallbackWorkingDirectory = fallbackWorkingDirectory;
     browserViewers = new BrowserViewerAncestry(store, registry);
     subagentRuns = new SubagentRuns(store, this.preferences, modelSelector, agentQuestions, registry, CreateChild, CloseBrowserOwnerAsync);
     recipients = new AgentRecipients(store, agentQuestions, registry);
-    if (toolSettings is not null) {
-      if (!OperatingSystem.IsWindows())
-        throw new PlatformNotSupportedException("Agent tools currently require Windows and Git for Windows.");
-      this.toolSettings = toolSettings with {
-        Environment = new ReadOnlyDictionary<string, string>(toolSettings.Environment
-            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase))
-      };
-      bash = new GitBash(toolSettings.GitBashPath);
-    }
-    toolCatalog = new SessionToolCatalog(this.toolSettings, bash, files, browser, () => BrowserHost,
-        this.injectedTools, this);
+    toolCatalog = new SessionToolCatalog(toolSettings, browser, () => BrowserHost,
+        Array.AsReadOnly(injectedTools.ToArray()), this);
   }
 
   public async Task<PrimarySession> CreatePrimaryAsync() {
@@ -247,7 +232,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   }
 
   public async Task<StartingResourceCatalog> ReadStartingResourcesAsync(CancellationToken cancellation = default) {
-    ChatProcesses? processes = null;
+    IChatProcesses? processes = null;
     (UserPreferences defaults, ToolCatalog catalog) = await registry.RunOpenAsync(() => {
       UserPreferences defaults = preferences.Read(fallbackWorkingDirectory);
       ToolCatalog catalog = toolCatalog.Create(SessionKind.Primary, new PendingToolCalls(), true, out processes);
@@ -264,13 +249,13 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
 
   private PrimarySession CreateSession(SessionRecord record) {
     var pending = new PendingToolCalls();
-    ToolCatalog catalog = toolCatalog.Create(SessionKind.Primary, pending, record.WorkingDirectory is not null, out ChatProcesses? processes);
+    ToolCatalog catalog = toolCatalog.Create(SessionKind.Primary, pending, record.WorkingDirectory is not null, out IChatProcesses? processes);
     return new PrimarySession(record, store, createChatClient, catalog, processes, pending, preferences, modelSelector, this);
   }
 
   private SubagentSession CreateChild(SessionRecord record, int depth) {
     var pending = new PendingToolCalls();
-    ToolCatalog catalog = toolCatalog.Create(SessionKind.Subagent, pending, record.WorkingDirectory is not null, out ChatProcesses? processes);
+    ToolCatalog catalog = toolCatalog.Create(SessionKind.Subagent, pending, record.WorkingDirectory is not null, out IChatProcesses? processes);
     return new SubagentSession(record, store, createChatClient, catalog, processes, pending, preferences, modelSelector, this, depth);
   }
 

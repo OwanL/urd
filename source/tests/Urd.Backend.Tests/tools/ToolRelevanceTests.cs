@@ -14,7 +14,7 @@ public sealed class ToolRelevanceTests {
     var files = new FileMutationQueue();
     var pending = new PendingToolCalls();
     AgentTool[] tools = [
-      new BashTool(processes, bash, new Dictionary<string, string>()),
+      new BashTool(processes, new Dictionary<string, string>()),
       new ReadTool(files), new WriteTool(files), new EditTool(files),
       new ListPendingCallsTool(pending), new CancelPendingCallsTool(pending)
     ];

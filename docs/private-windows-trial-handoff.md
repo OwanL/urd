@@ -18,7 +18,12 @@
 | Missing build tools | With a disposable cache and .NET/Node/npm absent from the test process's `PATH`, a cold host run populated the pinned SDK and Node/npm (10.0.404, 24.16.0, 11.13.0); a follow-up using that cache completed a staged build. This did not remove the host's installed tools or establish clean-guest timings. |
 | Regression tests | 753 backend tests passed on the earlier packaging snapshot; this is not a full-suite claim for `4e46aab`. |
 
-## Resume on another machine
+## Resume on a clean Windows guest or machine
+
+A second physical PC is not required. On 2026-11-29 the current host session could not query the
+Urd VM (Hyper-V access denied), Windows Sandbox's launcher was absent, and only about 1.2 GB RAM
+was free. Do not infer the guest is off or stop other workloads. The [installer trial](windows-installer.md)
+can be built here; native desktop qualification can wait until the existing Urd guest is available.
 
 1. Use a clean Windows 11 x64 machine or guest with a **standard user**, a writable folder, no installed Git for Windows, no .NET or Node tools, no existing `%LOCALAPPDATA%\Urd` cache, and network access for the official tool downloads and package feeds. Transfer only the ZIP over an approved private channel such as `scp` over an already configured SSH connection, then verify the hash. Do not copy worktrees, credentials, or personal profiles. Use a synthetic profile and a local provider stub if exercising chat and tools.
 2. In an interactive desktop session, use Explorer's **Extract All** to a path with spaces and double-click `Start.exe` without flags. Record any reputation or other Windows warnings as observed; if the transfer did not mark the ZIP as an internet download, report that limitation rather than treating the absence of a warning as evidence. Do not change Windows security settings for the trial. Confirm first launch provisions PortableGit in the user cache, starts one loopback server and opens the default browser. Note first-launch duration and capture `data/server.log` on failures when present.

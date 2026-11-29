@@ -63,6 +63,9 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools)
     Require-File (Join-Path $app '.playwright/package/cli.js')
     Require-File (Join-Path $app '.playwright/package/browsers.json')
     Require-File (Join-Path $app 'hostfxr.dll')
+    Write-Host 'Packaging the VS Code extension from the capture...'
+    & (Join-Path $Capture 'scripts/pack-vscode.ps1') -Source (Join-Path $Capture 'source/vscode') -Output (Join-Path $app 'vscode/urd.vsix')
+    Require-File (Join-Path $app 'vscode/urd.vsix')
     Require-File (Join-Path $launchOutput 'Start.exe')
     Copy-Item -LiteralPath (Join-Path $launchOutput 'Start.exe') -Destination (Join-Path $Output 'Start.exe')
   } finally { Pop-Location }

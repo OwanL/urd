@@ -1,0 +1,92 @@
+{
+  "name": "urd",
+  "displayName": "Urd",
+  "description": "Open an existing local Urd copy in the VS Code sidebar.",
+  "version": "0.1.0",
+  "publisher": "urd",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.96.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Urd starts a trusted local copy selected by the user."
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "activationEvents": [
+    "onUri",
+    "onView:urd.workspace",
+    "onCommand:urd.open",
+    "onCommand:urd.chooseCopy"
+  ],
+  "main": "./extension.js",
+  "files": [
+    "extension.js",
+    "launcher.js",
+    "sidebar-html.js",
+    "tray-handoff.js",
+    "icon.png",
+    "icon.svg"
+  ],
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "urd.open",
+        "title": "Open",
+        "category": "Urd",
+        "icon": "$(play)"
+      },
+      {
+        "command": "urd.chooseCopy",
+        "title": "Choose Copy",
+        "category": "Urd",
+        "icon": "$(folder-opened)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "urd",
+          "title": "Urd",
+          "icon": "icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "urd": [
+        {
+          "id": "urd.workspace",
+          "type": "webview",
+          "name": "Workspace"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "urd.open",
+          "when": "view == urd.workspace",
+          "group": "navigation@1"
+        },
+        {
+          "command": "urd.chooseCopy",
+          "when": "view == urd.workspace",
+          "group": "navigation@2"
+        }
+      ]
+    }
+  }
+}

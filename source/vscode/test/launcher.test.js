@@ -1,0 +1,142 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
+const test = require('node:test');
+const {
+  StartLauncher,
+  launcherEnvironment,
+  normalizeCopyRoot,
+  parseLoopbackOrigin,
+} = require('../launcher.js');
+
+const fileSystem = { stat: async () => ({ isFile: () => true }) };
+
+function fakeSpawn({ stdout = '', stderr = '', code = 0 } = {}) {
+  const calls = [];
+  const spawnProcess = (...args) => {
+    calls.push(args);
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => { child.killed = true; };
+    queueMicrotask(() => {
+      child.stdout.end(stdout);
+      child.stderr.end(stderr);
+      child.emit('close', code);
+    });
+    return child;
+  };
+  return { calls, spawnProcess };
+}
+
+test('runs only the selected launcher with no-open and a clean editor environment', async () => {
+  const process = fakeSpawn({ stdout: 'http://127.0.0.1:43123\r\n' });
+  const launcher = new StartLauncher({
+    spawnProcess: process.spawnProcess,
+    fileSystem,
+    platform: 'win32',
+    environment: {
+      PATH: 'C:\\Windows',
+      LOCALAPPDATA: 'C:\\Users\\User\\AppData\\Local',
+      VSCODE_IPC_HOOK: 'secret-socket',
+      vscode_pid: '123',
+      ELECTRON_RUN_AS_NODE: '1',
+      NODE_OPTIONS: '--require=module',
+      node_path: 'other-modules',
+    },
+  });
+  assert.equal(await launcher.launch('C:\\Tools\\Urd'), 'http://127.0.0.1:43123');
+  assert.equal(process.calls.length, 1);
+  const [executable, args, options] = process.calls[0];
+  assert.equal(executable, 'C:\\Tools\\Urd\\Start.exe');
+  assert.deepEqual(args, ['--no-open']);
+  assert.equal(options.cwd, 'C:\\Tools\\Urd');
+  assert.equal(options.shell, false);
+  assert.equal(options.windowsHide, true);
+  assert.deepEqual(options.env, {
+    PATH: 'C:\\Windows',
+    LOCALAPPDATA: 'C:\\Users\\User\\AppData\\Local',
+  });
+});
+
+test('older launchers may exit while the detached server still holds their pipes', async () => {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  const launcher = new StartLauncher({ fileSystem, platform: 'win32', spawnProcess: () => {
+    queueMicrotask(() => {
+      child.emit('exit', 0);
+      child.stdout.write('http://127.0.0.1:43210\r\n');
+    });
+    return child;
+  } });
+  assert.equal(await launcher.launch('C:\\Urd'), 'http://127.0.0.1:43210');
+  assert.ok(child.stdout.destroyed && child.stderr.destroyed);
+});
+
+test('does not spawn for a missing launcher or unsupported platform', async () => {
+  let spawns = 0;
+  const missing = new StartLauncher({
+    spawnProcess: () => { spawns += 1; },
+    fileSystem: { stat: async () => { throw new Error('missing'); } },
+    platform: 'win32',
+  });
+  await assert.rejects(missing.launch('C:\\Missing'), /does not contain Start.exe/);
+  const linux = new StartLauncher({ spawnProcess: () => { spawns += 1; }, platform: 'linux' });
+  await assert.rejects(linux.launch('/tmp/Urd'), /local Windows/);
+  assert.equal(spawns, 0);
+});
+
+test('accepts only a canonical loopback launcher address', () => {
+  assert.equal(parseLoopbackOrigin('http://127.0.0.1:1\n'), 'http://127.0.0.1:1');
+  assert.equal(parseLoopbackOrigin('http://127.0.0.1:80'), 'http://127.0.0.1:80');
+  assert.equal(parseLoopbackOrigin('http://127.0.0.1:65535'), 'http://127.0.0.1:65535');
+  const invalid = [
+    '',
+    'https://127.0.0.1:1234',
+    'http://localhost:1234',
+    'http://127.0.0.2:1234',
+    'http://127.0.0.1:0',
+    'http://127.0.0.1:65536',
+    'http://127.0.0.1:1234/path',
+    'http://user@127.0.0.1:1234',
+    'http://127.0.0.1:1234?next=/',
+    'http://127.0.0.1:01234',
+    'http://127.0.0.1:1234\nhttp://127.0.0.1:5678',
+  ];
+  for (const value of invalid)
+    assert.throws(() => parseLoopbackOrigin(value), /invalid address/);
+});
+
+test('rejects launcher failure, invalid output and unbounded output', async () => {
+  const failed = fakeSpawn({ stdout: 'http://127.0.0.1:1234\n', stderr: 'Could not start Urd: locked\n', code: 1 });
+  await assert.rejects(new StartLauncher({
+    spawnProcess: failed.spawnProcess,
+    fileSystem,
+    platform: 'win32',
+  }).launch('C:\\Urd'), /locked/);
+
+  const invalid = fakeSpawn({ stdout: 'https://example.com\n' });
+  await assert.rejects(new StartLauncher({
+    spawnProcess: invalid.spawnProcess,
+    fileSystem,
+    platform: 'win32',
+  }).launch('C:\\Urd'), /invalid address/);
+
+  const noisy = fakeSpawn({ stdout: `http://127.0.0.1:1234\n${'x'.repeat(17000)}` });
+  await assert.rejects(new StartLauncher({
+    spawnProcess: noisy.spawnProcess,
+    fileSystem,
+    platform: 'win32',
+  }).launch('C:\\Urd'), /too much launch output/);
+});
+
+test('environment filtering is case-insensitive and does not mutate the input', () => {
+  const environment = { Path: 'value', VsCode_Test: 'remove', Electron_Test: 'remove', NODE_PATH: 'remove' };
+  assert.deepEqual(launcherEnvironment(environment), { Path: 'value' });
+  assert.equal(environment.VsCode_Test, 'remove');
+  assert.equal(normalizeCopyRoot('C:\\Urd\\', 'win32'), 'C:\\Urd');
+  assert.throws(() => normalizeCopyRoot('\\\\server\\share', 'win32'), /local folder/);
+});

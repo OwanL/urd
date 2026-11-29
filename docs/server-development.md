@@ -31,6 +31,11 @@ On Windows and Linux x64 the first browser call provisions it; later calls reuse
 Linux needs the packaged Playwright Node driver's shared libraries (including `libatomic.so.1`),
 Chromium's OS libraries, and a host that permits the Chromium sandbox for an ordinary user.
 Starting the server or opening its UI does not launch Chromium or verify those prerequisites.
+If Chromium reports `No usable sandbox!`, the download is not the failing step. On a stock
+Ubuntu 24.04 guest, reproduce as an ordinary user and check the guest kernel log for an
+AppArmor denial at launch time. [Ubuntu restricts unprivileged user namespaces](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions);
+a container refusal alone does not establish that AppArmor blocked the desktop executable.
+Keep the default policies and Chromium sandbox enabled during qualification.
 
 For a new profile, the UI shows Urd setup before the workspace. Setup requires a
 provider, assignments for all three model buckets (accept suggestions or configure them manually),

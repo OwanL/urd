@@ -30,7 +30,7 @@ internal sealed class WebBrowserInstance(IPlaywright driver, IBrowser browser, X
       driver = await Playwright.CreateAsync();
       cancellation.ThrowIfCancellationRequested();
       string proxyKey = Convert.ToBase64String(SHA256.HashData(certificate.PublicKey.ExportSubjectPublicKeyInfo()));
-      browser = await driver.Chromium.LaunchAsync(new BrowserTypeLaunchOptions {
+      browser = await ChromiumLaunch.WithDiagnosticsAsync(driver.Chromium.LaunchAsync(new BrowserTypeLaunchOptions {
         ExecutablePath = executable,
         ChromiumSandbox = true,
         Headless = true,
@@ -45,7 +45,7 @@ internal sealed class WebBrowserInstance(IPlaywright driver, IBrowser browser, X
           // Only the fresh proxy key is trusted here. The .NET upstream performs normal TLS validation.
           $"--ignore-certificate-errors-spki-list={proxyKey}"
         ]
-      });
+      }));
       cancellation.ThrowIfCancellationRequested();
       return new WebBrowserInstance(driver, browser, certificate, denyProxy);
     } catch {

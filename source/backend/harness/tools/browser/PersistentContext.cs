@@ -77,7 +77,7 @@ internal sealed class PersistentContext : IAsyncDisposable {
   }
 
   private Task<IBrowserContext> LaunchAsync(IPlaywright started, string executable, string? userAgent) =>
-      started.Chromium.LaunchPersistentContextAsync(profilePath,
+      ChromiumLaunch.WithDiagnosticsAsync(started.Chromium.LaunchPersistentContextAsync(profilePath,
       new BrowserTypeLaunchPersistentContextOptions {
         ExecutablePath = executable,
         ChromiumSandbox = true,
@@ -91,7 +91,7 @@ internal sealed class PersistentContext : IAsyncDisposable {
         ViewportSize = new ViewportSize { Width = 1280, Height = 800 },
         AcceptDownloads = true,
         Timeout = LaunchTimeoutMilliseconds
-      });
+      }));
 
   // The pinned unpacked build has no manifest key. Match Chromium's GenerateIdForPath.
   private static string UnpackedExtensionId(string path) {

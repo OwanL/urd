@@ -12,6 +12,15 @@ internal static class Program {
   [DllImport("kernel32.dll", SetLastError = true)]
   private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
 
+  [DllImport("kernel32.dll")]
+  private static extern IntPtr GetStdHandle(int handle);
+
+  [DllImport("kernel32.dll")]
+  private static extern uint GetFileType(IntPtr handle);
+
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+
   [DllImport("user32.dll", CharSet = CharSet.Unicode)]
   private static extern int MessageBoxW(IntPtr window, string text, string caption, uint type);
 
@@ -62,6 +71,9 @@ internal static class Program {
           }
           if (args.Contains("--no-tray", StringComparer.Ordinal))
             start.ArgumentList.Add("--no-tray");
+          // Process.Start redirects the server streams but Windows can also inherit the
+          // caller's original pipe handles. Keep those private so callers see EOF on exit.
+          KeepRedirectedHandlesPrivate();
           using Process server = Process.Start(start) ?? throw new InvalidOperationException("Could not start Urd server.");
           // The detached server must not hold the launcher's caller's stdio open.
           Task<string> startupError = server.StandardError.ReadToEndAsync();
@@ -94,6 +106,15 @@ internal static class Program {
       if (!noOpen && OperatingSystem.IsWindows())
         _ = MessageBoxW(IntPtr.Zero, message, "Urd", 0x10);
       return 1;
+    }
+  }
+
+  private static void KeepRedirectedHandlesPrivate() {
+    const uint file = 1, pipe = 3, inherit = 1;
+    for (int id = -12; id <= -10; id++) { // Windows standard error, output, input.
+      IntPtr handle = GetStdHandle(id);
+      if (GetFileType(handle) is file or pipe && !SetHandleInformation(handle, inherit, 0))
+        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Could not isolate the launcher's standard streams.");
     }
   }
 

@@ -20,7 +20,7 @@ verification to date, and how to resume on another machine.
   separate .NET install is needed. Reuse Git for Windows if present and handle missing Git as
   part of setup without a separate trip to a download page. Ordinary launch does not fetch
   build tools or the browser automation dependency.
-- **Install on Windows (after the portable trial):** setup adds **Urd** to Start and registers it
+- **Install on Windows ([private installer trial](windows-installer.md)):** setup adds **Urd** to Start and registers it
   in **Settings → Apps → Installed apps** with an uninstall action. Offer **Create a desktop
   shortcut** as an optional setup task. Both shortcuts open the installed copy's browser UI,
   reusing its backend if already running. Uninstall removes that install's registration and
@@ -49,8 +49,8 @@ verification to date, and how to resume on another machine.
 Keep the same logical layout across platforms: runnable app, directly editable source, and
 copy-local persistent data kept outside generated and packaged inputs. The runtime and launcher
 can differ by OS and CPU; a Windows `.exe` is not a cross-platform distribution format. ZIP is
-for the portable Windows trial. The installer tooling, update delivery mechanism and how future
-clients find and open a selected copy remain open.
+for the portable Windows trial. The installer trial wraps that ZIP with Inno Setup. Public update
+delivery and how future clients find and open a selected copy remain open.
 Qualify the trial's PortableGit fallback on a clean machine. **Open in VS Code** is an agreed UX,
 not a requirement to build or ship the editor client in the first Windows trial.
 

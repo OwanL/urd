@@ -6,7 +6,7 @@ try or share the result. These are qualification targets, not three supported re
 
 | | Installed app experience (target) | Portable trial |
 | --- | --- | --- |
-| Windows | Start menu, Installed apps/uninstall and optional desktop shortcut. | Extract ZIP and run `Start.exe`. See the [Windows trial](first-windows-release-plan.md). |
+| Windows | Start menu, Installed apps/uninstall and optional desktop shortcut. | Extract ZIP and run `Start.exe`, or use the [per-user installer trial](windows-installer.md). |
 | macOS | Applications, Finder/Spotlight; users can keep Urd in the Dock. Edits must not modify a signed `.app`. | Native arm64 build recipe; no signed app or macOS launch qualification yet. |
 | Linux | Application menu and normal uninstall on the supported desktop; no desktop required to serve the web UI. | Native glibc x64 build recipe; foreground launcher, no desktop registration. |
 
@@ -14,8 +14,8 @@ The runnable app, the user's editable source, generated builds and durable profi
 A portable copy can keep these in one writable folder. An installer must not require editing a system
 package directory or signed bundle. Likewise, uninstall must not remove the user's edits or profile.
 Trying a new release alongside an old one starts with separate data; no command here migrates a profile,
-opens the old database with a newer build, or merges Git branches. Installed locations and the transfer
-flow are not yet implemented. The browser and future VS Code sidebar should attach to the same backend.
+opens the old database with a newer build, or merges Git branches. Windows setup uses a separate
+per-user folder per release. Unix installed locations and profile transfer are not yet implemented. The browser and future VS Code sidebar should attach to the same backend.
 
 ## Try the Unix portable workflow
 

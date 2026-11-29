@@ -129,7 +129,6 @@ export function SessionIndicators({
               class="session-indicator"
               aria-label={`Agent working time: ${duration}${incomplete ? ", incomplete" : ""}`}
             >
-              {incomplete ? "≥" : ""}
               {duration}
             </button>
           </Tooltip>

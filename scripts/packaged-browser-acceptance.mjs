@@ -1,16 +1,63 @@
 // Opt-in packaged browser smoke test. Run only in an isolated, offline Linux environment.
-// Usage: URD_BROWSER_ACCEPTANCE=1 URD_BROWSER_CACHE_SOURCE=/absolute/cache node scripts/packaged-browser-acceptance.mjs /absolute/extracted/package
-// The cache must contain the matching playwright-linux-x64-* directory. No user profile is used.
+// Use the extracted package's Node; see docs/testing.md for preparation and isolation.
+// Preparation downloads Chromium; acceptance itself must run offline.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { cp, mkdtemp, readFile, readlink, readdir, rm, writeFile, mkdir } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readlink, readdir, rename, rm, stat, writeFile, mkdir } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
 const model = 'fixture-model';
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Match the server's resolution and cache naming, without hard-coding a revision.
+function relativeChromium(staging, executable) {
+  assert.ok(path.isAbsolute(executable), 'Driver returned a non-absolute executable path.');
+  const relative = path.relative(staging, executable);
+  const parts = relative.split(path.sep);
+  assert.ok(parts.length >= 2 && /^chromium-\d+$/.test(parts[0]) && parts.every(part => part && part !== '.' && part !== '..'),
+    'Driver returned an invalid Chromium executable path.');
+  return relative;
+}
+
+function driverEnvironment(staging) {
+  const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: staging, CI: '1' };
+  for (const key of ['PLAYWRIGHT_DOWNLOAD_HOST', 'PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST', 'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD', 'NODE_OPTIONS', 'NODE_PATH']) delete env[key];
+  return env;
+}
+
+function resolveChromium(root, staging) {
+  const node = path.join(root, 'app', '.playwright', 'node', 'linux-x64', 'node');
+  const packagePath = path.join(root, 'app', '.playwright', 'package');
+  const result = spawnSync(node, ['-e', 'process.stdout.write(require(process.argv[1]).chromium.executablePath())', packagePath],
+    { env: driverEnvironment(staging), encoding: 'utf8' });
+  assert.equal(result.status, 0, `Packaged driver could not resolve Chromium: ${result.error ?? result.stderr}`);
+  return relativeChromium(staging, result.stdout);
+}
+
+async function prepare(root, cache) {
+  assert.ok(root && path.isAbsolute(root) && cache && path.isAbsolute(cache), 'Supply absolute package and new cache paths.');
+  // mkdir is exclusive: never modify an existing cache, including a user's managed cache.
+  await mkdir(cache);
+  try {
+    const staging = path.join(cache, 'install');
+    const relative = resolveChromium(root, staging);
+    const node = path.join(root, 'app', '.playwright', 'node', 'linux-x64', 'node');
+    const cli = path.join(root, 'app', '.playwright', 'package', 'cli.js');
+    console.log('Downloading pinned Chromium with the packaged driver into the new disposable cache.');
+    const result = spawnSync(node, [cli, 'install', 'chromium', '--no-shell'], { env: driverEnvironment(staging), stdio: 'inherit' });
+    assert.equal(result.status, 0, `Packaged Chromium install failed: ${result.error ?? result.status}`);
+    assert.ok((await stat(path.join(staging, relative))).isFile(), 'Pinned Chromium executable missing after install.');
+    const revision = relative.split(path.sep)[0].slice('chromium-'.length);
+    await rename(staging, path.join(cache, `playwright-linux-x64-${revision}`));
+    console.log(`Disposable seed ready: ${cache}`);
+  } catch (error) {
+    await rm(cache, { recursive: true, force: true });
+    throw error;
+  }
+}
 
 // The provider refuses to progress unless the actual prior browser tool output matches.
 function answer(input, pageUrl) {
@@ -55,6 +102,23 @@ function stream(res, result) {
 }
 
 if (process.argv[2] === '--self-test') {
+  const staging = path.join(os.tmpdir(), 'staging');
+  assert.equal(relativeChromium(staging, path.join(staging, 'chromium-123', 'chrome-linux', 'chrome')), path.join('chromium-123', 'chrome-linux', 'chrome'));
+  assert.throws(() => relativeChromium(staging, path.join(os.tmpdir(), 'elsewhere', 'chromium-123', 'chrome')));
+  assert.throws(() => relativeChromium(staging, path.join(staging, 'chromium-x', 'chrome')));
+  assert.throws(() => relativeChromium(staging, 'chromium-123/chrome'));
+  assert.throws(() => resolveChromium(path.join(staging, 'missing-package'), staging));
+  const existing = await mkdtemp(path.join(os.tmpdir(), 'urd-browser-seed-test-'));
+  try {
+    await writeFile(path.join(existing, 'keep'), 'untouched');
+    await assert.rejects(prepare(staging, existing), { code: 'EEXIST' });
+    assert.equal(await readFile(path.join(existing, 'keep'), 'utf8'), 'untouched');
+    const failed = path.join(existing, 'failed');
+    await assert.rejects(prepare(path.join(staging, 'missing-package'), failed));
+    await assert.rejects(stat(failed), { code: 'ENOENT' });
+  } finally {
+    await rm(existing, { recursive: true, force: true });
+  }
   const base = { tools: [{ function: { name: 'browser' } }, { function: { name: 'web_read' } }], messages: [{ role: 'user', content: 'test' }] };
   const auxiliary = { tools: [{ function: { name: 'read' } }, { function: { name: 'bash' } }] };
   assert.equal(answer({ ...auxiliary, messages: base.messages }, '').text, 'Browser acceptance');
@@ -78,15 +142,24 @@ if (process.argv[2] === '--self-test') {
   process.exit(0);
 }
 
-assert.equal(process.env.URD_BROWSER_ACCEPTANCE, '1', 'Set URD_BROWSER_ACCEPTANCE=1 in an isolated offline Linux environment.');
 assert.equal(process.platform, 'linux', 'This check currently supports Linux only.');
+assert.equal(process.arch, 'x64', 'This check currently supports Linux x64 only.');
 assert.notEqual(process.getuid(), 0, 'Run this check as an ordinary user.');
+if (process.argv[2] === '--prepare') {
+  assert.equal(process.env.URD_BROWSER_PREPARE, '1', 'Set URD_BROWSER_PREPARE=1 to permit a Chromium download.');
+  await prepare(process.argv[3], process.argv[4]);
+  process.exit(0);
+}
+assert.equal(process.env.URD_BROWSER_ACCEPTANCE, '1', 'Set URD_BROWSER_ACCEPTANCE=1 in an isolated offline Linux environment.');
 assert.ok(Object.values(os.networkInterfaces()).flat().every(address => address.internal),
   'Disconnect non-loopback interfaces in the disposable environment before running this offline check.');
 const root = process.argv[2];
 const cache = process.env.URD_BROWSER_CACHE_SOURCE;
 assert.ok(root && path.isAbsolute(root) && cache && path.isAbsolute(cache), 'Supply absolute package and URD_BROWSER_CACHE_SOURCE paths.');
-assert.ok((await readdir(cache)).some(name => /^playwright-linux-x64-\d+$/.test(name)), 'A pre-seeded managed Chromium cache is required; this check must not download.');
+const relative = resolveChromium(root, path.join(os.tmpdir(), 'urd-browser-resolution'));
+const revision = relative.split(path.sep)[0].slice('chromium-'.length);
+const executable = path.join(cache, `playwright-linux-x64-${revision}`, relative);
+assert.ok((await stat(executable)).isFile(), 'The disposable seed does not contain this package’s pinned Chromium executable.');
 const trial = await mkdtemp(path.join(os.tmpdir(), 'urd-browser-acceptance-'));
 const home = path.join(trial, 'home');
 const profile = path.join(trial, 'profile');

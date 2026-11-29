@@ -238,6 +238,7 @@ export function Workspace({
           activeId={activeId}
           unread={events.unread}
           onOpen={(id) => inspect(id, [])}
+          modelOptions={models.options}
           loadSubagents={loadSubagents}
           onOpenSubagent={inspect}
           onClose={(id) =>

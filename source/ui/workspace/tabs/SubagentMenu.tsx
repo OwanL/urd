@@ -1,6 +1,10 @@
 import type { RefObject } from "preact";
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
+import { modelDisplayName, uniqueModelNames } from "../../chat/prepass/PrepassPresentation.ts";
+import { subagentCostLabel, subagentDuration } from "../../chat/subagents/SubagentMetrics.ts";
+import type { ModelOption } from "../../providers/models/ModelOptions.ts";
+import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
 import { Popover } from "../../controls/Popover.tsx";
 import { subagentPaths } from "./SubagentPaths.ts";
 import "./subagent-menu.css";
@@ -64,6 +68,7 @@ export function useSubagentMenu() {
 export function SubagentMenu({
   target: { rootId, anchor, explicit },
   title,
+  modelOptions,
   load,
   onOpen,
   onStay,
@@ -72,13 +77,15 @@ export function SubagentMenu({
 }: {
   target: MenuTarget;
   title: string;
-  load: (rootId: string, signal: AbortSignal) => Promise<readonly SubagentLink[]>;
+  modelOptions: readonly Pick<ModelOption, "modelId" | "modelLabel">[] | undefined;
+  load: (rootId: string, signal: AbortSignal) => Promise<readonly LiveSubagent[]>;
   onOpen: (rootId: string, path: readonly SubagentLink[]) => void;
   onStay: () => void;
   onLeave: () => void;
   onClose: () => void;
 }) {
-  const [paths, setPaths] = useState<SubagentLink[][]>([]);
+  const [paths, setPaths] = useState<LiveSubagent[][]>([]);
+  const modelNames = useMemo(() => uniqueModelNames(modelOptions ?? []), [modelOptions]);
   const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
 
   useEffect(() => {
@@ -116,21 +123,33 @@ export function SubagentMenu({
       onClose={onClose}
     >
       <div onPointerEnter={onStay} onPointerLeave={onLeave}>
-        {paths.map((path) => (
-          <button
-            type="button"
-            class="tab-subagent-entry"
-            key={path.map((item) => item.id).join("/")}
-            style={{ paddingLeft: `${10 + (path.length - 1) * 16}px` }}
-            onClick={() => {
-              onClose();
-              onOpen(rootId, path);
-            }}
-          >
-            {path.length > 1 && <span class="tab-subagent-elbow" aria-hidden="true" />}
-            {path[path.length - 1]!.title}
-          </button>
-        ))}
+        {paths.length > 0 && (
+          <div class="tab-subagent-head" aria-hidden="true">
+            <span>Live agents</span>
+            <span>Elapsed</span>
+            <span>Own cost</span>
+          </div>
+        )}
+        {paths.map((path) => {
+          const agent = path[path.length - 1]!;
+          return (
+            <SubagentMenuEntry
+              key={agent.id}
+              agent={agent}
+              model={modelDisplayName(agent.modelId, modelNames)}
+              depth={path.length - 1}
+              onOpen={() => {
+                onClose();
+                onOpen(rootId, path);
+              }}
+            />
+          );
+        })}
+        {state === "failed" && paths.length > 0 && (
+          <div class="tab-subagent-notice" role="status">
+            Updates paused · showing last known values
+          </div>
+        )}
         {paths.length === 0 && (
           <div class="tab-subagent-empty">
             {state === "loading"
@@ -142,5 +161,47 @@ export function SubagentMenu({
         )}
       </div>
     </Popover>
+  );
+}
+
+function SubagentMenuEntry({
+  agent,
+  model,
+  depth,
+  onOpen,
+}: {
+  agent: LiveSubagent;
+  model: string | null;
+  depth: number;
+  onOpen: () => void;
+}) {
+  const { elapsedMilliseconds, durationIncomplete, ownCost } = agent;
+  const elapsed = elapsedMilliseconds === null ? null : subagentDuration(elapsedMilliseconds);
+  const timeLabel =
+    elapsed === null ? "unavailable" : durationIncomplete ? `at least ${elapsed}` : elapsed;
+  const cost = subagentCostLabel(ownCost);
+  const costLabel =
+    ownCost.usd === null ? "unavailable" : ownCost.partial ? `${cost}, partial` : cost;
+  return (
+    <button
+      type="button"
+      class="tab-subagent-entry"
+      onClick={onOpen}
+      aria-label={`${agent.title}, Model: ${model ?? "unavailable"}, Elapsed: ${timeLabel}, Own cost: ${costLabel}`}
+    >
+      <span class="tab-subagent-name" style={{ paddingInlineStart: `min(${depth * 12}px, 25%)` }}>
+        {depth > 0 && <span class="tab-subagent-elbow" aria-hidden="true" />}
+        <span>
+          <span class="tab-subagent-title">{agent.title}</span>
+          <span class="tab-subagent-model">{model ?? "Model unavailable"}</span>
+        </span>
+      </span>
+      <span class="tab-subagent-metric" title={`Elapsed: ${timeLabel}`}>
+        {elapsed !== null && durationIncomplete ? `≥${elapsed}` : (elapsed ?? "—")}
+      </span>
+      <span class="tab-subagent-metric" title={`Own cost: ${costLabel}`}>
+        {cost}
+      </span>
+    </button>
   );
 }

@@ -144,14 +144,36 @@ internal sealed class SessionStorage(Database database) {
         """, row => (row.NullableString("title"), row.Bool("generating")), ("$id", sessionId)));
 
   internal IReadOnlyList<SubagentDiscovery> ReadSubagentDiscoveries(IReadOnlyList<Guid> childIds) => childIds.Count == 0
-      ? [] : database.RunLocked(() => database.Query(null, """
-        SELECT s.session_id, s.parent_session_id, t.title
-        FROM json_each($ids) ids CROSS JOIN sessions s ON s.session_id = ids.value
-        LEFT JOIN session_prepass_title t ON t.session_id = s.session_id
-        ORDER BY ids.key;
-        """, ReadDiscovery, ("$ids", JsonSerializer.Serialize(childIds))));
+      ? [] : database.RunLocked(() => {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        return database.Query(null, """
+          SELECT s.session_id, s.parent_session_id, t.title, s.completed_working_ms, s.working_time_incomplete,
+              r.outcome, r.working_started_at, COALESCE(r.llm_selection_json, d.llm_selection_json) AS selection,
+              (SELECT SUM(u.cost_nano_usd) FROM usage_requests u WHERE u.session_id = s.session_id) AS own_cost,
+              (SELECT COALESCE(MAX(u.cost_nano_usd IS NULL OR u.problem IS NOT NULL), 0)
+                  FROM usage_requests u WHERE u.session_id = s.session_id) AS own_partial
+          FROM json_each($ids) ids CROSS JOIN sessions s ON s.session_id = ids.value
+          LEFT JOIN session_prepass_title t ON t.session_id = s.session_id
+          LEFT JOIN execution_runs r ON r.ordinal = (SELECT ordinal FROM execution_runs
+              WHERE session_id = s.session_id ORDER BY ordinal DESC LIMIT 1)
+          LEFT JOIN input_decisions d ON d.session_id = r.session_id AND d.input_id = r.input_id
+          ORDER BY ids.key;
+          """, row => {
+            string? title = row.NullableString("title");
+            bool incomplete = row.Bool("working_time_incomplete");
+            long completed = row.Long("completed_working_ms");
+            DateTimeOffset? started = row.NullableTimestamp("working_started_at");
+            bool finished = row.NullableInt("outcome") is not null;
+            long? elapsed = finished && (!incomplete || completed > 0) ? completed : null;
+            if (!finished && started is not null)
+              elapsed = completed + Math.Max(0, (long)(now - started.Value).TotalMilliseconds);
+            return new SubagentDiscovery(row.Guid("session_id"), row.Guid("parent_session_id"), title ?? "Subagent",
+                title is null, LlmSelectionJson.Read(row.NullableString("selection"))?.ModelId, elapsed, incomplete,
+                ReadCostAmount(row, "own_cost", "own_partial"));
+          }, ("$ids", JsonSerializer.Serialize(childIds)));
+      });
 
-  internal SubagentDiscovery? FindSubagentByCall(Guid parentId, Guid requestId, string callId) =>
+  internal SubagentIdentity? FindSubagentByCall(Guid parentId, Guid requestId, string callId) =>
       database.Read(transaction => FindSubagentByCall(transaction, parentId, requestId, callId));
 
   internal SubagentCall? ReadSubagentCall(Guid parentId, Guid requestId, string callId, Func<Guid, bool> isLive) =>
@@ -192,21 +214,23 @@ internal sealed class SessionStorage(Database database) {
             EXISTS(SELECT 1 FROM sessions WHERE parent_session_id = $session) AS has_descendants
         FROM tree JOIN usage_requests u ON u.session_id = tree.id;
         """, row => {
+          SubagentCostAmount own = ReadCostAmount(row, "own_cost", "own_partial");
+          SubagentCostAmount descendants = ReadCostAmount(row, "descendant_cost", "descendant_partial");
           const decimal nanoDollarsPerDollar = 1_000_000_000m;
-          bool ownPartial = row.Bool("own_partial"), descendantPartial = row.Bool("descendant_partial");
-          return new SubagentCost(
-              new(row.NullableLong("own_cost") / nanoDollarsPerDollar, ownPartial),
-              new(row.NullableLong("descendant_cost") / nanoDollarsPerDollar, descendantPartial),
-              new(row.NullableLong("total_cost") / nanoDollarsPerDollar, ownPartial || descendantPartial),
+          return new SubagentCost(own, descendants,
+              new(row.NullableLong("total_cost") / nanoDollarsPerDollar, own.Partial || descendants.Partial),
               row.Bool("has_descendants"));
         }, ("$session", sessionId))!;
 
-  private SubagentDiscovery? FindSubagentByCall(SqliteTransaction transaction, Guid parentId, Guid requestId, string callId) {
+  private static SubagentCostAmount ReadCostAmount(SqliteDataReader row, string cost, string partial) =>
+      new(row.NullableLong(cost) / 1_000_000_000m, row.Bool(partial));
+
+  private SubagentIdentity? FindSubagentByCall(SqliteTransaction transaction, Guid parentId, Guid requestId, string callId) {
     var exact = database.QuerySingleOrDefault(transaction, """
         SELECT s.session_id, s.parent_session_id, t.title
         FROM sessions s LEFT JOIN session_prepass_title t ON t.session_id = s.session_id
         WHERE s.parent_session_id = $parent AND s.owning_call_id = $call AND s.owning_request_id = $request;
-        """, ReadDiscovery, ("$parent", parentId), ("$call", callId), ("$request", requestId));
+        """, ReadSubagentIdentity, ("$parent", parentId), ("$call", callId), ("$request", requestId));
     if (exact is not null)
       return exact;
 
@@ -218,7 +242,7 @@ internal sealed class SessionStorage(Database database) {
         LEFT JOIN session_prepass_title t ON t.session_id = s.session_id
         WHERE p.session_id = $parent AND p.history_revision = 0 AND s.owning_call_id = $call
         LIMIT 2;
-        """, row => (Child: ReadDiscovery(row), RequestId: row.NullableGuid("owning_request_id")),
+        """, row => (Child: ReadSubagentIdentity(row), RequestId: row.NullableGuid("owning_request_id")),
         ("$parent", parentId), ("$call", callId));
     if (children.Count != 1 || children[0].RequestId is not null)
       return null;
@@ -232,9 +256,11 @@ internal sealed class SessionStorage(Database database) {
     return requests.Count == 1 && requests[0] == requestId ? children[0].Child : null;
   }
 
-  private static SubagentDiscovery ReadDiscovery(SqliteDataReader row) {
+  internal sealed record SubagentIdentity(Guid Id, Guid ParentId, string Title, bool TitlePending);
+
+  private static SubagentIdentity ReadSubagentIdentity(SqliteDataReader row) {
     string? title = row.NullableString("title");
-    return new(row.Guid("session_id"), row.Guid("parent_session_id"), title ?? "Subagent", TitlePending: title is null);
+    return new(row.Guid("session_id"), row.Guid("parent_session_id"), title ?? "Subagent", title is null);
   }
 
   internal bool HasAcceptedInput(Guid sessionId) => database.RunLocked(() => database.Scalar<bool>(null, """

@@ -1,6 +1,8 @@
 import type { RefObject } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
+import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
+import type { ModelOption } from "../../providers/models/ModelOptions.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import { IconButton } from "../../controls/IconButton.tsx";
 import { isBusySessionStatus, type PendingQuestionStatus } from "../SessionActivity.ts";
@@ -41,7 +43,8 @@ export interface ChatTabsProps {
   onClose(id: string): Promise<void>;
   onSnooze(id: string, until: string): Promise<string | null>;
   onReorder(id: string, beforeId: string | null): void;
-  loadSubagents?(rootId: string, signal: AbortSignal): Promise<readonly SubagentLink[]>;
+  modelOptions?: readonly Pick<ModelOption, "modelId" | "modelLabel">[];
+  loadSubagents?(rootId: string, signal: AbortSignal): Promise<readonly LiveSubagent[]>;
   onOpenSubagent?(rootId: string, path: readonly SubagentLink[]): void;
 }
 
@@ -54,6 +57,7 @@ export function ChatTabs({
   onClose,
   onSnooze,
   onReorder,
+  modelOptions,
   loadSubagents,
   onOpenSubagent,
 }: ChatTabsProps) {
@@ -368,6 +372,7 @@ export function ChatTabs({
           key={target.rootId}
           target={target}
           title={menuTab.title}
+          modelOptions={modelOptions}
           load={loadSubagents}
           onOpen={onOpenSubagent}
           onStay={subagents.stay}

@@ -4,7 +4,7 @@ import {
   shortSubagentModel,
   subagentCostLabel,
   subagentElapsed,
-} from "../../../../chat/transcript/tool-calls/SubagentMetrics.ts";
+} from "../../../../chat/subagents/SubagentMetrics.ts";
 import type { SubagentCall } from "../../../../sessions/SubagentCall.ts";
 import type { TranscriptToolFacts } from "../../../../sessions/transcript/Messages.ts";
 

@@ -185,7 +185,10 @@ cost including descendants. Visible rows refresh pending titles and live metrics
 resolved child opens its read-only transcript within the primary tab, including after the child
 completes. The elapsed-time control opens the report for failed or unresolved calls. Breadcrumbs
 navigate back to the primary or an ancestor, and nested children open in turn. The tab's agent menu
-exposes live descendants by hover or its explicit control. The child composer displays its own
+lists live descendants on hover, right-click or Shift+F10 while the tab is busy. Each row shows the
+agent’s model, elapsed time and own cost, excluding nested agents. These figures refresh while the
+menu is open; a dash means unavailable, `~` marks partial cost and `≥` marks incomplete time.
+The child composer displays its own
 model, working time, cost and context when available. Messages, editing and manual compaction are
 unavailable. Live child views refresh while visible; completed transcripts remain available
 through their parent call.

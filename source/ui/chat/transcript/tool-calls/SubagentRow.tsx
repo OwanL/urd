@@ -8,7 +8,7 @@ import type { TranscriptToolFacts } from "../../../sessions/transcript/Messages.
 import { modelDisplayName } from "../../prepass/PrepassPresentation.ts";
 import { SubagentNavigationContext } from "../../subagents/SubagentNavigation.ts";
 import { SubagentCostControl } from "./SubagentCostControl.tsx";
-import { shortSubagentModel, subagentElapsed } from "./SubagentMetrics.ts";
+import { shortSubagentModel, subagentElapsed } from "../../subagents/SubagentMetrics.ts";
 import type { SubagentRowPresentation } from "./SubagentPresentation.ts";
 import { SubagentReport } from "./SubagentReport.tsx";
 import { subscribeToToolRowClock } from "./ToolRowClock.ts";

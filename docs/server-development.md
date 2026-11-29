@@ -61,13 +61,14 @@ See [history compaction](backend-development.md#history-compaction).
 `GET /api/preferences` includes `maxSubagentDepth`, a nonnegative integer defaulting to 4.
 A depth of 0 disables delegation.
 
-Settings → Model buckets sets the models for each tier and the delegation provider defaults
-for **new** chats. `POST /api/preferences/model-bucket` replaces one tier's array using
+Settings → Model buckets sets the models for each tier and the subagent and compaction
+provider defaults for **new** chats. `POST /api/preferences/model-bucket` replaces one tier's array using
 `{ "bucket": "small", "models": [{ "connectionId": "…", "modelId": "…" }] }`.
 `POST /api/preferences/subagent-providers` replaces the default provider selection. The composer’s
 Subagents control changes only its own chat using `GET` and `POST /api/sessions/{sessionId}/subagent-providers`.
 The two write routes for provider selection accept `{ "connectionIds": null }` for all saved
-connections, an explicit connection-ID list, or `{ "connectionIds": [] }` to disable delegation.
+connections, an explicit connection-ID list, or `{ "connectionIds": [] }` to disable delegation
+and compaction.
 Session routes return the chat's `connectionIds`; the defaults route returns the full preferences.
 
 Before its first accepted message, a chat can override its own directory with

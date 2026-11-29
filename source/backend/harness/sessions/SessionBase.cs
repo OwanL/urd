@@ -189,14 +189,15 @@ public abstract partial class SessionBase {
         : modelSelector.ResolveAsync(purpose, captured, cancellation);
   }
 
-  internal async Task<LlmSelection?> ResolveCompactionModelAsync(CancellationToken cancellation) {
-    if (modelSelector is null)
-      return null;
+  internal async Task<LlmSelection?> ResolveCompactionModelAsync(LlmSelection chatSelection, CancellationToken cancellation) {
+    IReadOnlyList<Guid>? allowedProviders = ReadSubagentProviders();
+    LlmSelection? fallback = allowedProviders?.Contains(chatSelection.Connection.Id) != false ? chatSelection : null;
+    if (modelSelector is null || allowedProviders is { Count: 0 })
+      return fallback;
     try {
-      return await modelSelector.ResolveAsync(ModelBucket.Small, ReadPreferences(),
-          Kind == SessionKind.Subagent ? ReadSubagentProviders() : null, cancellation);
+      return await modelSelector.ResolveAsync(ModelBucket.Small, ReadPreferences(), allowedProviders, cancellation);
     } catch (AuxiliaryModelUnavailableException) {
-      return null;
+      return fallback;
     }
   }
 

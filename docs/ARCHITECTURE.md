@@ -340,13 +340,13 @@ selected for Urd (see [agent communication](agent-communication-design.md#select
 **Rationale:** Preserve bucket selection for bounded work rather than expand its
 interface. Internal session representation remains separate.
 
-**Provider scope:** Primary sessions start with the current Settings default
-for delegation providers. The session can change its own selection at any time;
-children and descendants use that primary session's live selection. Automatic
-scope permits available connections; an explicit list permits only those
-connections, and an empty list turns delegation off. Changing the scope gates
-new work and does not cancel children already admitted. The main chat model and
-primary-chat prepass are selected separately.
+**Provider scope:** Primary sessions start with the current Settings default for
+subagent and compaction providers. The session can change its own selection at any
+time; descendants use that primary session's live selection. Automatic scope permits
+available connections; an explicit list permits only those connections, and an empty
+list turns off delegation and compaction. Changing the scope gates new work and does
+not cancel children already admitted. The main chat model and primary-chat prepass
+are selected separately.
 
 **Runtime routing:** Primary-chat prepass uses the saved model choice for each
 operation: an exact provider/model override or a saved bucket mapping. A subagent's

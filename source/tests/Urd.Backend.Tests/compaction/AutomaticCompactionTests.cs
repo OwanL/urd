@@ -96,8 +96,11 @@ public sealed class AutomaticCompactionTests {
         entry => entry.Entry.Kind == TranscriptEntryKind.Compaction);
   }
 
-  [Fact]
-  public async Task ThresholdCompactionUsesConfiguredSmallModelWithoutChangingConversationModel() {
+  [Theory]
+  [InlineData(null)]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task ThresholdCompactionUsesSmallModelOnlyWhenItsProviderIsSelected(bool? allowSmallProvider) {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
     const string smallModel = "small-summary-model";
@@ -112,7 +115,7 @@ public sealed class AutomaticCompactionTests {
     await providers.RefreshModelCatalogAsync(smallConnection.Id).WaitAsync(TestTimeout);
     new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(smallConnection.Id, smallModel)]);
 
-    using var conversation = new ScriptedChatClient(Complete);
+    using var conversation = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
     using var summary = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
     IChatClient conversationClient = PrepassTolerantChatClient.WrapIfNeeded(conversation, disposeInner: false);
     IChatClient smallClient = PrepassTolerantChatClient.WrapIfNeeded(summary, disposeInner: false);
@@ -122,12 +125,18 @@ public sealed class AutomaticCompactionTests {
     LlmSelection selection = TestLlmSelection.Default with { ContextWindow = 8_192 };
     try {
       await SubmitAsync(session, new string('o', 100_000), TestLlmSelection.Default);
+      if (allowSmallProvider is { } allowed)
+        store.Sessions.SetSubagentProviders(session.Id, allowed ? [smallConnection.Id] : [selection.Connection.Id]);
       await SubmitAsync(session, "current turn", selection);
 
-      Assert.Equal(2, conversation.Requests.Count);
       Assert.All(conversation.Options, options => Assert.Equal(selection.ModelId, options?.ModelId));
-      Assert.Single(summary.Requests);
-      Assert.Equal(smallModel, Assert.Single(summary.Options)?.ModelId);
+      if (allowSmallProvider == false) {
+        Assert.Empty(summary.Requests);
+        Assert.Equal(3, conversation.Requests.Count);
+      } else {
+        Assert.Equal(2, conversation.Requests.Count);
+        Assert.Equal(smallModel, Assert.Single(summary.Options)?.ModelId);
+      }
       Assert.Contains(Summary, RequestText(conversation.Requests[^1]));
       Assert.NotNull(store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
     } finally {
@@ -135,6 +144,41 @@ public sealed class AutomaticCompactionTests {
       await session.StopExecutionAsync().WaitAsync(TestTimeout);
       await providers.ShutdownAsync().WaitAsync(TestTimeout);
     }
+  }
+
+  [Theory]
+  [InlineData(CompactionReason.Manual)]
+  [InlineData(CompactionReason.Threshold)]
+  [InlineData(CompactionReason.Overflow)]
+  public async Task CompactionDoesNotFallBackToAnExcludedChatProvider(CompactionReason reason) {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    using var client = CreateClient((call, token) => reason == CompactionReason.Overflow && call == 2
+        ? Fail(ProviderFailure.ContextWindowExceeded, false, token) : Complete(token), _ => Task.FromResult(SummaryResponse()));
+    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), subagentProviders: []), store, _ => client);
+    const string olderText = "older history";
+    await SubmitAsync(session, olderText + new string('o', 100_000), TestLlmSelection.Default);
+    LlmSelection selection = TestLlmSelection.Default with { ContextWindow = 8_192 };
+
+    if (reason == CompactionReason.Manual) {
+      await SubmitAsync(session, "latest turn", TestLlmSelection.Default);
+      var submission = new ManualCompactionRequest(Guid.NewGuid(), 0, selection);
+      CompactionReceipt receipt = Assert.IsType<CompactionReceipt>(await session.CompactAsync(submission));
+      Assert.Equal(ExecutionOutcome.Failed,
+          (await session.WaitForExecutionFinishAsync(receipt.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+      Assert.Contains("provider", (await session.ReadCompactionReceiptAsync(submission.OperationId))?.Error);
+    } else if (reason == CompactionReason.Overflow) {
+      UserMessageReceipt receipt = await AcceptAsync(session, "latest turn", TestLlmSelection.Default);
+      Assert.Equal(ExecutionOutcome.Failed,
+          (await session.WaitForExecutionFinishAsync(Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(TestTimeout)).Outcome);
+      Assert.Contains("provider", (await session.ReadSnapshotAsync()).LastSettlement?.Error);
+    } else {
+      await SubmitAsync(session, "latest turn", selection);
+      Assert.Contains(olderText, RequestText(client.Requests[^1]));
+    }
+
+    Assert.Equal(2, client.Requests.Count);
+    Assert.Null(store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
   }
 
   [Theory]

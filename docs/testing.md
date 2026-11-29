@@ -90,6 +90,16 @@ launch Chromium. The backend browser-tool loopbacks have a separate filter. See
 [backend development](backend-development.md#prerequisite-and-commands).
 The old general workspace/renderer DOM coverage is not restored.
 
+### Release packages
+
+Run `node --test scripts/package.test.mjs scripts/package-target.test.mjs scripts/capture-source.test.mjs`
+for release selection, source capture and failure handling. For ZIP, tar and VSIX layout checks,
+build `source/tools/portable-archive/PortableArchive.csproj` in Release and run
+`node --test source/tools/portable-archive/portable-archive.test.mjs`. Run
+`scripts/release-repository.test.sh` via `sh`, with the built `ReleaseRepository.dll` path,
+for the editable Git baseline and cross-target executable modes. These fixture checks don't
+replace packaging from an actual clean commit and inspecting the resulting archives.
+
 ### Packaged Linux browser acceptance
 
 On a separate Ubuntu Desktop x64, use the retained Linux x64 release archive and this

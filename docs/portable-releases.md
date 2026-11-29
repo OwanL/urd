@@ -19,6 +19,32 @@ customizations or bring commits to a newer release, use the [local source reposi
 that comes in each new package. It has no configured remote. Windows setup uses a separate
 per-user folder per release. Unix installed locations and profile transfer are not yet implemented. The browser and future VS Code sidebar should attach to the same backend.
 
+## Build a release set
+
+From a clean maintainer checkout, use the same command on Windows, Linux or macOS:
+
+```sh
+node scripts/package.mjs --all --version 0.1.0
+```
+
+This builds the Windows x64 ZIP, Linux x64 tarball and Apple Silicon macOS tarball. To build
+only one, replace `--all` with `--target win-x64`, `--target linux-x64` or `--target osx-arm64`.
+`--version` names the artifacts; omit it to use the short commit ID. It does not edit app or
+installer versions. Use the Node and npm versions in `source/ui/package.json`, the .NET SDK
+in `source/global.json`, Git and `tar`. Have these on the build host; a cold dependency restore
+requires network access. No PowerShell, Docker, target machine or signing credentials are part
+of this command's interface.
+
+The command captures the selected Git commit (not ignored files or local edits), builds the UI
+once, then cross-publishes and archives each target in turn. Look in `builds/releases/<version-or-commit>/`
+for the archives, `SHA256SUMS` and `REVISION`. A failed target does not leave a partial release set;
+an existing set is never overwritten. After an interrupted run, inspect any reported `.lock`
+directory before removing it. This only creates local artifacts. Native launch checks, signing,
+the optional [Windows installer](windows-installer.md), and uploading are separate steps.
+
+Use `Build.cmd` / `Build.sh` to try **uncommitted edits** or `Package.cmd` / `Package.sh` to
+share that edited native copy. They intentionally don't require a clean maintainer checkout.
+
 ## Try the Unix portable workflow
 
 1. On Linux x64 or Apple Silicon macOS, run `./Package.sh` from a source copy. This creates a

@@ -32,8 +32,9 @@ only one, replace `--all` with `--target win-x64`, `--target linux-x64` or `--ta
 `--version` names the artifacts; omit it to use the short commit ID. It does not edit app or
 installer versions. Use the Node and npm versions in `source/ui/package.json`, the .NET SDK
 in `source/global.json`, Git and `tar`. Have these on the build host; a cold dependency restore
-requires network access. No PowerShell, Docker, target machine or signing credentials are part
-of this command's interface.
+requires network access. Allow several GiB for dependencies, temporary builds and archives;
+use a local filesystem for the temporary build directory if possible. The packaging command
+does not require PowerShell, Docker, target machines or signing credentials.
 
 The command captures the selected Git commit (not ignored files or local edits), builds the UI
 once, then cross-publishes and archives each target in turn. Look in `builds/releases/<version-or-commit>/`
@@ -63,6 +64,13 @@ share that edited native copy. They intentionally don't require a clean maintain
 
 ## Qualification so far
 
+- **Release set built on Ubuntu 24.04 x64:** one `--all` run from a clean, disposable commit
+  produced three archives with matching checksums and source revision. The Windows ZIP contained
+  the x64 launcher, server, `fd`, Playwright Node and VSIX. Regenerating its source baseline on
+  Windows matched the packaged Git commit. The Windows server reached its argument parser
+  without opening a profile. The Unix tarballs contained the expected Linux x64 and macOS ARM64
+  server binaries, executable modes and editable Git index. This checks package creation, not
+  native runtime qualification. The full `--all` build was verified on Ubuntu only.
 - **Ubuntu 24.04 x64, headless container:** ordinary user, no preinstalled Git, SDK or Node. A
   cold build provisioned the pinned tools. An extracted package served `/health` and the UI, then
   rebuilt from its own edited source while still running. Both copies served their respective

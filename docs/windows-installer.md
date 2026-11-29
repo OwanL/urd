@@ -1,0 +1,63 @@
+# Windows installer trial
+
+The private x64 installer runs as the current user, without elevation. It adds Urd to Start and
+**Settings → Apps → Installed apps**. **Create a desktop shortcut** is an optional, initially
+unchecked setup task. Both shortcuts open the same `Start.exe` as the portable release. Setup
+does not start a backend, change the portable copy or touch the shared build-tools cache.
+
+## What setup owns
+
+Each named release installs under `%LOCALAPPDATA%\Programs\Urd\<version>`. Start entries, desktop
+shortcuts and uninstall registrations include the version, so installing another release alongside
+it doesn't redirect or unregister the old copy. Each has its own editable `source/`, build commands
+and `data/`. Launch Urd from Start; use `Build.cmd` in the installed folder to stage an edit.
+
+Setup refuses to overwrite an installed release or take over an unrelated folder. Stop the copy
+from the tray before uninstalling. Uninstall removes the shipped runtime, that release's shortcuts
+and its Installed apps entry. It leaves the editable source, build scripts, Git history, custom
+builds and profile in place. Reinstalling **the same installer** restores the runtime without
+reseeding the source: changed, added and deliberately deleted files remain as the user left them.
+The `.urd-install` marker identifies the original portable ZIP by SHA-256. A rebuilt ZIP is not
+necessarily identical; give a different release a different version. This is a side-by-side trial,
+not an in-place updater, Git merge tool or profile transfer.
+
+## Build from the portable artifact
+
+Use PowerShell on Windows with [Inno Setup](https://jrsoftware.org/isinfo.php) **7.1.1 x64** on the
+**builder** only. The downloaded setup executable does not need Inno Setup or an SDK on the target.
+First use `Package.cmd` in a fixed source snapshot, or select an already qualified `Urd-win-x64-*.zip`.
+Do not point setup at an installed directory or an active profile.
+
+```powershell
+.\scripts\windows-installer.ps1 -Package 'C:\releases\Urd-win-x64-example.zip' `
+  -Version '0.1.0-trial.1' -Compiler 'C:\tools\Inno Setup\ISCC.exe'
+```
+
+The script writes `builds/Urd-<version>-windows-x64-setup.exe`; it does not replace an existing
+output. The AGPL source for the app comes from the supplied ZIP, not from a second build of the
+working tree. Keep the ZIP and installer hashes together. The trial is unsigned; publication and
+signing require separate decisions.
+
+## Qualify on one Windows PC
+
+No second physical machine is required. A disposable **Windows** guest or Sandbox on this PC can
+cover native Explorer, Start, Settings, UAC and tray behavior. Do not install into the owner's
+account to simulate a clean profile. Do not start or reconfigure another project's VM, stop other
+workloads to free memory, or disable Windows security. If no Windows guest is available, continue
+with local build/inspection, Linux containers and an isolated Wine prefix for installer behavior.
+Wine is not a substitute for the Windows desktop check.
+
+In a fresh Windows guest as an ordinary user:
+
+1. Run setup with default choices. Verify there is no UAC prompt, Urd is in Start and Installed
+   apps, and there is no desktop shortcut. Start it from the menu; reopening should show the same
+   chats. Record any Windows reputation warnings and whether the file was marked as downloaded.
+2. Edit a source file, deliberately delete another, and create synthetic data. Stop and uninstall
+   from Settings. Confirm absence of that release's app registration, shortcuts and `Start.exe`;
+   confirm the edits, deletion and data remain. Reinstall with the desktop option selected. Verify
+   the desktop shortcut opens this release and that source and data still match.
+3. Install a **different** release version alongside it. Check both shortcuts' targets, separate
+   data roots and distinct Settings entries. Remove one; the other must still open. Re-running an
+   already installed version must refuse to overwrite it.
+
+For the existing Urd Hyper-V guest, see the [private trial handoff](private-windows-trial-handoff.md#local-vm-fallback).

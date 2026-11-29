@@ -39,6 +39,7 @@ superseded research and plans live in Git history, not an archive directory.
 
 - [First Windows release plan](first-windows-release-plan.md): portable build and packaging,
   clean-machine and release gates.
+- [Windows installer trial](windows-installer.md): per-user setup, side-by-side copies, uninstall and verification.
 - [Private Windows trial handoff](private-windows-trial-handoff.md): retained candidate, evidence
   and resume steps.
 

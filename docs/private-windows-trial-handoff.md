@@ -26,6 +26,14 @@ The private ZIP `Urd-win-x64-20261129-183407-6fc99201.zip` was 188,011,087 bytes
 
 A second laptop trial tested the unattended Windows commands from `140271f` in the same disposable source copy, reusing its isolated caches. After a different title edit, `Package.cmd` was run once with no arguments, no keystrokes and no prior Build for that edit. It exited 0. Its `builds/logs/` transcript recorded the new ZIP path. `Urd-win-x64-20261129-192302-100755e4.zip` (188,011,216 bytes, SHA-256 `97B1E51FE8543FB0669D6233E0214E220CC5F4B93B80A63D441F2F8BFE05BA29`) passed archive integrity; both HTML copies contained the edit and the entry scan found no build logs or profile paths. The previous ZIP was unchanged. This was a command-line qualification, not an Explorer launch or an update of the laptop installation.
 
+## Windows VS Code sidebar trial
+
+On the Windows development host, `Package.cmd` built a private ZIP from a disposable capture using local dependency caches. The package’s launcher returned its loopback address and closed its redirected output when it exited, even on a cold start with the server still running.
+
+With stable VS Code 1.148.0 and empty, isolated user-data and extensions directories, the tray handoff code installed the packaged VSIX from disk on first use and skipped installation on repeat use. The sidebar rendered the actual setup screen in a fresh profile, then a synthetic conversation backed by a loopback model fixture after setup. A separate Chromium browser rendered the same user message and fixture reply. The sidebar and standalone API reported the same session ID; an unmarked request still returned 403. Reopening kept the iframe document and backend PID. Closing the editor left the backend healthy. No real chat, owner’s editor profile, Marketplace install or laptop update was used. These checks exercised the editor and the code called by the menu, not a human click on the Windows notification icon.
+
+To repeat the editor check, use a freshly extracted ZIP and an empty editor profile. From a plain Windows terminal (not an integrated terminal), pass both `--user-data-dir <trial-user>` and `--extensions-dir <trial-extensions>` on **every** Code CLI invocation. Install the extracted `app/vscode/urd.vsix` by path, then use **Urd: Choose Copy** and **Urd: Open** against that extraction. The production tray opens the user's normal stable editor; test an actual tray click only in a disposable Windows account or VM. Do not click it in the owner's account as a shortcut for this check.
+
 ## Resume on a clean Windows guest or machine
 
 A second physical PC is not required. On 2026-11-29 the current host session could not query the

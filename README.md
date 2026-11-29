@@ -43,7 +43,7 @@ distinguish approved requirements from delivered behavior. Reopening does not re
 
 - [Customize Urd](source/backend/harness/context/skills/customize-urd/SKILL.md): the bundled skill for editing Urd itself, staging a build, or packaging changes without switching the running copy.
 - [Documentation index](docs/README.md): current guides, decisions and evidence.
-- [Portable release trials](docs/portable-releases.md): build, run and edit private Linux/macOS packages.
+- [Package a release](docs/portable-releases.md#build-a-release-set): run `node scripts/package.mjs --all` to create the portable Windows, Linux and macOS archives from one clean commit.
 - [Source history in your copy](docs/source-tracking.md): every new package has a local Git baseline. Review edits, restore a file, or bring your commits to a newer release.
 - [Private Windows trial](docs/first-windows-release-plan.md#run-the-portable-trial): run, customize, or package a portable copy. Choose [**Open in VS Code**](docs/first-windows-release-plan.md#open-the-same-copy-in-vs-code) in a new Windows copy’s tray to see the same chats in the editor.
 - [Backend development](docs/backend-development.md) and [local server](docs/server-development.md):

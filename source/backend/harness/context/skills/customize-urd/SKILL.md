@@ -22,7 +22,9 @@ Use the project's targeted checks for the change (`docs/browser-development.md` 
 | Stage a build | `Build.cmd` → `staged/` with matching source in `staged/snapshot/` | `./Build.sh` → new runnable folder under `builds/` |
 | Produce an archive | `Package.cmd` → ZIP under `builds/` | `./Package.sh` → `.tar.gz` under `builds/` |
 
-**Package rebuilds from the current editable source**, not from the last stage. Run Package alone for an archive; run both only if you need both outcomes. The Windows commands run unattended and keep a log per run in `builds/logs/`. Both bundle the sidebar at `app/vscode/urd.vsix`; neither installs it into VS Code. Test sidebar edits with disposable VS Code user-data **and** extensions directories, not the user's editor profile.
+For a **maintainer release from a clean Git checkout**, `node scripts/package.mjs --all` builds all portable targets from one commit. Use `--target <rid>` for just one; see `docs/portable-releases.md`. This does not sign, install or publish anything. Do not use release mode to package uncommitted user edits.
+
+**Package.cmd and Package.sh rebuild from the current editable source**, not from the last stage. Run Package alone for an archive; run both only if you need both outcomes. The Windows commands run unattended and keep a log per run in `builds/logs/`. Both bundle the sidebar at `app/vscode/urd.vsix`; neither installs it into VS Code. Test sidebar edits with disposable VS Code user-data **and** extensions directories, not the user's editor profile.
 
 The shipped scripts resolve the exact SDK, Node and npm pins. Missing or different system versions are normal: a cold run downloads tools into a per-user cache and restores dependencies. Don't install global tools or change the pins. If the user requires offline work or no writes to ordinary caches, settle that constraint before starting; for a disposable trial keep tool, package and temporary caches outside the captured source.
 

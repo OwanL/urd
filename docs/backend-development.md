@@ -9,7 +9,7 @@ saved-primary-ID discovery, durable Send decisions, safe-boundary steering, addr
 Stop, bounded snapshot/history/content reads, known-not-sent discovery and graceful
 shutdown. The browser workspace is implemented and served as static assets by the Server.
 
-`UrdStore` owns the shared database, currently schema 50. It records whether a request
+`UrdStore` owns the shared database, currently schema 51. It records whether a request
 started sending and pages inputs known not to have been sent, so users can retrieve
 and explicitly resend them. Snapshots stay slim; transcript metadata and
 content use separate bounded reads, and reported usage is persisted per request. Session snapshots
@@ -41,14 +41,15 @@ constraint. Existing runs remain unchanged. Schema 47 adds the GitHub Copilot co
 preserving saved provider data and dependent model settings. Schema 48 adds nullable model favorites
 to preferences without changing existing values. Schema 49 distinguishes explicit family overrides
 from family values stored only to accompany learned model capabilities. Schema 50 indexes
-references to execution requests from tool completions and compactions, avoiding scans of
-unrelated history when closing a chat. These upgrades do not close existing sessions. The current
-build rejects unsupported versions and does not remove or reset databases. Every later durable schema
-change must register its SQL step in `DatabaseSchema` and bump the version, including for development
-builds. On startup, `DatabaseMigrations` applies required steps and records the new version in one
-SQLite transaction. Steps must not manage their own transactions, change the version, or modify
-sidecar files. A failed upgrade leaves the prior schema and data recoverable. Unsupported databases
-are refused without a reset or downgrade.
+references to execution requests from tool completions and compactions. Schema 51 indexes
+references to execution runs from queued-after-compaction runs and saved inputs. These indexes
+avoid repeated scans of unrelated history when closing a chat. The upgrades do not close existing
+sessions. The current build rejects unsupported versions and does not remove or reset databases.
+Every later durable schema change must register its SQL step in `DatabaseSchema` and bump the
+version, including for development builds. On startup, `DatabaseMigrations` applies required steps
+and records the new version in one SQLite transaction. Steps must not manage their own transactions,
+change the version, or modify sidecar files. A failed upgrade leaves the prior schema and data
+recoverable. Unsupported databases are refused without a reset or downgrade.
 
 Requests have only known not-attempted (1)
 or attempted (2) provenance; transcript user entries require request links and receipts

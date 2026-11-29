@@ -11,7 +11,7 @@ const files = ['README.md', 'LICENSE', 'AGENTS.md', '.editorconfig', '.gitattrib
 const excludedDirectories = new Set(['.tools', 'node_modules', 'bin', 'obj', 'dist', 'build', 'builds',
   'artifacts', 'coverage', 'testresults', 'scratch', 'data', 'logs', 'log', 'cache', '.cache', 'tmp', 'temp',
   'backup', 'backups', 'staged', '.vs', '.vscode', '.idea']);
-const privateName = /^(?:\.env(?:$|\.)|(?:secrets?|credentials?|passwords?|tokens?|settings|auth)\.(?:json|toml|ya?ml|ini|txt)$)/i;
+const privateName = /^(?:\.git-credentials$|[._]netrc$|\.ds_store$|\.env(?:$|\.)|(?:secrets?|credentials?|passwords?|tokens?|settings|auth)\.(?:json|toml|ya?ml|ini|txt)$)/i;
 const privateExtension = /\.(?:db(?:-journal|-shm|-wal)?|sqlite\d*(?:-journal|-shm|-wal)?|log|bak|backup|old|tmp|zip|7z|tar|gz|pfx|p12|pem|key)$/i;
 
 const placeholder = '$Format:%H$\n';
@@ -36,8 +36,12 @@ function revision() {
   // A repository rooted here owns the baseline, even when its working tree is edited.
   // Ancestor repositories do not describe this copy; packaged metadata can instead.
   if (!existsSync(join(root, '.git'))) return packagedRevision();
-  const head = spawnSync('git', ['--git-dir', join(root, '.git'), 'rev-parse', '--verify', 'HEAD^{commit}'], { encoding: 'utf8' });
-  if (head.error?.code === 'ENOENT') return packagedRevision();
+  const resolve = ref => spawnSync('git', ['--git-dir', join(root, '.git'), 'rev-parse', '--verify', ref], { encoding: 'utf8' });
+  // A packaged repository owns its own private history. Retain its upstream provenance,
+  // if known, rather than advertising a local customization commit as an upstream revision.
+  const seed = resolve('refs/tags/urd-base^{commit}');
+  if (seed.status === 0 || seed.error?.code === 'ENOENT') return packagedRevision();
+  const head = resolve('HEAD^{commit}');
   return head.status === 0 && revisionPattern.test(head.stdout) ? head.stdout : null;
 }
 

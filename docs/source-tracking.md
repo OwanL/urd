@@ -1,69 +1,64 @@
-# Track and update the source in your copy
+# Source history in your copy
 
-Git is optional. You can run, edit, build and package Urd without attaching a repository.
-For an update with no merge, install or extract the newer release **alongside** your current copy.
-It has its own source, runtime and data; the old copy still works.
+New Urd packages come with a local Git repository. Before you edit or even launch the app,
+`custom` is your branch and the `urd-base` tag marks the exact source that shipped. You don't
+need an account, an upstream repository or a network connection. Nothing is pushed, and Urd
+won't commit your edits for you. Existing installs aren't converted or reset.
 
-## See what you changed
+## Review or restore an edit
 
-Open a shell in the installed or extracted folder (Git Bash on Windows). Get the repository URL
-or local repository path from the person who built the copy. Use your normal Git credential
-manager for private HTTPS access; don't put a token in the URL. The repository must contain the **exact commit**
-recorded in `scripts/.urd-base`. For a private trial, use the builder's local repository; an
-unpublished commit won't be on a public remote. For example:
+In the installed or extracted folder, use any Git client. For example:
 
 ```sh
-sh scripts/track-source.sh '/path/to/builder/repository'
-git status --short
-git diff
+git status --short                     # includes new and deleted source files
+git diff                              # unstaged edits to tracked files
+git diff urd-base                     # tracked changes since this copy shipped
 ```
 
-Setup fetches that commit, starts a local `custom` branch there and gives it a fixed tag,
-`urd-base`. It only adds `.git/`: nothing is checked out, staged, committed or pushed.
-Edits and deletions you made before setup appear immediately, and `git status` also lists new
-files. Repository-only files aren't reported as deletions. Generated builds, the shipped runtime
-and `data/` stay out of normal Git status. If this copy already has `.git`, use its existing
-repository instead. If the base is missing or can't be fetched, setup stops rather than guessing.
-Older trial artifacts without the helper or base file do not support this step.
+To restore a file you deleted, or intentionally discard edits to that one file, use
+`git restore --source=urd-base -- path/to/file`. To keep your work, stage only the files you
+want, check `git diff --cached`, then commit. A baseline lets you recover the **shipped**
+source, not yesterday's uncommitted edits.
 
-Review new files before adding them. Stage tracked edits and deletions with `git add -u`; add
-new source files by name. Check `git diff --cached` and commit when ready. `git diff urd-base`
-compares all tracked source to the starting point, even after local commits. No command here
-publishes your work. A base identifies the comparison commit, **not** a guarantee that the
-packaged files were unmodified. If you package local commits, recipients need access to those
-commits separately to attach Git; packages never contain history, remotes or credentials from `.git`.
+Packaging takes a fresh snapshot of the source being distributed. Recipients get **one new
+release commit**, not the builder's `.git`: no previous commits, deleted objects, hooks, remotes,
+reflogs or personal Git identity. `scripts/.urd-base`, when present, separately records the
+builder's source revision for provenance; `urd-base` is what you use to recover shipped files. The runtime, chats, profile and
+build output aren't in the baseline. Review authored files for secrets before sharing a package;
+a credential pasted into ordinary source code is still source code.
 
-## Try a newer release
+## Bring your changes to a newer release
 
-1. Install or extract the new release separately. Read **its** `scripts/.urd-base` and verify
-   the publisher/repository you trust. This workflow integrates a committed release. Uncommitted
-   edits in someone else's package are not part of its commit.
-2. In the **old** copy, finish or pause any work that edits files, commit your intended changes,
-   and check that `git status --short` is empty. Fetch and inspect the new release before changing
-   anything. Replace the example value with the complete new commit ID:
+Install or extract the new release **alongside** the old one. If you don't want to carry any
+edits over, just use the new copy. Keeping edits needs no hosted repository: you can replay
+local commits directly from the old folder. In Git Bash or a Unix shell:
 
-   ```sh
-   new_release='paste-the-new-commit-id-here'
-   git fetch --no-tags upstream "$new_release"
-   git log --oneline HEAD.."$new_release"
-   git diff --stat HEAD..."$new_release"
-   ```
-
-3. Try the merge on a separate branch. The `custom` branch still points to your saved work:
+1. In the **old** copy, review `git status --short`. Commit the edits, additions and deletions
+   you want to bring over on `custom`. Uncommitted files do not transfer.
+2. In the **new, unmodified** copy, check that `git status --short` is empty. Set `old` to the
+   old folder, then inspect what will transfer:
 
    ```sh
-   git switch -c try-update
-   git merge --no-edit "$new_release"
+   old='/path/to/old/copy'
+   old_base=$(git -C "$old" rev-parse urd-base)
+   git fetch --no-tags "$old" refs/heads/custom
+   git diff --stat "$old_base" FETCH_HEAD
    ```
 
-   If Git reports a conflict, resolve and commit it, or use `git merge --abort` and
-   `git switch custom` to leave your saved work as it was. If the merge succeeds but you don't
-   want it, `git switch custom` also returns to the old source. Don't use `git reset --hard` or
-   `git clean` as update instructions.
-4. Test with separate data. On Windows, run `Package.cmd`, extract its ZIP to a **new folder**
-   and launch `Start.exe` there. Don't use `Run Staged Build.cmd` for an isolated trial: it
-   activates a build against the current copy's profile. On Linux or macOS, run `./Build.sh`
-   and launch `Start.sh` from the newly printed build folder. Merging source does not replace
-   the running app, change installer registration or migrate chats. If satisfied, run
-   `git switch custom` then `git merge --ff-only try-update`. You can delete the merged trial
-   branch with `git branch -d try-update`.
+3. Replay the edits on a trial branch. `custom` in the new copy stays at its shipped baseline,
+   and none of these commands writes to the old copy:
+
+   ```sh
+   git switch -c try-update FETCH_HEAD
+   git rebase --onto custom "$old_base"
+   ```
+
+   If a change conflicts, resolve it, stage the resolution and use `git rebase --continue`,
+   or use `git rebase --abort` and `git switch custom` to return to the new release as shipped.
+   The example is for ordinary local commits; review merge-heavy branches separately.
+4. Build and test. On Windows use `Package.cmd`, extract the ZIP into a fresh folder and run
+   its `Start.exe`. On Linux or macOS use `./Build.sh` and launch `Start.sh` in the newly
+   printed folder. If satisfied, `git switch custom` and `git merge --ff-only try-update`.
+
+Moving source doesn't move chats, activate an untested build against the old profile, or change
+installer registration. Publishing to a remote is a separate, deliberate Git action.

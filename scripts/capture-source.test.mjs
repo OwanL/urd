@@ -13,7 +13,7 @@ test('capture carries edits but not profile, build output or linked inputs', () 
     for (const name of ['README.md', 'LICENSE', 'AGENTS.md', '.editorconfig', '.gitattributes', '.gitignore',
       'Start.sh', 'Build.sh', 'Package.sh', 'Build.cmd', 'Run Staged Build.cmd', 'Package.cmd'])
       writeFileSync(join(root, name), name);
-    const inputs = ['source/new/edit.txt', 'source/new/.git', 'source/new/.env.local', 'source/new/credentials.json',
+    const inputs = ['source/new/edit.txt', 'source/new/.git', 'source/new/.git-credentials', 'source/new/.netrc', 'source/new/.env.local', 'source/new/credentials.json',
       'source/new/state.sqlite-wal', 'source/new/data/canary', 'source/new/bin/app', 'data/chat', 'builds/old'];
     for (const name of inputs) writeFileSync(join(root, name), name);
     const script = join(root, 'scripts', 'capture-source.mjs');

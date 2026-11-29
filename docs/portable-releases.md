@@ -15,7 +15,8 @@ A portable copy can keep these in one writable folder. An installer must not req
 package directory or signed bundle. Likewise, uninstall must not remove the user's edits or profile.
 Trying a new release alongside an old one starts with separate data; no command here migrates a profile,
 opens the old database with a newer build, or automatically merges Git branches. To review
-customizations or try a source merge, see [Track and update your source](source-tracking.md). Windows setup uses a separate
+customizations or bring commits to a newer release, use the [local source repository](source-tracking.md)
+that comes in each new package. It has no configured remote. Windows setup uses a separate
 per-user folder per release. Unix installed locations and profile transfer are not yet implemented. The browser and future VS Code sidebar should attach to the same backend.
 
 ## Try the Unix portable workflow

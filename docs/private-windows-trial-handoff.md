@@ -18,6 +18,12 @@
 | Missing build tools | With a disposable cache and .NET/Node/npm absent from the test process's `PATH`, a cold host run populated the pinned SDK and Node/npm (10.0.404, 24.16.0, 11.13.0); a follow-up using that cache completed a staged build. This did not remove the host's installed tools or establish clean-guest timings. |
 | Regression tests | 753 backend tests passed on the earlier packaging snapshot; this is not a full-suite claim for the extraction-fix snapshot. |
 
+## Trial 3: source edit, build and package on a Windows laptop
+
+On 2026-11-29, one new chat in the installed trial used Luna 6 to edit the HTML title in a disposable copy of the packaged baseline `d9e4c4c`. The laptop had neither pinned SDK nor Node version available. With downloads enabled and caches redirected to a separate disposable workspace, the shipped Build and Package actions both exited 0.
+
+The private ZIP `Urd-win-x64-20261129-183407-6fc99201.zip` was 188,011,087 bytes (SHA-256 `FF17C30B63AF7D80D03D151E0A9A9D28C10F596EB1BC79035538FF1B804EE858`). The archive integrity check passed for all 3,079 entries. Both `source/ui/index.html` and `app/wwwroot/index.html` contained the edited title. An entry-name scan found no profile, database or build-cache paths. The ZIP stayed on the laptop; it was not installed, activated or launched. This qualifies the edit-to-package path, not the installer or first-launch desktop checks below.
+
 ## Resume on a clean Windows guest or machine
 
 A second physical PC is not required. On 2026-11-29 the current host session could not query the

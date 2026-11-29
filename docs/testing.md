@@ -90,6 +90,20 @@ launch Chromium. The backend browser-tool loopbacks have a separate filter. See
 [backend development](backend-development.md#prerequisite-and-commands).
 The old general workspace/renderer DOM coverage is not restored.
 
+For the packaged Linux x64 tool path, use an extracted release, a **disposable managed
+Chromium cache provisioned by that release**, and an isolated offline host with a working
+Chromium sandbox. As an ordinary user, run:
+
+```bash
+URD_BROWSER_ACCEPTANCE=1 URD_BROWSER_CACHE_SOURCE=/absolute/trial/cache \
+  node scripts/packaged-browser-acceptance.mjs /absolute/extracted/release
+```
+
+The script copies the cache, creates a fresh profile and uses a loopback provider. It requires
+an actual `browser` navigation and click, `web_read` refusal of a private URL, and exit of the
+observed Chromium processes. This is a warm-cache check, not evidence of first-use download
+or a successful public-page read. `--self-test` exercises the fixture only.
+
 ## Verification
 
 Use the pinned toolchains and commands in [backend development](backend-development.md#prerequisite-and-commands)

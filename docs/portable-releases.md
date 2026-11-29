@@ -41,7 +41,13 @@ per-user folder per release. Unix installed locations and profile transfer are n
   cold build provisioned the pinned tools. An extracted package served `/health` and the UI, then
   rebuilt from its own edited source while still running. Both copies served their respective
   titles concurrently, used distinct SQLite files and shut down independently. No real user data
-  or provider account was used.
+  or provider account was used. A Windows browser drove a packaged chat over loopback: Read,
+  Edit and Bash completed; Stop removed the selected command's child without stopping a second chat.
+- **Linux-hosted Chromium:** from an extracted Ubuntu x64 release, Urd provisioned the pinned
+  browser into an empty cache as an ordinary user and reused it with the network disconnected.
+  The packaged chat reached Chromium, which reported `No usable sandbox!` under the trial's
+  default Docker security policy. No sandbox settings were changed. Linux navigation, click,
+  rendered web reading and browser shutdown remain unqualified; repeat on sandbox-capable Ubuntu.
 - **Windows x64:** the shared capture built a self-contained ZIP on the developer host. This does
   not replace the [clean Windows desktop trial](private-windows-trial-handoff.md).
 - **Apple Silicon:** locked cross-publish produced the ARM64 apphost, runtime, SQLite, `fd` and

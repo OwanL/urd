@@ -32,6 +32,39 @@ public sealed class FileToolTests : IDisposable {
     Assert.Equal("allowed", await File.ReadAllTextAsync(Path.Combine(directory, "outside.txt")));
   }
 
+  [Fact]
+  public async Task LinuxFileFlowPreservesCaseAndResolvesSymlinkedPaths() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    Directory.CreateDirectory(Path.Combine(directory, "actual"));
+    Directory.CreateSymbolicLink(Path.Combine(directory, "link"), "actual");
+    File.CreateSymbolicLink(Path.Combine(directory, "actual", "alias.txt"), "target.txt");
+    var write = await Run(new WriteTool(files), new { path = "link/alias.txt", content = "before" });
+    Assert.False(write.IsError, write.Text);
+    Assert.Equal("before", await File.ReadAllTextAsync(Path.Combine(directory, "actual", "target.txt")));
+    var edit = await Run(new EditTool(files), new {
+      path = "actual/target.txt", edits = new[] { new { oldText = "before", newText = "after" } }
+    });
+    Assert.False(edit.IsError, edit.Text);
+    Assert.Equal("after", (await Run(new ReadTool(files), new { path = "link/alias.txt" })).Text);
+    var distinct = await Run(new WriteTool(files), new { path = "actual/Target.txt", content = "distinct" });
+    Assert.False(distinct.IsError, distinct.Text);
+    Assert.Equal("after", await File.ReadAllTextAsync(Path.Combine(directory, "actual", "target.txt")));
+    Assert.Equal("distinct", await File.ReadAllTextAsync(Path.Combine(directory, "actual", "Target.txt")));
+  }
+
+  [Fact]
+  public void LinuxOpenedFilePathIdentifiesOpenedTarget() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    string target = Path.Combine(directory, "target.txt");
+    string alias = Path.Combine(directory, "alias.txt");
+    File.WriteAllText(target, "content");
+    File.CreateSymbolicLink(alias, "target.txt");
+    using var input = File.OpenRead(alias);
+    Assert.Equal(target, OpenedFilePath.Resolve(input.SafeFileHandle));
+  }
+
   [Theory]
   [InlineData(false, "")]
   [InlineData(true, "Edit 2: ")]

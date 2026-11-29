@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 50;
+  private const int SchemaVersion = 51;
 
   private const string SnoozedSessionsIndex = """
       CREATE INDEX sessions_snoozed_until ON sessions(snoozed_until_ms) WHERE snoozed_until_ms IS NOT NULL;
@@ -131,6 +131,13 @@ internal static class DatabaseSchema {
       CREATE INDEX session_compactions_first_kept_request ON session_compactions(first_kept_request_id);
       """;
 
+  // Foreign-key checks also need to find settled inputs and runs, not just pending work.
+  private const string RunReferenceIndexes = """
+      CREATE INDEX execution_runs_queued_after_compaction
+          ON execution_runs(queued_after_compaction) WHERE queued_after_compaction IS NOT NULL;
+      CREATE INDEX execution_inputs_run ON execution_inputs(run_id);
+      """;
+
   private const string QueuedAfterCompactionColumn = """
       queued_after_compaction TEXT REFERENCES execution_runs(run_id)
           CHECK (queued_after_compaction IS NULL OR (kind = 0 AND working_started_at IS NULL))
@@ -226,7 +233,8 @@ internal static class DatabaseSchema {
         ALTER TABLE model_settings ADD COLUMN family_explicit INTEGER NOT NULL DEFAULT 1
             CHECK (family_explicit IN (0, 1));
         """],
-    [49] = [RequestReferenceIndexes]
+    [49] = [RequestReferenceIndexes],
+    [50] = [RunReferenceIndexes]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -669,6 +677,7 @@ internal static class DatabaseSchema {
       ) STRICT;
       CREATE INDEX session_compactions_latest ON session_compactions(session_id, history_revision, ordinal DESC);
       {{RequestReferenceIndexes}}
+      {{RunReferenceIndexes}}
       CREATE TABLE provider_connections (
           connection_id TEXT PRIMARY KEY NOT NULL,
           name TEXT NOT NULL,

@@ -8,7 +8,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 50;
+  private const long CurrentSchemaVersion = 51;
 
   [Fact]
   public void FreshDatabaseCreatesAndReopensCurrentSchema() {
@@ -88,6 +88,48 @@ public sealed class DatabaseSchemaTests {
       steps.Add(plan.GetString(3));
     Assert.Contains(steps, step => step.StartsWith("SEARCH execution_tool_completions ", StringComparison.Ordinal));
     Assert.Contains(steps, step => step.StartsWith("SEARCH session_compactions ", StringComparison.Ordinal));
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public void RunDeletionUsesIndexedForeignKeyChecks(bool migrate) {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid(), run = Guid.NewGuid(), input = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(session);
+      Assert.True(store.UserMessages.Submit(session, 0,
+          new(input, 0, "retained prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
+    }
+
+    // Check the input-to-run reference across both the failed and successful upgrade.
+    string savedInputRun = $"SELECT run_id FROM execution_inputs WHERE input_id = '{input:D}';";
+    if (migrate) {
+      RecreateSchema50(database);
+      database.Execute("CREATE VIEW execution_inputs_run AS SELECT 1;"); // raw-sql: fail the second index creation
+      Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+      Assert.Equal(50L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade retains schema 50
+      Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name = 'execution_runs_queued_after_compaction';")); // raw-sql: failure rolls back the first index
+      Assert.Equal(run.ToString("D"), database.Scalar(savedInputRun));
+      database.Execute("DROP VIEW execution_inputs_run;");
+    }
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: verify fresh creation and a successful upgrade use the current version
+    Assert.Equal(run.ToString("D"), database.Scalar(savedInputRun));
+    using SqliteConnection connection = OpenConnection(database);
+    using SqliteCommand command = connection.CreateCommand();
+    command.CommandText = "PRAGMA foreign_keys = ON; CREATE TEMP TABLE closing_sessions (session_id TEXT PRIMARY KEY) WITHOUT ROWID;";
+    command.ExecuteNonQuery();
+    command.CommandText = "EXPLAIN QUERY PLAN DELETE FROM execution_runs WHERE session_id IN closing_sessions;";
+    using SqliteDataReader plan = command.ExecuteReader();
+    var steps = new List<string>();
+    while (plan.Read())
+      steps.Add(plan.GetString(3));
+    Assert.Contains(steps, step => step.StartsWith("SEARCH execution_runs ", StringComparison.Ordinal)
+        && step.Contains("execution_runs_queued_after_compaction", StringComparison.Ordinal));
+    Assert.Contains(steps, step => step.StartsWith("SEARCH execution_inputs ", StringComparison.Ordinal)
+        && step.Contains("execution_inputs_run", StringComparison.Ordinal));
   }
 
   [Fact]
@@ -748,11 +790,20 @@ public sealed class DatabaseSchemaTests {
       """); // raw-sql: reconstruct the previous provider schema before seeding its data
   }
 
-  private static void RecreateSchema49(TemporaryDatabase database) => database.Execute("""
-      DROP INDEX execution_tool_completions_claimed_request;
-      DROP INDEX session_compactions_first_kept_request;
-      PRAGMA user_version = 49;
-      """); // raw-sql: reconstruct schema 49
+  private static void RecreateSchema50(TemporaryDatabase database) => database.Execute("""
+      DROP INDEX execution_runs_queued_after_compaction;
+      DROP INDEX execution_inputs_run;
+      PRAGMA user_version = 50;
+      """); // raw-sql: reconstruct schema 50
+
+  private static void RecreateSchema49(TemporaryDatabase database) {
+    RecreateSchema50(database);
+    database.Execute("""
+        DROP INDEX execution_tool_completions_claimed_request;
+        DROP INDEX session_compactions_first_kept_request;
+        PRAGMA user_version = 49;
+        """); // raw-sql: reconstruct schema 49
+  }
 
   private static void RecreateSchema48(TemporaryDatabase database) {
     RecreateSchema49(database);

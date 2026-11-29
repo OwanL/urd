@@ -46,8 +46,10 @@ internal static class Program {
           @event = "urd-ready",
           origin = origin.GetLeftPart(UriPartial.Authority)
         }));
-        if (options.ShowTray && OperatingSystem.IsWindowsVersionAtLeast(6, 1))
-          tray = ServerTray.Show(options.DataRoot, origin, lanHosting, stopping.Cancel);
+        if (options.ShowTray && OperatingSystem.IsWindowsVersionAtLeast(6, 1)) {
+          VsCodeSidebar? sidebar = options.LauncherPipe is null ? null : VsCodeSidebar.ForCopy(options.DataRoot, AppContext.BaseDirectory);
+          tray = ServerTray.Show(options.DataRoot, origin, lanHosting, stopping.Cancel, sidebar, stopping.Token);
+        }
       }, stopping.Token, warmInstructions: true, installBitwarden: true);
       return 0;
     } catch (Exception failure) {

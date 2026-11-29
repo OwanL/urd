@@ -17,6 +17,10 @@ internal sealed class ServerTray : IDisposable {
   private readonly PopupMenu menu = new();
   private readonly LanHosting lanHosting;
   private readonly PopupMenuItem openItem;
+  private readonly VsCodeSidebar? sidebar;
+  private readonly PopupMenuItem editorItem = new() { Text = "Open in VS Code" };
+  private volatile bool editorPending;
+  private volatile string? editorFailure;
   private readonly PopupMenuItem lanHostingItem = new() { Text = "LAN hosting" };
   private readonly PopupMenuItem stopItem;
   private readonly List<PopupMenuItem> lanOriginItems = new();
@@ -25,7 +29,9 @@ internal sealed class ServerTray : IDisposable {
   private volatile bool lanTargetEnabled;
   private volatile string? lanFailure;
 
-  private ServerTray(string dataRoot, Uri origin, LanHosting lanHosting, Action requestStop) {
+  private ServerTray(string dataRoot, Uri origin, LanHosting lanHosting, Action requestStop, VsCodeSidebar? sidebar, CancellationToken stopping) {
+    this.sidebar = sidebar;
+    editorItem.Click += (_, _) => _ = OpenEditor(stopping);
     this.lanHosting = lanHosting;
     string address = origin.GetLeftPart(UriPartial.Authority);
     using Stream iconStream = typeof(ServerTray).Assembly.GetManifestResourceStream("Urd.Server.urd.ico")
@@ -62,8 +68,8 @@ internal sealed class ServerTray : IDisposable {
   }
 
   // Disposing the result removes the icon.
-  public static IDisposable Show(string dataRoot, Uri origin, LanHosting lanHosting, Action requestStop) {
-    var tray = new ServerTray(dataRoot, origin, lanHosting, requestStop);
+  public static IDisposable Show(string dataRoot, Uri origin, LanHosting lanHosting, Action requestStop, VsCodeSidebar? sidebar, CancellationToken stopping) {
+    var tray = new ServerTray(dataRoot, origin, lanHosting, requestStop, sidebar, stopping);
     new Thread(tray.Run) { IsBackground = true, Name = "Urd tray" }.Start();
     return tray;
   }
@@ -142,6 +148,14 @@ internal sealed class ServerTray : IDisposable {
     lanOriginItems.Clear();
     menu.Items.Clear();
     menu.Items.Add(openItem);
+    if (sidebar is not null) {
+      editorItem.Enabled = !editorPending && !stopRequested;
+      editorItem.Text = editorFailure is null ? "Open in VS Code" : "Retry Open in VS Code";
+      if (editorPending) editorItem.Text = "Opening in VS Code…";
+      menu.Items.Add(editorItem);
+      if (editorFailure is not null)
+        menu.Items.Add(new PopupMenuItem { Text = editorFailure, Enabled = false });
+    }
     menu.Items.Add(new PopupMenuSeparator());
     menu.Items.Add(lanHostingItem);
     if (enabled) {
@@ -155,6 +169,24 @@ internal sealed class ServerTray : IDisposable {
       menu.Items.Add(new PopupMenuItem { Text = lanFailure, Enabled = false });
     menu.Items.Add(new PopupMenuSeparator());
     menu.Items.Add(stopItem);
+  }
+
+  private async Task OpenEditor(CancellationToken stopping) {
+    if (sidebar is null || editorPending || stopRequested) return;
+    editorPending = true;
+    editorFailure = null;
+    try {
+      await Task.Run(() => sidebar.OpenAsync(stopping), stopping);
+    } catch (OperationCanceledException) when (stopping.IsCancellationRequested) {
+      // Closing Urd does not close the editor.
+    } catch (Exception failure) {
+      editorFailure = failure.Message;
+      try {
+        await Console.Error.WriteLineAsync($"Open in VS Code failed: {failure.Message}");
+      } catch (IOException) { /* The launching console may already be closed. */ }
+    } finally {
+      editorPending = false;
+    }
   }
 
   private async Task ToggleLanHosting() {

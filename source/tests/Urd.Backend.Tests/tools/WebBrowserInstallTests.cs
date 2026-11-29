@@ -1,0 +1,53 @@
+using System.Runtime.InteropServices;
+using Urd.Core.Tools;
+using Xunit;
+
+namespace Urd.Backend.Tests.Tools;
+
+public sealed class WebBrowserInstallTests {
+  [Fact]
+  public async Task PackagedPlaywrightDeterminesCachedExecutable() {
+    if (!OperatingSystem.IsWindows() && !(OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64))
+      return;
+
+    string cache = Path.Combine(Path.GetTempPath(), $"urd-browser-test-{Guid.NewGuid():N}");
+    string driver = Path.Combine(AppContext.BaseDirectory, ".playwright");
+    string node = OperatingSystem.IsWindows()
+        ? Path.Combine(driver, "node", "win32_x64", "node.exe")
+        : Path.Combine(driver, "node", "linux-x64", "node");
+    string package = Path.Combine(driver, "package");
+    try {
+      string relative = await WebBrowserInstall.ResolveExecutableAsync(node, package, Path.Combine(cache, "probe"), CancellationToken.None);
+      string revision = relative.Split(Path.DirectorySeparatorChar)[0]["chromium-".Length..];
+      string platform = OperatingSystem.IsWindows() ? "win64" : "linux-x64";
+      string executable = Path.Combine(cache, $"playwright-{platform}-{revision}", relative);
+      Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
+      await File.WriteAllTextAsync(executable, "fixture");
+
+      Assert.Equal(executable, await WebBrowserInstall.EnsureAsync(cache, null, CancellationToken.None));
+      File.Delete(executable);
+      IOException error = await Assert.ThrowsAsync<IOException>(() => WebBrowserInstall.EnsureAsync(cache, null, CancellationToken.None));
+      Assert.Contains("incomplete", error.Message);
+    } finally {
+      if (Directory.Exists(cache))
+        Directory.Delete(cache, recursive: true);
+    }
+  }
+
+  [Fact]
+  public void RejectsPathsOutsideTheStagingDirectory() {
+    string staging = Path.Combine(Path.GetTempPath(), "urd-staging");
+    Assert.Throws<IOException>(() => WebBrowserInstall.RelativeExecutable(staging, Path.Combine(staging, "..", "chromium-123", "chrome")));
+    Assert.Throws<IOException>(() => WebBrowserInstall.RelativeExecutable(staging, Path.Combine(staging, "chromium-123", "..", "chrome")));
+    Assert.Throws<IOException>(() => WebBrowserInstall.RelativeExecutable(staging, Path.Combine(staging, "chromium-bad", "chrome")));
+  }
+
+  [Fact]
+  public async Task CancellationDoesNotCreateCache() {
+    string cache = Path.Combine(Path.GetTempPath(), $"urd-browser-test-{Guid.NewGuid():N}");
+    using var cancellation = new CancellationTokenSource();
+    await cancellation.CancelAsync();
+    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => WebBrowserInstall.EnsureAsync(cache, null, cancellation.Token));
+    Assert.False(Directory.Exists(cache));
+  }
+}

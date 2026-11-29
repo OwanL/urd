@@ -19,6 +19,7 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
   private readonly Dictionary<Guid, OwnerEntry> owners = [];
   private readonly string profilePath;
   private readonly string cookiePath;
+  private readonly string browserCache;
   private readonly string downloadRoot;
   private readonly Task sweeper;
   private readonly CancellationTokenSource shutdown = new();
@@ -29,9 +30,11 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
   private DateTimeOffset? emptySince;
   private bool disposed;
 
-  internal BrowserHost(string dataRoot, Func<Guid, Task<bool>> hasPendingQuestion, string? bitwardenExtensionPath = null) {
+  internal BrowserHost(string dataRoot, Func<Guid, Task<bool>> hasPendingQuestion, string? bitwardenExtensionPath = null,
+      string? browserCache = null) {
     ArgumentNullException.ThrowIfNull(hasPendingQuestion);
     string root = Path.GetFullPath(dataRoot);
+    this.browserCache = Path.GetFullPath(browserCache ?? WebBrowserInstall.DefaultCache);
     profilePath = Path.Combine(root, "playwright-profile");
     cookiePath = Path.Combine(root, "playwright-profile.cookies.json");
     downloadRoot = Path.Combine(Path.GetTempPath(), "urd-browser-downloads");

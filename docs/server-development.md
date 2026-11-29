@@ -24,8 +24,15 @@ Choose your own absolute data directory. Both arguments are required; either ord
 accepted. Port `0` lets the OS select an available port; an explicit port must be within
 `1..65535`. Unknown, duplicate or malformed options fail before opening data.
 New chats on Windows and Ubuntu 24.04 x64 have file and shell tools. Windows uses Git for
-Windows; Linux uses `/bin/bash`. The macOS trial does not enable these tools. Browser-backed
-tools still require Windows. A new profile's browser setup runs before the workspace mounts and requires a
+Windows; Linux uses `/bin/bash`. The macOS trial does not enable these tools.
+
+The interactive `browser` tool and `web_read` share a pinned Chromium install, not a user profile.
+On Windows and Linux x64 the first browser call provisions it; later calls reuse the managed cache.
+Linux needs the packaged Playwright Node driver's shared libraries (including `libatomic.so.1`),
+Chromium's OS libraries, and a host that permits the Chromium sandbox for an ordinary user.
+Starting the server or opening its UI does not launch Chromium or verify those prerequisites.
+
+For a new profile, the UI shows Urd setup before the workspace. Setup requires a
 provider, assignments for all three model buckets (accept suggestions or configure them manually),
 and an explicit default working directory. It saves the same default edited in Settings → General;
 that preference applies only to new sessions and does not edit a current chat. Completed profiles

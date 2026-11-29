@@ -28,6 +28,8 @@ The shipped scripts resolve the exact SDK, Node and npm pins. Missing or differe
 
 For a long build, report the last observed phase, not a guess; wait for the exit code. On failure, identify the first failing step and error rather than retrying the entire build blindly. On success, use the **path printed by this run**. Check the changed behavior or artifact: for a packaged title edit, read both `source/ui/index.html` and `app/wwwroot/index.html` inside the archive. For a handoff, check archive integrity and give the path and SHA-256. An archive check is not a launch test.
 
+For a headless Linux trial, run `./Start.sh --no-open` as an ordinary user **from the newly built or extracted folder** and open the printed loopback address. That copy has its own `data/`. Opening the UI checks the server; it doesn't exercise chat-controlled Chromium. For a browser-tool change, have a chat navigate and interact with a test page using its `browser` tool. See `docs/portable-releases.md` for the Unix workflow.
+
 ## Keep activation separate
 
 A Windows staged switch replaces the custom runtime and starts it against **this copy's existing data**. Don't stop the server hosting the conversation. If the user wants the switch, hand off the stop and `Run Staged Build.cmd` steps to them. To test a launch without that profile, use a freshly extracted package, or on Unix the newly printed build folder, with its own data. Don't install, launch against real data, transfer or publish a package merely because the build succeeded.

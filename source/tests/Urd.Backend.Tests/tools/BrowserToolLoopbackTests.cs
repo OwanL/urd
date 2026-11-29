@@ -1186,7 +1186,8 @@ public sealed class BrowserToolLoopbackTests {
         </script>
         </body></html>
         """);
-      sandbox.host = new BrowserHost(sandbox.profileRoot, _ => Task.FromResult(false));
+      sandbox.host = new BrowserHost(sandbox.profileRoot, _ => Task.FromResult(false),
+          browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
       sandbox.Tool = new BrowserTool(sandbox.host);
       // Provisioning surfaces here, before any assertion, on the machine's first run.
       Guid warmingOwner = Guid.NewGuid();

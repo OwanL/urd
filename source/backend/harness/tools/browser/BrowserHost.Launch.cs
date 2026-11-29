@@ -28,7 +28,7 @@ internal sealed partial class BrowserHost {
   private async Task<PersistentContext> RunLaunchAsync(Task predecessor) {
     await Task.Yield();
     await predecessor;
-    return await PersistentContext.StartAsync(profilePath, cookiePath, bitwardenExtensionPath, shutdown.Token);
+    return await PersistentContext.StartAsync(profilePath, cookiePath, bitwardenExtensionPath, browserCache, shutdown.Token);
   }
 
   private static async Task ExitBrowserAsync(Task<PersistentContext> pending) {

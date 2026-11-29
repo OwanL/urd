@@ -33,7 +33,9 @@ superseded research and plans live in Git history, not an archive directory.
 - [Transcript](TRANSCRIPT-DESIGN.md): approved requirements, delivered foundation and remaining
   staged work. Stage 2 is active; historical checkpoints are not overall acceptance.
 
-## Windows release
+## Releases
+
+- [Portable release trials](portable-releases.md): platform targets, native packaging and isolated Unix builds.
 
 - [First Windows release plan](first-windows-release-plan.md): portable build and packaging,
   clean-machine and release gates.

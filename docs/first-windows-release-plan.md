@@ -131,7 +131,6 @@ results before claiming low overhead; do not silently change a target to make th
   chats, attachments, settings and sign-ins on the same machine. Use isolated data.
 - Review distribution channel, first-run Windows warnings/signing expectations and the evidence
   with the owner. Publishing the artifact is a separate decision, not a result of passing tests.
-- Keep the portability door honest with a follow-up macOS smoke check: build, start without
-  platform-specific tools, open the browser, exercise a fake-provider session and shut down.
-  This is not a Windows release blocker or a macOS support claim. Record what needs a platform
-  implementation before committing to the next OS.
+- Work on the [Linux and macOS release trials](portable-releases.md) in parallel with Windows.
+  Qualify install, edit, stage and side-by-side use on native targets before claiming support;
+  the three public releases need not ship simultaneously.

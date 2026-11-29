@@ -2,6 +2,8 @@
   <PropertyGroup>
     <_FdTargetRuntimeIdentifier Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_FdTargetRuntimeIdentifier>
     <_FdTargetRuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</_FdTargetRuntimeIdentifier>
+    <!-- The SDK clears RuntimeIdentifier when building a referenced library. -->
+    <_FdTargetRuntimeIdentifier Condition="'$(UrdPackageRuntime)' != ''">$(UrdPackageRuntime)</_FdTargetRuntimeIdentifier>
     <_FdAssetRid Condition="'$(_FdTargetRuntimeIdentifier)' == 'win-x64'">win-x64</_FdAssetRid>
     <_FdAssetRid Condition="'$(_FdTargetRuntimeIdentifier)' == 'win-arm64'">win-arm64</_FdAssetRid>
     <_FdAssetRid Condition="'$(_FdTargetRuntimeIdentifier)' == 'osx-x64'">osx-x64</_FdAssetRid>

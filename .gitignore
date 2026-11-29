@@ -6,6 +6,8 @@
 /builds/
 /artifacts/
 /data/
+/app/
+/Start.exe
 .env
 .env.*
 !.env.example

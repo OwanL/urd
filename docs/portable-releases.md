@@ -1,0 +1,52 @@
+# Portable release trials
+
+The first release workflow is the same on Windows x64, Ubuntu Desktop x64 and Apple Silicon macOS:
+run a downloaded copy, edit its included source, build without disturbing the running app, then
+try or share the result. These are qualification targets, not three supported releases.
+
+| | Installed app experience (target) | Portable trial |
+| --- | --- | --- |
+| Windows | Start menu, Installed apps/uninstall and optional desktop shortcut. | Extract ZIP and run `Start.exe`. See the [Windows trial](first-windows-release-plan.md). |
+| macOS | Applications, Finder/Spotlight; users can keep Urd in the Dock. Edits must not modify a signed `.app`. | Native arm64 build recipe; no signed app or macOS launch qualification yet. |
+| Linux | Application menu and normal uninstall on the supported desktop; no desktop required to serve the web UI. | Native glibc x64 build recipe; foreground launcher, no desktop registration. |
+
+The runnable app, the user's editable source, generated builds and durable profiles are separate concerns.
+A portable copy can keep these in one writable folder. An installer must not require editing a system
+package directory or signed bundle. Likewise, uninstall must not remove the user's edits or profile.
+Trying a new release alongside an old one starts with separate data; no command here migrates a profile,
+opens the old database with a newer build, or merges Git branches. Installed locations and the transfer
+flow are not yet implemented. The browser and future VS Code sidebar should attach to the same backend.
+
+## Try the Unix portable workflow
+
+1. On Linux x64 or Apple Silicon macOS, run `./Package.sh` from a source copy. This creates a
+   `.tar.gz` under `builds/`. The app is published with its .NET runtime. Packaging captures the
+   editable source first and builds from that capture, not from the live checkout.
+2. Extract the archive in a **writable** folder. Run `./Start.sh` from the extracted copy. Keep the
+   terminal open; Ctrl+C stops the backend. For a headless host use `./Start.sh --no-open` and open
+   the printed loopback address on that host. No SDK, Node, npm, Git or `sudo` is needed to start it.
+3. Edit the extracted `source/` (for a visible test, change the title in `source/ui/index.html`).
+   Run `./Build.sh`. Build and Package reuse the pinned tools if available or fetch them into the
+   user's cache. A cold build requires internet access. SDK/tool caches aren't part of the package.
+4. Open the newly printed folder under `builds/` and run **its** `Start.sh`. Each staged folder has
+   the built app, matching editable source and its own `data/`. The old backend, edits and data stay
+   where they are, including when both versions are running. To share edits, run `./Package.sh`
+   from the copy containing them, not from another checkout.
+
+## Qualification so far
+
+- **Ubuntu 24.04 x64, headless container:** ordinary user, no preinstalled Git, SDK or Node. A
+  cold build provisioned the pinned tools. An extracted package served `/health` and the UI, then
+  rebuilt from its own edited source while still running. Both copies served their respective
+  titles concurrently, used distinct SQLite files and shut down independently. No real user data
+  or provider account was used.
+- **Windows x64:** the shared capture built a self-contained ZIP on the developer host. This does
+  not replace the [clean Windows desktop trial](private-windows-trial-handoff.md).
+- **Apple Silicon:** locked cross-publish produced the ARM64 apphost, runtime, SQLite, `fd` and
+  Playwright driver. Native build-tool provisioning, launch and the edit/stage cycle are untested.
+
+These are private engineering trials. A self-contained .NET runtime still depends on supported OS
+libraries. Desktop launching, app reputation/signing, lifecycle on repeated launch, full agent tools,
+source control, upgrades and native installers need their own checks. A headless container can verify
+the Linux artifact, **not** application-menu integration or browser opening on an Ubuntu desktop.
+Cross-publishing for macOS does not substitute for running on Apple hardware.

@@ -253,10 +253,10 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     return new PrimarySession(record, store, createChatClient, catalog, processes, pending, preferences, modelSelector, this);
   }
 
-  private SubagentSession CreateChild(SessionRecord record, int depth) {
+  private SubagentSession CreateChild(SessionRecord record, int depth, ModelBucket bucket) {
     var pending = new PendingToolCalls();
     ToolCatalog catalog = toolCatalog.Create(SessionKind.Subagent, pending, record.WorkingDirectory is not null, out IChatProcesses? processes);
-    return new SubagentSession(record, store, createChatClient, catalog, processes, pending, preferences, modelSelector, this, depth);
+    return new SubagentSession(record, store, createChatClient, bucket, catalog, processes, pending, preferences, modelSelector, this, depth);
   }
 
   Task<SubagentRunResult> ISubagentRunner.RunSubagentAsync(HarnessToolContext caller, SubagentRunRequest request,

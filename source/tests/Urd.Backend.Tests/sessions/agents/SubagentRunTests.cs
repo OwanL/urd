@@ -365,9 +365,9 @@ public sealed class SubagentRunTests {
     await fixture.Manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
     Assert.Equal(2, killAttempts);
 
-    SubagentSession CreateChild(SessionRecord record, int depth) {
+    SubagentSession CreateChild(SessionRecord record, int depth, ModelBucket bucket) {
       chat.StartBash("exec sleep 60", fixture.DatabaseDirectory, new Dictionary<string, string>(), _ => { });
-      return new SubagentSession(record, fixture.Store, (_, _) => client, processes: chat, depth: depth);
+      return new SubagentSession(record, fixture.Store, (_, _) => client, bucket, processes: chat, depth: depth);
     }
 
     async Task KillJobAsync(SafeFileHandle job) {
@@ -484,6 +484,63 @@ public sealed class SubagentRunTests {
         default:
           throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
       }
+    }
+  }
+
+  [Fact]
+  public async Task DelegatedPrepassUsesTheChildBucketWithinTheLiveProviderScope() {
+    var requests = new System.Collections.Concurrent.ConcurrentQueue<ScriptedRequest>();
+    var client = new ScriptedChatClient(Route);
+    var unused = new TestAgentTool("unused", (_, _, _) => Task.FromResult(new ToolOutput("unused", [])));
+    await using var fixture = await SubagentRunFixture.OpenAsync(client, [unused]);
+    Guid allowed = fixture.Store.Preferences.Read().ModelChoices.Small.Single().ConnectionId;
+    Guid excluded = await fixture.AddProviderAsync();
+    var preferences = new PreferenceManager(fixture.Store);
+    preferences.SetWorkingDirectory(fixture.DatabaseDirectory);
+    preferences.SetBucketModels(ModelBucket.Medium, [new(excluded, "gpt-5.9-terra"), new(allowed, "gpt-5.10-terra")]);
+    preferences.SetModelChoice(AuxiliaryModelPurpose.Title, ModelChoice.ForBucket(ModelBucket.Small));
+    preferences.SetModelChoice(AuxiliaryModelPurpose.Skills, ModelChoice.ForModel(allowed, "subagent-fixture"));
+    string skillDirectory = Path.Combine(fixture.DatabaseDirectory, "skills", "route");
+    Directory.CreateDirectory(skillDirectory);
+    await File.WriteAllTextAsync(Path.Combine(skillDirectory, "SKILL.md"),
+        "---\nname: route\ndescription: Route planning.\n---\n");
+    using (var settle = new CancellationTokenSource(TestTimeout)) {
+      while (true) {
+        var resources = await fixture.Store.InstructionDiscovery.FindAsync(fixture.DatabaseDirectory, settle.Token);
+        if (resources.Skills.Count > 0 && resources.Index.Phase == InstructionResourceIndexPhase.Complete)
+          break;
+        await Task.Delay(25, settle.Token);
+      }
+    }
+    PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
+    await fixture.Manager.SetSubagentProvidersAsync(parent.Id, [allowed]);
+    Guid execution = await StartParentAsync(parent);
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await parent.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+    Assert.Equal(ExecutionOutcome.Completed, Assert.Single(StoredTools.Read(fixture.Database),
+        call => call.CallId == "bucket-child").Outcome);
+    ScriptedRequest[] captured = requests.ToArray();
+    Assert.Equal("subagent-fixture", Assert.Single(captured,
+        request => request.Purpose == "title" && request.LastUserText == "parent mission").Options!.ModelId);
+    Assert.Equal("subagent-fixture", Assert.Single(captured,
+        request => request.Purpose == "pruning.skills" && request.LastUserText.Contains("parent mission", StringComparison.Ordinal)).Options!.ModelId);
+    Assert.Equal("gpt-5.10-terra", Assert.Single(captured,
+        request => request.Purpose == "title" && request.LastUserText == AssignmentTask).Options!.ModelId);
+    Assert.Equal("gpt-5.10-terra", Assert.Single(captured,
+        request => request.Purpose == "pruning.skills" && request.LastUserText.Contains(AssignmentTask, StringComparison.Ordinal)).Options!.ModelId);
+    Assert.Equal("gpt-5.10-terra", Assert.Single(captured,
+        request => request.Purpose == "conversation" && HasUserText(request, AssignmentTask)).Options!.ModelId);
+
+    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
+      requests.Enqueue(request);
+      if (request.Purpose == "title")
+        return TextUpdates([ChildTitle], token);
+      if (request.Purpose != "conversation")
+        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+      if (HasUserText(request, AssignmentTask))
+        return TextUpdates([ChildReport], token);
+      return HasResult(request, "bucket-child") ? Complete(token)
+          : ToolBatch(token, Delegate("bucket-child", AssignmentTask, bucket: "medium"));
     }
   }
 
@@ -1364,6 +1421,14 @@ public sealed class SubagentRunTests {
       preferences.SetBucketModels(ModelBucket.Small, [new(connection.Id, "subagent-fixture")]);
       preferences.SetBucketModels(ModelBucket.Medium, [new(connection.Id, "gpt-5.10-terra")]);
       return fixture;
+    }
+
+    internal async Task<Guid> AddProviderAsync() {
+      ProviderConnection connection = await providers.AddCustomAsync(
+          new("excluded-fixture", LlmApi.OpenAIResponses, new Uri("https://excluded.invalid/v1"),
+              AuthenticationMethod.None)).WaitAsync(TestTimeout);
+      await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      return connection.Id;
     }
 
     public async ValueTask DisposeAsync() {

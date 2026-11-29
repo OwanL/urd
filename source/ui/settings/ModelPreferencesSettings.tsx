@@ -147,9 +147,9 @@ export function ModelPreferencesSettings({
   return (
     <section
       class="preference-model-settings"
-      aria-label={view === "buckets" ? "Model buckets" : "Prepass models"}
+      aria-label={view === "buckets" ? "Model buckets" : "Primary chat prepass models"}
     >
-      {view === "purposes" && <h3>Prepass models</h3>}
+      {view === "purposes" && <h3>Primary chat prepass models</h3>}
       {catalog.error && (
         <div class="general-settings-feedback" aria-live="polite" aria-atomic="true">
           <p role="alert">{catalog.error}</p>

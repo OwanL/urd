@@ -10,7 +10,7 @@ namespace Urd.Core.Sessions;
 // Runs bounded subagents and settles their resources.
 internal sealed class SubagentRuns(
     UrdStore store, PreferenceManager preferences, ModelSelector? modelSelector, AgentQuestions questions,
-    SessionRegistry registry, Func<SessionRecord, int, SubagentSession> createChild, Func<Guid, Task> closeBrowserOwner) {
+    SessionRegistry registry, Func<SessionRecord, int, ModelBucket, SubagentSession> createChild, Func<Guid, Task> closeBrowserOwner) {
   // Runs one bounded child to its final report. The child is registered under the shutdown fence
   // before any of its work runs, cancellation stops and joins it, and its processes and registry
   // entry are released only after the run finishes. Cross-session waits hold no manager locks.
@@ -55,10 +55,12 @@ internal sealed class SubagentRuns(
     int childDepth = GetChildDepth(parent, captured.MaxSubagentDepth);
     if (modelSelector is null)
       throw new InvalidOperationException("Subagent buckets require a configured model selector.");
-    LlmSelection selection = await modelSelector.ResolveSubagentAsync(request.Bucket, captured,
+    ModelBucket bucket = ModelSelector.ParseBucket(request.Bucket);
+    LlmSelection selection = await modelSelector.ResolveSubagentAsync(bucket, captured,
         store.Sessions.ReadSubagentProviders(parent.Id), cancellation);
     string? contextBlock = ReadParentContext(parent, caller, request);
-    return new(parent.Id, childDepth, caller.RequestId, caller.CallId, parent.WorkingDirectory, request.Task, contextBlock, selection);
+    return new(parent.Id, childDepth, caller.RequestId, caller.CallId, parent.WorkingDirectory, request.Task,
+        contextBlock, bucket, selection);
   }
 
   private int GetChildDepth(SessionRecord parent, int maxDepth) {
@@ -99,7 +101,7 @@ internal sealed class SubagentRuns(
           : store.Sessions.CreateSubagent(Guid.NewGuid(), assignment.ParentSessionId, assignment.OwningCallId,
               assignment.WorkingDirectory, assignment.OwningRequestId));
       // Install ownership before publishing the handle or starting the assignment.
-      var child = createChild(record, assignment.Depth);
+      var child = createChild(record, assignment.Depth, assignment.Bucket);
       questions.TrackDelegation(child.Id, owner);
       // Children are deliberately absent from SessionCreated and the primary tab list.
       registry.TrackChild(child);
@@ -170,5 +172,5 @@ internal sealed class SubagentRuns(
 
   // One prepared bounded child: ownership, inherited directory and its whole assignment.
   private sealed record SubagentAssignment(Guid ParentSessionId, int Depth, Guid OwningRequestId, string OwningCallId,
-      string? WorkingDirectory, string Task, string? ContextBlock, LlmSelection Selection);
+      string? WorkingDirectory, string Task, string? ContextBlock, ModelBucket Bucket, LlmSelection Selection);
 }

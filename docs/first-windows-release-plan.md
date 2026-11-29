@@ -56,7 +56,7 @@ not a requirement to build or ship the editor client in the first Windows trial.
 
 ## Run the portable trial
 
-1. From an integrated source copy on Windows x64, run `Package.cmd`. It puts a ZIP in `builds/`.
+1. From an integrated source copy on Windows x64, run `Package.cmd`. It puts a ZIP in `builds/`; no separate Build is needed. `Build.cmd` and `Package.cmd` return without waiting for a key. If the window closes, the output or failure is in the copy's `builds/logs/`, named by action and time.
 2. Extract the ZIP somewhere writable and double-click `Start.exe`. Data belongs to that folder
    under `data/`. Repeat launches reopen that copy. Check `data/server.log` if startup fails.
 3. To try changes, edit the extracted `source/` and run `Build.cmd`. Stop that copy from the

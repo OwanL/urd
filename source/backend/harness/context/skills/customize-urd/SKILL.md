@@ -22,15 +22,11 @@ Use the project's targeted checks for the change (`docs/browser-development.md` 
 | Stage a build | `Build.cmd` → `staged/` with matching source in `staged/snapshot/` | `./Build.sh` → new runnable folder under `builds/` |
 | Produce an archive | `Package.cmd` → ZIP under `builds/` | `./Package.sh` → `.tar.gz` under `builds/` |
 
-**Package rebuilds from the current editable source**, not from the last stage. Run Package alone for an archive; run both only if you need both outcomes. The Windows `.cmd` files pause for a human. From the source root, an agent can call the same action without the pause:
+**Package rebuilds from the current editable source**, not from the last stage. Run Package alone for an archive; run both only if you need both outcomes. The Windows commands run unattended and keep a log per run in `builds/logs/`.
 
-```sh
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/portable.ps1 -Action Build
-```
+The shipped scripts resolve the exact SDK, Node and npm pins. Missing or different system versions are normal: a cold run downloads tools into a per-user cache and restores dependencies. Don't install global tools or change the pins. If the user requires offline work or no writes to ordinary caches, settle that constraint before starting; for a disposable trial keep tool, package and temporary caches outside the captured source.
 
-Use `-Action Package` for the ZIP. The shipped scripts resolve the exact SDK, Node and npm pins. Missing or different system versions are normal: a cold run downloads tools into a per-user cache and restores dependencies. Don't install global tools or change the pins. If the user requires offline work or no writes to ordinary caches, settle that constraint before starting; for a disposable trial keep tool, package and temporary caches outside the captured source.
-
-For a long build, keep its output in a task-owned log outside the source capture. Report the last observed phase, not a guess; wait for the exit code. On failure, identify the first failing step and error rather than retrying the entire build blindly. On success, use the **path printed by this run**. Check the changed behavior or artifact: for a packaged title edit, read both `source/ui/index.html` and `app/wwwroot/index.html` inside the archive. For a handoff, check archive integrity and give the path and SHA-256. An archive check is not a launch test.
+For a long build, report the last observed phase, not a guess; wait for the exit code. On failure, identify the first failing step and error rather than retrying the entire build blindly. On success, use the **path printed by this run**. Check the changed behavior or artifact: for a packaged title edit, read both `source/ui/index.html` and `app/wwwroot/index.html` inside the archive. For a handoff, check archive integrity and give the path and SHA-256. An archive check is not a launch test.
 
 ## Keep activation separate
 

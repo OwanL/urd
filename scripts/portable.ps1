@@ -15,7 +15,10 @@ if ($Action -eq 'Help') {
 }
 
 function Invoke-Checked([string]$Command, [string[]]$Arguments) {
-  & $Command @Arguments
+  # Windows PowerShell represents redirected native stderr as error records. Keep
+  # both streams in the transcript and decide success by the tool's exit code.
+  $ErrorActionPreference = 'Continue'
+  & $Command @Arguments 2>&1 | ForEach-Object { $_.ToString() } | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "$Command failed with exit code $LASTEXITCODE." }
 }
 
@@ -66,7 +69,11 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools)
 }
 
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('urd-build-' + [guid]::NewGuid().ToString('N'))
+$logs = [IO.Directory]::CreateDirectory((Join-Path $root 'builds/logs'))
+$log = Join-Path $logs.FullName ('{0}-{1:yyyyMMdd-HHmmss-fff}-{2}.log' -f $Action, (Get-Date), $PID)
+Start-Transcript -LiteralPath $log -NoClobber | Out-Null
 try {
+  Write-Host "Log: $log"
   New-Item -ItemType Directory -Path $temp | Out-Null
   $capture = Join-Path $temp 'capture'
   $output = Join-Path $temp 'output'
@@ -110,8 +117,9 @@ try {
     Write-Host "Package: $zip"
   }
 } catch {
-  Write-Error $_
+  Write-Error $_ -ErrorAction Continue
   exit 1
 } finally {
   if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
+  Stop-Transcript | Out-Null
 }

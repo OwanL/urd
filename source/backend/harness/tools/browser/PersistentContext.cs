@@ -76,22 +76,26 @@ internal sealed class PersistentContext : IAsyncDisposable {
     ready = true;
   }
 
-  private Task<IBrowserContext> LaunchAsync(IPlaywright started, string executable, string? userAgent) =>
-      ChromiumLaunch.WithDiagnosticsAsync(started.Chromium.LaunchPersistentContextAsync(profilePath,
+  private Task<IBrowserContext> LaunchAsync(IPlaywright started, string executable, string? userAgent) {
+    // The page override does not reach extension workers. Bitwarden mistakes HeadlessChrome
+    // for Safari, so set the browser-wide user agent and leave it unloaded during the UA probe.
+    bool loadBitwarden = bitwardenExtensionPath is not null && userAgent is not null;
+    return ChromiumLaunch.WithDiagnosticsAsync(started.Chromium.LaunchPersistentContextAsync(profilePath,
       new BrowserTypeLaunchPersistentContextOptions {
         ExecutablePath = executable,
         ChromiumSandbox = true,
         Headless = true,
-        IgnoreDefaultArgs = bitwardenExtensionPath is null ? ["--enable-automation"] : ["--enable-automation", "--disable-extensions"],
-        Args = bitwardenExtensionPath is null ? ["--disable-blink-features=AutomationControlled"] : [
-          "--disable-blink-features=AutomationControlled",
+        IgnoreDefaultArgs = loadBitwarden ? ["--enable-automation", "--disable-extensions"] : ["--enable-automation"],
+        Args = loadBitwarden ? [
+          "--disable-blink-features=AutomationControlled", $"--user-agent={userAgent}",
           $"--disable-extensions-except={bitwardenExtensionPath}", $"--load-extension={bitwardenExtensionPath}"
-        ],
+        ] : ["--disable-blink-features=AutomationControlled"],
         UserAgent = userAgent,
         ViewportSize = new ViewportSize { Width = 1280, Height = 800 },
         AcceptDownloads = true,
         Timeout = LaunchTimeoutMilliseconds
       }));
+  }
 
   // The pinned unpacked build has no manifest key. Match Chromium's GenerateIdForPath.
   private static string UnpackedExtensionId(string path) {

@@ -1,5 +1,12 @@
 import type { SubagentLink } from "../chat/subagents/SubagentNavigation.ts";
 
+export interface LiveSubagent extends SubagentLink {
+  readonly modelId: string | null;
+  readonly elapsedMilliseconds: number | null;
+  readonly durationIncomplete: boolean;
+  readonly ownCost: SubagentCostAmount;
+}
+
 export interface SubagentCall extends SubagentLink {
   readonly titlePending: boolean;
   readonly live: boolean;

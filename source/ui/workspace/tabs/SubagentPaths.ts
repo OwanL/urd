@@ -1,8 +1,8 @@
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
 
-export function subagentPaths(rootId: string, links: readonly SubagentLink[]): SubagentLink[][] {
-  const paths: SubagentLink[][] = [];
-  const visit = (parentId: string, path: SubagentLink[]) => {
+export function subagentPaths<T extends SubagentLink>(rootId: string, links: readonly T[]): T[][] {
+  const paths: T[][] = [];
+  const visit = (parentId: string, path: T[]) => {
     for (const link of links) {
       if (
         link.parentId !== parentId ||

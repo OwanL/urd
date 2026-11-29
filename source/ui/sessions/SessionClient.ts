@@ -1,4 +1,3 @@
-import type { SubagentLink } from "../chat/subagents/SubagentNavigation.ts";
 import { RequestError } from "../http/RequestError.ts";
 import { requestEmpty } from "../http/Requests.ts";
 import { requestJson } from "../http/Requests.ts";
@@ -28,7 +27,7 @@ import type { PrepassDetails, PrepassDetailsQuery } from "./transcript/Prepass.t
 import type { ContinuationReceipt, ContinuationSubmission } from "./inputs/Continuation.ts";
 import type { MessageEditReceipt, MessageEditSubmission } from "./inputs/MessageEdit.ts";
 import type { SessionIdPage } from "./SessionIdPage.ts";
-import type { SubagentCall } from "./SubagentCall.ts";
+import type { LiveSubagent, SubagentCall } from "./SubagentCall.ts";
 import type { SessionSnapshot, SubagentViewSnapshot } from "./SessionSnapshot.ts";
 import type { UserQuestion } from "./inputs/UserQuestion.ts";
 import type { StopReceipt } from "./inputs/Stop.ts";
@@ -95,7 +94,7 @@ export class SessionClient {
     );
   }
 
-  getLiveSubagents(rootId: string, signal: AbortSignal): Promise<readonly SubagentLink[]> {
+  getLiveSubagents(rootId: string, signal: AbortSignal): Promise<readonly LiveSubagent[]> {
     return requestJson(
       this.url(`/${encodeURIComponent(rootId)}/subagents/live`),
       "GET",

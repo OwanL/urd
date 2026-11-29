@@ -2,7 +2,7 @@ import { HoverPopover } from "../../../controls/HoverPopover.tsx";
 import { Icon } from "../../../controls/Icon.tsx";
 import type { SubagentCost } from "../../../sessions/SubagentCall.ts";
 import { formatCostUsd } from "../../../usage/UsagePresentation.ts";
-import { subagentCostLabel } from "./SubagentMetrics.ts";
+import { subagentCostLabel } from "../../subagents/SubagentMetrics.ts";
 
 export function SubagentCostControl({
   cost,

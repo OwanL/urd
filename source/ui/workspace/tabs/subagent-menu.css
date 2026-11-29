@@ -1,24 +1,44 @@
 .tab-subagents-popover {
-  min-width: 160px;
+  width: 23rem;
   padding: 0;
 }
 
 .tab-subagents-popover > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  column-gap: 12px;
   padding: 4px;
 }
 
+.tab-subagent-head,
 .tab-subagent-entry {
-  display: flex;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  width: 100%;
-  min-height: 30px;
-  padding: 4px 10px;
+  padding: 6px 9px;
+}
+
+.tab-subagent-head {
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-align: end;
+}
+
+.tab-subagent-head > :first-child {
+  text-align: start;
+}
+
+.tab-subagent-entry {
+  min-height: 40px;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: inherit;
-  text-align: left;
-  overflow-wrap: anywhere;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
 .tab-subagent-entry:hover,
@@ -26,16 +46,40 @@
   background: var(--surface-hover);
 }
 
+.tab-subagent-name {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tab-subagent-title,
+.tab-subagent-model {
+  display: block;
+}
+
+.tab-subagent-model,
+.tab-subagent-metric {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.tab-subagent-metric {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
 .tab-subagent-elbow {
-  flex: 0 0 8px;
-  width: 8px;
-  height: 9px;
-  margin: 0 6px 5px 0;
-  border-left: 1px solid var(--border-subtle);
+  flex: 0 0 7px;
+  height: 8px;
+  margin-inline-end: 5px;
+  border-inline-start: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.tab-subagent-empty {
-  padding: 6px 10px;
+.tab-subagent-empty,
+.tab-subagent-notice {
+  grid-column: 1 / -1;
+  padding: 6px 9px;
   color: var(--text-secondary);
 }

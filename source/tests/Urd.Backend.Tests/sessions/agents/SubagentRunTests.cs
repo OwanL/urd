@@ -649,6 +649,10 @@ public sealed class SubagentRunTests {
           item => {
             Assert.Equal(nested.Id, item.Id);
             Assert.Equal(child.Id, item.ParentId);
+            Assert.Equal("subagent-fixture", item.ModelId);
+            Assert.True(item.ElapsedMilliseconds >= 0);
+            Assert.False(item.DurationIncomplete);
+            Assert.NotNull(item.OwnCost);
           });
       Assert.Empty(await fixture.Manager.ListLiveSubagentsAsync(fixture.ParentSessionId).WaitAsync(TestTimeout));
       Assert.NotNull(grandchildRequest);

@@ -31,6 +31,7 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools)
   try {
     Push-Location $ui
     try {
+      Write-Host 'Installing locked UI dependencies and building the UI...'
       Invoke-Checked $tools.Node @($tools.Npm, 'ci', '--ignore-scripts', '--no-audit', '--no-fund')
       Invoke-Checked $tools.Node @($tools.Npm, 'run', 'build')
     } finally { Pop-Location }
@@ -41,11 +42,13 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools)
     $server = Join-Path $source 'hosting/server/Urd.Server.csproj'
     $launcher = Join-Path $source 'hosting/launcher/Urd.Launcher.csproj'
     $restore = @('--locked-mode', '--runtime', 'win-x64', '-p:SelfContained=true', '-p:UrdPackageRuntime=win-x64', '--disable-parallel', '-m:1', '-nodeReuse:false')
+    Write-Host 'Restoring the server and launcher...'
     Invoke-Checked $tools.Dotnet (@('restore', $server) + $restore)
     Invoke-Checked $tools.Dotnet (@('restore', $launcher, '-p:PublishSingleFile=true') + $restore)
     $app = Join-Path $Output 'app'
     $launchOutput = Join-Path $Work 'launcher-output'
     $publish = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '--no-restore', '-p:UrdPackageRuntime=win-x64', '--disable-build-servers', '-m:1', '-p:UseSharedCompilation=false')
+    Write-Host 'Publishing the server and launcher...'
     Invoke-Checked $tools.Dotnet (@('publish', $server, '-o', $app) + $publish)
     Invoke-Checked $tools.Dotnet (@('publish', $launcher, '-p:PublishSingleFile=true', '-o', $launchOutput) + $publish)
     Require-File (Join-Path $app 'Urd.Server.exe')
@@ -68,7 +71,9 @@ try {
   $capture = Join-Path $temp 'capture'
   $output = Join-Path $temp 'output'
   . (Join-Path $PSScriptRoot 'windows-build-tools.ps1')
+  Write-Host "${Action}: resolving pinned build tools..."
   $tools = Get-UrdBuildTools (Join-Path $root 'source')
+  Write-Host 'Capturing editable source...'
   Invoke-Checked $tools.Node @((Join-Path $PSScriptRoot 'capture-source.mjs'), $capture)
   New-Item -ItemType Directory -Path $output | Out-Null
   Build-Capture $capture (Join-Path $temp 'work') $output $tools
@@ -100,6 +105,7 @@ try {
     $zip = Join-Path $builds ('Urd-win-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.zip')
     # Compress-Archive may skip hidden inputs; preserve the entire staged tree.
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Write-Host 'Compressing the Windows ZIP...'
     [IO.Compression.ZipFile]::CreateFromDirectory($output, $zip)
     Write-Host "Package: $zip"
   }

@@ -31,6 +31,7 @@ function Get-UrdBuildTools([string]$Source) {
     $stage = Join-Path $cache ('.install-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
+      Write-Host "Downloading and unpacking $(Split-Path -Leaf $Destination) into the build tools cache..."
       & $Install $stage
       try { [IO.Directory]::Move($stage, $Destination) } catch {
         if (-not (Test-Path -LiteralPath $Destination -PathType Container)) { throw }

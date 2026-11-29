@@ -31,9 +31,9 @@ void test("a subagent view shows its own session details without allowing messag
         contextWindow: 128_000,
         contextUsage: { usedTokens: live ? 4_000 : 8_000, source: "measured" },
         workingTime: {
-          completedMilliseconds: live ? 12_000 : 13_000,
+          completedMilliseconds: live ? 12_000 : (13 * 60 + 57) * 60_000,
           startedAt: null,
-          hasUnknownDuration: false,
+          hasUnknownDuration: !live,
         },
         admissionFenced: false,
       },
@@ -104,7 +104,13 @@ void test("a subagent view shows its own session details without allowing messag
   live = false;
   const context = page.getByRole("button", { name: "Context window: 8k/128k", exact: true });
   await context.waitFor({ timeout: 5_000 });
-  await page.getByRole("button", { name: "Agent working time: 13s" }).waitFor({ timeout: 5_000 });
+  const time = page.getByRole("button", { name: "Agent working time: 13h 57m, incomplete" });
+  assert.equal(await time.textContent({ timeout: 5_000 }), "13h 57m");
+  await time.hover();
+  await page
+    .getByRole("tooltip")
+    .getByText("Interrupted work has unknown duration.")
+    .waitFor({ timeout: 5_000 });
   await cost.click();
   await page
     .getByRole("dialog", { name: "Usage details: this session" })

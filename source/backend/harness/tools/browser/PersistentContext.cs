@@ -40,8 +40,8 @@ internal sealed class PersistentContext : IAsyncDisposable {
   internal bool IsClosed => closed || context?.IsClosed != false;
 
   internal static async Task<PersistentContext> StartAsync(string profilePath, string cookiePath, string? bitwardenExtensionPath,
-      CancellationToken cancellation) {
-    string executable = await WebBrowserInstall.EnsureAsync(WebBrowserInstall.DefaultCache, null, cancellation);
+      string browserCache, CancellationToken cancellation) {
+    string executable = await WebBrowserInstall.EnsureAsync(browserCache, null, cancellation);
     cancellation.ThrowIfCancellationRequested();
     var browser = new PersistentContext(profilePath, cookiePath, bitwardenExtensionPath);
     try {

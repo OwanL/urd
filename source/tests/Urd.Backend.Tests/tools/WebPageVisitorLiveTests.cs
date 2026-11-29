@@ -8,10 +8,10 @@ public sealed class WebPageVisitorLiveTests {
   [Fact]
   [Trait("Category", "LiveWeb")]
   public async Task BurstOfReadsWaitsForAvailablePages() {
-    if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("URD_TEST_LIVE_WEB") != "1")
+    if (Environment.GetEnvironmentVariable("URD_TEST_LIVE_WEB") != "1")
       return;
 
-    await using var browser = new WebBrowser();
+    await using var browser = new WebBrowser(Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     Task<int>[] reads = Enumerable.Range(0, 12).Select(index => browser.WithPageAsync(async (_, cancellation) => {
@@ -25,16 +25,19 @@ public sealed class WebPageVisitorLiveTests {
   [Fact]
   [Trait("Category", "LiveWeb")]
   public async Task HtmlNavigationCapturesTheRenderedPage() {
-    if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("URD_TEST_LIVE_WEB") != "1")
+    if (Environment.GetEnvironmentVariable("URD_TEST_LIVE_WEB") != "1")
       return;
 
     const string url = "https://fixture.example/page";
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-    await using var browser = new WebBrowser();
+    await using var browser = new WebBrowser(Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
     WebPageVisit visit = await browser.WithPageAsync(async (page, cancellation) => {
       await page.RouteAsync(url, route => route.FulfillAsync(new RouteFulfillOptions {
         ContentType = "text/html",
-        Body = "<!doctype html><html><head><title>Fixture page</title></head><body><main>Navigation fixture</main></body></html>"
+        Body = """
+          <!doctype html><html><head><title>Fixture page</title></head><body><main></main>
+          <script>document.querySelector("main").textContent = ["Rendered", "fixture"].join(" ");</script></body></html>
+          """
       }));
       return await WebPageVisitor.VisitAsync(page, url, cancellation);
     }, deadline.Token);
@@ -43,7 +46,7 @@ public sealed class WebPageVisitorLiveTests {
     Assert.Equal(200, visit.StatusCode);
     Assert.Equal("Fixture page", visit.Title);
     Assert.NotNull(visit.Html);
-    Assert.Contains("Navigation fixture", visit.Html, StringComparison.Ordinal);
+    Assert.Contains("<main>Rendered fixture</main>", visit.Html, StringComparison.Ordinal);
     Assert.True(visit.TextSettled);
   }
 }

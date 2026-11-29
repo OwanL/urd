@@ -105,7 +105,8 @@ export function BitwardenSetting() {
         </button>
       </div>
       <p id={descriptionId}>
-        The vault is shared with the Urd browser and is not a security boundary.
+        Autofill requires a Bitwarden account. The vault is shared with the Urd browser and is not a
+        security boundary.
       </p>
       {pending && <p role="status">Updating…</p>}
       {status && !needsInstall && status.enabled !== status.active && (

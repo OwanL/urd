@@ -16,14 +16,15 @@ internal sealed class BitwardenInstallation : IDisposable {
   private readonly SemaphoreSlim changes = new(1, 1);
   private readonly string directory;
   private readonly string extension;
-  private readonly string enabledFile;
+  private readonly string optInFile;
   private readonly string disabledFile;
 
   internal BitwardenInstallation(string dataRoot) {
     directory = Path.Combine(Path.GetFullPath(dataRoot), "bitwarden");
     // Chromium gives unpacked extensions a path-based ID. Keep this path stable across updates.
     extension = Path.Combine(directory, "extension");
-    enabledFile = Path.Combine(directory, "enabled");
+    // Previous builds wrote "enabled" even after an automatic install.
+    optInFile = Path.Combine(directory, "opted-in");
     disabledFile = Path.Combine(directory, "disabled");
     (bool enabled, _, bool installed) = Status();
     if (enabled && installed)
@@ -34,8 +35,7 @@ internal sealed class BitwardenInstallation : IDisposable {
 
   internal (bool Enabled, bool Active, bool Installed) Status() {
     bool installed = IsInstalled();
-    // Older builds removed the enabled marker on opt-out, but kept the installed extension.
-    bool enabled = !File.Exists(disabledFile) && (!installed || File.Exists(enabledFile));
+    bool enabled = File.Exists(optInFile) && !File.Exists(disabledFile);
     return (enabled, ActiveExtensionPath is not null, installed);
   }
 
@@ -68,8 +68,8 @@ internal sealed class BitwardenInstallation : IDisposable {
       if (extension.Contains(',', StringComparison.Ordinal))
         throw new IOException("Chromium cannot load an extension from a path containing a comma.");
       Directory.CreateDirectory(directory);
-      // Record the intent before installing so an interrupted install isn't treated as an old opt-out.
-      WriteMarker(enabledFile);
+      // Remember the opt-in even if the first install attempt fails.
+      WriteMarker(optInFile);
       if (!IsInstalled())
         await InstallAsync(cancellation);
       cancellation.ThrowIfCancellationRequested();

@@ -6,16 +6,18 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class BitwardenInstallationTests {
   [Fact]
-  public async Task FreshProfileDefaultsOnAndFailedInstallDoesNotOptOut() {
+  public async Task FreshProfileDoesNotInstallUntilOptIn() {
     using var database = new TemporaryDatabase();
     string root = Path.GetDirectoryName(database.Path)!;
     using var installation = new BitwardenInstallation(root);
-    Assert.Equal((true, false, false), installation.Status());
+    await installation.InitializeAsync(CancellationToken.None);
+    Assert.Equal((false, false, false), installation.Status());
+    Assert.False(Directory.Exists(Path.Combine(root, "bitwarden")));
 
     // An incomplete installation fails locally, without contacting GitHub.
     string extension = Path.Combine(root, "bitwarden", "extension");
     Directory.CreateDirectory(extension);
-    await installation.InitializeAsync(CancellationToken.None);
+    await Assert.ThrowsAsync<IOException>(() => installation.ChangeAsync(true, CancellationToken.None));
     Assert.Equal((true, false, false), installation.Status());
     Assert.True(Directory.Exists(extension));
 
@@ -41,7 +43,8 @@ public sealed class BitwardenInstallationTests {
     string sentinel = Path.Combine(profile, "sentinel");
     await File.WriteAllTextAsync(sentinel, "disposable profile data");
 
-    // An installed extension with no old enabled marker was an opt-out in older builds.
+    // Previous versions used this marker even for automatic installation.
+    await File.WriteAllTextAsync(Path.Combine(root, "bitwarden", "enabled"), "");
     using var legacy = new BitwardenInstallation(root);
     Assert.Equal((false, false, true), legacy.Status());
     await legacy.ChangeAsync(true, CancellationToken.None);

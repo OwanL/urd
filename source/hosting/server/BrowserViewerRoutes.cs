@@ -9,9 +9,11 @@ namespace Urd.Server;
 internal static class BrowserViewerRoutes {
   private static readonly TimeSpan TitleTimeout = TimeSpan.FromSeconds(2);
 
-  internal static void MapBrowserViewer(this IEndpointRouteBuilder app, SessionManager sessions, Func<Uri?>? origin = null) {
+  internal static void MapBrowserViewer(this IEndpointRouteBuilder app, SessionManager sessions, Func<Uri?>? origin = null,
+      IBrowserLoginStore? logins = null) {
+    app.MapBrowserLogins(sessions, origin, logins);
     app.MapGet("/api/sessions/{primaryId:guid}/browser", (HttpContext http, Guid primaryId) =>
-        ListAsync(http, sessions, primaryId, origin?.Invoke()));
+        ListAsync(http, sessions, primaryId, origin?.Invoke(), logins is not null));
     app.MapPost("/api/sessions/{primaryId:guid}/browser/bitwarden", (HttpContext http, Guid primaryId) =>
         OpenBitwardenAsync(http, sessions, primaryId, origin?.Invoke()));
     app.MapDelete("/api/sessions/{primaryId:guid}/browser/bitwarden/{pageId:guid}", (HttpContext http, Guid primaryId, Guid pageId) =>
@@ -20,21 +22,24 @@ internal static class BrowserViewerRoutes {
         ViewAsync(http, sessions, primaryId, pageId, origin?.Invoke()));
   }
 
-  private static async Task<IResult> ListAsync(HttpContext http, SessionManager sessions, Guid primaryId, Uri? origin) {
+  private static async Task<IResult> ListAsync(HttpContext http, SessionManager sessions, Guid primaryId, Uri? origin,
+      bool hasLoginStore) {
     IReadOnlyList<Guid>? owners = await sessions.BrowserViewerOwnersAsync(primaryId, http.RequestAborted);
     if (owners is null)
       return Results.NotFound();
     BrowserHost? host = sessions.BrowserHost;
-    bool bitwarden = host?.BitwardenEnabled == true && LanHostingRoutes.IsLocal(http, origin);
+    bool local = LanHostingRoutes.IsLocal(http, origin);
+    bool bitwarden = local && host?.BitwardenEnabled == true;
+    bool savedLogins = local && host is not null && hasLoginStore;
     if (host is null)
-      return Results.Ok(new { pages = Array.Empty<BrowserPageDto>(), bitwarden });
+      return Results.Ok(new { pages = Array.Empty<BrowserPageDto>(), bitwarden, savedLogins });
 
     var pages = owners.SelectMany(owner => {
       Guid? selected = host.Pages.Selected(owner)?.Id;
       return host.Pages.List(owner).Select(page => (Page: page, Active: page.Id == selected));
     }).ToArray();
     BrowserPageDto?[] details = await Task.WhenAll(pages.Select(item => DescribeAsync(host, item.Page, item.Active, http.RequestAborted)));
-    return Results.Ok(new { pages = details.OfType<BrowserPageDto>().ToArray(), bitwarden });
+    return Results.Ok(new { pages = details.OfType<BrowserPageDto>().ToArray(), bitwarden, savedLogins });
   }
 
   private static async Task<IResult> OpenBitwardenAsync(HttpContext http, SessionManager sessions, Guid primaryId, Uri? origin) {

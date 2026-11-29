@@ -132,8 +132,9 @@ internal static class Program {
           PendingKeys: 32, Leases: 64, SmallMessageUtf8Bytes: 16 * 1024));
       manager.SessionClosed += markdown.CloseSession;
       var lanAccess = new LanAccess();
+      IBrowserLoginStore? logins = OperatingSystem.IsWindows() ? new WindowsBrowserLoginStore(options.DataRoot) : null;
       app = CreateApplication([IPAddress.Loopback], options.Port, manager, providers, eventHub, markdown, preferences, store,
-          () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, lan: false);
+          () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, lan: false, logins);
       app.MapMcpConnections(mcp);
       app.MapLanHosting(() => lanHosting, () => Volatile.Read(ref servedOrigin));
       app.MapBitwarden(bitwarden, () => Volatile.Read(ref servedOrigin));
@@ -220,7 +221,7 @@ internal static class Program {
   private static WebApplication CreateApplication(IReadOnlyList<IPAddress> addresses, int port, SessionManager manager,
       ProviderManager providers, SessionEventHub eventHub, MessageMarkdownService? markdown,
       PreferenceManager preferences, UrdStore store, Func<Uri?> servedOrigin, LanAccess lanAccess,
-      ServerErrorLog errorLog, bool lan) {
+      ServerErrorLog errorLog, bool lan, IBrowserLoginStore? logins = null) {
     // No default appsettings/environment/URL providers: Kestrel configuration can otherwise add listeners.
     WebApplicationBuilder builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions {
       ApplicationName = typeof(Program).Assembly.GetName().Name,
@@ -261,7 +262,7 @@ internal static class Program {
         context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true
             ? Results.BadRequest() : Results.NoContent());
     app.MapSessions(manager);
-    app.MapBrowserViewer(manager, servedOrigin);
+    app.MapBrowserViewer(manager, servedOrigin, logins);
     app.MapFiles();
     app.MapEvents(manager, eventHub);
     if (markdown is not null)

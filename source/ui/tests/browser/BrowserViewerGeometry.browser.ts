@@ -457,3 +457,30 @@ void test("keyboard layout control changes layout without a pointer gesture", as
     await page.close();
   }
 });
+
+void test("saved login menu sends the selected HTTPS origin and reports the result", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${server.resolvedUrls!.local[0]}geometry-test#saved-login`);
+    await page.getByRole("button", { name: "Join browser" }).click();
+    const control = page.getByRole("button", { name: "Saved login" });
+    await control.focus();
+    await control.press("Enter");
+    await page.getByRole("button", { name: "Save login" }).waitFor();
+    await page.getByRole("button", { name: "Forget login" }).waitFor();
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Fill login");
+    await page.keyboard.press("Enter");
+    await page.getByRole("status").filter({ hasText: "Login filled." }).waitFor();
+    const request = await page.evaluate(
+      () => (window as unknown as { loginRequest: unknown }).loginRequest,
+    );
+    assert.deepEqual(request, {
+      url: `${new URL(page.url()).origin}/api/sessions/session/browser/page/login`,
+      method: "POST",
+      body: { action: "fill", origin: "https://example.com" },
+    });
+  } finally {
+    await page.close();
+  }
+});

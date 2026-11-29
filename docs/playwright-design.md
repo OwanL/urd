@@ -109,12 +109,24 @@ A disposable probe already showed frame display and click mapping on headless Ch
   agent is working, the agent's next action may fail or see a changed page, and it re-reads the
   page. Stop removes the agent.
 
+## Saved logins
+
+In the local Windows browser viewer, open **Saved login** (the key icon). Type your login into
+an HTTPS page and choose **Save login**. Later, choose **Fill login**, then review and submit the
+form yourself. **Forget login** removes the entry for that site. Urd does not fill automatically
+or submit forms, and skips cross-origin, ambiguous and explicitly marked new-password forms.
+
+Windows Credential Manager holds one login per exact HTTPS origin and Urd data folder. It stays
+with the current Windows account on this computer, outside the portable folder. Once filled, the
+page can read the values, just as if you had typed them.
+
 ## Bitwarden
 
-Bitwarden is on by default. On first startup, Urd downloads and checksum-verifies a pinned
-Bitwarden extension from its official GitHub release. If the install fails, Urd starts without
-it and tries again on the next startup. You can also retry from **Settings → General → Bitwarden**
-on the local Urd address, then restart Urd. The extension does not auto-update. The browser
+Bitwarden is off unless enabled in **Settings → General → Bitwarden** on the local Urd address.
+Existing installations must opt in again; the extension and vault data are kept. Restart Urd
+after enabling it. Urd downloads and checksum-verifies a pinned Bitwarden extension
+from its official GitHub release. If installation fails, Urd starts without the extension and
+retries on the next startup while enabled. The extension does not auto-update. The browser
 stays headless. Autofill requires a Bitwarden account. While the chat has browser tabs, use
 **Open Bitwarden** in the browser viewer to sign in or unlock. Bitwarden owns its vault and
 save prompts; to select a saved login on a site, use Bitwarden's inline suggestions. If the

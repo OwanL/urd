@@ -47,6 +47,14 @@ workloads to free memory, or disable Windows security. If no Windows guest is av
 with local build/inspection, Linux containers and an isolated Wine prefix for installer behavior.
 Wine is not a substitute for the Windows desktop check.
 
+**Checked 2026-11-29 on the one development PC:** the native compiler produced unsigned x64
+installers with `asInvoker` manifests. In an isolated Wine prefix, two actual trial installers
+created separate Start entries and uninstall registrations. The desktop shortcut was absent by
+default and present when selected. Re-running an installed version refused to overwrite it.
+Uninstalling one removed only its runtime, links and registration; reinstalling the same artifact
+preserved a modified file, a deliberately deleted file and a profile canary. No installer ran in
+the host user's Windows profile. This is not a clean Windows desktop, SmartScreen or UAC test.
+
 In a fresh Windows guest as an ordinary user:
 
 1. Run setup with default choices. Verify there is no UAC prompt, Urd is in Start and Installed

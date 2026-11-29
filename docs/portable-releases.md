@@ -46,6 +46,11 @@ per-user folder per release. Unix installed locations and profile transfer are n
   not replace the [clean Windows desktop trial](private-windows-trial-handoff.md).
 - **Apple Silicon:** locked cross-publish produced the ARM64 apphost, runtime, SQLite, `fd` and
   Playwright driver. Native build-tool provisioning, launch and the edit/stage cycle are untested.
+- **Default Git history:** in disposable Windows and Linux copies, a customization commit replayed
+  onto a newer package, and aborting a conflicting replay left the old copy intact. Repackaging
+  produced a fresh baseline without the previous copy's private commits. The private Windows ZIP
+  from that private trial also extracted with a clean `custom` branch, one commit
+  and no remote; an edited source file was restored from `urd-base` without a fetch.
 
 These are private engineering trials. A self-contained .NET runtime still depends on supported OS
 libraries. Desktop launching, app reputation/signing, lifecycle on repeated launch, full agent tools,

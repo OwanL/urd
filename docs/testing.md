@@ -90,19 +90,52 @@ launch Chromium. The backend browser-tool loopbacks have a separate filter. See
 [backend development](backend-development.md#prerequisite-and-commands).
 The old general workspace/renderer DOM coverage is not restored.
 
-For the packaged Linux x64 tool path, use an extracted release, a **disposable managed
-Chromium cache provisioned by that release**, and an isolated offline host with a working
-Chromium sandbox. As an ordinary user, run:
+### Packaged Linux browser acceptance
+
+On a separate Ubuntu Desktop x64, use the retained Linux x64 release archive and this
+repository's `scripts/packaged-browser-acceptance.mjs` (copy that script separately; an older
+archive may not contain it). Run as an ordinary user, with the OS libraries needed by the
+packaged Node and Chromium and a working stock Chromium sandbox. Do not disable the sandbox.
+No system Node, npm, existing Urd profile or managed cache is needed.
+
+Extract the archive into a new directory and set `RELEASE` to the single extracted top-level
+`Urd-linux-x64-*` directory, and `SCRIPT` to the absolute path of the copied repo script.
+Use absolute paths; keep the temporary directory until the test is complete:
 
 ```bash
-URD_BROWSER_ACCEPTANCE=1 URD_BROWSER_CACHE_SOURCE=/absolute/trial/cache \
-  node scripts/packaged-browser-acceptance.mjs /absolute/extracted/release
+TRIAL=$(mktemp -d)
+tar -xzf /absolute/path/to/Urd-linux-x64.tar.gz -C "$TRIAL"
+RELEASE=/absolute/path/to/extracted/Urd-linux-x64-directory
+SCRIPT=/absolute/path/to/packaged-browser-acceptance.mjs
+NODE="$RELEASE/app/.playwright/node/linux-x64/node"
+"$NODE" "$SCRIPT" --self-test
 ```
 
-The script copies the cache, creates a fresh profile and uses a loopback provider. It requires
-an actual `browser` navigation and click, `web_read` refusal of a private URL, and exit of the
-observed Chromium processes. This is a warm-cache check, not evidence of first-use download
-or a successful public-page read. `--self-test` exercises the fixture only.
+While online, explicitly permit a **one-time download** into a new disposable seed. The
+packaged driver chooses its own pinned revision; the script refuses an existing destination
+and removes its newly created destination if preparation fails. Do not point it at a real
+managed cache. This step uses the network and does not exercise Urd's provisioning code:
+
+```bash
+URD_BROWSER_PREPARE=1 "$NODE" "$SCRIPT" --prepare "$RELEASE" "$TRIAL/seed"
+```
+
+Disconnect all non-loopback network interfaces and isolate the test environment from real
+network access before continuing. The script checks interface addresses, but that check is
+not a firewall or proof of isolation. Run:
+
+```bash
+URD_BROWSER_ACCEPTANCE=1 URD_BROWSER_CACHE_SOURCE="$TRIAL/seed" \
+  "$NODE" "$SCRIPT" "$RELEASE"
+```
+
+The script verifies the seed matches the packaged driver, copies it to a fresh temporary
+managed cache, creates a fresh profile, and uses only a loopback provider and fixture. It
+requires actual `browser` navigation and click, `web_read` refusal of a private URL, and exit
+of the observed Chromium processes. It removes its temporary profile and cache on normal
+exit; remove `"$TRIAL"` yourself after the trial. This is a **seeded-cache** check, not
+proof of Urd's cold first-use download or a successful public-page read. `--self-test` checks
+the fixture and preparation guards only; it does not launch Urd or Chromium.
 
 ## Verification
 

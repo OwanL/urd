@@ -29,7 +29,7 @@ try {
   }
 
   # Stage on the root volume so promotion uses same-volume directory moves.
-  Copy-Item -LiteralPath $staged -Destination $next -Recurse
+  Copy-Item -LiteralPath $staged -Destination $next -Recurse -Force
   if (-not (Test-Path -LiteralPath (Join-Path $next 'Start.exe') -PathType Leaf) -or
       -not (Test-Path -LiteralPath (Join-Path $next 'app/Urd.Server.exe') -PathType Leaf) -or
       -not (Test-Path -LiteralPath (Join-Path $next 'snapshot') -PathType Container)) {

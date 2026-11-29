@@ -24,7 +24,7 @@ function Require-File([string]$Path) {
 }
 
 function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools) {
-  Copy-Item -LiteralPath $Capture -Destination $Work -Recurse
+  Copy-Item -LiteralPath $Capture -Destination $Work -Recurse -Force
   $source = Join-Path $Work 'source'
   $ui = Join-Path $source 'ui'
   Push-Location $source
@@ -35,6 +35,9 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools)
       Invoke-Checked $tools.Node @($tools.Npm, 'run', 'build')
     } finally { Pop-Location }
     Require-File (Join-Path $ui 'dist/index.html')
+    # Seed only the clean capture. Build output, profiles and the builder's Git database never enter it.
+    Invoke-Checked $tools.Dotnet @('run', '--project', 'tools/release-repository/ReleaseRepository.csproj',
+      '-c', 'Release', '--no-launch-profile', '--disable-build-servers', '--', $Capture)
     $server = Join-Path $source 'hosting/server/Urd.Server.csproj'
     $launcher = Join-Path $source 'hosting/launcher/Urd.Launcher.csproj'
     $restore = @('--locked-mode', '--runtime', 'win-x64', '-p:SelfContained=true', '-p:UrdPackageRuntime=win-x64', '--disable-parallel', '-m:1', '-nodeReuse:false')
@@ -70,13 +73,13 @@ try {
   New-Item -ItemType Directory -Path $output | Out-Null
   Build-Capture $capture (Join-Path $temp 'work') $output $tools
   if ($Action -eq 'Build') {
-    Copy-Item -LiteralPath $capture -Destination (Join-Path $output 'snapshot') -Recurse
+    Copy-Item -LiteralPath $capture -Destination (Join-Path $output 'snapshot') -Recurse -Force
     # Prepare on the destination volume before replacing the previous staged pair.
     $next = Join-Path $root ('staged-next-' + [guid]::NewGuid().ToString('N'))
     $previous = Join-Path $root ('staged-previous-' + [guid]::NewGuid().ToString('N'))
     $staged = Join-Path $root 'staged'
     try {
-      Copy-Item -LiteralPath $output -Destination $next -Recurse
+      Copy-Item -LiteralPath $output -Destination $next -Recurse -Force
       if (Test-Path -LiteralPath $staged) { Move-Item -LiteralPath $staged -Destination $previous }
       try { Move-Item -LiteralPath $next -Destination $staged } catch {
         if (Test-Path -LiteralPath $previous) { Move-Item -LiteralPath $previous -Destination $staged }
@@ -88,9 +91,9 @@ try {
     }
     Write-Host "Staged build and matching snapshot: $staged"
   } else {
-    Copy-Item -LiteralPath (Join-Path $capture 'source') -Destination (Join-Path $output 'source') -Recurse
+    Copy-Item -LiteralPath (Join-Path $capture 'source') -Destination (Join-Path $output 'source') -Recurse -Force
     foreach ($item in Get-ChildItem -LiteralPath $capture -Force | Where-Object { $_.Name -ne 'source' }) {
-      Copy-Item -LiteralPath $item.FullName -Destination $output -Recurse
+      Copy-Item -LiteralPath $item.FullName -Destination $output -Recurse -Force
     }
     $builds = Join-Path $root 'builds'
     New-Item -ItemType Directory -Path $builds -Force | Out-Null

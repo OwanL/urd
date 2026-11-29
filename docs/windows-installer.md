@@ -10,7 +10,8 @@ does not start a backend, change the portable copy or touch the shared build-too
 Each named release installs under `%LOCALAPPDATA%\Programs\Urd\<version>`. Start entries, desktop
 shortcuts and uninstall registrations include the version, so installing another release alongside
 it doesn't redirect or unregister the old copy. Each has its own editable `source/`, build commands
-and `data/`. Launch Urd from Start; use `Build.cmd` in the installed folder to stage an edit.
+and `data/`. New packages include a local `custom` Git branch and `urd-base` tag, ready before
+first launch. Setup does not contact a Git server. Launch Urd from Start; use `Build.cmd` in the installed folder to stage an edit.
 
 Setup refuses to overwrite an installed release or take over an unrelated folder. Stop the copy
 from the tray before uninstalling. Uninstall removes the shipped runtime, that release's shortcuts
@@ -25,7 +26,9 @@ see [Track and update your source](source-tracking.md).
 ## Build from the portable artifact
 
 Use PowerShell on Windows with [Inno Setup](https://jrsoftware.org/isinfo.php) **7.1.1 x64** on the
-**builder** only. The downloaded setup executable does not need Inno Setup or an SDK on the target.
+**builder** only. The builder uses the pinned .NET SDK to regenerate the local Git baseline
+from the ZIP's editable files and check its commit ID. It does not reuse the ZIP's Git config,
+hooks or history. Installing that baseline needs no Git, SDK or network connection on the target.
 First use `Package.cmd` in a fixed source snapshot, or select an already qualified `Urd-win-x64-*.zip`.
 Do not point setup at an installed directory or an active profile.
 
@@ -61,9 +64,11 @@ In a fresh Windows guest as an ordinary user:
 1. Run setup with default choices. Verify there is no UAC prompt, Urd is in Start and Installed
    apps, and there is no desktop shortcut. Start it from the menu; reopening should show the same
    chats. Record any Windows reputation warnings and whether the file was marked as downloaded.
-2. Edit a source file, deliberately delete another, and create synthetic data. Stop and uninstall
+2. Before editing, check that `git status --short` is empty, `git branch --show-current` says
+   `custom`, and `git remote -v` is empty. Edit a source file, commit it, deliberately delete
+   another file, and create synthetic data. Stop and uninstall
    from Settings. Confirm absence of that release's app registration, shortcuts and `Start.exe`;
-   confirm the edits, deletion and data remain. Reinstall with the desktop option selected. Verify
+   confirm the commit, deletion and data remain. Reinstall with the desktop option selected. Verify
    the desktop shortcut opens this release and that source and data still match.
 3. Install a **different** release version alongside it. Check both shortcuts' targets, separate
    data roots and distinct Settings entries. Remove one; the other must still open. Re-running an

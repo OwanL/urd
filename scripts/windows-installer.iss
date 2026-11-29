@@ -35,6 +35,8 @@ Source: "{#Payload}\source\*"; DestDir: "{app}\source"; Flags: recursesubdirs cr
 Source: "{#Payload}\scripts\*"; DestDir: "{app}\scripts"; Flags: recursesubdirs createallsubdirs uninsneveruninstall; Check: SeedSource
 Source: "{#Payload}\docs\*"; DestDir: "{app}\docs"; Flags: recursesubdirs createallsubdirs uninsneveruninstall; Check: SeedSource
 Source: "{#Payload}\*"; Excludes: "Start.exe"; DestDir: "{app}"; Flags: uninsneveruninstall; Check: SeedSource
+; Only the regenerated release Git envelope is seeded; preserve user Git state on uninstall.
+Source: "{#Payload}\.git\*"; DestDir: "{app}\.git"; Flags: recursesubdirs createallsubdirs uninsneveruninstall; Check: SeedSource
 ; Written last. Never reseed a retained copy from a different package with the same version label.
 Source: "{#Stamp}"; DestDir: "{app}"; DestName: ".urd-install"; Flags: uninsneveruninstall; Check: SeedSource
 

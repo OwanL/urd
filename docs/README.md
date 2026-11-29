@@ -36,7 +36,7 @@ superseded research and plans live in Git history, not an archive directory.
 ## Releases
 
 - [Portable release trials](portable-releases.md): platform targets, native packaging and isolated Unix builds.
-- [Source tracking](source-tracking.md): attach Git, review customizations and merge release source.
+- [Source tracking](source-tracking.md): review edits against the shipped source and bring local commits to a newer release.
 - [First Windows release plan](first-windows-release-plan.md): portable build and packaging,
   clean-machine and release gates.
 - [Windows installer trial](windows-installer.md): per-user setup, side-by-side copies, uninstall and verification.

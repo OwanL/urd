@@ -29,6 +29,8 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm run build
 cd ..
 export DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_CLI_TELEMETRY_OPTOUT=1
+# Only editable inputs are present here; seed the repository before publishing app/.
+dotnet run --project tools/release-repository/ReleaseRepository.csproj -c Release --no-launch-profile --disable-build-servers -- "$copy"
 project=hosting/server/Urd.Server.csproj
 properties=("-p:RuntimeIdentifier=$rid" "-p:UrdPackageRuntime=$rid" -p:SelfContained=true)
 dotnet restore "$project" "${properties[@]}" --locked-mode --disable-parallel -m:1 -nodeReuse:false

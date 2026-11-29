@@ -10,13 +10,22 @@ import "../../chat/chat.css";
 import "../../chat/transcript/transcript.css";
 import "../../chat/composer/composer.css";
 
-window.fetch = async (_input, init) => {
+window.fetch = async (input, init) => {
+  if (String(input).endsWith("/login")) {
+    (window as unknown as { loginRequest: unknown }).loginRequest = {
+      url: String(input),
+      method: init?.method,
+      body: JSON.parse(String(init?.body)),
+    };
+    return Response.json({ status: "filled" });
+  }
   if (init?.method === "DELETE") return new Response(null, { status: 204 });
   const body =
     init?.method === "POST"
       ? { id: "vault", ownerId: "session", title: "Bitwarden", url: "", active: false }
       : {
           bitwarden: location.hash.startsWith("#bitwarden"),
+          savedLogins: location.hash.startsWith("#saved-login"),
           pages:
             location.hash === "#bitwarden-empty"
               ? []

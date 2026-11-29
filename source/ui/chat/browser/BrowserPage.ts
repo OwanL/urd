@@ -28,6 +28,7 @@ export function pageTitle(page: BrowserPage): string {
 interface BrowserPages {
   pages: readonly BrowserPage[];
   bitwarden: boolean;
+  savedLogins?: boolean;
 }
 
 export function readBrowserPages(sessionId: string, signal: AbortSignal): Promise<BrowserPages> {

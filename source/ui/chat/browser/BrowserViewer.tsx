@@ -6,6 +6,7 @@ import { BrowserIcon } from "./BrowserIcon.tsx";
 import { BrowserIconButton } from "./BrowserIconButton.tsx";
 import { BrowserPageView } from "./BrowserPageView.tsx";
 import { BrowserWindow } from "./BrowserWindow.tsx";
+import { SavedLogin } from "./SavedLogin.tsx";
 import { useBitwardenPage } from "./useBitwardenPage.ts";
 import "./browser-viewer.css";
 
@@ -31,6 +32,7 @@ export function BrowserViewer({
   children,
 }: BrowserViewerProps) {
   const [pages, setPages] = useState<readonly BrowserPage[]>([]);
+  const [savedLoginsAvailable, setSavedLoginsAvailable] = useState(false);
   const [bitwardenAvailable, setBitwardenAvailable] = useState(false);
   const [readFailure, setReadFailure] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -56,6 +58,7 @@ export function BrowserViewer({
         const nextPages = result.pages ?? [];
         setPages(nextPages);
         setBitwardenAvailable(result.bitwarden === true);
+        setSavedLoginsAvailable(result.savedLogins === true);
         onOwnersChange([
           ...new Set(nextPages.filter((page) => page.active).map((page) => page.ownerId)),
         ]);
@@ -98,6 +101,13 @@ export function BrowserViewer({
   const selected = pages.find((page) => page.id === selectedPageId) ?? pages[0];
   const showingBitwarden = bitwarden?.kind === "open";
   const displayed = showingBitwarden ? bitwarden.page : selected;
+  let origin: string | null = null;
+  try {
+    const url = new URL(selected?.url ?? "");
+    if (url.protocol === "https:") origin = url.origin;
+  } catch {
+    // Pages without a valid HTTPS URL cannot use saved logins.
+  }
   const bitwardenNotice =
     bitwarden?.kind === "opening"
       ? "Opening Bitwarden…"
@@ -146,6 +156,16 @@ export function BrowserViewer({
         pages={pages}
         selected={selected}
         showingBitwarden={showingBitwarden}
+        savedLoginControl={
+          viewerOpen && savedLoginsAvailable && !showingBitwarden && selected && origin ? (
+            <SavedLogin
+              key={JSON.stringify([sessionId, selected.id, selected.url])}
+              sessionId={sessionId}
+              pageId={selected.id}
+              origin={origin}
+            />
+          ) : undefined
+        }
         bitwardenControl={
           bitwardenAvailable ? (
             <BrowserIconButton

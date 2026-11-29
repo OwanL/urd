@@ -18,6 +18,7 @@ interface BrowserWindowProps {
   selected: BrowserPage | undefined;
   showingBitwarden: boolean;
   bitwardenControl: ComponentChildren;
+  savedLoginControl: ComponentChildren;
   onSelect(id: string): void;
   onMinimize(): void;
   onQuestion: (() => void) | undefined;
@@ -41,6 +42,7 @@ export function BrowserWindow({
   selected,
   showingBitwarden,
   bitwardenControl,
+  savedLoginControl,
   onSelect,
   onMinimize,
   onQuestion,
@@ -145,6 +147,7 @@ export function BrowserWindow({
               Question
             </button>
           )}
+          {savedLoginControl}
           {bitwardenControl}
           <label class="browser-layout-control" title="Window layout">
             <BrowserIcon name="layout" />

@@ -320,3 +320,44 @@
     min-height: 36px;
   }
 }
+
+.browser-saved-login {
+  position: relative;
+  z-index: 3;
+}
+.browser-saved-login-menu,
+.browser-saved-login-notice {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: max-content;
+  max-width: 240px;
+  padding: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--surface-popover);
+  color: var(--text-primary);
+  box-shadow: 0 4px 12px #0006;
+  font-size: 12px;
+}
+.browser-saved-login-menu {
+  z-index: 1;
+}
+.browser-saved-login-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.browser-saved-login-menu button:hover,
+.browser-saved-login-menu button:focus-visible {
+  background: var(--surface-hover);
+}
+.browser-saved-login-notice {
+  padding: 8px 10px;
+}

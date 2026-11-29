@@ -20,6 +20,12 @@ verification to date, and how to resume on another machine.
   separate .NET install is needed. Reuse Git for Windows if present and handle missing Git as
   part of setup without a separate trip to a download page. Ordinary launch does not fetch
   build tools or the browser automation dependency.
+- **Install on Windows (after the portable trial):** setup adds **Urd** to Start and registers it
+  in **Settings → Apps → Installed apps** with an uninstall action. Offer **Create a desktop
+  shortcut** as an optional setup task. Both shortcuts open the installed copy's browser UI,
+  reusing its backend if already running. Uninstall removes that install's registration and
+  shortcuts, not the user's source edits or data. Extracting and running the portable ZIP does
+  not register it or create shortcuts.
 - **Return or stop:** use the tray's **Open Urd** to get back to the same chats or **Stop Urd**
   to stop the backend. Closing the browser or VS Code leaves work running.
 - **Open an existing Windows copy in VS Code (follow-up):** tray → **Open in VS Code**. On first
@@ -43,8 +49,8 @@ verification to date, and how to resume on another machine.
 Keep the same logical layout across platforms: runnable app, directly editable source, and
 copy-local persistent data kept outside generated and packaged inputs. The runtime and launcher
 can differ by OS and CPU; a Windows `.exe` is not a cross-platform distribution format. ZIP is
-for the portable Windows trial, not a decision about the only public package. Installer tooling,
-the public setup and update flow, and how future clients find and open a selected copy remain open.
+for the portable Windows trial. The installer tooling, update delivery mechanism and how future
+clients find and open a selected copy remain open.
 Qualify the trial's PortableGit fallback on a clean machine. **Open in VS Code** is an agreed UX,
 not a requirement to build or ship the editor client in the first Windows trial.
 

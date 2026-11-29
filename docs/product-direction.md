@@ -65,11 +65,15 @@ Keep each customized copy together in a user-chosen writable folder, with separa
 data by default. Data stays outside generated outputs and source/distribution inputs, survives
 clean/rebuild and is not reset by rebuilding the same copy. The ZIP layout and explicit
 staged activation are implemented for the [private Windows trial](first-windows-release-plan.md#run-the-portable-trial).
-Installed-release locations, credential portability and public package and update flows remain open.
+Installed-release locations and credential portability remain open.
 
 Editing source, building and reloading is an acceptable normal workflow. Simple hot reload
 is useful, but does not justify an elaborate reload system. Users own their edits and upgrades:
-Git, forks and upstream contribution are optional. Urd need not merge arbitrary modifications.
+An unmodified copy should have a user-invoked update path that requires no Git knowledge.
+For a modified copy, support installing the latest release alongside it without changing the
+old copy's source or upgrading its database. Users can move changes and data when ready, or
+use ordinary Git to merge from the release they started from and resolve conflicts themselves.
+Git, forks and upstream contribution are optional; Urd does not need a conflict-resolution UI.
 No automatic updater is being designed; agent-guided upgrade notifications remain a proposal.
 
 ## Deliver the browser client first

@@ -9,6 +9,7 @@
 /app/
 /Start.exe
 /.urd-install
+/scripts/.urd-base
 /unins[0-9][0-9][0-9].*
 .env
 .env.*

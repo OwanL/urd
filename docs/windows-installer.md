@@ -57,7 +57,11 @@ created separate Start entries and uninstall registrations. The desktop shortcut
 default and present when selected. Re-running an installed version refused to overwrite it.
 Uninstalling one removed only its runtime, links and registration; reinstalling the same artifact
 preserved a modified file, a deliberately deleted file and a profile canary. No installer ran in
-the host user's Windows profile. This is not a clean Windows desktop, SmartScreen or UAC test.
+the host user's Windows profile. The subsequent `0.1.0-trial.3` installer and matching ZIP are
+in `builds/private-git-trial/ded91f6/` with their checksums. In a disposable Wine prefix this
+installer seeded one clean `custom` commit and no remote before launch; uninstall/reinstall
+preserved an additional local commit, an uncommitted deletion and a synthetic profile file.
+These are not native Windows desktop, SmartScreen or UAC tests.
 
 In a fresh Windows guest as an ordinary user:
 

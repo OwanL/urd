@@ -10,7 +10,9 @@ internal static class ToolPaths {
         [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries)) {
       string candidate = Path.Combine(resolved, part);
       FileSystemInfo entry = Directory.Exists(candidate) ? new DirectoryInfo(candidate) : new FileInfo(candidate);
-      resolved = entry.Exists ? entry.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? candidate : candidate;
+      // A dangling symlink is still an alias: its target may be created by a queued write.
+      resolved = entry.Exists || entry.LinkTarget is not null
+        ? entry.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? candidate : candidate;
     }
     return resolved;
   }

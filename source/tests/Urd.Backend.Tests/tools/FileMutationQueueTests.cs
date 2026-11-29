@@ -38,6 +38,59 @@ public sealed class FileMutationQueueTests : IDisposable {
   }
 
   [Fact]
+  public async Task DanglingSymlinkAndTargetShareMutationQueue() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    string target = Path.Combine(directory, "target.txt");
+    string alias = Path.Combine(directory, "alias.txt");
+    File.CreateSymbolicLink(alias, "target.txt");
+    var entered = Signal();
+    var release = Signal();
+    var first = files.RunMutationAsync(alias, async cancellation => {
+      entered.SetResult();
+      await release.Task.WaitAsync(TestTimeout, cancellation);
+      await File.WriteAllTextAsync(target, "first", cancellation);
+      return 1;
+    }, CancellationToken.None);
+    await entered.Task.WaitAsync(TestTimeout);
+    var second = files.RunMutationAsync(target, async cancellation => {
+      Assert.Equal("first", await File.ReadAllTextAsync(target, cancellation));
+      return 2;
+    }, CancellationToken.None);
+    try {
+      Assert.False(second.IsCompleted);
+    } finally {
+      release.TrySetResult();
+    }
+    int[] results = await Task.WhenAll(first, second).WaitAsync(TestTimeout);
+    Assert.Equal([1, 2], results);
+  }
+
+  [Fact]
+  public async Task PathCasingUsesPlatformSemantics() {
+    string lower = Path.Combine(directory, "case.txt");
+    string upper = Path.Combine(directory, "CASE.txt");
+    var entered = Signal();
+    var release = Signal();
+    var first = files.RunMutationAsync(lower, async cancellation => {
+      entered.SetResult();
+      await release.Task.WaitAsync(TestTimeout, cancellation);
+      return 1;
+    }, CancellationToken.None);
+    await entered.Task.WaitAsync(TestTimeout);
+    var second = files.RunMutationAsync(upper, _ => Task.FromResult(2), CancellationToken.None);
+    try {
+      if (OperatingSystem.IsWindows())
+        Assert.False(second.IsCompleted);
+      else if (OperatingSystem.IsLinux())
+        Assert.Equal(2, await second.WaitAsync(TestTimeout));
+    } finally {
+      release.TrySetResult();
+    }
+    await Task.WhenAll(first, second).WaitAsync(TestTimeout);
+  }
+
+  [Fact]
   public async Task FailedMutationDoesNotPoisonFollowingWork() {
     string path = Path.Combine(directory, "failed.txt");
     await Assert.ThrowsAsync<IOException>(() => files.RunMutationAsync<int>(path,

@@ -45,7 +45,7 @@ distinguish approved requirements from delivered behavior. Reopening does not re
 - [Documentation index](docs/README.md): current guides, decisions and evidence.
 - [Portable release trials](docs/portable-releases.md): build, run and edit private Linux/macOS packages.
 - [Source history in your copy](docs/source-tracking.md): every new package has a local Git baseline. Review edits, restore a file, or bring your commits to a newer release.
-- [Private Windows trial](docs/first-windows-release-plan.md#run-the-portable-trial): run, customize, or package a portable copy.
+- [Private Windows trial](docs/first-windows-release-plan.md#run-the-portable-trial): run, customize, or package a portable copy. Choose [**Open in VS Code**](docs/first-windows-release-plan.md#open-the-same-copy-in-vs-code) in a new Windows copy’s tray to see the same chats in the editor.
 - [Backend development](docs/backend-development.md) and [local server](docs/server-development.md):
   pinned SDK, builds, data ownership and run commands.
 - [Browser development](docs/browser-development.md): UI toolchain, builds and local verification.

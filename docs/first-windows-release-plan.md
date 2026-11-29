@@ -28,13 +28,13 @@ verification to date, and how to resume on another machine.
   not register it or create shortcuts.
 - **Return or stop:** use the tray's **Open Urd** to get back to the same chats or **Stop Urd**
   to stop the backend. Closing the browser or VS Code leaves work running.
-- **Open an existing Windows copy in VS Code (follow-up):** tray → **Open in VS Code**. On first
+- **Open an existing Windows copy in VS Code:** tray → **Open in VS Code**. On first
   use, add the Urd sidebar if needed and open it to this copy's chats. After that, the same menu
   item just opens the sidebar. No Marketplace visit and no second Urd install, including when
   Urd was installed through a Windows installer. From the sidebar, reuse the selected copy or
   start it if stopped; if there are multiple copies, let the user choose and remember the
-  choice. If Urd itself is missing, the sidebar's **Set up Urd** should get the same standalone
-  app. Do not bundle a second backend with the extension or use setup to silently upgrade Urd.
+  choice. If Urd itself is missing, **Set up Urd** explains how to use the private standalone
+  installer or ZIP. The extension does not download Urd or install a second backend.
 - **Edit and try:** start from a fresh copy in a writable folder such as `My Urd` (extract the
   portable download again). Open its included `source/` directly in an editor. Run **Build**
   (for example, double-click `Build.cmd`), which gets missing pinned build tools and stages the
@@ -50,9 +50,9 @@ Keep the same logical layout across platforms: runnable app, directly editable s
 copy-local persistent data kept outside generated and packaged inputs. The runtime and launcher
 can differ by OS and CPU; a Windows `.exe` is not a cross-platform distribution format. ZIP is
 for the portable Windows trial. The installer trial wraps that ZIP with Inno Setup. Public update
-delivery and how future clients find and open a selected copy remain open.
-Qualify the trial's PortableGit fallback on a clean machine. **Open in VS Code** is an agreed UX,
-not a requirement to build or ship the editor client in the first Windows trial.
+delivery remains open. Qualify the trial's PortableGit fallback on a clean machine.
+The VS Code sidebar is bundled with new Windows builds; older private ZIPs and installed
+copies do not gain it automatically.
 
 ## Run the portable trial
 
@@ -67,6 +67,12 @@ The launcher prefers installed Git for Windows; otherwise it attempts to provisi
 PortableGit in the per-user cache. Build and Package also get missing pinned build tools there.
 The initial trial is not a supported public release; clean-machine dependency setup and
 performance still need qualification.
+
+### Open the same copy in VS Code
+
+On Windows with stable desktop VS Code installed, use **Open in VS Code** in the running copy's tray. The first time, Urd installs its bundled `app/vscode/urd.vsix` into VS Code if `urd.urd` is absent. Repeat opens use the installed extension; they do not replace it with a different copy's version. The installer and ordinary Urd startup do not install an editor extension. If VS Code asks whether to open the Urd URI, approve it only if you just used the tray action.
+
+From the sidebar, **Choose Copy** selects a trusted local folder containing `Start.exe`. **Open** uses that launcher to start or reuse the selected copy, just as on the desktop. Chats belong to that copy, not to the editor window or its workspace folder. Closing the editor does not stop Urd. No LAN access is needed.
 
 ## 1. Take a candidate after active work lands
 

@@ -24,6 +24,8 @@ On 2026-11-29, one new chat in the installed trial used Luna 6 to edit the HTML 
 
 The private ZIP `Urd-win-x64-20261129-183407-6fc99201.zip` was 188,011,087 bytes (SHA-256 `FF17C30B63AF7D80D03D151E0A9A9D28C10F596EB1BC79035538FF1B804EE858`). The archive integrity check passed for all 3,079 entries. Both `source/ui/index.html` and `app/wwwroot/index.html` contained the edited title. An entry-name scan found no profile, database or build-cache paths. The ZIP stayed on the laptop; it was not installed, activated or launched. This qualifies the edit-to-package path, not the installer or first-launch desktop checks below.
 
+A second laptop trial tested the unattended Windows commands from a separate laptop-trial snapshot in the same disposable source copy, reusing its isolated caches. After a different title edit, `Package.cmd` was run once with no arguments, no keystrokes and no prior Build for that edit. It exited 0. Its `builds/logs/` transcript recorded the new ZIP path. `Urd-win-x64-20261129-192302-100755e4.zip` (188,011,216 bytes, SHA-256 `97B1E51FE8543FB0669D6233E0214E220CC5F4B93B80A63D441F2F8BFE05BA29`) passed archive integrity; both HTML copies contained the edit and the entry scan found no build logs or profile paths. The previous ZIP was unchanged. This was a command-line qualification, not an Explorer launch or an update of the laptop installation.
+
 ## Resume on a clean Windows guest or machine
 
 A second physical PC is not required. On 2026-11-29 the current host session could not query the

@@ -19,48 +19,16 @@ function Invoke-Checked([string]$Command, [string[]]$Arguments) {
   if ($LASTEXITCODE -ne 0) { throw "$Command failed with exit code $LASTEXITCODE." }
 }
 
-# These are project inputs, not a mirror of the checkout. Apply exclusions at every depth.
-function Copy-Inputs([string]$From, [string]$To) {
-  $excludedDirectories = @('.git', '.tools', 'node_modules', 'bin', 'obj', 'dist', 'build', 'builds', 'artifacts', 'coverage', 'testresults', 'scratch', 'data', 'logs', 'log', 'cache', '.cache', 'tmp', 'temp', 'backup', 'backups', 'staged', '.vs', '.vscode', '.idea')
-  New-Item -ItemType Directory -Path $To -Force | Out-Null
-  foreach ($item in Get-ChildItem -LiteralPath $From -Force) {
-    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Cannot capture link: $($item.FullName)" }
-    if ($item.PSIsContainer) {
-      if ($excludedDirectories -contains $item.Name) { continue }
-      Copy-Inputs $item.FullName (Join-Path $To $item.Name)
-      continue
-    }
-    $name = $item.Name
-    if ($name -match '(?i)^(\.env($|\.)|(secrets?|credentials?|passwords?|tokens?|settings|auth)\.(json|toml|yaml|yml|ini|txt)$)' -or
-        $name -match '(?i)(\.db(-journal|-shm|-wal)?|\.sqlite\d*(-journal|-shm|-wal)?|\.log|\.bak|\.backup|\.old|\.tmp|\.zip|\.7z|\.tar|\.gz|\.pfx|\.p12|\.pem|\.key)$') { continue }
-    Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $To $name)
-  }
-}
-
-function Capture([string]$Destination) {
-  New-Item -ItemType Directory -Path $Destination | Out-Null
-  foreach ($directory in @('source', 'docs', 'scripts')) {
-    $path = Join-Path $root $directory
-    if (Test-Path -LiteralPath $path -PathType Container) { Copy-Inputs $path (Join-Path $Destination $directory) }
-  }
-  foreach ($name in @('README.md', 'LICENSE', 'AGENTS.md', '.editorconfig', '.gitattributes', '.gitignore', 'Build.cmd', 'Run Staged Build.cmd', 'Package.cmd')) {
-    $path = Join-Path $root $name
-    if (Test-Path -LiteralPath $path -PathType Leaf) { Copy-Item -LiteralPath $path -Destination (Join-Path $Destination $name) }
-  }
-}
-
 function Require-File([string]$Path) {
   if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Required file missing: $Path" }
 }
 
-function Build-Capture([string]$Capture, [string]$Work, [string]$Output) {
+function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools) {
   Copy-Item -LiteralPath $Capture -Destination $Work -Recurse
   $source = Join-Path $Work 'source'
   $ui = Join-Path $source 'ui'
-  . (Join-Path $Work 'scripts/windows-build-tools.ps1')
   Push-Location $source
   try {
-    $tools = Get-UrdBuildTools $source
     Push-Location $ui
     try {
       Invoke-Checked $tools.Node @($tools.Npm, 'ci', '--ignore-scripts', '--no-audit', '--no-fund')
@@ -69,12 +37,12 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output) {
     Require-File (Join-Path $ui 'dist/index.html')
     $server = Join-Path $source 'hosting/server/Urd.Server.csproj'
     $launcher = Join-Path $source 'hosting/launcher/Urd.Launcher.csproj'
-    $restore = @('--locked-mode', '--runtime', 'win-x64', '-p:SelfContained=true', '-p:UrdWindowsPackage=true', '--disable-parallel', '-m:1', '-nodeReuse:false')
+    $restore = @('--locked-mode', '--runtime', 'win-x64', '-p:SelfContained=true', '-p:UrdPackageRuntime=win-x64', '--disable-parallel', '-m:1', '-nodeReuse:false')
     Invoke-Checked $tools.Dotnet (@('restore', $server) + $restore)
     Invoke-Checked $tools.Dotnet (@('restore', $launcher, '-p:PublishSingleFile=true') + $restore)
     $app = Join-Path $Output 'app'
     $launchOutput = Join-Path $Work 'launcher-output'
-    $publish = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '--no-restore', '-p:UrdWindowsPackage=true', '--disable-build-servers', '-m:1', '-p:UseSharedCompilation=false')
+    $publish = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '--no-restore', '-p:UrdPackageRuntime=win-x64', '--disable-build-servers', '-m:1', '-p:UseSharedCompilation=false')
     Invoke-Checked $tools.Dotnet (@('publish', $server, '-o', $app) + $publish)
     Invoke-Checked $tools.Dotnet (@('publish', $launcher, '-p:PublishSingleFile=true', '-o', $launchOutput) + $publish)
     Require-File (Join-Path $app 'Urd.Server.exe')
@@ -96,9 +64,11 @@ try {
   New-Item -ItemType Directory -Path $temp | Out-Null
   $capture = Join-Path $temp 'capture'
   $output = Join-Path $temp 'output'
-  Capture $capture
+  . (Join-Path $PSScriptRoot 'windows-build-tools.ps1')
+  $tools = Get-UrdBuildTools (Join-Path $root 'source')
+  Invoke-Checked $tools.Node @((Join-Path $PSScriptRoot 'capture-source.mjs'), $capture)
   New-Item -ItemType Directory -Path $output | Out-Null
-  Build-Capture $capture (Join-Path $temp 'work') $output
+  Build-Capture $capture (Join-Path $temp 'work') $output $tools
   if ($Action -eq 'Build') {
     Copy-Item -LiteralPath $capture -Destination (Join-Path $output 'snapshot') -Recurse
     # Prepare on the destination volume before replacing the previous staged pair.

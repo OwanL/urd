@@ -9,7 +9,8 @@
     <AnalysisModeStyle>Default</AnalysisModeStyle>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RestoreLockedMode>true</RestoreLockedMode>
-    <NuGetLockFilePath Condition="'$(UrdWindowsPackage)' == 'true'">$(MSBuildProjectDirectory)/packages.win-x64.lock.json</NuGetLockFilePath>
+    <PlaywrightPlatform Condition="'$(UrdPackageRuntime)' != ''">$(UrdPackageRuntime)</PlaywrightPlatform>
+    <NuGetLockFilePath Condition="'$(UrdPackageRuntime)' != ''">$(MSBuildProjectDirectory)/packages.$(UrdPackageRuntime).lock.json</NuGetLockFilePath>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SonarAnalyzer.CSharp" Version="10.35.0.4138" PrivateAssets="all" />

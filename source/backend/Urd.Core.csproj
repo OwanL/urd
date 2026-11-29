@@ -29,7 +29,8 @@
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- Packaged skills are files the model reads, so they are copied beside the server. -->
     <None Remove="harness/context/skills/**" />
-    <None Include="harness/context/skills/**" Link="skills/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="harness/context/skills/**" Link="skills/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Import Project="../vendor/fd/fd.targets" />
 </Project>

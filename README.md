@@ -41,6 +41,7 @@ distinguish approved requirements from delivered behavior. Reopening does not re
 
 ## Start here
 
+- [Customize Urd](source/backend/harness/context/skills/customize-urd/SKILL.md): the bundled skill for editing Urd itself, staging a build, or packaging changes without switching the running copy.
 - [Documentation index](docs/README.md): current guides, decisions and evidence.
 - [Portable release trials](docs/portable-releases.md): build, run and edit private Linux/macOS packages.
 - [Source history in your copy](docs/source-tracking.md): every new package has a local Git baseline. Review edits, restore a file, or bring your commits to a newer release.

@@ -209,12 +209,13 @@ public sealed class InstructionResourceDiscoveryTests : IDisposable {
   }
 
   [Fact]
-  public async Task UrdPackagesItsDiagnoseSkill() {
+  public async Task DiscoversBundledSkillsFromAnEmptyProject() {
     await using var catalog = CreateCatalog();
     DiscoveredInstructionResources resources = await new InstructionResourceDiscovery(catalog, InstructionResourceDiscovery.PackagedDirectory)
         .FindAsync(Project, CancellationToken.None);
 
     Assert.Contains(resources.Skills, skill => skill.Name == "diagnose");
+    Assert.Contains(resources.Skills, skill => skill.Name == "customize-urd");
   }
 
   [Theory]

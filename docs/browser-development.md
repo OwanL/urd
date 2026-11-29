@@ -55,8 +55,9 @@ shared small/medium/large model mappings directly, even when a bucket is empty. 
 new provider in Settings → Providers can offer another preview, limited to its models for empty buckets. Preview never saves; only confirmation
 applies those exact assignments, and later catalog/provider changes do not rewrite them. An empty
 chat with bucket setup missing shows a warning with inline assignment controls. Settings → Prepass
-configures independent tool/skill/instruction/title model choices. Protected resources load on
-expansion. General's subagent-depth slider offers Off, 1–8, and Unlimited. It saves on release or
+configures the primary chat's tool/skill/instruction/title model choices. Subagent prepass instead
+uses the bucket assigned to the subagent. Protected resources load on expansion.
+General's subagent-depth slider offers Off, 1–8, and Unlimited. It saves on release or
 keyboard adjustment, and preserves an existing custom depth until adjusted. Reset to root is in
 the working-directory picker. Instruction and skill sources are read only when expanded. Provider
 search shares the list's top row with Add provider and is not available on add or detail screens.
@@ -65,10 +66,10 @@ discover resources for the default directory; built-in instructions always remai
 freeze the model, effort (`medium` shown as a bare label) and start time. Boundary-anchored
 preparation rows cover tools, skills, instructions and title, with truthful
 running/completed/fallback/cancelled/interrupted outcomes. Live rows stay open when preparation settles so the transcript does not jump. Previously settled rows start collapsed.
-All four purposes default to Small and resolve through saved bucket mappings or an exact
-provider/model override. Runtime uses saved choices only; unavailable choices are not rebound. If
-neither resolves, skip the call with a warning, never use chat; selection failures retain only
-protected skills/instructions and all tools. Missing or failed
+All four primary-chat purposes default to Small and resolve through saved bucket mappings or an
+exact provider/model override. Runtime uses saved choices only; unavailable choices are not rebound.
+If no model resolves, skip the call with a warning instead of falling back to the main model;
+selection failures retain only protected skills/instructions and all tools. Missing or failed
 title generation uses the first-prompt fallback when it yields a title. The disclosure flags
 settled issues and lets the reader expand or collapse the rows. Read-only tooltips load detail and resource pages
 on demand, including model, elapsed

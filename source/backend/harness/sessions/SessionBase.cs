@@ -18,6 +18,7 @@ public abstract partial class SessionBase {
   private readonly UrdStore store;
   private readonly PreferenceManager preferences;
   private readonly ModelSelector? modelSelector;
+  private readonly ModelBucket? subagentBucket;
   private readonly SessionInputs inputs;
   private readonly ManualCompaction manualCompaction;
   private readonly MessageEditing messageEditing;
@@ -37,7 +38,7 @@ public abstract partial class SessionBase {
   private protected SessionBase(SessionRecord record, SessionKind kind, UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
       ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
       PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null,
-      int subagentDepth = 0) {
+      int subagentDepth = 0, ModelBucket? subagentBucket = null) {
     Id = record.Id;
     Kind = kind;
     SubagentDepth = subagentDepth;
@@ -50,6 +51,7 @@ public abstract partial class SessionBase {
     this.store = store;
     this.preferences = preferences ?? new PreferenceManager(store);
     this.modelSelector = modelSelector;
+    this.subagentBucket = subagentBucket;
     manager = subagents as SessionManager;
     inputs = new SessionInputs(this, store, sessionLock);
     manualCompaction = new ManualCompaction(this, store, sessionLock);
@@ -179,9 +181,13 @@ public abstract partial class SessionBase {
   public IReadOnlyList<Guid>? ReadSubagentProviders() => store.Sessions.ReadSubagentProviders(Id);
 
   internal Task<LlmSelection> ResolveAuxiliaryModelAsync(AuxiliaryModelPurpose purpose,
-      UserPreferences captured, CancellationToken cancellation) => modelSelector?.ResolveAsync(purpose, captured,
-          Kind == SessionKind.Subagent ? ReadSubagentProviders() : null, cancellation)
-      ?? Task.FromException<LlmSelection>(new InvalidOperationException("No auxiliary model is configured."));
+      UserPreferences captured, CancellationToken cancellation) {
+    if (modelSelector is null)
+      return Task.FromException<LlmSelection>(new InvalidOperationException("No auxiliary model is configured."));
+    return subagentBucket is { } bucket
+        ? modelSelector.ResolveAsync(bucket, captured, ReadSubagentProviders(), cancellation)
+        : modelSelector.ResolveAsync(purpose, captured, cancellation);
+  }
 
   internal async Task<LlmSelection?> ResolveCompactionModelAsync(CancellationToken cancellation) {
     if (modelSelector is null)

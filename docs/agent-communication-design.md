@@ -134,11 +134,12 @@ generates the child's immutable title. That title is the communication address. 
 model overrides, caller-selected working directories, full-history inheritance, separate numeric
 context budgets, and other invocation options are not part of this proposal.
 
-**Tool availability:** a child runs the same prepass as a primary session. Before every model
-request, Urd omits `subagent` if no saved connection is selected by the primary session's
-provider policy. Tool admission checks the current selection again, so an in-flight model response
-cannot start a child on a newly disabled provider. This applies to descendants as well, without
-cancelling already admitted children, changing the main chat provider, or hiding the separate
+**Tool availability:** a child's prepass uses the bucket requested for that child, not the
+primary-chat prepass model choices. Before every model request, Urd omits `subagent` if no
+saved connection is selected by the primary session's provider policy. Tool admission checks the
+current selection again, so an in-flight model response cannot start a child on a newly disabled
+provider. This applies to descendants as well, without cancelling already admitted children,
+changing the main chat provider, or hiding the separate
 communication tools. The cached starting context can be reused as providers are toggled.
 Delegation defaults to four subagent levels below the primary. Change **Max subagent depth** in
 **Settings → General**; zero disables delegation. Agents at or above the limit are not

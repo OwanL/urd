@@ -348,15 +348,16 @@ connections, and an empty list turns delegation off. Changing the scope gates
 new work and does not cancel children already admitted. The main chat model and
 primary-chat prepass are selected separately.
 
-**Runtime routing:** Prepass uses only saved exact provider/model overrides or
-saved bucket mappings. Delegation considers only saved provider/model choices for
-the requested tier that are currently available and permitted by the primary
-session's current provider scope, then chooses randomly among those eligible
-choices. Delegation uses high reasoning. Neither path derives a runtime substitute
-from a catalog, switches tiers, widens scope or falls back to the primary chat model.
-Stale or unavailable saved choices remain unavailable. Prepass skips the call with a
-warning when no saved choice resolves. In-run retries and failover are separate policies and are not
-introduced by selection.
+**Runtime routing:** Primary-chat prepass uses the saved model choice for each
+operation: an exact provider/model override or a saved bucket mapping. A subagent's
+main model and each prepass call resolve from the bucket requested for that subagent.
+They choose randomly among saved assignments for that tier that are available and
+permitted by the primary session's current provider scope. Bucket assignments default
+to high reasoning unless configured otherwise. Neither path derives a
+runtime substitute from a catalog, switches tiers, widens scope or falls back to the
+primary chat model. Stale or unavailable saved choices remain unavailable. Prepass
+skips the call with a warning when no saved choice resolves. In-run retries and failover
+are separate policies and are not introduced by selection.
 
 **Setup suggestions:** After provider setup, the Providers tab previews cached
 catalog suggestions for empty buckets. For each tier, a

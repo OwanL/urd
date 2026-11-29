@@ -37,7 +37,7 @@ public sealed record ModelChoice(ModelBucket? Bucket, Guid? ConnectionId, string
       && modelId.Length <= 256 && !modelId.Any(char.IsControl);
 }
 
-// Buckets store explicit provider/model pairs; operation choices remain independent.
+// Buckets store explicit provider/model pairs; primary-chat prepass choices remain independent.
 public sealed record AuxiliaryModelPreferences {
   public ModelChoice Tools { get; init; } = ModelChoice.ForBucket(ModelBucket.Small);
   public ModelChoice Skills { get; init; } = ModelChoice.ForBucket(ModelBucket.Small);

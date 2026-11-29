@@ -142,13 +142,14 @@ values, including spaces, and permits one correction. The guarded title claim
 prevents retries on later messages/reopen; title metadata is published independently.
 Its work remains owned/joined before execution settlement.
 
-`ModelSelector` resolves each purpose through its configured bucket mapping or an exact
-provider/model override. All prepass purposes default to Small. Configure mappings in
-Settings → Model buckets and purpose choices in Settings → Prepass. If no model resolves,
-skip the call with a warning; never use chat. Selection failures retain only protected
-skills and instructions, but retain all tools. For an unavailable or failed title, use the
-first prompt normalized and truncated to 25 characters; keep the placeholder if no text
-remains. The instruction context-limit retry above does not change selection.
+For primary chats, `ModelSelector` resolves each prepass purpose through its configured
+bucket or exact provider/model override. All four choices default to Small. Configure mappings
+in Settings → Model buckets and primary-chat choices in Settings → Prepass. Subagent prepass
+calls resolve from the child's assigned bucket under the primary chat's live delegation provider
+scope. If no model resolves, skip the call with a warning; never fall back to the main model.
+Selection failures retain only protected skills and instructions, but retain all tools. For an
+unavailable or failed title, use the first prompt normalized and truncated to 25 characters;
+keep the placeholder if no text remains. The instruction context-limit retry above does not change selection.
 Auxiliary conversations use isolated durable histories and
 only the supplied `read`/`bash` exploration capability set. See the [pruning plan](pruning-plan.md)
 for the fresh/manual/automatic input contract and evidence limits.

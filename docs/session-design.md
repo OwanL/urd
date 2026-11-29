@@ -72,8 +72,9 @@ StartingResourcePruner ┴─ use shared LLM/tool-turn mechanics
 ```
 
 Pruning and title generation permit optional exploration tools rather than being
-request-only. Title generation joins the parallel prepass with the configured `small`
-bucket by default and its own provider/model override. The [prepass plan](pruning-plan.md)
+request-only. Title generation joins the parallel prepass. In primary chats it uses the
+configured choice, `small` by default; for subagents it uses the child's assigned bucket.
+The [prepass plan](pruning-plan.md)
 owns the selected direction and open title behavior; the shared execution extraction
 remains a proposal, not an implemented API.
 

@@ -11,21 +11,15 @@ public sealed class ModelSelector {
     this.providers = providers;
   }
 
-  public Task<LlmSelection> ResolveAsync(
-      AuxiliaryModelPurpose purpose, UserPreferences preferences, CancellationToken cancellationToken = default) =>
-      ResolveAsync(purpose, preferences, null, cancellationToken);
-
-  internal async Task<LlmSelection> ResolveAsync(AuxiliaryModelPurpose purpose, UserPreferences preferences,
-      IReadOnlyList<Guid>? connectionIds, CancellationToken cancellationToken) {
+  public async Task<LlmSelection> ResolveAsync(
+      AuxiliaryModelPurpose purpose, UserPreferences preferences, CancellationToken cancellationToken = default) {
     ArgumentNullException.ThrowIfNull(preferences);
     ModelChoice choice = preferences.ModelChoices.ChoiceFor(purpose);
     choice.Validate();
 
-    if (choice.ConfiguredModel() is not { } configured)
-      return await ResolveBucketAsync(choice.Bucket!.Value, preferences, connectionIds, false, cancellationToken);
-    if (connectionIds?.Contains(configured.ConnectionId) == false)
-      throw new AuxiliaryModelUnavailableException("The configured model provider is not enabled for this subagent.");
-    return await ResolveConfiguredAsync(configured, cancellationToken);
+    return choice.ConfiguredModel() is { } configured
+        ? await ResolveConfiguredAsync(configured, cancellationToken)
+        : await ResolveAsync(choice.Bucket!.Value, preferences, cancellationToken);
   }
 
   public async Task<LlmSelection> ResolveAsync(
@@ -42,7 +36,11 @@ public sealed class ModelSelector {
 
   public async Task<LlmSelection> ResolveSubagentAsync(string bucket, UserPreferences preferences,
       IReadOnlyList<Guid>? connectionIds, CancellationToken cancellationToken = default) =>
-      await ResolveBucketAsync(ParseBucket(bucket), preferences, connectionIds, true, cancellationToken);
+      await ResolveSubagentAsync(ParseBucket(bucket), preferences, connectionIds, cancellationToken);
+
+  internal Task<LlmSelection> ResolveSubagentAsync(ModelBucket bucket, UserPreferences preferences,
+      IReadOnlyList<Guid>? connectionIds, CancellationToken cancellationToken) =>
+      ResolveBucketAsync(bucket, preferences, connectionIds, true, cancellationToken);
 
   internal Task<bool> HasSubagentProvidersAsync(IReadOnlyList<Guid>? connectionIds,
       CancellationToken cancellationToken = default) => providers.HasSelectedProvidersAsync(connectionIds, cancellationToken);
@@ -119,7 +117,7 @@ public sealed class ModelSelector {
   private static AuxiliaryModelUnavailableException ProviderUnavailable(KeyNotFoundException failure) =>
       new("The configured model provider is unavailable; select a different model.", failure);
 
-  private static ModelBucket ParseBucket(string bucket) => bucket switch {
+  internal static ModelBucket ParseBucket(string bucket) => bucket switch {
     "small" => ModelBucket.Small,
     "medium" => ModelBucket.Medium,
     "large" => ModelBucket.Large,

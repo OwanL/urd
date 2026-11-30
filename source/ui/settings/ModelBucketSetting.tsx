@@ -2,14 +2,19 @@ import { useMemo, useRef } from "preact/hooks";
 import type { ModelPickerOption } from "../providers/models/ModelPicker.tsx";
 import { ModelPicker } from "../providers/models/ModelPicker.tsx";
 import { IconButton } from "../controls/IconButton.tsx";
-import { ReasoningPicker, reasoningEffortOptions } from "../chat/composer/ReasoningPicker.tsx";
+import { ReasoningPicker } from "../chat/composer/ReasoningPicker.tsx";
+import {
+  preferredReasoningEffort,
+  reasoningEffortOptions,
+  type ReasoningEffort,
+} from "../providers/models/ReasoningEfforts.ts";
 import {
   addBucketModel,
   modelKey,
   removeBucketModel,
   setBucketModelEffort,
 } from "../preferences/ModelBucketSelection.ts";
-import type { ConfiguredModel, ReasoningEffort } from "../preferences/PreferencesClient.ts";
+import type { ConfiguredModel } from "../preferences/PreferencesClient.ts";
 
 export function ModelBucketSetting({
   name,
@@ -17,6 +22,7 @@ export function ModelBucketSetting({
   members,
   label,
   modelForKey,
+  reasoningEfforts,
   busy,
   catalogReady,
   pending,
@@ -28,6 +34,7 @@ export function ModelBucketSetting({
   members: readonly ConfiguredModel[];
   label(model: ConfiguredModel): string;
   modelForKey(key: string): ConfiguredModel | null;
+  reasoningEfforts(model: ConfiguredModel): readonly ReasoningEffort[] | undefined;
   busy: boolean;
   catalogReady: boolean;
   pending: boolean;
@@ -76,17 +83,21 @@ export function ModelBucketSetting({
         <ul class="model-bucket-members">
           {members.map((model) => {
             const modelLabel = label(model);
+            const supported = reasoningEfforts(model);
+            const effort = supported
+              ? preferredReasoningEffort(supported, model.reasoningEffort)
+              : (model.reasoningEffort ?? null);
             return (
               <li key={modelKey(model)}>
                 <span>{modelLabel}</span>
-                <ReasoningPicker
-                  effort={model.reasoningEffort ?? null}
-                  options={reasoningEffortOptions}
-                  disabled={busy}
-                  onChange={(effort) =>
-                    void save(setBucketModelEffort(members, model, effort as ReasoningEffort))
-                  }
-                />
+                {(supported === undefined || supported.length > 0) && (
+                  <ReasoningPicker
+                    effort={effort}
+                    options={supported ?? reasoningEffortOptions}
+                    disabled={busy}
+                    onChange={(effort) => void save(setBucketModelEffort(members, model, effort))}
+                  />
+                )}
                 <IconButton
                   icon="close"
                   label={`Remove ${modelLabel} from ${name} bucket`}

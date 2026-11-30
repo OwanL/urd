@@ -3,6 +3,7 @@ import { ModelOptions } from "../providers/models/ModelOptions.ts";
 import { ModelPicker } from "../providers/models/ModelPicker.tsx";
 import type { ModelPickerOption } from "../providers/models/ModelPicker.tsx";
 import type { ModelOption } from "../providers/models/ModelOptions.ts";
+import { preferredReasoningEffort } from "../providers/models/ReasoningEfforts.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 import { describeBucket, modelKey } from "../preferences/ModelBucketSelection.ts";
 import { ModelBucketSetting } from "./ModelBucketSetting.tsx";
@@ -13,6 +14,7 @@ import type {
   ModelChoice,
 } from "../preferences/PreferencesClient.ts";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
+import type { ProviderRoute } from "../providers/ProviderConnection.ts";
 import { providerLabel } from "../providers/ProviderLabel.ts";
 
 const buckets: readonly ModelBucket[] = ["small", "medium", "large"];
@@ -33,6 +35,7 @@ const purposeNames: Record<AuxiliaryModelPurpose, string> = {
 interface CachedModels {
   readonly options: readonly ModelOption[];
   readonly providers: readonly { readonly id: string; readonly label: string }[];
+  readonly providerRoutes: ReadonlyMap<string, ProviderRoute>;
   readonly loading: boolean;
   readonly loaded: boolean;
   readonly error: string | null;
@@ -53,6 +56,7 @@ export function ModelPreferencesSettings({
   const [catalog, setCatalog] = useState<CachedModels>({
     options: [],
     providers: [],
+    providerRoutes: new Map(),
     loading: false,
     loaded: false,
     error: null,
@@ -63,9 +67,10 @@ export function ModelPreferencesSettings({
     const abort = new AbortController();
     readAbort.current = abort;
     setCatalog((current) => ({ ...current, loading: true, error: null }));
-    void reader
-      .readCached(abort.signal)
-      .then((result) => {
+    // A saved bucket member can belong to a disconnected provider that /available omits.
+    const savedProviders = view === "buckets" ? client.list(abort.signal).catch(() => null) : null;
+    void Promise.all([reader.readCached(abort.signal), savedProviders])
+      .then(([result, saved]) => {
         if (readAbort.current !== abort || abort.signal.aborted) return;
         setCatalog({
           options: result.options ?? [],
@@ -73,9 +78,15 @@ export function ModelPreferencesSettings({
             id: connection.id,
             label: providerLabel(connection),
           })),
+          providerRoutes: new Map(
+            [...(saved ?? []), ...(result.providers ?? [])].map(({ id, route }) => [id, route]),
+          ),
           loading: false,
           loaded: result.options !== null,
-          error: result.error ? "Saved model catalogs could not all be read." : null,
+          error:
+            result.error || (view === "buckets" && saved === null)
+              ? "Saved model catalogs could not all be read."
+              : null,
         });
       })
       .catch(() => {
@@ -87,16 +98,23 @@ export function ModelPreferencesSettings({
           error: "Saved model catalogs could not be read.",
         }));
       });
-  }, [reader]);
+  }, [client, reader, view]);
 
   useEffect(() => {
     if (!active) return;
+    const unsubscribe =
+      view === "buckets"
+        ? client.catalogDiscovery.subscribe((_id, state) => {
+            if (state?.phase === "succeeded") readCachedModels();
+          })
+        : undefined;
     readCachedModels();
     return () => {
+      unsubscribe?.();
       readAbort.current?.abort();
       readAbort.current = null;
     };
-  }, [active, readCachedModels]);
+  }, [active, client, readCachedModels, view]);
 
   const models: readonly ModelPickerOption[] = catalog.options;
   const modelByKey = useMemo(
@@ -122,6 +140,12 @@ export function ModelPreferencesSettings({
     if (option)
       return { connectionId: option.selection.connection.id, modelId: option.selection.modelId };
     return unavailable && modelKey(unavailable) === key ? unavailable : null;
+  };
+  const memberReasoningEfforts = (model: ConfiguredModel) => {
+    const option = modelByKey.get(modelKey(model));
+    if (option) return option.reasoningEfforts;
+    const route = catalog.providerRoutes.get(model.connectionId);
+    return !route || route === "gitHubCopilot" ? [] : undefined;
   };
   const pickerModels = (saved: ConfiguredModel | null): readonly ModelPickerOption[] => {
     if (!saved || modelByKey.has(modelKey(saved))) return models;
@@ -194,7 +218,14 @@ export function ModelPreferencesSettings({
                     models={models}
                     members={state.preferences?.modelChoices[bucket] ?? emptyBucket}
                     label={configuredModelLabel}
-                    modelForKey={configuredModel}
+                    modelForKey={(key) => {
+                      const model = configuredModel(key);
+                      const options = modelByKey.get(key)?.reasoningEfforts;
+                      return model && options
+                        ? { ...model, reasoningEffort: preferredReasoningEffort(options, null) }
+                        : model;
+                    }}
+                    reasoningEfforts={memberReasoningEfforts}
                     busy={busy}
                     catalogReady={catalog.loaded && !catalog.loading}
                     pending={state.pendingFor === preferenceKey}

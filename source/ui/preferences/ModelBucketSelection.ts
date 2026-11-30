@@ -2,8 +2,8 @@ import type {
   AuxiliaryModelPreferences,
   ConfiguredModel,
   ModelBucket,
-  ReasoningEffort,
 } from "./PreferencesClient.ts";
+import type { ReasoningEffort } from "../providers/models/ReasoningEfforts.ts";
 
 export function modelKey(model: ConfiguredModel): string {
   return `${model.connectionId}/${model.modelId}`;

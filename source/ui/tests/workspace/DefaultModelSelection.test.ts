@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultModelSelection } from "../../workspace/DefaultModelSelection.ts";
 import { selection } from "./WorkspaceCommandsFixture.ts";
-import type { ModelOption } from "../../providers/models/ModelOptions.ts";
+import { ModelOptions, type ModelOption } from "../../providers/models/ModelOptions.ts";
+import type { ProviderConnection } from "../../providers/ProviderConnection.ts";
 
 const first: ModelOption = {
   key: "first",
@@ -64,4 +65,48 @@ void test("waits for an unmatched higher priority identity during discovery", ()
   };
   assert.equal(defaultModelSelection([second], wrongProvider, null, true), null);
   assert.deepEqual(defaultModelSelection([second], wrongProvider, null, false), second.selection);
+});
+
+void test("fresh chats do not revive an unsupported Copilot effort from memory or history", async () => {
+  const connection: ProviderConnection = {
+    ...selection.connection,
+    route: "gitHubCopilot",
+    endpoint: "https://api.individual.githubcopilot.com/",
+    authentication: "oAuth",
+  };
+  const reader = new ModelOptions({
+    listAvailable: async () => [connection],
+    getModelSettings: async () => [],
+    getModels: async () => ({
+      connectionId: connection.id,
+      refreshedAt: null,
+      models: [
+        {
+          id: "first",
+          name: "First",
+          api: "openAIResponses",
+          reasoningEfforts: ["xhigh", "medium"],
+        },
+        { id: "second", name: "Second", api: "anthropicMessages", reasoningEfforts: ["high"] },
+      ],
+    }),
+  });
+  const { options } = await reader.readCached(new AbortController().signal);
+  const rememberedCopilot = { ...history, connection, modelApi: "openAIResponses" } as const;
+  const historyCopilot = { ...remembered, connection, modelApi: "anthropicMessages" } as const;
+  assert.equal(
+    defaultModelSelection(options!, rememberedCopilot, null, false)?.reasoningEffort,
+    "medium",
+  );
+  assert.equal(
+    defaultModelSelection(
+      options!,
+      { ...rememberedCopilot, reasoningEffort: "extraHigh" },
+      null,
+      false,
+    )?.reasoningEffort,
+    "extraHigh",
+  );
+  assert.equal(defaultModelSelection(options!, null, historyCopilot, false)?.reasoningEffort, null);
+  assert.equal(defaultModelSelection(options!, null, null, false)?.reasoningEffort, "medium");
 });

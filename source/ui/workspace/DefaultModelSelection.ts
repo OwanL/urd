@@ -1,5 +1,5 @@
 import type { LlmSelection } from "../providers/LlmSelection.ts";
-import type { ModelOption } from "../providers/models/ModelOptions.ts";
+import { selectModelOption, type ModelOption } from "../providers/models/ModelOptions.ts";
 
 export function defaultModelSelection(
   options: readonly ModelOption[],
@@ -13,7 +13,7 @@ export function defaultModelSelection(
       ({ selection }) =>
         selection.connection.id === choice.connection.id && selection.modelId === choice.modelId,
     );
-    if (match) return { ...match.selection, reasoningEffort: choice.reasoningEffort };
+    if (match) return selectModelOption(match, choice.reasoningEffort);
     if (discovering) return null;
   }
   return discovering ? null : (options[0]?.selection ?? null);

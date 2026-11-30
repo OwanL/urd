@@ -29,6 +29,11 @@ import type { ChatCommands, ChatStopState } from "./ChatCommands.ts";
 import type { ChatState } from "./ChatState.ts";
 import { useSessionSnapshot } from "../sessions/useSessionSnapshot.ts";
 import type { ModelOptionsState } from "../providers/models/useModelOptions.ts";
+import { selectModelOption } from "../providers/models/ModelOptions.ts";
+import {
+  preferredReasoningEffort,
+  reasoningEffortOptions,
+} from "../providers/models/ReasoningEfforts.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
 import { DraftImagePreviews } from "./user-images/DraftImagePreviews.tsx";
 import {
@@ -42,8 +47,6 @@ import { useImageUploads } from "./user-images/useImageUploads.ts";
 import { UserQuestions } from "./ask-user/UserQuestions.tsx";
 import { BrowserViewer } from "./browser/BrowserViewer.tsx";
 import "./chat.css";
-
-const efforts = ["none", "low", "medium", "high", "extraHigh"];
 
 interface ChatProps {
   client: SessionClient;
@@ -292,6 +295,17 @@ export function Chat({
   const tooManyImages = chat.draftImages.length > maxUserImages;
   const sendingBlocked = imageBlocked || tooManyImages || composerUploads.images.length > 0;
   const modelKey = selection ? `${selection.connection.id}/${selection.modelId}` : null;
+  const modelOption = models.options.find(({ key }) => key === modelKey);
+  // A catalog refresh cannot give a frozen selection capabilities from a different API.
+  const catalogEfforts =
+    modelOption && sameContextModel(selection, modelOption.selection)
+      ? modelOption.reasoningEfforts
+      : undefined;
+  const copilot = selection?.connection.route === "gitHubCopilot";
+  const reasoningOptions = copilot ? (catalogEfforts ?? []) : reasoningEffortOptions;
+  const reasoningEffort = copilot
+    ? preferredReasoningEffort(reasoningOptions, selection.reasoningEffort)
+    : (selection?.reasoningEffort ?? "high");
   const error = readError || chat.error || stop?.error;
   const canEdit = Boolean(
     ready &&
@@ -522,19 +536,13 @@ export function Chat({
         }}
         models={models.options}
         modelKey={modelKey}
-        modelLabel={
-          selection
-            ? (models.options.find((model) => model.key === modelKey)?.modelLabel ??
-              selection.modelId)
-            : "Select model"
-        }
+        modelLabel={modelOption?.modelLabel ?? selection?.modelId ?? "Select model"}
         onModelChange={(key) => {
           const option = models.options.find((model) => model.key === key);
-          if (option)
-            choose({ ...option.selection, reasoningEffort: selection?.reasoningEffort ?? "high" });
+          if (option) choose(selectModelOption(option, selection?.reasoningEffort ?? "high"));
         }}
-        reasoningEffort={selection?.reasoningEffort ?? "high"}
-        reasoningOptions={efforts}
+        reasoningEffort={reasoningEffort}
+        reasoningOptions={reasoningOptions}
         onReasoningChange={(effort) => {
           if (selection) choose({ ...selection, reasoningEffort: effort });
         }}

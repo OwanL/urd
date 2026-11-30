@@ -7,6 +7,7 @@ export interface ProviderModel {
   readonly name: string;
   readonly contextWindow?: number | null;
   readonly api?: LlmApi | null;
+  readonly reasoningEfforts?: readonly string[] | null;
   readonly price?: ProviderModelPrice | null;
   readonly family?: ModelFamily | null;
 }

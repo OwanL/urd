@@ -4,6 +4,11 @@ import { providerLabel } from "../ProviderLabel.ts";
 import type { LlmSelection } from "../LlmSelection.ts";
 import type { ProviderModelCatalog } from "../ProviderModels.ts";
 import type { ModelSettings } from "../ModelSettings.ts";
+import {
+  copilotReasoningEfforts,
+  preferredReasoningEffort,
+  type ReasoningEffort,
+} from "./ReasoningEfforts.ts";
 
 export interface ModelOption {
   key: string;
@@ -17,6 +22,15 @@ export interface ModelOption {
   priceCapturedAt: string | null;
   supportsImages: boolean;
   selection: LlmSelection;
+  // Undefined leaves the full picker available; an empty list means no supported effort.
+  reasoningEfforts?: readonly ReasoningEffort[];
+}
+
+export function selectModelOption(option: ModelOption, effort: string | null): LlmSelection {
+  const reasoningEffort = option.reasoningEfforts
+    ? preferredReasoningEffort(option.reasoningEfforts, effort)
+    : effort;
+  return { ...option.selection, reasoningEffort };
 }
 
 export interface ModelCatalogRead {
@@ -98,6 +112,9 @@ function mapModels(
   for (const model of catalog.models) {
     const modelApi = copilot ? model.api : null;
     if (copilot && modelApi == null) continue;
+    const reasoningEfforts = copilot
+      ? copilotReasoningEfforts(modelApi, model.reasoningEfforts)
+      : undefined;
     const modelSettings = settingsByModel.get(model.id);
     const supportsImages = modelSettings?.supportsImages ?? true;
     options.push({
@@ -120,9 +137,12 @@ function mapModels(
             : (model.family ?? "other"),
         supportsImages,
         contextWindow: modelSettings?.contextWindow ?? model.contextWindow ?? null,
-        reasoningEffort: "high",
+        reasoningEffort: reasoningEfforts
+          ? preferredReasoningEffort(reasoningEfforts, null)
+          : "high",
         ...(modelApi == null ? {} : { modelApi }),
       },
+      ...(reasoningEfforts ? { reasoningEfforts } : {}),
     });
   }
   return options;

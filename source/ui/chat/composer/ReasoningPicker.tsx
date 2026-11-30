@@ -4,20 +4,12 @@ import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import { Popover, scrollOptionIntoView } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
-import type { ReasoningEffort } from "../../preferences/PreferencesClient.ts";
-
-export const reasoningEffortOptions: readonly ReasoningEffort[] = [
-  "none",
-  "low",
-  "medium",
-  "high",
-  "extraHigh",
-];
+import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
 
 interface ReasoningPickerProps {
   effort: string | null;
-  options: readonly string[];
-  onChange: (effort: string | null) => void;
+  options: readonly ReasoningEffort[];
+  onChange: (effort: ReasoningEffort) => void;
   disabled: boolean;
 }
 
@@ -52,10 +44,10 @@ export function ReasoningPicker({
   const [activeIndex, setActiveIndex] = useState(0);
   const expanded = open && !disabled;
   const efforts = [...new Set(options)];
-  const unknownEffort = !efforts.includes(effort);
+  const unknownEffort = !efforts.some((value) => value === effort);
   const choices = [
-    ...(unknownEffort ? [{ value: effort, disabled: true }] : []),
-    ...efforts.map((value) => ({ value, disabled: false })),
+    ...(unknownEffort ? [{ value: effort, disabled: true as const }] : []),
+    ...efforts.map((value) => ({ value, disabled: false as const })),
   ];
 
   useLayoutEffect(() => {
@@ -75,7 +67,7 @@ export function ReasoningPicker({
     setOpen(true);
   }
 
-  function choose(value: string) {
+  function choose(value: ReasoningEffort) {
     if (disabled) return;
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });
@@ -151,7 +143,9 @@ export function ReasoningPicker({
               tabIndex={index === activeIndex ? 0 : -1}
               onFocus={() => setActiveIndex(index)}
               onKeyDown={(event) => navigate(event, index)}
-              onClick={() => choose(choice.value)}
+              onClick={() => {
+                if (!choice.disabled) choose(choice.value);
+              }}
             >
               <span>{effortLabel(choice.value)}</span>
               {choice.value === effort && <Icon name="check" />}

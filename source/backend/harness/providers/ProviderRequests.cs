@@ -188,17 +188,17 @@ internal sealed class ProviderRequests(
       Api = api, Endpoint = GitHubCopilotAuthentication.GetEndpoint(state.Credentials!)
     };
 #pragma warning disable MEAI001 // Match the selected effort to the account catalog before serialization.
-    if (options.Reasoning?.Effort is { } effort && !SupportsEffort(model, effort)) {
-      options = options.Clone();
-      options.Reasoning = null;
+    if (options.Reasoning is { Effort: { } effort } reasoning) {
+      ReasoningEffort? resolved = CopilotReasoning.Resolve(model, effort);
+      if (resolved != effort) {
+        options = options.Clone();
+        options.Reasoning = resolved is null && reasoning.Output is null
+            ? null : new ReasoningOptions { Effort = resolved, Output = reasoning.Output };
+      }
     }
 #pragma warning restore MEAI001
     return (state with { Connection = connection }, options);
   }
-
-  private static bool SupportsEffort(ProviderModel model, ReasoningEffort effort) =>
-      model.ReasoningEfforts?.Contains(effort == ReasoningEffort.ExtraHigh ? "xhigh" : effort.ToString().ToLowerInvariant(),
-          StringComparer.Ordinal) == true;
 
   private async ValueTask<(bool HasUpdate, ProviderOperationException? Rejected)> ReadUpdateAsync(
       IAsyncEnumerator<ChatResponseUpdate> stream, ProviderState state, string? imageModel, bool observed,

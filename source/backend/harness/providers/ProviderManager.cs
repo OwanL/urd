@@ -278,7 +278,9 @@ public sealed class ProviderManager : IDisposable {
         ModelSettings? overrides = settings.FirstOrDefault(candidate => candidate.ModelId == model.Id);
         ModelFamily family = overrides is { FamilyExplicit: true }
             ? overrides.Family : ModelIdentity.Resolve(state.Connection, model);
-        selections.Add(new(state.Connection, model.Id, assignment.ReasoningEffort ?? "high", family,
+        string? effort = state.Connection.Route == ProviderRoute.GitHubCopilot
+            ? CopilotReasoning.Resolve(model, assignment.ReasoningEffort) : assignment.ReasoningEffort ?? "high";
+        selections.Add(new(state.Connection, model.Id, effort, family,
             overrides?.SupportsImages ?? true, overrides?.ContextWindow ?? model.ContextWindow,
             state.Connection.Route == ProviderRoute.GitHubCopilot ? model.Api : null));
       }

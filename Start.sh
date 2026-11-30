@@ -1,10 +1,51 @@
 #!/usr/bin/env bash
 set -eu
-case "$#:${1-}" in
-  0:) open_browser=yes ;;
-  1:--no-open) open_browser=no ;;
-  *) echo 'Usage: Start.sh [--no-open]' >&2; exit 2 ;;
-esac
+usage() {
+  echo 'Usage: Start.sh [--no-open] [--data-root <absolute directory>]' >&2
+  exit 2
+}
+
+open_browser=yes
+data_root=
+seen_no_open=no
+seen_data_root=no
+while (($#)); do
+  case "$1" in
+    --no-open)
+      [[ $seen_no_open == no ]] || usage
+      seen_no_open=yes
+      open_browser=no
+      shift
+      ;;
+    --data-root)
+      [[ $seen_data_root == no && $# -ge 2 ]] || usage
+      seen_data_root=yes
+      data_root=$2
+      [[ $data_root == /* ]] || usage
+      shift 2
+      ;;
+    *)
+      usage
+      ;;
+  esac
+done
+
+if [[ $seen_data_root == no ]]; then
+  case "$(uname -s)" in
+    Darwin)
+      data_root="$HOME/Library/Application Support/Urd/profile"
+      ;;
+    Linux)
+      data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+      data_root="$data_home/urd/profile"
+      ;;
+    *)
+      echo 'Unsupported operating system for the default profile location.' >&2
+      exit 1
+      ;;
+  esac
+fi
+
 root=$(cd "$(dirname "$0")" && pwd -P)
 if [[ ! -x "$root/app/Urd.Server" ]]; then
   echo 'Missing executable app/Urd.Server. Start an extracted Unix package or build a copy first.' >&2
@@ -29,4 +70,4 @@ ready() {
   fi
 }
 cd "$root"
-exec ./app/Urd.Server --data-root "$root/data" --port 0 --no-tray > >(ready)
+exec ./app/Urd.Server --data-root "$data_root" --port 0 --no-tray > >(ready)

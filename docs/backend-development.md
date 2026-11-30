@@ -689,8 +689,8 @@ Normal generated `bin/`, `obj/` and test results stay inside the repository and 
 ignored. NuGet uses its standard package cache. The instruction-resource catalog is a
 rebuildable sidecar at `<DataRoot>/urd.sqlite.instructions.sqlite` (plus SQLite sidecars),
 separate from the durable `<DataRoot>/urd.sqlite` session database. Tests own disposable
-temporary SQLite directories; they must not open personal sessions, credentials or copy
-`data/`. Build/test never resets application data. See the [portable Windows trial](first-windows-release-plan.md#run-the-portable-trial)
+temporary SQLite directories; they must not open personal sessions, credentials or the per-user
+OS profile. Build/test never resets application data. See the [portable Windows trial](first-windows-release-plan.md#run-the-portable-trial)
 for packaging and staged-build activation. When agents share a checkout, assign one owner
 for restore/build/test and run commands that write the same outputs serially. Agree on file
 ownership before editing; if unexpected edits overlap your work, check with the other writer

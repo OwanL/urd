@@ -72,12 +72,12 @@ var
   LockPath: String;
 begin
   Result := True;
-  LockPath := ExpandConstant('{app}\data\urd.lock');
+  LockPath := ExpandConstant('{localappdata}\Urd\profile\urd.lock');
   if FileExists(LockPath) then begin
     try
       DataLease := TFileStream.Create(LockPath, fmOpenRead or fmShareExclusive);
     except
-      SuppressibleMsgBox('Stop this copy of Urd before uninstalling. Its data is in use or inaccessible.', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox('Stop Urd before uninstalling. The shared user profile is in use or inaccessible.', mbError, MB_OK, IDOK);
       Result := False;
     end;
   end;

@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="backend/Urd.Core.csproj" />
   <Project Path="hosting/server/Urd.Server.csproj" />
+  <Project Path="hosting/launcher/Urd.Launcher.csproj" />
   <Project Path="tests/Urd.Backend.Tests/Urd.Backend.Tests.csproj" />
 </Solution>

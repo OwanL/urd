@@ -9,9 +9,11 @@ does not start a backend, change the portable copy or touch the shared build-too
 
 Each named release installs under `%LOCALAPPDATA%\Programs\Urd\<version>`. Start entries, desktop
 shortcuts and uninstall registrations include the version, so installing another release alongside
-it doesn't redirect or unregister the old copy. Each has its own editable `source/`, build commands
-and `data/`. New packages include a local `custom` Git branch and `urd-base` tag, ready before
-first launch. Setup does not contact a Git server. Launch Urd from Start; use `Build.cmd` in the installed folder to stage an edit.
+it doesn't redirect or unregister the old copy. Each has its own editable `source/` and build commands.
+Normal launches of every release share `%LOCALAPPDATA%\Urd\profile`; build-folder `data/` is ignored.
+Only one build may own that profile at a time. New packages include a local `custom` Git branch and
+`urd-base` tag, ready before first launch. Setup does not contact a Git server. Launch Urd from Start;
+use `Build.cmd` in the installed folder to stage an edit.
 
 Setup refuses to overwrite an installed release or take over an unrelated folder. Stop the copy
 from the tray before uninstalling. Uninstall removes the shipped runtime, that release's shortcuts
@@ -19,8 +21,8 @@ and its Installed apps entry. It leaves the editable source, build scripts, Git 
 builds and profile in place. Reinstalling **the same installer** restores the runtime without
 reseeding the source: changed, added and deliberately deleted files remain as the user left them.
 The `.urd-install` marker identifies the original portable ZIP by SHA-256. A rebuilt ZIP is not
-necessarily identical; give a different release a different version. This is a side-by-side trial,
-not an in-place updater or profile transfer. To review edits or merge a release's source yourself,
+necessarily identical; give a different release a different version. This is a side-by-side application
+trial, not an in-place updater. To review edits or merge a release's source yourself,
 see [Track and update your source](source-tracking.md).
 
 ## Build from the portable artifact
@@ -74,8 +76,9 @@ In a fresh Windows guest as an ordinary user:
    from Settings. Confirm absence of that release's app registration, shortcuts and `Start.exe`;
    confirm the commit, deletion and data remain. Reinstall with the desktop option selected. Verify
    the desktop shortcut opens this release and that source and data still match.
-3. Install a **different** release version alongside it. Check both shortcuts' targets, separate
-   data roots and distinct Settings entries. Remove one; the other must still open. Re-running an
-   already installed version must refuse to overwrite it.
+3. Install a **different** release version alongside it. Check both shortcuts' targets and distinct
+   Settings entries. Stop one build before opening the other with the shared per-user profile.
+   Remove one; the other must still open. Re-running an already installed version must refuse to
+   overwrite it.
 
 For the existing Urd Hyper-V guest, see the [private trial handoff](private-windows-trial-handoff.md#local-vm-fallback).

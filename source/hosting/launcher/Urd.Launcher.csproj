@@ -5,4 +5,7 @@
     <RootNamespace>Urd.Launcher</RootNamespace>
     <DebugType>none</DebugType>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Urd.Backend.Tests" />
+  </ItemGroup>
 </Project>

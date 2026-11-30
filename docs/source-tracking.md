@@ -58,7 +58,9 @@ local commits directly from the old folder. In Git Bash or a Unix shell:
    The example is for ordinary local commits; review merge-heavy branches separately.
 4. Build and test. On Windows use `Package.cmd`, extract the ZIP into a fresh folder and run
    its `Start.exe`. On Linux or macOS use `./Build.sh` and launch `Start.sh` in the newly
-   printed folder. If satisfied, `git switch custom` and `git merge --ff-only try-update`.
+   printed folder. Pass a fresh absolute temporary `--data-root` for an isolated test. Without
+   that override, normal launches use the per-user OS profile; stop the current build first.
+   If satisfied, `git switch custom` and `git merge --ff-only try-update`.
 
-Moving source doesn't move chats, activate an untested build against the old profile, or change
-installer registration. Publishing to a remote is a separate, deliberate Git action.
+Moving source doesn't move chats or change installer registration. Build-folder `data/` directories
+are ignored. Publishing to a remote is a separate, deliberate Git action.

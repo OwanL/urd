@@ -394,6 +394,9 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "Start": {
+        "type": "Project"
+      },
       "urd.core": {
         "type": "Project",
         "dependencies": {

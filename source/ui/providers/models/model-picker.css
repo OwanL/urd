@@ -230,7 +230,8 @@
   cursor: default;
 }
 
-.model-picker-disclosure {
+.model-picker-disclosure,
+.model-picker-hidden-heading {
   display: flex;
   flex: none;
   align-items: center;
@@ -241,6 +242,10 @@
   padding: 4px 10px;
   font-size: 11px;
   text-align: left;
+}
+
+.model-picker-hidden-heading {
+  color: var(--text-secondary);
 }
 
 .model-picker-disclosure .icon {
@@ -260,6 +265,10 @@
 
 .model-picker-hidden-row {
   grid-template-columns: minmax(0, 1fr) minmax(52px, 32%) auto;
+}
+
+.model-picker-hidden-row .model-picker-label {
+  color: var(--text-secondary);
 }
 
 .model-picker-restore,

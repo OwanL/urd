@@ -71,7 +71,7 @@ button.subagent-title:hover {
 .subagent-title:focus-visible,
 .subagent-metric-control:focus-visible,
 .subagent-report-action:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-outline);
   outline-offset: -2px;
 }
 
@@ -219,7 +219,7 @@ button.subagent-title:hover {
 }
 
 .subagent-report-text[data-subagent-full]:focus-visible {
-  outline: 1px solid var(--accent);
+  outline: var(--focus-outline);
 }
 
 .subagent-report-action {

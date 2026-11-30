@@ -69,7 +69,7 @@
   font: inherit;
 }
 .source-preview-disclosure:focus-visible {
-  outline: 2px solid var(--text-primary);
+  outline: var(--focus-outline);
   outline-offset: -2px;
 }
 .source-preview-name {

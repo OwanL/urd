@@ -33,7 +33,7 @@
   cursor: default;
 }
 .folder-picker :where(button, input):focus-visible {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-outline);
   outline-offset: 2px;
 }
 .folder-picker-location,
@@ -172,7 +172,7 @@
   outline: none;
 }
 .directory-list [role="listbox"]:focus-visible {
-  outline: 1px solid var(--border-subtle);
+  outline: var(--focus-outline);
   outline-offset: -1px;
 }
 .directory-list[aria-disabled="true"] {
@@ -193,7 +193,7 @@
   background: var(--surface-hover);
 }
 .directory-list [role="listbox"]:focus-visible .directory-list-row[data-highlighted] {
-  outline: 1px solid var(--accent);
+  outline: var(--focus-outline);
   outline-offset: -1px;
 }
 .directory-list-folder-icon {

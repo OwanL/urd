@@ -40,7 +40,7 @@
   color: var(--text-primary);
 }
 .browser-launcher:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-outline);
   outline-offset: -2px;
 }
 .browser-viewer-panel {
@@ -164,7 +164,7 @@
 }
 .browser-layout-control:has(:focus-visible),
 .browser-page-surface:has(textarea:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-outline);
   outline-offset: -2px;
 }
 .browser-snap-preview {

@@ -7,6 +7,8 @@
   --text-secondary: #a0a0a0;
   --border-subtle: #303030;
   --accent: #c6c6c6;
+  --focus-outline: 1px solid #858585;
+  --focus-on-accent: var(--surface-input);
   --danger: #e4a099;
   font:
     13px/1.6 system-ui,
@@ -44,8 +46,14 @@ button:disabled {
   opacity: 0.4;
 }
 
-button:focus-visible,
-[tabindex]:focus-visible {
-  outline: 2px solid var(--accent);
+:where(button, input, textarea, select, a, summary, [tabindex]):focus-visible {
+  outline: var(--focus-outline);
   outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  :root {
+    --focus-outline: 2px solid Highlight;
+    --focus-on-accent: Highlight;
+  }
 }

@@ -42,6 +42,9 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border-subtle) transparent;
 }
+.composer-input:focus-visible {
+  outline: none;
+}
 .composer-input::placeholder {
   color: var(--text-secondary);
   opacity: 1;

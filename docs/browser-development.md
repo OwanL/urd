@@ -186,9 +186,12 @@ cost including descendants. Visible rows refresh pending titles and live metrics
 resolved child opens its read-only transcript within the primary tab, including after the child
 completes. The elapsed-time control opens the report for failed or unresolved calls. Breadcrumbs
 navigate back to the primary or an ancestor, and nested children open in turn. The tab's agent menu
-lists live descendants on hover, right-click or Shift+F10 while the tab is busy. Each row shows the
-agent’s model, elapsed time and own cost, excluding nested agents. These figures refresh while the
-menu is open; a dash means unavailable, `~` marks partial cost and `≥` marks incomplete time.
+lists live descendants on hover, right-click or Shift+F10 while the tab is busy. Each agent gets
+one line in the tree, with its model, elapsed time and own cost inline after the title. The model
+text uses a neutral-to-warm tint for the bucket assigned to the running agent (small, medium or
+large); its tooltip and accessible label give the full model name and bucket. Own cost excludes
+nested agents. Figures refresh while the menu is open; a dash means unavailable, `~` marks partial
+cost and `≥` marks incomplete time.
 The child composer displays its own
 model, working time, cost and context when available. Messages, editing and manual compaction are
 unavailable. Live child views refresh while visible; completed transcripts remain available

@@ -1,7 +1,9 @@
 import type { SubagentLink } from "../chat/subagents/SubagentNavigation.ts";
+import type { ModelBucket } from "../preferences/PreferencesClient.ts";
 
 export interface LiveSubagent extends SubagentLink {
   readonly modelId: string | null;
+  readonly bucket: ModelBucket;
   readonly elapsedMilliseconds: number | null;
   readonly durationIncomplete: boolean;
   readonly ownCost: SubagentCostAmount;

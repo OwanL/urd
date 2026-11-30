@@ -33,7 +33,10 @@ The composer keeps only session cost, context and working time. Its session-cost
 24h and 7d tabs; switching scopes reads that scope on demand without changing the session-cost chip.
 When the row cannot fit the session indicators, they move into More without displacing model,
 reasoning or the play/stop control. There is no separate accounting footer. The conversation uses the
-available workspace width.
+available workspace width. Composer model and reasoning controls read as one phrase with a
+word-sized gap and no chevrons, but retain independent menus, hover and keyboard focus.
+The model is 12px; reasoning is lowercase, 11px and light-weight. Their existing 30px desktop
+and 38px coarse-pointer targets remain; picker menus and non-composer selectors are unchanged.
 The model picker loads cached catalogs immediately. Discovery runs automatically at startup
 and when a provider becomes usable. It does not poll or offer a routine refresh action; a failure
 offers **Retry**. With no providers,

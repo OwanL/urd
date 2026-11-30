@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ProviderClient } from "../ProviderClient.ts";
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { errorMessage } from "../../http/ErrorMessages.ts";
@@ -8,6 +8,7 @@ import type { ModelOption } from "./ModelOptions.ts";
 export interface ModelOptionsState {
   options: ModelOption[];
   hasProviders: boolean | null;
+  availableProviderIds: ReadonlySet<string> | null;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
@@ -77,6 +78,10 @@ export function useModelOptions(client: ProviderClient, enabled = true): ModelOp
     },
     [discovery, load],
   );
+  const availableProviderIds = useMemo(
+    () => (providers === null ? null : new Set(providers.map(({ id }) => id))),
+    [providers],
+  );
   const failedIds = providers?.filter(({ id }) => discovery.get(id)?.phase === "failed") ?? [];
   const retry = async () => {
     await Promise.all([
@@ -92,6 +97,7 @@ export function useModelOptions(client: ProviderClient, enabled = true): ModelOp
   return {
     options,
     hasProviders: providers === null ? null : providers.length > 0,
+    availableProviderIds,
     loading,
     refreshing: states.some((state) => state?.phase === "refreshing"),
     error:

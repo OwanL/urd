@@ -41,7 +41,10 @@ interface ChatStatusDisplayProps {
   readError: string | null;
   onRefresh(): void;
   provisioning: string | null;
-  state: Pick<ChatStatus, "executionStatus" | "pendingStatus" | "textError">;
+  state: Pick<
+    ChatStatus,
+    "executionStatus" | "pendingStatus" | "selectedProviderUnavailable" | "textError"
+  >;
   settlementError: string | null | undefined;
   rateLimitRetryTime: number | null;
   continuationStatus: "sending" | "uncertain" | null;
@@ -171,6 +174,11 @@ export function ChatStatusDisplay({
               </button>
             </>
           )}
+        </span>
+      )}
+      {state.selectedProviderUnavailable && (
+        <span class="inline-error">
+          Selected provider is unavailable. Select a model or reconnect the provider.{" "}
         </span>
       )}
       {state.textError && <span class="inline-error">{state.textError}</span>}

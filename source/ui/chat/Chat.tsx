@@ -252,6 +252,7 @@ export function Chat({
     canPersist,
     pendingInputRemoval || compactionBlocksSend(snapshot, compaction),
     defaultSelection,
+    models.availableProviderIds,
   );
   const usageBusy = state.active || chat.pending?.status === "sending";
   const usageRefresh = `${refresh}:${usageBusy ? "" : (notice ?? "")}`;
@@ -294,7 +295,10 @@ export function Chat({
   const imageBlocked = hasComposerImages && selection?.supportsImages === false;
   const tooManyImages = chat.draftImages.length > maxUserImages;
   const sendingBlocked = imageBlocked || tooManyImages || composerUploads.images.length > 0;
-  const modelKey = selection ? `${selection.connection.id}/${selection.modelId}` : null;
+  const composerSelection = state.selectedProviderUnavailable ? null : selection;
+  const modelKey = composerSelection
+    ? `${composerSelection.connection.id}/${composerSelection.modelId}`
+    : null;
   const modelOption = models.options.find(({ key }) => key === modelKey);
   // A catalog refresh cannot give a frozen selection capabilities from a different API.
   const catalogEfforts =
@@ -302,7 +306,11 @@ export function Chat({
       ? modelOption.reasoningEfforts
       : undefined;
   const copilot = selection?.connection.route === "gitHubCopilot";
-  const reasoningOptions = copilot ? (catalogEfforts ?? []) : reasoningEffortOptions;
+  const reasoningOptions = state.selectedProviderUnavailable
+    ? []
+    : copilot
+      ? (catalogEfforts ?? [])
+      : reasoningEffortOptions;
   const reasoningEffort = preferredReasoningEffort(reasoningOptions, selection?.reasoningEffort);
   const error = readError || chat.error || stop?.error;
   const canEdit = Boolean(
@@ -534,7 +542,7 @@ export function Chat({
         }}
         models={models.options}
         modelKey={modelKey}
-        modelLabel={modelOption?.modelLabel ?? selection?.modelId ?? "Select model"}
+        modelLabel={modelOption?.modelLabel ?? composerSelection?.modelId ?? "Select model"}
         onModelChange={(key) => {
           const option = models.options.find((model) => model.key === key);
           if (option) choose(selectModelOption(option, selection?.reasoningEffort));

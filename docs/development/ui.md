@@ -43,6 +43,9 @@ chat uses the workspace's last chosen or sent model, then the latest human chat 
 server's saved runs. The picker resolves these against the current provider catalog; if neither
 is available, it selects the first available model after discovery. With no catalog models it
 stays empty. An explicit chat choice or the chat's own execution model takes precedence.
+If that idle chat's provider is no longer available, Send and Continue wait for an explicit model
+selection or reconnection. The stored selection, draft and history are preserved; another
+connection with the same provider and model labels is not selected automatically.
 Setup and Settings → General set the default working directory through a folder browser. General also
 lets you turn LAN hosting on or off and copy its addresses. LAN hosting is off by default and remembers
 your choice across restarts. Only enable it on a trusted network: connected devices can use Urd

@@ -22,6 +22,7 @@ export interface ChatStatus {
   stopId: string | undefined;
   selectionLocked: boolean;
   selection: LlmSelection | null;
+  selectedProviderUnavailable: boolean;
   textError: string | null;
   canSend: boolean;
   canContinue: boolean;
@@ -39,6 +40,7 @@ export function deriveChatStatus(
   canPersist: boolean,
   pendingCommand = false,
   defaultSelection: LlmSelection | null = null,
+  availableProviderIds: ReadonlySet<string> | null = null,
 ): ChatStatus {
   const active = Boolean(snapshot?.unsettledExecutionId && !snapshot.admissionFenced);
   const stopId = stop?.pending ? stop.executionId : undefined;
@@ -59,6 +61,11 @@ export function deriveChatStatus(
     (active
       ? (snapshot?.latestLlmSelection ?? null)
       : idleChatSelection(chat, snapshot, defaultSelection));
+  // Catalog misses alone do not establish that a saved connection is unavailable.
+  const providerUnavailable =
+    selection !== null && availableProviderIds?.has(selection.connection.id) === false;
+  // A running or journaled operation keeps its original binding.
+  const selectedProviderUnavailable = !selectionLocked && providerUnavailable;
   const textError = submissionTextError(chat.draft);
   const canResendNotSent = Boolean(
     snapshot &&
@@ -70,6 +77,7 @@ export function deriveChatStatus(
     !snapshot.admissionFenced &&
     !snapshot.stopRequested &&
     !stopId &&
+    (active || !providerUnavailable) &&
     (!chat.knownExecutionId ||
       snapshot.unsettledExecutionId === chat.knownExecutionId ||
       snapshot.queuedInputExecutionId === chat.knownExecutionId ||
@@ -96,6 +104,7 @@ export function deriveChatStatus(
     !snapshot.admissionFenced &&
     !snapshot.stopRequested &&
     selection &&
+    !providerUnavailable &&
     !chat.pending &&
     !chat.pendingContinuation &&
     !chat.messageEdit &&
@@ -109,6 +118,7 @@ export function deriveChatStatus(
     stopId,
     selectionLocked,
     selection,
+    selectedProviderUnavailable,
     textError,
     canSend,
     canResendNotSent,

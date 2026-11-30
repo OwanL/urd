@@ -261,6 +261,63 @@ void test("Continue eligibility requires the core capability, idle session and n
   assert.equal(uncertain.canContinue, false);
 });
 
+void test("a saved chat requires explicit reselection when its provider is no longer available", () => {
+  const replacement = {
+    ...latestSelection,
+    connection: { ...latestSelection.connection, id: "replacement-connection" },
+  };
+  const availableProviders = new Set([replacement.connection.id]);
+  const settled = snapshot({
+    canContinue: true,
+    lastSettlement: { executionId, outcome: "failed" },
+  });
+  const savedChat = { ...chat, selection: null };
+  const status = (state: ChatState, providers: ReadonlySet<string> | null = availableProviders) =>
+    deriveChatStatus(state, settled, undefined, true, true, false, replacement, providers);
+
+  const blocked = status(savedChat);
+  assert.equal(blocked.selection, latestSelection);
+  assert.equal(blocked.selectedProviderUnavailable, true);
+  assert.equal(blocked.canSend, false);
+  assert.equal(blocked.canContinue, false);
+  assert.equal(blocked.continuationAvailable, true);
+  assert.equal(blocked.selectionLocked, false);
+  assert.equal(status({ ...savedChat, draft: "" }).canContinue, false);
+  assert.equal(status(savedChat, new Set()).selectedProviderUnavailable, true);
+  assert.equal(status(savedChat, new Set([latestSelection.connection.id])).canSend, true);
+  assert.equal(status(savedChat, null).canSend, true);
+  assert.equal(status({ ...savedChat, knownExecutionId: executionId }).canSend, false);
+
+  const reselected = status({ ...savedChat, selection: replacement });
+  assert.equal(reselected.selection, replacement);
+  assert.equal(reselected.selectedProviderUnavailable, false);
+  assert.equal(reselected.canSend, true);
+  assert.equal(status({ ...savedChat, draft: "", selection: replacement }).canContinue, true);
+});
+
+void test("an unavailable provider does not alter the model of an active or pending run", () => {
+  const missing = new Set<string>();
+  const running = snapshot({ unsettledExecutionId: executionId });
+  const active = deriveChatStatus(chat, running, undefined, true, true, false, null, missing);
+  assert.equal(active.selectedProviderUnavailable, false);
+  assert.equal(active.selection, latestSelection);
+  assert.equal(active.canSend, true);
+
+  const pending = deriveChatStatus(
+    pendingChat("uncertain"),
+    snapshot(),
+    undefined,
+    true,
+    true,
+    false,
+    null,
+    missing,
+  );
+  assert.equal(pending.selectedProviderUnavailable, false);
+  assert.equal(pending.selection, selection);
+  assert.equal(pending.pendingStatus, "uncertain");
+});
+
 void test("active execution steers selection; a blocked run locks without steering it", () => {
   const active = deriveChatStatus(
     { ...chat, knownExecutionId: executionId },

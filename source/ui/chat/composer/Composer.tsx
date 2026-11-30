@@ -6,6 +6,7 @@ import { IconButton } from "../../controls/IconButton.tsx";
 import { composerSubmissionState } from "./ComposerSubmission.ts";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
 import type { ModelPickerOption } from "../../providers/models/ModelPicker.tsx";
+import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
 import { ComposerControls } from "./ComposerControls.tsx";
 import { ReasoningPicker } from "./ReasoningPicker.tsx";
 
@@ -30,8 +31,8 @@ interface ComposerProps {
   onRetryModels?: (() => void) | undefined;
   onSetUpProvider: () => void;
   reasoningEffort: string | null;
-  reasoningOptions: readonly string[];
-  onReasoningChange: (effort: string | null) => void;
+  reasoningOptions: readonly ReasoningEffort[];
+  onReasoningChange: (effort: ReasoningEffort) => void;
   selectionLocked: boolean;
   configurationPending: boolean;
   canSend: boolean;
@@ -189,7 +190,7 @@ export function Composer({
                 disabled={locked}
               />
             )}
-            {hasProviders !== false && (
+            {hasProviders !== false && reasoningOptions.length > 0 && (
               <ReasoningPicker
                 effort={reasoningEffort}
                 options={reasoningOptions}

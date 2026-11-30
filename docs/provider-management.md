@@ -245,8 +245,13 @@ ChatGPT function declarations use the permitted `urd` namespace; this is offline
 qualification, not live tool/discovery qualification. Unsupported content/options are
 rejected rather than silently omitted, including named speakers, hosted tools, raw option
 factories and explicit strict-function schema settings on the plan namespace path.
-Protocol support for a reasoning effort does not establish support by a particular model;
-current ID/name catalogs leave that compatibility unknown. No model-name heuristic fills it in.
+Protocol support for a reasoning effort does not establish support by a particular model.
+For Copilot, the picker and request layer use only efforts advertised by that model that
+its selected transport can send. If the selected effort is unavailable, use High when
+supported, otherwise the first supported choice in picker order. With no supported choices,
+there is no picker or explicit effort in the request. This includes Copilot's Anthropic
+Messages transport, which does not send a thinking configuration. Other providers' ID/name
+catalogs leave effort compatibility unknown; no model-name heuristic fills it in.
 
 Catalog reads resolve known OpenAI, Anthropic and Google model identities centrally; unknown
 models remain family `other`. Official OpenAI and ChatGPT connections are OpenAI, Copilot uses

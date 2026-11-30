@@ -26,11 +26,11 @@ export interface ModelOption {
   reasoningEfforts?: readonly ReasoningEffort[];
 }
 
-export function selectModelOption(option: ModelOption, effort: string | null): LlmSelection {
-  const reasoningEffort = option.reasoningEfforts
-    ? preferredReasoningEffort(option.reasoningEfforts, effort)
-    : effort;
-  return { ...option.selection, reasoningEffort };
+export function selectModelOption(option: ModelOption, effort?: string | null): LlmSelection {
+  return {
+    ...option.selection,
+    reasoningEffort: preferredReasoningEffort(option.reasoningEfforts, effort),
+  };
 }
 
 export interface ModelCatalogRead {
@@ -137,9 +137,7 @@ function mapModels(
             : (model.family ?? "other"),
         supportsImages,
         contextWindow: modelSettings?.contextWindow ?? model.contextWindow ?? null,
-        reasoningEffort: reasoningEfforts
-          ? preferredReasoningEffort(reasoningEfforts, null)
-          : "high",
+        reasoningEffort: preferredReasoningEffort(reasoningEfforts, null),
         ...(modelApi == null ? {} : { modelApi }),
       },
       ...(reasoningEfforts ? { reasoningEfforts } : {}),

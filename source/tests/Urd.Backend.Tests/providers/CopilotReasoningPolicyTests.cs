@@ -21,16 +21,19 @@ public sealed class CopilotReasoningPolicyTests {
       Assert.True(store.Providers.SaveCatalog(connection.Id, state.Generation, new(connection.Id, DateTimeOffset.UtcNow, [
         new("preserve", "Preserve", Api: LlmApi.OpenAIResponses, ReasoningEfforts: ["high", "low"]),
         new("fallback", "Fallback", Api: LlmApi.OpenAIResponses, ReasoningEfforts: ["xhigh", "medium"]),
-        new("messages", "Messages", Api: LlmApi.AnthropicMessages, ReasoningEfforts: ["high"])
+        new("messages", "Messages", Api: LlmApi.AnthropicMessages, ReasoningEfforts: ["high"]),
+        new("no-efforts", "No efforts", Api: LlmApi.OpenAIResponses)
       ])));
       var preferences = new PreferenceManager(store);
       preferences.SetBucketModels(ModelBucket.Small, [new(connection.Id, "preserve", "low"),
-          new(connection.Id, "fallback", "high"), new(connection.Id, "messages", "high")]);
+          new(connection.Id, "fallback", "high"), new(connection.Id, "messages", "low"),
+          new(connection.Id, "no-efforts")]);
       var selector = new ModelSelector(manager);
       IReadOnlyList<LlmSelection> selections = await selector.ListBucketSelectionsAsync(ModelBucket.Small, preferences.Read(), null, default);
       Assert.Equal("low", Assert.Single(selections, item => item.ModelId == "preserve").ReasoningEffort);
       Assert.Equal("medium", Assert.Single(selections, item => item.ModelId == "fallback").ReasoningEffort);
-      Assert.Null(Assert.Single(selections, item => item.ModelId == "messages").ReasoningEffort);
+      Assert.Equal("low", Assert.Single(selections, item => item.ModelId == "messages").ReasoningEffort);
+      Assert.Equal("high", Assert.Single(selections, item => item.ModelId == "no-efforts").ReasoningEffort);
       Assert.Equal("high", preferences.Read().ModelChoices.Small.Single(item => item.ModelId == "fallback").ReasoningEffort);
     } finally {
       await manager.ShutdownAsync();

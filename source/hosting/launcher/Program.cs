@@ -29,14 +29,13 @@ internal static class Program {
     try {
       if (!OperatingSystem.IsWindows())
         throw new InvalidOperationException("This launcher requires Windows.");
-      if (args.Any(arg => arg is not "--no-open" and not "--no-tray" and not "--staged") || args.Distinct().Count() != args.Length)
-        throw new ArgumentException("Usage: Start.exe [--no-open] [--no-tray] [--staged]");
-
+      var options = LauncherOptions.Parse(args);
       string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
       string custom = Path.Combine(root, "custom", "app", "Urd.Server.exe");
-      string executable = args.Contains("--staged", StringComparer.Ordinal) || File.Exists(custom)
+      string executable = options.Staged || File.Exists(custom)
           ? custom : Path.Combine(root, "app", "Urd.Server.exe");
-      string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToUpperInvariant())));
+      string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+          Path.TrimEndingDirectorySeparator(options.DataRoot).ToUpperInvariant())));
       string pipeName = "urd-" + key;
       using var mutex = new Mutex(false, @"Local\urd-launch-" + key);
       bool acquired = false;
@@ -60,7 +59,7 @@ internal static class Program {
             RedirectStandardError = true, RedirectStandardOutput = true, RedirectStandardInput = true
           };
           start.ArgumentList.Add("--data-root");
-          start.ArgumentList.Add(Path.Combine(root, "data"));
+          start.ArgumentList.Add(options.DataRoot);
           start.ArgumentList.Add("--port");
           start.ArgumentList.Add("0");
           start.ArgumentList.Add("--launcher-pipe");
@@ -69,7 +68,7 @@ internal static class Program {
             start.ArgumentList.Add("--git-bash");
             start.ArgumentList.Add(portableBash);
           }
-          if (args.Contains("--no-tray", StringComparer.Ordinal))
+          if (options.NoTray)
             start.ArgumentList.Add("--no-tray");
           // Process.Start redirects the server streams but Windows can also inherit the
           // caller's original pipe handles. Keep those private so callers see EOF on exit.
@@ -91,7 +90,7 @@ internal static class Program {
           if (origin is null)
             throw new TimeoutException("Urd server did not become ready. Check the server log in the data folder; it may still be starting.");
         }
-        if (noOpen)
+        if (options.NoOpen)
           Console.WriteLine(origin.GetLeftPart(UriPartial.Authority));
         else
           Process.Start(new ProcessStartInfo(origin.AbsoluteUri) { UseShellExecute = true });
@@ -130,7 +129,7 @@ internal static class Program {
     using Process process = Process.GetProcessById(checked((int)id));
     string? image = process.MainModule?.FileName;
     if (!string.Equals(image, executable, StringComparison.OrdinalIgnoreCase))
-      throw new InvalidOperationException("Another app generation is running for this copy. Stop it before switching builds.");
+      throw new InvalidOperationException("Another app generation is using this profile. Stop it before switching builds.");
     using var reader = new StreamReader(pipe, Encoding.UTF8);
     string line = reader.ReadLine() ?? throw new InvalidOperationException("The Urd server returned no address.");
     using JsonDocument response = JsonDocument.Parse(line);

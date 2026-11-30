@@ -29,7 +29,7 @@ verification to date, and how to resume on another machine.
 - **Return or stop:** use the tray's **Open Urd** to get back to the same chats or **Stop Urd**
   to stop the backend. Closing the browser or VS Code leaves work running.
 - **Open an existing Windows copy in VS Code:** tray → **Open in VS Code**. On first
-  use, add the Urd sidebar if needed and open it to this copy's chats. After that, the same menu
+  use, add the Urd sidebar if needed and open it to the per-user profile's chats. After that, the same menu
   item just opens the sidebar. No Marketplace visit and no second Urd install, including when
   Urd was installed through a Windows installer. From the sidebar, reuse the selected copy or
   start it if stopped; if there are multiple copies, let the user choose and remember the
@@ -39,29 +39,34 @@ verification to date, and how to resume on another machine.
   portable download again). Open its included `source/` directly in an editor. Run **Build**
   (for example, double-click `Build.cmd`), which gets missing pinned build tools and stages the
   result without replacing the running build. Explicitly run the staged build (for example,
-  `Run Staged Build.cmd`). The custom copy starts with its own data; later rebuilds preserve
-  that copy's data, subject to the supported schema range.
+  `Run Staged Build.cmd`). The custom build uses the same per-user profile as other normal launches;
+  later rebuilds preserve it, subject to the supported schema range. Stop the current build before
+  switching. Use an explicit temporary `--data-root` for isolated tests.
 - **Share:** run **Package** (for example, `Package.cmd`) to produce a shareable download with
   the runnable app, the exact source it was built from, and the build recipe. No Git workflow,
   hosted build, official signing key or upload is required. The recipient uses the same start
   flow. Never include chats, settings, sign-ins or caches.
 
-Keep the same logical layout across platforms: runnable app, directly editable source, and
-copy-local persistent data kept outside generated and packaged inputs. The runtime and launcher
-can differ by OS and CPU; a Windows `.exe` is not a cross-platform distribution format. ZIP is
-for the portable Windows trial. The installer trial wraps that ZIP with Inno Setup. Public update
-delivery remains open. Qualify the trial's PortableGit fallback on a clean machine.
+Keep the same logical layout across platforms: runnable app, directly editable source, and one
+per-user profile in OS storage kept outside generated and packaged inputs. Build-folder `data/`
+directories are not used. The runtime and launcher can differ by OS and CPU; a Windows `.exe` is not
+a cross-platform distribution format. ZIP is for the portable Windows trial. The installer trial wraps
+that ZIP with Inno Setup. Public update delivery remains open. Qualify the trial's PortableGit fallback on a clean machine.
 The VS Code sidebar is bundled with new Windows builds; older private ZIPs and installed
 copies do not gain it automatically.
 
 ## Run the portable trial
 
 1. From an integrated source copy on Windows x64, run `Package.cmd`. It puts a ZIP in `builds/`; no separate Build is needed. `Build.cmd` and `Package.cmd` return without waiting for a key. If the window closes, the output or failure is in the copy's `builds/logs/`, named by action and time.
-2. Extract the ZIP somewhere writable and double-click `Start.exe`. Data belongs to that folder
-   under `data/`. Repeat launches reopen that copy. Check `data/server.log` if startup fails.
+2. Extract the ZIP somewhere writable and double-click `Start.exe`. Normal launches use
+   `%LOCALAPPDATA%\Urd\profile`; build-folder `data/` is ignored. Repeat launches reopen that copy.
+   Check `%LOCALAPPDATA%\Urd\profile\server.log` if startup fails. For an isolated trial, pass
+   `--data-root` with a fresh absolute temporary directory.
 3. To try changes, edit the extracted `source/` and run `Build.cmd`. Stop that copy from the
-   tray, then run `Run Staged Build.cmd` to switch to the staged build. `Start.exe` reopens it
-   on subsequent launches. `Package.cmd` builds a new ZIP from a fresh capture of the edits.
+   tray, then run `Run Staged Build.cmd` to switch to the staged build. With an isolated profile,
+   pass `-DataRoot <path>` to that command and `--data-root <path>` to subsequent `Start.exe`
+   launches. Otherwise `Start.exe` reopens the custom build with the normal per-user profile.
+   `Package.cmd` builds a new ZIP from a fresh capture of the edits.
 
 The launcher prefers installed Git for Windows; otherwise it attempts to provision pinned
 PortableGit in the per-user cache. Build and Package also get missing pinned build tools there.
@@ -70,9 +75,9 @@ performance still need qualification.
 
 ### Open the same copy in VS Code
 
-On Windows with stable desktop VS Code installed, use **Open in VS Code** in the running copy's tray. The first time, Urd installs its bundled `app/vscode/urd.vsix` into VS Code if `urd.urd` is absent. Repeat opens use the installed extension; they do not replace it with a different copy's version. The installer and ordinary Urd startup do not install an editor extension. If VS Code asks whether to open the Urd URI, approve it only if you just used the tray action.
+On Windows with stable desktop VS Code installed, use **Open in VS Code** in the running copy's tray. The first time, Urd installs its bundled `app/vscode/urd.vsix` into VS Code if `urd.urd` is absent. Repeat opens use the installed extension; they do not replace it with a different copy's version. The installer and ordinary Urd startup do not install an editor extension. The tray handoff is available only with the normal per-user profile; an isolated `--data-root` test host omits it so a later editor launch cannot accidentally select the normal profile. If VS Code asks whether to open the Urd URI, approve it only if you just used the tray action.
 
-From the sidebar, **Choose Copy** selects a trusted local folder containing `Start.exe`. **Open** uses that launcher to start or reuse the selected copy, just as on the desktop. Chats belong to that copy, not to the editor window or its workspace folder. Closing the editor does not stop Urd. No LAN access is needed.
+From the sidebar, **Choose Copy** selects a trusted local folder containing `Start.exe`. **Open** uses that launcher to start or reuse the selected copy, just as on the desktop. Chats belong to the per-user profile, not to the selected copy, editor window or workspace folder. Stop a running build before opening a different copy with the same profile. Closing the editor does not stop Urd. No LAN access is needed.
 
 ## 1. Take a candidate after active work lands
 
@@ -93,8 +98,8 @@ From the sidebar, **Choose Copy** selects a trusted local folder containing `Sta
   and applicable licenses/notices. Account for third-party distribution obligations. Custom
   packages must carry the edits, additions and deletions they were built from without requiring Git.
 - Keep application data, credentials, logs, previous packages and build/cache outputs out of
-  the source payload. Keep persisted data outside generated outputs and package inputs. A new
-  custom copy starts with separate data; a clean/rebuild of the same copy preserves its data.
+  the source payload. Keep persisted data outside generated outputs and package inputs. Normal
+  launches of every custom copy use the per-user profile; builds never import copy-local data.
 - On a clean Windows machine without .NET, Git or build tools, launch the package from a writable
   folder with spaces. Confirm first-run Git setup, automatic browser opening, repeat launch into
   the same copy, tray Open/Stop and clean restart. Repeat on a machine with Git already installed
@@ -104,8 +109,8 @@ From the sidebar, **Choose Copy** selects a trusted local folder containing `Sta
 - From a fresh custom copy, make a visible edit. Confirm Build does not replace the running app,
   then run the staged build explicitly. Package it, extract it on another machine, verify that
   behavior and source match, and rebuild it without the original checkout. Confirm that the
-  original copy is unchanged, that a rebuild preserves the custom copy's data, and that the
-  redistributed copy starts without that data. No offline or bit-for-bit rebuild is promised.
+  original copy is unchanged, that sequential rebuilds use the same per-user profile, and that
+  packaging never includes it. No offline or bit-for-bit rebuild is promised.
 
 ## 3. Measure that same candidate locally
 

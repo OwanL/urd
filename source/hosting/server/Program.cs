@@ -49,7 +49,8 @@ internal static class Program {
           origin = origin.GetLeftPart(UriPartial.Authority)
         }));
         if (options.ShowTray && OperatingSystem.IsWindowsVersionAtLeast(6, 1)) {
-          VsCodeSidebar? sidebar = options.LauncherPipe is null ? null : VsCodeSidebar.ForCopy(options.DataRoot, AppContext.BaseDirectory);
+          VsCodeSidebar? sidebar = options.LauncherPipe is null ? null
+              : VsCodeSidebar.ForCopy(AppContext.BaseDirectory, options.DataRoot);
           tray = ServerTray.Show(options.DataRoot, origin, lanHosting, stopping.Cancel, sidebar, stopping.Token);
         }
       }, stopping.Token, warmInstructions: true, installBitwarden: true);

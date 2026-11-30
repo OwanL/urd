@@ -11,16 +11,19 @@ public sealed class VsCodeSidebarTests {
   [InlineData(true, true)]
   public async Task OpenUsesCurrentRuntimeAndInstallsOnlyWhenMissing(bool staged, bool installed) {
     using var temp = new TemporaryDatabase();
-    string root = Path.GetDirectoryName(temp.Path)!;
-    string data = Path.Combine(root, "data");
+    string parent = Path.GetDirectoryName(temp.Path)!;
+    string root = staged ? parent : Path.Combine(parent, "custom");
+    string local = Path.Combine(parent, "local");
+    string profile = Path.Combine(local, "Urd", "profile");
     string runtime = staged ? Path.Combine(root, "custom", "app") : Path.Combine(root, "app");
     Directory.CreateDirectory(Path.Combine(runtime, "vscode"));
     string extension = Path.Combine(runtime, "vscode", "urd.vsix");
     await File.WriteAllTextAsync(extension, "test");
-    Assert.Null(VsCodeSidebar.ForCopy(data, runtime));
+    Assert.Null(VsCodeSidebar.ForCopy(runtime, profile, local));
     await File.WriteAllTextAsync(Path.Combine(root, "Start.exe"), "test");
-    Assert.Null(VsCodeSidebar.ForCopy(data, Path.Combine(root, "staged", "app")));
-    VsCodeSidebar sidebar = Assert.IsType<VsCodeSidebar>(VsCodeSidebar.ForCopy(data, runtime));
+    Assert.Null(VsCodeSidebar.ForCopy(Path.Combine(root, "staged", "app"), profile, local));
+    VsCodeSidebar sidebar = Assert.IsType<VsCodeSidebar>(VsCodeSidebar.ForCopy(runtime, profile, local));
+    Assert.Null(VsCodeSidebar.ForCopy(runtime, Path.Combine(parent, "isolated"), local));
     var calls = new List<string[]>();
     await sidebar.OpenAsync(root, (args, _) => {
       calls.Add(args);

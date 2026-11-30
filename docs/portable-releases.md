@@ -11,13 +11,20 @@ try or share the result. These are qualification targets, not three supported re
 | Linux | Application menu and normal uninstall on the supported desktop; no desktop required to serve the web UI. | Native glibc x64 build recipe; foreground launcher, no desktop registration. |
 
 The runnable app, the user's editable source, generated builds and durable profiles are separate concerns.
-A portable copy can keep these in one writable folder. An installer must not require editing a system
-package directory or signed bundle. Likewise, uninstall must not remove the user's edits or profile.
-Trying a new release alongside an old one starts with separate data; no command here migrates a profile,
-opens the old database with a newer build, or automatically merges Git branches. To review
-customizations or bring commits to a newer release, use the [local source repository](source-tracking.md)
-that comes in each new package. It has no configured remote. Windows setup uses a separate
-per-user folder per release. Unix installed locations and profile transfer are not yet implemented. The browser and future VS Code sidebar should attach to the same backend.
+Normal launches from every copy share one per-user profile: `%LOCALAPPDATA%\Urd\profile` on Windows,
+`${XDG_DATA_HOME:-$HOME/.local/share}/urd/profile` on Linux, and
+`$HOME/Library/Application Support/Urd/profile` on macOS. A copy's own `data/` directory is ignored;
+no command migrates, imports or merges it. Tests and isolated trials must pass an absolute
+`--data-root` naming a fresh temporary directory to `Start.exe` or `Start.sh`.
+
+Different builds can use the per-user profile sequentially, subject to the supported schema range.
+Only one host may own it at a time; stop the current build before switching. Simultaneous independent
+hosts on one profile are unsupported. An installer must not require editing a system package directory
+or signed bundle, and uninstall must not remove the user's edits or profile. To review customizations
+or bring commits to a newer release, use the [local source repository](source-tracking.md) that comes
+in each new package. It has no configured remote. Windows setup uses a separate per-user application
+folder per release. Unix installed locations are not yet implemented. The browser and VS Code sidebar
+attach to the same backend.
 
 ## Build a release set
 
@@ -57,9 +64,10 @@ share that edited native copy. They intentionally don't require a clean maintain
 3. Edit the extracted `source/` (for a visible test, change the title in `source/ui/index.html`).
    Run `./Build.sh`. Build and Package reuse the pinned tools if available or fetch them into the
    user's cache. A cold build requires internet access. SDK/tool caches aren't part of the package.
-4. Open the newly printed folder under `builds/` and run **its** `Start.sh`. Each staged folder has
-   the built app, matching editable source and its own `data/`. The old backend, edits and data stay
-   where they are, including when both versions are running. To share edits, run `./Package.sh`
+4. Stop the old backend, then open the newly printed folder under `builds/` and run **its** `Start.sh`.
+   The staged folder has the built app and matching editable source. It uses the same per-user profile
+   as other normal launches; its own `data/` is ignored. For an isolated trial, pass
+   `--data-root` with a fresh absolute temporary directory. To share edits, run `./Package.sh`
    from the copy containing them, not from another checkout.
 
 ## Qualification so far

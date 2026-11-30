@@ -1,9 +1,17 @@
-param([switch]$NoOpen, [switch]$NoTray)
+param([switch]$NoOpen, [switch]$NoTray, [string]$DataRoot)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ($null -eq $DataRoot) {
+  if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { throw 'LOCALAPPDATA is required to locate the Urd profile.' }
+  $DataRoot = Join-Path $env:LOCALAPPDATA 'Urd/profile'
+}
+if (-not [IO.Path]::IsPathRooted($DataRoot) -or $DataRoot -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') {
+  throw 'DataRoot must be a fully qualified path.'
+}
+$DataRoot = [IO.Path]::GetFullPath($DataRoot)
 $staged = Join-Path $root 'staged'
 $custom = Join-Path $root 'custom'
-$lockPath = Join-Path $root 'data/urd.lock'
+$lockPath = Join-Path $DataRoot 'urd.lock'
 $temporaryLauncher = Join-Path $root ('Urd-staged-launch-' + [guid]::NewGuid().ToString('N') + '.exe')
 $next = Join-Path $root ('.custom-next-' + [guid]::NewGuid().ToString('N'))
 $previous = Join-Path $root ('.custom-previous-' + [guid]::NewGuid().ToString('N'))
@@ -16,9 +24,9 @@ try {
       $lock = [IO.File]::Open($lockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
       $lock.Dispose()
     } catch [IO.IOException] {
-      throw 'Urd is running and holds data/urd.lock. Stop it before activating a staged build.'
+      throw "Urd is running and holds $lockPath. Stop it before activating a staged build."
     } catch {
-      throw "Cannot verify data/urd.lock; refusing to activate: $($_.Exception.Message)"
+      throw "Cannot verify $lockPath; refusing to activate: $($_.Exception.Message)"
     }
   }
 
@@ -73,7 +81,7 @@ try {
   }
 
   # Run a root-level copy so the launcher can continue resolving custom/app.
-  $arguments = @('--staged')
+  $arguments = @('--staged', '--data-root', $DataRoot)
   if ($NoOpen) { $arguments += '--no-open' }
   if ($NoTray) { $arguments += '--no-tray' }
   & $temporaryLauncher @arguments

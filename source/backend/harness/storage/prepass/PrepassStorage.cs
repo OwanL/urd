@@ -174,7 +174,7 @@ internal sealed class PrepassStorage(Database database) {
     string selectionJson = LlmSelectionJson.Write(model.Selection)!;
 
     return database.Write(transaction => {
-      Guid boundaryId = category == "title" ? Guid.Empty : CurrentBoundary(transaction, parent);
+      Guid boundaryId = category == "title" ? Guid.Empty : CurrentBoundary(database, transaction, parent);
       int changed = database.Execute(transaction, $"""
         UPDATE session_prepass_details SET llm_selection_json = $selection, used_session_model = $used
         WHERE session_id = $session AND run_id = $run AND boundary_id = $boundary AND category = $category
@@ -205,7 +205,7 @@ internal sealed class PrepassStorage(Database database) {
       return new(true, pendingOutput, pendingReasoning);
 
     return database.Write<PrepassPreviewWrite>(transaction => {
-      Guid boundaryId = category == "title" ? Guid.Empty : CurrentBoundary(transaction, parent);
+      Guid boundaryId = category == "title" ? Guid.Empty : CurrentBoundary(database, transaction, parent);
       PreviewState? current = database.QuerySingleOrDefault(transaction, """
         SELECT d.output_text, d.reasoning_text, d.output_truncated, d.reasoning_truncated,
             r.stopping, r.outcome, r.history_revision = $revision AND s.history_revision = $revision AS current_revision
@@ -310,7 +310,7 @@ internal sealed class PrepassStorage(Database database) {
         ("$results", resultsJson), ("$error", error)));
   }
 
-  private Guid CurrentBoundary(SqliteTransaction transaction, ExecutionIdentity parent) =>
+  internal static Guid CurrentBoundary(Database database, SqliteTransaction transaction, ExecutionIdentity parent) =>
       database.QuerySingleOrDefault<Guid?>(transaction, """
         SELECT COALESCE((SELECT compaction_id FROM session_compactions
             WHERE session_id = $session AND history_revision = $revision ORDER BY ordinal DESC LIMIT 1),
@@ -318,7 +318,7 @@ internal sealed class PrepassStorage(Database database) {
         """, row => row.Guid("boundary"), ("$session", parent.SessionId), ("$revision", parent.HistoryRevision))
           ?? Guid.Empty;
 
-  private static string? CategoryForPurpose(string purpose) => purpose switch {
+  internal static string? CategoryForPurpose(string purpose) => purpose switch {
     "pruning.tools" => "tools",
     "pruning.skills" => "skills",
     "pruning.instructions" => "instructions",

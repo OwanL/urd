@@ -58,6 +58,15 @@ internal sealed class LlmResponseWriter {
 
   internal Task FlushAsync() => SaveChunkAsync(isFinal: false);
 
+  internal void Reset() {
+    responseId = Guid.NewGuid();
+    chunkIndex = 0;
+    chunk.Clear();
+    chunkUtf8Bytes = 0;
+    pendingHighSurrogate = null;
+    FlushDelay = null;
+  }
+
   // Reserves the call after closing the current text run; later text gets a new identity.
   internal async Task RecordToolCallAsync(string callId, string? name) {
     if (pendingHighSurrogate is not null)

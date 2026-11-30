@@ -72,7 +72,8 @@ public sealed class AuxiliaryRecordingTests {
       };
       LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client, input, options, request,
           async chunk => Assert.True(await recorder.RecordOutputAsync(chunk)),
-          async (id, name) => Assert.True(await recorder.RecordToolCallAsync(request, id, name)), CancellationToken.None);
+          async (id, name) => Assert.True(await recorder.RecordToolCallAsync(request, id, name)),
+          async () => Assert.True(await recorder.RetractResponseAsync(request)), CancellationToken.None);
       Assert.Null(response.Failure);
       Assert.True(await recorder.CompleteRequestAsync(new(request, ExecutionOutcome.Completed,
           ToolCalls: response.ToolCalls, Usage: response.Usage, ProviderResponse: response.ProviderResponse)));

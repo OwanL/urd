@@ -117,9 +117,10 @@ capped at 1 MiB. Provider entries distinguish HTTP from WebSocket, include the r
 stage, and record an HTTP status only if one was received. If available, they include
 safe exception categories such as DNS failure or connection reset. ChatGPT WebSocket
 failures record whether the socket was reused and the numeric peer close code when
-available, not the close reason. A dropped socket records whether Urd will retry on HTTPS
-or skip the retry because the model stream already started. A `provider-recovery` entry
-with the same recovery ID records whether the HTTPS request succeeded, failed or was cancelled.
+available, not the close reason. A dropped socket records whether Urd will retry on HTTPS.
+After partial output, that requires a consumer that can retract the failed attempt. A
+`provider-recovery` entry with the same recovery ID records whether the HTTPS recovery
+succeeded, failed or was cancelled.
 The log does not contain request bodies, chat text, headers, URLs, or provider exception
 messages. It cannot see requests that never reach Urd, including browser-side connection failures.
 Ctrl+C requests graceful shutdown. The run returns successfully only after its HTTP
@@ -299,7 +300,11 @@ its content reader still fetches body data separately. First output, new rows, c
 settlement use the existing bounded reads. Historical windows with the tail outside the window
 retain their geometry until the next seek or structural refresh, since earlier source anchors do
 not move. A conflicting extent permits one repair read per structural version; normal retry and
-reconnect still work after a failed repair.
+reconnect still work after a failed repair. Retracting a provisional provider response publishes
+an ordinary structural change after the retraction commits, plus discard notices for affected tool
+drafts. The structural watermark survives coalescing with replacement output. A bounded reread
+removes the old rows and their content identities without changing the history revision. A
+missing position for a saved viewport anchor allows the browser to reopen at the latest row.
 
 `session-created` events are discovery hints. The host-wide `workspace-tabs-changed` event is a
 coalesced invalidation emitted after a committed layout change, creation or closure. It carries

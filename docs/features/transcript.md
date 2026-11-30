@@ -58,8 +58,11 @@ regrouped into all text then all calls. Where a provider cannot expose ordering,
 fabricate it. Pending user input is separate from conversation history until Urd starts
 sending a request containing it. A subsequent request failure leaves it in the conversation
 with the failure, not automatically back in the queue; dispatch does not prove the model
-consumed it. Pending cancellation/recovery presentation and the exact observable promotion
-boundary still need care without weakening durable input receipts.
+consumed it. When a transient provider failure is retried, Urd retracts the attempt's
+provisional assistant output without deleting the input or earlier completed turns. The
+replacement streams under fresh message identities within the same history revision.
+Pending cancellation/recovery presentation and the exact observable promotion boundary
+still need care without weakening durable input receipts.
 
 Provider-supplied partial tool arguments can appear as provisional `tool-draft` updates
 before execution. They are not durable calls, may be incomplete JSON and do not authorize

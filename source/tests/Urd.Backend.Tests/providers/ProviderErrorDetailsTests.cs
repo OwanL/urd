@@ -9,6 +9,36 @@ using Xunit;
 namespace Urd.Backend.Tests.Providers;
 
 public sealed class ProviderErrorDetailsTests {
+  [Theory]
+  [InlineData(400, "Permanent")]
+  [InlineData(401, "Permanent")]
+  [InlineData(408, "Transient")]
+  [InlineData(429, "Transient")]
+  [InlineData(500, "Transient")]
+  [InlineData(503, "Transient")]
+  [InlineData(529, "Transient")]
+  public void HttpClassificationUsesStatus(int status, string kind) {
+    var error = ProviderOperationException.FromHttpError(status, null, null, null, null, TimeSpan.FromSeconds(4), null);
+    Assert.Equal(kind, error.FailureKind.ToString());
+    Assert.Equal(kind == "Transient" ? TimeSpan.FromSeconds(4) : null, error.RetryAfter);
+  }
+
+  [Fact]
+  public void QuotaAndCleanupAreNeverTransient() {
+    Assert.Equal(ProviderFailureKind.Quota,
+        ProviderOperationException.FromHttpError(429, "insufficient_quota", null, null, null, null, null).FailureKind);
+    Assert.Equal(ProviderFailureKind.Transient, ProviderOperationException.StreamInterrupted().FailureKind);
+    Assert.Equal(ProviderFailureKind.Transient, ProviderOperationException.Timeout("timeout").FailureKind);
+    Assert.Equal(ProviderFailureKind.Permanent, ProviderOperationException.Timeout("timeout", cleanupFailed: true).FailureKind);
+    var invalid = ProviderOperationException.FromProviderError(new HttpRequestException("outer",
+        new ResponsesSocketStream.ReceiveException(ResponsesSocketStream.ReceiveFailure.InvalidEvent)), socketTransport: true);
+    Assert.Equal(ProviderFailureKind.Permanent, invalid.FailureKind);
+    Assert.False(invalid.IsSocketConnectionLost);
+    var transport = ProviderOperationException.FromProviderError(new IOException());
+    Assert.Equal(ProviderFailureKind.Transient, transport.FailureKind);
+    Assert.Equal(ProviderFailureKind.Permanent, ProviderOperationException.FromCleanupFailure(transport).FailureKind);
+  }
+
   [Fact]
   public async Task HttpProviderMessageIsRetainedAfterKnownCredentialsAreRedacted() {
     const string message = "provider echoed api-key-secret access-token-secret refresh-token-secret id-token-secret nonce-secret";
@@ -46,6 +76,7 @@ public sealed class ProviderErrorDetailsTests {
     });
 
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
+    Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
     Assert.Contains("stream echoed", error.Message);
     Assert.Contains("[redacted]", error.Message);
     Assert.DoesNotContain("api-key-secret", error.Message);

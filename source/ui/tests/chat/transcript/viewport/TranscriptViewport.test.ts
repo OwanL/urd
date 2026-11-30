@@ -276,6 +276,40 @@ void test("same-revision geometry rejects stale append and estimate versions", (
   assert.equal(duplicateVersion.scrollAdjustment, 0);
 });
 
+void test("structural retraction discards measurements and replaces an out-of-range anchor", () => {
+  const viewport = new TranscriptViewport(geometry(3, 1, 300, [0, 1, 2], 1));
+  viewport.recordUserScroll(anchor(2), false);
+  viewport.recordMeasurement(measurement(0, 0, 100, 150));
+  const update = viewport.updateGeometry(geometry(2, 1, 200, [0, 1], 2), anchor(1), true);
+  assert.deepEqual(update.anchor, anchor(1));
+  assert.equal(update.scrollAdjustment, -150);
+  assert.equal(viewport.snapshot().measurementCount, 0);
+  assert.equal(viewport.recordMeasurement(measurement(0, 0, 100, 150)).accepted, false);
+});
+
+void test("structural replacement at the same rank invalidates stale geometry", () => {
+  const viewport = new TranscriptViewport(geometry(2, 1, 200, [0, 1], 1));
+  viewport.recordUserScroll(anchor(1), false);
+  viewport.recordMeasurement(measurement(0, 0, 100, 150));
+  const next = geometry(2, 1, 200, [0, 1], 2);
+  const replacement = { ...entry(1), entryId: "replacement" };
+  const fallback = { ...anchor(1), entry: replacement };
+  const update = viewport.updateGeometry(
+    {
+      ...next,
+      weightedPositions: next.weightedPositions.map((position) =>
+        position.rank === 1 ? { ...position, entry: replacement } : position,
+      ),
+    },
+    fallback,
+    true,
+  );
+  assert.deepEqual(update.anchor, fallback);
+  assert.equal(update.scrollAdjustment, -50);
+  assert.equal(viewport.snapshot().measurementCount, 0);
+  assert.equal(viewport.recordMeasurement(measurement(1, 0, 100, 200)).accepted, false);
+});
+
 void test("refreshes bounded position windows without invalidating measurements or follow state", () => {
   const viewport = new TranscriptViewport(geometry(10, 1, 1_000, [0, 3, 9], 4));
   const visible = anchor(5);

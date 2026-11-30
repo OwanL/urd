@@ -114,6 +114,12 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     return true;
   }
 
+  internal Task<bool> RetractResponseAsync(Guid requestId, ToolDraftBuffer? drafts = null) =>
+    RecordChangeAsync(() => store.LlmResponses.DiscardProvisionalResponse(Identity, requestId), afterSave: () => {
+      drafts?.Reset();
+      imageImports.CloseResponse();
+    });
+
   internal Task<bool> CompleteRequestAsync(LlmRequestResult outcome, ToolDraftBuffer? drafts = null) =>
     RecordChangeAsync(() => store.LlmResponses.CompleteRequest(Identity, outcome),
       allowStopping: outcome.Outcome != ExecutionOutcome.Completed, afterSave: () => {
@@ -194,7 +200,15 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
       AuxiliaryModelResolution model, IReadOnlyList<ChatMessage> input, IReadOnlyList<AIFunctionDeclaration> tools) {
     bool created = await RecordChangeAsync(() => store.Prepass.RecordModel(Identity, purpose, model)
         && store.AuxiliaryConversations.Create(Identity, conversationId, purpose, model.Selection, input, tools));
-    return created ? new(this, store.AuxiliaryConversations, conversationId) : null;
+    return created ? new(this, store.AuxiliaryConversations, conversationId, purpose) : null;
+  }
+
+  internal (char? Output, char? Reasoning) ReadPendingPreview(string purpose) =>
+      (ReadPending(purpose, "output"), ReadPending(purpose, "reasoning"));
+
+  internal void RestorePendingPreview(string purpose, (char? Output, char? Reasoning) pending) {
+    SavePending(purpose, "output", pending.Output);
+    SavePending(purpose, "reasoning", pending.Reasoning);
   }
 
   private char? ReadPending(string purpose, string channel) =>

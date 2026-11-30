@@ -158,7 +158,7 @@ revoke the OAuth app's grant in GitHub if remote revocation is needed.
    first fetching a catalog.
 5. With separate approval, POST `/model-tests` once. The fixed short greeting prompt
    requests streaming output with `store:false`, no tools, conversation or generation
-   knobs. The shared HTTP 503 retry policy below applies. Only a positive native terminal
+   knobs. The diagnostic-only HTTP 503 retry policy below applies. Only a positive native terminal
    followed by stream cleanup counts as success. The preview is limited to 4096 characters;
    absent usage stays unknown. This is **not a spending cap** and does not create a saved chat.
 
@@ -203,26 +203,29 @@ received the request. Stop, disconnect and shutdown still cancel and drain owned
 Diagnostics retain their separate two-minute total limit. `GetResponseAsync` consumes the same
 guarded streaming path, not a second unvalidated implementation.
 
-A confirmed HTTP 429 before output retries the same model request, with jittered exponential
-backoff and no queue. Urd never retries earlier than `Retry-After` or starts another retry five
-minutes or more after the first rejection. The window does not cut off an active response. Known
-quota and billing failures, ambiguous stream errors and partial responses are not retried. Stop,
-credential or binding replacement, disconnect and shutdown cancel a retry wait. The active chat
-shows the countdown for its conversation request as live state; it is not saved or resumed after
-restart. Retries do not replay tool calls or switch providers.
+Conversations, prepasses and compaction retry transient inference failures on the same model:
+HTTP 5xx (including 529 overload), ordinary 429 rate limits, timeouts, connection resets and
+streams cut short before positive completion. Known quota and billing failures, authentication,
+invalid requests and content-policy rejections fail without retry. Context-length errors retain
+the existing compaction path. Unrecognized provider errors are not assumed transient, and an
+attempt whose stream cannot be cleaned up is not retried.
 
-Any model inference request that receives an explicit HTTP 503 before any stream event gets
-one retry after a random delay of 500–999 ms, or longer if `Retry-After` requires it. If
-`Retry-After` exceeds two seconds or the retry also returns a 503, the caller handles the failure
-as usual (for example, prepass falls back). The same rule applies to chat, compaction, prepass
-and model tests. This policy does not retry connection failures, partial streams, authentication or catalog reads.
+Retries use jittered exponential backoff with no queue and wait at least as long as `Retry-After`.
+Urd does not start a retry at or beyond five minutes from the first transient failure; this does
+not interrupt an active attempt. Stop, credential or binding replacement, disconnect and shutdown
+cancel a retry wait. The existing active-chat countdown is for ordinary rate limits only and is
+neither saved nor resumed. There is no provider-wide health or pause state yet.
 
-If a ChatGPT WebSocket drops before the model stream starts, Urd switches the current run
-to HTTPS and retries that model request once with the usual HTTP retry rules. The lost attempt may also have reached
-ChatGPT and counted against usage. Urd resends only model input, including any saved tool
-results; it does not rerun tools or submit a new chat message. After the stream has started,
-Urd keeps partial output and does not retry the request. The next eligible run in that chat
-uses HTTPS instead.
+Each retry reuses the logical request and exact input, including saved tool results. Urd retracts
+provisional text, reasoning previews and tool drafts from the failed attempt before sending again.
+The attempt contributes no tool effects or model history, but retries can duplicate billed work;
+usage accounting tracks provider exchanges separately. Compaction uses only the completed attempt's
+summary. After a ChatGPT WebSocket connection loss, the current run retries on HTTPS with full
+input rather than attempting to continue the lost socket's response, even after partial output.
+
+Model-test diagnostics keep their separate two-minute deadline and existing one short retry for
+an explicit HTTP 503 before stream output where supported. Catalog reads and credential lifecycle
+operations are not covered by the inference retry policy.
 
 ChatGPT maps system instructions to `developer` messages at the request boundary; the plan
 Responses endpoint rejects `system` messages. Saved starting context and other routes keep

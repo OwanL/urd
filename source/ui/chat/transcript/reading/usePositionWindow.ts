@@ -223,7 +223,7 @@ export function usePositionWindow({
         ? stored.anchor
         : null;
     const target = restore
-      ? { kind: "entry" as const, entry: restore.entry }
+      ? { kind: "persisted-entry" as const, entry: restore.entry }
       : { kind: "fraction" as const, historyRevision, fraction: 1 };
     void readWindow(target, 1);
   }, [

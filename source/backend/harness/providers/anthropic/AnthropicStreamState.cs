@@ -134,7 +134,8 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
   };
 
   internal ChatResponseUpdate Complete() {
-    if (!stopped || stopReason is not ("end_turn" or "stop_sequence" or "tool_use"))
+    if (!stopped) throw ProviderOperationException.StreamInterrupted();
+    if (stopReason is not ("end_turn" or "stop_sequence" or "tool_use"))
       throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
     if ((stopReason == "tool_use") != (calls.Count > 0) || requireCall && calls.Count == 0)
       throw Invalid("Anthropic stop reason does not match tool calls");

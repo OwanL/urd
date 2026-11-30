@@ -33,7 +33,7 @@ internal sealed class InferenceStreamProgress(ProviderCancellation stop, TimeSpa
     };
     string reason = $"Timed out waiting for {stage}.";
     if (cleanupFailed) reason += " Provider stream cleanup also failed.";
-    return new(ProviderFailure.ProviderUnavailable, reason);
+    return ProviderOperationException.Timeout(reason, cleanupFailed);
   }
 
   public override void Process(PipelineMessage message, IReadOnlyList<PipelinePolicy> pipeline, int currentIndex) {

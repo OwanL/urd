@@ -27,11 +27,14 @@ pending through model/client/context preparation. Just before
 `IChatClient.GetStreamingResponseAsync`, the guarded main-request transaction saves the local
 attempted marker, places assigned inputs and activates any new [context snapshot](context.md). If
 that commit fails, do not contact the provider; fence continuation. After a committed attempt, keep
-placed inputs and saved partial output; do not automatically requeue or resend them. Auxiliary
-contact is recorded separately. Exact receipt retries are different from retrying inference:
-confirmed no-output failures on qualified routes can permit inference retry within the same
-execution, without replaying tools; a dropped socket is not proof the provider never received the
-request.
+placed inputs; do not requeue them or admit another Send. Auxiliary contact is recorded separately.
+Exact receipt retries are different from retrying inference. A transient failure can retry the
+whole provider request on the same model, under the same request and execution identities. First
+close the failed attempt and retract its provisional output and tool reservations under the
+execution guard. Start the replacement with fresh response identities; retain earlier completed
+responses and tool results. Model context never includes retracted output. A failed retraction
+cannot authorize another attempt. A dropped stream is not proof the provider never received the
+request, so retries may duplicate provider work and charges, not tool effects.
 
 Authorize calls only after positive provider terminal success and provider cleanup. Parsed
 arguments, HTTP success, an item-complete event or clean EOF are insufficient. Keep authorization,

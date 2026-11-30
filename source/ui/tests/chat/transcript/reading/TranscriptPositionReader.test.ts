@@ -5,6 +5,7 @@ import type {
   TranscriptPositionWindow,
 } from "../../../../sessions/transcript/Messages.ts";
 import { TranscriptPositionReader } from "../../../../chat/transcript/reading/TranscriptPositionReader.ts";
+import { RequestError } from "../../../../http/RequestError.ts";
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -115,6 +116,57 @@ void test("reads entry and fraction targets only when requested", async () => {
   assert.equal(calls[1].fraction, 0.625);
   calls[1].response.resolve(sought);
   assert.equal(await fractionRead, sought);
+});
+
+void test("a missing persisted entry falls back to the latest window", async () => {
+  const { calls, client } = fakeClient();
+  const reader = new TranscriptPositionReader(client, "session-a");
+  const read = reader.read({ kind: "persisted-entry", entry });
+  calls[0]!.response.reject(new RequestError(404, null));
+  await Promise.resolve();
+  const fallback = calls[1];
+  assert.equal(fallback?.kind, "fraction");
+  if (fallback?.kind !== "fraction") assert.fail("Expected a fraction lookup");
+  assert.equal(fallback.historyRevision, 7);
+  assert.equal(fallback.fraction, 1);
+  assert.equal(fallback.signal, calls[0]!.signal);
+  const latest = positionWindow(7);
+  fallback.response.resolve(latest);
+  assert.equal(await read, latest);
+});
+
+void test("only a current persisted-entry 404 triggers fallback", async () => {
+  for (const [kind, status] of [
+    ["persisted-entry", 409],
+    ["persisted-entry", 503],
+    ["entry", 404],
+  ] as const) {
+    const { calls, client } = fakeClient();
+    const reader = new TranscriptPositionReader(client, "session-a");
+    const failure = new RequestError(status, null);
+    const read = reader.read({ kind, entry });
+    calls[0]!.response.reject(failure);
+    await assert.rejects(read, (cause) => cause === failure);
+    assert.equal(calls.length, 1);
+  }
+  const { calls, client } = fakeClient();
+  const reader = new TranscriptPositionReader(client, "session-a");
+  const read = reader.read({ kind: "persisted-entry", entry });
+  reader.cancel();
+  calls[0]!.response.reject(new RequestError(404, null));
+  assert.equal(await read, null);
+  assert.equal(calls.length, 1);
+});
+
+void test("a failed fallback remains visible", async () => {
+  const { calls, client } = fakeClient();
+  const reader = new TranscriptPositionReader(client, "session-a");
+  const read = reader.read({ kind: "persisted-entry", entry });
+  calls[0]!.response.reject(new RequestError(404, null));
+  await Promise.resolve();
+  const failure = new RequestError(404, null);
+  calls[1]!.response.reject(failure);
+  await assert.rejects(read, (cause) => cause === failure);
 });
 
 void test("stream notices let a slow window publish and coalesce into one latest read", async () => {

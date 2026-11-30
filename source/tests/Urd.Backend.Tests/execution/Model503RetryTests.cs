@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -21,7 +22,7 @@ public sealed class Model503RetryTests {
 
   [Theory]
   [InlineData("1", false, 2, "completed", "Orbit title")]
-  [InlineData("60", false, 1, "fallback", Prompt)]
+  [InlineData("60", false, 2, "completed", "Orbit title")]
   [InlineData("0", true, 2, "fallback", Prompt)]
   public async Task Title503RetriesOnceWithinRetryAfterBudget(string retryAfter, bool alwaysFail,
       int expectedAttempts, string expectedState, string expectedTitle) {
@@ -43,8 +44,13 @@ public sealed class Model503RetryTests {
       string body = await request.Content!.ReadAsStringAsync(cancellation);
       bool title = body.Contains(TitleInstruction, StringComparison.Ordinal);
       bool main = body.Contains("main-model", StringComparison.Ordinal);
-      if (title && (Interlocked.Increment(ref titleAttempts) == 1 || alwaysFail))
-        return Unavailable(request, retryAfter);
+      if (title) {
+        int attempt = Interlocked.Increment(ref titleAttempts);
+        if (attempt == 1)
+          return Unavailable(request, retryAfter);
+        if (alwaysFail)
+          return new HttpResponseMessage(HttpStatusCode.BadRequest) { RequestMessage = request };
+      }
 
       string answer = (title, main) switch {
         (true, _) => "Orbit title",
@@ -87,12 +93,10 @@ public sealed class Model503RetryTests {
       Assert.Equal(expectedState, Assert.Single(database.ReadRows(
           $"SELECT state FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = 'title';",
           row => row.GetString(0))));
-      if (retryAfter == "1")
-        Assert.Equal(TimeSpan.FromSeconds(1), Assert.Single(clock.Delays));
-      else if (expectedAttempts == 1)
-        Assert.Empty(clock.Delays);
+      if (retryAfter == "1" || retryAfter == "60")
+        Assert.Equal(TimeSpan.FromSeconds(int.Parse(retryAfter, CultureInfo.InvariantCulture)), Assert.Single(clock.Delays));
       else
-        Assert.InRange(Assert.Single(clock.Delays), TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(999));
+        Assert.InRange(Assert.Single(clock.Delays), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1));
     } finally {
       await session.StopAcceptingUserMessagesAsync();
       await session.StopExecutionAsync().WaitAsync(TestTimeout);
@@ -124,14 +128,67 @@ public sealed class Model503RetryTests {
     }
   }
 
-  [Theory]
-  [InlineData("2", 2)]
-  [InlineData("3", 1)]
-  public async Task OrdinaryRequestLimitsPreStreamHttp503Retries(string retryAfter, int expectedAttempts) {
+  [Fact]
+  public async Task BufferedResponseDiscardsPartialAttemptBeforeRetry() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
     var clock = new RetryClock();
-    var handler = new ControlledProviderHandler((request, _) => Task.FromResult(Unavailable(request, retryAfter)));
+    int attempts = 0;
+    var handler = new ControlledProviderHandler((request, _) => {
+      string stream = Interlocked.Increment(ref attempts) == 1
+          ? ProviderModelStreams.Responses(terminal: "response.failed", itemDone: false, text: "discarded")
+          : ProviderModelStreams.Responses(model: "main-model");
+      return Task.FromResult(StreamingResponse(request, stream));
+    });
+    using var providers = CreateProviderManager(store, handler, clock);
+    using IChatClient client = providers.CreateChatClient(await ConnectAsync(providers));
+    try {
+      ChatResponse response = await client.GetResponseAsync(
+          [new(ChatRole.User, "go")], new() { ModelId = "main-model" }).WaitAsync(TestTimeout);
+      Assert.Equal("hello", response.Text);
+      Assert.Equal(2, attempts);
+      Assert.Single(clock.Delays);
+    } finally {
+      await providers.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
+  [Fact]
+  public async Task StreamingConsumerWithoutRetractionDoesNotReplayPartialOutput() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    var clock = new RetryClock();
+    var handler = new ControlledProviderHandler((request, _) => Task.FromResult(StreamingResponse(request,
+        ProviderModelStreams.Responses(terminal: "response.failed", itemDone: false, text: "partial"))));
+    using var providers = CreateProviderManager(store, handler, clock);
+    using IChatClient client = providers.CreateChatClient(await ConnectAsync(providers));
+    try {
+      var updates = new List<ChatResponseUpdate>();
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+        await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(
+            [new(ChatRole.User, "go")], new() { ModelId = "main-model" }))
+          updates.Add(update);
+      });
+      Assert.Equal(ProviderFailureKind.Transient, failure.FailureKind);
+      Assert.Contains(updates, update => update.Contents.OfType<TextContent>().Any(content => content.Text == "partial"));
+      Assert.Single(handler.Requests);
+      Assert.Empty(clock.Delays);
+    } finally {
+      await providers.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
+  [Theory]
+  [InlineData("2")]
+  [InlineData("3")]
+  public async Task OrdinaryRequestRetries503ThenStopsOnPermanentFailure(string retryAfter) {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    var clock = new RetryClock();
+    int attempts = 0;
+    var handler = new ControlledProviderHandler((request, _) => Task.FromResult(
+        Interlocked.Increment(ref attempts) == 1 ? Unavailable(request, retryAfter)
+            : new HttpResponseMessage(HttpStatusCode.BadRequest) { RequestMessage = request }));
     using var providers = CreateProviderManager(store, handler, clock);
     using IChatClient client = providers.CreateChatClient(await ConnectAsync(providers));
 
@@ -140,37 +197,28 @@ public sealed class Model503RetryTests {
           [new(ChatRole.User, "go")], new() { ModelId = "main-model" }).WaitAsync(TestTimeout));
 
       Assert.Equal(ProviderFailure.ProviderUnavailable, failure.Failure);
-      Assert.Contains("HTTP 503", failure.Message, StringComparison.Ordinal);
-      Assert.Equal(expectedAttempts, handler.Requests.Count);
-      if (expectedAttempts == 2) {
-        Assert.Equal(handler.Requests[0], handler.Requests[1]);
-        Assert.Equal(TimeSpan.FromSeconds(2), Assert.Single(clock.Delays));
-      } else {
-        Assert.Empty(clock.Delays);
-      }
+      Assert.Contains("HTTP 400", failure.Message, StringComparison.Ordinal);
+      Assert.Equal(2, handler.Requests.Count);
+      Assert.Equal(handler.Requests[0], handler.Requests[1]);
+      Assert.Equal(TimeSpan.FromSeconds(int.Parse(retryAfter, CultureInfo.InvariantCulture)), Assert.Single(clock.Delays));
     } finally {
       await providers.ShutdownAsync().WaitAsync(TestTimeout);
     }
   }
 
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task ConnectionFailuresAndCatalogRejectionsDoNotRetry(bool catalog) {
+  [Fact]
+  public async Task CatalogRejectionsDoNotRetry() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
     var clock = new RetryClock();
-    var handler = new ControlledProviderHandler((request, _) => catalog
-        ? Task.FromResult(Unavailable(request, "1"))
-        : Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.ConnectionError, "Connection failed")));
+    var handler = new ControlledProviderHandler((request, _) => Task.FromResult(Unavailable(request, "1")));
     using var providers = CreateProviderManager(store, handler, clock);
     ProviderConnection connection = await ConnectAsync(providers);
     using IChatClient client = providers.CreateChatClient(connection);
 
     try {
-      var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => catalog
-          ? providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout)
-          : client.GetResponseAsync([new(ChatRole.User, "go")], new() { ModelId = "main-model" }).WaitAsync(TestTimeout));
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(() =>
+          providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout));
 
       Assert.Equal(ProviderFailure.ProviderUnavailable, failure.Failure);
       Assert.Single(handler.Requests);
@@ -180,9 +228,9 @@ public sealed class Model503RetryTests {
     }
   }
 
-  private static HttpResponseMessage StreamingResponse(HttpRequestMessage request) => new(HttpStatusCode.OK) {
+  private static HttpResponseMessage StreamingResponse(HttpRequestMessage request, string? stream = null) => new(HttpStatusCode.OK) {
     RequestMessage = request,
-    Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(ProviderModelStreams.Responses(model: "main-model")))) {
+    Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(stream ?? ProviderModelStreams.Responses(model: "main-model")))) {
       Headers = { ContentType = new("text/event-stream") }
     }
   };
@@ -204,6 +252,7 @@ public sealed class Model503RetryTests {
 
   private sealed class RetryClock : TimeProvider {
     internal ConcurrentQueue<TimeSpan> Delays { get; } = new();
+    public override long GetTimestamp() => 0;
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
       Delays.Enqueue(dueTime);

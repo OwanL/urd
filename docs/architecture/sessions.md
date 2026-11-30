@@ -88,7 +88,11 @@ callback/process cleanup and saved settlement; an in-process token or disposed h
 work has ended. Failed Stop persistence still triggers local cancellation but not a durable
 acknowledgement. Actual tool outcomes can be saved during cleanup. Processes intentionally left by
 earlier completed shell calls are chat-owned survivors, not part of this Stop;
-[process ownership](execution.md#file-and-shell-tools) defines their cleanup.
+[process ownership](execution.md#file-and-shell-tools) defines their cleanup. Provider retry is
+owned work in the same execution: Stop cancels backoff as well as active reads. A retry neither
+admits new input nor repeats finished tools. Permanent and quota/billing errors, and transient
+failures that exhaust the retry window, still settle as failures; no pause state or automatic
+resume is involved.
 
 Host startup explicitly recovers interrupted runs under the data-directory lease, before admitting
 later work. Opening the store alone does not recover it. Keep committed history and results,

@@ -25,6 +25,7 @@ public sealed class ProviderOperationException : Exception {
 
   public ProviderFailure Failure { get; }
   public string? Reason { get; }
+  internal ProviderFailureKind FailureKind { get; private init; }
   internal TimeSpan? RetryAfter { get; private init; }
   internal bool IsRetryableRateLimit { get; private init; }
   internal bool IsPreStreamServiceUnavailable { get; private init; }
@@ -55,17 +56,22 @@ public sealed class ProviderOperationException : Exception {
 
     int? status = details?.Status is >= 100 and <= 599 ? details.Status : null;
     var cause = ProviderDiagnostic.Describe(error, status);
+    if (cause.WebSocketReceiveFailure == "InvalidEvent")
+      return new(ProviderFailure.ProviderUnavailable, "Invalid or unexpected Responses WebSocket stream event.") {
+        DiagnosticCause = cause
+      };
     if (socketTransport && cause.HttpStatus is null &&
         (cause.HttpRequestError == nameof(HttpRequestError.ConnectionError) || cause.SocketError is not null || cause.WebSocketError is not null ||
          cause.WebSocketReceiveFailure is "PeerClosed" or "TransportRead"))
       return new(ProviderFailure.ProviderUnavailable,
           "The ChatGPT connection was lost. The request may have been processed.") {
         DiagnosticCause = cause,
-        IsSocketConnectionLost = true
+        IsSocketConnectionLost = true,
+        FailureKind = ProviderFailureKind.Transient
       };
 
     if (details is not null && status is null)
-      return new(failure, "No HTTP response received from the provider.") { DiagnosticCause = cause };
+      return new(failure, "No HTTP response received from the provider.") { DiagnosticCause = cause, FailureKind = ProviderFailureKind.Transient };
 
     if (details is not null) {
       bool rejectedBeforeStream = !socketTransport && status == preStreamHttpStatus;
@@ -73,19 +79,30 @@ public sealed class ProviderOperationException : Exception {
       return new(failure, FormatMessage(failure, details.Message, details.Code, details.Param, details.RequestId,
           status, null, credentials), null) {
         DiagnosticCause = cause,
+        FailureKind = ClassifyStatus(status, details.Type, details.Code),
         IsRetryableRateLimit = rejectedBeforeStream && failure == ProviderFailure.RateLimited,
         IsPreStreamServiceUnavailable = serviceUnavailable,
         ModelUnavailableBeforeOutput = rejectedBeforeStream && status is 401 or 403,
-        RetryAfter = failure == ProviderFailure.RateLimited || serviceUnavailable
+        RetryAfter = ClassifyStatus(status, details.Type, details.Code) == ProviderFailureKind.Transient
             ? ReadRetryAfter(((ClientResultException)error).GetRawResponse()?.Headers) : null
       };
     }
 
     if (error is ResponsesSocketStream.ReceiveException receiveError)
-      return new(failure, receiveError.Message) { DiagnosticCause = cause };
+      return new(failure, receiveError.Message) {
+        DiagnosticCause = cause,
+        FailureKind = receiveError.Failure == ResponsesSocketStream.ReceiveFailure.InvalidEvent
+            ? ProviderFailureKind.Permanent : ProviderFailureKind.Transient
+      };
 
     return new(failure, FormatMessage(failure, null, null, null, null, null, error.GetType().Name, credentials), null) {
-      DiagnosticCause = cause
+      DiagnosticCause = cause,
+      FailureKind = error switch {
+        HttpRequestException { StatusCode: { } httpStatus } => ClassifyStatus((int)httpStatus, null, null),
+        HttpRequestException or IOException or OperationCanceledException or System.Net.Sockets.SocketException or
+            System.Net.WebSockets.WebSocketException => ProviderFailureKind.Transient,
+        _ => ProviderFailureKind.Permanent
+      }
     };
   }
 
@@ -103,12 +120,16 @@ public sealed class ProviderOperationException : Exception {
     bool serviceUnavailable = status == (int)HttpStatusCode.ServiceUnavailable;
     return new(failure, FormatMessage(failure, message, code ?? type, null, requestId, status, null, credentials), null) {
       DiagnosticCause = ProviderDiagnostic.Describe(new HttpRequestException(), status),
+      FailureKind = ClassifyStatus(status, type, code),
       IsRetryableRateLimit = failure == ProviderFailure.RateLimited,
       IsPreStreamServiceUnavailable = serviceUnavailable,
       ModelUnavailableBeforeOutput = status is 401 or 403,
-      RetryAfter = failure == ProviderFailure.RateLimited || serviceUnavailable ? retryAfter : null
+      RetryAfter = ClassifyStatus(status, type, code) == ProviderFailureKind.Transient ? retryAfter : null
     };
   }
+
+  internal static ProviderOperationException FromCleanupFailure(ProviderOperationException failure) =>
+      new(failure.Failure, failure.Message, failure.Reason, failure) { DiagnosticCause = failure.DiagnosticCause };
 
   internal static ProviderOperationException FromModelAdmissionFailure(ProviderOperationException failure) =>
       new(failure.Failure, failure.Message, failure.Reason, failure) { ModelUnavailableBeforeOutput = true };
@@ -122,7 +143,25 @@ public sealed class ProviderOperationException : Exception {
       failure = ProviderFailure.ImageInputUnsupported;
     else if (code == "rate_limit_exceeded")
       failure = ProviderFailure.RateLimited;
-    return Create(failure, message, code, param, null, null, credentials);
+    return new(failure, FormatMessage(failure, message, code, param, null, null, null, credentials), null) {
+      FailureKind = IsQuotaError(code) ? ProviderFailureKind.Quota : code switch {
+        "rate_limit_exceeded" or "server_error" or "overloaded_error" or "api_error" => ProviderFailureKind.Transient,
+        _ => ProviderFailureKind.Permanent
+      }
+    };
+  }
+
+  internal static ProviderOperationException StreamInterrupted(string reason = "The provider stream ended before completion.") =>
+      new(ProviderFailure.IncompleteResponse, reason) { FailureKind = ProviderFailureKind.Transient };
+
+  internal static ProviderOperationException Timeout(string reason, bool cleanupFailed = false) =>
+      new(ProviderFailure.ProviderUnavailable, reason) {
+        FailureKind = cleanupFailed ? ProviderFailureKind.Permanent : ProviderFailureKind.Transient
+      };
+
+  private static ProviderFailureKind ClassifyStatus(int? status, string? type, string? code) {
+    if (IsQuotaError(type) || IsQuotaError(code)) return ProviderFailureKind.Quota;
+    return status is 408 or 429 or >= 500 and <= 599 ? ProviderFailureKind.Transient : ProviderFailureKind.Permanent;
   }
 
   private static bool IsQuotaError(string? code) => code is
@@ -159,10 +198,6 @@ public sealed class ProviderOperationException : Exception {
       IsContextWindowExceededCode(ReadErrorDetails(error).Code);
 
   internal static bool IsContextWindowExceededCode(string? code) => code == "context_length_exceeded";
-
-  private static ProviderOperationException Create(ProviderFailure failure, string? message, string? code,
-      string? param, string? requestId, int? status, ProviderCredentials? credentials) =>
-      new(failure, FormatMessage(failure, message, code, param, requestId, status, null, credentials), null);
 
   private static string FormatMessage(ProviderFailure failure, string? message, string? code, string? param,
       string? requestId, int? status, string? exceptionType, ProviderCredentials? credentials) {
@@ -264,3 +299,5 @@ public enum ProviderFailure {
   CopilotNotConfigured,
   CatalogRefreshInProgress
 }
+
+internal enum ProviderFailureKind { Permanent, Transient, Quota }

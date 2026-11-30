@@ -103,6 +103,15 @@ internal sealed class RequestContextEstimate(Func<RequestContextEstimate, Cancel
     }
   }
 
+  internal async Task ResetOutputAsync() {
+    FlushDelay = null;
+    output.Clear();
+    outputLength = 0;
+    lastOutputCount = 0;
+    if (Interlocked.Exchange(ref outputTokens, 0) > 0)
+      await publish(this, lifetime.Token);
+  }
+
   public async ValueTask DisposeAsync() {
     await lifetime.CancelAsync();
     try {

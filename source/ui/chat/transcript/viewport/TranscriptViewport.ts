@@ -114,10 +114,11 @@ export class TranscriptViewport {
     };
   }
 
-  // Same-revision updates describe appends or revised estimates, never removed entries.
+  // Structural reads invalidate rank-based measurements; streamed tail extents do not.
   updateGeometry(
     geometry: TranscriptViewportGeometry,
     fallbackAnchor: TranscriptViewportAnchor | null = null,
+    structural = false,
   ): TranscriptViewportUpdate {
     const next = copyAndValidateGeometry(geometry);
     if (next.historyRevision < this.geometry.historyRevision) return this.updateResult(0);
@@ -128,26 +129,28 @@ export class TranscriptViewport {
 
     const oldAnchorTop =
       !revisionChanged && this.anchor !== null
-        ? basePrefixHeight(this.geometry, this.anchor.rank)
+        ? basePrefixHeight(this.geometry, this.anchor.rank) +
+          this.measurements.beforeAnchor(this.anchor)
         : null;
+    const reset = revisionChanged || structural || next.entryCount < this.geometry.entryCount;
+    if (fallbackAnchor !== null && !reset)
+      throw new TypeError("A fallback anchor requires a structural update.");
+    const nextAnchor = reset ? validAnchor(fallbackAnchor, next) : null;
 
-    if (!revisionChanged && next.entryCount < this.geometry.entryCount)
-      throw new TypeError("Transcript geometry cannot remove entries without a revision change.");
-    if (fallbackAnchor !== null && !revisionChanged)
-      throw new TypeError("A fallback anchor is only valid when the history revision changes.");
-    const nextAnchor = revisionChanged ? validAnchor(fallbackAnchor, next) : null;
-
-    if (revisionChanged) {
+    if (reset) {
       this.measurements.clear();
       this.generation++;
-      this.anchor = this.followsLatest ? null : nextAnchor;
+      if (revisionChanged || (this.anchor !== null && !isValidAnchor(this.anchor, next)))
+        this.anchor = this.followsLatest ? null : nextAnchor;
     }
 
     this.geometry = next;
     const scrollAdjustment =
       oldAnchorTop === null || this.anchor === null
         ? 0
-        : basePrefixHeight(next, this.anchor.rank) - oldAnchorTop;
+        : basePrefixHeight(next, this.anchor.rank) +
+          this.measurements.beforeAnchor(this.anchor) -
+          oldAnchorTop;
     return this.updateResult(scrollAdjustment);
   }
 

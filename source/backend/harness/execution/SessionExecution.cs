@@ -446,7 +446,7 @@ internal sealed class SessionExecution : IDisposable {
           PromptCache = request.Stamp is { } sentStamp ? (session.PromptCache, sentStamp) : null
         },
         [OpenAIInferenceClient.SessionIdProperty] = session.Id,
-        [RateLimitRetry.StatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync
+        [ProviderRetryPolicy.RateLimitStatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync
       };
       if (socketRun is not null)
         options.AdditionalProperties[ChatGptSocketRun.PropertyName] = socketRun;
@@ -475,6 +475,8 @@ internal sealed class SessionExecution : IDisposable {
     LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client, messages, options,
         request.RequestId, SaveChunkAsync,
         (callId, name) => RecordToolCallAsync(request.RequestId, callId, name, drafts),
+        () => RequireSavedAsync(recorder.RetractResponseAsync(request.RequestId, drafts),
+            static failure => new OutputSaveException(failure)),
         stop.Token, contextEstimate: estimate);
     LlmRequestResult result = CreateRequestResult(request.RequestId, response.Failure);
     if (result.Outcome != ExecutionOutcome.Completed)

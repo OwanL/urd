@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 import type { TranscriptPositionWindow } from "../../../sessions/transcript/Messages.ts";
+import type { SessionClient } from "../../../sessions/SessionClient.ts";
+import { checkRetainedRows } from "./TranscriptRetainedRows.ts";
 import type { TranscriptViewport } from "./TranscriptViewport.ts";
 import { entryKey, positionedRows, visibleRows, type PositionedRow } from "./TranscriptRows.ts";
 import { bottomPadding, topPadding } from "./TranscriptScrollLayout.ts";
@@ -18,10 +20,16 @@ export function useTranscriptRows(
   scroll: RefObject<HTMLDivElement | null>,
   historyRevision: number | null,
   positionWindow: TranscriptPositionWindow | null,
+  structuralVersion: number,
+  client: SessionClient,
+  sessionId: string,
+  onMissing: (key: string) => void,
 ) {
   const retainedRows = useRef(new Map<string, PositionedRow>());
   const rowRecords = useRef(new Map<string, PositionedRow>());
   const retainedViewportRows = useRef<PositionedRow[]>([]);
+  const latestWindow = useRef(positionWindow);
+  latestWindow.current = positionWindow;
   const coverage = useRef<{ top: number; lower: number; upper: number } | null>(null);
   const retainedScrollport = useRef({ top: 0, width: 0 });
   const [retainedKeys, setRetainedKeys] = useState<ReadonlySet<string>>(new Set());
@@ -75,6 +83,23 @@ export function useTranscriptRows(
     () => (positionWindow ? positionedRows(positionWindow) : []),
     [positionWindow],
   );
+
+  useEffect(() => {
+    const window = latestWindow.current;
+    if (!window || structuralVersion === 0) return;
+    const controller = new AbortController();
+    const rows = [...retainedRows.current.values(), ...retainedViewportRows.current];
+    void checkRetainedRows(client, sessionId, window, rows, controller.signal, (key) => {
+      retainedRows.current.delete(key);
+      rowRecords.current.delete(key);
+      onMissing(key);
+      retainedViewportRows.current = retainedViewportRows.current.filter(
+        (row) => entryKey(row.descriptor.entry) !== key,
+      );
+      setRetainedKeys(new Set(retainedRows.current.keys()));
+    });
+    return () => controller.abort();
+  }, [client, onMissing, sessionId, structuralVersion]);
 
   function prepareMountedRows({
     window,

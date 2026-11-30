@@ -405,8 +405,11 @@ public sealed class ProviderSessionExecutionTests {
         [ProviderModelStreams.Message.Replace("hello", "done").Replace("msg_fixture", "msg_done")], text: "done")
         .Replace("resp_fixture", "resp_done");
     string followupStream = doneStream.Replace("resp_done", "resp_followup").Replace("msg_done", "msg_followup");
-    string httpsStream = scenario is ChatGptSocketScenario.HttpsFailed or ChatGptSocketScenario.HttpsCancelled ? "" : doneStream;
-    using var https = new ScriptedOpenAIHandler(httpsStream) { HoldAtEnd = httpsCancelled };
+    string httpsStream = httpsCancelled ? "" : doneStream;
+    using var https = scenario == ChatGptSocketScenario.HttpsFailed
+        ? new ScriptedOpenAIHandler("""{"error":{"code":"invalid_request","message":"invalid fixture request"}}""",
+            "application/json", System.Net.HttpStatusCode.BadRequest)
+        : new ScriptedOpenAIHandler(httpsStream) { HoldAtEnd = httpsCancelled };
     using var transport = new ChatGptLoopTransport(identity, https, https);
     using var store = UrdStore.Open(database.Path);
     var sockets = new List<LoopSocket>();
@@ -477,35 +480,38 @@ public sealed class ProviderSessionExecutionTests {
         Assert.Single(transport.Requests);
         return;
       }
-      Assert.Empty(transport.Requests);
       if (partialStream) {
-        Assert.Equal(ExecutionOutcome.Failed, result.Outcome);
-        Assert.Equal(ProviderRecovery.SkippedAfterStreamStarted, Assert.Single(diagnostics).Recovery);
-        Assert.Contains("The request may have been processed.", (await session.ReadSnapshotAsync()).LastSettlement?.Error,
-            StringComparison.Ordinal);
+        Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
         Assert.Equal(0, effects);
         Assert.Empty(StoredTools.Read(database));
-        Assert.Empty(ReadProviderResponses(database));
+        LlmProviderResponse accepted = Assert.Single(ReadProviderResponses(database)).Value;
+        Assert.Equal("done", LlmProviderContext.Restore(accepted).Text);
+        Assert.Equal("done", StoredLlmResponses.ReadText(database));
         Assert.Single(sockets[0].Requests);
         Assert.True(sockets[0].Disposed);
 
-        Assert.Equal(ExecutionOutcome.Completed, (await Send(session, "after disconnect")).Outcome);
         ScriptedOpenAIRequest fallback = Assert.Single(transport.Requests);
         Assert.Equal("https", fallback.Uri.Scheme);
-        Assert.Single(handshakes);
         using var fallbackBody = JsonDocument.Parse(fallback.Body);
-        Assert.Equal(["go", "after disconnect"], UserInputs(fallbackBody.RootElement));
+        Assert.Equal(["go"], UserInputs(fallbackBody.RootElement));
+        Assert.False(fallbackBody.RootElement.TryGetProperty("previous_response_id", out _));
+        Assert.DoesNotContain("function_call_output", fallback.Body, StringComparison.Ordinal);
+        ProviderDiagnostic[] recovery = diagnostics.Where(entry => entry.Recovery is not null).ToArray();
+        Assert.Equal([ProviderRecovery.RetryingOnHttps, ProviderRecovery.HttpsRetrySucceeded],
+            recovery.Select(entry => entry.Recovery));
+        Assert.NotNull(recovery[0].RecoveryId);
+        Assert.Equal(recovery[0].RecoveryId, recovery[1].RecoveryId);
 
         Assert.Equal(ExecutionOutcome.Completed, (await Send(session, "after HTTPS")).Outcome);
         Assert.Equal(2, sockets.Count);
-        Assert.Equal(2, handshakes.Count);
         Assert.Equal(("synthetic-access-1", record.Id), handshakes[1]);
-        JsonObject resumed = Assert.Single(sockets[1].Requests);
-        Assert.Null(resumed["previous_response_id"]);
-        Assert.Equal(["go", "after disconnect", "after HTTPS"], UserInputs(JsonSerializer.SerializeToElement(resumed)));
+        JsonObject nextRun = Assert.Single(sockets[1].Requests);
+        Assert.Null(nextRun["previous_response_id"]);
+        Assert.Equal(["go", "after HTTPS"], UserInputs(JsonSerializer.SerializeToElement(nextRun)));
         Assert.Single(transport.Requests);
         return;
       }
+      Assert.Empty(transport.Requests);
       Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
       Assert.Equal(1, effects);
       Assert.Equal(2, sockets[0].Requests.Count);
@@ -727,72 +733,98 @@ public sealed class ProviderSessionExecutionTests {
   [InlineData(LlmApi.OpenAIResponses)]
   [InlineData(LlmApi.OpenAIChatCompletions)]
   [InlineData(LlmApi.OpenAIResponses, true)]
-  public async Task TransportFailureOrStopWithholdsEffectsAndContext(LlmApi api, bool stop = false) {
+  public async Task InterruptedAttemptRetractsBeforeRetryAndNeverDispatchesItsTools(LlmApi api, bool stop = false) {
     using var database = new TemporaryDatabase();
-    // Chat's [DONE] would let the SDK stop without observing the failing stream tail.
     using var timeout = new CancellationTokenSource(TestTimeout);
-    TaskCompletionSource release = Signal();
+    TaskCompletionSource release = Signal(), retryStarted = Signal(), releaseRetry = Signal();
+    const string replacement = "replacement answer";
+    // Chat's [DONE] would let the SDK stop without observing the failing stream tail.
     string stream = ToolResponse(api).Replace("data: [DONE]\n\n", "");
-    var handler = new ScriptedOpenAIHandler(stream) {
+    using var first = new ScriptedOpenAIHandler(stream) {
       ReadGate = DraftGate(api, stream, release.Task, argumentsDone: true), FailAtEnd = true
     };
-    int effects = 0;
+    using var retry = new ScriptedOpenAIHandler(api == LlmApi.OpenAIResponses
+        ? ProviderModelStreams.Responses([ProviderModelStreams.Message.Replace("hello", replacement)], text: replacement)
+        : ProviderModelStreams.ChatText(replacement));
+    using var firstTransport = new HttpMessageInvoker(first, disposeHandler: false);
+    using var retryTransport = new HttpMessageInvoker(retry, disposeHandler: false);
+    int attempts = 0, effects = 0;
+    var handler = new ControlledProviderHandler(async (request, cancellation) => {
+      if (Interlocked.Increment(ref attempts) == 1)
+        return await firstTransport.SendAsync(request, cancellation);
+      retryStarted.TrySetResult();
+      await releaseRetry.Task.WaitAsync(cancellation);
+      return await retryTransport.SendAsync(request, cancellation);
+    });
     AIFunction lookup = AIFunctionFactory.Create((string key) => Interlocked.Increment(ref effects), name: "lookup");
-    Guid sessionId;
-    Guid connectionId;
-    SessionExecutionResult settlement;
-    await using (var fixture = new ManagedSession(database, handler)) {
-      await fixture.OpenAsync(api, [lookup]);
-      sessionId = fixture.Session.Id;
-      connectionId = fixture.Connection.Id;
-      var changes = Channel.CreateUnbounded<ToolDraftUpdate>();
-      using var watcher = await WatchDrafts(fixture.Session, changes, timeout.Token);
-      var selection = new LlmSelection(fixture.Connection, "fixture-model", null, ModelFamily.Other, false);
-      UserMessageReceipt receipt = await fixture.Session.SubmitUserMessageAsync(
-          new(Guid.NewGuid(), 0, "go", selection));
-      Assert.Equal(MessageAcceptance.Accepted, receipt.Acceptance);
-      Guid executionId = Assert.IsType<Guid>(receipt.ExecutionId);
-      ToolDraftUpdate draft;
-      try {
-        draft = await ReadDraftAsync(changes, "drafted", timeout.Token);
-        Assert.Equal(0, effects);
-        if (stop) {
-          await fixture.Session.RequestStopAsync(executionId).WaitAsync(timeout.Token);
-          Assert.True(changes.Reader.TryPeek(out var next) && next.State == "discarded");
-        }
-      } finally {
-        release.TrySetResult();
+    await using var fixture = new ManagedSession(database, handler);
+    await fixture.OpenAsync(api, [lookup]);
+    PrimarySession session = fixture.Session;
+    var changes = Channel.CreateUnbounded<ToolDraftUpdate>();
+    long structureVersion = 0;
+    using var watcher = await session.SubscribeAsync(change => {
+      if (change.ToolDraft is { } draft) changes.Writer.TryWrite(draft);
+      if (change.StructureVersion != 0) Interlocked.Exchange(ref structureVersion, change.StructureVersion);
+    }, watched: true, timeout.Token);
+    var selection = new LlmSelection(fixture.Connection, "fixture-model", null, ModelFamily.Other, false);
+    UserMessageReceipt receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
+    Assert.Equal(MessageAcceptance.Accepted, receipt.Acceptance);
+    Guid executionId = Assert.IsType<Guid>(receipt.ExecutionId);
+    ToolDraftUpdate draft;
+    var query = new TranscriptHistoryQuery(TranscriptHistoryMode.Latest, 0);
+    TranscriptEntryRef failedEntry;
+    long seenVersion;
+    try {
+      draft = await ReadDraftAsync(changes, "drafted", timeout.Token);
+      Assert.Equal(0, effects);
+      await StoredLlmResponses.WaitForAnyAsync(database);
+      Assert.Equal("hello", StoredLlmResponses.ReadText(database));
+      failedEntry = Assert.Single((await session.Transcript.ReadHistoryAsync(query, timeout.Token)).Entries,
+          row => row.Entry.Kind == TranscriptEntryKind.Text).Entry;
+      seenVersion = Volatile.Read(ref structureVersion);
+      if (stop) {
+        await session.RequestStopAsync(executionId).WaitAsync(timeout.Token);
+        Assert.True(changes.Reader.TryPeek(out var next) && next.State == "discarded");
       }
-      settlement = await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout);
+    } finally {
+      release.TrySetResult();
+    }
+    try {
+      if (!stop) {
+        await retryStarted.Task.WaitAsync(timeout.Token);
+        Assert.Equal(1, first.StreamDisposals);
+        Assert.True(Volatile.Read(ref structureVersion) > seenVersion);
+        TranscriptPositionWindow position = await session.Transcript.LocatePositionAsync(0, 1, timeout.Token);
+        Assert.Equal(1, position.State.EntryCount);
+        Assert.Equal(TranscriptEntryKind.User, Assert.Single(position.Entries).Position.Entry.Kind);
+        Assert.Empty(StoredLlmResponses.Read(database));
+        Assert.Empty(StoredTools.Read(database));
+      }
       ToolDraftUpdate discarded = await ReadDraftAsync(changes, "discarded", timeout.Token);
       Assert.Equal(draft.EntryId, discarded.EntryId);
-
-      Assert.False(changes.Reader.TryRead(out _));
-      Assert.Equal(stop ? ExecutionOutcome.Cancelled : ExecutionOutcome.Failed, settlement.Outcome);
-      Assert.Equal(stop ? null : "ProviderUnavailable (IOException)", settlement.Error);
-      Assert.Equal(0, effects);
-      Assert.Single(handler.Requests);
-      Assert.Equal(1, handler.StreamDisposals);
-      Assert.Empty(StoredTools.Read(database));
-      Assert.Empty(ReadProviderResponses(database));
-      Assert.Equal(settlement.Error, Assert.Single(StoredExecutions.ReadRequests(database)).Error);
-      Assert.All(StoredLlmResponses.Read(database), chunk => Assert.False(chunk.Final));
-      SessionSnapshot snapshot = await fixture.Session.ReadSnapshotAsync();
-      Assert.False(snapshot.AdmissionFenced);
-      Assert.Equal(settlement, snapshot.LastSettlement);
-      TranscriptHistoryPage history = await fixture.Session.Transcript.ReadHistoryAsync(
-          new(TranscriptHistoryMode.Latest, snapshot.HistoryRevision));
-      Assert.Equal(settlement, Assert.Single(history.Settlements));
-      Assert.DoesNotContain(history.Entries, entry => entry.Entry.Kind == TranscriptEntryKind.Tool);
+    } finally {
+      releaseRetry.TrySetResult();
     }
-
-    using var reopenedHandler = new ScriptedOpenAIHandler("");
-    await using var reopened = new ManagedSession(database, reopenedHandler);
-    await reopened.OpenAsync(api, new ToolCatalog([]), sessionId, connectionId);
-    Assert.Equal(settlement, (await reopened.Session.ReadSnapshotAsync()).LastSettlement);
-    TranscriptHistoryPage reopenedHistory = await reopened.Session.Transcript.ReadHistoryAsync(
-        new(TranscriptHistoryMode.Latest, 0));
-    Assert.Equal(settlement, Assert.Single(reopenedHistory.Settlements));
+    SessionExecutionResult settlement = await session.WaitForExecutionFinishAsync(executionId).WaitAsync(timeout.Token);
+    Assert.False(changes.Reader.TryRead(out _));
+    Assert.Equal(stop ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed, settlement.Outcome);
+    Assert.Equal(0, effects);
+    Assert.Equal(1, first.StreamDisposals);
+    Assert.Empty(StoredTools.Read(database));
+    Assert.Equal(settlement.Outcome, Assert.Single(StoredExecutions.ReadRequests(database)).Outcome);
+    if (stop) {
+      Assert.Single(handler.Requests);
+      Assert.Empty(ReadProviderResponses(database));
+      Assert.All(StoredLlmResponses.Read(database), chunk => Assert.False(chunk.Final));
+    } else {
+      Assert.Equal(2, handler.Requests.Count);
+      Assert.Equal(handler.Requests[0].Body, handler.Requests[1].Body);
+      Assert.Equal(replacement, StoredLlmResponses.ReadText(database));
+      Assert.Equal(replacement, LlmProviderContext.Restore(Assert.Single(ReadProviderResponses(database)).Value).Text);
+      Assert.DoesNotContain((await session.Transcript.ReadHistoryAsync(query, timeout.Token)).Entries,
+          row => row.Entry == failedEntry);
+    }
+    Assert.False((await session.ReadSnapshotAsync()).AdmissionFenced);
   }
 
   [Theory]

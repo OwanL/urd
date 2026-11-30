@@ -86,6 +86,59 @@ internal sealed class LlmResponseStorage(Database database) {
     return result.Accepted;
   }
 
+  // Remove only an unfinished request's provisional response, preserving its inputs and context.
+  internal bool DiscardProvisionalResponse(ExecutionIdentity execution, Guid requestId) => database.Write(transaction => {
+    bool allowed = database.Scalar<bool>(transaction, $"""
+      SELECT EXISTS (SELECT 1 FROM execution_requests q
+          JOIN execution_runs r ON r.run_id = q.run_id JOIN sessions s ON s.session_id = r.session_id
+          WHERE q.request_id = $request AND q.run_id = $run AND q.outcome IS NULL
+              AND r.session_id = $session AND {ExecutionSql.CurrentRunCondition}
+              AND NOT EXISTS (SELECT 1 FROM execution_requests later
+                  WHERE later.run_id = $run AND later.request_index > q.request_index)
+              AND NOT EXISTS (SELECT 1 FROM execution_tools t WHERE t.request_id = $request));
+      """, ExecutionSql.Parameters(execution, ("$request", requestId)));
+    if (!allowed)
+      return false;
+
+    PositionStart? start = database.QuerySingleOrDefault(transaction, $"""
+      SELECT m.ordinal, p.rank, p.prefix_weight FROM execution_messages m
+      JOIN transcript_positions p ON p.entry_ordinal = m.ordinal
+      WHERE m.request_id = $request AND m.role IN ({(int)TranscriptEntryKind.Text}, {(int)TranscriptEntryKind.Tool})
+      ORDER BY m.ordinal LIMIT 1;
+      """, row => new PositionStart(row.Long("ordinal"), row.Long("rank"), row.Long("prefix_weight")),
+        ("$request", requestId));
+    int removed = database.Execute(transaction, $"""
+      DELETE FROM execution_messages WHERE request_id = $request
+          AND role IN ({(int)TranscriptEntryKind.Text}, {(int)TranscriptEntryKind.Tool});
+      """, ("$request", requestId));
+    int removedChunks = database.Execute(transaction,
+        "DELETE FROM execution_output WHERE request_id = $request;", ("$request", requestId));
+    database.Execute(transaction, """
+      UPDATE execution_requests SET response_id = NULL, next_chunk_index = 0, response_final = 0
+      WHERE request_id = $request;
+      """, ("$request", requestId));
+    if (start is not null) {
+      // Deleting entries cascades their positions; rebuild only the affected suffix.
+      database.Execute(transaction, """
+        DELETE FROM transcript_positions WHERE session_id = $session AND history_revision = $revision AND rank >= $rank;
+        INSERT INTO transcript_positions (entry_ordinal, session_id, history_revision, rank, kind, weight, prefix_weight)
+        SELECT ordinal, session_id, history_revision, $rank + row_number() OVER (ORDER BY ordinal) - 1, role, layout_weight,
+            $prefix + coalesce(sum(layout_weight) OVER (ORDER BY ordinal ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)
+        FROM execution_messages WHERE session_id = $session AND history_revision = $revision AND ordinal >= $ordinal;
+        UPDATE transcript_position_totals SET
+            entry_count = $rank + (SELECT count(*) FROM execution_messages
+                WHERE session_id = $session AND history_revision = $revision AND ordinal >= $ordinal),
+            total_weight = $prefix + (SELECT coalesce(sum(layout_weight), 0) FROM execution_messages
+                WHERE session_id = $session AND history_revision = $revision AND ordinal >= $ordinal)
+        WHERE session_id = $session AND history_revision = $revision;
+        """, ExecutionSql.Parameters(execution, ("$rank", start.Rank), ("$prefix", start.Prefix), ("$ordinal", start.Ordinal)));
+    }
+    if (removed > 0 || removedChunks > 0)
+      database.Execute(transaction, "UPDATE sessions SET position_version = position_version + 1 WHERE session_id = $session;",
+          ("$session", execution.SessionId));
+    return true;
+  });
+
   // A provider-observed boundary closes the current text run and reserves a display entry,
   // but it does not authorize execution or persist any arguments.
   internal bool RecordToolCall(ExecutionIdentity execution, Guid requestId, string callId, string? name) =>
@@ -278,6 +331,8 @@ internal sealed class LlmResponseStorage(Database database) {
     }
     return index == calls.Length;
   }
+
+  private sealed record PositionStart(long Ordinal, long Rank, long Prefix);
 
   // Captures request and run state before completion checks or writes in the same transaction.
   private sealed record RequestCompletionState(ExecutionOutcome? Outcome, string? Error, bool HasFinalOutput,

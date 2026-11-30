@@ -63,6 +63,7 @@ export function useTranscriptViewport({
   const tailHeight = useRef(0);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [positionWindow, setPositionWindow] = useState<TranscriptPositionWindow | null>(null);
+  const [structuralVersion, setStructuralVersion] = useState(0);
   const hasWindow = positionWindow !== null;
   const positionWindowRef = useRef<TranscriptPositionWindow | null>(null);
   const appliedNotice = useRef<string | null>(null);
@@ -74,6 +75,11 @@ export function useTranscriptViewport({
   const viewport = useRef<TranscriptViewportModel | null>(null);
   const [modelVersion, setModelVersion] = useState(0);
   const measurementEpoch = useRef(0);
+  const discardMissingAnchor = useCallback((key: string) => {
+    const model = viewport.current;
+    const anchor = model?.snapshot().anchor;
+    if (anchor && entryKey(anchor.entry) === key) model?.recordAnchor(null);
+  }, []);
   const [, setScrollVersion] = useState(0);
   const [documentInactive, setDocumentInactive] = useState(() => document.hidden);
   const {
@@ -83,7 +89,15 @@ export function useTranscriptViewport({
     updateSelection,
     prepareMountedRows,
     coversScrollTop,
-  } = useTranscriptRows(scroll, historyRevision, positionWindow);
+  } = useTranscriptRows(
+    scroll,
+    historyRevision,
+    positionWindow,
+    structuralVersion,
+    client,
+    sessionId,
+    discardMissingAnchor,
+  );
   const renderedActive = useRef(visible && !documentInactive);
   const resumingVisibility = visible && !documentInactive && !renderedActive.current;
   renderedActive.current = visible && !documentInactive;
@@ -205,6 +219,13 @@ export function useTranscriptViewport({
       }
       updateSelection();
       appliedNotice.current = readNotice;
+      const previous = positionWindowRef.current;
+      if (
+        previous &&
+        (next.state.historyRevision !== previous.state.historyRevision ||
+          next.state.positionVersion !== previous.state.positionVersion)
+      )
+        setStructuralVersion((version) => version + 1);
       positionWindowRef.current = next;
       setPositionWindow(next);
       if (resetAdjustment) scrollAdjustment.current = null;

@@ -7,12 +7,13 @@ const guidPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/iu;
 export function copyOpenResponse(value: unknown): {
   readonly manifest: MarkdownRenderManifest;
   readonly source: TranscriptTextFacts;
+  readonly initial: unknown;
 } {
   if (!isRecord(value)) throw new TypeError("Server returned an invalid Markdown open response.");
   const manifest = copyMarkdownManifest(value.manifest as MarkdownRenderManifest);
   if (!guidPattern.test(manifest.generation))
     throw new TypeError("Server returned an invalid Markdown generation identity.");
-  return { manifest, source: copyTextFacts(value.source) };
+  return { manifest, source: copyTextFacts(value.source), initial: value.initial };
 }
 
 function copyTextFacts(value: unknown): TranscriptTextFacts {

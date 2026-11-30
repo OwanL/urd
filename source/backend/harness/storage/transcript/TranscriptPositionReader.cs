@@ -19,6 +19,18 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
     WHERE m.run_id = $run AND m.role = $kind AND m.message_id = $entry
         AND m.session_id = $session AND m.history_revision = $revision;
     """;
+  internal const string PositionedTextSql = """
+    SELECT p.rank, p.weight, p.prefix_weight, m.run_id, m.message_id, p.kind,
+        m.first_chunk_index, m.end_chunk_index, q.next_chunk_index, q.response_final,
+        q.outcome AS request_outcome, r.stopping, r.outcome AS execution_outcome
+    FROM execution_messages m
+    JOIN transcript_positions p ON p.entry_ordinal = m.ordinal AND p.session_id = m.session_id
+        AND p.history_revision = m.history_revision AND p.kind = m.role
+    JOIN execution_runs r ON r.run_id = m.run_id
+    JOIN execution_requests q ON q.request_id = m.request_id
+    WHERE m.run_id = $run AND m.role = $kind AND m.message_id = $entry
+        AND m.session_id = $session AND m.history_revision = $revision;
+    """;
   internal static readonly string PromptsSql = $"""
     SELECT p.rank, p.weight, p.prefix_weight, m.run_id, m.message_id, p.kind
     FROM transcript_positions p JOIN execution_messages m ON m.ordinal = p.entry_ordinal
@@ -101,6 +113,25 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
         || entry.HistoryRevision != expectedHistoryRevision)
       throw new ArgumentException("Transcript positioning requires an exact entry in the expected revision.", nameof(entry));
     return LocateEntry(sessionId, expectedHistoryRevision, entry, "The entry does not belong to this session history.");
+  }
+
+  // For formatting, read only the requested text extent and its authoritative byte weight.
+  // Both must come from the same snapshot: an active text entry can grow during execution.
+  internal TranscriptPositionedText ReadText(Guid sessionId, TranscriptEntryRef entry) {
+    ArgumentNullException.ThrowIfNull(entry);
+    Validate(sessionId, entry.HistoryRevision);
+    if (entry.ExecutionId == Guid.Empty || entry.EntryId == Guid.Empty
+        || entry.Kind is not (TranscriptEntryKind.User or TranscriptEntryKind.Text))
+      throw new ArgumentException("Transcript text requires an exact text entry.", nameof(entry));
+    return database.Read(transaction => {
+      TranscriptHistoryStorage.RequireRevision(database, transaction, sessionId, entry.HistoryRevision);
+      return database.QuerySingleOrDefault(transaction, PositionedTextSql,
+          row => new TranscriptPositionedText(Position(row, entry.HistoryRevision),
+              TranscriptHistoryStorage.ReadTextFacts(row, entry)),
+          ("$run", entry.ExecutionId), ("$kind", (int)entry.Kind), ("$entry", entry.EntryId),
+          ("$session", sessionId), ("$revision", entry.HistoryRevision))
+          ?? throw new KeyNotFoundException("The entry has no authoritative transcript position.");
+    });
   }
 
   // Prompt activation remains deliberately user-only; general positioning shares its exact resolver.

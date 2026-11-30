@@ -101,6 +101,10 @@ public sealed class SessionTranscript {
       long expectedHistoryRevision, TranscriptEntryRef entry, CancellationToken cancellation = default) =>
       ReadUnderLockAsync(() => store.Positions.LocateEntry(sessionId, expectedHistoryRevision, entry), cancellation);
 
+  internal Task<TranscriptPositionedText> ReadPositionedTextAsync(
+      TranscriptEntryRef entry, CancellationToken cancellation) =>
+      ReadUnderLockAsync(() => store.Positions.ReadText(sessionId, entry), cancellation);
+
   public Task<CompactionSummary?> ReadCompactionAsync(Guid id, long revision, CancellationToken cancellation = default) =>
       ReadUnderLockAsync(() => store.Compactions.Read(sessionId, revision, id), cancellation);
 

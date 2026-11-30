@@ -13,7 +13,7 @@ internal sealed record MessageMarkdownKey(
       new(Message, FromSegment, 0), new(Message, ThroughSegment, 0), IsClosed, FinalOutputCommitted);
 
   // Only server-produced positioned entries carry authoritative source-byte weights.
-  internal static MessageMarkdownKey FromPositionedEntry(Guid sessionId, TranscriptPositionedEntry entry) {
+  internal static MessageMarkdownKey FromPositionedText(Guid sessionId, TranscriptPositionedText entry) {
     var facts = ValidateIdentityAndExtent(sessionId, entry);
     var key = new MessageMarkdownKey(sessionId, facts.From.Message, facts.From.SegmentIndex,
         facts.AvailableThrough.SegmentIndex, facts.IsClosed, facts.FinalOutputCommitted, ValidateWeight(entry));
@@ -21,29 +21,20 @@ internal sealed record MessageMarkdownKey(
     return key;
   }
 
-  static TranscriptTextFacts ValidateIdentityAndExtent(Guid sessionId, TranscriptPositionedEntry entry) {
+  static TranscriptTextFacts ValidateIdentityAndExtent(Guid sessionId, TranscriptPositionedText entry) {
     ArgumentNullException.ThrowIfNull(entry);
     if (sessionId == Guid.Empty)
       throw InvalidEntry(nameof(entry), "A session identity is required.");
 
-    TranscriptEntryDescriptor descriptor = entry.Descriptor
-        ?? throw InvalidEntry(nameof(entry), "A positioned entry requires a descriptor.");
     TranscriptPosition position = entry.Position
         ?? throw InvalidEntry(nameof(entry), "A positioned entry requires a position.");
-    TranscriptEntryRef descriptorEntry = descriptor.Entry
-        ?? throw InvalidEntry(nameof(entry), "A descriptor requires an entry identity.");
-    TranscriptEntryRef positionEntry = position.Entry
+    TranscriptEntryRef reference = position.Entry
         ?? throw InvalidEntry(nameof(entry), "A position requires an entry identity.");
-    if (descriptorEntry != positionEntry)
-      throw InvalidEntry(nameof(entry), "The descriptor and position identities do not match.");
-    if (descriptorEntry.ExecutionId == Guid.Empty || descriptorEntry.EntryId == Guid.Empty
-        || descriptorEntry.HistoryRevision < 0 || !Enum.IsDefined(descriptorEntry.Kind)
-        || descriptorEntry.Kind is not (TranscriptEntryKind.User or TranscriptEntryKind.Text))
+    if (reference.ExecutionId == Guid.Empty || reference.EntryId == Guid.Empty
+        || reference.HistoryRevision < 0 || reference.Kind is not (TranscriptEntryKind.User or TranscriptEntryKind.Text))
       throw InvalidEntry(nameof(entry), "The positioned entry is not a supported text entry.");
-    if (descriptor.Tool is not null)
-      throw InvalidEntry(nameof(entry), "A text entry cannot contain tool facts.");
 
-    TranscriptTextFacts facts = descriptor.Text
+    TranscriptTextFacts facts = entry.Text
         ?? throw InvalidEntry(nameof(entry), "A text entry requires text facts.");
     MessageContentCursor from = facts.From
         ?? throw InvalidEntry(nameof(entry), "Text facts require a source start.");
@@ -51,14 +42,13 @@ internal sealed record MessageMarkdownKey(
         ?? throw InvalidEntry(nameof(entry), "Text facts require a source end.");
     MessageRef message = from.Message
         ?? throw InvalidEntry(nameof(entry), "The source start requires a message identity.");
-    if (through.Message is null || through.Message != message || message.ExecutionId != descriptorEntry.ExecutionId
-        || message.MessageId != descriptorEntry.EntryId || message.HistoryRevision != descriptorEntry.HistoryRevision
-        || message.Role != (descriptorEntry.Kind == TranscriptEntryKind.User ? MessageRole.User : MessageRole.Assistant)
-        || !Enum.IsDefined(message.Role))
+    if (through.Message != message || message.ExecutionId != reference.ExecutionId
+        || message.MessageId != reference.EntryId || message.HistoryRevision != reference.HistoryRevision
+        || message.Role != (reference.Kind == TranscriptEntryKind.User ? MessageRole.User : MessageRole.Assistant))
       throw InvalidEntry(nameof(entry), "The text source identity does not match its transcript entry.");
     if (facts.FinalOutputCommitted && !facts.IsClosed)
       throw InvalidEntry(nameof(entry), "Committed final output must be closed.");
-    if (descriptorEntry.Kind == TranscriptEntryKind.User
+    if (reference.Kind == TranscriptEntryKind.User
         && (!facts.IsClosed || facts.FinalOutputCommitted || from.SegmentIndex != 0 || through.SegmentIndex != 1))
       throw InvalidEntry(nameof(entry), "User text must describe its complete immutable source extent.");
     long sourceSegmentCount = CheckedSubtract(through.SegmentIndex, from.SegmentIndex, nameof(entry));
@@ -67,7 +57,7 @@ internal sealed record MessageMarkdownKey(
     return facts;
   }
 
-  static int ValidateWeight(TranscriptPositionedEntry entry) {
+  static int ValidateWeight(TranscriptPositionedText entry) {
     var position = entry.Position;
     if (position.Rank < 0 || position.PrefixWeight < 0 || position.Weight < 256)
       throw InvalidEntry(nameof(entry), "The transcript position has invalid rank or weight values.");

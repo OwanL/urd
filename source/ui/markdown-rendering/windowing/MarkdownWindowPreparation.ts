@@ -10,7 +10,7 @@ import { alignWindow, initialFrom } from "./MarkdownWindowAlignment.ts";
 import { MarkdownWindowAssembler } from "./MarkdownWindowAssembler.ts";
 
 type InitialWindowSource = MarkdownPageSource &
-  Pick<MarkdownOwnedTextGeneration, "manifest" | "source" | "locateSource">;
+  Pick<MarkdownOwnedTextGeneration, "manifest" | "source" | "initialLocation" | "locateSource">;
 
 export async function prepareInitialWindow(
   source: InitialWindowSource,
@@ -19,7 +19,10 @@ export async function prepareInitialWindow(
   signal: AbortSignal,
 ): Promise<{ window: MarkdownWindowAssembler; location: MarkdownRenderCursor }> {
   signal.throwIfAborted();
-  const location = await source.locateSource(savedCursor ?? source.source.availableThrough, signal);
+  const location = savedCursor
+    ? await source.locateSource(savedCursor, signal)
+    : (source.initialLocation ??
+      (await source.locateSource(source.source.availableThrough, signal)));
   signal.throwIfAborted();
   const manifest = source.manifest;
   if (

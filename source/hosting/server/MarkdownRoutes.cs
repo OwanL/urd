@@ -1,4 +1,7 @@
+using System.Text.Json;
+using Microsoft.Extensions.Options;
 using Urd.Core.MarkdownRendering;
+using ServerJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 using Urd.Core.Sessions;
 using static Urd.Server.HttpRouteHelpers;
 
@@ -67,7 +70,8 @@ internal static class MarkdownRoutes {
     TranscriptEntryRef? entry = request?.Entry;
     if (request is null || request.SessionId == Guid.Empty || entry is null
         || entry.ExecutionId == Guid.Empty || entry.EntryId == Guid.Empty || entry.HistoryRevision < 0
-        || !Enum.IsDefined(entry.Kind) || entry.Kind is not (TranscriptEntryKind.User or TranscriptEntryKind.Text))
+        || entry.Kind is not (TranscriptEntryKind.User or TranscriptEntryKind.Text)
+        || request.InitialWindowSize is <= 0)
       return Results.BadRequest();
     if (!TryGetPage(hub, streamId, out SessionEventPage page))
       return MissingPageResult(http);
@@ -75,10 +79,31 @@ internal static class MarkdownRoutes {
     (SessionTranscript transcript, _) = await sessions.GetTranscriptAsync(request.SessionId, http.RequestAborted);
     MessageMarkdownLease lease = await page.MarkdownLeases.OpenAsync(leaseId,
         cancellation => markdown.OpenAsync(transcript, entry, cancellation), http.RequestAborted);
-    // Source facts use the server serializer's string enum contract; only render pages
-    // use the Core options whose numeric enum widths are included in byte accounting.
-    IResult response = Results.Ok(new { manifest = lease.Manifest, source = lease.Source });
-    return new OwnedOpenResult(page, leaseId, response);
+    try {
+      http.RequestAborted.ThrowIfCancellationRequested();
+      IResult response = request.InitialWindowSize is int size
+          ? page.MarkdownLeases.Read(leaseId, current => InitialOpenResponse(http, current, size))
+          : Results.Ok(new { manifest = lease.Manifest, source = lease.Source });
+      return new OwnedOpenResult(page, leaseId, response);
+    } catch {
+      page.MarkdownLeases.Release(leaseId);
+      throw;
+    }
+  }
+
+  private static IResult InitialOpenResponse(HttpContext http, MessageMarkdownLease lease, int size) {
+    MarkdownRenderCursor location = lease.Locate(lease.Source.AvailableThrough);
+    // Match initialFrom in the browser. Size chooses the start, not the page limits.
+    int from = Math.Min(Math.Max(0, location.Index - size / 2), Math.Max(0, lease.Manifest.PieceCount - size));
+    MarkdownPiecePage first = lease.ReadPieces(location with { Index = from });
+    // Preserve string roles for saved source cursors and the byte-accounted numeric page encoding.
+    JsonSerializerOptions serverJson = http.RequestServices.GetRequiredService<IOptions<ServerJsonOptions>>()
+        .Value.SerializerOptions;
+    return RenderJson(new {
+      manifest = lease.Manifest,
+      source = JsonSerializer.SerializeToElement(lease.Source, serverJson),
+      initial = new { location, page = first }
+    });
   }
 
   private static Task<IResult> ReadPiecesAsync(HttpContext http, SessionEventHub hub,
@@ -234,6 +259,6 @@ internal static class MarkdownRoutes {
 
   private sealed record CursorQuery(Guid? Generation, int? Index);
   private sealed record LocateQuery(int? SourceUtf8Offset);
-  private sealed record OpenRequest(Guid SessionId, TranscriptEntryRef? Entry);
+  private sealed record OpenRequest(Guid SessionId, TranscriptEntryRef? Entry, int? InitialWindowSize = null);
   private sealed record ContextsRequest(Guid Generation, int? Index, int[]? Ids);
 }

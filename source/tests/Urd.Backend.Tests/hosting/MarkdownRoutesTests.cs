@@ -33,7 +33,9 @@ public sealed class MarkdownRoutesTests {
     Guid streamId = await ReadStreamIdAsync(stream);
     string path = $"/api/events/{streamId}/markdown/{Guid.NewGuid()}";
     string other = $"/api/events/{streamId}/markdown/{Guid.NewGuid()}";
-    string body = JsonSerializer.Serialize(new { sessionId, entry }, inputJson);
+    const int initialWindowSize = 64;
+    string legacyBody = JsonSerializer.Serialize(new { sessionId, entry }, inputJson);
+    string body = JsonSerializer.Serialize(new { sessionId, entry, initialWindowSize }, inputJson);
 
     using (HttpResponseMessage denied = await RequestAsync(server.Client, HttpMethod.Post,
         path, JsonBody(body), marker: false)) {
@@ -44,6 +46,24 @@ public sealed class MarkdownRoutesTests {
     Guid generation = opened.GetProperty("manifest").GetProperty("generation").GetGuid();
     Assert.Equal("user", opened.GetProperty("source").GetProperty("from")
         .GetProperty("message").GetProperty("role").GetString());
+    JsonElement initial = opened.GetProperty("initial");
+    JsonElement firstPage = initial.GetProperty("page");
+    MarkdownRenderCursor tail = initial.GetProperty("location").Deserialize<MarkdownRenderCursor>(MarkdownRenderJson.Options);
+    string availableThrough = opened.GetProperty("source").GetProperty("availableThrough").GetRawText();
+    JsonElement locatedTail = await PostJsonAsync(server.Client, path + "/locate", availableThrough);
+    Assert.Equal(locatedTail.Deserialize<MarkdownRenderCursor>(MarkdownRenderJson.Options), tail);
+    int pieceCount = opened.GetProperty("manifest").GetProperty("pieceCount").GetInt32();
+    Assert.Equal(pieceCount - 1, tail.Index);
+    int from = pieceCount - initialWindowSize;
+    Assert.True(from > 0);
+    using (HttpResponseMessage firstRead = await RequestAsync(server.Client, HttpMethod.Get,
+        path + $"/pieces?generation={generation}&index={from}")) {
+      Assert.Equal(HttpStatusCode.OK, firstRead.StatusCode);
+      string wire = await firstRead.Content.ReadAsStringAsync();
+      Assert.Equal(wire, firstPage.GetRawText());
+      Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(wire), 1, 16 * 1024);
+      Assert.InRange(firstPage.GetProperty("pieces").GetArrayLength() + firstPage.GetProperty("contexts").GetArrayLength(), 1, 256);
+    }
     await AssertStatusAsync(server.Client, HttpMethod.Post, path, HttpStatusCode.Conflict, body);
     await AssertStatusAsync(server.Client, HttpMethod.Post, other, HttpStatusCode.ServiceUnavailable, body);
 
@@ -124,8 +144,9 @@ public sealed class MarkdownRoutesTests {
     await AssertStatusAsync(server.Client, HttpMethod.Post, path + "/release", HttpStatusCode.NoContent, "{}");
     await AssertStatusAsync(server.Client, HttpMethod.Post, path + "/release", HttpStatusCode.NoContent, "{}");
     await AssertStatusAsync(server.Client, HttpMethod.Get, path + "/pieces" + cursor, HttpStatusCode.Gone);
-    Assert.Equal(generation, (await PostJsonAsync(server.Client, other, body))
-        .GetProperty("manifest").GetProperty("generation").GetGuid());
+    JsonElement legacy = await PostJsonAsync(server.Client, other, legacyBody);
+    Assert.False(legacy.TryGetProperty("initial", out _));
+    Assert.Equal(generation, legacy.GetProperty("manifest").GetProperty("generation").GetGuid());
 
     stream.Dispose();
     using var deadline = new CancellationTokenSource(TestTimeout);

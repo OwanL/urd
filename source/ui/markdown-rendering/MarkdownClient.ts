@@ -27,20 +27,23 @@ import {
   copyMessageCursor,
   copyOpenResponse,
   isIndex,
+  isRecord,
 } from "./MarkdownResponseValidation.ts";
+import { initialFrom } from "./windowing/MarkdownWindowAlignment.ts";
+import { copyMarkdownPiecePage } from "./windowing/MarkdownPageValidation.ts";
 
 const imageMediaTypes = ["image/png", "image/jpeg", "image/webp"];
 
-// Source facts are exposed for the later transcript integration; the renderer uses the paged API.
 export interface MarkdownOwnedTextGeneration extends MarkdownOwnedGeneration {
   readonly source: TranscriptTextFacts;
+  readonly initialLocation?: MarkdownRenderCursor;
   sourceCursor(sourceUtf8Offset: number, signal: AbortSignal): Promise<MessageContentCursor>;
   locateSource(cursor: MessageContentCursor, signal: AbortSignal): Promise<MarkdownRenderCursor>;
 }
 
 export interface MarkdownClientRequest extends MarkdownGenerationRequest {
   readonly imageLoader: MarkdownImageLoader | null;
-  open(signal: AbortSignal): Promise<MarkdownOwnedTextGeneration>;
+  open(signal: AbortSignal, initialWindowSize?: number): Promise<MarkdownOwnedTextGeneration>;
 }
 
 export class MarkdownClient {
@@ -52,7 +55,8 @@ export class MarkdownClient {
 
   request(streamId: string, sessionId: string, entry: TranscriptEntryRef): MarkdownClientRequest {
     return {
-      open: (signal) => this.open(streamId, sessionId, entry, signal),
+      open: (signal, initialWindowSize) =>
+        this.open(streamId, sessionId, entry, signal, initialWindowSize),
       imageLoader: entry.kind === "text" ? this.createImageLoader(sessionId, entry) : null,
     };
   }
@@ -76,17 +80,24 @@ export class MarkdownClient {
     sessionId: string,
     entry: TranscriptEntryRef,
     signal: AbortSignal,
+    initialWindowSize?: number,
   ): Promise<MarkdownOwnedTextGeneration> {
     const leaseId = newUuid();
     const base = this.url(streamId, leaseId);
     try {
       signal.throwIfAborted();
-      const response = await requestJson<unknown>(base, "POST", { sessionId, entry }, signal);
+      const response = await requestJson<unknown>(
+        base,
+        "POST",
+        { sessionId, entry, initialWindowSize },
+        signal,
+      );
       signal.throwIfAborted();
       const opened = copyOpenResponse(response);
       if (opened.manifest.generation.toLowerCase() === leaseId.toLowerCase())
         throw new TypeError("Markdown lease and render generation must be distinct.");
-      return new MarkdownHttpGeneration(base, opened.manifest, opened.source);
+      const initial = copyInitialWindow(opened.initial, opened.manifest, initialWindowSize);
+      return new MarkdownHttpGeneration(base, opened.manifest, opened.source, initial);
     } catch (error) {
       try {
         await releaseLease(base);
@@ -108,17 +119,33 @@ export class MarkdownClient {
   }
 }
 
+interface MarkdownInitialWindow {
+  readonly location: MarkdownRenderCursor;
+  readonly page: MarkdownPiecePage;
+}
+
 class MarkdownHttpGeneration implements MarkdownOwnedTextGeneration {
   private readonly base: URL;
   private disposed = false;
   private release: Promise<void> | null = null;
   readonly manifest: MarkdownRenderManifest;
   readonly source: TranscriptTextFacts;
+  readonly initialLocation?: MarkdownRenderCursor;
+  private initialPage: MarkdownPiecePage | undefined;
 
-  constructor(base: URL, manifest: MarkdownRenderManifest, source: TranscriptTextFacts) {
+  constructor(
+    base: URL,
+    manifest: MarkdownRenderManifest,
+    source: TranscriptTextFacts,
+    initial: MarkdownInitialWindow | undefined,
+  ) {
     this.base = base;
     this.manifest = manifest;
     this.source = source;
+    if (initial) {
+      this.initialLocation = initial.location;
+      if (initial.page.pieces.length > 0) this.initialPage = initial.page;
+    }
   }
 
   async locate(sourceUtf8Offset: number, signal: AbortSignal): Promise<MarkdownRenderCursor> {
@@ -179,6 +206,11 @@ class MarkdownHttpGeneration implements MarkdownOwnedTextGeneration {
 
   async readPieces(cursor: MarkdownRenderCursor, signal: AbortSignal): Promise<MarkdownPiecePage> {
     this.assertCursor(cursor, this.manifest.pieceCount);
+    signal.throwIfAborted();
+    // Only seed the first forward read, never retain an offscreen page behind the window.
+    const initial = this.initialPage;
+    this.initialPage = undefined;
+    if (initial?.from === cursor.index) return initial;
     return normalizePiecePage(
       await requestJson<unknown>(this.pageUrl("/pieces", cursor), "GET", undefined, signal),
       this.manifest,
@@ -244,6 +276,7 @@ class MarkdownHttpGeneration implements MarkdownOwnedTextGeneration {
   dispose(): Promise<void> {
     if (this.release) return this.release;
     this.disposed = true;
+    this.initialPage = undefined;
     this.release = releaseLease(this.base);
     return this.release;
   }
@@ -275,6 +308,25 @@ class MarkdownHttpGeneration implements MarkdownOwnedTextGeneration {
   private path(path: string): URL {
     return new URL(`${this.base.pathname}${path}`, this.base.origin);
   }
+}
+
+function copyInitialWindow(
+  value: unknown,
+  manifest: MarkdownRenderManifest,
+  initialWindowSize: number | undefined,
+): MarkdownInitialWindow | undefined {
+  // Older servers return only the lease's manifest and source facts.
+  if (value === undefined) return undefined;
+  if (!isRecord(value) || initialWindowSize === undefined)
+    throw new TypeError("Server returned an unexpected initial Markdown window.");
+  const location = copyCursor(value.location, manifest, manifest.pieceCount, "initial location");
+  const from = initialFrom(location.index, manifest.pieceCount, initialWindowSize);
+  const page = copyMarkdownPiecePage(
+    normalizePiecePage(value.page, manifest),
+    { generation: manifest.generation, index: from },
+    manifest,
+  );
+  return { location, page };
 }
 
 function releaseLease(base: URL): Promise<void> {

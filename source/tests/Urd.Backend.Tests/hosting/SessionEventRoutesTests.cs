@@ -81,7 +81,7 @@ public sealed class SessionEventRoutesTests {
   }
 
   [Fact]
-  public async Task CoalescedTailExtentRetainsEarlierStructuralAndQuestionChanges() {
+  public async Task CoalescedTailExtentRetainsStructuralRemovalAndQuestionWatermarks() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
     await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
@@ -96,7 +96,7 @@ public sealed class SessionEventRoutesTests {
     var extent = new TranscriptTailExtent(Guid.NewGuid(), Guid.NewGuid(), 0, 2, 400);
     await session.ReadUnderLockAsync(() => {
       session.PublishChange(questionsChanged: true);
-      session.PublishChange();
+      session.PublishChange(transcriptRemoved: true);
       session.PublishChange(tailExtent: extent);
       session.PublishChange(tailExtent: extent with { ThroughSegment = 3, Weight = 500 });
       return true;
@@ -107,8 +107,17 @@ public sealed class SessionEventRoutesTests {
     Assert.Equal(4, data.GetProperty("version").GetInt64());
     Assert.Equal(2, data.GetProperty("structureVersion").GetInt64());
     Assert.Equal(1, data.GetProperty("questionsVersion").GetInt64());
+    Assert.Equal(2, data.GetProperty("transcriptRemovalVersion").GetInt64());
     Assert.Equal(3, data.GetProperty("tailExtent").GetProperty("throughSegment").GetInt64());
     Assert.Equal(500, data.GetProperty("tailExtent").GetProperty("weight").GetInt64());
+
+    using var reconnected = new SessionEventPage(sessions.BootId, _ => { });
+    await reconnected.UpdateAsync(sessions, [session.Id], [session.Id], deadline.Token);
+    await reconnected.ReadNextAsync(deadline.Token);
+    await reconnected.ReadNextAsync(deadline.Token);
+    var replay = Assert.IsType<SessionSseEvent>((await reconnected.ReadNextAsync(deadline.Token)).Event);
+    JsonElement replayData = JsonSerializer.SerializeToElement(replay.Data, json);
+    Assert.Equal(2, replayData.GetProperty("transcriptRemovalVersion").GetInt64());
   }
 
   [Fact]

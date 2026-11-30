@@ -160,7 +160,7 @@ internal sealed class SessionEventPage : IDisposable {
             new {
               session = change.SessionId, boot, version = change.Version,
               structureVersion = change.StructureVersion, questionsVersion = change.QuestionsVersion,
-              tailExtent = change.TailExtent
+              transcriptRemovalVersion = change.TranscriptRemovalVersion, tailExtent = change.TailExtent
             }));
       }
     }

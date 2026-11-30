@@ -108,6 +108,7 @@ render(
       sessionId="session"
       historyRevision={1}
       notice={null}
+      transcriptRemoval={null}
       visible
       navigation={undefined}
       onNavigationChange={() => {}}

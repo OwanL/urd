@@ -761,10 +761,11 @@ public sealed class ProviderSessionExecutionTests {
     await fixture.OpenAsync(api, [lookup]);
     PrimarySession session = fixture.Session;
     var changes = Channel.CreateUnbounded<ToolDraftUpdate>();
-    long structureVersion = 0;
+    long structureVersion = 0, removalVersion = 0;
     using var watcher = await session.SubscribeAsync(change => {
       if (change.ToolDraft is { } draft) changes.Writer.TryWrite(draft);
       if (change.StructureVersion != 0) Interlocked.Exchange(ref structureVersion, change.StructureVersion);
+      if (change.TranscriptRemovalVersion != 0) Interlocked.Exchange(ref removalVersion, change.TranscriptRemovalVersion);
     }, watched: true, timeout.Token);
     var selection = new LlmSelection(fixture.Connection, "fixture-model", null, ModelFamily.Other, false);
     UserMessageReceipt receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
@@ -782,6 +783,7 @@ public sealed class ProviderSessionExecutionTests {
       failedEntry = Assert.Single((await session.Transcript.ReadHistoryAsync(query, timeout.Token)).Entries,
           row => row.Entry.Kind == TranscriptEntryKind.Text).Entry;
       seenVersion = Volatile.Read(ref structureVersion);
+      Assert.Equal(0, Volatile.Read(ref removalVersion));
       if (stop) {
         await session.RequestStopAsync(executionId).WaitAsync(timeout.Token);
         Assert.True(changes.Reader.TryPeek(out var next) && next.State == "discarded");
@@ -794,6 +796,7 @@ public sealed class ProviderSessionExecutionTests {
         await retryStarted.Task.WaitAsync(timeout.Token);
         Assert.Equal(1, first.StreamDisposals);
         Assert.True(Volatile.Read(ref structureVersion) > seenVersion);
+        Assert.True(Volatile.Read(ref removalVersion) > seenVersion);
         TranscriptPositionWindow position = await session.Transcript.LocatePositionAsync(0, 1, timeout.Token);
         Assert.Equal(1, position.State.EntryCount);
         Assert.Equal(TranscriptEntryKind.User, Assert.Single(position.Entries).Position.Entry.Kind);
@@ -813,6 +816,7 @@ public sealed class ProviderSessionExecutionTests {
     Assert.Empty(StoredTools.Read(database));
     Assert.Equal(settlement.Outcome, Assert.Single(StoredExecutions.ReadRequests(database)).Outcome);
     if (stop) {
+      Assert.Equal(0, Volatile.Read(ref removalVersion));
       Assert.Single(handler.Requests);
       Assert.Empty(ReadProviderResponses(database));
       Assert.All(StoredLlmResponses.Read(database), chunk => Assert.False(chunk.Final));

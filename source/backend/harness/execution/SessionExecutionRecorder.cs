@@ -114,11 +114,19 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     return true;
   }
 
-  internal Task<bool> RetractResponseAsync(Guid requestId, ToolDraftBuffer? drafts = null) =>
-    RecordChangeAsync(() => store.LlmResponses.DiscardProvisionalResponse(Identity, requestId), afterSave: () => {
-      drafts?.Reset();
-      imageImports.CloseResponse();
-    });
+  internal async Task<bool> RetractResponseAsync(Guid requestId, ToolDraftBuffer? drafts = null) {
+    using var _ = await sessionLock.AcquireAsync();
+    if (!session.CanRecordExecution(Identity))
+      return false;
+    var result = session.WriteToStore(() => store.LlmResponses.DiscardProvisionalResponse(Identity, requestId));
+    if (!result.Accepted)
+      return false;
+
+    drafts?.Reset();
+    imageImports.CloseResponse();
+    session.PublishChange(transcriptRemoved: result.RemovedEntries);
+    return true;
+  }
 
   internal Task<bool> CompleteRequestAsync(LlmRequestResult outcome, ToolDraftBuffer? drafts = null) =>
     RecordChangeAsync(() => store.LlmResponses.CompleteRequest(Identity, outcome),

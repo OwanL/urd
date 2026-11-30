@@ -107,17 +107,18 @@ public sealed class ExecutionStorageTests {
         new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, execution);
     Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
     Assert.True(store.Executions.StartRequest(identity, request));
+    Assert.Equal((true, false), store.LlmResponses.DiscardProvisionalResponse(identity, request));
     Assert.True(store.LlmResponses.Append(identity, new(request, Guid.NewGuid(), 0, "discard me", false)));
     Assert.True(store.LlmResponses.RecordToolCall(identity, request, "old-call", "old-tool"));
-    Assert.False(store.LlmResponses.DiscardProvisionalResponse(identity with { HistoryRevision = 1 }, request));
-    Assert.True(store.LlmResponses.DiscardProvisionalResponse(identity, request));
+    Assert.Equal((false, false), store.LlmResponses.DiscardProvisionalResponse(identity with { HistoryRevision = 1 }, request));
+    Assert.Equal((true, true), store.LlmResponses.DiscardProvisionalResponse(identity, request));
     Assert.Empty(StoredLlmResponses.Read(database));
     var retained = store.History.Read(session, new(TranscriptHistoryMode.Latest, 0)).Entries;
     Assert.Contains(retained, entry => entry.Entry.Kind == TranscriptEntryKind.User);
     Assert.DoesNotContain(retained, entry => entry.Entry.Kind is TranscriptEntryKind.Text or TranscriptEntryKind.Tool);
     Assert.True(store.LlmResponses.Append(identity, new(request, Guid.NewGuid(), 0, "kept", true)));
     Assert.True(store.LlmResponses.CompleteRequest(identity, new(request, ExecutionOutcome.Completed)));
-    Assert.False(store.LlmResponses.DiscardProvisionalResponse(identity, request));
+    Assert.Equal((false, false), store.LlmResponses.DiscardProvisionalResponse(identity, request));
     Assert.Single(StoredLlmResponses.Read(database));
   }
 

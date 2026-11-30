@@ -1,10 +1,11 @@
 import type { TargetedKeyboardEvent } from "preact";
-import { useContext, useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import { Popover, scrollOptionIntoView } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
-import { ModelFavoritesContext } from "./ModelFavorites.tsx";
-import { sortModelPickerOptions, type ModelSort, type ModelSortKey } from "./ModelPickerOrder.ts";
+import { hiddenModelKey, setModelHidden, useHiddenModelKeys } from "./HiddenModels.ts";
+import { ModelDetails } from "./ModelDetails.tsx";
+import { sortModelPickerOptions } from "./ModelPickerOrder.ts";
 import "../../controls/selector.css";
 import "./model-picker.css";
 
@@ -34,13 +35,10 @@ interface ModelPickerProps {
   disabled: boolean;
 }
 
-const columns: readonly [ModelSortKey, string][] = [
-  ["model", "Model"],
-  ["provider", "Provider"],
-  ["input", "In"],
-  ["output", "Out"],
-  ["images", "Img"],
-];
+interface ModelContext {
+  key: string;
+  anchor: { current: HTMLDivElement };
+}
 
 export function ModelPicker({
   models,
@@ -55,31 +53,48 @@ export function ModelPicker({
   disabled,
 }: ModelPickerProps) {
   const id = useId();
-  const favorites = useContext(ModelFavoritesContext);
+  const hiddenKeys = useHiddenModelKeys();
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const activeOption = useRef<HTMLDivElement>(null);
+  const activeRow = useRef<HTMLDivElement>(null);
+  const hiddenDisclosure = useRef<HTMLButtonElement>(null);
+  const hideAction = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const [sort, setSort] = useState<ModelSort>({ key: "model", descending: false });
+  const [context, setContext] = useState<ModelContext | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const expanded = open && !disabled;
 
-  const term = query.trim().toLocaleLowerCase();
   const orderedModels = useMemo(
-    () => sortModelPickerOptions(models, favorites.keys, sort),
-    [favorites.keys, models, sort],
+    () => (expanded ? sortModelPickerOptions(models) : []),
+    [expanded, models],
   );
-  const options = useMemo(() => {
-    if (!expanded) return [];
-    return orderedModels.filter((model) => {
-      const searchable = `${model.modelLabel} ${model.modelId} ${model.providerLabel}`;
-      return searchable.toLocaleLowerCase().includes(term);
-    });
-  }, [expanded, orderedModels, term]);
+  const { visibleModels, hiddenModels } = useMemo(() => {
+    const visibleModels: ModelPickerOption[] = [];
+    const hiddenModels: ModelPickerOption[] = [];
+    for (const model of orderedModels) {
+      (hiddenKeys.has(hiddenModelKey(model)) ? hiddenModels : visibleModels).push(model);
+    }
+    return { visibleModels, hiddenModels };
+  }, [hiddenKeys, orderedModels]);
+  const term = query.trim().toLocaleLowerCase();
+  const options = useMemo(
+    () =>
+      term
+        ? visibleModels.filter((model) =>
+            `${model.modelLabel} ${model.providerLabel} ${model.modelId}`
+              .toLocaleLowerCase()
+              .includes(term),
+          )
+        : visibleModels,
+    [term, visibleModels],
+  );
   const keyedActiveIndex = options.findIndex((model) => model.key === activeKey);
   const activeIndex = keyedActiveIndex >= 0 ? keyedActiveIndex : term && options.length ? 0 : -1;
-  const activeModel = activeIndex >= 0 ? options[activeIndex] : undefined;
+  const activeModel = options[activeIndex];
+  const contextModel = context ? options.find((model) => model.key === context.key) : undefined;
   const selectedModel = models.find((model) => model.key === modelKey);
   const sameLabelModels = selectedModel
     ? models.filter(
@@ -95,6 +110,7 @@ export function ModelPicker({
   const triggerLabel = selectionQualifier ? `${modelLabel} · ${selectionQualifier}` : modelLabel;
 
   function close(returnFocus: boolean) {
+    setContext(null);
     setOpen(false);
     if (returnFocus) trigger.current?.focus({ preventScroll: true });
   }
@@ -103,6 +119,9 @@ export function ModelPicker({
     if (disabled) return;
     setQuery("");
     setActiveKey(modelKey);
+    setContext(null);
+    setShowHidden(false);
+    setSaveFailed(false);
     setOpen(true);
   }
 
@@ -112,9 +131,25 @@ export function ModelPicker({
     onModelChange(key);
   }
 
-  function toggleFavorite(model: ModelPickerOption | undefined) {
-    if (!model || favorites.disabled) return;
-    favorites.toggle({ connectionId: model.connectionId, modelId: model.modelId });
+  function showContext(model: ModelPickerOption, row: HTMLDivElement) {
+    setActiveKey(model.key);
+    setContext({ key: model.key, anchor: { current: row } });
+  }
+
+  function closeContext(returnFocus: boolean) {
+    setContext(null);
+    if (returnFocus) search.current?.focus({ preventScroll: true });
+  }
+
+  function restore(model: ModelPickerOption) {
+    const saved = setModelHidden(model, false);
+    setSaveFailed(!saved);
+    if (!saved) return;
+    if (hiddenModels.length > 1) hiddenDisclosure.current?.focus({ preventScroll: true });
+    else {
+      setShowHidden(false);
+      search.current?.focus({ preventScroll: true });
+    }
   }
 
   function navigate(event: TargetedKeyboardEvent<HTMLInputElement>) {
@@ -122,7 +157,7 @@ export function ModelPicker({
     if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
       event.preventDefault();
       event.stopPropagation();
-      toggleFavorite(activeModel);
+      if (activeModel && activeRow.current) showContext(activeModel, activeRow.current);
       return;
     }
     if (event.key === "Enter") {
@@ -149,20 +184,21 @@ export function ModelPicker({
     setActiveKey(options[next]!.key);
   }
 
-  function changeSort(key: ModelSortKey) {
-    setSort((current) => ({
-      key,
-      descending: current.key === key ? !current.descending : false,
-    }));
-  }
-
   useEffect(() => {
-    if (disabled) setOpen(false);
+    if (!disabled) return;
+    setContext(null);
+    setOpen(false);
   }, [disabled]);
 
-  useEffect(() => {
-    if (expanded) scrollOptionIntoView(activeOption.current);
+  useLayoutEffect(() => {
+    if (expanded) scrollOptionIntoView(activeRow.current);
   }, [expanded, activeModel?.key]);
+
+  useLayoutEffect(() => {
+    if (!expanded || !context || contextModel) return;
+    setContext(null);
+    search.current?.focus({ preventScroll: true });
+  }, [expanded, context, contextModel]);
 
   return (
     <div class="model-picker">
@@ -199,7 +235,7 @@ export function ModelPicker({
         <Popover
           anchor={trigger}
           initialFocus={search}
-          onClose={() => setOpen(false)}
+          onClose={() => close(false)}
           placement="above"
           class="model-picker-popover"
           id={`${id}-popover`}
@@ -213,7 +249,7 @@ export function ModelPicker({
               type="search"
               placeholder="Search models"
               aria-label="Search models"
-              aria-description="Right-click a model to toggle favorite. Use Shift+F10 or the Context Menu key for the highlighted model."
+              aria-description="Right-click a model or use Shift+F10 for the highlighted model's menu. Tab opens model details."
               role="combobox"
               list={undefined}
               aria-autocomplete="list"
@@ -230,101 +266,108 @@ export function ModelPicker({
               onKeyDown={navigate}
             />
           </div>
-          <div class="model-picker-header">
-            {columns.map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => {
-                  changeSort(key);
-                  search.current?.focus({ preventScroll: true });
-                }}
-                aria-label={`Sort by ${label}`}
-                aria-description={
-                  sort.key === key
-                    ? `Sorted ${sort.descending ? "descending" : "ascending"}`
-                    : "Not sorted by this column"
-                }
-                aria-pressed={sort.key === key}
-              >
-                {label}
-                <span aria-hidden="true">
-                  {sort.key === key ? (sort.descending ? " ↓" : " ↑") : ""}
-                </span>
-              </button>
-            ))}
-          </div>
           <div class="model-picker-options" id={`${id}-options`} role="listbox" aria-label="Models">
             {options.map((model, index) => {
               const active = index === activeIndex;
-              const favorite = favorites.keys.has(model.key);
+              const selected = model.key === modelKey;
               const visibleIdentity = `${model.modelLabel} ${model.providerLabel}`;
               const showModelId =
                 term &&
                 !visibleIdentity.toLocaleLowerCase().includes(term) &&
                 model.modelId.toLocaleLowerCase().includes(term);
-              const inputPrice = formatPrice(model.inputPrice);
-              const outputPrice = formatPrice(model.outputPrice);
               return (
                 <div
                   key={model.key}
-                  id={`${id}-option-${index}`}
-                  class={`model-picker-option${active ? " is-active" : ""}`}
-                  role="option"
-                  aria-selected={model.key === modelKey}
-                  aria-label={`${model.modelLabel}, ${model.providerLabel}/${model.modelId}, input price ${inputPrice ?? "unavailable"} per million tokens, output price ${outputPrice ?? "unavailable"} per million tokens, ${model.supportsImages ? "supports images" : "text only"}${favorite ? ", favorited" : ""}`}
-                  title={modelTitle(model, favorite)}
-                  tabIndex={-1}
-                  ref={active ? activeOption : null}
-                  onPointerMove={() => setActiveKey(model.key)}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    toggleFavorite(model);
+                  class={`model-picker-row${active ? " is-active" : ""}`}
+                  role="presentation"
+                  ref={active ? activeRow : null}
+                  onPointerMove={(event) => {
+                    if (!context && event.pointerType !== "touch") setActiveKey(model.key);
                   }}
-                  onClick={() => choose(model.key)}
                 >
-                  <span class="model-picker-column model-picker-model">
+                  <div
+                    id={`${id}-option-${index}`}
+                    class="model-picker-option"
+                    role="option"
+                    aria-selected={selected}
+                    aria-label={`${model.modelLabel}, ${model.providerLabel}/${model.modelId}`}
+                    onPointerDown={(event) => {
+                      if (event.pointerType === "mouse" && event.button === 0)
+                        event.preventDefault();
+                    }}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      showContext(model, event.currentTarget);
+                    }}
+                    onClick={() => choose(model.key)}
+                  >
                     <span class="model-picker-selection" aria-hidden="true">
-                      {model.key === modelKey ? "✓" : ""}
+                      {selected && <Icon name="check" />}
                     </span>
                     <span class="model-picker-option-identity">
                       <span class="model-picker-label">{model.modelLabel}</span>
                       {showModelId && <span class="model-picker-model-id">{model.modelId}</span>}
                     </span>
-                    {favorite && (
-                      <span class="model-picker-favorite" aria-hidden="true">
-                        ★
-                      </span>
-                    )}
-                  </span>
-                  <span class="model-picker-column model-picker-provider">
-                    {model.providerLabel}
-                  </span>
-                  <span class="model-picker-column model-picker-price">{inputPrice ?? "—"}</span>
-                  <span class="model-picker-column model-picker-price">{outputPrice ?? "—"}</span>
-                  <span
-                    class="model-picker-column model-picker-images"
-                    aria-label={model.supportsImages ? "Supports images" : "Text only"}
-                  >
-                    {model.supportsImages ? "✓" : "—"}
-                  </span>
+                    <span class="model-picker-provider">{model.providerLabel}</span>
+                  </div>
+                  <ModelDetails
+                    model={model}
+                    enabled={!context}
+                    tabIndex={index === Math.max(activeIndex, 0) ? 0 : -1}
+                  />
                 </div>
               );
             })}
           </div>
-          {!options.length && (!modelsError || query.trim()) && (
-            <div class="model-picker-empty">
-              <span role="status">
-                {query.trim()
-                  ? "No models match your search"
-                  : refreshingModels
-                    ? "Refreshing models…"
-                    : loadingModels
-                      ? "Loading models…"
+          {!options.length && (!modelsError || term) && (
+            <div class="model-picker-empty" role="status">
+              {term
+                ? "No models match your search"
+                : refreshingModels
+                  ? "Refreshing models…"
+                  : loadingModels
+                    ? "Loading models…"
+                    : hiddenModels.length
+                      ? "No visible models"
                       : "No models available"}
-              </span>
+            </div>
+          )}
+          {hiddenModels.length > 0 && (
+            <>
+              <button
+                ref={hiddenDisclosure}
+                class="model-picker-disclosure"
+                type="button"
+                aria-expanded={showHidden}
+                aria-controls={showHidden ? `${id}-hidden` : undefined}
+                onClick={() => setShowHidden(!showHidden)}
+              >
+                <Icon name="chevron" />
+                Hidden models ({hiddenModels.length})
+              </button>
+              {showHidden && (
+                <ul class="model-picker-hidden" id={`${id}-hidden`} aria-label="Hidden models">
+                  {hiddenModels.map((model) => (
+                    <li class="model-picker-hidden-row" key={model.key}>
+                      <span class="model-picker-label">{model.modelLabel}</span>
+                      <span class="model-picker-provider">{model.providerLabel}</span>
+                      <button
+                        type="button"
+                        class="model-picker-restore"
+                        aria-label={`Restore ${model.modelLabel}, ${model.providerLabel}`}
+                        onClick={() => restore(model)}
+                      >
+                        Restore
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+          {saveFailed && (
+            <div class="model-picker-save-error" role="status">
+              Could not save hidden models in this browser.
             </div>
           )}
           {(modelsError || (refreshingModels && options.length > 0)) && (
@@ -354,31 +397,34 @@ export function ModelPicker({
               )}
             </div>
           )}
+          {context && contextModel && (
+            <Popover
+              anchor={context.anchor}
+              initialFocus={hideAction}
+              role="menu"
+              label={`Actions for ${contextModel.modelLabel}`}
+              class="model-picker-menu"
+              onClose={closeContext}
+            >
+              <button
+                ref={hideAction}
+                class="model-picker-hide"
+                type="button"
+                role="menuitem"
+                aria-disabled={contextModel.key === modelKey}
+                aria-description={contextModel.key === modelKey ? "Selected model" : undefined}
+                onClick={() => {
+                  if (contextModel.key === modelKey) return;
+                  setSaveFailed(!setModelHidden(contextModel, true));
+                  closeContext(true);
+                }}
+              >
+                Hide model
+              </button>
+            </Popover>
+          )}
         </Popover>
       )}
     </div>
   );
-}
-
-function formatPrice(price: number | null): string | null {
-  return price === null || !Number.isFinite(price) ? null : `$${price.toFixed(2)}`;
-}
-
-function modelTitle(model: ModelPickerOption, favorite: boolean): string {
-  const prices =
-    model.inputPrice === null && model.outputPrice === null
-      ? "Reference API pricing unavailable"
-      : `Reference API pricing: ${formatPrice(model.inputPrice) ?? "—"}/M in, ${formatPrice(model.outputPrice) ?? "—"}/M out`;
-  const source = model.priceSource
-    ? `Source: ${model.priceSource}${model.priceCapturedAt ? ` (${model.priceCapturedAt.slice(0, 10)})` : ""}`
-    : null;
-  return [
-    model.modelLabel,
-    `${model.providerLabel}/${model.modelId}`,
-    prices,
-    source,
-    favorite ? "Right-click to remove favorite" : "Right-click to favorite",
-  ]
-    .filter(Boolean)
-    .join("\n");
 }

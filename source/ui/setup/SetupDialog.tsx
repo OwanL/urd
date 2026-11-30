@@ -12,7 +12,6 @@ import { requestJson } from "../http/Requests.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
 import { usePreferences } from "../preferences/usePreferences.ts";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
-import { ModelFavoritesProvider } from "../providers/models/ModelFavorites.tsx";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
 import { ProviderSettings } from "../providers/settings/ProviderSettings.tsx";
 import {
@@ -254,7 +253,7 @@ function Setup({
       setBusy(false);
     }
   };
-  const content = (
+  return (
     <SetupModal title={titles[step]} progress={`${index + 1} of ${setupSteps.length}`}>
       <div class="setup-content">
         {step === "provider" && (
@@ -359,5 +358,4 @@ function Setup({
       </footer>
     </SetupModal>
   );
-  return <ModelFavoritesProvider preferences={preferences}>{content}</ModelFavoritesProvider>;
 }

@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
-import { after, before, beforeEach, test } from "node:test";
-import { chromium, type Browser, type Page } from "playwright";
+import { after, afterEach, before, beforeEach, test } from "node:test";
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
 import { createServer, type ViteDevServer } from "vite";
 
 let server: ViteDevServer;
 let browser: Browser;
+let context: BrowserContext;
 let page: Page;
 
+const url = (query = "") => `${server.resolvedUrls!.local[0]}model-picker-test${query}`;
 const trigger = () => page.getByRole("button", { name: "Model: Choose model" });
 const search = () => page.getByRole("combobox", { name: "Search models" });
 const selection = () => page.getByRole("status", { name: "Selected model" });
+const model = (name: RegExp, target = page) => target.getByRole("option", { name });
+const hide = () => page.getByRole("menuitem", { name: "Hide model" });
+const hidden = () => page.getByRole("button", { name: /^Hidden models/ });
+const focused = (locator: Locator) =>
+  locator.evaluate((element) => element === document.activeElement);
 
 before(async () => {
   server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
@@ -23,117 +30,213 @@ before(async () => {
   });
   await server.listen();
   browser = await chromium.launch({ headless: true });
-  page = await browser.newPage({ viewport: { width: 900, height: 600 } });
 });
 
 beforeEach(async () => {
-  await page.setViewportSize({ width: 900, height: 600 });
-  await page.goto(`${server.resolvedUrls!.local[0]}model-picker-test`);
-  await trigger().waitFor();
+  context = await browser.newContext({ viewport: { width: 900, height: 600 } });
+  context.setDefaultTimeout(4000);
+  page = await context.newPage();
 });
 
+afterEach(async () => context?.close());
 after(async () => {
   await browser?.close();
   await server?.close();
 });
 
-void test("bounds a long catalog to a compact scrolling popover", async () => {
-  await page.setViewportSize({ width: 900, height: 900 });
-  await page.goto(`${server.resolvedUrls!.local[0]}model-picker-test?many-models`);
-  await trigger().click();
-  assert.equal(await page.getByRole("option").count(), 20);
-
-  const popover = page.getByRole("dialog", { name: "Choose model" });
-  const bounds = await popover.evaluate((element) => {
-    const rect = element.getBoundingClientRect();
-    return { top: rect.top, bottom: rect.bottom, height: rect.height };
-  });
-  assert.ok(bounds.height <= 400, `Expected a 400px height cap, got ${bounds.height}px`);
-  assert.ok(bounds.top >= 0);
-  assert.ok(bounds.bottom <= 900);
+void test("keeps providers in compact, bounded rows on a narrow screen", async () => {
+  await context.close();
+  context = await browser.newContext({ viewport: { width: 320, height: 450 }, hasTouch: true });
+  context.setDefaultTimeout(4000);
+  page = await context.newPage();
+  await page.goto(url("?many-models"));
+  await trigger().tap();
+  const options = page.getByRole("option");
+  assert.equal(await options.count(), 20);
+  assert.match((await options.first().textContent()) ?? "", /^Model CProvider Two$/);
+  const provider = model(/Model A, Provider One/).getByText("Provider One");
+  assert.equal(await provider.isVisible(), true);
+  assert.equal(await page.getByRole("button", { name: /^Sort by/ }).count(), 0);
+  const bounds = await page.getByRole("dialog", { name: "Choose model" }).boundingBox();
+  assert.ok(bounds && bounds.width <= 340 && bounds.height <= 400);
+  assert.ok(bounds.x >= 8 && bounds.y >= 8);
+  assert.ok(bounds.x + bounds.width <= 312 && bounds.y + bounds.height <= 442);
   assert.equal(
     await page
       .getByRole("listbox", { name: "Models" })
       .evaluate((element) => element.scrollHeight > element.clientHeight),
     true,
   );
+  const info = page.getByRole("button", { name: "Details for Model C, Provider Two" });
+  assert.equal(await info.evaluate((element) => getComputedStyle(element).opacity), "1");
+  await info.tap();
+  await page.getByRole("dialog", { name: "Model C details" }).waitFor();
+  assert.equal(await selection().textContent(), "");
 });
 
-void test("Enter does not choose the first model before the user moves or searches", async () => {
+void test("searches model label, raw ID and provider without unintended selection", async () => {
+  await page.goto(url());
   await trigger().click();
   await search().press("Enter");
   assert.equal(await selection().textContent(), "");
+  await search().fill("20261128");
+  assert.match((await model(/Claude Haiku/).textContent()) ?? "", /claude-haiku-4\.5-20261128/);
+  await search().fill("Provider One");
+  assert.equal(await page.getByRole("option").count(), 2);
+  await search().fill("Model A");
+  await search().press("End");
+  await search().press("Enter");
+  assert.equal(await selection().textContent(), "two/model-a");
+  const chosen = page.getByRole("button", { name: "Model: Model A · Provider Two" });
+  assert.equal(await focused(chosen), true);
+  await chosen.click();
+  assert.equal(await page.getByRole("option", { selected: true }).count(), 1);
+});
+
+void test("reveals reference details on demand, with hover, click and keyboard dismissal", async () => {
+  await page.goto(url());
+  await trigger().click();
+  await search().fill("Provider One");
+  const info = page.getByRole("button", { name: "Details for Model A, Provider One" });
+  const details = page.getByRole("dialog", { name: "Model A details" });
+  await info.hover();
+  await details.waitFor();
+  await details.hover();
+  assert.match(
+    (await details.textContent()) ?? "",
+    /Reference API prices.*Input\$1\.00Output\$5\.00.*Fixture rates.*Image inputSupported/,
+  );
+  assert.equal(
+    await details
+      .getByText(/Fixture rates/)
+      .evaluate((element) =>
+        element.dispatchEvent(
+          new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true }),
+        ),
+      ),
+    true,
+  );
+  assert.equal(await hide().count(), 0);
+  await info.click();
+  assert.equal(await selection().textContent(), "");
+  await page.keyboard.press("Escape");
+  await details.waitFor({ state: "hidden" });
+  assert.equal(await focused(info), true);
+  assert.equal(await search().isVisible(), true);
+
+  await search().fill("Provider Two");
+  await search().press("End");
+  await search().press("Tab");
+  await details.waitFor();
+  assert.match(
+    (await details.textContent()) ?? "",
+    /InputUnknownOutputUnknownSourceUnknownImage inputNot supported/,
+  );
+  await page.keyboard.press("Escape");
+  await details.waitFor({ state: "hidden" });
   assert.equal(await search().isVisible(), true);
 });
 
-void test("qualifies an ambiguous selected model with its provider", async () => {
+void test("hides one connection's model, synchronizes tabs and restores after reload", async () => {
+  await page.goto(url("?second-picker"));
   await trigger().click();
-  await search().fill("Model A");
-  await search().press("Enter");
-  assert.equal(
-    await page.getByRole("button", { name: "Model: Model A · Provider One" }).textContent(),
-    "Model A · Provider One",
-  );
+  await model(/Model A, Provider Two/).click();
+  const chosen = page.getByRole("button", { name: "Model: Model A · Provider Two" });
+  await chosen.click();
+  const otherTab = await context.newPage();
+  await otherTab.goto(url());
+  await otherTab.getByRole("button", { name: "Model: Choose model" }).click();
+
+  await model(/Model A, Provider One/).click({ button: "right" });
+  assert.equal(await focused(hide()), true);
+  await hide().press("Escape");
+  assert.equal(await focused(search()), true);
+  assert.equal(await hide().count(), 0);
+  await search().press("ContextMenu");
+  await hide().press("Enter");
+  await model(/Model A, Provider One/, otherTab).waitFor({ state: "detached" });
+  assert.equal(await selection().textContent(), "two/model-a");
+  assert.equal(await model(/Model A, Provider Two/).getAttribute("aria-selected"), "true");
+  await search().fill("model-a");
+  assert.equal(await page.getByRole("option").count(), 1);
+  assert.equal(await hidden().getAttribute("aria-expanded"), "false");
+
+  await page.getByRole("button", { name: "Model: Another model" }).click();
+  assert.equal(await model(/Model A, Provider One/).count(), 0);
+  await page.reload();
+  await page.getByRole("button", { name: "Toggle Provider One" }).click();
+  await trigger().click();
+  assert.equal(await hidden().count(), 0);
+  await page.getByRole("button", { name: "Toggle Provider One" }).click();
+  await trigger().click();
+  assert.equal(await hidden().textContent(), "Hidden models (1)");
+  await search().press("Tab");
+  await page.keyboard.press("Tab");
+  assert.equal(await focused(hidden()), true);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  const restore = page.getByRole("button", { name: "Restore Model A, Provider One" });
+  assert.equal(await focused(restore), true);
+  await page.keyboard.press("Enter");
+  assert.equal(await focused(search()), true);
+  assert.equal(await selection().textContent(), "");
+  await model(/Model A, Provider One/, otherTab).waitFor();
 });
 
-void test("searches catalog model identifiers and reveals the matching identifier", async () => {
+void test("retains selected models and closes interactions when the picker locks", async () => {
+  await page.goto(url("?catalog-error"));
   await trigger().click();
-  await search().fill("20261128");
-  const option = page.getByRole("option", { name: /Claude Haiku 4\.5/ });
-  assert.equal(await option.isVisible(), true);
-  assert.match((await option.textContent()) ?? "", /claude-haiku-4\.5-20261128/);
-});
-
-void test("Home and End navigate the filtered model list", async () => {
-  await trigger().click();
-  await search().press("End");
-  await search().press("Enter");
+  assert.equal(await page.getByText("Catalog unavailable").isVisible(), true);
+  await page.getByRole("button", { name: "Retry loading models" }).click();
+  assert.equal(await page.getByText("Catalog unavailable").count(), 0);
+  await model(/Model C/).click();
+  const chosen = page.getByRole("button", { name: "Model: Model C" });
+  await chosen.click();
+  await search().press("Shift+F10");
+  assert.equal(await hide().getAttribute("aria-disabled"), "true");
+  await hide().press("Enter");
+  assert.equal(await hidden().count(), 0);
+  await page
+    .getByRole("button", { name: "Toggle lock" })
+    .evaluate((element) => (element as HTMLButtonElement).click());
+  assert.equal(await chosen.isDisabled(), true);
+  assert.equal(await search().count(), 0);
+  assert.equal(await hide().count(), 0);
   assert.equal(await selection().textContent(), "two/model-c");
 });
 
-void test("shows reference prices and keeps unknown prices unknown", async () => {
+void test("keeps Hidden models accessible when the only model is hidden or missing from search", async () => {
+  await page.goto(url("?one-model"));
   await trigger().click();
-  assert.equal(await page.getByRole("button", { name: "Sort by In" }).isVisible(), true);
-  assert.match(
-    (await page.getByRole("option", { name: /Model A, Provider One/ }).textContent()) ?? "",
-    /\$1\.00.*\$5\.00/,
-  );
-  assert.match(
-    (await page.getByRole("option", { name: /Model A, Provider Two/ }).textContent()) ?? "",
-    /—.*—/,
-  );
-});
-
-void test("sorts by a price column while leaving unknown prices last", async () => {
-  await trigger().click();
-  const sortOutput = page.getByRole("button", { name: "Sort by Out" });
-  await sortOutput.click();
-  assert.equal(await search().evaluate((element) => element === document.activeElement), true);
-  let options = await page.getByRole("option").all();
-  assert.match((await options[0]!.getAttribute("aria-label")) ?? "", /Claude Haiku 4\.5/);
-  assert.match((await options.at(-1)!.getAttribute("aria-label")) ?? "", /Provider Two\/model-a/);
-
-  await sortOutput.click();
-  options = await page.getByRole("option").all();
-  assert.match((await options[0]!.getAttribute("aria-label")) ?? "", /Model C/);
-  assert.match((await options.at(-1)!.getAttribute("aria-label")) ?? "", /Provider Two\/model-a/);
-});
-
-void test("right-click toggles a favorite and keeps favorites first", async () => {
-  await trigger().click();
-  const modelC = page.getByRole("option", { name: /Model C/ });
-  await modelC.click({ button: "right" });
-  let options = await page.getByRole("option").all();
-  assert.match((await options[0]!.getAttribute("aria-label")) ?? "", /Model C.*favorited/);
-  assert.match((await options[0]!.textContent()) ?? "", /★/);
-  assert.equal(
-    await page.getByRole("status", { name: "Favorite models" }).textContent(),
-    "two/model-c",
-  );
-
+  await model(/Model C/).click({ button: "right" });
+  await hide().click();
+  assert.equal(await page.getByText("No visible models").isVisible(), true);
   await search().fill("Model C");
-  await search().press("ContextMenu");
-  options = await page.getByRole("option").all();
-  assert.doesNotMatch((await options[0]!.getAttribute("aria-label")) ?? "", /favorited/);
-  assert.equal(await page.getByRole("status", { name: "Favorite models" }).textContent(), "");
+  assert.equal(await page.getByText("No models match your search").isVisible(), true);
+  await hidden().click();
+  await page.getByRole("button", { name: "Restore Model C, Provider Two" }).click();
+  assert.equal(await model(/Model C/).isVisible(), true);
+  assert.equal(await selection().textContent(), "");
+});
+
+void test("ignores incompatible preferences and does not hide when storage rejects a write", async () => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "urd.hidden-models",
+      '{"version":0,"models":[{"connectionId":"two","modelId":"model-c"}]}',
+    );
+    Storage.prototype.setItem = () => {
+      throw new DOMException("Storage denied", "QuotaExceededError");
+    };
+  });
+  await page.goto(url());
+  await trigger().click();
+  await model(/Model C/).click({ button: "right" });
+  await hide().click();
+  assert.equal(await model(/Model C/).isVisible(), true);
+  assert.equal(await hidden().count(), 0);
+  assert.equal(
+    await page.getByText("Could not save hidden models in this browser.").isVisible(),
+    true,
+  );
 });

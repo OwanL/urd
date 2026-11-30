@@ -9,6 +9,7 @@ export function HoverPopover({
   class: className,
   surfaceClass = "hover-popover",
   enabled = true,
+  tabIndex,
   onReveal,
   children,
   content,
@@ -18,6 +19,7 @@ export function HoverPopover({
   class: string;
   surfaceClass?: string;
   enabled?: boolean;
+  tabIndex?: number;
   onReveal?: () => void;
   children: ComponentChildren;
   content: ComponentChildren;
@@ -54,12 +56,20 @@ export function HoverPopover({
     }, 220);
   }
 
+  function close() {
+    clearTimeout(enterTimer.current);
+    clearTimeout(closeTimer.current);
+    setOpen(false);
+    setPinned(false);
+  }
+
   return (
     <>
       <button
         ref={anchor}
         type="button"
         class={className}
+        tabIndex={tabIndex}
         aria-label={label}
         aria-haspopup="dialog"
         aria-controls={id}
@@ -85,6 +95,12 @@ export function HoverPopover({
           setPinned(false);
           setOpen(true);
         }}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !open) return;
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }}
         onClick={() => {
           clearTimeout(enterTimer.current);
           clearTimeout(closeTimer.current);
@@ -104,12 +120,7 @@ export function HoverPopover({
           label={surfaceLabel}
           placement="above"
           autoFocus={pinned}
-          onClose={() => {
-            clearTimeout(enterTimer.current);
-            clearTimeout(closeTimer.current);
-            setOpen(false);
-            setPinned(false);
-          }}
+          onClose={close}
         >
           <div
             onPointerEnter={() => clearTimeout(closeTimer.current)}

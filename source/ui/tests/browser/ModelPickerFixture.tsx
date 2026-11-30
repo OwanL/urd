@@ -1,8 +1,6 @@
 import { render } from "preact";
-import { useMemo, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import "../../base.css";
-import type { ModelFavorite } from "../../preferences/PreferencesClient.ts";
-import { ModelFavoritesProvider } from "../../providers/models/ModelFavorites.tsx";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
 
 const models = [
@@ -56,7 +54,9 @@ const models = [
   },
 ];
 
-if (new URLSearchParams(window.location.search).has("many-models")) {
+const params = new URLSearchParams(window.location.search);
+
+if (params.has("many-models")) {
   models.push(
     ...Array.from({ length: 16 }, (_, index) => ({
       key: `three/extra-${index}`,
@@ -82,36 +82,42 @@ document.body.insertAdjacentHTML(
 
 function Fixture() {
   const [modelKey, setModelKey] = useState<string | null>(null);
-  const [favorites, setFavorites] = useState<readonly ModelFavorite[]>([]);
+  const [omitProvider, setOmitProvider] = useState(false);
+  const [failed, setFailed] = useState(params.has("catalog-error"));
+  const [locked, setLocked] = useState(false);
   const model = models.find(({ key }) => key === modelKey);
-  const preferences = useMemo(
-    () => ({
-      loaded: true,
-      pending: false,
-      pendingFor: null,
-      preferences: { modelFavorites: favorites },
-      saveModelFavorites: async (next: readonly ModelFavorite[]) => {
-        setFavorites(next);
-        return true;
-      },
-    }),
-    [favorites],
-  );
+  const catalog = params.has("one-model")
+    ? models.filter(({ key }) => key === "two/model-c")
+    : omitProvider
+      ? models.filter(({ connectionId }) => connectionId !== "one")
+      : models;
   return (
     <main>
-      <ModelFavoritesProvider preferences={preferences}>
+      <ModelPicker
+        models={catalog}
+        modelKey={modelKey}
+        modelLabel={model?.modelLabel ?? "Choose model"}
+        onModelChange={setModelKey}
+        modelsError={failed ? "Catalog unavailable" : null}
+        onRetryModels={failed ? () => setFailed(false) : undefined}
+        disabled={locked}
+      />
+      {params.has("second-picker") && (
         <ModelPicker
           models={models}
-          modelKey={modelKey}
-          modelLabel={model?.modelLabel ?? "Choose model"}
+          modelKey={null}
+          modelLabel="Another model"
           onModelChange={setModelKey}
           disabled={false}
         />
-      </ModelFavoritesProvider>
+      )}
       <output aria-label="Selected model">{modelKey}</output>
-      <output aria-label="Favorite models">
-        {favorites.map(({ connectionId, modelId }) => `${connectionId}/${modelId}`).join(",")}
-      </output>
+      <button type="button" onClick={() => setOmitProvider(!omitProvider)}>
+        Toggle Provider One
+      </button>
+      <button type="button" onClick={() => setLocked(!locked)}>
+        Toggle lock
+      </button>
     </main>
   );
 }

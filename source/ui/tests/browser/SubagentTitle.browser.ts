@@ -168,6 +168,23 @@ void test("a failed subagent report is available on demand without changing the 
   const report = page.getByRole("button", { name: "Failed. Open subagent report" });
   await report.waitFor();
   const height = (await line.boundingBox())!.height;
+  for (const [selector, offset] of [
+    [".subagent-model-short", 16],
+    [".subagent-cost-missing", -16],
+  ] as const) {
+    assert.equal(
+      await line.locator(selector).evaluate((text, offset) => {
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const bounds = range.getBoundingClientRect();
+        const x = bounds.left + bounds.width / 2 + offset;
+        const y = bounds.top + bounds.height / 2;
+        return document.elementFromPoint(x, y)?.closest("[title]")?.getAttribute("title");
+      }, offset),
+      undefined,
+      `blank space beside ${selector} has no hint`,
+    );
+  }
   assert.equal(reports, 0);
   await report.focus();
   const dialog = page.getByRole("dialog", { name: "Subagent report" });

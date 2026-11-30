@@ -92,6 +92,11 @@ button.subagent-title:hover {
   text-overflow: ellipsis;
 }
 
+.subagent-model {
+  justify-self: start;
+  max-width: 100%;
+}
+
 .subagent-model-short {
   display: none;
 }
@@ -132,6 +137,7 @@ button.subagent-title:hover {
 }
 
 .subagent-cost-missing {
+  justify-self: end;
   padding-inline-end: 4px;
 }
 

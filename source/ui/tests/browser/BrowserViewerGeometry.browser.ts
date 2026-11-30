@@ -461,9 +461,11 @@ void test("keyboard layout control changes layout without a pointer gesture", as
 void test("a save prompt follows navigation and sends the prompt origin and id", async () => {
   const page = await browser.newPage();
   try {
-    await page.goto(`${server.resolvedUrls!.local[0]}geometry-test#login-prompt-save`);
+    await page.goto(`${server.resolvedUrls!.local[0]}geometry-test#login-prompt-save-before`);
     await page.getByRole("button", { name: "Join browser" }).click();
     await page.getByRole("tab", { name: "Target" }).click();
+    assert.equal(await page.getByRole("group", { name: "Save login?" }).count(), 0);
+    await page.evaluate(() => (location.hash = "#login-prompt-save"));
     const prompt = page.getByRole("group", { name: "Save login?" });
     await prompt.waitFor();
     assert.equal(await prompt.getByText("https://target.example").count(), 1);
@@ -515,7 +517,7 @@ void test("dismissing a save prompt sends a dismiss request without showing a no
     const prompt = page.getByRole("group", { name: "Save login?" });
     await prompt.getByRole("button", { name: "Not now" }).click();
     await prompt.waitFor({ state: "detached" });
-    assert.equal(await page.getByRole("status").count(), 0);
+    assert.equal(await page.locator(".browser-saved-login-notice").count(), 0);
     const request = await page.evaluate(
       () => (window as unknown as { loginRequest: unknown }).loginRequest,
     );

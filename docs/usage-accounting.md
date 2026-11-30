@@ -62,7 +62,9 @@ Ollama Cloud and OpenRouter endpoints get their own ID namespace. A canonical ID
 or a unique full name can also resolve without a provider namespace. Case, spaces
 and ordinary hyphens are ignored for normalized matching; version separators and
 variant names are retained. Short forms such as `6.2sol` require an explicit scoped
-alias. Collisions stay unknown; no nearest-name or model-prefix guessing.
+alias. An Ollama ID ending in `:cloud` also retries its base ID in the Ollama
+Cloud namespace after ordinary matching fails. Other variant suffixes remain
+significant. Collisions stay unknown; no nearest-name or model-prefix guessing.
 
 The embedded starter snapshot works offline. A miss or a snapshot at least 24 hours
 old can trigger one shared background GET of the public [Models.dev v2 chat feed][models-feed],

@@ -60,7 +60,13 @@ internal sealed class ModelPriceSnapshot {
     if (exact.TryGetValue(("", label), out model)) return RateFor(model);
     if (scope is not null && normalized.TryGetValue((scope, key), out model))
       return RateFor(model);
-    return normalized.TryGetValue(("", key), out model) ? RateFor(model) : null;
+    if (normalized.TryGetValue(("", key), out model)) return RateFor(model);
+
+    const string cloudSuffix = ":cloud";
+    if (!label.EndsWith(cloudSuffix, StringComparison.OrdinalIgnoreCase)) return null;
+    string cloudLabel = label[..^cloudSuffix.Length];
+    if (exact.TryGetValue(("ollama-cloud", cloudLabel), out model)) return RateFor(model);
+    return normalized.TryGetValue(("ollama-cloud", Normalize(cloudLabel)), out model) ? RateFor(model) : null;
   }
 
   internal static bool HasProviderScope(string provider) => provider is "openai" or "github-copilot" or "ollama-cloud" or "openrouter";

@@ -37,13 +37,11 @@ internal static class HistoryCompactor {
     ValidatePlan(plan);
     cancellationToken.ThrowIfCancellationRequested();
 
-    var options = new ChatOptions {
-      ModelId = selection.ModelId,
-      // ChatGPT's subscription endpoint rejects max_output_tokens; its summaries rely on the model's default ceiling.
-      MaxOutputTokens = selection.Connection.Route == ProviderRoute.ChatGpt
-          ? null : ContextTokenBudget.SummaryOutputLimit(selection.ContextWindow),
-      Tools = []
-    };
+    ChatOptions options = selection.CreateChatOptions();
+    // ChatGPT's subscription endpoint rejects max_output_tokens; its summaries rely on the model's default ceiling.
+    if (selection.Connection.Route != ProviderRoute.ChatGpt)
+      options.MaxOutputTokens = ContextTokenBudget.SummaryOutputLimit(selection.ContextWindow);
+    options.Tools = [];
     if (usageContext is not null)
       options.AdditionalProperties = new() { [UsageContext.PropertyName] = usageContext };
     ChatResponse response = await client.GetResponseAsync(

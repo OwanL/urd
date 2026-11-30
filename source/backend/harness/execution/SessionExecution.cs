@@ -439,18 +439,14 @@ internal sealed class SessionExecution : IDisposable {
         offeredTools = [.. offeredTools, answer];
       if (request.Stamp is null)
         session.PromptCache.Reset();
-      options = new() {
-        ModelId = selection.ModelId,
-        Reasoning = selection.ReadReasoningEffort() is { } effort
-            ? new ReasoningOptions { Effort = effort } : null,
-        Tools = [.. offeredTools],
-        AdditionalProperties = new() {
-          [UsageContext.PropertyName] = new UsageContext(session.Id, ExecutionId, "conversation") {
-            PromptCache = request.Stamp is { } sentStamp ? (session.PromptCache, sentStamp) : null
-          },
-          [OpenAIInferenceClient.SessionIdProperty] = session.Id,
-          [RateLimitRetry.StatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync
-        }
+      options = selection.CreateChatOptions();
+      options.Tools = [.. offeredTools];
+      options.AdditionalProperties = new() {
+        [UsageContext.PropertyName] = new UsageContext(session.Id, ExecutionId, "conversation") {
+          PromptCache = request.Stamp is { } sentStamp ? (session.PromptCache, sentStamp) : null
+        },
+        [OpenAIInferenceClient.SessionIdProperty] = session.Id,
+        [RateLimitRetry.StatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync
       };
       if (socketRun is not null)
         options.AdditionalProperties[ChatGptSocketRun.PropertyName] = socketRun;

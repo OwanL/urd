@@ -117,7 +117,8 @@ public sealed class AutomaticCompactionTests {
     ProviderConnection smallConnection = await providers.AddCustomAsync(new("small", LlmApi.OpenAIResponses,
         new Uri("https://small.fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
     await providers.RefreshModelCatalogAsync(smallConnection.Id).WaitAsync(TestTimeout);
-    ConfiguredModel[] assignments = modelIds.Select(id => new ConfiguredModel(smallConnection.Id, id)).ToArray();
+    ConfiguredModel[] assignments = modelIds.Select((id, index) =>
+        new ConfiguredModel(smallConnection.Id, id, index == 0 ? "low" : "medium")).ToArray();
     new PreferenceManager(store).SetBucketModels(ModelBucket.Small, assignments);
 
     int summaryAttempts = 0;
@@ -141,6 +142,8 @@ public sealed class AutomaticCompactionTests {
       string[] attemptedModelIds = allowSmallProvider == false ? [] : modelIds;
       Assert.Equal(attemptedModelIds.Order(StringComparer.Ordinal),
           summary.Options.Select(options => options?.ModelId).Order(StringComparer.Ordinal));
+      Assert.All(summary.Options, options => Assert.Equal<ReasoningEffort?>(
+          options?.ModelId == modelIds[0] ? ReasoningEffort.Low : ReasoningEffort.Medium, options?.Reasoning?.Effort));
       bool usesChatForSummary = allowSmallProvider == false || allowSmallProvider is null && denyFirstModel;
       bool canCompact = usesChatForSummary || !denyFirstModel || assignAlternative;
       Assert.Equal(usesChatForSummary ? 3 : 2, conversation.Requests.Count);

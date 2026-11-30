@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.AI;
 
 namespace Urd.Core.Providers;
 
@@ -8,6 +9,11 @@ public sealed record LlmSelection(
     int? ContextWindow = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LlmApi? ModelApi = null) {
   internal LlmApi EffectiveApi => ModelApi ?? Connection.Api;
+
+  internal ChatOptions CreateChatOptions() => new() {
+    ModelId = ModelId,
+    Reasoning = ReadReasoningEffort() is { } effort ? new ReasoningOptions { Effort = effort } : null
+  };
 
   internal void Validate() {
     if (Connection is null || Connection.Id == Guid.Empty || string.IsNullOrWhiteSpace(ModelId))

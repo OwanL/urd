@@ -1,9 +1,12 @@
+using System.Text.Json.Serialization;
+
 namespace Urd.Core.Providers;
 
 // Provider-supplied catalog metadata, enriched with reference prices on reads.
 public sealed record ProviderModel(string Id, string Name, int? ContextWindow = null,
     LlmApi? Api = null, int? MaxOutputTokens = null, IReadOnlyList<string>? ReasoningEfforts = null,
-    ProviderModelPrice? Price = null, ModelFamily? Family = null) {
+    ProviderModelPrice? Price = null, ModelFamily? Family = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OllamaRemoteModel = null) {
   internal bool CanSelect(ProviderConnection connection) =>
       connection.Route != ProviderRoute.GitHubCopilot || Api is { } api && Enum.IsDefined(api);
 }
@@ -14,7 +17,9 @@ public sealed record ProviderModelPrice(decimal? InputPerMillion, decimal? Outpu
 
 // The last successfully fetched catalog; a null timestamp means it has never been fetched.
 public sealed record ProviderModelCatalog(
-    Guid ConnectionId, DateTimeOffset? RefreshedAt, IReadOnlyList<ProviderModel> Models);
+    Guid ConnectionId, DateTimeOffset? RefreshedAt, IReadOnlyList<ProviderModel> Models) {
+  internal string? OllamaRemoteModelFor(string modelId) => Models.FirstOrDefault(model => model.Id == modelId)?.OllamaRemoteModel;
+}
 
 // The completed one-request diagnostic, not a saved agent conversation.
 public sealed record ProviderModelTestResult(

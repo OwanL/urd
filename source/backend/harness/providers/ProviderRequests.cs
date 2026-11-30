@@ -172,7 +172,7 @@ internal sealed class ProviderRequests(
     return UsageStream.Observe(ct => (state.Connection.Api == LlmApi.AnthropicMessages
         ? anthropic.GetStreamingResponseAsync(state, input, options, ct)
         : inference.GetStreamingResponseAsync(state, input, options, ct, cache)).GetAsyncEnumerator(ct),
-        usage, state.Connection, input, options, context, prices, cache);
+        usage, state.Connection, input, options, context, prices, cache, state.Catalog);
   }
 
   private static (ProviderState State, ChatOptions Options) SelectInference(ProviderState state, ChatOptions options,

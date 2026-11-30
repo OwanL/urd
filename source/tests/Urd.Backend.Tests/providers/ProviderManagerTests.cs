@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Urd.Core.Storage;
@@ -68,6 +70,60 @@ public sealed class ProviderManagerTests {
       Assert.All(store.Providers.Get(connection.Id).Catalog!.Models, model => {
         Assert.Null(model.Price);
         Assert.Null(model.Family);
+      });
+    } finally {
+      await CloseAsync(manager);
+    }
+  }
+
+  [Theory]
+  [InlineData("https://ollama.com", true, false)]
+  [InlineData("https://ollama.com", true, true)]
+  [InlineData("https://ollama.com.fixture.invalid", false, false)]
+  public async Task OllamaUsesTrustedCloudTargetsForPricesButKeepsTheRequestedId(string remoteHost, bool trusted, bool reportsTarget) {
+    const string alias = "fixture:cloud";
+    const string remote = "gemma4:31b";
+    string reported = reportsTarget ? remote : alias;
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    using var handler = new ControlledProviderHandler((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch {
+      "/prefix/v1/models" => CatalogResponse(alias),
+      "/prefix/api/tags" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""
+        {"models":[{"name":"{{alias}}","remote_model":"{{remote}}","remote_host":"{{remoteHost}}"}]}
+        """) },
+      "/prefix/v1/chat/completions" => new HttpResponseMessage(HttpStatusCode.OK) {
+        RequestMessage = request,
+        Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(ProviderModelStreams.ChatText("Hi", reported,
+            new { prompt_tokens = 20, completion_tokens = 2, total_tokens = 22 })))) { Headers = { ContentType = new("text/event-stream") } }
+      },
+      _ => throw new Xunit.Sdk.XunitException($"Unexpected provider request: {request.RequestUri.AbsolutePath}")
+    }));
+    var manager = Manager(store, handler);
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(new("Fixture", LlmApi.OpenAIChatCompletions,
+        new Uri("https://fixture.invalid/prefix/v1"), AuthenticationMethod.ApiKey));
+      await manager.SetApiKeyAsync(connection, "synthetic-managed-key");
+      await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      ProviderModel model = Assert.Single((await manager.GetModelCatalogAsync(connection.Id)).Models);
+      Assert.Equal(alias, model.Id);
+      (decimal?, decimal?) expectedRates = trusted ? (0.2m, 0.4m) : (null, null);
+      Assert.Equal(expectedRates, (model.Price?.InputPerMillion, model.Price?.OutputPerMillion));
+      Assert.Null(handler.Requests[1].Authorization);
+
+      using var client = manager.CreateChatClient(connection);
+      await client.GetResponseAsync([new(ChatRole.User, "Hello")], new ChatOptions { ModelId = alias }).WaitAsync(TestTimeout);
+      await manager.TestModelAsync(connection.Id, alias).WaitAsync(TestTimeout);
+      Assert.Equal(4, handler.Requests.Count);
+      Assert.All(handler.Requests.Skip(2), request => {
+        using var body = JsonDocument.Parse(request.Body);
+        Assert.Equal(alias, body.RootElement.GetProperty("model").GetString());
+      });
+      var usage = store.ReadUsage(null, DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow).Recent;
+      Assert.Equal(2, usage.Count);
+      Assert.All(usage, request => {
+        Assert.Equal(reported, request.Model);
+        Assert.Equal(model.Price?.InputPerMillion, request.Rates?.Input);
+        Assert.Equal(model.Price?.OutputPerMillion, request.Rates?.Output);
       });
     } finally {
       await CloseAsync(manager);

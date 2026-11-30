@@ -34,7 +34,18 @@ internal sealed class ModelsDevFeed(Func<int, CancellationToken, Task<string>> r
       }},
       "openrouter":{"models":{
         "fixture/chat-model":{"id":"fixture/chat-model","canonical_id":"fixture/chat-model","type":"chat","name":"Fixture Chat",
-          "cost":{"text":{"input":{"price":3},"output":{"price":5}}}}
+          "cost":{"text":{"input":{"price":3},"output":{"price":5}}}},
+        "fixture/chat-model-397b-a17b":{"id":"fixture/chat-model-397b-a17b","canonical_id":"fixture/chat-model-397b-a17b","type":"chat","name":"Fixture Chat 397B A17B",
+          "cost":{"text":{"input":{"price":4},"output":{"price":8}}}}
+      }},
+      "fixture-host":{"models":{
+        "fixture-chat-397b":{"id":"fixture-chat-397b","canonical_id":"fixture/chat-model-397b-a17b","type":"chat","name":"Fixture Chat 397B A17B"},
+        "fixture-chat-0731":{"id":"fixture-chat-0731","canonical_id":"fixture/chat-model-397b-a17b","type":"chat","name":"Fixture Release"},
+        "shared-1":{"id":"shared-1","canonical_id":"fixture/chat-model","type":"chat","name":"Shared One"},
+        "generic":{"id":"generic","canonical_id":"fixture/chat-model","type":"chat","name":"Generic"}
+      }},
+      "another-host":{"models":{
+        "shared-1":{"id":"shared-1","canonical_id":"fixture/chat-model-397b-a17b","type":"chat","name":"Shared One"}
       }}
     }
     """;

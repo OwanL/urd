@@ -35,24 +35,26 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient, UsageStorage? usag
       using var raw = models.GetRawResponse();
       using var envelope = JsonDocument.Parse(raw.Content);
       Dictionary<string, int> reportedContextWindows = ReadReportedContextWindows(RequireArray(envelope.RootElement, "data"));
-      return models.Value.Select(model => {
+      ProviderModel[] discovered = models.Value.Select(model => {
         string id = Required(model?.Id);
         int? reported = reportedContextWindows.TryGetValue(id, out int contextWindow) ? contextWindow : null;
         return new ProviderModel(id, id, ModelContextWindows.Resolve(connection, id, reported));
       }).ToArray();
+      return await OllamaModelMetadata.EnrichAsync(httpClient, connection, discovered, ct).ConfigureAwait(false);
     } catch (Exception error) when (CanClassify(error, ct)) {
       ct.ThrowIfCancellationRequested();
       throw ProviderOperationException.FromProviderError(error, discovery: true, credentials: credentials);
     }
   }
 
-  internal async Task<ProviderModelTestResult> TestModelAsync(ProviderConnection connection,
-      ProviderCredentials? credentials, string modelId, CancellationToken ct) {
+  internal async Task<ProviderModelTestResult> TestModelAsync(ProviderState state, string modelId, CancellationToken ct) {
     ct.ThrowIfCancellationRequested();
+    ProviderConnection connection = state.Connection;
+    ProviderCredentials? credentials = state.Credentials;
     UsageObservation? observation = usageStorage is null ? null : new(usageStorage,
         connection, modelId, new(null, null, "provider test"),
         [new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, TestPrompt)],
-        new Microsoft.Extensions.AI.ChatOptions { ModelId = modelId }, prices);
+        new Microsoft.Extensions.AI.ChatOptions { ModelId = modelId }, prices, catalog: state.Catalog);
     using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, ct);
     var progress = new InferenceStreamProgress(readStop, Timeout.InfiniteTimeSpan) { Transport = connection.Endpoint.Scheme };
     try {

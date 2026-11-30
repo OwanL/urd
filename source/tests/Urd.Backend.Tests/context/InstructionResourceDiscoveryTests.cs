@@ -136,6 +136,26 @@ public sealed class InstructionResourceDiscoveryTests : IDisposable {
   }
 
   [Fact]
+  public async Task ExplicitProtectionsRecoverGitignoredInstructionsAndSkills() {
+    Write(".gitignore", "/output/\n");
+    string instruction = Write("output/AGENTS.md", "Protected instructions.");
+    string skill = Write("output/SKILL.md", Skill("protected", "Protected skill."));
+    await using var catalog = new InstructionResourceCatalog(Path.Combine(root, "catalog.sqlite"), new FdResourceScanner());
+    var discovery = new InstructionResourceDiscovery(catalog, Packaged);
+
+    DiscoveredInstructionResources unprotected = await discovery.FindAsync(Project, CancellationToken.None);
+    Assert.Empty(unprotected.Instructions);
+    Assert.Empty(unprotected.Skills);
+    DiscoveredInstructionResources resources = await discovery.FindAsync(Project, new SourceIgnoreRules(), [skill], [instruction],
+        CancellationToken.None);
+    Assert.Equal(instruction, Assert.Single(resources.Instructions).Path);
+    Assert.Equal(skill, Assert.Single(resources.Skills).Path);
+    SourcePreview preview = await discovery.PreviewAsync(Project, true, new SourceIgnoreRules(), [skill], CancellationToken.None);
+    Assert.Equal([skill], preview.Paths);
+    Assert.Equal(0, preview.EligibleCount);
+  }
+
+  [Fact]
   public async Task PreviewReportsPartialIndexEvenWhenItsOnlyMatchIsIgnored() {
     string ignored = Write("CLAUDE.md", "Claude instructions");
     await using var catalog = new InstructionResourceCatalog(Path.Combine(root, "catalog.sqlite"),

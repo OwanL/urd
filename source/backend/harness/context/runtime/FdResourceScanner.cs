@@ -7,6 +7,8 @@ using Urd.Core.Preferences;
 namespace Urd.Core.Context;
 
 internal sealed class FdResourceScanner {
+  // Leave room for the executable, flags and OS quoting in a Windows process command line.
+  private const int maxBatchPathLength = 24000;
   private readonly string baseDirectory = AppContext.BaseDirectory;
   private static readonly HashSet<string> instructionNames = new(SourceIgnoreRules.InstructionFilenames
       .SelectMany(name => name.Contains('_') ? new[] { name, name.Replace('_', '-') } : [name]), StringComparer.OrdinalIgnoreCase);
@@ -102,7 +104,66 @@ internal sealed class FdResourceScanner {
     throw new PlatformNotSupportedException("Safe mount traversal is not available on this platform.");
   }
 
-  internal async Task<string[]> ScanAsync(ResourceMountPolicy.Scan scan, CancellationToken cancellation, Action<string>? matched = null) {
+  internal async Task<string[]> FindChangedPathsAsync(string[] directories, CancellationToken cancellation) {
+    cancellation.ThrowIfCancellationRequested();
+    string? linuxMounts = OperatingSystem.IsLinux() ? await File.ReadAllTextAsync("/proc/self/mountinfo", cancellation) : null;
+    string? macMounts = OperatingSystem.IsMacOS() ? ResourceMountPolicy.ReadMacMounts() : null;
+    var plans = new List<ResourceMountPolicy.Scan>();
+    foreach (string directory in directories) {
+      cancellation.ThrowIfCancellationRequested();
+      if (InstructionResourceCatalogWatch.Entry(directory) != FileAttributes.Directory)
+        continue;
+      if (linuxMounts is not null)
+        plans.AddRange(ResourceMountPolicy.Plan(directory, linuxMounts));
+      else if (macMounts is not null)
+        plans.AddRange(ResourceMountPolicy.PlanMac(directory, macMounts));
+      else if (OperatingSystem.IsWindows())
+        plans.Add(new(directory, []));
+      else
+        throw new PlatformNotSupportedException("Safe mount traversal is not available on this platform.");
+    }
+
+    var paths = new List<string>();
+    // fd applies the same exclusion globs relative to every search path in one invocation.
+    foreach (var group in plans.GroupBy(plan => string.Join('\0', ScanGlobs(plan)))) {
+      string[] excludes = group.Key.Split('\0');
+      foreach (string[] batch in BatchRoots(group.Select(plan => plan.Root))) {
+        try {
+          paths.AddRange(await ScanPathsAsync(batch, excludes, cancellation));
+        } catch (IOException) when (!batch.Any(Directory.Exists)) {
+          // All entries in this batch moved before fd opened them.
+        }
+      }
+    }
+    return paths.ToArray();
+  }
+
+  private static IEnumerable<string[]> BatchRoots(IEnumerable<string> roots) {
+    var batch = new List<string>();
+    int length = 0;
+    foreach (string root in roots) {
+      int next = root.Length + 3;
+      if (batch.Count > 0 && length + next > maxBatchPathLength) {
+        yield return batch.ToArray();
+        batch.Clear();
+        length = 0;
+      }
+      batch.Add(root);
+      length += next;
+    }
+    if (batch.Count > 0)
+      yield return batch.ToArray();
+  }
+
+  private static IEnumerable<string> ScanGlobs(ResourceMountPolicy.Scan scan) =>
+      scan.Excludes.Select(excluded => '/' + EscapeGlob(excluded)).Concat(ExclusionGlobs(scan.Root));
+
+  internal Task<string[]> ScanAsync(ResourceMountPolicy.Scan scan, CancellationToken cancellation, Action<string>? matched = null) =>
+      ScanPathsAsync([scan.Root], ScanGlobs(scan), cancellation, matched);
+
+  private async Task<string[]> ScanPathsAsync(string[] roots, IEnumerable<string> excludes, CancellationToken cancellation,
+      Action<string>? matched = null) {
+    cancellation.ThrowIfCancellationRequested();
     var platform = OperatingSystem.IsWindows() ? "win" : "linux";
     if (OperatingSystem.IsMacOS())
       platform = "osx";
@@ -120,21 +181,19 @@ internal sealed class FdResourceScanner {
       StandardErrorEncoding = Encoding.UTF8,
       CreateNoWindow = true
     };
-    foreach (var argument in new[] { "--absolute-path", "--hidden", "--no-ignore", "--type", "file", "--print0", "--ignore-case", "--threads", "4" })
+    // Workspaces need not be Git repositories to use .gitignore.
+    foreach (var argument in new[] { "--absolute-path", "--hidden", "--no-require-git", "--type", "file", "--print0", "--ignore-case", "--threads", "4" })
       start.ArgumentList.Add(argument);
     if (!OperatingSystem.IsWindows())
       start.ArgumentList.Add("--one-file-system");
-    foreach (string excluded in scan.Excludes) {
-      start.ArgumentList.Add("--exclude");
-      // A leading slash anchors fd's glob to the scan root on every OS.
-      start.ArgumentList.Add('/' + EscapeGlob(excluded));
-    }
-    foreach (string exclusion in ExclusionGlobs(scan.Root)) {
+    foreach (string exclusion in excludes) {
       start.ArgumentList.Add("--exclude");
       start.ArgumentList.Add(exclusion);
     }
-    foreach (string argument in new[] { "--", pattern, scan.Root })
-      start.ArgumentList.Add(argument);
+    start.ArgumentList.Add("--");
+    start.ArgumentList.Add(pattern);
+    foreach (string root in roots)
+      start.ArgumentList.Add(root);
 
     using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the bundled fd scanner.");
     using var registration = cancellation.Register(() => {

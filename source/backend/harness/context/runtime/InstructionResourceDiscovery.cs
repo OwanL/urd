@@ -80,6 +80,10 @@ internal sealed class InstructionResourceDiscovery {
     workingDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workingDirectory));
     InstructionResourceCatalogResult served = await catalog.FindPathsAsync(workingDirectory, cancellation);
     string[] projectPaths = ProjectPaths(served, workingDirectory);
+    if (protectedResources.Count != 0) {
+      projectPaths = await IncludeMissingProtectedPathsAsync(projectPaths, workingDirectory, rules,
+          skills ? protectedResources : [], skills ? [] : protectedResources, cancellation);
+    }
     IEnumerable<string> categoryPaths = skills ? SkillPaths(projectPaths, cancellation)
         : projectPaths.Where(IsInstructionDocument);
     string[] paths = categoryPaths.Where(path => {

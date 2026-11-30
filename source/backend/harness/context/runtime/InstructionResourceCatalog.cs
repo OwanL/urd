@@ -12,6 +12,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
 
   private readonly string databasePath;
   private readonly Func<string, Action<string>, CancellationToken, Task<string[]>> scan;
+  private readonly Func<string[], CancellationToken, Task<string[]>> scanChanged;
   private readonly Func<string, Action<string, string?>, Action, IDisposable?> watch;
   private readonly object gate = new();
   private readonly Dictionary<string, Root> roots = new(pathNames);
@@ -20,13 +21,16 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
   private Task? shutdown;
 
   internal InstructionResourceCatalog(string databasePath, FdResourceScanner scanner)
-      : this(databasePath, (directory, matched, cancellation) => scanner.FindPathsAsync(directory, cancellation, matched)) { }
+      : this(databasePath, (directory, matched, cancellation) => scanner.FindPathsAsync(directory, cancellation, matched),
+          scanChanged: scanner.FindChangedPathsAsync) { }
 
   internal InstructionResourceCatalog(string databasePath, Func<string, Action<string>, CancellationToken, Task<string[]>> scan,
-      Func<string, Action<string, string?>, Action, IDisposable?>? watch = null) {
+      Func<string, Action<string, string?>, Action, IDisposable?>? watch = null,
+      Func<string[], CancellationToken, Task<string[]>>? scanChanged = null) {
     this.databasePath = Path.GetFullPath(databasePath);
     this.scan = scan;
     this.watch = watch ?? InstructionResourceCatalogWatch.TryOpen;
+    this.scanChanged = scanChanged ?? ScanDirectoriesAsync;
   }
 
   internal void Warm(string directory) {
@@ -142,19 +146,22 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
       int attempts = 0;
       bool reconcile;
       lock (gate)
-        reconcile = !root.Ready || root.Lost || root.Watch is null;
+        reconcile = !root.Ready || root.Lost || root.RulesChanged || root.Watch is null;
 
       while (true) {
         cancellation.ThrowIfCancellationRequested();
         if (reconcile) {
           // Reopen coverage after the burst settles. A watcher that fails again during the
           // same update gets one further attempt before falling back to an on-demand scan.
-          await ResetWatchAsync(root, tryWatching: attempts++ < 2, cancellation);
+          bool recovering;
+          lock (gate)
+            recovering = root.Lost;
+          await ResetWatchAsync(root, tryWatching: !recovering || attempts++ < 2, cancellation);
           try {
             baseline = new(await ScanAsync(root.Path, path => BufferMatch(root, path), cancellation), pathNames);
             lock (gate) {
               root.Buffer.Clear();
-              if (!root.Lost && !root.Retired.Task.IsCompleted) {
+              if (!root.Lost && !root.RulesChanged && !root.Retired.Task.IsCompleted) {
                 RefreshTracked(root, baseline);
                 root.SnapshotKnown = true;
               }
@@ -162,7 +169,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
           } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
             lock (gate) {
               root.Buffer.Clear();
-              if (root.Lost)
+              if (root.Lost || root.RulesChanged)
                 continue;
             }
             throw;
@@ -174,7 +181,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
         lock (gate) {
           if (root.Retired.Task.IsCompleted)
             return;
-          if (root.Lost) {
+          if (root.Lost || root.RulesChanged) {
             reconcile = true;
             continue;
           }
@@ -197,10 +204,10 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
 
         List<InstructionResourcePathUpdate> updates;
         try {
-          updates = await ReadUpdatesAsync(root.Path, pending, cancellation);
+          updates = await ReadUpdatesAsync(root, pending, cancellation);
         } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
           lock (gate) {
-            if (root.Lost) {
+            if (root.Lost || root.RulesChanged) {
               reconcile = true;
               continue;
             }
@@ -210,7 +217,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
         lock (gate) {
           if (root.Retired.Task.IsCompleted)
             return;
-          if (root.Lost) {
+          if (root.Lost || root.RulesChanged) {
             reconcile = true;
             continue;
           }
@@ -259,7 +266,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
   // A cold scan publishes each match as fd reports it, so early callers serve partial results.
   private void BufferMatch(Root root, string path) {
     lock (gate) {
-      if (root.Retired.Task.IsCompleted || root.Lost)
+      if (root.Retired.Task.IsCompleted || root.Lost || root.RulesChanged)
         return;
       if (root.Buffer.Add(path))
         root.FirstBatch?.TrySetResult();
@@ -273,9 +280,11 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
     return (paths.Order(pathNames).ToArray(), rows.Length > 0);
   }
 
-  private async Task<List<InstructionResourcePathUpdate>> ReadUpdatesAsync(string directory, string[] pending,
+  private async Task<List<InstructionResourcePathUpdate>> ReadUpdatesAsync(Root root, string[] pending,
       CancellationToken cancellation) {
+    string directory = root.Path;
     var covered = new HashSet<string>(pathNames);
+    var directories = new Dictionary<string, List<string>>(pathNames);
     var updates = new List<InstructionResourcePathUpdate>();
     foreach (string path in pending.OrderBy(path => path.Length)) {
       cancellation.ThrowIfCancellationRequested();
@@ -283,15 +292,41 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
         continue;
 
       FileAttributes? entry = InstructionResourceCatalogWatch.Entry(path);
-      string[] paths = entry switch {
-        FileAttributes.Directory => await ScanAsync(path, null, cancellation),
-        FileAttributes.Normal when FdResourceScanner.IsResourcePath(path) => [path],
-        _ => [],
-      };
-      updates.Add(new(path, paths));
+      // An explicit fd search path can bypass rules that prune that directory from this root.
+      if (entry == FileAttributes.Directory && !root.Ignore.IsIgnored(path, isDirectory: true))
+        directories.Add(path, []);
+      else
+        updates.Add(new(path, entry == FileAttributes.Normal && FdResourceScanner.IsResourcePath(path) &&
+            !root.Ignore.IsIgnored(path, isDirectory: false) ? [path] : []));
       covered.Add(path);
     }
+    if (directories.Count == 0)
+      return updates;
+
+    // A directory may have been replaced with different ignore files without individual events.
+    root.Ignore.Invalidate();
+    string[] matches = await scanChanged(directories.Keys.ToArray(), cancellation);
+    foreach (string path in matches.Where(path => IsBelow(path, directory) && FdResourceScanner.IsResourcePath(path)))
+      AddDirectoryMatch(path, directory, directories);
+    updates.AddRange(directories.Select(entry => new InstructionResourcePathUpdate(entry.Key, entry.Value)));
     return updates;
+  }
+
+  private static void AddDirectoryMatch(string path, string directory, Dictionary<string, List<string>> directories) {
+    for (string? parent = Path.GetDirectoryName(path); parent is not null && !pathNames.Equals(parent, directory);
+        parent = Path.GetDirectoryName(parent)) {
+      if (!directories.TryGetValue(parent, out List<string>? paths))
+        continue;
+      paths.Add(path);
+      return;
+    }
+  }
+
+  private async Task<string[]> ScanDirectoriesAsync(string[] directories, CancellationToken cancellation) {
+    var paths = new List<string>();
+    foreach (string directory in directories)
+      paths.AddRange(await ScanAsync(directory, null, cancellation));
+    return paths.ToArray();
   }
 
   private static bool HasUpdatedAncestor(string path, string directory, HashSet<string> updated) {
@@ -342,6 +377,8 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
     root.Watch = null;
     root.Generation++;
     root.Lost = false;
+    root.RulesChanged = false;
+    root.Ignore.Invalidate();
     root.SnapshotKnown = false;
     root.Pending.Clear();
     return previous;
@@ -376,14 +413,18 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
         root.LossStreak = now - root.LostAt < recoveryStreakResetMilliseconds ? Math.Min(4, root.LossStreak + 1) : 1;
         root.LostAt = root.LastLossActivity = now;
         root.Lost = true;
-        root.Pending.Clear();
-        root.Buffer.Clear();
-        root.FirstBatch?.TrySetResult();
-        root.FirstBatch = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        DiscardPending(root);
       }
-      if (root.Work is null && (root.Lost || root.Pending.Count != 0))
+      if (root.Work is null && (root.Lost || root.RulesChanged || root.Pending.Count != 0))
         Start(root, debounce: true);
     }
+  }
+
+  private static void DiscardPending(Root root) {
+    root.Pending.Clear();
+    root.Buffer.Clear();
+    root.FirstBatch?.TrySetResult();
+    root.FirstBatch = new(TaskCreationOptions.RunContinuationsAsynchronously);
   }
 
   private void QueuePath(Root root, string path) {
@@ -391,7 +432,19 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
     // neither update the index nor count toward the pending-event overflow limit.
     if (!IsBelow(path, root.Path) || IsIndexFile(path) || FdResourceScanner.IsExcluded(path, root.Path))
       return;
-    if (!FdResourceScanner.IsResourcePath(path) && !root.Tracked.Contains(path)) {
+    if (GitIgnoreFilter.IsRuleFile(path) && !root.Ignore.IsInIgnoredDirectory(path)) {
+      if (!root.RulesChanged)
+        DiscardPending(root);
+      root.RulesChanged = true;
+      return;
+    }
+    if (root.RulesChanged)
+      return;
+    bool resource = FdResourceScanner.IsResourcePath(path);
+    bool tracked = root.Tracked.Contains(path);
+    if (!tracked && root.Ignore.IsIgnored(path, isDirectory: !resource))
+      return;
+    if (!resource && !tracked) {
       // One non-following check distinguishes a new directory from an ordinary file.
       // The full lineage check remains in ReadUpdatesAsync before scanning it.
       try {
@@ -465,6 +518,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
 
   private sealed class Root(string path) {
     internal string Path { get; } = path;
+    internal GitIgnoreFilter Ignore { get; } = new(path);
     internal CancellationTokenSource Stop { get; } = new();
     internal TaskCompletionSource Retired { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal HashSet<string> Pending { get; } = new(pathNames);
@@ -479,6 +533,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
     internal long LostAt;
     internal int LossStreak;
     internal bool Ready;
+    internal bool RulesChanged;
     internal bool SnapshotKnown;
     internal bool Lost;
   }

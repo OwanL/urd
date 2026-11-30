@@ -41,7 +41,8 @@ verification to date, and how to resume on another machine.
   result without replacing the running build. Explicitly run the staged build (for example,
   `Run Staged Build.cmd`). The custom build uses the same per-user profile as other normal launches;
   later rebuilds preserve it, subject to the supported schema range. Stop the current build before
-  switching. Use an explicit temporary `--data-root` for isolated tests.
+  switching. Use `--isolated-profile` for a one-off isolated test, or an explicit temporary
+  `--data-root` when the test must choose or reuse its profile.
 - **Share:** run **Package** (for example, `Package.cmd`) to produce a shareable download with
   the runnable app, the exact source it was built from, and the build recipe. No Git workflow,
   hosted build, official signing key or upload is required. The recipient uses the same start

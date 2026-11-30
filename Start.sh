@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 usage() {
-  echo 'Usage: Start.sh [--no-open] [--data-root <absolute directory>]' >&2
+  echo 'Usage: Start.sh [--no-open] [--data-root <absolute directory> | --isolated-profile]' >&2
   exit 2
 }
 
@@ -9,6 +9,7 @@ open_browser=yes
 data_root=
 seen_no_open=no
 seen_data_root=no
+seen_isolated_profile=no
 while (($#)); do
   case "$1" in
     --no-open)
@@ -24,13 +25,26 @@ while (($#)); do
       [[ $data_root == /* ]] || usage
       shift 2
       ;;
+    --isolated-profile)
+      [[ $seen_isolated_profile == no ]] || usage
+      seen_isolated_profile=yes
+      shift
+      ;;
     *)
       usage
       ;;
   esac
 done
 
-if [[ $seen_data_root == no ]]; then
+if [[ $seen_isolated_profile == yes ]]; then
+  [[ $seen_data_root == no ]] || usage
+  temporary_directory=${TMPDIR:-/tmp}
+  if [[ $temporary_directory != /* ]]; then
+    echo 'TMPDIR must be an absolute path for an isolated profile.' >&2
+    exit 1
+  fi
+  data_root=$(mktemp -d "$temporary_directory/urd-isolated-XXXXXXXXXX")
+elif [[ $seen_data_root == no ]]; then
   case "$(uname -s)" in
     Darwin)
       data_root="$HOME/Library/Application Support/Urd/profile"

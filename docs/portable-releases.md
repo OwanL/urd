@@ -14,8 +14,13 @@ The runnable app, the user's editable source, generated builds and durable profi
 Normal launches from every copy share one per-user profile: `%LOCALAPPDATA%\Urd\profile` on Windows,
 `${XDG_DATA_HOME:-$HOME/.local/share}/urd/profile` on Linux, and
 `$HOME/Library/Application Support/Urd/profile` on macOS. A copy's own `data/` directory is ignored;
-no command migrates, imports or merges it. Tests and isolated trials must pass an absolute
-`--data-root` naming a fresh temporary directory to `Start.exe` or `Start.sh`.
+no command migrates, imports or merges it. For an isolated test, `--isolated-profile` creates a fresh
+temporary profile. Callers that need to choose or reuse the test directory can instead pass its absolute
+path through `--data-root`. Never launch a test without one of these options.
+
+Each `--isolated-profile` invocation gets a different profile, so use an explicit `--data-root` when a
+test needs to stop and reopen the same server. The two options cannot be combined. On Windows,
+`Run Staged Build.cmd` likewise accepts `-IsolatedProfile` or `-DataRoot`.
 
 Different builds can use the per-user profile sequentially, subject to the supported schema range.
 Only one host may own it at a time; stop the current build before switching. Simultaneous independent
@@ -66,9 +71,9 @@ share that edited native copy. They intentionally don't require a clean maintain
    user's cache. A cold build requires internet access. SDK/tool caches aren't part of the package.
 4. Stop the old backend, then open the newly printed folder under `builds/` and run **its** `Start.sh`.
    The staged folder has the built app and matching editable source. It uses the same per-user profile
-   as other normal launches; its own `data/` is ignored. For an isolated trial, pass
-   `--data-root` with a fresh absolute temporary directory. To share edits, run `./Package.sh`
-   from the copy containing them, not from another checkout.
+   as other normal launches; its own `data/` is ignored. For a one-off isolated trial, pass
+   `--isolated-profile`; to choose or reuse the temporary profile, pass `--data-root` instead. To share
+   edits, run `./Package.sh` from the copy containing them, not from another checkout.
 
 ## Qualification so far
 

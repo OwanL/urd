@@ -22,10 +22,12 @@ From `source/`, with `$dotnet` set to that SDK's executable:
 
 Choose your own absolute data directory. Both arguments are required; either order is
 accepted. The direct server command always uses this explicit path. Normal `Start.exe` and
-`Start.sh` launches instead default to the per-user OS profile and ignore build-folder `data/`;
-their optional `--data-root` supplies an isolated absolute profile for tests. Port `0` lets the OS
-select an available port; an explicit port must be within
-`1..65535`. Unknown, duplicate or malformed options fail before opening data.
+`Start.sh` launches instead default to the per-user OS profile and ignore build-folder `data/`.
+For an isolated test, `--isolated-profile` creates a fresh temporary profile; `--data-root` instead
+selects a specific absolute profile when the test needs to choose or reuse it. The options cannot be
+combined, and tests must use one of them. `Run Staged Build.cmd` accepts the equivalent
+`-IsolatedProfile` and `-DataRoot` options. Port `0` lets the OS select an available port; an explicit
+port must be within `1..65535`. Unknown, duplicate or malformed options fail before opening data.
 New chats on Windows and Ubuntu 24.04 x64 have file and shell tools. Windows uses Git for
 Windows; Linux uses `/bin/bash`. The macOS trial does not enable these tools.
 

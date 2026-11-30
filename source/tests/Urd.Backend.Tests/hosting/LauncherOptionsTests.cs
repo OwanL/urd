@@ -11,6 +11,7 @@ public sealed class LauncherOptionsTests {
     var options = LauncherOptions.Parse([], local);
 
     Assert.Equal(Path.Combine(local, "Urd", "profile"), options.DataRoot);
+    Assert.False(options.IsolatedProfile);
     Assert.False(options.NoOpen);
     Assert.False(options.NoTray);
     Assert.False(options.Staged);
@@ -25,10 +26,29 @@ public sealed class LauncherOptionsTests {
         ["--no-tray", "--data-root", profile, "--staged", "--no-open"], local);
 
     Assert.Equal(Path.GetFullPath(profile), options.DataRoot);
+    Assert.False(options.IsolatedProfile);
     Assert.True(options.NoOpen);
     Assert.True(options.NoTray);
     Assert.True(options.Staged);
     Assert.Equal(Path.GetFullPath(profile), LauncherOptions.Parse(["--data-root", profile], "").DataRoot);
+  }
+
+  [Fact]
+  public void IsolatedProfileUsesAFreshTemporaryRootWithoutCreatingIt() {
+    string local = Path.Combine(Path.GetTempPath(), "urd-local");
+    string temporary = Path.Combine(Path.GetTempPath(), "urd-temporary");
+
+    var first = LauncherOptions.Parse(["--isolated-profile", "--no-open"], local, temporary);
+    var second = LauncherOptions.Parse(["--isolated-profile"], "", temporary);
+
+    Assert.True(first.IsolatedProfile);
+    Assert.True(first.NoOpen);
+    Assert.Equal(temporary, Path.GetDirectoryName(first.DataRoot));
+    Assert.StartsWith("urd-isolated-", Path.GetFileName(first.DataRoot), StringComparison.Ordinal);
+    Assert.NotEqual(first.DataRoot, second.DataRoot);
+    Assert.NotEqual(Path.Combine(local, "Urd", "profile"), first.DataRoot);
+    Assert.False(Directory.Exists(first.DataRoot));
+    Assert.False(Directory.Exists(second.DataRoot));
   }
 
   [Fact]
@@ -43,6 +63,11 @@ public sealed class LauncherOptionsTests {
     Assert.Throws<ArgumentException>(() => LauncherOptions.Parse(["--data-root"], local));
     Assert.Throws<ArgumentException>(() => LauncherOptions.Parse(["--data-root", "relative"], local));
     Assert.Throws<ArgumentException>(() => LauncherOptions.Parse(["--data-root", " "], local));
+    Assert.Throws<ArgumentException>(() => LauncherOptions.Parse(
+        ["--isolated-profile", "--data-root", profile], local));
+    Assert.Throws<ArgumentException>(() => LauncherOptions.Parse(
+        ["--data-root", profile, "--isolated-profile"], local));
+    Assert.Throws<InvalidOperationException>(() => LauncherOptions.Parse(["--isolated-profile"], local, ""));
     Assert.Throws<InvalidOperationException>(() => LauncherOptions.Parse([], ""));
   }
 }

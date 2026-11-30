@@ -6,7 +6,7 @@ import {
   MarkdownWindowGeometry,
   markdownTableColumns,
   requireMarkdownWindowUnits,
-  visibleMarkdownGapDirection,
+  markdownGapRead,
 } from "../../../markdown-rendering/windowing/MarkdownWindowGeometry.ts";
 import type { MarkdownRenderSnapshot } from "../../../markdown-rendering/MarkdownRenderModel.ts";
 import { MarkdownWindowAssembler } from "../../../markdown-rendering/windowing/MarkdownWindowAssembler.ts";
@@ -165,7 +165,21 @@ void test("code and table gaps use child positions for seeks and piece ranges fo
   const trailing = rootFor("table", 7, 11);
   const partial = { ...snapshot, from: 0, next: 60 };
   assert.equal(geometry.seekTarget(trailing, edge, partial), null);
-  assert.equal(visibleMarkdownGapDirection(trailing, edge, partial, 0), "forward");
+  assert.deepEqual(markdownGapRead(trailing, edge, partial, null), {
+    visible: true,
+    direction: "forward",
+  });
+  const approaching = {
+    getBoundingClientRect: () => ({ top: 0, bottom: 80, left: 0, right: 800 }),
+  } as unknown as HTMLElement;
+  assert.deepEqual(markdownGapRead(trailing, approaching, partial, "forward"), {
+    visible: false,
+    direction: "forward",
+  });
+  assert.deepEqual(markdownGapRead(trailing, approaching, partial, "backward"), {
+    visible: false,
+    direction: null,
+  });
   const nextLine = createMarkdownContext(10, {
     kind: "codeLine",
     parent: 7,
@@ -178,7 +192,10 @@ void test("code and table gaps use child positions for seeks and piece ranges fo
     next: 160,
     contexts: new Map(snapshot.contexts).set(10, { context: nextLine, values: {} }),
   };
-  assert.equal(visibleMarkdownGapDirection(rootFor("code", 0, 4, 10), edge, middle, 1), "backward");
+  assert.deepEqual(markdownGapRead(rootFor("code", 0, 4, 10), edge, middle, "forward"), {
+    visible: true,
+    direction: "backward",
+  });
   assert.equal(
     geometry.seekTarget(rootFor("code", 4, 6), scrollport, { ...snapshot, generation: "stale" }),
     null,

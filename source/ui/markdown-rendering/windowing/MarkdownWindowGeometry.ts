@@ -130,32 +130,40 @@ export function markdownTableColumns(
   return weights.map((weight) => (weight / total) * 100);
 }
 
-export function visibleMarkdownGapDirection(
+export type MarkdownWindowDirection = "forward" | "backward";
+
+const gapLead = 160;
+
+export function markdownGapRead(
   root: HTMLElement,
   scrollport: HTMLElement,
   snapshot: MarkdownRenderSnapshot,
-  movement: number,
-): "forward" | "backward" | null {
+  movement: MarkdownWindowDirection | null,
+): { visible: boolean; direction: MarkdownWindowDirection | null } {
   const port = scrollport.getBoundingClientRect();
+  let visible = false;
   let before = false;
   let after = false;
+  let ahead = false;
   for (const gap of root.querySelectorAll<HTMLElement>("[data-markdown-gap]")) {
     const rect = gap.getBoundingClientRect();
-    if (
-      rect.bottom <= port.top ||
-      rect.top >= port.bottom ||
-      rect.right <= port.left ||
-      rect.left >= port.right
-    )
-      continue;
+    if (rect.right <= port.left || rect.left >= port.right) continue;
     const end = gapEndPiece(gap, snapshot);
-    if (end === undefined) continue;
-    before ||= end <= snapshot.from;
-    after ||= end > snapshot.next;
-    if (before && after) break;
+    if (rect.bottom > port.top && rect.top < port.bottom) {
+      visible = true;
+      if (end === undefined) continue;
+      before ||= end <= snapshot.from;
+      after ||= end > snapshot.next;
+    } else if (end !== undefined && movement === "backward") {
+      ahead ||=
+        end <= snapshot.from && rect.bottom <= port.top && port.top - rect.bottom <= gapLead;
+    } else if (end !== undefined && movement === "forward") {
+      ahead ||= end > snapshot.next && rect.top >= port.bottom && rect.top - port.bottom <= gapLead;
+    }
   }
-  if (before && (!after || movement < 0)) return "backward";
-  return after ? "forward" : null;
+  if (before && (!after || movement === "backward")) return { visible, direction: "backward" };
+  if (after) return { visible, direction: "forward" };
+  return { visible, direction: visible || ahead ? movement : null };
 }
 
 function gapEndPiece(gap: HTMLElement, snapshot: MarkdownRenderSnapshot): number | undefined {

@@ -7,7 +7,7 @@ import {
   providerReady,
   providerSetupState,
 } from "../../../providers/settings/ProviderConnectionStatus.ts";
-import { connection, credential, emptyCatalog, flush, setup } from "./ProviderSettingsFixtures.ts";
+import { connection, credential, flush, setup } from "./ProviderSettingsFixtures.ts";
 
 void test("readiness handles authentication, credential health and disconnects", () => {
   const anonymous = { ...connection, authentication: "none" } as const;
@@ -87,19 +87,7 @@ void test("generic custom connections default to their hostname and keep explici
   state.setActivity(false, false);
 });
 
-void test("model discovery is explicit and credential summaries distinguish missing from connected", async () => {
-  let refreshes = 0;
-  const { state } = setup({
-    refreshModels: async () => {
-      refreshes++;
-      return emptyCatalog;
-    },
-  });
-  state.setActivity(true, true);
-  await flush();
-  assert.equal(refreshes, 0);
-  await state.refreshModels(connection);
-  assert.equal(refreshes, 1);
+void test("credential summaries distinguish missing and connected credentials", () => {
   assert.equal(credentialState(connection, undefined), "unknown");
   assert.equal(credentialState(connection, credential), "noCredentials");
   assert.equal(
@@ -109,5 +97,4 @@ void test("model discovery is explicit and credential summaries distinguish miss
   assert.equal(matchesConnection(connection, "CHATGPT"), true);
   assert.equal(matchesConnection(connection, "provider.example"), true);
   assert.equal(matchesConnection(connection, "secret"), false);
-  state.setActivity(false, false);
 });

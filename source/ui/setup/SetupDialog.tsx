@@ -11,7 +11,7 @@ import {
 import { requestJson } from "../http/Requests.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
 import { usePreferences } from "../preferences/usePreferences.ts";
-import { ProviderClient } from "../providers/ProviderClient.ts";
+import type { ProviderClient } from "../providers/ProviderClient.ts";
 import { ModelFavoritesProvider } from "../providers/models/ModelFavorites.tsx";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
 import { ProviderSettings } from "../providers/settings/ProviderSettings.tsx";
@@ -53,9 +53,11 @@ const missingMessage = {
 
 // Fresh profiles configure Urd in a modal over the inert workspace.
 export function SetupDialog({
+  providerClient,
   state,
   onStateChange,
 }: {
+  providerClient: ProviderClient;
   state: SetupState;
   onStateChange(state: SetupState): void;
 }) {
@@ -79,7 +81,14 @@ export function SetupDialog({
     void read();
   }, [read]);
   if (state === "complete") return null;
-  if (status) return <Setup status={status} onComplete={() => onStateChange("complete")} />;
+  if (status)
+    return (
+      <Setup
+        providerClient={providerClient}
+        status={status}
+        onComplete={() => onStateChange("complete")}
+      />
+    );
   if (!error) return null;
   return (
     <SetupModal title="Setup">
@@ -142,7 +151,15 @@ function SetupModal({
   );
 }
 
-function Setup({ status, onComplete }: { status: SetupStatus; onComplete(): void }) {
+function Setup({
+  providerClient,
+  status,
+  onComplete,
+}: {
+  providerClient: ProviderClient;
+  status: SetupStatus;
+  onComplete(): void;
+}) {
   const [step, setStep] = useState<SetupStep>(() => missingSetupStep(status) ?? "instructions");
   const index = setupSteps.indexOf(step);
   const [validated, setValidated] = useState(status);
@@ -152,7 +169,6 @@ function Setup({ status, onComplete }: { status: SetupStatus; onComplete(): void
   const [suggestionsBusy, setSuggestionsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const folderButton = useRef<HTMLButtonElement>(null);
-  const providerClient = useMemo(() => new ProviderClient(new URL(window.location.href)), []);
   const preferenceClient = useMemo(() => new PreferencesClient(new URL(window.location.href)), []);
   const preferences = usePreferences(preferenceClient);
   const models = useModelOptions(providerClient);
@@ -180,30 +196,6 @@ function Setup({ status, onComplete }: { status: SetupStatus; onComplete(): void
     return credential === "connected" || credential === "noAuthentication";
   });
   const awaitingModels = step === "provider" && connectedProvider && !readyProvider;
-  const { retry: discoverModels, loading, refreshing } = models;
-  const retryDelay = useRef(2000);
-  useEffect(() => {
-    if (!awaitingModels) {
-      retryDelay.current = 2000;
-      return;
-    }
-    if (loading || refreshing) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => {
-      clearTimeout(timer);
-      if (!document.hidden)
-        timer = setTimeout(() => {
-          retryDelay.current = Math.min(30000, retryDelay.current * 2);
-          void discoverModels();
-        }, retryDelay.current);
-    };
-    schedule();
-    document.addEventListener("visibilitychange", schedule);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", schedule);
-    };
-  }, [awaitingModels, loading, refreshing, discoverModels]);
   const providerReadFailed =
     !!providers.errors.connections ||
     providers.connections.some(
@@ -274,12 +266,12 @@ function Setup({ status, onComplete }: { status: SetupStatus; onComplete(): void
         )}
         {awaitingModels && (models.loading || models.refreshing) && (
           <p role="status" class="provider-settings-secondary">
-            Discovering models…
+            {models.refreshing ? "Refreshing models…" : "Loading models…"}
           </p>
         )}
         {awaitingModels && !models.loading && !models.refreshing && (
           <p role="status" class="provider-settings-secondary">
-            {models.error ? "Could not load models." : "No models available yet."} Retrying…
+            {models.error ? "Could not load models." : "No models available yet."}
           </p>
         )}
         {step === "provider" && providerReadFailed && !canContinue && (

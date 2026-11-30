@@ -7,7 +7,6 @@ import {
   connection,
   credential,
   deferred,
-  emptyCatalog,
   flush,
   pending,
   setup,
@@ -113,7 +112,6 @@ void test("an unsuccessful refresh and routine changes never read suggestions", 
         reads++;
         return suggestions;
       },
-      refreshModels: async () => emptyCatalog,
     },
     async () => {
       readyCalls++;
@@ -129,8 +127,7 @@ void test("an unsuccessful refresh and routine changes never read suggestions", 
   assert.equal(readyCalls, 1);
   state.setApiKey("replacement");
   await state.replaceApiKey(keyConnection, true);
-  await state.refreshModels(keyConnection);
-  assert.equal(notifications(), 2);
+  assert.equal(notifications(), 1);
   assert.equal(readyCalls, 1);
   assert.equal(reads, 0);
 });

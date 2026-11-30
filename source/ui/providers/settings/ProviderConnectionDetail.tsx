@@ -29,17 +29,12 @@ export function ProviderConnectionDetail({
   const missingPlanAccess = credential?.planAccessGranted === false;
   const connected = hasCredentials && !credential?.requiresSignIn && !missingPlanAccess;
   const showDisconnect = hasCredentials || !!credential?.isDisconnecting;
-  const catalog = state.catalogs[connection.id];
   const copilot = connection.route === "gitHubCopilot";
   const oauth = copilot || connection.route === "chatGpt";
   const url = authorizationLink(signIn?.authorizationUrl ?? null);
   const signInError = copilot ? copilotSignInError(signIn?.error ?? null) : signIn?.error;
-  const catalogRefreshFailed = signIn?.status === "completed" && signIn.catalogRefreshFailed;
-  const ready = providerReady(connection, credential) && (!copilot || !pendingSignIn);
-  const needsModels = ready && catalog && !catalog.models.length;
-  const canLoadCopilotModels =
-    copilot && ready && (catalogRefreshFailed || !catalog?.models.length);
-  const showLoadModels = canLoadCopilotModels || (!inSetup && needsModels);
+  const ready = providerReady(connection, credential) && !pendingSignIn;
+  const discovery = state.discovery.get(connection.id);
   const disconnect = (
     <button
       type="button"
@@ -157,26 +152,31 @@ export function ProviderConnectionDetail({
       )}
       {connection.authentication !== "apiKey" && !oauth && showDisconnect && disconnect}
       {connection.authentication === "apiKey" && !hasCredentials && showDisconnect && disconnect}
-      {(needsModels || showLoadModels || catalogRefreshFailed) && (
+      {discovery?.phase === "refreshing" && (
+        <p role="status" class="provider-settings-secondary">
+          Refreshing models…
+        </p>
+      )}
+      {ready && discovery && "message" in discovery && (
         <div class="provider-settings-auth">
-          {catalogRefreshFailed && (
-            <p role="status" class="provider-settings-error">
-              Signed in, but models could not be refreshed.
-            </p>
-          )}
-          {showLoadModels && (
+          <p
+            role="status"
+            class={
+              discovery.phase === "failed"
+                ? "provider-settings-error"
+                : "provider-settings-secondary"
+            }
+          >
+            {discovery.message}
+          </p>
+          {discovery.phase === "failed" && (
             <button
               type="button"
               disabled={disabled}
-              onClick={() => {
-                void actions.refreshModels(connection);
-              }}
+              onClick={() => void actions.retryModels(connection)}
             >
-              {catalog?.models.length ? "Refresh models" : "Load models"}
+              Retry models
             </button>
-          )}
-          {state.errors[`models:${connection.id}`] && (
-            <p class="provider-settings-error">{state.errors[`models:${connection.id}`]}</p>
           )}
         </div>
       )}
@@ -194,12 +194,7 @@ export function ProviderConnectionDetail({
                 <ConnectionForm state={state} connection={connection} disabled={disabled} />
               </details>
             )}
-            <ProviderModelCatalog
-              state={state}
-              connection={connection}
-              disabled={disabled}
-              inSetup={inSetup || canLoadCopilotModels}
-            />
+            <ProviderModelCatalog state={state} connection={connection} disabled={disabled} />
             {(credential?.accountLabel || credential?.expiresAt || pendingSignIn) && (
               <div class="provider-settings-group provider-settings-secondary">
                 {credential?.accountLabel && <p>Account: {credential.accountLabel}</p>}

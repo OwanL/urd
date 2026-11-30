@@ -24,14 +24,17 @@ export function credentialCommands(
 
   async function replaceApiKey(
     connection: ProviderConnection,
+    keyReplaced: () => void,
     ready?: () => boolean,
   ): Promise<void> {
     const { credentials, apiKey } = snapshot();
     const initialKey = ready && !credentials[connection.id]?.hasCredentials;
     if (!apiKey) return;
     await command("replaceApiKey", () => client.setApiKey(connection, apiKey), storeCredentials, {
-      afterSuccess: (status) =>
-        Boolean(initialKey && credentialState(connection, status) === "connected" && ready()),
+      afterSuccess: (status) => {
+        keyReplaced();
+        return !!(initialKey && credentialState(connection, status) === "connected" && ready());
+      },
     });
   }
 

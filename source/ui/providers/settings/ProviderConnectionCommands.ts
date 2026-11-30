@@ -28,7 +28,7 @@ export function connectionCommands(
   command: RunProviderCommand,
   snapshot: () => ConnectionState,
   publish: (update: Partial<ConnectionState> & { confirmation?: Confirmation }) => void,
-  forgetStatus: (id: string) => void,
+  forgetStatus: (connection: ProviderConnection, kind: Confirmation["kind"]) => void,
 ) {
   async function create(created: (connection: ProviderConnection) => boolean): Promise<void> {
     const { choice, ...draft } = snapshot().add;
@@ -83,7 +83,7 @@ export function connectionCommands(
         () => client.updateCustom(id, settings),
         (updated) => {
           publish(recordConnection(snapshot(), updated));
-          forgetStatus(id);
+          forgetStatus(connection, kind);
         },
       );
     } else if (kind === "remove") {
@@ -92,7 +92,7 @@ export function connectionCommands(
         () => client.remove(id),
         () => {
           const connections = snapshot().connections.filter((item) => item.id !== id);
-          forgetStatus(id);
+          forgetStatus(connection, kind);
           publish(removeConnection(snapshot(), id, connections));
         },
       );
@@ -101,7 +101,7 @@ export function connectionCommands(
         "disconnect",
         () => client.disconnect(id),
         (result) => {
-          forgetStatus(id);
+          forgetStatus(connection, kind);
           return result;
         },
       );

@@ -213,6 +213,11 @@ export function ProviderSettings({
               {bucketSetup && (
                 <ProviderBucketSuggestions
                   setup={bucketSetup}
+                  loadingLabel={
+                    state.discovery.get(connection.id)?.phase === "refreshing"
+                      ? "Refreshing models…"
+                      : "Checking for suggestions…"
+                  }
                   disabled={!canEdit}
                   onSkip={() => {
                     actions.skipBucketSuggestions();

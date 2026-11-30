@@ -10,11 +10,13 @@ export function ProviderBucketSuggestions({
   title = "Suggested model buckets",
   confirmLabel = "Use suggested buckets",
   skipLabel = "Skip",
+  loadingLabel = "Checking for suggestions…",
 }: {
   setup: BucketSetup;
   title?: string;
   confirmLabel?: string;
   skipLabel?: string;
+  loadingLabel?: string;
   disabled: boolean;
   onSkip: () => void;
   onConfirm: () => void;
@@ -31,7 +33,7 @@ export function ProviderBucketSuggestions({
       <h4>{title}</h4>
       {setup.phase === "loading" ? (
         <p role="status" class="provider-settings-secondary">
-          Checking for suggestions…
+          {loadingLabel}
         </p>
       ) : (
         <>

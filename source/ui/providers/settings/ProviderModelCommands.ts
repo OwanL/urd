@@ -1,20 +1,16 @@
 import type { ModelSettings } from "../ModelSettings.ts";
-import type { ProviderConnection } from "../ProviderConnection.ts";
 import type { RunProviderCommand } from "./ProviderSettingsCommand.ts";
 import type { ProviderSettingsClient, ProviderSettingsSnapshot } from "./ProviderSettingsTypes.ts";
 
-type ModelState = Pick<
-  ProviderSettingsSnapshot,
-  "catalogs" | "modelSettings" | "modelDrafts" | "signIns"
->;
+type ModelState = Pick<ProviderSettingsSnapshot, "modelSettings" | "modelDrafts">;
 
 export type ModelSettingsEdit = Partial<
   Pick<ModelSettings, "family" | "familyExplicit" | "supportsImages" | "contextWindow">
 >;
 
-// Model drafts are local; only explicit saves or refreshes dispatch commands.
+// Model drafts are local; only explicit saves dispatch commands.
 export function modelCommands(
-  client: Pick<ProviderSettingsClient, "saveModelSettings" | "refreshModels">,
+  client: Pick<ProviderSettingsClient, "saveModelSettings">,
   command: RunProviderCommand,
   snapshot: () => ModelState,
   publish: (update: Partial<ModelState>) => void,
@@ -65,23 +61,5 @@ export function modelCommands(
     );
   }
 
-  async function refresh(connection: ProviderConnection): Promise<void> {
-    await command(
-      "refreshModels",
-      () => client.refreshModels(connection.id),
-      (catalog) => {
-        const { catalogs, signIns } = snapshot();
-        const id = catalog.connectionId;
-        const attempt = signIns[id];
-        publish({
-          catalogs: { ...catalogs, [id]: catalog },
-          ...(attempt?.status === "completed" && attempt.catalogRefreshFailed
-            ? { signIns: { ...signIns, [id]: { ...attempt, catalogRefreshFailed: false } } }
-            : {}),
-        });
-      },
-    );
-  }
-
-  return { edit, save, refresh };
+  return { edit, save };
 }

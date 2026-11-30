@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { RequestError } from "../../../http/RequestError.ts";
 import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
 import type { ProviderCredentialStatus } from "../../../providers/ProviderCredentials.ts";
 import type { ProviderSignIn } from "../../../providers/ProviderSignIn.ts";
@@ -223,21 +222,6 @@ void test("explicit creation ignores other routes and existing connection ids", 
   await state.createAndSignIn();
   assert.equal(creates, 1);
   assert.equal(starts, 0);
-  state.setActivity(false, false);
-});
-
-void test("an HTTP conflict is reported as a rejected command", async () => {
-  const { state } = setup({
-    refreshModels: async () => {
-      throw new RequestError(409, { secret: "never display" });
-    },
-  });
-  state.setActivity(true, true);
-  await flush();
-  await state.refreshModels(connection);
-  assert.equal(state.snapshot.uncertain, false);
-  assert.equal(state.snapshot.notice?.outcome, "rejected");
-  assert.equal(state.snapshot.notice?.httpStatus, 409);
   state.setActivity(false, false);
 });
 

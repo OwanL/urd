@@ -27,7 +27,7 @@ interface ComposerProps {
   loadingModels: boolean;
   refreshingModels: boolean;
   modelsError: string | null;
-  onRetryModels: () => void;
+  onRetryModels?: (() => void) | undefined;
   onSetUpProvider: () => void;
   reasoningEffort: string | null;
   reasoningOptions: readonly string[];

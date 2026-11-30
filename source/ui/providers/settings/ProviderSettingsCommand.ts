@@ -22,10 +22,7 @@ export function commandFailureNotice(
   if (httpStatus !== undefined && [400, 404, 409, 415, 422].includes(httpStatus)) {
     const code = body && typeof body === "object" && "error" in body ? body.error : undefined;
     const errorCode =
-      (operation === "beginSignIn" && code === "copilotNotConfigured") ||
-      (operation === "refreshModels" && code === "planAccessDenied")
-        ? code
-        : undefined;
+      operation === "beginSignIn" && code === "copilotNotConfigured" ? code : undefined;
     return { operation, outcome: "rejected", httpStatus, ...(errorCode ? { errorCode } : {}) };
   }
   return { operation, outcome: "uncertain", ...(httpStatus !== undefined ? { httpStatus } : {}) };

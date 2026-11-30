@@ -77,7 +77,7 @@ Paths below start with `/api/providers`:
 | POST `/sign-ins/{signInId}/cancel` | `{}` → final attempt status |
 | POST `/{id}/disconnect` | `{}` → `{connectionId, localCredentialsCleared, remoteRevocationConfirmed}` |
 | GET `/{id}/models` | Last successful catalog, including `refreshedAt`, or an empty unsampled catalog |
-| POST `/{id}/models/refresh` | `{}` → fetched and saved catalog |
+| POST `/{id}/models/refresh` | `{}` → fetched and saved catalog; 409 `catalogRefreshInProgress` if a refresh is already running for that connection |
 | GET `/{id}/bucket-suggestions` | `{connection, assignments:[{bucket,modelId}]}` from cached eligible catalog data |
 | POST `/{id}/bucket-suggestions` | Same exact payload → 204; 409 if stale, without mutation |
 | GET `/{id}/model-settings` | Saved per-model family/image-support records; no network request |
@@ -151,9 +151,10 @@ revoke the OAuth app's grant in GitHub if remote revocation is needed.
    discovery and completed inference are separate observations. Missing
    `resource.invoke` or `chatgpt.tokens.use.direct` prevents plan requests; it never
    selects paid API credentials as a fallback.
-4. Explicitly refresh `/models`. ChatGPT uses the plan `models[]` envelope, retaining
-   visible entries in provider order. Custom discovery may be unsupported: supply an
-   explicit model ID to `/model-tests` without first fetching a catalog.
+4. The UI requests a catalog automatically once the connection is usable. ChatGPT uses
+   the plan `models[]` envelope, retaining visible entries in provider order. Custom
+   discovery may be unsupported: supply an explicit model ID to `/model-tests` without
+   first fetching a catalog.
 5. With separate approval, POST `/model-tests` once. The fixed short greeting prompt
    requests streaming output with `store:false`, no tools, conversation or generation
    knobs. The shared HTTP 503 retry policy below applies. Only a positive native terminal
@@ -161,11 +162,13 @@ revoke the OAuth app's grant in GitHub if remote revocation is needed.
    absent usage stays unknown. This is **not a spending cap** and does not create a saved chat.
 
 Configuration/authentication commands and catalog refresh remain manager-owned if the
-HTTP caller disconnects. Diagnostic cancellation follows its caller; network diagnostics
-have a two-minute deadline. OAuth HTTP calls have thirty-second limits. Cancellation
-cannot undo an already accepted provider request or guarantee no charge.
+HTTP caller disconnects. Only one catalog refresh can run per connection. A duplicate
+cannot start or queue another discovery, and a failed refresh preserves the saved catalog.
+Diagnostic cancellation follows its caller; network diagnostics have a two-minute deadline.
+OAuth HTTP calls have thirty-second limits. Cancellation cannot undo an already accepted
+provider request or guarantee no charge.
 
-Refresh is shared per connection. Definite transient failures preserve the known grant
+Credential refresh is shared per connection. Definite transient failures preserve the known grant
 for a later explicit operation; rejected refresh credentials require sign-in. A lost token
 exchange acknowledgement is not retried: the manager marks sign-in required, retaining
 known credentials for disconnect. If that recovery write itself fails, the running
@@ -309,16 +312,16 @@ to return to the main list in Settings. In onboarding, **Next** becomes availabl
 provider has models instead. Selecting a set-up provider opens its connection view; Back
 returns to the list and search can
 return directly to matching providers without stealing typing focus. Connected providers do
-not show setup forms. Configuration, model refresh and removal live under **Advanced**.
-A first-time **Load models** action stays visible until a usable connection has fetched its
-catalog, so ordinary setup does not require exploring advanced settings.
+not show setup forms. Configuration, saved models and removal live under **Advanced**.
+Catalog discovery runs automatically; a failed discovery offers **Retry**. A successful
+empty catalog is not a failure.
 New custom endpoints are named from their hostname; the Ollama preset is saved as a custom
 connection named **Ollama**. Custom connections display their saved name. Successful creation
 opens the connection view; rejected custom creation retains its draft.
 
 The page supports ChatGPT, GitHub Copilot, OpenAI API-key and custom compatible connections: create,
 custom binding changes, replace-only keys, sign-in/status/cancel, disconnect,
-local removal and explicit model refresh. Binding changes, disconnect and removal require
+local removal and model discovery recovery. Binding changes, disconnect and removal require
 inline confirmation because they may cancel active work. Removal does not promise remote
 revocation. A connection status is not proof of model entitlement.
 

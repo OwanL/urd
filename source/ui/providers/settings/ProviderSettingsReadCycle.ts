@@ -61,13 +61,18 @@ export async function readProviderSettings(client: ReadClient, cycle: ReadCycle)
       if (isCurrent()) setError(key, readFailure(error));
     }
   };
-  const observeCatalog = (id: string) =>
-    observe(
+  const observeCatalog = (id: string) => {
+    const previous = snapshot().catalogs[id];
+    return observe(
       `models:${id}`,
       () => client.getModels(id, signal),
-      (catalog) =>
-        publish({ catalogs: { ...snapshot().catalogs, [catalog.connectionId]: catalog } }),
+      (catalog) => {
+        // A concurrent discovery acknowledgement is newer than a read already in flight.
+        if (snapshot().catalogs[id] === previous)
+          publish({ catalogs: { ...snapshot().catalogs, [id]: catalog } });
+      },
     );
+  };
   const observeSignIn = async (previous: ProviderSignIn) => {
     const key = `signIn:${previous.connectionId}`;
     let next: ProviderSignIn;

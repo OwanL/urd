@@ -20,18 +20,13 @@ export function commandFailureNotice(
   const httpStatus = error instanceof RequestError ? error.status : undefined;
   const body = error instanceof RequestError ? error.responseBody : undefined;
   if (httpStatus !== undefined && [400, 404, 409, 415, 422].includes(httpStatus)) {
-    const copilotNotConfigured =
-      operation === "beginSignIn" &&
-      body &&
-      typeof body === "object" &&
-      "error" in body &&
-      body.error === "copilotNotConfigured";
-    return {
-      operation,
-      outcome: "rejected",
-      httpStatus,
-      ...(copilotNotConfigured ? { errorCode: "copilotNotConfigured" } : {}),
-    };
+    const code = body && typeof body === "object" && "error" in body ? body.error : undefined;
+    const errorCode =
+      (operation === "beginSignIn" && code === "copilotNotConfigured") ||
+      (operation === "refreshModels" && code === "planAccessDenied")
+        ? code
+        : undefined;
+    return { operation, outcome: "rejected", httpStatus, ...(errorCode ? { errorCode } : {}) };
   }
   return { operation, outcome: "uncertain", ...(httpStatus !== undefined ? { httpStatus } : {}) };
 }

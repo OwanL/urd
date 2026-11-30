@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { RequestError } from "../../../http/RequestError.ts";
 import type { ModelSettings } from "../../../providers/ModelSettings.ts";
 import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
 import type { ProviderModelCatalog } from "../../../providers/ProviderModels.ts";
 import type { ProviderSignIn } from "../../../providers/ProviderSignIn.ts";
+import { noticeText } from "../../../providers/settings/ProviderSettingsPresentation.ts";
 import {
   connection,
   credential,
@@ -32,6 +34,7 @@ void test("Copilot catalog failure retains sign-in and clears only after an ackn
     getModels: async () => currentCatalog,
     refreshModels: async () => {
       refreshes++;
+      if (refreshes === 1) throw new RequestError(409, { error: "planAccessDenied" });
       currentCatalog = refreshedCatalog;
       return currentCatalog;
     },
@@ -46,6 +49,11 @@ void test("Copilot catalog failure retains sign-in and clears only after an ackn
   assert.equal(refreshes, 0);
   await state.refreshModels(copilot);
   assert.equal(refreshes, 1);
+  assert.match(noticeText(state.snapshot.notice!)!, /provider denied access to its model list/i);
+  assert.equal(state.snapshot.signIns[copilot.id]?.catalogRefreshFailed, true);
+  assert.equal(state.snapshot.credentials[copilot.id]?.requiresSignIn, false);
+  await state.refreshModels(copilot);
+  assert.equal(refreshes, 2);
   assert.equal(state.snapshot.signIns[copilot.id]?.status, "completed");
   assert.equal(state.snapshot.signIns[copilot.id]?.catalogRefreshFailed, false);
 });

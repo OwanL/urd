@@ -465,7 +465,14 @@ export function useTranscriptViewport({
     saveCurrentState();
     void captureVisibleAnchor();
     const fraction = transcriptScrollFraction(node, model);
-    reading.updateSeek(fraction, windowCoversFraction(positionWindowRef.current, fraction));
+    reading.updateSeek(
+      fraction,
+      windowCoversFraction(
+        positionWindowRef.current,
+        fraction,
+        node.clientHeight / layoutProfile.pixelsPerWeight,
+      ),
+    );
   }
 
   function jumpLatest() {

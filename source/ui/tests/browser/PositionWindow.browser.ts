@@ -40,9 +40,15 @@ void test(
     await page.evaluate(() => window.positionFixture.requests[0]!.resolve());
     await page.waitForFunction(() => window.positionFixture.published.length === 1);
 
+    const immediate = await page.evaluate(() => {
+      window.positionFixture.seek(0.05, false);
+      return window.positionFixture.requests.length;
+    });
+    assert.equal(immediate, 2, "an uncovered seek starts without a debounce delay");
+
     // Updates continue longer than the scheduler interval; a trailing-only debounce starves.
     await page.evaluate(async () => {
-      for (let i = 1; i <= 8; i++) {
+      for (let i = 2; i <= 8; i++) {
         window.positionFixture.seek(i / 20, false);
         await new Promise((resolve) => setTimeout(resolve, 30));
       }

@@ -2,12 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import type { TranscriptPositionWindow } from "../../../sessions/transcript/Messages.ts";
 import type { TranscriptNavigationStore } from "../navigation/useTranscriptNavigation.ts";
+import { windowCoversFraction } from "../viewport/TranscriptRows.ts";
+import { layoutProfile } from "../viewport/TranscriptScrollLayout.ts";
 import {
   TranscriptPositionReader,
   type TranscriptPositionTarget,
 } from "./TranscriptPositionReader.ts";
 
-const seekDebounceMs = 75;
+const seekIntervalMs = 75;
 
 interface PositionWindowOptions {
   client: SessionClient;
@@ -57,6 +59,10 @@ export function usePositionWindow({
   const initialized = useRef(false);
   const seekTimer = useRef<number | null>(null);
   const desiredFraction = useRef(1);
+  const seekGeneration = useRef(0);
+  const activeRead = useRef<Promise<TranscriptPositionWindow | null> | null>(null);
+  const pendingSeek = useRef(false);
+  const lastSeekStarted = useRef(Number.NEGATIVE_INFINITY);
   const latest = useRef({ historyRevision, visible, notice });
   latest.current = { historyRevision, visible, notice };
 
@@ -65,7 +71,26 @@ export function usePositionWindow({
     window.clearTimeout(seekTimer.current);
     seekTimer.current = null;
   }, []);
-  const cancelRead = useCallback(() => positionReader.cancel(), [positionReader]);
+  const scheduleSeek = useCallback(() => {
+    if (seekTimer.current !== null) return;
+    const start = () => {
+      seekTimer.current = null;
+      if (activeRead.current) {
+        pendingSeek.current = true;
+        return;
+      }
+      lastSeekStarted.current = performance.now();
+      void loadWindowRef.current(desiredFraction.current);
+    };
+    const delay = Math.max(0, seekIntervalMs - (performance.now() - lastSeekStarted.current));
+    if (delay === 0) start();
+    else seekTimer.current = window.setTimeout(start, delay);
+  }, []);
+  const cancelRead = useCallback(() => {
+    pendingSeek.current = false;
+    activeRead.current = null;
+    positionReader.cancel();
+  }, [positionReader]);
   const isSuspended = useCallback(() => suspended.current, []);
   const isInitialized = useCallback(() => initialized.current, []);
 
@@ -111,25 +136,54 @@ export function usePositionWindow({
       const { historyRevision: revision, visible, notice } = latest.current;
       if (suspended.current || !visible || revision === null) return;
 
+      clearSeekTimer();
       setLoading(true);
+      pendingSeek.current = false;
+      const generation = seekGeneration.current;
       const read = positionReader.read(target, notice);
+      activeRead.current = read;
       try {
         const next = await read;
         if (next === null || !canPublish(read, revision)) return;
+        // Never move the viewport back to an obsolete target while the reader is scrolling.
+        const moved = generation !== seekGeneration.current;
+        if (moved && !windowCoversFraction(next, desiredFraction.current, 0)) {
+          pendingSeek.current = true;
+          return;
+        }
         setWindow(next, fraction, !initialized.current, finishRead, notice);
+        if (moved)
+          pendingSeek.current = !windowCoversFraction(
+            next,
+            desiredFraction.current,
+            (root?.clientHeight ?? 0) / layoutProfile.pixelsPerWeight,
+          );
         initialized.current = true;
       } catch (cause) {
         if (canPublish(read, revision)) failRead(cause);
       } finally {
-        // Let the viewport apply this window and its anchor before locating the next one.
-        if (
+        if (activeRead.current === read) activeRead.current = null;
+        if (canPublish(read, revision) && pendingSeek.current) {
+          pendingSeek.current = false;
+          setLoading(false);
+          scheduleSeek();
+        } else if (
           canPublish(read, revision) &&
           positionReader.shouldRefresh(revision, latest.current.notice)
         )
           setReadEpoch((epoch) => epoch + 1);
       }
     },
-    [canPublish, failRead, finishRead, positionReader, setWindow],
+    [
+      canPublish,
+      clearSeekTimer,
+      failRead,
+      finishRead,
+      positionReader,
+      root,
+      scheduleSeek,
+      setWindow,
+    ],
   );
   const loadWindow = useCallback(
     async (fraction: number) => {
@@ -210,13 +264,17 @@ export function usePositionWindow({
 
   function updateSeek(fraction: number, covered: boolean) {
     desiredFraction.current = fraction;
-    // A seek already queued uses the latest fraction, even if this scroll is covered.
-    if (covered) return;
-    clearSeekTimer();
-    seekTimer.current = window.setTimeout(() => {
-      seekTimer.current = null;
-      void loadWindow(desiredFraction.current);
-    }, seekDebounceMs);
+    seekGeneration.current++;
+    if (activeRead.current) {
+      pendingSeek.current = true;
+      return;
+    }
+    if (covered) {
+      clearSeekTimer();
+      return;
+    }
+    // Start immediately, then throttle from read start rather than scroll events.
+    scheduleSeek();
   }
 
   return {

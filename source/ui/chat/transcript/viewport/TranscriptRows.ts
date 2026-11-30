@@ -45,13 +45,19 @@ export function positionedRows(window: TranscriptPositionWindow): PositionedRow[
   }));
 }
 
-export function windowCoversFraction(window: TranscriptPositionWindow, fraction: number): boolean {
+export function windowCoversFraction(
+  window: TranscriptPositionWindow,
+  fraction: number,
+  viewportWeight = 0,
+): boolean {
   const entries = window.entries;
   if (entries.length === 0 || window.state.totalWeight <= 0) return true;
   const first = entries[0]!.position;
   const last = entries.at(-1)!.position;
-  const averageWeight = window.state.totalWeight / Math.max(1, window.state.entryCount);
-  const edge = Math.min(4_096, Math.max(256, averageWeight * 2));
+  // Include a viewport and a half beyond its centre, but don't make a small
+  // server window permanently uncovered or repeatedly fetch a giant entry.
+  const span = last.prefixWeight + last.weight - first.prefixWeight;
+  const edge = Math.min(span / 4, viewportWeight * 1.5);
   const offset = fraction * window.state.totalWeight;
   const before = window.hasBefore && offset < first.prefixWeight + edge;
   const after = window.hasAfter && offset > last.prefixWeight + last.weight - edge;

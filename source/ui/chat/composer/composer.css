@@ -65,6 +65,37 @@
 .composer-selections {
   flex: 1;
   min-width: 0;
+  gap: 0;
+}
+.composer-selections > :is(.model-picker, .reasoning-picker) {
+  align-self: baseline;
+}
+.composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) {
+  min-width: 24px;
+  padding-inline: 2px;
+  border: 0;
+}
+.composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) > .icon {
+  display: none;
+}
+.composer-selections .model-picker-trigger {
+  padding-inline-start: 5px;
+  color: #bcbcbc;
+}
+.composer-selections .reasoning-picker-trigger {
+  padding-inline-end: 5px;
+  font-size: 11px;
+  font-weight: 300;
+}
+.composer-selections .reasoning-picker-trigger > span {
+  text-transform: lowercase;
+}
+.composer-selections
+  .model-picker-trigger:is(:hover:not(:disabled), :focus-visible, [aria-expanded="true"]) {
+  color: var(--text-primary);
+}
+.composer-selections > .composer-subagent-providers {
+  margin-inline-start: 4px;
 }
 .composer-actions {
   flex: none;
@@ -329,8 +360,8 @@
   .composer-controls {
     gap: 4px;
   }
-  .composer-selections {
-    gap: 0;
+  .composer-selections > .composer-subagent-providers {
+    margin-inline-start: 0;
   }
 }
 @media (forced-colors: active) {

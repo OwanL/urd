@@ -181,6 +181,84 @@ void test("the action remains inside the composer at narrow widths", async () =>
   await page.setViewportSize({ width: 600, height: 600 });
 });
 
+void test("text selectors read as one phrase but keep separate menus and keyboard focus", async () => {
+  const model = page.locator(".model-picker-trigger");
+  const reasoning = page.locator(".reasoning-picker-trigger");
+  const appearance = await page.locator(".composer-selections").evaluate((group) => {
+    const buttons = [...group.querySelectorAll<HTMLButtonElement>(".selector")];
+    const labels = buttons.map((button) => button.querySelector("span")!.getBoundingClientRect());
+    return {
+      gap: labels[1]!.left - labels[0]!.right,
+      controls: buttons.map((button) => {
+        const style = getComputedStyle(button);
+        return {
+          size: style.fontSize,
+          weight: style.fontWeight,
+          color: style.color,
+          height: button.getBoundingClientRect().height,
+          icon: getComputedStyle(button.querySelector(".icon")!).display,
+        };
+      }),
+      casing: getComputedStyle(buttons[1]!.querySelector("span")!).textTransform,
+    };
+  });
+  assert.ok(Math.abs(appearance.gap - 4) < 0.5, `text gap: ${appearance.gap}`);
+  assert.deepEqual(appearance.controls, [
+    { size: "12px", weight: "400", color: "rgb(188, 188, 188)", height: 30, icon: "none" },
+    { size: "11px", weight: "300", color: "rgb(160, 160, 160)", height: 30, icon: "none" },
+  ]);
+  assert.equal(appearance.casing, "lowercase");
+  await model.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.getByRole("dialog", { name: "Choose model" }).waitFor();
+  assert.equal(await reasoning.getAttribute("aria-expanded"), "false");
+  await page.keyboard.press("Escape");
+  assert.equal(await model.evaluate((button) => button === document.activeElement), true);
+  await page.keyboard.press("Tab");
+  assert.equal(await reasoning.evaluate((button) => button === document.activeElement), true);
+  await page.keyboard.press("ArrowDown");
+  const menu = page.getByRole("listbox", { name: "Reasoning effort" });
+  await menu.getByRole("option", { name: "Low", exact: true }).click();
+  assert.equal(await reasoning.getAttribute("aria-label"), "Reasoning effort: Low");
+  assert.ok((await reasoning.boundingBox())!.width >= 24, "short labels retain a usable target");
+  assert.equal(await model.getAttribute("aria-label"), "Model: gpt-6-astra");
+  assert.equal(await reasoning.evaluate((button) => button === document.activeElement), true);
+});
+
+void test("text selectors fit narrow layouts, retain touch targets and stay locked during work", async () => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await page.evaluate(() =>
+    window.composerFixture.update({
+      modelKey: "A longer model name for narrow composer layouts",
+      reasoningEffort: "extraHigh",
+    }),
+  );
+  const model = page.locator(".model-picker-trigger");
+  const reasoning = page.locator(".reasoning-picker-trigger");
+  const modelBox = (await model.boundingBox())!;
+  const reasoningBox = (await reasoning.boundingBox())!;
+  const actionBox = (await action().boundingBox())!;
+  assert.ok(modelBox.x + modelBox.width <= reasoningBox.x + 0.5);
+  assert.ok(reasoningBox.x + reasoningBox.width <= actionBox.x);
+  assert.ok(Math.abs(modelBox.y - reasoningBox.y) < 2);
+  assert.ok(actionBox.x + actionBox.width <= 320);
+  await page.evaluate(() => window.composerFixture.update({ working: true }));
+  assert.equal(await model.isDisabled(), true);
+  assert.equal(await reasoning.isDisabled(), true);
+  await page.setViewportSize({ width: 600, height: 600 });
+  const touch = await browser.newPage({ hasTouch: true, viewport: { width: 320, height: 600 } });
+  try {
+    await touch.goto(page.url());
+    await touch.locator(".reasoning-picker-trigger").waitFor();
+    const heights = await touch
+      .locator(".composer-selections .selector")
+      .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height));
+    assert.deepEqual(heights, [38, 38]);
+  } finally {
+    await touch.close();
+  }
+});
+
 void test("reduced motion removes action transitions", async () => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.evaluate(() => window.composerFixture.update({ text: "draft", working: true }));

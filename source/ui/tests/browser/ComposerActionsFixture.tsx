@@ -1,11 +1,14 @@
 import type { RefObject } from "preact";
 import { render } from "preact";
 import { Composer } from "../../chat/composer/Composer.tsx";
+import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
 import "../../base.css";
 import "../../chat/composer/composer.css";
 
 interface State {
   text: string;
+  modelKey: string;
+  reasoningEffort: ReasoningEffort;
   canSend: boolean;
   canContinue: boolean;
   continuationAvailable: boolean;
@@ -17,8 +20,23 @@ interface State {
   backgroundWork: boolean;
 }
 
+const models = ["gpt-6-astra", "A longer model name for narrow composer layouts"].map((name) => ({
+  key: name,
+  connectionId: "fixture",
+  modelId: name,
+  modelLabel: name,
+  providerLabel: "Fixture",
+  inputPrice: null,
+  outputPrice: null,
+  priceSource: null,
+  priceCapturedAt: null,
+  supportsImages: false,
+}));
+
 const initial: State = {
   text: "",
+  modelKey: models[0]!.key,
+  reasoningEffort: "high",
   canSend: true,
   canContinue: false,
   continuationAvailable: false,
@@ -45,18 +63,18 @@ function update(changes: Partial<State>) {
       hasImages={false}
       imagePreviews={null}
       onTextChange={(text) => update({ text })}
-      models={[]}
-      modelKey={null}
-      modelLabel="Model"
-      onModelChange={() => {}}
+      models={models}
+      modelKey={state.modelKey}
+      modelLabel={state.modelKey}
+      onModelChange={(modelKey) => update({ modelKey })}
       hasProviders={true}
       loadingModels={false}
       refreshingModels={false}
       modelsError={null}
       onSetUpProvider={() => {}}
-      reasoningEffort={null}
-      reasoningOptions={[]}
-      onReasoningChange={() => {}}
+      reasoningEffort={state.reasoningEffort}
+      reasoningOptions={["none", "low", "medium", "high", "extraHigh"]}
+      onReasoningChange={(reasoningEffort) => update({ reasoningEffort })}
       selectionLocked={false}
       configurationPending={false}
       canSend={state.canSend}

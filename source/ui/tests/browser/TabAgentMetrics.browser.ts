@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
-void test("tab hover shows child-owned agent metrics and keeps nested navigation keyboard-dismissible", async (t) => {
+void test("live agents show inline own metrics and assigned bucket colors in a navigable tree", async (t) => {
   const server = await createServer({ server: { port: 0 }, appType: "custom" });
   t.after(() => server.close());
   server.middlewares.use((request, response, next) => {
@@ -22,47 +22,69 @@ void test("tab hover shows child-owned agent metrics and keeps nested navigation
   const tab = page.getByRole("tab", { name: "Parent chat" });
   await tab.hover();
   const menu = page.getByRole("dialog", { name: "Agents in Parent chat" });
-  await menu.waitFor({ timeout: 5_000 });
-  for (const label of ["Live agents", "Elapsed", "Own cost"]) {
-    await menu.getByText(label, { exact: true }).waitFor();
-  }
+  await menu.getByText("Live agents", { exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await menu.getByText("Own cost", { exact: true }).count(), 0);
 
-  const child = menu.getByRole("button", { name: /^Child agent/ });
-  await child.getByText("Claude Sonnet 4.6", { exact: true }).waitFor();
+  const child = menu.getByRole("button", { name: /Model: GPT-6-Luna \(small bucket\)/ });
+  await child.getByText("Luna", { exact: true }).waitFor();
   await child.getByText("1:05", { exact: true }).waitFor();
   await child.getByText("~$0.08", { exact: true }).waitFor();
-  const nested = menu.getByRole("button", { name: /^Nested agent/ });
+  const nested = menu.getByRole("button", { name: /Model: GPT-6\.1 Terra \(medium bucket\)/ });
+  await nested.getByText("Terra", { exact: true }).waitFor();
   await nested.getByText("0:12", { exact: true }).waitFor();
+  const high = menu.getByRole("button", { name: /Model: GPT-6\.1 Sol \(large bucket\)/ });
+  await high.getByText("Sol", { exact: true }).waitFor();
+  await high.getByText("≥0:42", { exact: true }).waitFor();
+
+  const warmth = await menu.locator(".tab-subagent-model").evaluateAll((models) => {
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d")!;
+    return models.map((model) => {
+      context.fillStyle = getComputedStyle(model).color;
+      context.fillRect(0, 0, 1, 1);
+      const [red, , blue] = context.getImageData(0, 0, 1, 1).data;
+      return red! - blue!;
+    });
+  });
+  assert.equal(warmth[0], 0, "small models use neutral gray");
+  assert.ok(warmth[1]! > 0 && warmth[2]! > warmth[1]!, "warm tint increases by bucket");
 
   for (const width of [800, 320]) {
     await page.setViewportSize({ width, height: 480 });
-    const bounds = await menu.evaluate((element) => {
-      const rows = Array.from(element.querySelectorAll<HTMLElement>(".tab-subagent-entry"));
-      const cells = rows.map((row) =>
-        Array.from(row.querySelectorAll<HTMLElement>(".tab-subagent-metric")).map((cell) => {
-          const { left, right } = cell.getBoundingClientRect();
-          return { left, right };
-        }),
-      );
-      const rect = element.getBoundingClientRect();
-      return { cells, left: rect.left, right: rect.right };
+    await page.waitForFunction(() => {
+      const rect = document.querySelector(".tab-subagents-popover")?.getBoundingClientRect();
+      return rect && rect.left >= 0 && rect.right <= window.innerWidth;
     });
-    assert.equal(bounds.cells.length, 2);
-    for (let column = 0; column < 2; column++) {
-      assert.ok(
-        Math.abs(bounds.cells[0]![column]!.left - bounds.cells[1]![column]!.left) <= 1 &&
-          Math.abs(bounds.cells[0]![column]!.right - bounds.cells[1]![column]!.right) <= 1,
-        `metric column ${column + 1} aligns across agent buttons at ${width}px`,
-      );
-    }
-    assert.ok(bounds.left >= 0 && bounds.right <= width, `popover fits at ${width}px`);
+    const rows = await menu.locator(".tab-subagent-entry").evaluateAll((entries) =>
+      entries.map((row) => {
+        const parts = [
+          ...row.querySelectorAll(".tab-subagent-title, .tab-subagent-model, .tab-subagent-metric"),
+        ];
+        const { top, right, height } = row.getBoundingClientRect();
+        const metrics = parts.map((part) => part.getBoundingClientRect());
+        return {
+          height,
+          fit: metrics.every(
+            (part) => part.top >= top && part.right <= right && part.bottom <= top + height,
+          ),
+          titleLeft: metrics[0]!.left,
+          timeLeft: metrics[2]!.left,
+        };
+      }),
+    );
+    assert.ok(
+      rows.every(({ height, fit }) => height <= 31 && fit),
+      `rows fit in one line at ${width}px`,
+    );
+    assert.ok(rows[1]!.titleLeft > rows[0]!.titleLeft, "nested agents remain indented");
+    assert.notEqual(rows[0]!.timeLeft, rows[2]!.timeLeft, "metrics are not column-aligned");
   }
 
   await nested.click();
   await page.getByText("nested", { exact: true }).waitFor();
   await menu.waitFor({ state: "hidden" });
 
-  await tab.hover();
+  await tab.press("Shift+F10");
   await menu.waitFor({ timeout: 5_000 });
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden", timeout: 5_000 });

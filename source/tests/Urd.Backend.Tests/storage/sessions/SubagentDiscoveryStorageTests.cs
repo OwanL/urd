@@ -1,4 +1,5 @@
 using Urd.Backend.Tests.Support;
+using Urd.Core.Preferences;
 using Urd.Core.Storage;
 using Xunit;
 
@@ -81,7 +82,7 @@ public sealed class SubagentDiscoveryStorageTests {
           ('{Guid.NewGuid():D}', '{nested:D}', '{started}', 'p', 'm', 'chat', 900000000, 0, NULL, 'null');
       """); // raw-sql: seed independent accounting and an active working interval.
 
-    var discoveries = store.Sessions.ReadSubagentDiscoveries([waiting, child, nested]);
+    var discoveries = store.Sessions.ReadSubagentDiscoveries([waiting, child, nested], _ => ModelBucket.Small);
     Assert.Equal(new[] { waiting, child, nested }, discoveries.Select(item => item.Id));
     Assert.Null(discoveries[0].ElapsedMilliseconds);
     Assert.Null(discoveries[0].OwnCost.Usd);
@@ -96,7 +97,7 @@ public sealed class SubagentDiscoveryStorageTests {
       UPDATE execution_runs SET outcome = 0, working_started_at = NULL WHERE run_id = '{run:D}';
       UPDATE sessions SET completed_working_ms = 1234, working_time_incomplete = 1 WHERE session_id = '{child:D}';
       """); // raw-sql: simulate a completed run with incomplete timing.
-    var finished = Assert.Single(store.Sessions.ReadSubagentDiscoveries([child]));
+    var finished = Assert.Single(store.Sessions.ReadSubagentDiscoveries([child], _ => ModelBucket.Small));
     Assert.Equal(1234, finished.ElapsedMilliseconds);
     Assert.True(finished.DurationIncomplete);
   }

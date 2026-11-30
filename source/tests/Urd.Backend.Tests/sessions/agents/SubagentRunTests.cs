@@ -694,7 +694,7 @@ public sealed class SubagentRunTests {
       nested = ChildForCall(fixture, "inner");
       SubagentCall live = await ReadOwnedCallAsync(nested, "inner");
       Assert.True(live.Live);
-      Assert.Equal("subagent-fixture", live.ModelId);
+      Assert.Equal("gpt-5.10-terra", live.ModelId);
       Assert.NotNull(live.StartedAt);
       Assert.Null(live.ElapsedMilliseconds);
       Assert.False(live.DurationIncomplete);
@@ -702,11 +702,13 @@ public sealed class SubagentRunTests {
           item => {
             Assert.Equal(child.Id, item.Id);
             Assert.Equal(parent.Id, item.ParentId);
+            Assert.Equal(ModelBucket.Small, item.Bucket);
           },
           item => {
             Assert.Equal(nested.Id, item.Id);
             Assert.Equal(child.Id, item.ParentId);
-            Assert.Equal("subagent-fixture", item.ModelId);
+            Assert.Equal(ModelBucket.Medium, item.Bucket);
+            Assert.Equal("gpt-5.10-terra", item.ModelId);
             Assert.True(item.ElapsedMilliseconds >= 0);
             Assert.False(item.DurationIncomplete);
             Assert.NotNull(item.OwnCost);
@@ -732,10 +734,11 @@ public sealed class SubagentRunTests {
     Assert.Empty(await fixture.Manager.ListLiveSubagentsAsync(parent.Id).WaitAsync(TestTimeout));
     await AssertOwnedChild(fixture, parent.Id, child.Id, "outer");
     await AssertOwnedChild(fixture, child.Id, nested.Id, "inner");
-    foreach (SubagentCall retained in new[] { await ReadOwnedCallAsync(child, "outer"),
-        await ReadOwnedCallAsync(nested, "inner") }) {
+    SubagentCall retainedChild = await ReadOwnedCallAsync(child, "outer");
+    SubagentCall retainedNested = await ReadOwnedCallAsync(nested, "inner");
+    foreach (SubagentCall retained in new[] { retainedChild, retainedNested }) {
       Assert.False(retained.Live);
-      Assert.Equal("subagent-fixture", retained.ModelId);
+      Assert.Equal(retained.Id == child.Id ? "subagent-fixture" : "gpt-5.10-terra", retained.ModelId);
       Assert.Null(retained.StartedAt);
       Assert.True(retained.ElapsedMilliseconds is >= 0);
       Assert.False(retained.DurationIncomplete);
@@ -758,7 +761,7 @@ public sealed class SubagentRunTests {
           }
           if (HasUserText(request, AssignmentTask))
             return HasResult(request, "inner") ? TextUpdates([ChildReport], token)
-                : ToolBatch(token, Delegate("inner", nestedTask));
+                : ToolBatch(token, Delegate("inner", nestedTask, bucket: "medium"));
           return HasResult(request, "outer") ? Complete(token)
               : ToolBatch(token, Delegate("outer", AssignmentTask));
         case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):

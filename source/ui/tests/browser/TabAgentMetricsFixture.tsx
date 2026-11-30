@@ -8,7 +8,8 @@ const agents: readonly LiveSubagent[] = [
     id: "child",
     parentId: "parent",
     title: "Child agent",
-    modelId: "fixture-model",
+    modelId: "luna",
+    bucket: "small",
     elapsedMilliseconds: 65_000,
     durationIncomplete: false,
     ownCost: { usd: 0.08, partial: true },
@@ -16,13 +17,30 @@ const agents: readonly LiveSubagent[] = [
   {
     id: "nested",
     parentId: "child",
-    title: "Nested agent",
-    modelId: "fixture-model",
+    title: "Nested agent with a long title that should never wrap onto a second line",
+    modelId: "terra",
+    bucket: "medium",
     elapsedMilliseconds: 12_000,
     durationIncomplete: false,
     ownCost: { usd: 0.02, partial: false },
   },
+  {
+    id: "high",
+    parentId: "parent",
+    title: "High bucket agent",
+    modelId: "sol",
+    bucket: "large",
+    elapsedMilliseconds: 42_000,
+    durationIncomplete: true,
+    ownCost: { usd: 0.24, partial: true },
+  },
 ];
+
+const modelOptions = [
+  { modelId: "luna", modelLabel: "GPT-6-Luna" },
+  { modelId: "terra", modelLabel: "GPT-6.1 Terra" },
+  { modelId: "sol", modelLabel: "GPT-6.1 Sol" },
+] as const;
 
 function Fixture() {
   return (
@@ -45,7 +63,7 @@ function Fixture() {
         onClose={async () => {}}
         onSnooze={async () => null}
         onReorder={() => {}}
-        modelOptions={[{ modelId: "fixture-model", modelLabel: "Claude Sonnet 4.6" }]}
+        modelOptions={modelOptions}
         loadSubagents={async () => agents}
         onOpenSubagent={(_rootId, path) => {
           const opened = path.at(-1)?.id ?? "";

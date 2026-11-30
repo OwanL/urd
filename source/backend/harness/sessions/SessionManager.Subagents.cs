@@ -9,7 +9,8 @@ public sealed partial class SessionManager {
         if (store.Sessions.Read(primaryId) is not { Kind: SessionKind.Primary })
           throw new KeyNotFoundException($"Primary session '{primaryId}' does not exist.");
 
-        return store.Sessions.ReadSubagentDiscoveries(registry.LiveDescendantIds(primaryId));
+        return store.Sessions.ReadSubagentDiscoveries(registry.LiveDescendantIds(primaryId),
+            id => registry.FindChild(id)!.Bucket);
       }, cancellation);
 
   public Task<SubagentCall?> FindSubagentByCallAsync(Guid parentId, Guid requestId, string callId,

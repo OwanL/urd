@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Urd.Core.Context;
 using Urd.Core.Execution;
+using Urd.Core.Preferences;
 using Urd.Core.Providers;
 using Urd.Core.Sessions;
 
@@ -143,7 +144,8 @@ internal sealed class SessionStorage(Database database) {
         WHERE s.session_id = $id;
         """, row => (row.NullableString("title"), row.Bool("generating")), ("$id", sessionId)));
 
-  internal IReadOnlyList<SubagentDiscovery> ReadSubagentDiscoveries(IReadOnlyList<Guid> childIds) => childIds.Count == 0
+  internal IReadOnlyList<SubagentDiscovery> ReadSubagentDiscoveries(IReadOnlyList<Guid> childIds,
+      Func<Guid, ModelBucket> readBucket) => childIds.Count == 0
       ? [] : database.RunLocked(() => {
         DateTimeOffset now = DateTimeOffset.UtcNow;
         return database.Query(null, """
@@ -167,9 +169,10 @@ internal sealed class SessionStorage(Database database) {
             long? elapsed = finished && (!incomplete || completed > 0) ? completed : null;
             if (!finished && started is not null)
               elapsed = completed + Math.Max(0, (long)(now - started.Value).TotalMilliseconds);
-            return new SubagentDiscovery(row.Guid("session_id"), row.Guid("parent_session_id"), title ?? "Subagent",
+            Guid id = row.Guid("session_id");
+            return new SubagentDiscovery(id, row.Guid("parent_session_id"), title ?? "Subagent",
                 title is null, LlmSelectionJson.Read(row.NullableString("selection"))?.ModelId, elapsed, incomplete,
-                ReadCostAmount(row, "own_cost", "own_partial"));
+                ReadCostAmount(row, "own_cost", "own_partial"), readBucket(id));
           }, ("$ids", JsonSerializer.Serialize(childIds)));
       });
 

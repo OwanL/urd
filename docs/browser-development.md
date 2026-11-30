@@ -165,7 +165,10 @@ uncertain commands are never replayed by reconnecting.
 
 The close button and Delete request permanent closure without a dialog. If a run stopped but its
 final status could not be saved, closure is available only once the server confirms cleanup.
-The workspace removes its tab, draft and chat record only once closure is confirmed.
+The tab disappears immediately, but its draft and chat record are removed only after closure
+is confirmed. A rejected close restores the tab. If the outcome is unclear, the workspace
+checks whether the chat still exists. If the check fails, the tab stays hidden and **Check again**
+retries only the check, not the close.
 The workspace keeps open chats' local state in this browser tab's `sessionStorage`.
 Ordinary draft edits write only that chat's draft record. A full workspace save folds in and then removes stale draft records; a
 newer draft overlay is retained. Command journals synchronously save the complete

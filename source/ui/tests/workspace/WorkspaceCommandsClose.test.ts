@@ -27,7 +27,7 @@ function setup(client = emptyClient()) {
   return { ...saved, commands, states, forget, refreshes: () => refreshes };
 }
 
-void test("close stays pending, blocks duplicates and removes only the acknowledged chat", async () => {
+void test("close marks the tab as closing immediately and keeps its draft until acknowledgement", async () => {
   const client = emptyClient();
   const response = deferred<void>();
   const dispatches: string[] = [];
@@ -39,7 +39,7 @@ void test("close stays pending, blocks duplicates and removes only the acknowled
 
   const closing = commands.close(sessionId, "idle", forget);
   assert.equal(commands.status.closing.has(sessionId), true);
-  assert.equal(read().activeId, sessionId);
+  assert.equal(durable().chats[sessionId]?.draft, "submitted text");
   await commands.close(sessionId, "idle", forget);
   assert.deepEqual(dispatches, [sessionId]);
   const other = editDraft(newChat(null), "keep this draft");
@@ -107,16 +107,26 @@ void test("a faulted chat can close once cleanup is verified even with a recorde
   assert.deepEqual(read().chats, {});
 });
 
-void test("409 preserves state and refreshes instead of treating busy as closed", async () => {
+void test("409 unhides the chat without undoing a newer selection", async () => {
   const client = emptyClient();
-  client.closeSession = async () => {
-    throw new RequestError(409, null);
-  };
+  const response = deferred<void>();
+  client.closeSession = () => response.promise;
   client.getSnapshot = async () => assert.fail("No lookup needed for a definitive conflict");
-  const { commands, read, forget, refreshes } = setup(client);
-  const previous = read();
-  await commands.close(sessionId, "idle", forget);
-  assert.equal(read(), previous);
+  const { commands, access, read, forget, refreshes } = setup(client);
+  const closing = commands.close(sessionId, "idle", forget);
+  assert.equal(commands.status.closing.has(sessionId), true);
+  const next = {
+    ...read(),
+    tabs: [sessionId, otherId],
+    activeId: otherId,
+    chats: { ...read().chats, [otherId]: newChat(null) },
+  };
+  access.save(next);
+  response.reject(new RequestError(409, null));
+  await closing;
+  assert.equal(commands.status.closing.has(sessionId), false);
+  assert.equal(read(), next);
+  assert.equal(read().chats[sessionId]?.draft, "submitted text");
   assert.match(commands.status.closeError?.message ?? "", /busy/);
   assert.equal(refreshes(), 1);
 });
@@ -166,29 +176,52 @@ void test("ambiguous close with a missing snapshot removes the session without r
   assert.equal(commands.status.closeError, null);
 });
 
-void test("an ambiguous close keeps newer drafts if the chat is present or the check fails", async () => {
-  for (const canRead of [true, false]) {
-    const client = emptyClient();
-    const response = deferred<void>();
-    let posts = 0;
-    client.closeSession = () => {
-      posts++;
-      return response.promise;
-    };
-    client.getSnapshot = async () => {
-      if (!canRead) throw new RequestError(503, null);
-      return snapshot();
-    };
-    const { commands, access, read, durable, forget } = setup(client);
-    const closing = commands.close(sessionId, "idle", forget);
-    access.updateChat(sessionId, (chat) => editDraft(chat, "newer draft"));
-    response.reject(new Error("connection lost"));
-    await closing;
-    assert.equal(posts, 1);
-    assert.equal(read().activeId, sessionId);
-    assert.equal(durable().chats[sessionId]?.draft, "newer draft");
-    assert.match(commands.status.closeError?.message ?? "", /Closure could not be confirmed/);
-    assert.equal(commands.status.closeError?.message.includes("still open"), canRead);
-    assert.equal(commands.status.closing.has(sessionId), false);
-  }
+void test("an ambiguous close stays hidden until the session lookup confirms it is open", async () => {
+  const client = emptyClient();
+  const lookupStarted = deferred<void>();
+  const lookup = deferred<ReturnType<typeof snapshot>>();
+  client.closeSession = async () => {
+    throw new DOMException("Timed out", "TimeoutError");
+  };
+  client.getSnapshot = (id) => {
+    assert.equal(id, sessionId);
+    lookupStarted.resolve();
+    return lookup.promise;
+  };
+  const { commands, access, durable, forget } = setup(client);
+  const closing = commands.close(sessionId, "idle", forget);
+  await lookupStarted.promise;
+  assert.equal(commands.status.closing.has(sessionId), true);
+  access.updateChat(sessionId, (chat) => editDraft(chat, "newer draft"));
+  lookup.resolve(snapshot());
+  await closing;
+  assert.equal(commands.status.closing.has(sessionId), false);
+  assert.equal(durable().chats[sessionId]?.draft, "newer draft");
+  assert.match(commands.status.closeError?.message ?? "", /still open/);
+});
+
+void test("a failed lookup keeps the tab hidden and its draft saved until a read-only retry", async () => {
+  const client = emptyClient();
+  let posts = 0;
+  client.closeSession = async () => {
+    posts++;
+    throw new Error("connection lost");
+  };
+  client.getSnapshot = async () => {
+    throw new RequestError(503, null);
+  };
+  const { commands, durable, forget } = setup(client);
+  await commands.close(sessionId, "idle", forget);
+  assert.equal(commands.status.closing.has(sessionId), true);
+  assert.equal(commands.status.unconfirmedCloses.has(sessionId), true);
+  assert.equal(durable().chats[sessionId]?.draft, "submitted text");
+
+  client.getSnapshot = async () => {
+    throw new RequestError(404, null);
+  };
+  await commands.retryCloseChecks(forget);
+  assert.equal(posts, 1);
+  assert.equal(commands.status.closing.has(sessionId), false);
+  assert.equal(commands.status.unconfirmedCloses.has(sessionId), false);
+  assert.equal(durable().chats[sessionId], undefined);
 });

@@ -39,6 +39,7 @@ type WorkspaceCompactionState = ChatCompactionState;
 export interface WorkspaceCommandState {
   readonly creating: boolean;
   readonly closing: ReadonlySet<string>;
+  readonly unconfirmedCloses: ReadonlySet<string>;
   readonly closeError: { readonly sessionId: string; readonly message: string } | null;
   readonly savingSubagentProviders: ReadonlySet<string>;
   readonly subagentProviderError: { readonly sessionId: string; readonly message: string } | null;
@@ -67,6 +68,7 @@ export interface WorkspaceCommandAccess extends MessageEditingAccess {
 export const emptyWorkspaceCommandState: WorkspaceCommandState = {
   creating: false,
   closing: new Set(),
+  unconfirmedCloses: new Set(),
   closeError: null,
   savingSubagentProviders: new Set(),
   subagentProviderError: null,
@@ -279,34 +281,48 @@ export class WorkspaceCommands {
     this.publish({ closing: new Set([...this.state.closing, id]), closeError: null });
     try {
       await this.client.closeSession(id);
-      forget(id);
     } catch (cause) {
-      if (!this.access.read().chats[id]) return;
       if (cause instanceof RequestError && cause.status === 409) {
-        this.reportCloseError(id, "Chat is still busy or Urd can’t confirm its work has stopped.");
+        this.finishClose(id, "Chat is still busy or Urd can’t confirm its work has stopped.");
         this.refreshSnapshot();
       } else {
         // Even a 404 can mean the server lacks the close route. Check the session
         // itself before discarding its draft; never resend a destructive request.
-        const observed = await this.checkAfterClose(id);
-        if (observed === "missing") forget(id);
-        else if (this.access.read().chats[id])
-          this.reportCloseError(
-            id,
-            observed === "open"
-              ? "Closure could not be confirmed. The chat was still open when checked."
-              : "Closure could not be confirmed. Check the chat before trying again.",
-          );
+        await this.checkClose(id, forget);
       }
-    } finally {
-      const closing = new Set(this.state.closing);
-      closing.delete(id);
-      this.publish({ closing });
+      return;
     }
+    forget(id);
+    this.finishClose(id);
   }
 
-  private reportCloseError(sessionId: string, message: string): void {
-    this.publish({ closeError: { sessionId, message } });
+  async retryCloseChecks(forget: (id: string) => void): Promise<void> {
+    const ids = this.state.unconfirmedCloses;
+    if (!ids.size) return;
+    this.publish({ unconfirmedCloses: new Set() });
+    await Promise.all([...ids].map((id) => this.checkClose(id, forget)));
+  }
+
+  private finishClose(id: string, message?: string): void {
+    const closing = new Set(this.state.closing);
+    closing.delete(id);
+    this.publish({
+      closing,
+      ...(message && this.access.read().chats[id]
+        ? { closeError: { sessionId: id, message } }
+        : {}),
+    });
+  }
+
+  private async checkClose(id: string, forget: (id: string) => void): Promise<void> {
+    const observed = await this.checkAfterClose(id);
+    if (!this.access.read().chats[id]) this.finishClose(id);
+    else if (observed === "missing") {
+      forget(id);
+      this.finishClose(id);
+    } else if (observed === "open")
+      this.finishClose(id, "Closure could not be confirmed. The chat was still open when checked.");
+    else this.publish({ unconfirmedCloses: new Set([...this.state.unconfirmedCloses, id]) });
   }
 
   private async checkAfterClose(id: string): Promise<"open" | "missing" | "unknown"> {

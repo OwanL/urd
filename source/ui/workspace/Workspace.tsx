@@ -134,14 +134,21 @@ export function Workspace({
   const settingsAnchor = useRef<HTMLButtonElement>(null);
   const newChatButton = useRef<HTMLButtonElement>(null);
   const { lastSelection, chats } = workspace.state;
+  // Keep the saved chat intact until closure is confirmed; only hide it from the live view.
+  const { closing, unconfirmedCloses } = commandState;
   const tabs = useMemo(() => {
     if (!navigation.ready) return noTabs;
     const hidden = new Set(snoozedChats.map((chat) => chat.sessionId));
-    return workspace.state.tabs.filter((id) => !hidden.has(id));
-  }, [navigation.ready, snoozedChats, workspace.state.tabs]);
+    return workspace.state.tabs.filter((id) => !closing.has(id) && !hidden.has(id));
+  }, [navigation.ready, closing, snoozedChats, workspace.state.tabs]);
   const activeId = navigation.ready
-    ? activeVisibleTab(workspace.state.tabs, workspace.state.activeId, isSnoozed)
+    ? activeVisibleTab(
+        workspace.state.tabs,
+        workspace.state.activeId,
+        (id) => closing.has(id) || isSnoozed(id),
+      )
     : null;
+  const forgetClosed = (id: string) => navigation.forget([id]);
   const discoveringModels = models.loading || models.refreshing;
   const defaultSelection = useMemo(
     () =>
@@ -179,13 +186,14 @@ export function Workspace({
   } | null>(null);
   const inspected = inspection?.rootId === activeId ? inspection : null;
   const inspect = (rootId: string, path: readonly SubagentLink[]) => {
-    if (isClosed(rootId) || snoozed.isSnoozed(rootId)) return;
+    if (isClosed(rootId) || commands.status.closing.has(rootId) || isSnoozed(rootId)) return;
     navigation.open(rootId);
     setInspection(path.length ? { rootId, path } : null);
   };
   useEffect(() => {
-    if (inspection && !tabs.includes(inspection.rootId)) setInspection(null);
-  }, [inspection, tabs]);
+    if (inspection && !tabs.includes(inspection.rootId) && !closing.has(inspection.rootId))
+      setInspection(null);
+  }, [inspection, tabs, closing]);
   const [uploading, setUploading] = useState<ReadonlySet<string>>(() => new Set());
   const onUploadsPendingChange = useCallback((id: string, pending: boolean) => {
     setUploading((previous) => {
@@ -207,6 +215,18 @@ export function Workspace({
   const connected = navigation.ready && events.connected;
   const disconnected = navigation.error !== null || events.connectionState === "disconnected";
   const closeError = commandState.closeError;
+  function closeTab(id: string) {
+    const request = commands.close(id, connected ? events.statuses[id] : undefined, forgetClosed);
+    if (id === activeId && commands.status.closing.has(id)) {
+      const next = activeVisibleTab(
+        workspace.access.read().tabs,
+        id,
+        (tab) => commands.status.closing.has(tab) || isSnoozed(tab),
+      );
+      if (next) navigation.open(next);
+    }
+    return request;
+  }
   const error =
     (closeError && chats[closeError.sessionId] ? closeError.message : null) ||
     commandError ||
@@ -238,11 +258,7 @@ export function Workspace({
           modelOptions={models.options}
           loadSubagents={loadSubagents}
           onOpenSubagent={inspect}
-          onClose={(id) =>
-            commands.close(id, connected ? events.statuses[id] : undefined, (closedId) =>
-              navigation.forget([closedId]),
-            )
-          }
+          onClose={closeTab}
           onSnooze={(id, until) => snoozed.change(id, { until })}
           onReorder={navigation.reorder}
           emptyFocusTarget={newChatButton}
@@ -329,6 +345,14 @@ export function Workspace({
       {error && (
         <div class="workspace-error" role="alert">
           {error}
+        </div>
+      )}
+      {[...unconfirmedCloses].some((id) => chats[id]) && (
+        <div class="workspace-error" role="alert">
+          Chat closure could not be confirmed.{" "}
+          <button type="button" onClick={() => void commands.retryCloseChecks(forgetClosed)}>
+            Check again
+          </button>
         </div>
       )}
       {workspace.storageIssue && (

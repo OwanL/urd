@@ -148,8 +148,10 @@ public sealed class UrdStore : IDisposable {
     var available = Providers.ListWithCatalog(transaction)
         .Where(state => state.Catalog is { Models.Count: > 0 }
             && ProviderManager.CanUsePersistedState(state, now))
-        .ToDictionary(state => state.Connection.Id,
-            state => state.Catalog!.Models.Select(model => model.Id).ToHashSet(StringComparer.Ordinal));
+        .Select(state => (state.Connection.Id, Models: state.Catalog!.Models.Where(model => model.CanSelect(state.Connection))
+            .Select(model => model.Id).ToHashSet(StringComparer.Ordinal)))
+        .Where(entry => entry.Models.Count > 0)
+        .ToDictionary(entry => entry.Id, entry => entry.Models);
     bool hasProvider = available.Count > 0;
     bool HasAssignment(IReadOnlyList<ConfiguredModel> assignments) => assignments.Any(model =>
         available.TryGetValue(model.ConnectionId, out var ids) && ids.Contains(model.ModelId));

@@ -7,6 +7,30 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class SetupStorageTests {
+  [Theory]
+  [InlineData(null, false)]
+  [InlineData((LlmApi)999, false)]
+  [InlineData(LlmApi.AnthropicMessages, true)]
+  public void CopilotAssignmentCountsTowardSetupOnlyWithAValidProtocol(LlmApi? api, bool eligible) {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var connection = new ProviderConnection(Guid.NewGuid(), "Copilot", ProviderRoute.GitHubCopilot,
+        LlmApi.OpenAIResponses, new Uri("https://api.individual.githubcopilot.com/"), AuthenticationMethod.OAuth);
+    store.Providers.Add(connection);
+    ProviderState state = store.Providers.SetCredentials(connection.Id, 0, new("fixture", "account", null),
+        new(null, "synthetic-copilot-access", "synthetic-github-access", null, DateTimeOffset.UtcNow.AddHours(1), []));
+    Assert.True(store.Providers.SaveCatalog(connection.Id, state.Generation, new(connection.Id, DateTimeOffset.UtcNow,
+        [new("summary-model", "Summary model", Api: api), new("other-model", "Other model", Api: LlmApi.OpenAIResponses)])));
+    var assignment = new ConfiguredModel(connection.Id, "summary-model");
+    store.Preferences.Update(current => current with {
+      ModelChoices = new() { Small = [assignment], Medium = [assignment], Large = [assignment] }
+    });
+
+    SetupStatus status = store.CheckSetup(complete: false, _ => true);
+    Assert.True(status.HasProvider);
+    Assert.Equal(eligible, status.HasModelBuckets);
+  }
+
   [Fact]
   public async Task CompletionDoesNotBlockStorageDuringProbeAndRetriesAfterDirectoryChanges() {
     using var database = new TemporaryDatabase();

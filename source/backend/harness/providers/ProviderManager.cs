@@ -256,12 +256,33 @@ public sealed class ProviderManager : IDisposable {
     return AvailableProviders(connectionIds).Any();
   }
 
-  internal async Task<IReadOnlyList<(ProviderConnection Connection, ProviderModelCatalog Catalog)>>
-      ListAvailableModelCatalogsAsync(IReadOnlyList<Guid>? connectionIds, CancellationToken cancellationToken) {
+  internal async Task<LlmSelection[]> ListAssignedSelectionsAsync(
+      IReadOnlyList<ConfiguredModel> assignments, IReadOnlyList<Guid>? connectionIds, CancellationToken cancellationToken) {
     using var held = await gate.AcquireAsync(cancellationToken);
     ObjectDisposedException.ThrowIf(disposed, this);
-    return AvailableProviders(connectionIds).Where(state => state.Catalog is { Models.Count: > 0 })
-        .Select(state => (state.Connection, EnrichCatalog(state.Connection, state.Catalog!))).ToArray();
+    var assigned = assignments.ToLookup(model => model.ConnectionId);
+    IReadOnlyList<Guid> requested = assigned.Select(group => group.Key)
+        .Where(id => connectionIds?.Contains(id) != false).ToArray();
+    var selections = new List<LlmSelection>();
+    foreach (ProviderState state in AvailableProviders(requested)) {
+      if (state.Catalog is not { Models.Count: > 0 } catalog)
+        continue;
+      IReadOnlyList<ModelSettings>? settings = null;
+      foreach (ConfiguredModel assignment in assigned[state.Connection.Id]) {
+        ProviderModel? model = catalog.Models.FirstOrDefault(candidate => candidate.Id == assignment.ModelId &&
+            candidate.CanSelect(state.Connection));
+        if (model is null)
+          continue;
+        settings ??= modelSettings.List(state.Connection.Id);
+        ModelSettings? overrides = settings.FirstOrDefault(candidate => candidate.ModelId == model.Id);
+        ModelFamily family = overrides is { FamilyExplicit: true }
+            ? overrides.Family : ModelIdentity.Resolve(state.Connection, model);
+        selections.Add(new(state.Connection, model.Id, assignment.ReasoningEffort ?? "high", family,
+            overrides?.SupportsImages ?? true, overrides?.ContextWindow ?? model.ContextWindow,
+            state.Connection.Route == ProviderRoute.GitHubCopilot ? model.Api : null));
+      }
+    }
+    return selections.ToArray();
   }
 
   public async Task<IReadOnlyList<ModelSettings>> GetModelSettingsAsync(

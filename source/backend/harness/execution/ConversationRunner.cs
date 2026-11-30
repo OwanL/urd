@@ -133,13 +133,10 @@ internal sealed class ConversationRunner(SessionExecutionRecorder parent,
   private async Task<LlmResponseRunner.Result> StreamResponseAsync(AuxiliaryConversationRecorder recorder,
       IChatClient client, string purpose, LlmSelection selection, IReadOnlyList<ChatMessage> messages,
       IReadOnlyList<AIFunctionDeclaration> offered, Guid requestId, StringBuilder text, CancellationToken cancellation) {
-    ChatOptions options = new() {
-      ModelId = selection.ModelId,
-      Reasoning = selection.ReadReasoningEffort() is { } effort ? new ReasoningOptions { Effort = effort } : null,
-      Tools = [.. offered],
-      AdditionalProperties = new() {
-        [UsageContext.PropertyName] = new UsageContext(parent.Identity.SessionId, parent.Identity.ExecutionId, purpose)
-      }
+    ChatOptions options = selection.CreateChatOptions();
+    options.Tools = [.. offered];
+    options.AdditionalProperties = new() {
+      [UsageContext.PropertyName] = new UsageContext(parent.Identity.SessionId, parent.Identity.ExecutionId, purpose)
     };
     IReadOnlyList<ChatMessage> adapted = LlmMessageProjection.AdaptForModel(messages, selection.SupportsImages);
     try {

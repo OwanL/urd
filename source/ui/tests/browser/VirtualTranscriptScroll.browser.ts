@@ -115,5 +115,38 @@ void test(
       `settled position should remain near the requested middle-to-late range: ${JSON.stringify(outcome)}`,
     );
     assert.equal(await scrollport.count(), 1);
+
+    await t.test("a seek lands at the requested row and offset", async () => {
+      // Make measured and estimated heights identical. A change in total scroll height
+      // otherwise makes pixel drift ambiguous: reflow can preserve the logical anchor.
+      await page.addStyleTag({ content: ".transcript-entry { padding-bottom: 0; }" });
+      await page.waitForFunction(
+        () =>
+          document.querySelector("[data-transcript-entry]")?.getBoundingClientRect().height === 60,
+      );
+      const rank = 700;
+      const offset = -11;
+      const row = page.locator(`[data-entry-rank="${rank}"]`);
+      await scrollport.evaluate(
+        (node, { rank, offset }) => {
+          node.scrollTop = 16 + rank * 60 - offset;
+        },
+        { rank, offset },
+      );
+      await row.waitFor({ timeout: 3000 });
+      await page.waitForFunction(
+        ({ rank, offset }) => {
+          const port = document.querySelector(".transcript-virtual")!;
+          const row = port.querySelector(`[data-entry-rank="${rank}"]`);
+          return (
+            row &&
+            Math.abs(row.getBoundingClientRect().top - port.getBoundingClientRect().top - offset) <=
+              1
+          );
+        },
+        { rank, offset },
+        { timeout: 3000 },
+      );
+    });
   },
 );

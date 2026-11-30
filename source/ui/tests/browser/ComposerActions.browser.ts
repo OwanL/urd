@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test } from "node:test";
+import { chromium, type Browser, type Page } from "playwright";
+import { createServer, type ViteDevServer } from "vite";
+
+let server: ViteDevServer;
+let browser: Browser;
+let page: Page;
+const action = () => page.locator(".composer-action");
+const input = () => page.getByRole("textbox", { name: "Message" });
+
+before(async () => {
+  server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
+  server.middlewares.use((request, response, next) => {
+    if (request.url !== "/composer-actions") return next();
+    response.setHeader("Content-Type", "text/html");
+    response.end(
+      '<!doctype html><script type="module" src="/tests/browser/ComposerActionsFixture.tsx"></script>',
+    );
+  });
+  await server.listen();
+  browser = await chromium.launch({ headless: true });
+  page = await browser.newPage({ viewport: { width: 600, height: 600 } });
+  await page.goto(`${server.resolvedUrls!.local[0]}composer-actions`);
+  await page.waitForSelector(".composer-action");
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+beforeEach(async () => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => window.composerFixture.reset());
+  await page.mouse.move(0, 0);
+});
+
+void test("idle action sends a draft or continues an eligible empty conversation", async () => {
+  assert.equal(await action().count(), 1);
+  assert.equal(await action().getAttribute("type"), "button");
+  assert.equal(await action().getAttribute("data-state"), "idle");
+  assert.equal(await action().getAttribute("aria-label"), "Send");
+  assert.equal(await action().isDisabled(), true);
+  await input().fill("hello");
+  assert.equal(await action().isEnabled(), true);
+  await action().click();
+  await input().fill("");
+  await page.evaluate(() =>
+    window.composerFixture.update({ canContinue: true, continuationAvailable: true }),
+  );
+  assert.equal(await action().getAttribute("aria-label"), "Continue");
+  await action().click();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["send", "continue"]);
+});
+
+void test("active action stops while Enter steers, with newline and IME guards", async () => {
+  await page.evaluate(() => window.composerFixture.update({ working: true, text: "steer" }));
+  assert.equal(await action().getAttribute("data-state"), "working");
+  assert.equal(await action().getAttribute("aria-label"), "Stop");
+  await action().click();
+  await input().press("Enter");
+  await input().press("Shift+Enter");
+  assert.match(await input().inputValue(), /\n/);
+  await input().dispatchEvent("compositionstart");
+  await input().press("Enter");
+  await input().dispatchEvent("compositionend");
+  await input().dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await input().dispatchEvent("keydown", { key: "Enter", keyCode: 229 });
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop", "send"]);
+});
+
+void test("starting, stopping and unavailable stop are disabled", async () => {
+  for (const [changes, state, label] of [
+    [{ starting: true }, "starting", "Starting…"],
+    [{ starting: false, working: true, stopping: true }, "stopping", "Stopping…"],
+    [{ stopping: false, canStop: false }, "working", "Stop"],
+  ] as const) {
+    await page.evaluate((value) => window.composerFixture.update(value), changes);
+    assert.equal(await action().getAttribute("data-state"), state);
+    assert.equal(await action().getAttribute("aria-label"), label);
+    assert.equal(await action().isDisabled(), true);
+    await action().focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+  }
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
+});
+
+void test("action keeps its node, focus and layout when play becomes stop", async () => {
+  await input().fill("draft");
+  await action().focus();
+  const before = await page.evaluate(() => {
+    const button = document.querySelector(".composer-action")!;
+    window.composerFixture.rememberedButton = button;
+    return [
+      button.getBoundingClientRect().toJSON(),
+      document.querySelector("textarea")!.getBoundingClientRect().toJSON(),
+    ];
+  });
+  for (const state of [
+    { starting: true },
+    { starting: false, working: true },
+    { stopping: true },
+  ]) {
+    await page.evaluate((value) => window.composerFixture.update(value), state);
+    assert.equal(await action().evaluate((button) => document.activeElement === button), true);
+  }
+  const after = await page.evaluate(() => {
+    const button = document.querySelector(".composer-action")!;
+    return {
+      same: button === window.composerFixture.rememberedButton,
+      focused: document.activeElement === button,
+      rects: [
+        button.getBoundingClientRect().toJSON(),
+        document.querySelector("textarea")!.getBoundingClientRect().toJSON(),
+      ],
+    };
+  });
+  assert.equal(after.same, true);
+  assert.equal(after.focused, true);
+  assert.deepEqual(after.rects, before);
+});
+
+void test("button dimensions and filled versus outlined stop affordances", async () => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await input().fill("draft");
+  const idle = await action().evaluate((button) => {
+    const svg = button.querySelector("svg")!;
+    return {
+      button: button.getBoundingClientRect().toJSON(),
+      svg: svg.getBoundingClientRect().toJSON(),
+      margin: getComputedStyle(button).marginLeft,
+      background: getComputedStyle(button).backgroundColor,
+    };
+  });
+  assert.equal(idle.button.width, 32);
+  assert.equal(idle.button.height, 32);
+  assert.equal(idle.svg.width, 16);
+  assert.equal(idle.svg.height, 16);
+  assert.equal(idle.margin, "6px");
+  assert.equal(idle.background, "rgba(0, 0, 0, 0)");
+  await page.evaluate(() => window.composerFixture.update({ working: true }));
+  const shapeStyle = () =>
+    action()
+      .locator(".composer-action-shape")
+      .evaluate((shape) => {
+        const style = getComputedStyle(shape);
+        const box = (shape as SVGGraphicsElement).getBBox();
+        return {
+          fill: style.fill,
+          stroke: style.stroke,
+          width: (box.width * 16) / 24,
+          height: (box.height * 16) / 24,
+        };
+      });
+  const filled = await shapeStyle();
+  assert.equal(filled.width, 10);
+  assert.equal(filled.height, 10);
+  assert.notEqual(filled.fill, "none");
+  await page.evaluate(() => window.composerFixture.update({ backgroundWork: true }));
+  assert.equal(await action().getAttribute("data-state"), "background");
+  assert.equal(await action().getAttribute("aria-label"), "Stop background tools");
+  const outlined = await shapeStyle();
+  assert.equal(outlined.fill, "rgba(0, 0, 0, 0)");
+  assert.notEqual(outlined.stroke, "none");
+  await action().click();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop"]);
+});
+
+void test("the action remains inside the composer at narrow widths", async () => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  const bounds = await page.evaluate(() => ({
+    composer: document.querySelector(".composer")!.getBoundingClientRect().toJSON(),
+    action: document.querySelector(".composer-action")!.getBoundingClientRect().toJSON(),
+  }));
+  assert.equal(await action().count(), 1);
+  assert.ok(
+    bounds.action.left >= bounds.composer.left && bounds.action.right <= bounds.composer.right,
+  );
+  await page.setViewportSize({ width: 600, height: 600 });
+});
+
+void test("reduced motion removes action transitions", async () => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => window.composerFixture.update({ text: "draft", working: true }));
+  const durations = await action().evaluate((button) =>
+    [button, ...button.querySelectorAll("*")].map(
+      (element) => getComputedStyle(element).transitionDuration,
+    ),
+  );
+  for (const duration of durations)
+    assert.ok(
+      duration.split(",").every((value) => parseFloat(value) === 0),
+      duration,
+    );
+});
+
+void test("a held stop cannot target a different execution", async () => {
+  await page.evaluate(() => window.composerFixture.update({ working: true }));
+  const box = (await action().boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.evaluate(() => window.composerFixture.update({ executionId: "execution-b" }));
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
+  await action().click();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop"]);
+});
+
+void test("a play press cannot become stop before pointer or keyboard release", async () => {
+  await input().fill("draft");
+  const box = (await action().boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.evaluate(() => window.composerFixture.update({ working: true }));
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
+  await page.evaluate(() => window.composerFixture.update({ working: false }));
+  await action().focus();
+  await page.keyboard.down("Space");
+  await page.evaluate(() => window.composerFixture.update({ working: true }));
+  await page.keyboard.up("Space");
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
+  await page.evaluate(() => window.composerFixture.update({ working: false }));
+  await page.mouse.down();
+  await page.evaluate(() => window.composerFixture.update({ starting: true }));
+  await page.evaluate(() => window.composerFixture.update({ starting: false, working: true }));
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
+  await page.evaluate(() => window.composerFixture.update({ working: false }));
+  await action().focus();
+  await page.keyboard.down("Space");
+  await page.evaluate(() => window.composerFixture.update({ starting: true }));
+  await page.evaluate(() => window.composerFixture.update({ starting: false, working: true }));
+  await page.keyboard.up("Space");
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
+  await action().click();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop"]);
+});

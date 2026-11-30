@@ -569,8 +569,22 @@ export function Chat({
           !executionSettingsSaving
         }
         continuationAvailable={state.continuationAvailable}
-        working={state.active}
+        working={Boolean(snapshot?.unsettledExecutionId)}
         stopping={state.executionStatus === "stopping"}
+        canStop={ready && state.active && !snapshot?.requiresRecovery}
+        executionId={snapshot?.unsettledExecutionId ?? null}
+        starting={
+          !snapshot?.unsettledExecutionId &&
+          (state.executionStatus === "accepted" ||
+            chat.pending?.status === "sending" ||
+            chat.pendingContinuation?.status === "sending")
+        }
+        backgroundWork={
+          state.active &&
+          snapshot?.isWaitingForBackgroundTools === true &&
+          !snapshot.isCompacting &&
+          !snapshot.requiresRecovery
+        }
         onSend={() => {
           if (
             !workingDirectoryGate.current &&

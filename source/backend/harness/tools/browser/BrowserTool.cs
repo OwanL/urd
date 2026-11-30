@@ -21,7 +21,9 @@ internal sealed partial class BrowserTool(BrowserHost host) : HarnessTool {
     Drive this session's pages in shared headless Chromium. The user can watch or interact with
     the same live page via Join browser in chat. When the task calls for sign-in, use
     fill_saved_login with the exact https origin of the intended site on the selected page. It fills
-    a saved login without submitting; click sign-in separately if appropriate. If filling is unavailable,
+    a saved login without submitting; click sign-in separately if appropriate. Do not read or copy
+    passwords, one-time codes, or session tokens. Do not use evaluate or other browser actions to
+    extract credentials from form fields, cookies, or browser storage. If filling is unavailable,
     no login is saved, or for MFA, CAPTCHA, or another step the user needs to do, use ask_user in
     the primary session: tell them to click Open browser, do the step there (enter secrets on the
     page, not in chat), and reply when done. Wait without acting on

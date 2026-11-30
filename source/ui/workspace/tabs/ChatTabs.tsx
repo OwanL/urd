@@ -5,7 +5,9 @@ import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
 import type { ModelOption } from "../../providers/models/ModelOptions.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import { IconButton } from "../../controls/IconButton.tsx";
+import { Tooltip } from "../../controls/Tooltip.tsx";
 import { isBusySessionStatus, type PendingQuestionStatus } from "../SessionActivity.ts";
+import { PinnedTabAvatar } from "./PinnedTabAvatar.tsx";
 import { SubagentMenu, useSubagentMenu } from "./SubagentMenu.tsx";
 import { TabContextMenu } from "./TabContextMenu.tsx";
 import { moveTab } from "./TabOrder.ts";
@@ -29,6 +31,7 @@ export interface ChatTabsProps {
   tabs: readonly {
     id: string;
     title: string;
+    pinned: boolean;
     status?: string | undefined;
     knownStatus?: string | undefined;
     questionStatus?: PendingQuestionStatus | undefined;
@@ -40,6 +43,7 @@ export interface ChatTabsProps {
   unread: ReadonlySet<string>;
   emptyFocusTarget: RefObject<HTMLButtonElement | null>;
   onOpen(id: string): void;
+  onTogglePin(id: string): void;
   onClose(id: string): Promise<void>;
   onSnooze(id: string, until: string): Promise<string | null>;
   onReorder(id: string, beforeId: string | null): void;
@@ -54,6 +58,7 @@ export function ChatTabs({
   unread,
   emptyFocusTarget,
   onOpen,
+  onTogglePin,
   onClose,
   onSnooze,
   onReorder,
@@ -84,14 +89,9 @@ export function ChatTabs({
     if (context && (dragging || !contextTab)) setContext(null);
   }, [context, contextTab, dragging]);
 
-  function openTabMenu(id: string, button: HTMLButtonElement, canShowAgents: boolean) {
-    if (canShowAgents) {
-      setContext(null);
-      subagents.open(id, button);
-    } else {
-      closeMenu();
-      setContext({ id, anchor: { current: button } });
-    }
+  function openTabMenu(id: string, button: HTMLButtonElement) {
+    closeMenu();
+    setContext({ id, anchor: { current: button } });
   }
 
   function finishSnooze(id: string, anchor: RefObject<HTMLElement | null>) {
@@ -172,7 +172,7 @@ export function ChatTabs({
           event.preventDefault();
           const from = tabs.findIndex((tab) => tab.id === focused);
           const to = from + (event.key === "ArrowLeft" ? -1 : 1);
-          if (from >= 0 && to >= 0 && to < tabs.length) {
+          if (from >= 0 && to >= 0 && to < tabs.length && tabs[from]!.pinned === tabs[to]!.pinned) {
             reorder(
               focused!,
               event.key === "ArrowLeft" ? tabs[to]!.id : (tabs[to + 1]?.id ?? null),
@@ -194,7 +194,9 @@ export function ChatTabs({
         focusTab(id);
       }}
     >
-      {tabs.map(({ id, title, status, knownStatus, questionStatus, closeAvailable, closing }) => {
+      {tabs.map((tab) => {
+        const { id, title, pinned, status, knownStatus, questionStatus, closeAvailable, closing } =
+          tab;
         const busy = isBusySessionStatus(status);
         const canShowAgents = busy && !!loadSubagents && !!onOpenSubagent;
         const questionLabel =
@@ -238,11 +240,16 @@ export function ChatTabs({
                     indicatorStatus !== "updates-paused"
                   ? "?"
                   : null;
-        const tabLabel = [title, questionLabel, !questionLabel || indicator ? statusLabel : null]
+        const tabLabel = [
+          title,
+          pinned ? "Pinned" : null,
+          questionLabel,
+          !questionLabel || indicator ? statusLabel : null,
+        ]
           .filter(Boolean)
           .join(", ");
         const hoverAgents =
-          canShowAgents && !dragging
+          canShowAgents && !dragging && !context
             ? (event: PointerEvent) => {
                 const tab = (event.currentTarget as Element)
                   .closest(".chat-tab")
@@ -250,74 +257,99 @@ export function ChatTabs({
                 if (tab) subagents.hover(id, tab, event);
               }
             : undefined;
+        const tabButton = (
+          <button
+            type="button"
+            id={`tab-${id}`}
+            role="tab"
+            aria-label={tabLabel}
+            aria-selected={id === activeId}
+            aria-busy={closing}
+            aria-controls="chat-view"
+            aria-haspopup="menu"
+            aria-expanded={context?.id === id}
+            aria-keyshortcuts={shortcuts.join(" ")}
+            tabIndex={id === activeId ? 0 : -1}
+            onPointerDown={(event) => {
+              if (event.button === 0) closeMenu();
+              drag.start(event, id);
+            }}
+            onDragStart={(event) => event.preventDefault()}
+            onClick={() => onOpen(id)}
+            onContextMenu={(event) => {
+              if (dragging) return;
+              event.preventDefault();
+              openTabMenu(id, event.currentTarget);
+            }}
+            onKeyDown={(event) => {
+              if (dragging) return;
+              if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                event.preventDefault();
+                if (!event.repeat) openTabMenu(id, event.currentTarget);
+              } else if (event.key === "Delete" && !event.repeat) {
+                event.preventDefault();
+                if (canClose) void closeTab(id);
+              }
+            }}
+          >
+            <span
+              class="tab-label"
+              onPointerEnter={questionLabel ? hoverAgents : undefined}
+              onPointerLeave={hoverAgents && questionLabel ? subagents.leave : undefined}
+            >
+              {pinned ? (
+                <PinnedTabAvatar id={id} title={title} />
+              ) : (
+                <span class="tab-title">{title}</span>
+              )}
+              {indicator && (
+                <span class={`tab-status status-${indicatorStatus}`} aria-hidden="true">
+                  {indicator}
+                </span>
+              )}
+            </span>
+            {hasActivitySlot && (
+              <span class="tab-end-slot" aria-hidden="true" title={questionLabel ?? undefined}>
+                {questionLabel ? (
+                  <span
+                    class={`tab-question-marker ${questionStatus === "last-known" ? "is-last-known" : ""}`}
+                  >
+                    ?
+                  </span>
+                ) : busy ? (
+                  <span class="tab-activity-dot" />
+                ) : null}
+              </span>
+            )}
+            {pinned && completed && (
+              <span class="tab-pin-completed" aria-hidden="true">
+                <Icon name="check" />
+              </span>
+            )}
+          </button>
+        );
         return (
           <div
             key={id}
             data-tab-id={id}
-            class={`chat-tab ${id === activeId ? "is-active" : ""} ${drag.draggedId === id ? "is-dragging" : ""} ${completed ? "has-unread" : ""} ${context?.id === id ? "is-context-target" : ""}`}
+            class={`chat-tab ${id === activeId ? "is-active" : ""} ${drag.draggedId === id ? "is-dragging" : ""} ${completed ? "has-unread" : ""} ${context?.id === id ? "is-context-target" : ""} ${pinned ? "is-pinned" : ""}`}
             onPointerEnter={!questionLabel ? hoverAgents : undefined}
             onPointerLeave={hoverAgents && !questionLabel ? subagents.leave : undefined}
           >
-            <button
-              type="button"
-              id={`tab-${id}`}
-              role="tab"
-              aria-label={tabLabel}
-              aria-selected={id === activeId}
-              aria-busy={closing}
-              aria-controls="chat-view"
-              aria-haspopup={canShowAgents ? "dialog" : "menu"}
-              aria-keyshortcuts={shortcuts.join(" ")}
-              tabIndex={id === activeId ? 0 : -1}
-              onPointerDown={(event) => {
-                if (event.button === 0) closeMenu();
-                drag.start(event, id);
-              }}
-              onDragStart={(event) => event.preventDefault()}
-              onClick={() => onOpen(id)}
-              onContextMenu={(event) => {
-                if (dragging) return;
-                event.preventDefault();
-                openTabMenu(id, event.currentTarget, canShowAgents);
-              }}
-              onKeyDown={(event) => {
-                if (dragging) return;
-                if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-                  event.preventDefault();
-                  if (!event.repeat) openTabMenu(id, event.currentTarget, canShowAgents);
-                } else if (event.key === "Delete" && !event.repeat) {
-                  event.preventDefault();
-                  if (canClose) void closeTab(id);
+            {pinned ? (
+              <Tooltip
+                content={title}
+                placement="below"
+                disabled={
+                  dragging || (target?.rootId === id && target.explicit) || context?.id === id
                 }
-              }}
-            >
-              <span
-                class="tab-label"
-                onPointerEnter={questionLabel ? hoverAgents : undefined}
-                onPointerLeave={hoverAgents && questionLabel ? subagents.leave : undefined}
               >
-                <span class="tab-title">{title}</span>
-                {indicator && (
-                  <span class={`tab-status status-${indicatorStatus}`} aria-hidden="true">
-                    {indicator}
-                  </span>
-                )}
-              </span>
-              {hasActivitySlot && (
-                <span class="tab-end-slot" aria-hidden="true" title={questionLabel ?? undefined}>
-                  {questionLabel ? (
-                    <span
-                      class={`tab-question-marker ${questionStatus === "last-known" ? "is-last-known" : ""}`}
-                    >
-                      ?
-                    </span>
-                  ) : busy ? (
-                    <span class="tab-activity-dot" />
-                  ) : null}
-                </span>
-              )}
-            </button>
-            {!hasActivitySlot && (
+                {tabButton}
+              </Tooltip>
+            ) : (
+              tabButton
+            )}
+            {!pinned && !hasActivitySlot && (
               <div class="tab-end-slot">
                 {completed && (
                   <span
@@ -357,6 +389,23 @@ export function ChatTabs({
           key={context.id}
           anchor={context.anchor}
           title={contextTab.title}
+          pinned={contextTab.pinned}
+          canPin={!contextTab.closing}
+          togglePin={() => {
+            setContext(null);
+            onTogglePin(context.id);
+            setAnnouncement(`${contextTab.title} ${contextTab.pinned ? "unpinned" : "pinned"}`);
+            focusTab(context.id);
+          }}
+          showAgents={
+            isBusySessionStatus(contextTab.status) && !!loadSubagents && !!onOpenSubagent
+              ? () => {
+                  const button = context.anchor.current;
+                  setContext(null);
+                  if (button instanceof HTMLButtonElement) subagents.open(context.id, button);
+                }
+              : undefined
+          }
           canSnooze={contextTab.snoozeAvailable}
           canClose={contextTab.closeAvailable && !contextTab.questionStatus}
           close={() => {
@@ -373,6 +422,7 @@ export function ChatTabs({
           key={target.rootId}
           target={target}
           title={menuTab.title}
+          pinned={menuTab.pinned}
           modelOptions={modelOptions}
           load={loadSubagents}
           onOpen={onOpenSubagent}

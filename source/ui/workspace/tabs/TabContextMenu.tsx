@@ -7,6 +7,10 @@ import { SnoozePicker } from "../snooze/SnoozePicker.tsx";
 export function TabContextMenu({
   anchor,
   title,
+  pinned,
+  canPin,
+  togglePin,
+  showAgents,
   canSnooze,
   canClose,
   close,
@@ -16,6 +20,10 @@ export function TabContextMenu({
 }: {
   anchor: RefObject<HTMLElement | null>;
   title: string;
+  pinned: boolean;
+  canPin: boolean;
+  togglePin: () => void;
+  showAgents?: (() => void) | undefined;
   canSnooze: boolean;
   canClose: boolean;
   close: () => void;
@@ -24,8 +32,15 @@ export function TabContextMenu({
   onSnoozed: () => void;
 }) {
   const [pickingDuration, setPickingDuration] = useState(false);
+  const pinItem = useRef<HTMLButtonElement>(null);
+  const agentsItem = useRef<HTMLButtonElement>(null);
   const snoozeItem = useRef<HTMLButtonElement>(null);
   const closeItem = useRef<HTMLButtonElement>(null);
+  const initialFocus =
+    (canPin && pinItem) ||
+    (showAgents && agentsItem) ||
+    (canSnooze && snoozeItem) ||
+    (canClose && closeItem);
   if (pickingDuration) {
     return (
       <SnoozePicker
@@ -45,15 +60,18 @@ export function TabContextMenu({
       label={`${title} actions`}
       role="menu"
       class="chat-tab-menu"
-      {...(canSnooze || canClose ? { initialFocus: canSnooze ? snoozeItem : closeItem } : {})}
+      {...(initialFocus && { initialFocus })}
       onClose={dismiss}
     >
       <div
         role="presentation"
         onKeyDown={(event) => {
-          const enabled = [snoozeItem.current, closeItem.current].filter(
-            (item) => item && !item.disabled,
-          );
+          const enabled = [
+            pinItem.current,
+            agentsItem.current,
+            snoozeItem.current,
+            closeItem.current,
+          ].filter((item) => item && !item.disabled);
           if (!enabled.length || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key))
             return;
           event.preventDefault();
@@ -68,6 +86,14 @@ export function TabContextMenu({
           enabled[next]?.focus();
         }}
       >
+        <button type="button" role="menuitem" ref={pinItem} disabled={!canPin} onClick={togglePin}>
+          <Icon name="pin" /> {pinned ? "Unpin tab" : "Pin tab"}
+        </button>
+        {showAgents && (
+          <button type="button" role="menuitem" ref={agentsItem} onClick={showAgents}>
+            <Icon name="subagents" /> Live agents
+          </button>
+        )}
         <button
           type="button"
           role="menuitem"

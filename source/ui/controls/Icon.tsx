@@ -6,6 +6,7 @@ export type IconName =
   | "close"
   | "chevron"
   | "moon"
+  | "pin"
   | "settings"
   | "refresh"
   | "check"
@@ -33,6 +34,7 @@ const paths: Record<IconName, string> = {
   plus: "M12 5v14M5 12h14",
   close: "m6 6 12 12M6 18 18 6",
   chevron: "m6 9 6 6 6-6",
+  pin: "M16 3 21 8l-3 1-3 3 1 4-2 2-4-4-6 6 6-6-4-4 2-2 4 1 3-3 1-3Z",
   moon: "M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z",
   settings:
     "M9.5 3 9 5 7.5 6 5.5 5.5 3 10.5 4.5 12 3 13.5 5.5 18.5 7.5 18 9 19 9.5 21h5l.5-2 1.5-1 2 .5 2.5-5-1.5-1.5 1.5-1.5-2.5-5-2 .5-1.5-1-.5-2ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",

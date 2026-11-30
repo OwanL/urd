@@ -136,7 +136,15 @@ Save blocks new Send, and cancellation is unavailable once Save is dispatched. R
 receipts rather than blindly repeating edits. Workspace shape **7** discards incompatible
 older saved browser state under the pre-release policy.
 
-Drag tabs with a pointer, or focus a tab and use Alt+Shift+Left/Right to move it.
+Right-click a chat tab or press Shift+F10 and choose **Pin tab** or **Unpin tab**. Pinned
+chats use compact initials on the left, with their full title available on hover or focus.
+Pinning appends to the pinned group; unpinning puts the tab before the other regular tabs.
+Neither changes the active chat or its draft. Pins survive reloads of the same browser
+workspace, including while a pinned chat is snoozed. The pin record is versioned independently
+so a missing or incompatible record does not discard drafts or command journals.
+
+Drag tabs with a pointer, or focus a tab and use Alt+Shift+Left/Right to move it within
+its group. Reordering does not pin or unpin a tab.
 The held tab follows the pointer; neighbours move aside when its facing edge crosses
 their midpoint, without waiting for release. Stable layout geometry prevents jitter;
 short sibling transitions respect reduced motion. At strip edges the held tab stays
@@ -190,7 +198,8 @@ cost including descendants. Visible rows refresh pending titles and live metrics
 resolved child opens its read-only transcript within the primary tab, including after the child
 completes. The elapsed-time control opens the report for failed or unresolved calls. Breadcrumbs
 navigate back to the primary or an ancestor, and nested children open in turn. The tab's agent menu
-lists live descendants on hover, right-click or Shift+F10 while the tab is busy. Each agent gets
+lists live descendants on hover while the tab is busy. Use **Live agents** in the
+busy tab’s context menu to open it explicitly. Each agent gets
 one line in the tree, with its model, elapsed time and own cost inline after the title. The model
 text uses a neutral-to-warm tint for the bucket assigned to the running agent (small, medium or
 large); its tooltip and accessible label give the full model name and bucket. Own cost excludes

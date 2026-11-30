@@ -56,3 +56,85 @@ void test("closing a chat hides its tab and moves focus before the server respon
   );
   assert.equal(await first.count(), 0);
 });
+
+void test("pinning keeps selection and restores compact ordered tabs on reload", async (t) => {
+  const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
+  t.after(() => server.close());
+  server.middlewares.use((request, response, next) => {
+    if (request.url !== "/optimistic-close-test") return next();
+    response.setHeader("Content-Type", "text/html");
+    response.end(
+      '<!doctype html><script type="module" src="/tests/browser/OptimisticCloseFixture.tsx"></script>',
+    );
+  });
+  await server.listen();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(`${server.resolvedUrls!.local[0]}optimistic-close-test`);
+  const first = page.getByRole("tab", { name: "First chat" });
+  const second = page.getByRole("tab", { name: "Second chat" });
+  await first.click();
+  async function action(tab: typeof first, name: string) {
+    await tab.press("Shift+F10");
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  }
+  async function order() {
+    return page
+      .locator('[role="tablist"][aria-label="Chats"] [role="tab"]')
+      .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")?.split(",")[0]));
+  }
+  await action(second, "Pin tab");
+  assert.deepEqual(await order(), ["Second chat", "First chat"]);
+  assert.equal(await first.getAttribute("aria-selected"), "true");
+  assert.equal(
+    await second.evaluate((element) =>
+      element.closest(".chat-tab")?.classList.contains("is-pinned"),
+    ),
+    true,
+  );
+  assert.equal(await page.getByRole("button", { name: "Close Second chat" }).count(), 0);
+  await second.press("Shift+F10");
+  assert.equal(await page.getByRole("menuitem", { name: "Snooze…" }).isEnabled(), true);
+  assert.equal(await page.getByRole("menuitem", { name: "Close chat" }).isEnabled(), true);
+  await page.keyboard.press("Escape");
+  await first.focus();
+  await second.focus();
+  await page.getByRole("tooltip").getByText("Second chat", { exact: true }).waitFor();
+
+  await action(first, "Pin tab");
+  await first.press("Alt+Shift+ArrowLeft");
+  assert.deepEqual(await order(), ["First chat", "Second chat"]);
+  const firstBox = (await first.boundingBox())!;
+  const secondBox = (await second.boundingBox())!;
+  await page.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + firstBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(secondBox.x + secondBox.width - 2, secondBox.y + secondBox.height / 2, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  assert.deepEqual(await order(), ["Second chat", "First chat"]);
+  await first.press("Alt+Shift+ArrowLeft");
+  assert.deepEqual(await order(), ["First chat", "Second chat"]);
+  await page.reload();
+  await first.waitFor();
+  await second.waitFor();
+  assert.deepEqual(await order(), ["First chat", "Second chat"]);
+  assert.equal(await first.getAttribute("aria-selected"), "true");
+  assert.equal(
+    await second.evaluate((element) =>
+      element.closest(".chat-tab")?.classList.contains("is-pinned"),
+    ),
+    true,
+  );
+  await action(first, "Unpin tab");
+  assert.deepEqual(await order(), ["Second chat", "First chat"]);
+  await first.press("Alt+Shift+ArrowLeft");
+  assert.deepEqual(
+    await order(),
+    ["Second chat", "First chat"],
+    "keyboard reorder stays within its group",
+  );
+  await action(second, "Unpin tab");
+  assert.equal(await first.getAttribute("aria-selected"), "true");
+});

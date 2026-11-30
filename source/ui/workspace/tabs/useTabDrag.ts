@@ -3,7 +3,7 @@ import { tabDragIndex, tabDragOffset } from "./TabOrder.ts";
 
 // Keep layout fixed during a gesture; transforms use a single content-space snapshot.
 export function useTabDrag(
-  order: readonly { id: string }[],
+  order: readonly { id: string; pinned: boolean }[],
   onDrop: (id: string, beforeId: string | null) => void,
 ) {
   const strip = useRef<HTMLDivElement>(null);
@@ -33,8 +33,6 @@ export function useTabDrag(
   function start(event: PointerEvent, id: string) {
     if (event.button !== 0 || !event.isPrimary || stop.current) return;
     const element = strip.current!;
-    // Transforms can enlarge scrollWidth; never let the dragged tab create scrollable space.
-    const maxScroll = Math.max(0, element.scrollWidth - element.clientWidth);
     const control = event.currentTarget as HTMLElement;
     const elements = [...element.querySelectorAll<HTMLElement>(".chat-tab")];
     const positions = elements.map((tab) => {
@@ -48,6 +46,18 @@ export function useTabDrag(
     snapshot.current = positions.map((tab) => tab.id);
     const from = snapshot.current.indexOf(id);
     if (from < 0) return;
+    const boundary = order.findIndex((tab) => !tab.pinned);
+    const pinned = order[from]!.pinned;
+    const first = !pinned && boundary > 0 ? boundary : 0;
+    const last = pinned && boundary > 0 ? boundary - 1 : positions.length - 1;
+    const initialBounds = element.getBoundingClientRect();
+    // Transforms must not expand the scroll range or scroll past the dragged tab's group.
+    const minScroll = first === 0 ? 0 : Math.max(0, positions[first]!.left - initialBounds.left);
+    const stripEnd = element.scrollWidth - element.clientWidth;
+    const groupEnd = positions[last]!.right - initialBounds.right;
+    const maxScroll = last === positions.length - 1 ? stripEnd : Math.min(stripEnd, groupEnd);
+    const scrollStart = Math.min(element.scrollLeft, minScroll);
+    const scrollEnd = Math.max(element.scrollLeft, maxScroll);
     const originX = event.clientX;
     const originY = event.clientY;
     const grab = originX + element.scrollLeft - positions[from]!.left;
@@ -63,9 +73,13 @@ export function useTabDrag(
       const bounds = element.getBoundingClientRect();
       const width = positions[from]!.right - positions[from]!.left;
       // Keep the held tab identifiable at an edge while the content scrolls beneath it.
-      const left =
+      const visibleLeft =
         Math.max(bounds.left, Math.min(bounds.right - width, x - grab)) + element.scrollLeft;
-      to = tabDragIndex(positions, from, to, x + element.scrollLeft, grab);
+      const left = Math.max(
+        positions[first]!.left,
+        Math.min(visibleLeft, positions[last]!.right - width),
+      );
+      to = tabDragIndex(positions, from, to, x + element.scrollLeft, grab, first, last);
       elements.forEach((tab, index) => {
         const offset =
           index === from ? left - positions[from]!.left : tabDragOffset(positions, from, to, index);
@@ -76,18 +90,18 @@ export function useTabDrag(
       const bounds = element.getBoundingClientRect();
       if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return 0;
       const edge = Math.min(32, bounds.width / 4);
-      if (x < bounds.left + edge && element.scrollLeft > 0)
+      if (x < bounds.left + edge && element.scrollLeft > scrollStart)
         return -480 * (1 - (x - bounds.left) / edge);
-      if (x > bounds.right - edge && element.scrollLeft < maxScroll)
+      if (x > bounds.right - edge && element.scrollLeft < scrollEnd)
         return 480 * (1 - (bounds.right - x) / edge);
       return 0;
     }
     function tick(time: number) {
       frame = 0;
       element.scrollLeft = Math.max(
-        0,
+        scrollStart,
         Math.min(
-          maxScroll,
+          scrollEnd,
           element.scrollLeft + (velocity() * Math.min(time - lastTime, 32)) / 1000,
         ),
       );
@@ -167,7 +181,7 @@ export function useTabDrag(
     }
     function scroll() {
       if (active) {
-        element.scrollLeft = Math.max(0, Math.min(maxScroll, element.scrollLeft));
+        element.scrollLeft = Math.max(scrollStart, Math.min(scrollEnd, element.scrollLeft));
         paint();
         updateScroll();
       }

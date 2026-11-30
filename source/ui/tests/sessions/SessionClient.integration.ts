@@ -101,6 +101,7 @@ void test(
       requiresRecovery: false,
       canCloseAfterFailure: false,
       isCompacting: false,
+      isWaitingForBackgroundTools: false,
       unsettledExecutionId: null,
       queuedInputExecutionId: null,
       rateLimitRetryAt: null,

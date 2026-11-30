@@ -17,16 +17,18 @@ From `source/`, with `$dotnet` set to that SDK's executable:
 
 ```powershell
 & $dotnet build Urd.slnx --no-restore --configuration Release --disable-build-servers -m:1 -p:UseSharedCompilation=false
-& $dotnet .\hosting\server\bin\Release\net10.0\Urd.Server.dll --data-root 'C:\dev\repos\urd\data' --port 0
+$profile = Join-Path ([System.IO.Path]::GetTempPath()) ('urd-server-trial-' + [guid]::NewGuid().ToString('N'))
+& $dotnet .\hosting\server\bin\Release\net10.0\Urd.Server.dll --data-root $profile --port 0
 ```
 
-Choose your own absolute data directory. Both arguments are required; either order is
-accepted. The direct server command always uses this explicit path. Normal `Start.exe` and
-`Start.sh` launches instead default to the per-user OS profile and ignore build-folder `data/`.
-For an isolated test, `--isolated-profile` creates a fresh temporary profile; `--data-root` instead
-selects a specific absolute profile when the test needs to choose or reuse it. The options cannot be
-combined, and tests must use one of them. `Run Staged Build.cmd` accepts the equivalent
-`-IsolatedProfile` and `-DataRoot` options. Port `0` lets the OS select an available port; an explicit
+The example chooses a fresh temporary profile. The direct server requires both `--data-root`
+and `--port`; either order is accepted. To reuse an owned test profile, supply its absolute path.
+Do not use a live user profile for tests. The direct server does not accept `--isolated-profile`.
+
+The `Start.exe` and `Start.sh` launchers instead default to the per-user OS profile and ignore
+build-folder `data/`. For launcher-based tests, pass `--isolated-profile` for a fresh temporary
+profile or `--data-root <absolute-path>` to choose or reuse one; these options cannot be combined.
+`Run Staged Build.cmd` accepts the equivalent `-IsolatedProfile` and `-DataRoot` options. Port `0` lets the OS select an available port; an explicit
 port must be within `1..65535`. Unknown, duplicate or malformed options fail before opening data.
 New chats on Windows and Ubuntu 24.04 x64 have file and shell tools. Windows uses Git for
 Windows; Linux uses `/bin/bash`. The macOS trial does not enable these tools.
@@ -66,8 +68,8 @@ See [history compaction](../architecture/context.md#history-compaction).
 `GET /api/preferences` includes `maxSubagentDepth`, a nonnegative integer defaulting to 4.
 A depth of 0 disables delegation.
 
-Settings → Model buckets sets the models for each tier and the subagent and compaction
-provider defaults for **new** chats. `POST /api/preferences/model-bucket` replaces one tier's array using
+Settings → Model buckets sets the models for each tier. Settings → General → Subagents sets
+the subagent and compaction provider defaults for **new** chats. `POST /api/preferences/model-bucket` replaces one tier's array using
 `{ "bucket": "small", "models": [{ "connectionId": "…", "modelId": "…" }] }`.
 `POST /api/preferences/subagent-providers` replaces the default provider selection. The composer’s
 Subagents control changes only its own chat using `GET` and `POST /api/sessions/{sessionId}/subagent-providers`.

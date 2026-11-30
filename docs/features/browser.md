@@ -6,8 +6,8 @@ The agent browser and viewer share one persistent headless Chromium profile.
 
 - The user signs into a site once (including Google and Sign in with Google); the login lasts as
   long as the site allows, across chats and Urd restarts.
-- Agents complete multi-site flows on their own, for example: read a policy number from Gmail,
-  sign into the insurer, read the emailed verification code, enter it and report the answer.
+- Agents complete multi-site workflows using shared sign-ins, with user handoff for authentication
+  challenges. Access to an inbox is not permission to bypass MFA or another access control.
 - When the agent is blocked (password it doesn't have, captcha, MFA prompt), the user takes over
   inside Urd, then hands control back. This works from another device on the LAN.
 - Each chat drives its own pages without coordinating with other chats.
@@ -94,8 +94,10 @@ Its tab strip lists the chat's and its helpers' pages.
 
 - There is no dedicated handoff action. The primary agent uses `ask_user` to say what the user
   should do ("Solve the captcha, then reply Done"); the question appears in the chat and Stop
-  cancels it. When the primary has pages, the question shows **Open browser**. The reply can carry
-  information back to the agent. A subagent notifies its parent via `ask_agent`; while the child
+  cancels it. When the primary has pages, the question shows **Open browser**. The user enters
+  secrets on the page, not in chat. For MFA, CAPTCHA or unavailable saved-login filling, wait for
+  the user's reply without acting on the page, then take a fresh snapshot. A subagent notifies
+  its parent via `ask_agent`; while the child
   is live, the user can select its page in the browser viewer. If the parent is waiting on a
   foreground delegation, the subagent reports the blocker instead.
 - The viewer is always live and interactive; there is no control mode. If the user acts while the
@@ -201,15 +203,13 @@ the user instead.
 
 Downloads save to a per-session folder in the OS temp directory, removed when the chat closes;
 the agent moves files elsewhere if they should be kept. The action result gives the path. Headless
-Chromium downloads PDFs rather than displaying them; reading PDFs belongs in the general `read`
-tool, not the browser.
+Chromium downloads PDFs rather than displaying them. The general `read` tool supports UTF-8 text
+and supported images, not PDF extraction. `web_read` can extract a public PDF's text layer through
+its separate unauthenticated browser; private downloaded PDFs need a suitable local extraction tool.
 
 Page and scoped snapshots use `AriaSnapshotAsync` in AI mode on the page or the element's locator.
 This includes page text, iframes and `[ref=eN]` references; either view's refs resolve with the
 `aria-ref=` locator. The agent hands a captcha or access challenge to the user in the viewer.
-
-The email-code flow needs no special support: the agent opens Gmail in a second tab, searches, reads
-the code from the snapshot and types it into the first tab.
 
 
 ## Sign-in and persistence limits
@@ -231,6 +231,6 @@ The shared tool runner caps inline UTF-8 text at 50 KiB / 2,000 lines, including
 spill-file notice. This includes text accompanying images, errors and remote MCP calls;
 images themselves are not truncated by that cap. Spill files are temporary.
 
-The mailbox-to-insurer end-to-end flow, including emailed code and user-solved CAPTCHA,
-remains a qualification goal, not a delivered acceptance claim. Phone input is best-effort;
+A multi-site mailbox-to-insurer flow with user-completed authentication challenges remains a
+qualification goal, not a delivered acceptance claim. Phone input is best-effort;
 high-DPI viewer text can appear soft. The viewer opens only on user request.

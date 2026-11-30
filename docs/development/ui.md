@@ -130,14 +130,16 @@ current work, awaits cleanup, replaces that message and the later conversation, 
 a response with the currently selected model/reasoning settings. Shift+Enter inserts a
 newline; Escape/Cancel leaves history untouched. There is no confirmation or undo. Links
 and text selection do not open editing. Opening an editor does not stop work or alter the
-normal composer draft. Pending-input and attachment editing are outside this feature.
+normal composer draft. Images can be pasted into the edit draft or removed from it before Save;
+pending inputs are not edited through this feature.
 
 `MessageEditing` owns inline drafts and exact Save journals through workspace persistence,
 independently of mounted/virtualized rows. A missing acknowledgement stays uncertain; receipt
 lookup and explicit Retry save preserve the original operation, text and model. Pending
 Save blocks new Send, and cancellation is unavailable once Save is dispatched. Reload checks
-receipts rather than blindly repeating edits. Workspace shape **7** discards incompatible
-older saved browser state under the pre-release policy.
+receipts rather than blindly repeating edits. `workspace/WorkspaceState.ts` owns the saved-state
+version; incompatible browser state is discarded, not migrated. This is separate from the
+durable database's migration policy.
 
 Right-click a chat tab or press Shift+F10 and choose **Pin tab** or **Unpin tab**. Pinned
 chats use compact initials on the left, with their full title available on hover or focus.
@@ -390,7 +392,7 @@ not-sent input inspector in the workspace.
 
 ## Shared UI controls
 
-`components/Popover.tsx` owns anchored placement, viewport clamping and dismissal.
+`controls/Popover.tsx` owns anchored placement, viewport clamping and dismissal.
 It uses the browser's manual top layer with entirely custom markup/styles, not OS
 menus or dialogs; current browsers with the Popover API are required. Interactive
 panels focus their initial control and return focus on Escape, but outside clicks

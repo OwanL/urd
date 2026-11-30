@@ -84,9 +84,7 @@ export function ModelBucketSetting({
           {members.map((model) => {
             const modelLabel = label(model);
             const supported = reasoningEfforts(model);
-            const effort = supported
-              ? preferredReasoningEffort(supported, model.reasoningEffort)
-              : (model.reasoningEffort ?? null);
+            const effort = preferredReasoningEffort(supported, model.reasoningEffort);
             return (
               <li key={modelKey(model)}>
                 <span>{modelLabel}</span>

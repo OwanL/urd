@@ -67,7 +67,7 @@ void test("waits for an unmatched higher priority identity during discovery", ()
   assert.deepEqual(defaultModelSelection([second], wrongProvider, null, false), second.selection);
 });
 
-void test("fresh chats do not revive an unsupported Copilot effort from memory or history", async () => {
+void test("fresh chats choose a supported Copilot effort or keep their choice when none can be sent", async () => {
   const connection: ProviderConnection = {
     ...selection.connection,
     route: "gitHubCopilot",
@@ -107,6 +107,15 @@ void test("fresh chats do not revive an unsupported Copilot effort from memory o
     )?.reasoningEffort,
     "extraHigh",
   );
-  assert.equal(defaultModelSelection(options!, null, historyCopilot, false)?.reasoningEffort, null);
+  assert.equal(
+    defaultModelSelection(options!, null, historyCopilot, false)?.reasoningEffort,
+    "medium",
+  );
+  assert.equal(
+    defaultModelSelection(options!, null, { ...historyCopilot, reasoningEffort: null }, false)
+      ?.reasoningEffort,
+    "high",
+  );
   assert.equal(defaultModelSelection(options!, null, null, false)?.reasoningEffort, "medium");
+  assert.equal(defaultModelSelection([options![1]!], null, null, false)?.reasoningEffort, "high");
 });

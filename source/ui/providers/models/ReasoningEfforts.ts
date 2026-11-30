@@ -15,11 +15,13 @@ export function copilotReasoningEfforts(
 }
 
 export function preferredReasoningEffort(
-  options: readonly ReasoningEffort[],
+  supported: readonly ReasoningEffort[] | undefined,
   preferred: string | null | undefined,
-): ReasoningEffort | null {
+): ReasoningEffort {
+  // Keep a choice even when the transport can't send it.
+  const options = supported?.length ? supported : reasoningEffortOptions;
   return (
     options.find((effort) => effort === preferred) ??
-    (options.includes("high") ? "high" : (options[0] ?? null))
+    (options.includes("high") ? "high" : (options[0] ?? "high"))
   );
 }

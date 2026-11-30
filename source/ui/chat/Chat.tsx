@@ -303,9 +303,7 @@ export function Chat({
       : undefined;
   const copilot = selection?.connection.route === "gitHubCopilot";
   const reasoningOptions = copilot ? (catalogEfforts ?? []) : reasoningEffortOptions;
-  const reasoningEffort = copilot
-    ? preferredReasoningEffort(reasoningOptions, selection.reasoningEffort)
-    : (selection?.reasoningEffort ?? "high");
+  const reasoningEffort = preferredReasoningEffort(reasoningOptions, selection?.reasoningEffort);
   const error = readError || chat.error || stop?.error;
   const canEdit = Boolean(
     ready &&
@@ -539,7 +537,7 @@ export function Chat({
         modelLabel={modelOption?.modelLabel ?? selection?.modelId ?? "Select model"}
         onModelChange={(key) => {
           const option = models.options.find((model) => model.key === key);
-          if (option) choose(selectModelOption(option, selection?.reasoningEffort ?? "high"));
+          if (option) choose(selectModelOption(option, selection?.reasoningEffort));
         }}
         reasoningEffort={reasoningEffort}
         reasoningOptions={reasoningOptions}

@@ -79,6 +79,7 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
         api: "openAIChatCompletions",
         reasoningEfforts: ["medium"],
       },
+      { id: "sixth", name: "Messages Sixth", api: "anthropicMessages" },
     ],
   } satisfies ProviderModelCatalog;
   const stale = {
@@ -173,9 +174,13 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
   assert.equal((await stored()).chats[sessionId]?.selection?.reasoningEffort, "medium");
   await chooseModel("Responses Third");
   assert.equal((await stored()).chats[sessionId]?.selection?.reasoningEffort, "high");
+  await effort.click();
+  await options.getByText("Low", { exact: true }).click();
   await chooseModel("Messages Fourth");
   assert.equal(await effort.count(), 0);
-  assert.equal((await stored()).chats[sessionId]?.selection?.reasoningEffort, null);
+  assert.equal((await stored()).chats[sessionId]?.selection?.reasoningEffort, "low");
+  await chooseModel("Responses Third");
+  assert.equal(await effort.textContent(), "Low");
 
   await page.getByRole("tab", { name: "Old protocol" }).click();
   assert.equal(
@@ -214,8 +219,16 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
   await small.getByRole("button", { name: "Add model to Small bucket" }).click();
   await page.getByRole("option", { name: /Chat Fifth/ }).click();
   await small.getByRole("button", { name: "Reasoning effort: Medium" }).waitFor();
+  await small.getByRole("button", { name: "Add model to Small bucket" }).click();
+  await page.getByRole("option", { name: /Messages Sixth/ }).click();
+  await small.getByText("GitHub Copilot · Messages Sixth").waitFor();
+  assert.deepEqual(
+    await small.getByRole("button", { name: /^Reasoning effort:/ }).allTextContents(),
+    ["High", "Medium"],
+  );
   assert.deepEqual(models, [
     ...savedModels,
     { ...bucketMember("fifth"), reasoningEffort: "medium" },
+    { ...bucketMember("sixth"), reasoningEffort: "high" },
   ]);
 });

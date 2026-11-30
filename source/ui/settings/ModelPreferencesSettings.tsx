@@ -220,10 +220,12 @@ export function ModelPreferencesSettings({
                     label={configuredModelLabel}
                     modelForKey={(key) => {
                       const model = configuredModel(key);
-                      const options = modelByKey.get(key)?.reasoningEfforts;
-                      return model && options
-                        ? { ...model, reasoningEffort: preferredReasoningEffort(options, null) }
-                        : model;
+                      if (!model) return null;
+                      const supported = modelByKey.get(key)?.reasoningEfforts;
+                      return {
+                        ...model,
+                        reasoningEffort: preferredReasoningEffort(supported, null),
+                      };
                     }}
                     reasoningEfforts={memberReasoningEfforts}
                     busy={busy}

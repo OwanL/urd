@@ -19,7 +19,7 @@ function Fixture() {
       display={undefined}
       streamId={null}
       connected
-      notice="1"
+      questionsNotice="1"
     />
   ) : (
     <button type="button" onClick={() => setOpen(true)}>

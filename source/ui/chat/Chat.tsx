@@ -34,7 +34,7 @@ import {
   preferredReasoningEffort,
   reasoningEffortOptions,
 } from "../providers/models/ReasoningEfforts.ts";
-import type { UserImage } from "../sessions/transcript/Messages.ts";
+import type { TranscriptTailExtent, UserImage } from "../sessions/transcript/Messages.ts";
 import { DraftImagePreviews } from "./user-images/DraftImagePreviews.tsx";
 import {
   imageLimitError,
@@ -74,6 +74,8 @@ interface ChatProps {
   refresh: number;
   browserRefresh: number;
   notice: string | null;
+  questionsNotice: string | null;
+  tailExtent: TranscriptTailExtent | null;
   draftStore?: ToolDraftStore | undefined;
   provisioning: string | null;
   onRefresh(): void;
@@ -115,6 +117,8 @@ export function Chat({
   refresh,
   browserRefresh,
   notice,
+  questionsNotice,
+  tailExtent,
   draftStore,
   provisioning,
   onRefresh,
@@ -153,7 +157,7 @@ export function Chat({
     chat.pending?.status === "sending",
     observeSnapshot,
     notice,
-    active && !unavailable,
+    active && ready,
     transcript === undefined,
   );
   const [browserRequest, setBrowserRequest] = useState<{
@@ -349,6 +353,7 @@ export function Chat({
           history={history}
           historyRevision={snapshot?.historyRevision ?? null}
           notice={notice}
+          tailExtent={tailExtent}
           draftStore={draftStore}
           sessionId={sessionId}
           visible={visible && notice !== null}
@@ -462,7 +467,7 @@ export function Chat({
           client={client}
           sessionId={sessionId}
           connected={ready}
-          notice={notice}
+          notice={questionsNotice}
           browserOwners={browserOwners}
           panelRef={questionPanel}
           onQuestionAvailability={setHasQuestion}

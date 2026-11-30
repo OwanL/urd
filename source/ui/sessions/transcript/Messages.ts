@@ -134,6 +134,15 @@ export interface TranscriptPosition {
   readonly prefixWeight: number;
 }
 
+// Absolute facts for an append to the existing, open text tail.
+export interface TranscriptTailExtent {
+  readonly executionId: string;
+  readonly entryId: string;
+  readonly historyRevision: number;
+  readonly throughSegment: number;
+  readonly weight: number;
+}
+
 export interface TranscriptPositionedEntry {
   readonly descriptor: TranscriptEntryDescriptor;
   readonly position: TranscriptPosition;

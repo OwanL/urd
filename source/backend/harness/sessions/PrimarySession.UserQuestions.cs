@@ -34,7 +34,7 @@ public sealed partial class PrimarySession {
     await ReadUnderLockAsync(() => {
       cancellation.ThrowIfCancellationRequested();
       userQuestions.Add(pending.Id, (pending, reply));
-      PublishChange();
+      PublishChange(questionsChanged: true);
       return true;
     }, cancellation);
     try {
@@ -49,7 +49,7 @@ public sealed partial class PrimarySession {
     if (!userQuestions.Remove(id))
       return false;
 
-    PublishChange();
+    PublishChange(questionsChanged: true);
     return true;
   }
 }

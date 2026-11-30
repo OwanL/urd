@@ -286,3 +286,74 @@ void test("delivers host-wide browser provisioning notices without a session", a
 
   events.stop();
 });
+
+void test("keeps structural and question watermarks when text extents coalesce", async (t) => {
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const seen: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (input: URL) => {
+    if (input.pathname !== "/api/events") return new Response(null, { status: 204 });
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(stream) {
+          controller = stream;
+          stream.enqueue(encoder.encode('event: connected\ndata: {"stream":"a","boot":"b"}\n\n'));
+        },
+      }),
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+  });
+  const events = new SessionEvents(new URL("https://server.example"), {
+    connected() {},
+    change(_session, _notice, ...details) {
+      seen.push(details[0]);
+    },
+    status() {},
+    created() {},
+    disconnected() {},
+  });
+  t.after(() => events.stop());
+  events.update(["s"], ["s"]);
+  events.start();
+  await waitFor(() => controller !== undefined);
+  function send(event: string, data: object) {
+    controller!.enqueue(
+      encoder.encode(
+        `event: ${event}\ndata: ${JSON.stringify({ session: "s", boot: "b", ...data })}\n\n`,
+      ),
+    );
+  }
+  const tail = {
+    executionId: "run",
+    entryId: "text",
+    historyRevision: 4,
+    throughSegment: 8,
+    weight: 500,
+  };
+  send("change", { version: 2, structureVersion: 2, questionsVersion: 2 });
+  send("change", { version: 7, structureVersion: 2, questionsVersion: 2, tailExtent: tail });
+  send("status", { version: 7, status: "running", hasPendingUserQuestion: true });
+  await waitFor(() => seen.length === 1);
+  send("change", {
+    version: 8,
+    structureVersion: 2,
+    questionsVersion: 2,
+    tailExtent: { ...tail, weight: 520 },
+  });
+  // A malformed delta must fall back to an ordinary invalidation.
+  send("change", {
+    version: 9,
+    structureVersion: 2,
+    questionsVersion: 2,
+    tailExtent: { ...tail, weight: -1 },
+  });
+  await waitFor(() => seen.length === 3);
+  assert.deepEqual(seen, [
+    { structureNotice: "1:b:2:1", questionsNotice: "1:b:2:1", tailExtent: tail },
+    {
+      structureNotice: "1:b:2:1",
+      questionsNotice: "1:b:2:1",
+      tailExtent: { ...tail, weight: 520 },
+    },
+    { structureNotice: "1:b:9:1", questionsNotice: "1:b:9:1", tailExtent: null },
+  ]);
+});

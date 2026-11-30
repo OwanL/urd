@@ -25,6 +25,7 @@ interface PositionWindowOptions {
     seekFraction: number,
     initial: boolean,
     finishRead: (accepted: boolean) => void,
+    notice: string | null,
   ) => void;
   onSuspended: () => void;
 }
@@ -115,7 +116,7 @@ export function usePositionWindow({
       try {
         const next = await read;
         if (next === null || !canPublish(read, revision)) return;
-        setWindow(next, fraction, !initialized.current, finishRead);
+        setWindow(next, fraction, !initialized.current, finishRead, notice);
         initialized.current = true;
       } catch (cause) {
         if (canPublish(read, revision)) failRead(cause);

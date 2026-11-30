@@ -76,6 +76,37 @@ public sealed class SessionEventRoutesTests {
   }
 
   [Fact]
+  public async Task CoalescedTailExtentRetainsEarlierStructuralAndQuestionChanges() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
+    PrimarySession session = await sessions.CreatePrimaryAsync();
+    using var page = new SessionEventPage(sessions.BootId, _ => { });
+    using var deadline = new CancellationTokenSource(TestTimeout);
+    await page.UpdateAsync(sessions, [session.Id], [session.Id], deadline.Token);
+    Assert.Equal("browser", (await page.ReadNextAsync(deadline.Token)).Event?.Name);
+    Assert.Equal("status", (await page.ReadNextAsync(deadline.Token)).Event?.Name);
+    Assert.Equal("change", (await page.ReadNextAsync(deadline.Token)).Event?.Name);
+
+    var extent = new TranscriptTailExtent(Guid.NewGuid(), Guid.NewGuid(), 0, 2, 400);
+    await session.ReadUnderLockAsync(() => {
+      session.PublishChange(questionsChanged: true);
+      session.PublishChange();
+      session.PublishChange(tailExtent: extent);
+      session.PublishChange(tailExtent: extent with { ThroughSegment = 3, Weight = 500 });
+      return true;
+    });
+    var change = Assert.IsType<SessionSseEvent>((await page.ReadNextAsync(deadline.Token)).Event);
+    Assert.Equal("change", change.Name);
+    JsonElement data = JsonSerializer.SerializeToElement(change.Data, json);
+    Assert.Equal(4, data.GetProperty("version").GetInt64());
+    Assert.Equal(2, data.GetProperty("structureVersion").GetInt64());
+    Assert.Equal(1, data.GetProperty("questionsVersion").GetInt64());
+    Assert.Equal(3, data.GetProperty("tailExtent").GetProperty("throughSegment").GetInt64());
+    Assert.Equal(500, data.GetProperty("tailExtent").GetProperty("weight").GetInt64());
+  }
+
+  [Fact]
   public async Task WatchedSessionEventPageStreamsTransientToolProgressAndItsClear() {
     var entered = Signal();
     var release = Signal();

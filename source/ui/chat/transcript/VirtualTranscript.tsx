@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useMemo } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
+import type { TranscriptTailExtent } from "../../sessions/transcript/Messages.ts";
 import type { ToolDraftStore } from "../../sessions/ToolDrafts.ts";
 import { IconButton } from "../../controls/IconButton.tsx";
 import type { ResponseStatusContext } from "../prepass/PrepassRows.tsx";
@@ -23,6 +24,7 @@ interface VirtualTranscriptProps {
   sessionId: string;
   historyRevision: number | null;
   notice: string | null;
+  tailExtent?: TranscriptTailExtent | null;
   visible: boolean;
   modelNames?: ReadonlyMap<string, string> | undefined;
   onChooseModels?: (() => void) | undefined;
@@ -40,6 +42,7 @@ export function VirtualTranscript({
   sessionId,
   historyRevision,
   notice,
+  tailExtent = null,
   visible,
   modelNames,
   onChooseModels,
@@ -79,6 +82,7 @@ export function VirtualTranscript({
     sessionId,
     historyRevision,
     notice,
+    tailExtent,
     visible,
     navigation,
     onNavigationChange,

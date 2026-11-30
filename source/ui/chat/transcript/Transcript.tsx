@@ -26,6 +26,7 @@ import { VirtualTranscript } from "./VirtualTranscript.tsx";
 import type {
   TranscriptEntryDescriptor,
   TranscriptHistoryPage,
+  TranscriptTailExtent,
   TranscriptTextFacts,
 } from "../../sessions/transcript/Messages.ts";
 import "./transcript.css";
@@ -48,6 +49,7 @@ export interface TranscriptProps {
   draftStore?: ToolDraftStore | undefined;
   historyRevision?: number | null;
   notice?: string | null;
+  tailExtent?: TranscriptTailExtent | null;
   display?: TranscriptDisplay | undefined;
   streamId?: string | null;
   sessionId: string;
@@ -88,6 +90,7 @@ export function Transcript(props: TranscriptProps) {
         sessionId={props.sessionId}
         historyRevision={props.historyRevision ?? props.history?.historyRevision ?? null}
         notice={props.notice ?? null}
+        tailExtent={props.tailExtent ?? null}
         visible={props.visible}
         modelNames={props.modelNames}
         onChooseModels={props.onChooseModels}

@@ -157,7 +157,11 @@ internal sealed class SessionEventPage : IDisposable {
             }));
       } else if (registration.Watched) {
         queue.Enqueue(new SessionSseEvent("change", change.SessionId,
-            new { session = change.SessionId, boot, version = change.Version }));
+            new {
+              session = change.SessionId, boot, version = change.Version,
+              structureVersion = change.StructureVersion, questionsVersion = change.QuestionsVersion,
+              tailExtent = change.TailExtent
+            }));
       }
     }
   }

@@ -1,6 +1,7 @@
 import { SessionEventTimers, StreamTimeoutError } from "./SessionEventTimers.ts";
 import { postSessionEventRegistration } from "./SessionEventRegistration.ts";
 import { EventStreamParser, type SessionEventMessage } from "./EventStreamParser.ts";
+import type { TranscriptTailExtent } from "./transcript/Messages.ts";
 
 export interface ToolDraft {
   session: string;
@@ -21,9 +22,19 @@ export interface ToolDraft {
 
 export type AttentionKind = "question" | "completion";
 
+export interface SessionChangeDetails {
+  readonly structureNotice: string;
+  readonly questionsNotice: string;
+  readonly tailExtent: TranscriptTailExtent | null;
+}
+
+interface ChangeNotice extends SessionChangeDetails {
+  readonly notice: string;
+}
+
 export interface SessionEventCallbacks {
   connected(boot: string, streamId: string): void;
-  change(session: string, notice: string): void;
+  change(session: string, notice: string, details: SessionChangeDetails): void;
   status(
     session: string,
     status: string,
@@ -50,7 +61,7 @@ interface RegistrationHandshake {
   readonly number: number;
   readonly watched: Set<string>;
   readonly statuses: Set<string>;
-  readonly pendingChanges: Map<string, string>;
+  readonly pendingChanges: Map<string, ChangeNotice>;
   acknowledged: boolean;
 }
 
@@ -301,12 +312,25 @@ export class SessionEvents {
         !this.desiredWatched.includes(event.session)
       )
         return;
-      const notice = `${this.connectionNumber}:${event.boot}:${event.version}:${registration.number}`;
+      const formatNotice = (version: number) =>
+        `${this.connectionNumber}:${event.boot}:${version}:${registration.number}`;
+      const notice = formatNotice(event.version);
+      const { structureVersion, questionsVersion, tailExtent } = event;
+      const trusted =
+        isWatermark(structureVersion, event.version) &&
+        isWatermark(questionsVersion, structureVersion) &&
+        (tailExtent == null || isTailExtent(tailExtent));
+      const change: ChangeNotice = {
+        notice,
+        structureNotice: trusted ? formatNotice(structureVersion) : notice,
+        questionsNotice: trusted ? formatNotice(questionsVersion) : notice,
+        tailExtent: trusted ? (tailExtent ?? null) : null,
+      };
       if (!registration.acknowledged || !registration.statuses.has(event.session)) {
-        registration.pendingChanges.set(event.session, notice);
+        registration.pendingChanges.set(event.session, change);
         return;
       }
-      this.call(() => this.callbacks.change(event.session as string, notice));
+      this.deliverChange(event.session, change);
       return;
     }
 
@@ -419,10 +443,14 @@ export class SessionEvents {
     )
       return;
 
-    const notice = registration.pendingChanges.get(session);
-    if (notice === undefined) return;
+    const change = registration.pendingChanges.get(session);
+    if (change === undefined) return;
     registration.pendingChanges.delete(session);
-    this.call(() => this.callbacks.change(session, notice));
+    this.deliverChange(session, change);
+  }
+
+  private deliverChange(session: string, { notice, ...details }: ChangeNotice): void {
+    this.call(() => this.callbacks.change(session, notice, details));
   }
 
   private disconnectStream(): void {
@@ -488,6 +516,26 @@ function isToolDraft(event: Record<string, unknown>): event is Record<string, un
       (key) => Number.isSafeInteger(event[key]) && (event[key] as number) >= 0,
     ) &&
     ["drafting", "drafted", "promoted", "discarded"].includes(event.state as string)
+  );
+}
+
+function isWatermark(value: unknown, version: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= version;
+}
+
+function isTailExtent(value: unknown): value is TranscriptTailExtent {
+  if (typeof value !== "object" || value === null) return false;
+  const extent = value as Record<string, unknown>;
+  return (
+    typeof extent.executionId === "string" &&
+    !!extent.executionId &&
+    typeof extent.entryId === "string" &&
+    !!extent.entryId &&
+    isWatermark(extent.historyRevision, Number.MAX_SAFE_INTEGER) &&
+    isWatermark(extent.throughSegment, Number.MAX_SAFE_INTEGER) &&
+    extent.throughSegment > 0 &&
+    isWatermark(extent.weight, Number.MAX_SAFE_INTEGER) &&
+    extent.weight > 0
   );
 }
 

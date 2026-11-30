@@ -71,7 +71,7 @@ public sealed class SessionSubscriptionTests {
     await session.StopAcceptingUserMessagesAsync();
     SessionChange[] fenced = changes.ToArray();
     Assert.Equal(new SessionChange(session.Id, 1, "fenced"), fenced[^2]);
-    Assert.Equal(new SessionChange(session.Id, 1), fenced[^1]);
+    Assert.Equal(new SessionChange(session.Id, 1, StructureVersion: 1), fenced[^1]);
   }
 
   [Fact]
@@ -189,6 +189,7 @@ public sealed class SessionSubscriptionTests {
     long settledVersion = statuses[^1].Version;
     Assert.Contains(watchedChanges, change => change.Version > versionAtStop && change.Version < settledVersion);
     Assert.Equal(settledVersion, watchedChanges[^1].Version);
+    Assert.Equal(settledVersion, watchedChanges[^1].StructureVersion);
     Assert.Equal(new[] { "idle", "running", "idle" }, StatusTransitions(unwatched));
     Assert.All(unwatched, change => Assert.NotNull(change.Status));
   }
@@ -332,6 +333,7 @@ public sealed class SessionSubscriptionTests {
     Assert.Equal("faulted-can-close", notifications.Last(change => change.Status is not null).Status);
     Assert.Null(notifications[^1].Status);
     Assert.Equal(notifications[^2].Version, notifications[^1].Version);
+    Assert.Equal(notifications[^1].Version, notifications[^1].StructureVersion);
   }
 
   [Fact]

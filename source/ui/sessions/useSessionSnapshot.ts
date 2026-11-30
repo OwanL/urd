@@ -47,7 +47,7 @@ export function useSessionSnapshot(
     let disposed = false;
     let reading = false;
     let queued = false;
-    let suspended = false;
+    let suspended = document.hidden;
     let controller: AbortController | null = null;
 
     async function read() {
@@ -128,7 +128,7 @@ export function useSessionSnapshot(
       controller?.abort();
     }
     function resume() {
-      if (document.hidden) return;
+      if (document.hidden || !suspended) return;
       suspended = false;
       setVisible(true);
       requestRead.current();

@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "../sessions/SessionClient.ts";
-import { SessionEvents, type AttentionKind } from "../sessions/SessionEvents.ts";
+import {
+  SessionEvents,
+  type AttentionKind,
+  type SessionChangeDetails,
+} from "../sessions/SessionEvents.ts";
 import { ToolDraftStore } from "../sessions/ToolDrafts.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
 import { applySessionTitle, mergeWorkspaceSessions } from "./WorkspaceState.ts";
@@ -29,7 +33,9 @@ export function useSessionEvents(
   refreshSnoozed: () => void,
   playAttention: (kind: AttentionKind) => void,
 ) {
-  const [notices, setNotices] = useState<Record<string, string>>({});
+  const [notices, setNotices] = useState<Record<string, SessionChangeDetails & { notice: string }>>(
+    {},
+  );
   const [draftStore] = useState(() => new ToolDraftStore());
   const [browserRefresh, setBrowserRefresh] = useState<Record<string, number>>({});
   const [activity, setActivity] = useState(emptySessionActivity);
@@ -118,9 +124,9 @@ export function useSessionEvents(
         reconnectView();
       },
       attention: playAttention,
-      change(session, notice) {
+      change(session, notice, details) {
         if (isClosed(session)) return;
-        setNotices((previous) => ({ ...previous, [session]: notice }));
+        setNotices((previous) => ({ ...previous, [session]: { notice, ...details } }));
       },
       status(session, status, title, hasPendingUserQuestion) {
         if (status === "unavailable") {
@@ -246,7 +252,7 @@ export function useSessionEvents(
     connected,
     connectionState,
     streamId,
-    notice: watched === active && active ? (notices[active] ?? null) : null,
+    change: watched === active && active ? (notices[active] ?? null) : null,
     browserRefresh,
     provisioning,
     unread: activity.unread,

@@ -26,11 +26,12 @@ lives outside the session and provider domains.
 ## Storage and ownership
 
 `UrdStore` replaces the former `SessionStore` name and owns the shared SQLite database.
-[`DatabaseSchema.cs`](../source/backend/harness/storage/DatabaseSchema.cs) owns the current schema
+[`DatabaseSchema.cs`](../../source/backend/harness/storage/DatabaseSchema.cs) owns the current schema
 and supported version. Provider connections, host identity, model settings, native context,
 frozen selections and transcript/request facts share that schema; there is no second database
-or lease. Schema 36 is the durable-data baseline; the server upgrades supported older schemas
-before loading provider data.
+or lease. Schema 36 is the durable-data baseline; the server upgrades supported schemas on startup
+before loading provider data. Failed upgrades must leave the prior data recoverable; never
+reset or attempt to downgrade a newer database.
 `ProviderManager` borrows the store, owns its HTTP transport, and drains requests,
 sign-ins and refresh/revocation work before disposal. The host joins this drain with
 its existing HTTP/session shutdown barrier.
@@ -50,7 +51,7 @@ a changed grant invalidates it and cannot be undone by a late discovery response
 
 ## Local HTTP contract
 
-Start the [local server](server-development.md#run) and use its actual readiness origin.
+Start the [local server](../development/server.md) and use its actual readiness origin.
 All `/api` requests require `X-Urd-Client: browser`. The existing loopback-peer,
 exact-Host/Origin rules apply; responses are `Cache-Control: no-store`.
 POST bodies require JSON; commands shown as `{}` require an empty object.
@@ -284,7 +285,7 @@ Chat Completions gets the text without a phase. Calls keep their IDs so results 
 Private reasoning, provider item IDs and unrecognized metadata are not sent to the new scope.
 This also applies to the recent history retained after compaction. Native payloads have a 4 MiB UTF-8 limit and
 are rejected rather than truncated. The codec retains appended-definition representations
-without implementing a discovery policy. Schema 7 stores this envelope in
+without implementing a discovery policy. The database stores this envelope in
 `execution_provider_context`, atomically with successful request completion and tool-call
 authorization. Context reconstruction restores it instead of flattening native history;
 legacy responses remain supported. Tool results remain paired and historical effects are
@@ -292,9 +293,8 @@ never replayed to repair context. Private reasoning is not appended to public tr
 
 ## Browser settings
 
-The workspace gear opens a compact Settings panel following Pie's header/search/category
-composition, initially with one **Providers** page. `source/ui/settings/Settings.tsx` owns
-the shell; `source/ui/providers/settings/` owns connection forms and operation state.
+The workspace gear opens Settings. `source/ui/settings/Settings.tsx` owns
+the shell; `source/ui/providers/settings/` owns the Providers page's connection forms and operation state.
 Shared UI colour tokens and popover controls keep it aligned with the workspace.
 The initial view has a compact **Add provider** header action and a plain list of set-up
 providers, without routine connected-status labels. Setup means saved credentials or a
@@ -345,26 +345,6 @@ reads, not inferred from a popup closing. Key fields clear on dispatch, selectio
 and close, and are never saved in browser storage. The UI discloses plaintext local storage.
 Provider changes trigger offline catalog rereads without silently replacing chat selection.
 
-Isolated captured-server Chromium checks covered create/edit/key/disconnect/remove,
-catalog refresh, destructive confirmation, accepted Create with a lost acknowledgement,
-close/reopen, duplicate guards, search, focus restoration, retained chat drafts, mobile and
-short-height scrolling. OAuth UI transitions were intercepted with synthetic statuses;
-this UI check made **no real sign-in or inference requests**. The earlier live backend
-qualification below is separate. UI static checks, unit tests and the Vite build passed;
-independent code and visual reviews approved. The later layout reorganization was checked
-on desktop/mobile with stateful synthetic API responses, including rejected creation,
-create during initial loading, close/reopen during creation, key clearing and removal.
-Hostname setup and automatic status updates were also checked, including draft retention,
-no polling after close, and no automatic mutations or model discovery.
-The progressive-disclosure flow additionally covered back/search focus, hidden advanced
-controls, API-key replacement, sign-in handoff/cancel/completion and narrow/short viewports.
-Set-up-only membership was checked with no-auth locals, expired credentials, unknown reads,
-resuming unfinished authentication, completing setup, disconnecting and pending creation
-across close/reopen. These are membership rules, not an online health check.
-These layout checks do not add backend or live-authentication qualification.
-The temporary fixture process/database was
-removed; shared workspace integration and palette/tab changes are coordinated separately.
-
 ## Usage and provider removal
 
 A connection is mutable configuration, not the identity store for historical usage.
@@ -373,45 +353,37 @@ reasoning option independently of `provider_connections`. Removing or editing a 
 does not rewrite that snapshot or delete session receipts. Hostnames and display labels are
 not unique accounting keys; recreating the same host must not merge distinct connections.
 
-For chat requests, when a provider response reports usage, Core accumulates and persists
-the usage details with that request's completion in `execution_requests.usage_json`. These
-values are not exposed as a summary or price. Missing values remain unknown, never guessed from a live connection
+For chat requests, provider-reported usage is also persisted with request completion in
+`execution_requests.usage_json`. The separate accounting ledger provides summaries and
+API-equivalent prices; missing values remain unknown, never guessed from a live connection
 or silently counted as zero. The submitted selection preserves its secret-free provider/API/
-endpoint/model binding, but account attribution and provider-resolved model IDs are not
-established by the current usage record. Credentials, OAuth registration, catalogs and native
-response envelopes are not required for usage retention.
+endpoint/model binding. Credentials, OAuth registration, catalogs and native response
+envelopes are not required for usage retention.
 
-A compact post-closure summary still needs its own design and attribution contract; follow the
-[compact post-closure summary policy](ARCHITECTURE.md#keep-small-usage-summaries-after-closure).
-This does not require retaining conversations or adding a deleted-provider registry now.
+See [usage accounting](usage.md) for closure and attribution.
 
-## Qualification
 
-2026-11-08: the provider-management checkpoint passed **453/453 tests**. A later shared-request
-and native-session checkpoint, including live-discovered compatibility fixes, passed locked
-restore and a zero-warning .NET 10.0.403 Release build in an isolated source archive.
-Independent acceptance reviews approved the changes.
+## Qualification and open gates
 
-Offline tests exercise the actual Duende, Microsoft JWT and official OpenAI SDK paths
-against socket-free synthetic transports, plus real local Kestrel and SQLite workflows.
-They cover signed sign-in, refresh/disconnect races, stale results, current-schema storage,
-reopen, terminal/error streaming and shutdown ownership.
+Authentication, granted scopes, discovery, inference, tool execution and billing are
+separate observations. Historical checks do not establish current acceptance for all
+accounts, models or reasoning settings. Live sign-in and inference need separate user
+approval; a diagnostic prompt has no guaranteed spending cap.
 
-Separately authorized live checks completed fresh ChatGPT OAuth and then qualified the
-owner-selected `gpt-6-luna` Responses path: catalog retrieval, streamed text, a harmless
-function/result round trip, SQLite continuation without repeating the effect, and public
-Stop through cancelled settlement. The live tool check exposed a required namespace
-description missing from the request; the fix passed its regression and the real round trip.
-Revocation was acknowledged, local credentials cleared and the temporary ChatGPT database
-deleted afterward. No existing credentials or personal chats were used.
+A bounded ChatGPT `gpt-6-luna` check covered sign-in, catalog, text, a harmless tool
+round trip, SQLite continuation, Stop and revocation. A local Ollama `qwen3.5:9b`
+check covered text, tools, reasoning-bearing continuation and Stop. Neither qualifies
+other models, forced refresh, billing, UI or all failure modes. ChatGPT WebSocket
+continuation has a separate successful two-turn adapter check, not a live disconnect
+qualification. See [usage](usage.md) for cache measurement and its limits.
 
-The existing local Ollama 0.40.13 `qwen3.5:9b` also passed streaming, tool/result,
-SQLite continuation and Stop through compatible Chat Completions. Its `reasoning` alias
-is now preserved under its native wire name alongside support for `reasoning_content`;
-the final continuation retained three reasoning-bearing envelopes without repeating the
-lookup effect. Temporary harness data was removed; the borrowed Ollama service was not
-reconfigured or stopped.
+Copilot uses the owner-selected VS Code Chat integration despite its undocumented,
+unsupported standalone endpoints. A historical account check covered token exchange,
+catalog and basic `claude-haiku-4.5` text; tools, images, continuation, cancellation,
+rate limits and other accounts and policies remain unqualified. Catalog visibility is
+not entitlement. API-key and custom routes require their own model/project and billing
+qualification; standalone Anthropic and native Ollama adapters are not delivered.
 
-See [provider qualification](provider-qualification.md#live-shared-request-qualification--2026-11-08)
-for exact evidence and limits. This is not blanket model/reasoning, forced-refresh, billing,
-UI or failure-mode qualification.
+A ChatGPT loopback OAuth callback reaches `127.0.0.1` on the browser device. A LAN
+client cannot assume that is the backend; remote onboarding needs a separately qualified
+flow. Never read existing third-party credentials to qualify a route.

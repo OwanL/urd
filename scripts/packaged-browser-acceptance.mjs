@@ -1,5 +1,5 @@
 // Opt-in packaged browser smoke test. Run only in an isolated, offline Linux environment.
-// Use the extracted package's Node; see docs/testing.md for preparation and isolation.
+// Use the extracted package's Node; see docs/development/testing.md for preparation and isolation.
 // Preparation downloads Chromium; acceptance itself must run offline.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';

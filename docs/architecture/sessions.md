@@ -1,0 +1,175 @@
+# Sessions
+
+## Ownership and retention
+
+`PrimarySession` is an ongoing user chat; `SubagentSession` is one bounded invocation with its own
+model context. They share admission, history and [execution](execution.md) mechanics through
+`SessionBase`, not separate engines. Title, pruning and compaction are owned operations, not new
+session kinds. Independent agent-created chats, durable assignments, and creator-cleanup rules are
+not selected.
+
+- **Durable facts:** stable IDs, settings, ordered history and revisions, input decisions and
+  placement, request/tool results, [context snapshots](context.md), attachment references and
+  usage. A title is metadata, not the storage key.
+- **Live work:** `SessionManager` owns canonical handles, the registry and shutdown fence. The
+  session guard coordinates admission, active execution, Stop and settlement. An execution carries
+  its immutable session/execution/history revision through all writes. Do not join tools, providers
+  or cancellation callbacks under the guard. Stale work cannot write to a replacement or recreate a
+  closed chat.
+- **Presentation:** selection, drafts and bounded page/detail caches are not authority for
+  execution. Client disconnect cancels observation, not work. Reopening loads history, not an agent
+  run. Working time combines settled intervals and the active interval from admission (including
+  waits, tools and compaction); host downtime is not counted. An interruption can leave unknown
+  duration, and a history edit does not reset the total. Saved-primary discovery is ID-only,
+  newest-created first in pages of up to 60, including empty and unsettled chats but not children.
+  The opaque ordinal cursor survives deletion of its boundary; later pages are not a frozen
+  multi-page snapshot. Discovery hydrates no handles and cannot reconcile a lost create
+  acknowledgement. See the [HTTP and event contracts](../development/server.md) and
+  [transcript reads](../features/transcript.md).
+
+Conversation history is linear. Editing an earlier prompt replaces the suffix atomically under a
+history revision, fences stale callbacks and invalidates affected context and detail. Any affected
+execution must be settled before replacement. Editing does not roll back filesystem, network or
+other effects. Compaction does not delete original history; ordinary tab loads do not fetch entire
+histories or nested transcripts. Inspect a tool's model-facing input/output on demand, without a
+separate analytics recorder. Finished child transcripts are read-only, reachable from the owning
+call and retained with the containing chat unless removed by history replacement.
+
+Closing an idle chat is final: delete its conversation, tool and child history; clean up its owned
+processes and attachment references; retain only compact [usage summaries](../features/usage.md),
+not a readable or resumable archive. Keep still-referenced attachments/attribution as needed by
+other open chats. Closing a client or hiding a tab is not closing a chat. Idle-only **snooze**
+persists a deadline and preserves history; it releases session browser resources, and restore or
+expiry returns visibility without stealing focus or starting an AI turn. Pending questions, queued
+compaction, pending input or unsettled/fenced work make the chat ineligible. Failed browser cleanup
+must not silently strand the chat.
+
+## Input and continuation
+
+A Send has a submission ID, expected history revision, payload and model selection as applicable.
+Admission saves the decision and execution identity together, not an LLM result. Exact retries and
+receipt reads return the original decision without starting work; conflicting reuse is rejected.
+Reconcile a lost acknowledgement against its original identity, including while busy, rather than
+declaring rejection or minting a fresh submission. Revision, busy capacity and stopping refusals are
+durable decisions.
+
+Busy Send steers the live execution at the next safe request boundary, after the tool-result batch
+or a no-tool reply. Up to eight nonterminal deliveries are accepted; each remains a separate user
+message in admission order. Claiming a request or settling shares the admission guard, so a racing
+input cannot mutate in-flight context or become stranded. Removal affects only an unclaimed
+delivery, leaves its Accepted receipt intact and adds no not-sent warning. A delivery race refuses
+removal. [Send-attempt recording](execution.md#send-attempt-and-result-recording) distinguishes
+acceptance, local provider attempt and delivery. An explicitly resent known-not-sent input gets a
+new identity. [Manual compaction](context.md#history-compaction) has a separate queued-input path.
+
+**Continue** is a deliberate input-less run against an idle, nonempty chat's exact history revision
+and last execution. Its model and identity are durable; retries/receipt reads never restart it. It
+omits only a failed, cancelled or dangling final assistant message from model context, not earlier
+errors, successful replies or paired tool results. The omission survives reopen without changing the
+visible transcript or repeating tools. Ordinary Send and compaction do not create it.
+
+**Scheduled follow-ups are selected, not delivered.** Preserve the deadline of an explicit delayed
+request across backend restarts. Run due, known-undispatched work automatically through ordinary
+admission once the backend is available; discard closed targets rather than reopen them. Tie
+dispatch identity to input admission so recovery can distinguish a never-dispatched request from
+already-admitted input and uncertain effects. Never replay uncertain delivery or effects. Snooze
+remains idle-only; its interaction with pending follow-ups and exact scheduler/admission mechanics
+still need design. This is not a general trigger system, after-run queue or exactly-once
+external-effect guarantee.
+
+## Stop, recovery and shutdown
+
+Stop addresses one execution. A request acknowledgement is saved intent, not completed cleanup.
+Wrong or stale IDs cannot stop later work; unowned unresolved work is unavailable, not fictitiously
+settled. Stop retires queued input without changing its original receipt, rejects new work, and
+cancels and joins the entire current work tree: provider calls, tools, title/pruning, bounded
+children and descendants. No late child admission or silent detachment. Keep admission fenced until
+callback/process cleanup and saved settlement; an in-process token or disposed handle does not prove
+work has ended. Failed Stop persistence still triggers local cancellation but not a durable
+acknowledgement. Actual tool outcomes can be saved during cleanup. Processes intentionally left by
+earlier completed shell calls are chat-owned survivors, not part of this Stop;
+[process ownership](execution.md#file-and-shell-tools) defines their cleanup.
+
+Host startup explicitly recovers interrupted runs under the data-directory lease, before admitting
+later work. Opening the store alone does not recover it. Keep committed history and results,
+distinguish unstarted calls from effects of unknown outcome, and do not replay historical work.
+Losing recent uncommitted progress is acceptable; fabricated completion or a stuck, incoherent
+conversation is not. The working recovery direction is to let a fresh instruction proceed once old
+work is gone, leaving uncertain effects marked unknown. A new instruction neither verifies nor
+retries an old effect. Exact uncertain-effect resolution UI is open.
+
+Shutdown fences new work, drains and joins sessions, then cleans chat-owned shell survivors before
+the host disposes shared dependencies. It does not close saved chats. Repeated shutdown calls join
+one retained outcome; cancelling a caller's wait does not cancel shutdown. Reads and retained
+receipts remain available while draining; new input is refused. See
+[backend development](../development/backend.md) for source entrypoints and
+[testing](../development/testing.md) for current coverage.
+
+## Bounded delegation
+
+`subagent` takes a self-contained `task`, `bucket` (`small`, `medium`, `large`) and required
+`includeUserInput`. When true, quote only human messages and answered `ask_user` exchanges visible
+to the parent at delegation, including question/context/choices; nested delegation opts in again.
+When false, inherit no parent history. No exact-model, caller-title, working-directory, named-role
+or full-history option. Child [starting context](context.md) is separate from inherited human
+history.
+
+The primary inherits the Settings default provider scope and can change it live. Automatic allows
+available connections; an explicit list restricts to that list, and an empty list disables
+delegation and compaction. Main chat and primary prepass selection are separate. Child main/prepass
+calls use eligible saved assignments for the requested bucket, picked randomly when multiple apply,
+with saved reasoning (high by default). Do not derive substitutes from catalogs, switch tiers or
+widen scope. Recheck provider scope and depth for new work at exposure and admission; changing
+either does not cancel admitted children. Default depth is four subagent levels; zero disables
+delegation, and depth is not a sibling count limit. See [providers](../features/providers.md) for
+model settings and opt-in setup suggestions.
+
+A foreground or background invocation owns its child and descendants until the child's final
+response and pending background calls are finished. The tool returns that report or a failure, not
+intermediate activity or a structured workflow result. Waiting children stay owned; an intentional
+background call can keep a child live, delaying the report. Disposed children are no longer
+listed/wakeable and cannot receive another task, but their transcripts remain inspectable. No peer
+registry, polling, broadcasts, direct sibling messaging or shared task board is selected.
+
+## Agent communication
+
+Request/reply is exceptional coordination, not the delegation mechanism. Parent/child and sparse
+primary-to-primary questions use the same safe-boundary insertion path as steering. Questions never
+interrupt an in-flight model request or tool. The runtime supplies sender identity; agent text is
+not user consent. Only primaries can call `ask_user`. A child asks its parent or reports the
+blocker; it cannot solicit or relay approval for another agent's protected action.
+
+- `list_agents` lists live titles, idle/active/waiting state and parent title if present; disposed
+  chats are excluded. `ask_agent(recipient, prompt, wake)` takes an exact immutable title or the
+  relationship alias `parent`. Resolve once to the internal ID, retain the original arguments and
+  reject ambiguity/placeholders. First-message-only
+  [title preparation](context.md#first-message-title) publishes the final address.
+- `wake: true` can start an idle or waiting recipient like new input and blocks the caller unless
+  backgrounded. `wake: false` always runs in the background: its answer is opportunistic and may
+  never arrive. The eventual answer is the ask tool's result, using normal background delivery when
+  applicable.
+- A foreground child's descendants cannot ask an ancestor waiting for that delegation, even via a
+  background ask. Reject blocking dependency cycles before waiting, including waits that would turn
+  an outstanding nonblocking ask into a cycle. Release dependencies on answer, failure or
+  cancellation.
+- Each recipient has one current question; queue others in arrival order. `answer_agent(answer)`
+  answers that question once and lets the recipient continue. An unanswered presented question fails
+  if its run ends. If the run fails before presenting a waking question, report it undelivered
+  rather than starting another run. A primary's unpresented non-waking questions can remain queued;
+  explicit Stop leaves unpresented questions queued. A finishing child fails everything that
+  remains.
+
+Queues and routing are live only. Persist the presented exchange and normal tool evidence, not a
+durable mailbox. Compaction retains/re-presents the current question, and outstanding asks retain
+their IDs and full input like other pending calls. Restart interrupts questions/asks without
+restoring or replaying them. The transcript distinguishes agent exchanges from human inputs. One-way
+notices are a candidate, not a selected API.
+
+## Qualification still needed
+
+Retained tests cover addressed Stop, stale writes, host recovery, delegation and question/wait
+boundaries. Qualify ownership under representative nested fan-out, concurrent clients and
+noncooperative external work; scripted tests do not establish leak-free cleanup for every
+integration. Scheduled admission/recovery and snooze interaction are open. See
+[overview](overview.md#durable-data) for process-crash durability and
+[execution](execution.md#qualification) for tool/provider limits.

@@ -1,4 +1,4 @@
-# Browser development
+# UI development
 
 Tests and helpers share the repository-wide [hard size budget](testing.md); historical
 checkpoint totals are not current suite counts.
@@ -22,7 +22,7 @@ completion it stays closed while the workspace and Settings remain available for
 bucket and directory recovery.
 
 The workspace has closable, reorderable local tabs, transcript, model and reasoning
-selectors, Send, Stop and integrated [provider settings](provider-management.md#browser-settings).
+selectors, Send, Stop and integrated [provider settings](../features/providers.md).
 Tabs take the header's remaining width beside New chat, Settings and Snoozed chats. Each tab fits within
 its scroll strip; activation, title changes and strip resizing reveal the active tab without fighting
 a drag. Tabs have a preferred width of 180px and truncate long titles.
@@ -158,8 +158,7 @@ There is no native drag payload to insert into the composer. Normal arrow/Home/E
 navigation and Delete-to-close remain available.
 
 The composer shows compact context used/limit and accumulated agent working time (idle gaps excluded).
-Context is the latest request's reported input + output tokens, or an estimate immediately after
-compaction; pending input and in-flight output are excluded. Missing usage/limits display `?`.
+Context can be measured, estimated or last measured; estimates are marked `~` and unavailable usage or limits display `?`.
 Working time appears before cost and context on the right once work starts. It survives reload and
 history edits; interrupted runs have unknown duration, displayed as a lower bound rather than
 counting host downtime. Only the visible working chat ticks locally.
@@ -185,7 +184,7 @@ retry. If cleanup alone fails after a successful save, the saved state remains u
 and cleanup can be retried. Storage access failures stay fail-closed until retry succeeds.
 Browser state is separate from the backend database: incompatible or malformed saved
 workspace/draft shapes are discarded, not migrated. The current shape in
-[`WorkspaceState.ts`](../source/ui/workspace/WorkspaceState.ts) preserves explicit model metadata
+[`WorkspaceState.ts`](../../source/ui/workspace/WorkspaceState.ts) preserves explicit model metadata
 alongside placeholder/generated title provenance, so a generated backend title is not
 mistaken for an unnamed tab. Incompatible earlier state is discarded.
 The palette uses neutral black/charcoal surfaces and grey controls; semantic error
@@ -341,7 +340,7 @@ unchanged; no auto-stash, fix, build or test hooks are added.
 ## Building and inspecting the screen
 
 Run `npm run build`, then restore/build the Release backend using
-[the backend instructions](backend-development.md#prerequisite-and-commands), then
+[the backend instructions](backend.md#prerequisite-and-commands), then
 run `npm run test:integration`. The Server project copies `dist` into output/publish
 `wwwroot`; backend-only builds do not run npm or require a UI bundle. Rebuild .NET
 after a changed bundle to stage it. HTML is not cached; hashed assets are immutable.
@@ -354,45 +353,13 @@ refreshes only that fixture's catalog. It exercises the real managed provider, S
 execution and SQLite path, not a production fake-client flag. For manual inspection,
 run `npm run dev:browser:host` and open its printed Urd origin. This starts a development
 host, not tests.
-Playwright also supports the manual `tests/support/TranscriptBaseline.ts`
-diagnostic, not routine verification. Its raw-SQL seed still requires schema 16, while
-[the schema owner](../source/backend/harness/storage/DatabaseSchema.cs) is at version 29
-(as checked 2026-11-17), so it aborts before the workload. Requalify its seed SQL and
-version guard together before using it as performance evidence; changing the guard
-alone is not qualification. Install its pinned Chromium explicitly before running it.
+The manual `tests/support/TranscriptBaseline.ts` diagnostic has a stale schema seed and is not qualified as performance evidence. Requalify its seed SQL and version guard together before use; changing the guard alone is insufficient. Install pinned Chromium explicitly before running it.
 Ctrl+C or POST to
 the printed model origin's `/__shutdown` closes the fixture. Test-control routes
 belong only to the fixture process, not Urd. Only owned processes/data are cleaned
 up. Set `DOTNET_HOST_PATH` to a specific `dotnet` executable if needed; otherwise it
 uses PATH. Explicit fixture termination is not evidence of graceful shutdown.
 Neither command authorizes live provider/account requests.
-
-### Prepass browser acceptance — 2026-11-17
-
-An isolated real Server/SDK/SQLite host was exercised in headless Chromium at 1280×900
-and 390×844, using owned credential-free loopback providers and a temporary Git project.
-Checked model bucket/override persistence, unavailable models/resources, failed-save rollback,
-keyboard protections/full-path details, running/completed/fallback/cancelled rows, Stop before
-main startup, and main output/draft preservation while title generation was held. Protected
-instructions bypassed selection and reached the main request. Screenshot review found no
-remaining clear layout issues after removing duplicate labels and truncating secondary paths.
-A failed catalog read now exposes error/Retry outside disabled pickers. Checkbox tooltips
-opt out of click dismissal: rerendering controlled inputs between native click/change events
-had reverted keyboard toggles. Repeated Space toggles and persisted IDs were rechecked.
-Preference saves restore a still-visible control only when focus fell to the document;
-delayed-write checks confirmed that moving focus or closing Settings is not overridden.
-This is a dated manual check, not retained browser coverage or live-model qualification;
-no saved credentials, live profile or running user host were used.
-The dedicated Prepass tab was subsequently checked at both widths, including three-tab
-keyboard wrapping, focus on reopen, General draft preservation, saves across tab changes,
-catalog retry and reload persistence. Resource discovery made no reads while inactive.
-Fresh 680×560 transcript captures show running/completed rows and delayed title publication.
-Bucket allocation was then separated into Model buckets, leaving purpose choices and
-protections in Prepass. Four-tab navigation, reload persistence, catalog retry and Specific
-model drafts across bucket saves were checked. A real prepass routed skills through the
-Medium mapping to a second loopback provider while tools/instructions used Small and title
-used its specific override. All three bucket enums are covered by the resolver test theory.
-The narrow choice column sizes to its content so Specific model remains fully readable.
 
 ## Conversation feedback
 
@@ -432,16 +399,10 @@ keyboard focus or brief hover, remain reachable across the gap and dismiss on Es
 or action. `IconButton` combines an accessible label, SVG icon and custom hint. Do not
 add native `title` hints or native select menus alongside these controls.
 
-The refinement was checked in isolated Chromium with the real loopback fixture:
-model/reasoning selection, focus/dismissal, hoverable hints, empty selection, narrow
-overflowing tabs, streaming/Stop, draft retention and jump-to-latest. Desktop, mobile
-and 600×400 zoom-equivalent captures passed independent visual review. No live
-account requests were made for these checks; screenshots stay in an owned temp folder.
-
 ## Transport and selection ownership
 
 - `source/ui/sessions/SessionClient.ts` maps to the
-  [session HTTP contract](server-development.md#session-http-contract).
+  [session HTTP contract](server.md#session-http-contract).
   Construction does no I/O; callers own selection, polling and reconciliation.
 - Both clients share `http/Requests.ts`: the browser marker, no caching, omitted
   cookies, rejected redirects and status-preserving `RequestError`. Provider reads
@@ -472,55 +433,9 @@ account requests were made for these checks; screenshots stay in an owned temp f
   option. Those are request values, not a claim that every
   model supports them. Current catalogs provide IDs/names, not reasoning capability.
 
-The [context-choice alignment](ARCHITECTURE.md#provider-specific-context-choices)
+The [context-choice alignment](../architecture/overview.md)
 keeps future provider context modes separate from limits, Urd's context budget and
 pricing. This slice adds no context-tier selector, inferred limit or silent history
 truncation. Snapshots contain slim current facts; the history API pages transcript metadata,
 and the browser navigates the bounded transcript while loading visible message content on
 demand.
-
-## Standalone virtualized Markdown qualification
-
-The pipeline was checked independently of the live transcript: 512 units were
-traversed in both directions; peak rendered code content was 49 pieces with 51
-contexts, and tables were 200 pieces with 252 contexts. Maximum source-anchor error was
-0.422 px for code and 0 px for tables; no task exceeded 50 ms. Visual review approved
-the result. A separate composed generation-handoff probe measured 0 px anchor error
-and no long tasks; selection/focus pins correctly deferred catch-up. It is temporary
-fixture evidence, not live UI, route activation or a routine-suite guarantee. Arbitrary
-large paragraphs/lines/cells/metadata remain unbounded, and selection is lost on unmount.
-
-## Earlier workspace qualification
-
-An earlier integrated Windows checkpoint combined the Release backend, UI static gate,
-Vite build, real-server/loopback-SDK integration and rendered Chromium checks. Those checks
-covered model/effort delivery, Send/Stop, retry/reload reconciliation, foreign receipts,
-drafts, closing a busy tab, reading anchors, model refresh/search, keyboard tabs and narrow
-viewports. They were fixture checks, not cross-browser, native-IME, live-account or
-full-history-navigation qualification. Screenshots stayed local; Pie was a visual reference,
-not a source of copied code or styles.
-
-## Historical qualification
-
-The original transport checkpoint used the earlier fake-client Server composition and
-predated provider execution and the rendered UI. Current integration uses the loopback-provider
-fixture; these historical checkpoint notes do not describe the current test suite.
-
-The tooling study used 11 good TS/TSX files (756 lines) on Windows x64. TS7 preserved
-seeded strict diagnostics; combined Oxlint caught all nine selected lint seeds.
-Oxfmt matched Prettier byte-for-byte on that corpus and was independently
-idempotent. Fresh-process medians were 84 ms formatting, 373 ms typed-only lint and
-444 ms strict compilation. These warm-cache, startup-dominated measurements are
-not a scale, editor/LSP, browser or cross-platform qualification. TS7 lacks the old
-compiler API; compiler-API plugins need separate qualification. Oxfmt is 0.x:
-keep pins and review upgrades rather than assuming universal compatibility.
-
-The adopted tooling was checked with a locked, script-disabled install, the static
-gate, unit tests and real-server wire integration. Isolated good/bad checks exercised
-configured diagnostics and formatting, including promises inside test bodies. These
-historical results are not a cross-platform or future-performance guarantee.
-
-The Preact/Vite preparation passed locked script-disabled installation and a
-separate OS-temp TSX fixture: strict compilation, invalid-prop diagnostics, HTML/CSS
-bundling and watch rebuilds, plus generated-output exclusion. That fixture alone
-is not evidence of the real screen's rendering, behavior or accessibility.

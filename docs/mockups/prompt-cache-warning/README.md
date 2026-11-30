@@ -22,7 +22,7 @@ synthetic. This is a proposal, not a change to the composer or provider requests
 The current summary excludes missing or estimated counts but aggregates all settled
 conversation requests, including the first one. It does not encode prefix eligibility
 or cache boundaries, so applying 60% to the existing Session row would be misleading.
-See [prompt-cache semantics](../../prompt-cache-semantics.md) and
+See [prompt-cache semantics](../../features/usage.md) and
 [the current query](../../../source/backend/harness/storage/usage/UsageStorage.cs#L117-L153).
 
 ## Provider investigation

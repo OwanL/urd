@@ -12,7 +12,7 @@ argument/result inspection loaded separately on demand.
 
 ## Run
 
-Use the pinned SDK and locked restore described in [backend development](backend-development.md).
+Use the pinned SDK and locked restore described in [backend development](backend.md).
 From `source/`, with `$dotnet` set to that SDK's executable:
 
 ```powershell
@@ -61,7 +61,7 @@ non-integers and counts outside 1–2,147,483,647 return 400 without saving. Thi
 at the next compaction check in existing sessions. Automatic defaults to 150,000 tokens, including
 for unknown model windows. Known windows cap the effective count to leave model headroom. Retained
 history is capped at half the effective count and 20,000 tokens, excluding the summary.
-See [history compaction](backend-development.md#history-compaction).
+See [history compaction](../architecture/context.md#history-compaction).
 
 `GET /api/preferences` includes `maxSubagentDepth`, a nonnegative integer defaulting to 4.
 A depth of 0 disables delegation.
@@ -94,7 +94,7 @@ its private pipe closes and the supervisor cleans up. This is not a sandbox: com
 the server user. Killing the supervisor itself can orphan descendants; if Urd cannot confirm
 cleanup, it reports a failure rather than claiming those processes stopped.
 
-The direct development command does not open a browser. The [portable Windows trial](first-windows-release-plan.md#run-the-portable-trial) has a separate `Start.exe` launcher.
+The direct development command does not open a browser. The [portable Windows trial](../releases/guide.md) has a separate `Start.exe` launcher.
 To include the browser in a development build, first run `npm run build` in `source/ui/`; the Server build
 stages that bundle into `wwwroot`. Backend-only builds need no npm step.
 
@@ -169,7 +169,7 @@ provider, bucket and directory settings through their existing APIs, then posts 
 `POST /api/setup/complete`; it returns the same status when complete and 400 while a requirement is
 missing. Refresh reads persisted status and resumes at the first unmet step. Completion is a
 profile-level marker: it does not remove Settings or make later configuration recovery require setup
-again. Schema 36 profiles migrate already complete; see [backend development](backend-development.md)
+again. Schema 36 profiles migrate already complete; see [backend development](backend.md)
 for the schema 37 migration.
 
 These routes use the existing loopback, Host/Origin and browser-marker API gate and no-store policy.
@@ -218,8 +218,8 @@ Message submissions and edits can include up to eight ordered `imageIds` from th
 Omitting `imageIds` on an edit preserves the original attachments; `[]` removes them from the replacement.
 User transcript entries expose the image IDs and dimensions without embedding image bytes.
 
-[`SessionRoutes.cs`](../source/hosting/server/SessionRoutes.cs) owns the route inventory;
-[`SessionClient.ts`](../source/ui/sessions/SessionClient.ts) supplies the browser query shapes.
+[`SessionRoutes.cs`](../../source/hosting/server/SessionRoutes.cs) owns the route inventory;
+[`SessionClient.ts`](../../source/ui/sessions/SessionClient.ts) supplies the browser query shapes.
 
 Session snapshots include `canCompact` and `compactionUnavailableReason` as live admission
 hints. An eligible active session can accept one queued manual compaction, exposed by
@@ -285,7 +285,7 @@ registration independently times out and reconnects with the latest open/watched
 not durable history or message payloads. Reconnect performs saved-ID discovery again. The
 existing local API marker and gates apply.
 
-**Breaking vocabulary change:** there are no legacy route/member aliases.
+Current vocabulary: there are no legacy route/member aliases.
 A submission body is `{submissionId, expectedHistoryRevision, text, llmSelection}`.
 A receipt is `{sessionId, submission, acceptance, refusalReason, executionId}`, retaining
 that entire original submission, including its complete selected connection binding.
@@ -295,7 +295,7 @@ receipts have a refusal reason and null execution ID. Stop receipts and
 `MessageRef` (including nested content cursors) uses `executionId`.
 The vocabulary cleanup preserved saved IDs, revisions, SQL identifiers and decisions.
 The current schema stores frozen selection, transcript metadata, request usage, known
-send-attempt provenance and not-sent tracking. See [backend development](backend-development.md)
+send-attempt provenance and not-sent tracking. See [backend development](backend.md)
 for the current schema and the schema 36 upgrade baseline.
 Session routes retain
 their local admission gates, status mapping, no-store and read-cancellation rules. Historical
@@ -339,14 +339,14 @@ compact command identities/hashes and usage remain. Removed Send receipts return
 than exposing deleted text or allowing an old Send to recreate it. History replacement does
 not undo external tool effects. There is no branch archive or undo.
 
-See [backend development](backend-development.md) for the current schema and schema 36
+See [backend development](backend.md) for the current schema and schema 36
 upgrade baseline. Never reset or automatically activate a build against an active profile
 as part of verification.
 
 ### Frozen LLM selection
 
-New Sends require `llmSelection`; [`LlmSelection.ts`](../source/ui/providers/LlmSelection.ts)
-owns its browser shape and [`LlmSelection.cs`](../source/backend/harness/providers/LlmSelection.cs)
+New Sends require `llmSelection`; [`LlmSelection.ts`](../../source/ui/providers/LlmSelection.ts)
+owns its browser shape and [`LlmSelection.cs`](../../source/backend/harness/providers/LlmSelection.cs)
 owns validation. It includes connection, model ID, reasoning effort, family, image support
 and a nullable context window. `connection` is the full saved secret-free `ProviderConnection`,
 including route, API, endpoint and authentication kind, not credentials. A stale/removed binding is not replaced
@@ -368,10 +368,6 @@ mutable preference. Receipt selection JSON is required; an empty session still r
 Exact retries resolve the original decision without replaying work. A reused ID with
 changed text, revision **or any original selection member** remains a 409 conflict.
 
-Historical Core/HTTP verification covered factory reentrancy/failure, frozen continuations,
-actual provider-manager stale bindings with injected transport, raw HTTP validation/reopen,
-and schema migration/rollback. This is not live account/model or browser qualification.
-
 Listing calls `SessionManager.ListPrimaryIdsAsync` and returns at most 60 IDs in newest-created
 order, without handles, summaries, titles, history loading or execution. Empty and retained
 unsettled chats are included. Omit `cursor` for the newest page; copy `nextCursor` unchanged
@@ -382,7 +378,7 @@ Boundary deletion does not invalidate continuation; new creations require refres
 Pages are per-query committed views, not a frozen multi-page snapshot. The existing local
 loopback/Host/Origin/client-marker/no-store gate and no-body GET rule apply; shutdown/storage
 failures remain 503. Core's schema-5 ordering metadata and atomic create are described in
-[backend development](backend-development.md#saved-primary-id-discovery).
+[backend development](../architecture/sessions.md#ownership-and-retention).
 Legacy rows use a fixed descending binary-ID fallback, not recovered creation chronology.
 The first page includes `latestLlmSelection` if there is a saved human-initiated primary run or
 explicit Continue. It is ordered by run creation, not session creation, and omits compaction and
@@ -400,7 +396,7 @@ cursor and returns bounded previews; the browser retrieves the retained receipt 
 an explicit resend. Content GET requires `executionId`, `messageId`, `role` (`user` or `assistant`),
 `historyRevision`, `segmentIndex` and `utf8Offset`. Offsets are bytes, not string indices.
 Snapshots contain slim current facts; history metadata and content use their own bounded reads.
-Closed, final-output and settlement facts remain distinct; see [Core](backend-development.md).
+Closed, final-output and settlement facts remain distinct; see [Core](backend.md).
 
 In another terminal, set `$origin` to the actual readiness origin and choose
 `$connectionId` and `$modelId` from your configured provider/catalog. This sends a
@@ -500,7 +496,7 @@ from uncertain effects and preserve committed results. Only a later user instruc
 new work; missing results are never repaired by rerunning tools.
 Stop retires pending steering without rewriting Accepted receipts or automatically carrying
 it into another execution. Separate independent worker chats continue; bounded-descendant ownership
-requirements remain in [architecture](ARCHITECTURE.md) and [session design](session-design.md),
+requirements remain in [architecture](../architecture/overview.md) and [session design](../architecture/sessions.md),
 not a new child runtime. Stop cannot undo effects or forcibly kill arbitrary in-process functions.
 The CLI configures real selected provider clients and application tools. Public
 Stop cancels provider/foreground/background calls and joins cleanup through the single driver;
@@ -508,18 +504,4 @@ processes retained by completed shell calls survive Stop until chat/backend shut
 
 ## Verification and review
 
-Current ownership and deliberate coverage reductions are listed in
-[the test scope](testing.md). Route-level checks use real Kestrel/SQLite for session,
-provider and event contracts; they do not imply live provider calls or qualification of
-arbitrary tools, subprocess termination or subagent-runtime cancellation. Earlier hosting
-checkpoints covered startup/lifetime, local admission, retries, content cursors, request
-limits and shutdown draining. Their test totals and five-operation route description are
-historical and are omitted here.
-
-Review `source/hosting/server/Program.cs` first, then `ServerOptions.cs`,
-`LocalBrowserGate.cs`, `SessionRoutes.cs`, `EventRoutes.cs` and `ProviderRoutes.cs`.
-Tests are in `source/tests/Urd.Backend.Tests/hosting/`; `SessionRoutesTests.cs`,
-`TranscriptHistoryRoutesTests.cs` and `SessionEventRoutesTests.cs` cover current session,
-history and event routes. `SessionHttpLifetimeTests.cs` covers host drain and retained
-receipt reads while accepted work continues. The current route inventory is above;
-old hosting proposals are recoverable from Git history.
+See [testing](testing.md) for coverage and deliberate reductions. Route checks use real Kestrel/SQLite, but do not qualify live providers, arbitrary tools, subprocess termination or subagent cancellation. Review `source/hosting/server/Program.cs`, `ServerOptions.cs`, `LocalBrowserGate.cs`, `SessionRoutes.cs`, `EventRoutes.cs` and `ProviderRoutes.cs`; hosting tests are under `source/tests/Urd.Backend.Tests/hosting/`.

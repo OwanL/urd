@@ -1,6 +1,11 @@
-param([switch]$NoOpen, [switch]$NoTray, [string]$DataRoot)
+param([switch]$NoOpen, [switch]$NoTray, [string]$DataRoot, [switch]$IsolatedProfile)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ($IsolatedProfile) {
+  if ($null -ne $DataRoot) { throw 'IsolatedProfile cannot be combined with DataRoot.' }
+  $profileName = 'urd-isolated-' + [guid]::NewGuid().ToString('N')
+  $DataRoot = Join-Path ([IO.Path]::GetTempPath()) $profileName
+}
 if ($null -eq $DataRoot) {
   if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) { throw 'LOCALAPPDATA is required to locate the Urd profile.' }
   $DataRoot = Join-Path $env:LOCALAPPDATA 'Urd/profile'

@@ -1,8 +1,9 @@
 namespace Urd.Launcher;
 
-// Resolves the one normal per-user profile; isolated callers must supply their own data root.
+// Normal builds share one per-user profile; an isolated launch gets a fresh temporary profile.
 internal sealed record LauncherOptions {
   public string DataRoot { get; private init; } = "";
+  public bool IsolatedProfile { get; private init; }
   public bool NoOpen { get; private init; }
   public bool NoTray { get; private init; }
   public bool Staged { get; private init; }
@@ -10,9 +11,14 @@ internal sealed record LauncherOptions {
   public static LauncherOptions Parse(string[] args) => Parse(args,
       Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
 
-  internal static LauncherOptions Parse(string[] args, string localApplicationData) {
+  internal static LauncherOptions Parse(string[] args, string localApplicationData) =>
+      Parse(args, localApplicationData, Path.GetTempPath());
+
+  internal static LauncherOptions Parse(
+      string[] args, string localApplicationData, string temporaryDirectory) {
     ArgumentNullException.ThrowIfNull(args);
     string? dataRoot = null;
+    bool isolatedProfile = false;
     bool noOpen = false;
     bool noTray = false;
     bool staged = false;
@@ -36,18 +42,32 @@ internal sealed record LauncherOptions {
         case "--data-root":
           dataRoot = ReadValue(args, index);
           break;
+        case "--isolated-profile":
+          isolatedProfile = true;
+          break;
         default:
           throw new ArgumentException($"Unknown option '{option}'.", nameof(args));
       }
       index += option == "--data-root" ? 2 : 1;
     }
 
-    dataRoot ??= DefaultDataRoot(localApplicationData);
+    if (isolatedProfile && dataRoot is not null)
+      throw new ArgumentException("--isolated-profile cannot be combined with --data-root.", nameof(args));
+    dataRoot ??= isolatedProfile
+        ? IsolatedDataRoot(temporaryDirectory)
+        : DefaultDataRoot(localApplicationData);
     if (string.IsNullOrWhiteSpace(dataRoot) || !Path.IsPathFullyQualified(dataRoot))
       throw new ArgumentException("Data root must be a nonempty, fully qualified path.", nameof(args));
     return new LauncherOptions {
-      DataRoot = Path.GetFullPath(dataRoot), NoOpen = noOpen, NoTray = noTray, Staged = staged
+      DataRoot = Path.GetFullPath(dataRoot), IsolatedProfile = isolatedProfile,
+      NoOpen = noOpen, NoTray = noTray, Staged = staged
     };
+  }
+
+  private static string IsolatedDataRoot(string temporaryDirectory) {
+    if (string.IsNullOrWhiteSpace(temporaryDirectory) || !Path.IsPathFullyQualified(temporaryDirectory))
+      throw new InvalidOperationException("A fully qualified temporary directory is required for an isolated profile.");
+    return Path.Combine(temporaryDirectory, "urd-isolated-" + Guid.NewGuid().ToString("N"));
   }
 
   private static string DefaultDataRoot(string localApplicationData) {

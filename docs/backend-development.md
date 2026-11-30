@@ -197,10 +197,12 @@ Model settings and frozen selections carry an optional positive `ContextWindow`;
 still allow Send. Exact-ID defaults are restricted to trusted provider identities. Before model
 requests, threshold preparation may summarize older history through the shared request-only
 `IChatClient`. Manual, threshold and overflow summaries use the configured Small bucket,
-filtered by the primary chat's current provider selection. If no eligible Small model is
-available, compaction uses the session model only if its provider is permitted. Otherwise,
-threshold compaction skips the summary and sends the original context; manual and overflow
-compaction report that no provider can be used. This does not change the conversation model
+filtered by the primary chat's current provider selection. If a candidate is rejected before
+output because its connection or grant is unavailable, compaction can try the other eligible
+Small assignments. It uses the session model only if no eligible Small model works and the
+session model's provider is permitted. It does not switch on ambiguous errors or after output.
+If all candidates are unavailable, threshold compaction sends the original context; manual and
+overflow compaction report the failure. This does not change the conversation model
 or its compaction trigger. A classified context-window rejection permits one compact-and-retry only if the
 rejected request produced no output (including buffered output) or tool calls. Generic HTTP
 failures and a failed summary do not trigger it. Compaction never replays tools.

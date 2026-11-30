@@ -224,6 +224,7 @@ public sealed class OpenAIInferenceClientTests {
     Assert.Equal(failure, error.Failure);
     Assert.StartsWith($"{failure} (HTTP {(int)status})", error.Message);
     Assert.Contains("private-token", error.Message); // Provider text is retained; credential redaction has separate coverage.
+    Assert.Equal(status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden, error.ModelUnavailableBeforeOutput);
     Assert.Null(error.InnerException);
     Assert.Single(handler.Requests);
   }

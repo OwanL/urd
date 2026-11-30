@@ -97,26 +97,34 @@ public sealed class AutomaticCompactionTests {
   }
 
   [Theory]
-  [InlineData(null)]
-  [InlineData(true)]
-  [InlineData(false)]
-  public async Task ThresholdCompactionUsesSmallModelOnlyWhenItsProviderIsSelected(bool? allowSmallProvider) {
+  [InlineData(null, false, false)]
+  [InlineData(true, false, false)]
+  [InlineData(false, false, false)]
+  [InlineData(null, true, false)]
+  [InlineData(true, true, false)]
+  [InlineData(true, true, true)]
+  public async Task ThresholdCompactionRespectsProviderScopeWhenSmallModelIsUnavailable(
+      bool? allowSmallProvider, bool denyFirstModel, bool assignAlternative) {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
-    const string smallModel = "small-summary-model";
+    string[] modelIds = assignAlternative ? ["small-summary-model", "another-small-model"] : ["small-summary-model"];
     string catalog = JsonSerializer.Serialize(new {
       @object = "list",
-      data = new[] { new { id = smallModel, @object = "model", created = 1_700_000_000, owned_by = "fixture", context_window = 32_000 } }
+      data = modelIds.Select(id => new { id, @object = "model", created = 1_700_000_000, owned_by = "fixture", context_window = 32_000 })
     });
     using var providers = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"),
         new ScriptedOpenAIHandler(catalog, "application/json"));
     ProviderConnection smallConnection = await providers.AddCustomAsync(new("small", LlmApi.OpenAIResponses,
         new Uri("https://small.fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
     await providers.RefreshModelCatalogAsync(smallConnection.Id).WaitAsync(TestTimeout);
-    new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(smallConnection.Id, smallModel)]);
+    ConfiguredModel[] assignments = modelIds.Select(id => new ConfiguredModel(smallConnection.Id, id)).ToArray();
+    new PreferenceManager(store).SetBucketModels(ModelBucket.Small, assignments);
 
+    int summaryAttempts = 0;
     using var conversation = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
-    using var summary = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
+    using var summary = new ScriptedChatClient(Complete, _ => Interlocked.Increment(ref summaryAttempts) == 1 && denyFirstModel
+        ? Task.FromException<ChatResponse>(ProviderOperationException.FromHttpError(403, null, null, null, null, null, null))
+        : Task.FromResult(SummaryResponse()));
     IChatClient conversationClient = PrepassTolerantChatClient.WrapIfNeeded(conversation, disposeInner: false);
     IChatClient smallClient = PrepassTolerantChatClient.WrapIfNeeded(summary, disposeInner: false);
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store,
@@ -130,15 +138,18 @@ public sealed class AutomaticCompactionTests {
       await SubmitAsync(session, "current turn", selection);
 
       Assert.All(conversation.Options, options => Assert.Equal(selection.ModelId, options?.ModelId));
-      if (allowSmallProvider == false) {
-        Assert.Empty(summary.Requests);
-        Assert.Equal(3, conversation.Requests.Count);
-      } else {
-        Assert.Equal(2, conversation.Requests.Count);
-        Assert.Equal(smallModel, Assert.Single(summary.Options)?.ModelId);
-      }
-      Assert.Contains(Summary, RequestText(conversation.Requests[^1]));
-      Assert.NotNull(store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
+      string[] attemptedModelIds = allowSmallProvider == false ? [] : modelIds;
+      Assert.Equal(attemptedModelIds.Order(StringComparer.Ordinal),
+          summary.Options.Select(options => options?.ModelId).Order(StringComparer.Ordinal));
+      bool usesChatForSummary = allowSmallProvider == false || allowSmallProvider is null && denyFirstModel;
+      bool canCompact = usesChatForSummary || !denyFirstModel || assignAlternative;
+      Assert.Equal(usesChatForSummary ? 3 : 2, conversation.Requests.Count);
+      if (canCompact)
+        Assert.Contains(Summary, RequestText(conversation.Requests[^1]));
+      else
+        Assert.Contains(new string('o', 128), RequestText(conversation.Requests[^1]));
+      Assert.Equal(canCompact, store.Compactions.ReadContext(session.Id, 0).PreviousCompaction is not null);
+      Assert.Equal(assignments, new PreferenceManager(store).Read().ModelChoices.Small);
     } finally {
       await session.StopAcceptingUserMessagesAsync();
       await session.StopExecutionAsync().WaitAsync(TestTimeout);

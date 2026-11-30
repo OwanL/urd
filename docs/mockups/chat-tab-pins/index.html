@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Urd · Pinned chat tabs</title>
+  <link rel="stylesheet" href="../../../source/ui/base.css">
+  <link rel="stylesheet" href="../../../source/ui/workspace/workspace.css">
+  <link rel="stylesheet" href="../../../source/ui/workspace/tabs/chat-tabs.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="mockup.js" defer></script>
+</head>
+<body>
+  <svg width="0" height="0" class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="pin" viewBox="0 0 24 24">
+      <path d="M16 3H8l1 6-3 4v2h12v-2l-3-4 1-6ZM12 15v6"/>
+    </symbol>
+    <symbol id="unpin" viewBox="0 0 24 24">
+      <path d="M9 3h7l-1 6 3 4v1M7.8 10.6 6 13v2h6v6M3 3l18 18"/>
+    </symbol>
+    <symbol id="moon" viewBox="0 0 24 24">
+      <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/>
+    </symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  </svg>
+  <main>
+    <header>
+      <h1>Pinned chat tabs</h1>
+      <p>Right-click a tab or press <kbd>Shift</kbd>+<kbd>F10</kbd> to pin or unpin it.</p>
+    </header>
+    <section aria-labelledby="compact-heading">
+      <h2 id="compact-heading">A · Compact pins <span class="badge">Pie-style</span></h2>
+      <p>Pinned chats show initials and take up less space.</p>
+      <div class="preview" data-style="compact" data-initial-menu="release"></div>
+    </section>
+    <section aria-labelledby="title-heading">
+      <h2 id="title-heading">B · Keep titles</h2>
+      <p>Pinned chats keep their names and gain a pin icon.</p>
+      <div class="preview" data-style="titled" data-initial-menu="notes"></div>
+    </section>
+  </main>
+</body>
+</html>

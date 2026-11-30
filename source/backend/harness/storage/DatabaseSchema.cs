@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 51;
+  private const int SchemaVersion = 52;
 
   private const string SnoozedSessionsIndex = """
       CREATE INDEX sessions_snoozed_until ON sessions(snoozed_until_ms) WHERE snoozed_until_ms IS NOT NULL;
@@ -150,6 +150,19 @@ internal static class DatabaseSchema {
           WHERE queued_after_compaction IS NOT NULL AND outcome IS NULL;
       """;
 
+  private const string WorkspaceTabsSchema = """
+      CREATE TABLE workspace_tab_revision (
+          singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+          revision INTEGER NOT NULL CHECK (revision >= 0)
+      ) STRICT;
+      INSERT INTO workspace_tab_revision VALUES (1, 0);
+      CREATE TABLE workspace_tabs (
+          session_id TEXT PRIMARY KEY REFERENCES sessions(session_id) ON DELETE CASCADE,
+          position INTEGER NOT NULL CHECK (position >= 0),
+          pinned INTEGER NOT NULL CHECK (pinned IN (0, 1))
+      ) STRICT;
+      """;
+
   // Each entry upgrades its source version to the next one. Schema 36 is the baseline.
   private static readonly Dictionary<int, string[]> migrations = new() {
     [36] = ["""
@@ -234,7 +247,8 @@ internal static class DatabaseSchema {
             CHECK (family_explicit IN (0, 1));
         """],
     [49] = [RequestReferenceIndexes],
-    [50] = [RunReferenceIndexes]
+    [50] = [RunReferenceIndexes],
+    [51] = [WorkspaceTabsSchema]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -310,6 +324,7 @@ internal static class DatabaseSchema {
                   AND owning_call_id IS NOT NULL AND length(owning_call_id) > 0))
       ) STRICT;
       {{SessionTreeIndex}}
+      {{WorkspaceTabsSchema}}
       {{SnoozedSessionsIndex}}
       {{UserImagesTable}}
       CREATE UNIQUE INDEX sessions_owning_request

@@ -43,10 +43,11 @@ export interface ChatTabsProps {
   unread: ReadonlySet<string>;
   emptyFocusTarget: RefObject<HTMLButtonElement | null>;
   onOpen(id: string): void;
-  onTogglePin(id: string): void;
+  canArrange: boolean;
+  onTogglePin(id: string): boolean;
   onClose(id: string): Promise<void>;
   onSnooze(id: string, until: string): Promise<string | null>;
-  onReorder(id: string, beforeId: string | null): void;
+  onReorder(id: string, beforeId: string | null): boolean;
   modelOptions?: readonly Pick<ModelOption, "modelId" | "modelLabel">[];
   loadSubagents?(rootId: string, signal: AbortSignal): Promise<readonly LiveSubagent[]>;
   onOpenSubagent?(rootId: string, path: readonly SubagentLink[]): void;
@@ -58,6 +59,7 @@ export function ChatTabs({
   unread,
   emptyFocusTarget,
   onOpen,
+  canArrange,
   onTogglePin,
   onClose,
   onSnooze,
@@ -71,9 +73,21 @@ export function ChatTabs({
     id: string;
     anchor: RefObject<HTMLElement | null>;
   } | null>(null);
-  const drag = useTabDrag(tabs, (id, beforeId) => {
-    reorder(id, beforeId);
-    focusTab(id);
+  const drag = useTabDrag(
+    tabs,
+    (id, beforeId) => {
+      reorder(id, beforeId);
+      focusTab(id);
+    },
+    canArrange,
+  );
+  const focused = document.activeElement;
+  const focusedTabId =
+    focused?.matches('[role="tab"]') && drag.strip.current?.contains(focused) ? focused.id : null;
+  useLayoutEffect(() => {
+    // Remote moves may move or replace a focused tab node. Never steal focus from the chat.
+    if (focusedTabId && document.activeElement === document.body)
+      document.getElementById(focusedTabId)?.focus({ preventScroll: true });
   });
 
   const subagents = useSubagentMenu();
@@ -86,7 +100,8 @@ export function ChatTabs({
     if (dragging || menuUnavailable) closeMenu();
   }, [dragging, menuUnavailable, closeMenu]);
   useLayoutEffect(() => {
-    if (context && (dragging || !contextTab)) setContext(null);
+    if (context && (dragging || !contextTab || !context.anchor.current?.isConnected))
+      setContext(null);
   }, [context, contextTab, dragging]);
 
   function openTabMenu(id: string, button: HTMLButtonElement) {
@@ -149,10 +164,9 @@ export function ChatTabs({
 
   function reorder(id: string, beforeId: string | null) {
     const next = moveTab(tabs, id, beforeId);
-    if (next === tabs) return;
+    if (next === tabs || !onReorder(id, beforeId)) return;
     const index = next.findIndex((tab) => tab.id === id);
     setAnnouncement(`${next[index]!.title}, position ${index + 1} of ${next.length}`);
-    onReorder(id, beforeId);
   }
 
   return (
@@ -170,6 +184,7 @@ export function ChatTabs({
         const index = tabs.findIndex((tab) => tab.id === (focused ?? activeId));
         if (event.altKey && event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
           event.preventDefault();
+          if (!canArrange) return;
           const from = tabs.findIndex((tab) => tab.id === focused);
           const to = from + (event.key === "ArrowLeft" ? -1 : 1);
           if (from >= 0 && to >= 0 && to < tabs.length && tabs[from]!.pinned === tabs[to]!.pinned) {
@@ -206,7 +221,7 @@ export function ChatTabs({
               ? "Updates paused; last observed answer needed"
               : "Answer needed";
         const canClose = closeAvailable && !questionLabel;
-        const shortcuts = ["Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"]; // gitleaks:allow -- public keyboard shortcuts, not a credential
+        const shortcuts = canArrange ? ["Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"] : []; // gitleaks:allow -- public keyboard shortcuts, not a credential
         if (canClose) shortcuts.push("Delete");
         shortcuts.push("Shift+F10");
         const pausedBusy = status === "updates-paused" && isBusySessionStatus(knownStatus);
@@ -272,7 +287,7 @@ export function ChatTabs({
             tabIndex={id === activeId ? 0 : -1}
             onPointerDown={(event) => {
               if (event.button === 0) closeMenu();
-              drag.start(event, id);
+              if (canArrange) drag.start(event, id);
             }}
             onDragStart={(event) => event.preventDefault()}
             onClick={() => onOpen(id)}
@@ -390,11 +405,11 @@ export function ChatTabs({
           anchor={context.anchor}
           title={contextTab.title}
           pinned={contextTab.pinned}
-          canPin={!contextTab.closing}
+          canPin={canArrange && !contextTab.closing}
           togglePin={() => {
             setContext(null);
-            onTogglePin(context.id);
-            setAnnouncement(`${contextTab.title} ${contextTab.pinned ? "unpinned" : "pinned"}`);
+            if (onTogglePin(context.id))
+              setAnnouncement(`${contextTab.title} ${contextTab.pinned ? "unpinned" : "pinned"}`);
             focusTab(context.id);
           }}
           showAgents={

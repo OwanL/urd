@@ -263,6 +263,7 @@ internal static class Program {
         context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true
             ? Results.BadRequest() : Results.NoContent());
     app.MapSessions(manager);
+    app.MapWorkspaceTabs(store, eventHub);
     app.MapBrowserViewer(manager, servedOrigin, logins);
     app.MapFiles();
     app.MapEvents(manager, eventHub);

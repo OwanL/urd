@@ -27,6 +27,7 @@ public sealed class UrdStore : IDisposable {
     sessionClosure = new(database, sessionImages);
     var toolResults = new ToolResultCodec(new ToolImageStore(toolImagesPath));
     Sessions = new(database);
+    WorkspaceTabs = new(database);
     StartingContexts = new(database);
     Prepass = new(database);
     Compactions = new(database, toolResults);
@@ -60,6 +61,7 @@ public sealed class UrdStore : IDisposable {
   internal ModelSettingsStorage ModelSettings { get; }
   internal PreferencesStorage Preferences { get; }
   internal SessionStorage Sessions { get; }
+  public WorkspaceTabStorage WorkspaceTabs { get; }
   internal StartingContextStorage StartingContexts { get; }
   internal PrepassStorage Prepass { get; }
   internal CompactionStorage Compactions { get; }

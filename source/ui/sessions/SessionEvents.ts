@@ -49,6 +49,7 @@ export interface SessionEventCallbacks {
   error?(message: string): void;
   provisioning?(stage: BrowserProvisioningStage, detail: string | null): void;
   snoozeChanged?(): void;
+  workspaceTabsChanged?(): void;
 }
 
 // Host-wide browser provisioning stages; detail carries the installer's report while downloading.
@@ -264,6 +265,11 @@ export class SessionEvents {
 
     if (message.event === "snooze-changed") {
       this.call(() => this.callbacks.snoozeChanged?.());
+      return;
+    }
+
+    if (message.event === "workspace-tabs-changed") {
+      this.call(() => this.callbacks.workspaceTabsChanged?.());
       return;
     }
 

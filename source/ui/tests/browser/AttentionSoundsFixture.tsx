@@ -47,6 +47,8 @@ window.fetch = async (input, init) => {
     registrations.push(JSON.parse(String(init?.body)));
     return new Response(null, { status: 204 });
   }
+  if (path === "/api/workspace/tabs")
+    return Response.json({ revision: 0, tabs: [tab], pinnedCount: 0 });
   if (path === "/api/sessions") return Response.json({ sessionIds: [tab], nextCursor: null });
   return fetchFromServer(input, init);
 };

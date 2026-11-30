@@ -1,37 +1,47 @@
-import type { WorkspaceState } from "./WorkspaceState.ts";
-
-export function toggleWorkspaceTabPin(state: WorkspaceState, id: string): WorkspaceState {
-  const index = state.tabs.indexOf(id);
-  if (index < 0) return state;
-  const pinnedCount = state.tabPins?.ids.length ?? 0;
-  const nextCount = pinnedCount + (index < pinnedCount ? -1 : 1);
-  const tabs = state.tabs.filter((tab) => tab !== id);
-  // Both actions put the tab on the boundary, preserving the order of its neighbours.
-  tabs.splice(Math.min(pinnedCount, nextCount), 0, id);
-  return withPins(state, tabs, nextCount);
+export interface WorkspaceTabLayout {
+  revision: number;
+  tabs: readonly string[];
+  pinnedCount: number;
 }
 
-export function reorderWorkspaceTab(
-  state: WorkspaceState,
-  id: string,
-  beforeId: string | null,
-): WorkspaceState {
-  const index = state.tabs.indexOf(id);
-  if (index < 0 || id === beforeId) return state;
-  const tabs = state.tabs.filter((tab) => tab !== id);
-  const requested = beforeId === null ? tabs.length : tabs.indexOf(beforeId);
-  if (requested < 0) return state;
-  const pinnedCount = state.tabPins?.ids.length ?? 0;
-  // The visible strip may omit snoozed tabs, including the last tab in a group.
-  const pinned = index < pinnedCount;
-  const destination = pinned
-    ? Math.min(requested, pinnedCount - 1)
-    : Math.max(requested, pinnedCount);
-  if (destination === index) return state;
-  tabs.splice(destination, 0, id);
-  return pinned ? withPins(state, tabs, pinnedCount) : { ...state, tabs };
+export type WorkspaceTabChange = { sessionId: string } & (
+  | { pinned: boolean }
+  | { beforeId: string | null }
+);
+
+// Preview the server's tab mutation without touching this client's chat state.
+export function changeTabLayout(
+  layout: WorkspaceTabLayout,
+  change: WorkspaceTabChange,
+): WorkspaceTabLayout {
+  const index = layout.tabs.indexOf(change.sessionId);
+  if (index < 0) return layout;
+  const pinned = index < layout.pinnedCount;
+  const tabs = layout.tabs.filter((id) => id !== change.sessionId);
+  let pinnedCount = layout.pinnedCount;
+  let destination: number;
+  if ("pinned" in change) {
+    if (pinned === change.pinned) return layout;
+    pinnedCount += change.pinned ? 1 : -1;
+    destination = Math.min(layout.pinnedCount, pinnedCount);
+  } else {
+    const requested = change.beforeId === null ? tabs.length : tabs.indexOf(change.beforeId);
+    if (requested < 0) return layout;
+    // Snoozed tabs are still in the layout, even when the visible strip omits an anchor.
+    destination = pinned ? Math.min(requested, pinnedCount - 1) : Math.max(requested, pinnedCount);
+    if (destination === index) return layout;
+  }
+  tabs.splice(destination, 0, change.sessionId);
+  return { ...layout, tabs, pinnedCount };
 }
 
-function withPins(state: WorkspaceState, tabs: string[], pinnedCount: number): WorkspaceState {
-  return { ...state, tabs, tabPins: { version: 1, ids: tabs.slice(0, pinnedCount) } };
+// Discovery and close are independent of ordering. Keep a newly discovered tab visible even
+// if the layout read has not seen it yet; never recreate a removed local chat from an order read.
+export function orderedWorkspaceTabs(
+  localTabs: readonly string[],
+  layout: WorkspaceTabLayout | null,
+) {
+  if (!layout) return localTabs;
+  const remaining = new Set(localTabs);
+  return [...layout.tabs.filter((id) => remaining.delete(id)), ...remaining];
 }

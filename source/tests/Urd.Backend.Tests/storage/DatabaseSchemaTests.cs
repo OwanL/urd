@@ -8,7 +8,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 51;
+  private const long CurrentSchemaVersion = 52;
 
   [Fact]
   public void FreshDatabaseCreatesAndReopensCurrentSchema() {
@@ -791,6 +791,7 @@ public sealed class DatabaseSchemaTests {
   }
 
   private static void RecreateSchema50(TemporaryDatabase database) => database.Execute("""
+      DROP TABLE workspace_tabs; DROP TABLE workspace_tab_revision;
       DROP INDEX execution_runs_queued_after_compaction;
       DROP INDEX execution_inputs_run;
       PRAGMA user_version = 50;

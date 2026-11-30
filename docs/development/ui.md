@@ -21,7 +21,7 @@ or Instructions if the required settings are already saved. The dialog cannot be
 completion it stays closed while the workspace and Settings remain available for later provider,
 bucket and directory recovery.
 
-The workspace has closable, reorderable local tabs, transcript, model and reasoning
+The workspace has closable, reorderable tabs, transcript, model and reasoning
 selectors, one contextual play/stop control and integrated [provider settings](../features/providers.md).
 Tabs take the header's remaining width beside New chat, Settings and Snoozed chats. Each tab fits within
 its scroll strip; activation, title changes and strip resizing reveal the active tab without fighting
@@ -125,7 +125,7 @@ More options holds session details; these never crowd or wrap the toolbar.
 Right-click a chat tab or press Shift+F10 on it and choose **Snooze…**. Scroll or drag the day,
 hour and minute wheels, or use the arrow keys. The wheels default to 9:00 am local time tomorrow
 and show the return time before you confirm. Only idle chats with no pending work can be snoozed.
-History, drafts and local tab order are retained.
+History, drafts and shared tab order are retained.
 The header moon lists snoozed chats and lets you restore them early. The deadline survives a
 restart; a returning tab is not selected or focused, and no work starts.
 
@@ -154,9 +154,10 @@ durable database's migration policy.
 Right-click a chat tab or press Shift+F10 and choose **Pin tab** or **Unpin tab**. Pinned
 chats use compact initials on the left, with their full title available on hover or focus.
 Pinning appends to the pinned group; unpinning puts the tab before the other regular tabs.
-Neither changes the active chat or its draft. Pins survive reloads of the same browser
-workspace, including while a pinned chat is snoozed. The pin record is versioned independently
-so a missing or incompatible record does not discard drafts or command journals.
+Neither changes the active chat or its draft. Tab order and pins follow the Urd host across
+connected clients and restarts, including while a pinned chat is snoozed. Active chat, drafts and
+reading position stay client-local. Existing browser-only layouts are not imported: the shared
+layout starts in creation order with no pins. Browser drafts and command journals still load.
 
 Drag tabs with a pointer, or focus a tab and use Alt+Shift+Left/Right to move it within
 its group. Reordering does not pin or unpin a tab.
@@ -166,9 +167,10 @@ short sibling transitions respect reduced motion. At strip edges the held tab st
 visible while overflowing content scrolls beneath it. Small movements remain clicks,
 and vertical touch gestures do not reorder.
 
-Only release inside the strip saves order in the existing browser-session workspace;
-the active chat, drafts and backend sessions are unchanged. Escape, outside release,
-pointer cancellation, lost capture, blur and external order changes cancel the preview.
+Only release inside the strip submits a new order to the host. The moving tab settles immediately;
+a stale change restores the host's layout rather than overwriting another client's edit. Arrangement
+is unavailable while disconnected and unconfirmed edits are not replayed. Escape, outside release,
+pointer cancellation, lost capture, blur and external layout changes cancel the preview.
 There is no native drag payload to insert into the composer. Normal arrow/Home/End
 navigation and Delete-to-close remain available.
 
@@ -292,7 +294,8 @@ It does not implement storage recovery, navigation or catalog request lifecycles
 | Owner | Responsibility and lifetime |
 | --- | --- |
 | `usePersistedWorkspace` | Owns the current workspace and synchronous updates, draft/root persistence, storage failures and explicit recovery. Its stable command access reads the latest state; successful-load identity changes only on read recovery, not ordinary edits. |
-| `useWorkspaceNavigation` | Discovers the initial workspace after a successful read, applies deep links, opens/closes/reorders tabs and synchronizes the URL. It calls the Create command and coordinates permanent closure of idle chats. |
+| `useWorkspaceNavigation` | Discovers the initial workspace after a successful read, applies deep links, opens tabs and synchronizes the URL. It calls the Create command. |
+| `WorkspaceTabSync` | Reads shared order and pins on startup and reconnect, previews and serializes local changes, and reconciles host invalidations and conflicts without writing client-local chat state. |
 | `useModelOptions` | Loads cached model options, starts automatic discovery at workspace startup and exposes recovery after a failure. `ModelOptions` orders option publication. |
 | `useSessionEvents` | Owns the page-lifetime event stream, saved-ID discovery, open/watched registrations and per-tab status/change notices. |
 | `WorkspaceCommands` | Owns Create, Send/Continue journals and retries, receipt reconciliation, pending-input removal and Stop across conversation switches. Create still journals before dispatch and opens the acknowledged session against current state. |

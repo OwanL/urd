@@ -32,6 +32,7 @@ export function useSessionEvents(
   active: string | null,
   refreshSnoozed: () => void,
   playAttention: (kind: AttentionKind) => void,
+  refreshWorkspaceTabs?: () => void,
 ) {
   const [notices, setNotices] = useState<Record<string, SessionChangeDetails & { notice: string }>>(
     {},
@@ -98,6 +99,7 @@ export function useSessionEvents(
       setConnectionState("connected");
       setHasConnected(true);
       refreshSnoozed();
+      refreshWorkspaceTabs?.();
       setError(null);
       // Browser pages may have changed while the view wasn't registered.
       if (viewedBefore)
@@ -165,6 +167,9 @@ export function useSessionEvents(
       },
       snoozeChanged() {
         if (visible) refreshSnoozed();
+      },
+      workspaceTabsChanged() {
+        if (visible) refreshWorkspaceTabs?.();
       },
       disconnected() {
         connectedStream = null;
@@ -234,7 +239,17 @@ export function useSessionEvents(
       window.removeEventListener("pageshow", activate);
       window.removeEventListener("focus", activate);
     };
-  }, [client, access, forget, isClosed, ready, refreshSnoozed, draftStore, playAttention]);
+  }, [
+    client,
+    access,
+    forget,
+    isClosed,
+    ready,
+    refreshSnoozed,
+    draftStore,
+    playAttention,
+    refreshWorkspaceTabs,
+  ]);
 
   useEffect(() => {
     if (watched !== active) {

@@ -110,6 +110,8 @@ window.fetch = async (input, init) => {
     notice();
     return new Response(null, { status: 204 });
   }
+  if (path === "/api/workspace/tabs")
+    return Response.json({ revision: 0, tabs: [sessionId], pinnedCount: 0 });
   if (path === "/api/sessions") return Response.json({ sessionIds: [sessionId], nextCursor: null });
   if (path === "/api/sessions/snoozed")
     return Response.json({ now: new Date().toISOString(), sessions: [] });

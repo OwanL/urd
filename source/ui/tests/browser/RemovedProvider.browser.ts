@@ -45,6 +45,8 @@ void test("a removed connection cannot send until its same-label replacement is 
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     switch (path) {
+      case "/api/workspace/tabs":
+        return route.fulfill({ json: { revision: 0, tabs: [sessionId], pinnedCount: 0 } });
       case "/api/sessions":
         return route.fulfill({ json: { sessionIds: [sessionId], nextCursor: null } });
       case "/api/sessions/snoozed":

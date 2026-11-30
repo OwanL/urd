@@ -3,7 +3,6 @@ import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
 import { RequestError } from "../http/RequestError.ts";
 import { errorMessage } from "../http/ErrorMessages.ts";
-import { reorderWorkspaceTab, toggleWorkspaceTabPin } from "./WorkspaceTabs.ts";
 import { mergeWorkspaceSessions } from "./WorkspaceState.ts";
 import type { SessionIdPage } from "../sessions/SessionIdPage.ts";
 import type { PersistedWorkspace } from "./usePersistedWorkspace.ts";
@@ -54,22 +53,6 @@ export function useWorkspaceNavigation(
       access.save({ ...mergeWorkspaceSessions(workspace, [id]), activeId: id });
     },
     [access, isClosed, isSnoozed],
-  );
-  const reorder = useCallback(
-    (id: string, beforeId: string | null) => {
-      const workspace = access.read();
-      const next = reorderWorkspaceTab(workspace, id, beforeId);
-      if (next !== workspace) access.save(next);
-    },
-    [access],
-  );
-  const togglePin = useCallback(
-    (id: string) => {
-      const workspace = access.read();
-      const next = toggleWorkspaceTabPin(workspace, id);
-      if (next !== workspace) access.save(next);
-    },
-    [access],
   );
 
   useEffect(() => {
@@ -152,8 +135,6 @@ export function useWorkspaceNavigation(
     error,
     open,
     forget,
-    reorder,
-    togglePin,
     lastUsedSelection,
   };
 }

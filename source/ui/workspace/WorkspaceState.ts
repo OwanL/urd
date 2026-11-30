@@ -5,7 +5,6 @@ import type { ChatState } from "../chat/ChatState.ts";
 export interface WorkspaceState {
   version: 8;
   tabs: string[];
-  tabPins?: { version: 1; ids: string[] };
   activeId: string | null;
   chats: Record<string, ChatState>;
   lastSelection: LlmSelection | null;
@@ -66,22 +65,21 @@ export function removeWorkspaceSessions(
     chats,
     tabs,
     activeId,
-    ...(state.tabPins && {
-      tabPins: { version: 1, ids: state.tabPins.ids.filter((id) => !removed.has(id)) },
-    }),
   };
 }
 
 export function decodeWorkspace(raw: string): WorkspaceState {
   const saved: unknown = JSON.parse(raw);
   if (!isWorkspace(saved)) throw new TypeError("Invalid saved workspace.");
-  // Pins have their own version: an absent or incompatible pin record must not discard drafts.
-  const { tabPins, ...state } = saved;
+  // Old browser pins are not imported into the shared layout. Local drafts still load.
+  const { version, tabs, activeId, lastSelection, chats } = saved;
   return {
-    ...state,
-    ...(isTabPins(tabPins, state.tabs) && { tabPins }),
+    version,
+    tabs,
+    activeId,
+    lastSelection,
     chats: Object.fromEntries(
-      Object.entries(state.chats).map(([id, chat]) => [
+      Object.entries(chats).map(([id, chat]) => [
         id,
         {
           ...chat,
@@ -106,27 +104,11 @@ export function decodeWorkspace(raw: string): WorkspaceState {
 }
 
 export function encodeWorkspace(state: WorkspaceState): string {
-  if (!isWorkspace(state) || (state.tabPins !== undefined && !isTabPins(state.tabPins, state.tabs)))
-    throw new TypeError("Invalid workspace.");
+  if (!isWorkspace(state)) throw new TypeError("Invalid workspace.");
   return JSON.stringify(state);
 }
 
-function isTabPins(
-  value: unknown,
-  tabs: readonly string[],
-): value is NonNullable<WorkspaceState["tabPins"]> {
-  return (
-    isRecord(value) &&
-    value.version === 1 &&
-    Array.isArray(value.ids) &&
-    value.ids.length <= tabs.length &&
-    value.ids.every((id, index) => id === tabs[index])
-  );
-}
-
-function isWorkspace(
-  value: unknown,
-): value is Omit<WorkspaceState, "tabPins"> & { tabPins?: unknown } {
+function isWorkspace(value: unknown): value is WorkspaceState {
   if (
     !isRecord(value) ||
     value.version !== 8 ||

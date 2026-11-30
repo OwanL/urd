@@ -133,11 +133,13 @@ public sealed class ModelSelectorTests {
           new(null, "synthetic-copilot-access", "synthetic-github-access", null, DateTimeOffset.UtcNow.AddHours(1), []));
       Assert.True(store.Providers.SaveCatalog(connection.Id, state.Generation, new(connection.Id, DateTimeOffset.UtcNow, [
         new("null-api", "Missing protocol"),
+        new("invalid-api", "Invalid protocol", Api: (LlmApi)999),
         new("chat-model", "Chat", Api: LlmApi.OpenAIChatCompletions),
         new("messages-model", "Messages", Api: LlmApi.AnthropicMessages)
       ])));
       var preferences = new PreferenceManager(store);
-      preferences.SetBucketModels(ModelBucket.Small, [new(connection.Id, "null-api"), new(connection.Id, "chat-model")]);
+      preferences.SetBucketModels(ModelBucket.Small,
+          [new(connection.Id, "null-api"), new(connection.Id, "invalid-api"), new(connection.Id, "chat-model")]);
       preferences.SetModelChoice(AuxiliaryModelPurpose.Skills, ModelChoice.ForModel(connection.Id, "messages-model"));
       var selector = new ModelSelector(manager);
       LlmSelection configured = await selector.ResolveAsync(AuxiliaryModelPurpose.Skills, preferences.Read());
@@ -150,8 +152,76 @@ public sealed class ModelSelectorTests {
       Assert.Equal(bucket, subagent);
       Assert.All(new[] { configured, bucket, subagent }, selection => Assert.Equal(connection, selection.Connection));
       Assert.Equal(LlmApi.OpenAIResponses, connection.Api);
+      preferences.SetModelChoice(AuxiliaryModelPurpose.Skills, ModelChoice.ForModel(connection.Id, "invalid-api"));
+      await Assert.ThrowsAsync<AuxiliaryModelUnavailableException>(() =>
+          selector.ResolveAsync(AuxiliaryModelPurpose.Skills, preferences.Read()));
     } finally {
       await CloseAsync(manager);
+    }
+  }
+
+  [Fact]
+  public async Task BucketCandidatesSkipStaleDisconnectedAndRemovedAssignmentsWithoutChangingPreferences() {
+    using var database = new TemporaryDatabase();
+    Guid availableId;
+    Guid disconnectedId;
+    Guid removedId;
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      var manager = CreateManager(store, "assigned", "other");
+      try {
+        ProviderConnection available = await AddConnectionAsync(manager, "available");
+        ProviderConnection disconnected = await manager.AddCustomAsync(new("disconnected", LlmApi.OpenAIResponses,
+            new Uri("https://fixture.invalid/v1"), AuthenticationMethod.ApiKey));
+        await manager.SetApiKeyAsync(disconnected, "synthetic-key");
+        await manager.RefreshModelCatalogAsync(disconnected.Id);
+        ProviderConnection removed = await AddConnectionAsync(manager, "removed");
+        availableId = available.Id;
+        disconnectedId = disconnected.Id;
+        removedId = removed.Id;
+        var preferences = new PreferenceManager(store);
+        preferences.SetBucketModels(ModelBucket.Small, [new(availableId, "stale"), new(disconnectedId, "assigned"),
+            new(removedId, "assigned"), new(availableId, "assigned", "low"), new(availableId, "other")]);
+        preferences.SetModelChoice(AuxiliaryModelPurpose.Tools, ModelChoice.ForModel(disconnectedId, "assigned"));
+        await manager.DisconnectAsync(disconnectedId);
+        await manager.RemoveAsync(removedId);
+        var selector = new ModelSelector(manager);
+        UserPreferences saved = preferences.Read();
+
+        IReadOnlyList<LlmSelection> selections = await selector.ListBucketSelectionsAsync(ModelBucket.Small, saved, null, default);
+        Assert.Equal(2, selections.Count);
+        Assert.Equal(new[] { "assigned", "other" }, selections.Select(item => item.ModelId).Order().ToArray());
+        Assert.All(selections, item => Assert.Equal(availableId, item.Connection.Id));
+        Assert.Equal("low", Assert.Single(selections, item => item.ModelId == "assigned").ReasoningEffort);
+        Assert.Empty(await selector.ListBucketSelectionsAsync(ModelBucket.Small, saved, [disconnectedId, removedId], default));
+        await Assert.ThrowsAsync<AuxiliaryModelUnavailableException>(() => selector.ResolveAsync(AuxiliaryModelPurpose.Tools, saved));
+        preferences.SetModelChoice(AuxiliaryModelPurpose.Skills, ModelChoice.ForModel(removedId, "assigned"));
+        await Assert.ThrowsAsync<AuxiliaryModelUnavailableException>(() =>
+            selector.ResolveAsync(AuxiliaryModelPurpose.Skills, preferences.Read()));
+        Assert.Equal(5, preferences.Read().ModelChoices.Small.Count);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            selector.ListBucketSelectionsAsync(ModelBucket.Small, saved, null, cancelled.Token));
+      } finally {
+        await CloseAsync(manager);
+      }
+    }
+
+    using (UrdStore reopened = UrdStore.Open(database.Path)) {
+      var manager = CreateManager(reopened, "assigned", "other");
+      try {
+        var preferences = new PreferenceManager(reopened);
+        var selector = new ModelSelector(manager);
+        IReadOnlyList<LlmSelection> selections = await selector.ListBucketSelectionsAsync(
+            ModelBucket.Small, preferences.Read(), null, default);
+        Assert.Equal(2, selections.Count);
+        Assert.All(selections, item => Assert.Equal(availableId, item.Connection.Id));
+        Assert.Equal(5, preferences.Read().ModelChoices.Small.Count);
+        await Assert.ThrowsAsync<AuxiliaryModelUnavailableException>(() =>
+            selector.ResolveAsync(AuxiliaryModelPurpose.Tools, preferences.Read()));
+      } finally {
+        await CloseAsync(manager);
+      }
     }
   }
 

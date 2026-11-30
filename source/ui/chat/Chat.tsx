@@ -74,6 +74,7 @@ interface ChatProps {
   refresh: number;
   browserRefresh: number;
   notice: string | null;
+  transcriptRemoval: { readonly boot: string; readonly version: number } | null;
   questionsNotice: string | null;
   tailExtent: TranscriptTailExtent | null;
   draftStore?: ToolDraftStore | undefined;
@@ -117,6 +118,7 @@ export function Chat({
   refresh,
   browserRefresh,
   notice,
+  transcriptRemoval,
   questionsNotice,
   tailExtent,
   draftStore,
@@ -353,6 +355,7 @@ export function Chat({
           history={history}
           historyRevision={snapshot?.historyRevision ?? null}
           notice={notice}
+          transcriptRemoval={transcriptRemoval}
           tailExtent={tailExtent}
           draftStore={draftStore}
           sessionId={sessionId}

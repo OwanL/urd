@@ -24,6 +24,7 @@ interface VirtualTranscriptProps {
   sessionId: string;
   historyRevision: number | null;
   notice: string | null;
+  transcriptRemoval: { readonly boot: string; readonly version: number } | null;
   tailExtent?: TranscriptTailExtent | null;
   visible: boolean;
   modelNames?: ReadonlyMap<string, string> | undefined;
@@ -42,6 +43,7 @@ export function VirtualTranscript({
   sessionId,
   historyRevision,
   notice,
+  transcriptRemoval,
   tailExtent = null,
   visible,
   modelNames,
@@ -82,6 +84,7 @@ export function VirtualTranscript({
     sessionId,
     historyRevision,
     notice,
+    transcriptRemoval,
     tailExtent,
     visible,
     navigation,

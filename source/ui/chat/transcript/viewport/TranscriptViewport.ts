@@ -124,7 +124,11 @@ export class TranscriptViewport {
     if (next.historyRevision < this.geometry.historyRevision) return this.updateResult(0);
 
     const revisionChanged = next.historyRevision !== this.geometry.historyRevision;
-    if (!revisionChanged && next.positionVersion <= this.geometry.positionVersion)
+    if (
+      !revisionChanged &&
+      (next.positionVersion < this.geometry.positionVersion ||
+        (next.positionVersion === this.geometry.positionVersion && !structural))
+    )
       return this.updateResult(0);
 
     const oldAnchorTop =

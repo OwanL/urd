@@ -22,6 +22,7 @@ export function applyTranscriptWindow(
   seekFraction: number,
   scrollport: HTMLElement | null,
   restore: WindowAnchorRestore,
+  removed = false,
 ): { adjustment: number; resetAdjustment: boolean } | null {
   const previous = model.snapshot();
   if (
@@ -33,7 +34,7 @@ export function applyTranscriptWindow(
 
   const revisionChanged = geometry.historyRevision !== previous.historyRevision;
   if (revisionChanged) restore.cancelWidthRestore();
-  const structuralChange = revisionChanged || geometry.positionVersion > previous.positionVersion;
+  const structuralChange = revisionChanged || removed || geometry.entryCount < previous.entryCount;
   const fallbackTarget =
     structuralChange && !previous.followsLatest ? (next.target ?? next.entries[0]?.position) : null;
   const fallback: TranscriptViewportAnchor | null = fallbackTarget
@@ -51,7 +52,9 @@ export function applyTranscriptWindow(
     ? model.updateGeometry(geometry, fallback)
     : structuralChange
       ? model.updateGeometry(geometry, fallback, true)
-      : model.refreshGeometryWindow(geometry);
+      : geometry.positionVersion > previous.positionVersion
+        ? model.updateGeometry(geometry)
+        : model.refreshGeometryWindow(geometry);
   if (revisionChanged) restore.discardRestoreForOtherRevision(geometry.historyRevision);
 
   if (seekFraction >= 0.999 && previous.followsLatest) {

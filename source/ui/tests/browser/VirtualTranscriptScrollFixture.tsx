@@ -106,6 +106,7 @@ render(
       streamId={null}
       historyRevision={1}
       notice={null}
+      transcriptRemoval={null}
       visible
       client={client}
       display={display}

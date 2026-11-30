@@ -15,6 +15,7 @@ internal sealed class SessionNotifications(Guid sessionId) {
   internal Lock ToolDraftGate { get; } = new();
   private long version;
   private long structureVersion;
+  private long transcriptRemovalVersion;
   private long questionsVersion;
   private long nextObserverId;
   private string? currentStatus;
@@ -117,12 +118,14 @@ internal sealed class SessionNotifications(Guid sessionId) {
   }
 
   internal void Publish(string status, string? publishedTitle, bool pendingUserQuestion, bool questionsChanged,
-      TranscriptTailExtent? tailExtent) {
+      TranscriptTailExtent? tailExtent, bool transcriptRemoved) {
     version = checked(version + 1);
     bool metadataChanged = currentStatus != status || publishedTitle is not null
         || hasPendingUserQuestion != pendingUserQuestion;
     if (questionsChanged)
       questionsVersion = version;
+    if (transcriptRemoved)
+      transcriptRemovalVersion = version;
     if (tailExtent is null || metadataChanged || questionsChanged)
       structureVersion = version;
     if (observers.IsEmpty)
@@ -139,8 +142,9 @@ internal sealed class SessionNotifications(Guid sessionId) {
     }
   }
 
-  // Every notice carries both watermarks: coalescing across a structural or question change
+  // Every notice carries the watermarks: coalescing across a structural, removal or question change
   // must not erase the need to reconcile that state before consuming a later text extent.
   private SessionChange ReadChange(TranscriptTailExtent? tailExtent = null) => new(sessionId, version,
-      StructureVersion: structureVersion, QuestionsVersion: questionsVersion, TailExtent: tailExtent);
+      StructureVersion: structureVersion, QuestionsVersion: questionsVersion, TailExtent: tailExtent,
+      TranscriptRemovalVersion: transcriptRemovalVersion);
 }

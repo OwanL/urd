@@ -16,6 +16,7 @@ interface PositionWindowOptions {
   sessionId: string;
   historyRevision: number | null;
   notice: string | null;
+  transcriptRemoval: { readonly boot: string; readonly version: number } | null;
   visible: boolean;
   documentInactive: boolean;
   root: HTMLDivElement | null;
@@ -28,6 +29,7 @@ interface PositionWindowOptions {
     initial: boolean,
     finishRead: (accepted: boolean) => void,
     notice: string | null,
+    transcriptRemoval: { readonly boot: string; readonly version: number } | null,
   ) => void;
   onSuspended: () => void;
 }
@@ -38,6 +40,7 @@ export function usePositionWindow({
   sessionId,
   historyRevision,
   notice,
+  transcriptRemoval,
   visible,
   documentInactive,
   root,
@@ -63,8 +66,8 @@ export function usePositionWindow({
   const activeRead = useRef<Promise<TranscriptPositionWindow | null> | null>(null);
   const pendingSeek = useRef(false);
   const lastSeekStarted = useRef(Number.NEGATIVE_INFINITY);
-  const latest = useRef({ historyRevision, visible, notice });
-  latest.current = { historyRevision, visible, notice };
+  const latest = useRef({ historyRevision, visible, notice, transcriptRemoval });
+  latest.current = { historyRevision, visible, notice, transcriptRemoval };
 
   const clearSeekTimer = useCallback(() => {
     if (seekTimer.current === null) return;
@@ -133,7 +136,7 @@ export function usePositionWindow({
 
   const readWindow = useCallback(
     async (target: TranscriptPositionTarget, fraction: number) => {
-      const { historyRevision: revision, visible, notice } = latest.current;
+      const { historyRevision: revision, visible, notice, transcriptRemoval } = latest.current;
       if (suspended.current || !visible || revision === null) return;
 
       clearSeekTimer();
@@ -151,7 +154,7 @@ export function usePositionWindow({
           pendingSeek.current = true;
           return;
         }
-        setWindow(next, fraction, !initialized.current, finishRead, notice);
+        setWindow(next, fraction, !initialized.current, finishRead, notice, transcriptRemoval);
         if (moved)
           pendingSeek.current = !windowCoversFraction(
             next,

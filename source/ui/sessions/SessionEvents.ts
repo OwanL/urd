@@ -25,6 +25,7 @@ export type AttentionKind = "question" | "completion";
 export interface SessionChangeDetails {
   readonly structureNotice: string;
   readonly questionsNotice: string;
+  readonly transcriptRemoval: { readonly boot: string; readonly version: number } | null;
   readonly tailExtent: TranscriptTailExtent | null;
 }
 
@@ -321,7 +322,7 @@ export class SessionEvents {
       const formatNotice = (version: number) =>
         `${this.connectionNumber}:${event.boot}:${version}:${registration.number}`;
       const notice = formatNotice(event.version);
-      const { structureVersion, questionsVersion, tailExtent } = event;
+      const { structureVersion, questionsVersion, transcriptRemovalVersion, tailExtent } = event;
       const trusted =
         isWatermark(structureVersion, event.version) &&
         isWatermark(questionsVersion, structureVersion) &&
@@ -330,6 +331,9 @@ export class SessionEvents {
         notice,
         structureNotice: trusted ? formatNotice(structureVersion) : notice,
         questionsNotice: trusted ? formatNotice(questionsVersion) : notice,
+        transcriptRemoval: isWatermark(transcriptRemovalVersion, event.version)
+          ? { boot: event.boot, version: transcriptRemovalVersion }
+          : null,
         tailExtent: trusted ? (tailExtent ?? null) : null,
       };
       if (!registration.acknowledged || !registration.statuses.has(event.session)) {

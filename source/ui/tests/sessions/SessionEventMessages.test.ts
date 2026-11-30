@@ -329,31 +329,55 @@ void test("keeps structural and question watermarks when text extents coalesce",
     throughSegment: 8,
     weight: 500,
   };
-  send("change", { version: 2, structureVersion: 2, questionsVersion: 2 });
-  send("change", { version: 7, structureVersion: 2, questionsVersion: 2, tailExtent: tail });
+  send("change", {
+    version: 2,
+    structureVersion: 2,
+    questionsVersion: 2,
+    transcriptRemovalVersion: 0,
+  });
+  send("change", {
+    version: 7,
+    structureVersion: 2,
+    questionsVersion: 2,
+    transcriptRemovalVersion: 0,
+    tailExtent: tail,
+  });
   send("status", { version: 7, status: "running", hasPendingUserQuestion: true });
   await waitFor(() => seen.length === 1);
   send("change", {
     version: 8,
-    structureVersion: 2,
+    transcriptRemovalVersion: 7,
+    structureVersion: 7,
     questionsVersion: 2,
     tailExtent: { ...tail, weight: 520 },
   });
   // A malformed delta must fall back to an ordinary invalidation.
   send("change", {
     version: 9,
+    transcriptRemovalVersion: 8,
     structureVersion: 2,
     questionsVersion: 2,
     tailExtent: { ...tail, weight: -1 },
   });
   await waitFor(() => seen.length === 3);
   assert.deepEqual(seen, [
-    { structureNotice: "1:b:2:1", questionsNotice: "1:b:2:1", tailExtent: tail },
     {
       structureNotice: "1:b:2:1",
       questionsNotice: "1:b:2:1",
+      transcriptRemoval: { boot: "b", version: 0 },
+      tailExtent: tail,
+    },
+    {
+      structureNotice: "1:b:7:1",
+      questionsNotice: "1:b:2:1",
+      transcriptRemoval: { boot: "b", version: 7 },
       tailExtent: { ...tail, weight: 520 },
     },
-    { structureNotice: "1:b:9:1", questionsNotice: "1:b:9:1", tailExtent: null },
+    {
+      structureNotice: "1:b:9:1",
+      questionsNotice: "1:b:9:1",
+      transcriptRemoval: { boot: "b", version: 8 },
+      tailExtent: null,
+    },
   ]);
 });

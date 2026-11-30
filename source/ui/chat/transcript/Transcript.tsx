@@ -49,6 +49,7 @@ export interface TranscriptProps {
   draftStore?: ToolDraftStore | undefined;
   historyRevision?: number | null;
   notice?: string | null;
+  transcriptRemoval?: { readonly boot: string; readonly version: number } | null;
   tailExtent?: TranscriptTailExtent | null;
   display?: TranscriptDisplay | undefined;
   streamId?: string | null;
@@ -90,6 +91,7 @@ export function Transcript(props: TranscriptProps) {
         sessionId={props.sessionId}
         historyRevision={props.historyRevision ?? props.history?.historyRevision ?? null}
         notice={props.notice ?? null}
+        transcriptRemoval={props.transcriptRemoval ?? null}
         tailExtent={props.tailExtent ?? null}
         visible={props.visible}
         modelNames={props.modelNames}

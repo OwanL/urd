@@ -41,6 +41,7 @@ interface TranscriptViewportOptions {
   sessionId: string;
   historyRevision: number | null;
   notice: string | null;
+  transcriptRemoval: { readonly boot: string; readonly version: number } | null;
   tailExtent: TranscriptTailExtent | null;
   visible: boolean;
   navigation: TranscriptNavigationState | undefined;
@@ -53,6 +54,7 @@ export function useTranscriptViewport({
   sessionId,
   historyRevision,
   notice,
+  transcriptRemoval,
   tailExtent,
   visible,
   navigation,
@@ -67,6 +69,7 @@ export function useTranscriptViewport({
   const hasWindow = positionWindow !== null;
   const positionWindowRef = useRef<TranscriptPositionWindow | null>(null);
   const appliedNotice = useRef<string | null>(null);
+  const appliedRemoval = useRef<{ readonly boot: string; readonly version: number } | null>(null);
   const [resync, setResync] = useState<{ notice: string; historyRevision: number | null } | null>(
     null,
   );
@@ -184,7 +187,13 @@ export function useTranscriptViewport({
       initial: boolean,
       finishRead: (accepted: boolean) => void,
       readNotice: string | null,
+      readRemoval: { readonly boot: string; readonly version: number } | null,
     ) => {
+      const removed =
+        readRemoval !== null &&
+        appliedRemoval.current !== null &&
+        readRemoval.boot === appliedRemoval.current.boot &&
+        readRemoval.version > appliedRemoval.current.version;
       const geometry = transcriptViewportGeometry(sessionId, next, layoutProfile);
       let model = viewport.current;
       let adjustment = 0;
@@ -210,6 +219,7 @@ export function useTranscriptViewport({
           seekFraction,
           scroll.current,
           windowRestore,
+          removed,
         );
         if (!applied) {
           finishRead(false);
@@ -219,12 +229,9 @@ export function useTranscriptViewport({
       }
       updateSelection();
       appliedNotice.current = readNotice;
+      appliedRemoval.current = readRemoval;
       const previous = positionWindowRef.current;
-      if (
-        previous &&
-        (next.state.historyRevision !== previous.state.historyRevision ||
-          next.state.positionVersion !== previous.state.positionVersion)
-      )
+      if (previous && (next.state.historyRevision !== previous.state.historyRevision || removed))
         setStructuralVersion((version) => version + 1);
       positionWindowRef.current = next;
       setPositionWindow(next);
@@ -330,6 +337,7 @@ export function useTranscriptViewport({
     sessionId,
     historyRevision,
     notice: positionNotice,
+    transcriptRemoval,
     visible,
     documentInactive,
     root,

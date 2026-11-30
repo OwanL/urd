@@ -441,6 +441,9 @@ export function Workspace({
                   ? ((transcript ? events.change?.structureNotice : events.change?.notice) ?? null)
                   : null
               }
+              transcriptRemoval={
+                id === activeId ? (events.change?.transcriptRemoval ?? null) : null
+              }
               questionsNotice={id === activeId ? (events.change?.questionsNotice ?? null) : null}
               tailExtent={id === activeId ? (events.change?.tailExtent ?? null) : null}
               draftStore={id === activeId && !inspected ? events.draftStore : undefined}

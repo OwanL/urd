@@ -57,6 +57,7 @@ function Fixture() {
     sessionId: "session",
     historyRevision: 1,
     notice: null,
+    transcriptRemoval: null,
     visible: true,
     documentInactive: false,
     root,

@@ -23,9 +23,6 @@ bucket and directory recovery.
 
 The workspace has closable, reorderable tabs, transcript, model and reasoning
 selectors, one contextual play/stop control and integrated [provider settings](../features/providers.md).
-Model and reasoning remain separate text buttons with independent menus. Their composer triggers
-use 32px desktop targets, muted chevrons and no background at rest; hover, keyboard focus and
-an open menu highlight only the active control. Coarse-pointer targets remain 38px.
 Tabs take the header's remaining width beside New chat, Settings and Snoozed chats. Each tab fits within
 its scroll strip; activation, title changes and strip resizing reveal the active tab without fighting
 a drag. Tabs have a preferred width of 180px and truncate long titles.

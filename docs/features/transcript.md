@@ -113,6 +113,125 @@ fidelity, navigation, explicit reference expansion, unavailable fallback, respon
 resource release. Never dereference arbitrary path-like text or imply a referenced file was
 sent to the model.
 
+## Scroll, fetch and memory audit (2026-11-30)
+
+**Finding:** the bounded history is worth keeping. Two different scheduling decisions can leave
+readers looking at empty space: position reads wait for scrolling to stop, and formatted bodies
+are discarded close to the viewport and must be fetched again. A larger server cache alone
+would fix neither.
+
+### What is fetched and retained
+
+- On normal startup, open tabs receive lightweight status events. The active primary chat waits
+  for a watch notice, reads a snapshot, then uses its history revision to locate an indexed
+  position window (up to 60 entry descriptors, not message bodies) at the tail or saved anchor.
+  Subsequent change notices refresh the active view.
+  Scrolling within covered metadata needs no new position read. See
+  [Chat](../../source/ui/chat/Chat.tsx) and [position reads](../../source/ui/chat/transcript/reading/usePositionWindow.ts).
+- Row shells extend one viewport above and below the screen. A text body starts closer in, at
+  160 px. Its ordinary first formatted text requires **open → locate → pieces**, sequentially;
+  larger windows can need more pages or context. Source-anchor mapping and lease release are
+  separate requests. Application API reads use `no-store`; a hit in the server's derived Markdown
+  cache skips parsing, **not** the browser round trips. Without a saved cursor, the first page is
+  near the message end; a gap *inside* a long reply triggers a read only once visible. See
+  [RichMessageBody](../../source/ui/chat/transcript/RichMessageBody.tsx) and
+  [initial window preparation](../../source/ui/markdown-rendering/windowing/MarkdownWindowPreparation.ts).
+- Crossing back outside that same 160 px margin normally releases the formatted body. Its host
+  can preserve height, not readable text. Three recent chats, including the active one, normally
+  retain their views. Paused Markdown can keep its DOM and lease; focus, selection and uploads
+  can retain additional panels. The 256-piece target is per message window, not a tab-wide byte
+  ceiling. Only navigation state, not a durable body cache, is needed for restoration.
+- Ordinary tool rows use labels; inspection requests a preview, not full output. Agent exchanges
+  also fetch a preview to show the conversation inline. A bounded preview does not bound all
+  server work: [ToolTranscriptPreview](../../source/backend/harness/storage/tools/ToolTranscriptPreview.cs)
+  still reads through the input and model-facing output text to determine its length. Pasted user
+  images reserve their aspect ratio but start fetching only on intersection; leaving view or
+  pausing revokes the URL. Managed assistant images begin within 160 px and decode before
+  replacing alt text. External Markdown URLs are not automatically fetched by this renderer.
+- The server shares identical Markdown generations. Its limits are **64 entries, 384 MiB of
+  accounted retention, 32 pending keys and 64 leases** across clients, not preallocation or a
+  process memory cap. A miss assembles the whole message before parsing; transient strings, parse
+  trees and unpublished indexes on the two workers are outside that budget. Even a hit first
+  reconstructs a position window of up to 60 descriptors to validate *one* message. See
+  [open](../../source/backend/markdown-rendering/MessageMarkdownService.cs),
+  [position lookup](../../source/backend/harness/storage/transcript/TranscriptPositionReader.cs)
+  and [configured limits](../../source/hosting/server/Program.cs).
+
+### Measured behavior
+
+Two browser probes used the checkout's real rendering code in headless Chromium and synthetic
+sources. Times are DOM/layout observations sampled at animation frames, not pixel timestamps.
+
+| Action | Result |
+| --- | --- |
+| Seek through 2,400 fixed-weight rows, instant 60-row position pages, immediate text bodies | One distant jump took 105 ms to show an intersecting row. Moving the position every frame for 30 frames produced **no intersecting row in all 30 samples** and **no new position request during movement**. Rows returned 104–117 ms after the last move (three runs; 587–600 ms empty in total). The 75 ms trailing debounce is on the critical path even without network or parsing. |
+| Scroll an evicted one-line prompt into a 300 px viewport, five trials per condition | With 20 ms injected at each of open, locate and first piece, 20 px/frame showed no blank frames; 100 px/frame showed **three** (~50 ms); jumping straight into view showed **five** (~83 ms). With no delay the jump still showed two blank frames. Five reversals that stayed within the warm margin needed no reopen and had no blank samples. |
+
+A separate loopback trial used the production UI bundle built from `99813260`, the pre-existing
+16:35 Release backend (not rebuilt at that revision), a fresh `ServerProcess` profile and
+`LocalModelServer`. One chat held 15 short prompt/reply pairs with Markdown paragraphs; three
+other chats were empty. No live accounts, user transcripts or obsolete database seed were used.
+Timing was from a tab click to the first animation-frame sample with the final reply's row
+intersecting the viewport and its final marker in the DOM. This measures *time to the wanted
+reply*, not how long the entire screen was blank. Request counts include 650 ms of drain.
+
+| Action | Observed in three complete tab-cycle trials, each with a fresh profile |
+| --- | --- |
+| First visit to populated chat | **447, 548 and 980 ms; 56 API requests**. Twelve lease opens, twelve locates and twelve piece reads; seven leases released during settling. One captured position response was 32,646 encoded body bytes. |
+| Return while retained | **28–50 ms**, but 11–33 API requests: two returns reused the bodies, another reopened five. Retention helped first readability; it did not guarantee a network-free return. |
+| Return after three other chats evicted it | **199–302 ms; 57–58 API requests**, including twelve opens. The backend had already served the same content. |
+
+Streaming was also request-heavy. The loopback model sent 4,000 ASCII bytes in 40 chunks, 100 ms
+apart, with no user questions. In three runs that displayed the last marker, the browser started
+**358–376 API requests in 4.9–5.1 s**, including the 650 ms drain. There were 34–36 reads apiece
+of snapshot, position window and pending questions. The rest included Markdown opens, pages,
+source-anchor lookups and releases. The [question panel](../../source/ui/chat/ask-user/UserQuestions.tsx)
+refreshes on the general session notice, even when only output changed. In two other runs the
+last marker was not observed within 10–12 s. A follow-up saw a completed run but only the prefix
+through paragraph 29 in the DOM. That is not evidence of lost content: follow position and
+virtualized page boundaries were not established in those two runs. Commit-to-paint latency
+remains unqualified.
+
+Memory samples below cover the **whole application in this fixture**, not the cost of a message.
+Windows working sets sum the processes in each owned tree (four browser, two backend; shared
+pages can count twice). The JS column is page heap after explicit diagnostic GC, not total
+renderer memory. Working sets were sampled before that phase's GC.
+
+| State | Chromium working set | Backend working set | Page JS heap |
+| --- | ---: | ---: | ---: |
+| Empty chat active, history already seeded | 238–240 MiB | 128–135 MiB | 3.3 MiB |
+| After first populated view | 260–261 MiB | 138–141 MiB | 4.3 MiB |
+| After populated view was evicted, three empty panels retained | 265–267 MiB | 141–143 MiB | 4.4 MiB |
+
+Eviction released leases but did not immediately lower the working set. These small, short runs
+do not establish a leak, a per-tab budget or a peak for image-heavy sessions or huge replies.
+
+### Recommended order
+
+1. **Fix uncovered scrolling first.** Start a seek when coverage is lost; keep one read in flight
+   and coalesce subsequent moves to the newest target. Prefetch adjacent metadata before the
+   edge. Verify that continuous movement cannot starve reads or publish stale windows. Preserve
+   the source anchor; never fill a distant jump with messages from the wrong position.
+2. **Reduce the work before first readable text.** Resolve a single revision-fenced descriptor
+   without materializing its neighbors. Return the requested anchor's initial bounded piece page
+   with the lease when possible. Prioritize visible bodies over speculative ones. Keep later
+   pages lazy and keep the previous consistent generation visible during streaming.
+3. **Stop refreshing unrelated state per output change.** Distinguish question, status, position
+   and text-extent changes. Coalesce reads of the same version and refresh only the changed tail
+   when the active window still covers it. Keep full reconciliation on reconnect and on history
+   edits. Verify final-text visibility and follow intent across a Markdown page boundary.
+4. **Separate warming from eviction.** Warm in the scroll direction (also within a long message),
+   but don't discard immediately on reversal. Trial a small recent-body cache with limits on
+   bytes, concurrent opens and leases; keep hidden panels from starting speculative work. Give
+   decoded images a separate budget. Size these from scroll traces, not by doubling the existing
+   constants. Maintain focus/selection pins and source-based geometry.
+
+Recheck with the same jump, reversal, retained and evicted return cases. Track frames with no
+readable rows **and** anchor displacement; request counts and bytes; active leases; JS heap and
+process working sets after repeated cycles. Include a slow link, a long code/table reply and
+images before picking a memory budget. A finite cache cannot guarantee an instant first frame
+at an arbitrary unseen location; ordinary scrolling and short reversals should not expose blanks.
+
 ## Remaining qualification
 
 Measure browser and backend separately and end to end on representative long mixed sessions,

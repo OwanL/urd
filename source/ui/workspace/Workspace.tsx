@@ -133,7 +133,8 @@ export function Workspace({
   };
   const settingsAnchor = useRef<HTMLButtonElement>(null);
   const newChatButton = useRef<HTMLButtonElement>(null);
-  const { lastSelection, chats } = workspace.state;
+  const { lastSelection, chats, tabPins } = workspace.state;
+  const pinnedTabs = useMemo(() => new Set(tabPins?.ids), [tabPins]);
   // Keep the saved chat intact until closure is confirmed; only hide it from the live view.
   const { closing, unconfirmedCloses } = commandState;
   const tabs = useMemo(() => {
@@ -241,6 +242,7 @@ export function Workspace({
           tabs={tabs.map((id) => ({
             id,
             title: chats[id]?.title ?? "Chat",
+            pinned: pinnedTabs.has(id),
             status: events.statuses[id],
             knownStatus: events.knownStatuses[id],
             questionStatus: events.questionStatuses[id],
@@ -261,6 +263,7 @@ export function Workspace({
           onClose={closeTab}
           onSnooze={(id, until) => snoozed.change(id, { until })}
           onReorder={navigation.reorder}
+          onTogglePin={navigation.togglePin}
           emptyFocusTarget={newChatButton}
         />
         <IconButton

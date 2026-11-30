@@ -74,6 +74,7 @@ export function useSubagentMenu() {
 export function SubagentMenu({
   target: { rootId, anchor, explicit },
   title,
+  pinned,
   modelOptions,
   load,
   onOpen,
@@ -83,6 +84,7 @@ export function SubagentMenu({
 }: {
   target: MenuTarget;
   title: string;
+  pinned: boolean;
   modelOptions: readonly Pick<ModelOption, "modelId" | "modelLabel">[] | undefined;
   load: (rootId: string, signal: AbortSignal) => Promise<readonly LiveSubagent[]>;
   onOpen: (rootId: string, path: readonly SubagentLink[]) => void;
@@ -137,7 +139,7 @@ export function SubagentMenu({
       onClose={onClose}
     >
       <div onPointerEnter={onStay} onPointerLeave={onLeave}>
-        {paths.length > 0 && <div class="tab-subagent-head">Live agents</div>}
+        {paths.length > 0 && <div class="tab-subagent-head">{pinned ? title : "Live agents"}</div>}
         {paths.map((path) => {
           const agent = path.at(-1)!;
           const branches = path.slice(1, maxVisibleBranches + 1);

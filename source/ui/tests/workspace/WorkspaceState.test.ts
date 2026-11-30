@@ -15,7 +15,9 @@ import {
   emptyWorkspace,
   encodeWorkspace,
   mergeWorkspaceSessions,
+  removeWorkspaceSessions,
 } from "../../workspace/WorkspaceState.ts";
+import { reorderWorkspaceTab, toggleWorkspaceTabPin } from "../../workspace/WorkspaceTabs.ts";
 import type { WorkspaceState } from "../../workspace/WorkspaceState.ts";
 import type { LlmSelection } from "../../providers/LlmSelection.ts";
 import type { SessionSnapshot } from "../../sessions/SessionSnapshot.ts";
@@ -157,6 +159,50 @@ void test("session discovery appends missing tabs without changing the local wor
   assert.equal(next.chats[reopened], before.chats[reopened]);
   assert.deepEqual(next.chats.older, newChat(null));
   assert.equal(mergeWorkspaceSessions(next, next.tabs), next);
+});
+
+void test("pins reorder only the strip, survive reload, and disappear on confirmed removal", () => {
+  const before = mergeWorkspaceSessions(workspace(), ["second", "third", "fourth"]);
+  const pinned = toggleWorkspaceTabPin(toggleWorkspaceTabPin(before, "third"), "second");
+  assert.deepEqual(pinned.tabPins?.ids, ["third", "second"]);
+  assert.deepEqual(pinned.tabs, ["third", "second", sessionId, "fourth"]);
+  assert.equal(pinned.activeId, before.activeId);
+  assert.equal(pinned.chats, before.chats);
+  assert.equal(toggleWorkspaceTabPin(pinned, "missing"), pinned);
+
+  const saved = decodeWorkspace(encodeWorkspace(pinned));
+  assert.deepEqual(saved.tabPins, pinned.tabPins);
+  assert.equal(saved.chats[sessionId]?.pending?.status, "uncertain");
+  const unpinned = toggleWorkspaceTabPin(saved, "third");
+  assert.deepEqual(unpinned.tabs, ["second", "third", sessionId, "fourth"]);
+  const removed = removeWorkspaceSessions(unpinned, new Set(["second"]));
+  assert.deepEqual(removed.tabPins?.ids, []);
+  assert.deepEqual(removed.tabs, ["third", sessionId, "fourth"]);
+});
+
+void test("reordering across a missing visible boundary stays in the original pin group", () => {
+  const before = mergeWorkspaceSessions(workspace(), ["second", "third", "fourth"]);
+  const pinned = toggleWorkspaceTabPin(toggleWorkspaceTabPin(before, "third"), "second");
+  const movePinned = reorderWorkspaceTab(pinned, "third", null);
+  assert.deepEqual(movePinned.tabPins?.ids, ["second", "third"]);
+  assert.deepEqual(movePinned.tabs, ["second", "third", sessionId, "fourth"]);
+  const moveRegular = reorderWorkspaceTab(movePinned, "fourth", "second");
+  assert.deepEqual(moveRegular.tabs, ["second", "third", "fourth", sessionId]);
+  assert.equal(reorderWorkspaceTab(moveRegular, "fourth", "second"), moveRegular);
+});
+
+void test("an incompatible pin record is discarded without losing drafts or command journals", () => {
+  const before = workspace();
+  for (const tabPins of [
+    { version: 2, ids: [sessionId] },
+    { version: 1, ids: ["missing"] },
+  ]) {
+    const saved = decodeWorkspace(JSON.stringify({ ...before, tabPins }));
+    assert.equal(saved.tabPins, undefined);
+    assert.deepEqual(saved.tabs, before.tabs);
+    assert.equal(saved.chats[sessionId]?.draft, before.chats[sessionId]?.draft);
+    assert.deepEqual(saved.chats[sessionId]?.pending?.original, original);
+  }
 });
 
 void test("an inactive tab's title leaves its draft, pending send and navigation intact", () => {

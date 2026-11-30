@@ -75,6 +75,11 @@ void test("shifted slots do not jitter at a crossing and backtracking restores t
   assert.equal(tabDragIndex(positions, 2, 2, -1000, 0), 0);
 });
 
+void test("drag targets stop at the pinned and regular tab boundary", () => {
+  assert.equal(tabDragIndex(positions, 0, 0, 1000, 0, 0, 1), 1);
+  assert.equal(tabDragIndex(positions, 2, 2, -1000, 0, 1, 2), 1);
+});
+
 void test("sibling transforms reserve the dragged width and gap without changing geometry", () => {
   assert.deepEqual(
     positions.map((_, index) => tabDragOffset(positions, 0, 2, index)),

@@ -269,3 +269,97 @@
 .chat-tab-menu button:hover:enabled {
   background: var(--surface-hover);
 }
+
+.chat-tab.is-pinned > .tooltip-anchor {
+  display: flex;
+  align-self: stretch;
+}
+
+.chat-tab.is-pinned [role="tab"] {
+  position: relative;
+  width: 37px;
+  padding: 0;
+}
+
+.chat-tab.is-pinned .tab-label {
+  justify-content: center;
+  padding: 0;
+}
+
+.tab-pin-avatar {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #353352;
+  color: #d3cdef;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.tab-pin-avatar.tint-1 {
+  background: #243e36;
+  color: #b7d9c8;
+}
+.tab-pin-avatar.tint-2 {
+  background: #3d3428;
+  color: #e2cfb5;
+}
+.tab-pin-avatar.tint-3 {
+  background: #303b4a;
+  color: #bfd2ea;
+}
+.tab-pin-avatar.tint-4 {
+  background: #45313a;
+  color: #e0bdcb;
+}
+
+.chat-tab.is-pinned .tab-end-slot,
+.tab-pin-completed {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+}
+
+.chat-tab.is-pinned .tab-activity-dot {
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 0 2px #151515;
+}
+
+.chat-tab.is-pinned .tab-status,
+.chat-tab.is-pinned .tab-question-marker,
+.tab-pin-completed {
+  background: #151515;
+}
+
+.chat-tab.is-pinned .tab-status {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 12px;
+  height: 12px;
+}
+
+.chat-tab.is-pinned .tab-question-marker,
+.tab-pin-completed {
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+}
+
+.chat-tab.is-pinned .tab-question-marker {
+  width: 13px;
+  height: 13px;
+  font-size: 12px;
+}
+
+.tab-pin-completed .icon {
+  width: 11px;
+  height: 11px;
+}

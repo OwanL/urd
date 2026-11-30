@@ -25,6 +25,8 @@ export function tabDragIndex(
   to: number,
   pointer: number,
   grab: number,
+  first = 0,
+  last = positions.length - 1,
 ): number {
   const left = pointer - grab;
   const width = positions[from]!.right - positions[from]!.left;
@@ -33,8 +35,8 @@ export function tabDragIndex(
     return (tab.left + tab.right) / 2 + tabDragOffset(positions, from, to, index);
   };
   // Test the facing edge against the neighbor's current slot, not its animated bounds.
-  while (to < positions.length - 1 && left + width > center(to < from ? to : to + 1)) to++;
-  while (to > 0 && left < center(to <= from ? to - 1 : to)) to--;
+  while (to < last && left + width > center(to < from ? to : to + 1)) to++;
+  while (to > first && left < center(to <= from ? to - 1 : to)) to--;
   return to;
 }
 

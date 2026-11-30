@@ -85,7 +85,22 @@ void test("live agents show inline own metrics and assigned bucket colors in a n
   await menu.waitFor({ state: "hidden" });
 
   await tab.press("Shift+F10");
+  const actions = page.getByRole("menu", { name: "Parent chat actions" });
+  await actions.getByRole("menuitem", { name: "Pin tab" }).waitFor();
+  await actions.getByRole("menuitem", { name: "Live agents" }).click();
   await menu.waitFor({ timeout: 5_000 });
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden", timeout: 5_000 });
+  await tab.press("Shift+F10");
+  await actions.getByRole("menuitem", { name: "Pin tab" }).click();
+  assert.match((await tab.getAttribute("aria-label"))!, /Pinned.*Running/);
+  assert.equal(await tab.locator(".tab-activity-dot").count(), 1);
+  await tab.hover();
+  await menu.waitFor({ timeout: 5_000 });
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  await tab.press("Shift+F10");
+  await actions.getByRole("menuitem", { name: "Unpin tab" }).waitFor();
+  await actions.getByRole("menuitem", { name: "Live agents" }).click();
+  await menu.waitFor({ timeout: 5_000 });
 });

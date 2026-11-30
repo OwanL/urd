@@ -1,4 +1,5 @@
 import { render } from "preact";
+import { useState } from "preact/hooks";
 import { ChatTabs } from "../../workspace/tabs/ChatTabs.tsx";
 import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
 import "../../base.css";
@@ -43,6 +44,7 @@ const modelOptions = [
 ] as const;
 
 function Fixture() {
+  const [pinned, setPinned] = useState(false);
   return (
     <>
       <ChatTabs
@@ -50,6 +52,7 @@ function Fixture() {
           {
             id: "parent",
             title: "Parent chat",
+            pinned,
             status: "running",
             closeAvailable: true,
             snoozeAvailable: false,
@@ -60,6 +63,7 @@ function Fixture() {
         unread={new Set()}
         emptyFocusTarget={{ current: null }}
         onOpen={() => {}}
+        onTogglePin={() => setPinned((current) => !current)}
         onClose={async () => {}}
         onSnooze={async () => null}
         onReorder={() => {}}

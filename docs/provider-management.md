@@ -77,7 +77,7 @@ Paths below start with `/api/providers`:
 | POST `/sign-ins/{signInId}/cancel` | `{}` → final attempt status |
 | POST `/{id}/disconnect` | `{}` → `{connectionId, localCredentialsCleared, remoteRevocationConfirmed}` |
 | GET `/{id}/models` | Last successful catalog, including `refreshedAt`, or an empty unsampled catalog |
-| POST `/{id}/models/refresh` | `{}` → fetched and saved catalog; 409 `catalogRefreshInProgress` if a refresh is already running for that connection |
+| POST `/{id}/models/refresh` | `{}` → fetched and saved catalog; 409 `catalogRefreshInProgress` if a refresh is already running for that connection. With `?waitForActive=true`, observe the active refresh for the current grant instead. |
 | GET `/{id}/bucket-suggestions` | `{connection, assignments:[{bucket,modelId}]}` from cached eligible catalog data |
 | POST `/{id}/bucket-suggestions` | Same exact payload → 204; 409 if stale, without mutation |
 | GET `/{id}/model-settings` | Saved per-model family/image-support records; no network request |
@@ -163,7 +163,9 @@ revoke the OAuth app's grant in GitHub if remote revocation is needed.
 
 Configuration/authentication commands and catalog refresh remain manager-owned if the
 HTTP caller disconnects. Only one catalog refresh can run per connection. A duplicate
-cannot start or queue another discovery, and a failed refresh preserves the saved catalog.
+cannot start or queue another discovery. Browser discovery opts into waiting for the active
+refresh so each tab sees its result. Leaving a tab stops its wait, not the refresh. A failed
+refresh preserves the saved catalog.
 Diagnostic cancellation follows its caller; network diagnostics have a two-minute deadline.
 OAuth HTTP calls have thirty-second limits. Cancellation cannot undo an already accepted
 provider request or guarantee no charge.

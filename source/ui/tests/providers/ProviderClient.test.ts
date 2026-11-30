@@ -140,6 +140,72 @@ for (const mapping of mappings) {
   });
 }
 
+for (const outcome of ["success", "failure"] as const) {
+  void test(
+    `independent discovery clients share a pending refresh: ${outcome}`,
+    { timeout: 5_000 },
+    async (t) => {
+      let bothReceived!: () => void;
+      const requestsReceived = new Promise<void>((resolve) => {
+        bothReceived = resolve;
+      });
+      const responses: import("node:http").ServerResponse[] = [];
+      const server = await startHttpServer((request, response) => {
+        if (server.requests.length === 2) bothReceived();
+        if (server.requests.length > 1 && !request.url.includes("waitForActive=true")) {
+          response.writeHead(409, { "Content-Type": "application/json" });
+          response.end(JSON.stringify({ error: "catalogRefreshInProgress" }));
+          return;
+        }
+        responses.push(response);
+      });
+      t.after(() => server.close());
+      const first = new ProviderClient(server.origin);
+      const second = new ProviderClient(server.origin);
+      const catalogs: ProviderModelCatalog[] = [];
+      for (const client of [first, second])
+        client.catalogDiscovery.subscribe((_id, _state, catalog) => {
+          if (catalog) catalogs.push(catalog);
+        });
+
+      const firstResult = first.catalogDiscovery.ensure(connectionId);
+      const secondResult = second.catalogDiscovery.ensure(connectionId);
+      await requestsReceived;
+      assert.equal(await first.catalogDiscovery.retry(connectionId), false);
+      assert.equal(await second.catalogDiscovery.retry(connectionId), false);
+      assert.equal(server.requests.length, 2);
+      for (const response of responses) {
+        response.writeHead(outcome === "success" ? 200 : 502, {
+          "Content-Type": "application/json",
+        });
+        response.end(
+          JSON.stringify(outcome === "success" ? refreshed : { error: "providerUnavailable" }),
+        );
+      }
+      assert.deepEqual(await Promise.all([firstResult, secondResult]), [
+        outcome === "success",
+        outcome === "success",
+      ]);
+      assert.deepEqual(
+        server.requests.map((request) => request.url),
+        [
+          `/api/providers/${connectionId}/models/refresh?waitForActive=true`,
+          `/api/providers/${connectionId}/models/refresh?waitForActive=true`,
+        ],
+      );
+      assert.equal(
+        first.catalogDiscovery.get(connectionId)?.phase,
+        outcome === "success" ? "succeeded" : "failed",
+      );
+      assert.deepEqual(
+        second.catalogDiscovery.get(connectionId),
+        first.catalogDiscovery.get(connectionId),
+      );
+      assert.deepEqual(catalogs, outcome === "success" ? [refreshed, refreshed] : []);
+    },
+  );
+}
+
 void test("confirm exact bucket suggestions proposal", { timeout: 5_000 }, async (t) => {
   const server = await startHttpServer((_request, response) => {
     response.writeHead(204);

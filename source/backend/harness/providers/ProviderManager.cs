@@ -303,13 +303,16 @@ public sealed class ProviderManager : IDisposable {
   }
 
   public Task<ProviderModelCatalog> RefreshModelCatalogAsync(Guid connectionId) =>
-      RefreshModelCatalogAsync(connectionId, false, CancellationToken.None);
+      RefreshModelCatalogAsync(connectionId, CatalogRefreshMode.RejectActive, CancellationToken.None);
+
+  internal Task<ProviderModelCatalog> RefreshOrObserveModelCatalogAsync(Guid connectionId, CancellationToken cancellationToken) =>
+      RefreshModelCatalogAsync(connectionId, CatalogRefreshMode.ObserveActive, cancellationToken);
 
   private Task<ProviderModelCatalog> RefreshCopilotCatalogAsync(Guid connectionId, CancellationToken cancellationToken) =>
-      RefreshModelCatalogAsync(connectionId, true, cancellationToken);
+      RefreshModelCatalogAsync(connectionId, CatalogRefreshMode.AfterSignIn, cancellationToken);
 
   private async Task<ProviderModelCatalog> RefreshModelCatalogAsync(
-      Guid connectionId, bool joinActive, CancellationToken cancellationToken) {
+      Guid connectionId, CatalogRefreshMode mode, CancellationToken cancellationToken) {
     while (true) {
       TaskCompletionSource<ProviderModelCatalog>? completion = null;
       Task<ProviderModelCatalog> result;
@@ -319,18 +322,23 @@ public sealed class ProviderManager : IDisposable {
         ThrowIfStopping();
         generation = storage.Get(connectionId).Generation;
         if (catalogRefreshes.TryGetValue(connectionId, out var active)) {
-          if (!joinActive)
+          if (mode == CatalogRefreshMode.RejectActive)
             throw new ProviderOperationException(ProviderFailure.CatalogRefreshInProgress);
           result = active.Task;
           obsolete = active.Generation != generation;
+          if (obsolete && mode == CatalogRefreshMode.ObserveActive)
+            throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
         } else {
           completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
           result = completion.Task;
           catalogRefreshes.Add(connectionId, (generation, result));
         }
       }
-      if (completion is not null)
-        _ = RunCatalogRefreshAsync(connectionId, generation, completion, cancellationToken);
+      if (completion is not null) {
+        // HTTP callers can stop waiting without cancelling manager-owned discovery.
+        CancellationToken ownerCancellation = mode == CatalogRefreshMode.AfterSignIn ? cancellationToken : CancellationToken.None;
+        _ = RunCatalogRefreshAsync(connectionId, generation, completion, ownerCancellation);
+      }
       if (!obsolete)
         return await result.WaitAsync(cancellationToken);
       // Sign-in invalidated this older grant. Drain its refresh before admitting the new one.
@@ -669,4 +677,6 @@ public sealed class ProviderManager : IDisposable {
   internal static bool SameBinding(ProviderConnection left, ProviderConnection right) =>
       left.Id == right.Id && left.Route == right.Route && left.Api == right.Api &&
       left.Endpoint == right.Endpoint && left.Authentication == right.Authentication;
+
+  private enum CatalogRefreshMode { RejectActive, ObserveActive, AfterSignIn }
 }

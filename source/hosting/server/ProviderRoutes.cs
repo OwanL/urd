@@ -77,9 +77,12 @@ internal static class ProviderRoutes {
         return Results.BadRequest();
       return Results.Ok(await providers.SaveModelSettingsAsync(settings));
     });
-    routes.MapPost("/{connectionId:guid}/models/refresh", async (HttpContext http, Guid connectionId) => {
+    routes.MapPost("/{connectionId:guid}/models/refresh", async (HttpContext http, Guid connectionId, bool? waitForActive) => {
       await HttpJson.RequireEmptyAsync(http.Request, http.RequestAborted);
-      return Results.Ok(await providers.RefreshModelCatalogAsync(connectionId));
+      ProviderModelCatalog catalog = waitForActive == true
+          ? await providers.RefreshOrObserveModelCatalogAsync(connectionId, http.RequestAborted)
+          : await providers.RefreshModelCatalogAsync(connectionId);
+      return Results.Ok(catalog);
     });
     routes.MapPost("/{connectionId:guid}/model-tests", async (HttpContext http, Guid connectionId) => {
       ModelTestRequest body = await ReadAsync<ModelTestRequest>(http);

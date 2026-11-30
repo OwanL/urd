@@ -76,5 +76,5 @@ internal static class BrowserLoginRoutes {
 
   private static IResult Status(string status) => Results.Ok(new { status });
 
-  private sealed record LoginRequest(string? Action, string? Origin, Guid? PromptId);
+  private sealed record LoginRequest(string? Action, string? Origin, Guid? PromptId = null);
 }

@@ -4,6 +4,7 @@ using System.Net.WebSockets;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Sessions;
@@ -34,6 +35,7 @@ public sealed class BrowserLoginRoutesTests {
     Guid other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
 
     var builder = WebApplication.CreateBuilder();
+    builder.Services.ConfigureHttpJsonOptions(json => json.SerializerOptions.RespectRequiredConstructorParameters = true);
     builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
     await using WebApplication app = builder.Build();
     Uri? address = null;
@@ -86,6 +88,8 @@ public sealed class BrowserLoginRoutesTests {
       Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
     using (HttpResponseMessage invalid = await Send(owner, "save", "http://login.example.test"))
       Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    using (HttpResponseMessage missingPrompt = await Send(owner, "save-prompt", site))
+      Assert.Equal(HttpStatusCode.BadRequest, missingPrompt.StatusCode);
     try {
       Assert.Null(logins.Read(site));
       await Check("save", "site-changed", site + ":444");
@@ -174,7 +178,9 @@ public sealed class BrowserLoginRoutesTests {
     async Task<HttpResponseMessage> Send(Guid session, string action, string origin, string? viewerOrigin = null,
         string? host = null, Guid? promptId = null) {
       using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/sessions/{session}/browser/{tab.Id}/login") {
-        Content = JsonContent.Create(new { action, origin, promptId })
+        Content = promptId is { } id
+            ? JsonContent.Create(new { action, origin, promptId = id })
+            : JsonContent.Create(new { action, origin })
       };
       request.Headers.Host = host;
       request.Headers.Add("Origin", viewerOrigin ?? address.GetLeftPart(UriPartial.Authority));

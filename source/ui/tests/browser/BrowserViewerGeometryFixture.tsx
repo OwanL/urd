@@ -29,9 +29,12 @@ function fixturePages() {
         id: "target",
         ownerId: "owner",
         title: "Target",
-        url: "https://target.example",
+        url: hash === "#login-prompt-save" ? "https://redirect.example" : "https://target.example",
         active: false,
-        loginPrompt: { id: "prompt-1", kind, origin: targetOrigin },
+        loginPrompt:
+          hash === "#login-prompt-save-before"
+            ? null
+            : { id: "prompt-1", kind, origin: targetOrigin },
       },
     ];
   }

@@ -80,17 +80,14 @@ export function ModelPicker({
     return { visibleModels, hiddenModels };
   }, [hiddenKeys, orderedModels]);
   const term = query.trim().toLocaleLowerCase();
-  const options = useMemo(
-    () =>
-      term
-        ? visibleModels.filter((model) =>
-            `${model.modelLabel} ${model.providerLabel} ${model.modelId}`
-              .toLocaleLowerCase()
-              .includes(term),
-          )
-        : visibleModels,
-    [term, visibleModels],
-  );
+  const { options, hiddenResults } = useMemo(() => {
+    if (!term) return { options: visibleModels, hiddenResults: hiddenModels };
+    const matches = (model: ModelPickerOption) =>
+      `${model.modelLabel} ${model.providerLabel} ${model.modelId}`
+        .toLocaleLowerCase()
+        .includes(term);
+    return { options: visibleModels.filter(matches), hiddenResults: hiddenModels.filter(matches) };
+  }, [term, visibleModels, hiddenModels]);
   const keyedActiveIndex = options.findIndex((model) => model.key === activeKey);
   const activeIndex = keyedActiveIndex >= 0 ? keyedActiveIndex : term && options.length ? 0 : -1;
   const activeModel = options[activeIndex];
@@ -145,7 +142,8 @@ export function ModelPicker({
     const saved = setModelHidden(model, false);
     setSaveFailed(!saved);
     if (!saved) return;
-    if (hiddenModels.length > 1) hiddenDisclosure.current?.focus({ preventScroll: true });
+    if (term) search.current?.focus({ preventScroll: true });
+    else if (hiddenModels.length > 1) hiddenDisclosure.current?.focus({ preventScroll: true });
     else {
       setShowHidden(false);
       search.current?.focus({ preventScroll: true });
@@ -261,6 +259,7 @@ export function ModelPicker({
               value={query}
               onInput={(event) => {
                 setQuery(event.currentTarget.value);
+                setShowHidden(false);
                 setActiveKey(null);
               }}
               onKeyDown={navigate}
@@ -319,7 +318,7 @@ export function ModelPicker({
               );
             })}
           </div>
-          {!options.length && (!modelsError || term) && (
+          {!options.length && (!term || !hiddenResults.length) && (!modelsError || term) && (
             <div class="model-picker-empty" role="status">
               {term
                 ? "No models match your search"
@@ -332,35 +331,53 @@ export function ModelPicker({
                       : "No models available"}
             </div>
           )}
-          {hiddenModels.length > 0 && (
+          {hiddenResults.length > 0 && (
             <>
-              <button
-                ref={hiddenDisclosure}
-                class="model-picker-disclosure"
-                type="button"
-                aria-expanded={showHidden}
-                aria-controls={showHidden ? `${id}-hidden` : undefined}
-                onClick={() => setShowHidden(!showHidden)}
-              >
-                <Icon name="chevron" />
-                Hidden models ({hiddenModels.length})
-              </button>
-              {showHidden && (
+              {term ? (
+                <div class="model-picker-hidden-heading">
+                  Hidden models ({hiddenResults.length})
+                </div>
+              ) : (
+                <button
+                  ref={hiddenDisclosure}
+                  class="model-picker-disclosure"
+                  type="button"
+                  aria-expanded={showHidden}
+                  aria-controls={showHidden ? `${id}-hidden` : undefined}
+                  onClick={() => setShowHidden(!showHidden)}
+                >
+                  <Icon name="chevron" />
+                  Hidden models ({hiddenResults.length})
+                </button>
+              )}
+              {(term || showHidden) && (
                 <ul class="model-picker-hidden" id={`${id}-hidden`} aria-label="Hidden models">
-                  {hiddenModels.map((model) => (
-                    <li class="model-picker-hidden-row" key={model.key}>
-                      <span class="model-picker-label">{model.modelLabel}</span>
-                      <span class="model-picker-provider">{model.providerLabel}</span>
-                      <button
-                        type="button"
-                        class="model-picker-restore"
-                        aria-label={`Restore ${model.modelLabel}, ${model.providerLabel}`}
-                        onClick={() => restore(model)}
-                      >
-                        Restore
-                      </button>
-                    </li>
-                  ))}
+                  {hiddenResults.map((model) => {
+                    const visibleIdentity = `${model.modelLabel} ${model.providerLabel}`;
+                    const showModelId =
+                      term &&
+                      !visibleIdentity.toLocaleLowerCase().includes(term) &&
+                      model.modelId.toLocaleLowerCase().includes(term);
+                    return (
+                      <li class="model-picker-hidden-row" key={model.key}>
+                        <span class="model-picker-option-identity">
+                          <span class="model-picker-label">{model.modelLabel}</span>
+                          {showModelId && (
+                            <span class="model-picker-model-id">{model.modelId}</span>
+                          )}
+                        </span>
+                        <span class="model-picker-provider">{model.providerLabel}</span>
+                        <button
+                          type="button"
+                          class="model-picker-restore"
+                          aria-label={`Restore ${model.modelLabel}, ${model.providerLabel}`}
+                          onClick={() => restore(model)}
+                        >
+                          Restore
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </>

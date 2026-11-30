@@ -18,7 +18,7 @@
 }
 
 .transcript:focus-visible {
-  outline: 1px solid var(--border-subtle);
+  outline: var(--focus-outline);
   outline-offset: -1px;
 }
 

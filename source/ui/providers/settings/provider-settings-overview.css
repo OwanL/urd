@@ -20,7 +20,7 @@
 }
 
 .provider-settings .provider-settings-search:focus-within {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-outline);
   outline-offset: 2px;
 }
 

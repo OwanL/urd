@@ -34,7 +34,7 @@
   cursor: default;
 }
 .mcp-settings :where(button, input, select, a, h3):focus-visible {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-outline);
   outline-offset: 2px;
 }
 .mcp-heading,

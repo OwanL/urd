@@ -159,7 +159,11 @@ void test("hides one connection's model, synchronizes tabs and restores after re
   assert.equal(await model(/Model A, Provider Two/).getAttribute("aria-selected"), "true");
   await search().fill("model-a");
   assert.equal(await page.getByRole("option").count(), 1);
-  assert.equal(await hidden().getAttribute("aria-expanded"), "false");
+  assert.equal(await hidden().count(), 0);
+  assert.equal(
+    await page.getByRole("list", { name: "Hidden models" }).getByRole("listitem").count(),
+    1,
+  );
 
   await page.getByRole("button", { name: "Model: Another model" }).click();
   assert.equal(await model(/Model A, Provider One/).count(), 0);
@@ -205,6 +209,63 @@ void test("retains selected models and closes interactions when the picker locks
   assert.equal(await selection().textContent(), "two/model-c");
 });
 
+void test("searches hidden models by label, provider and raw ID and restores in place", async () => {
+  await page.goto(url());
+  await trigger().click();
+
+  await model(/Model A, Provider One/).click({ button: "right" });
+  await hide().click();
+  await model(/Claude Haiku/).click({ button: "right" });
+  await hide().click();
+
+  await hidden().click();
+  await search().fill("no such model");
+  assert.equal(await page.getByText("No models match your search").isVisible(), true);
+  assert.equal(await page.getByRole("list", { name: "Hidden models" }).count(), 0);
+  await search().fill("");
+  assert.equal(await hidden().getAttribute("aria-expanded"), "false");
+
+  await search().fill("20261128");
+  assert.equal(await page.getByRole("option").count(), 0);
+  assert.equal(await page.getByRole("button", { name: /^Hidden models/ }).count(), 0);
+  const hiddenList = page.getByRole("list", { name: "Hidden models" });
+  assert.equal(await hiddenList.getByRole("listitem").count(), 1);
+  assert.match(
+    (await hiddenList.textContent()) ?? "",
+    /Claude Haiku 4.5.*claude-haiku-4\.5-20261128/,
+  );
+  await search().press("Enter");
+  assert.equal(await selection().textContent(), "");
+  const restoreClaude = page.getByRole("button", {
+    name: "Restore Claude Haiku 4.5, Provider One",
+  });
+  await restoreClaude.click();
+  assert.equal(await selection().textContent(), "");
+  assert.equal(await focused(search()), true);
+  assert.equal(await model(/Claude Haiku/).count(), 1);
+  assert.equal(await page.getByRole("list", { name: "Hidden models" }).count(), 0);
+
+  await search().fill("Model A");
+  assert.equal(await page.getByRole("option").count(), 1);
+  assert.equal(
+    await page.getByRole("list", { name: "Hidden models" }).getByRole("listitem").count(),
+    1,
+  );
+  await search().fill("Provider One");
+  assert.equal(await page.getByRole("option").count(), 1);
+  const restoreModelA = page.getByRole("button", { name: "Restore Model A, Provider One" });
+  assert.equal(await restoreModelA.isVisible(), true);
+  assert.equal(
+    await page.getByRole("list", { name: "Hidden models" }).getByRole("listitem").count(),
+    1,
+  );
+  await restoreModelA.click();
+  assert.equal(await selection().textContent(), "");
+  assert.equal(await focused(search()), true);
+  assert.equal(await page.getByRole("button", { name: /Restore Model A/ }).count(), 0);
+  assert.equal(await page.getByRole("option").count(), 2);
+});
+
 void test("keeps Hidden models accessible when the only model is hidden or missing from search", async () => {
   await page.goto(url("?one-model"));
   await trigger().click();
@@ -212,8 +273,11 @@ void test("keeps Hidden models accessible when the only model is hidden or missi
   await hide().click();
   assert.equal(await page.getByText("No visible models").isVisible(), true);
   await search().fill("Model C");
-  assert.equal(await page.getByText("No models match your search").isVisible(), true);
-  await hidden().click();
+  assert.equal(await page.getByText("No models match your search").count(), 0);
+  assert.equal(
+    await page.getByRole("list", { name: "Hidden models" }).getByRole("listitem").count(),
+    1,
+  );
   await page.getByRole("button", { name: "Restore Model C, Provider Two" }).click();
   assert.equal(await model(/Model C/).isVisible(), true);
   assert.equal(await selection().textContent(), "");

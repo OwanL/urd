@@ -121,7 +121,7 @@
 
 .tool-file-menu-item:focus-visible,
 .tool-overlay-action:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-outline);
   outline-offset: 0;
 }
 

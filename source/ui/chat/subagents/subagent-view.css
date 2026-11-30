@@ -64,7 +64,7 @@
 }
 
 .subagent-breadcrumb button:focus-visible {
-  outline: 2px solid currentColor;
+  outline: var(--focus-outline);
   outline-offset: 2px;
 }
 

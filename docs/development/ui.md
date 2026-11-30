@@ -10,6 +10,11 @@ browser-side provider SDK. Provider credentials remain in the backend. Live sess
 changes arrive through a bounded server-sent event stream; the browser then reads slim
 snapshot/history metadata and loads message text on demand.
 
+Keyboard focus uses a shared thin, muted outline instead of the selection/accent color. Focus
+remains visible on dark surfaces, with a contrasting outline on filled primary buttons and a
+stronger system-color treatment in forced-colors mode. Hover, selection and status styling
+keep their own roles; the composer retains its outer focus border rather than an inner ring.
+
 For a new profile, a setup dialog opens over the inert workspace, which does not open or create
 chats until setup completes. Setup starts with the default working directory. Saving it starts indexing
 instructions and skills in the background while the user connects a provider and assigns models.
@@ -47,9 +52,12 @@ precedence still applies. Version numbers are not compared across families, and 
 keep price ordering rather than guessing their generation.
 Right-click a model, or press Shift+F10 / Context Menu on the highlighted option, to hide that
 provider/model entry. Hidden models are excluded from the normal list and can be restored from a
-collapsed Hidden models section. Hiding does not alter saved chat or bucket selections. Hidden
-choices are versioned browser-local preferences shared by pickers and browser tabs, not server
-preferences. Existing server favorites are retained but do not affect picker ordering.
+collapsed Hidden models section. A search automatically reveals matching hidden entries below the
+visible results under Hidden models; their names are dimmed, providers remain readable, and Restore
+makes them available without selecting them. Hidden-only matches do not produce a misleading empty
+result. Clearing search returns the hidden section to its collapsed state.
+Hiding does not alter saved chat or bucket selections. Hidden choices are versioned browser-local
+preferences shared by pickers and browser tabs, not server preferences. Existing server favorites are retained but do not affect picker ordering.
 The model picker loads cached catalogs immediately. Discovery runs automatically at startup
 and when a provider becomes usable. It does not poll or offer a routine refresh action; a failure
 offers **Retry**. With no providers,

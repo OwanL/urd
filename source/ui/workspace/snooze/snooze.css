@@ -120,7 +120,7 @@
 }
 
 .snooze-footer .snooze-confirm:focus-visible {
-  outline-color: var(--surface-input);
+  outline-color: var(--focus-on-accent);
 }
 
 .snoozed-chats {

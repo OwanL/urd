@@ -102,7 +102,7 @@ internal static class ProviderRoutes {
     int status = failure.Failure switch {
       ProviderFailure.ConnectionChanged or ProviderFailure.Disconnecting or
           ProviderFailure.AuthenticationRequired or ProviderFailure.PlanAccessDenied or
-          ProviderFailure.CopilotNotConfigured => StatusCodes.Status409Conflict,
+          ProviderFailure.CopilotNotConfigured or ProviderFailure.CatalogRefreshInProgress => StatusCodes.Status409Conflict,
       ProviderFailure.SignInRejected => StatusCodes.Status400BadRequest,
       ProviderFailure.DiscoveryUnsupported => StatusCodes.Status422UnprocessableEntity,
       _ => StatusCodes.Status502BadGateway

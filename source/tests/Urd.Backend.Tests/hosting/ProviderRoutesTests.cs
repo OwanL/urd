@@ -96,6 +96,46 @@ public sealed class ProviderRoutesTests {
   }
 
   [Fact]
+  public async Task DuplicateCatalogRefreshReturnsConflictWhileRefreshIsInFlight() {
+    using var database = new TemporaryDatabase();
+    var requestEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var handler = new ControlledProviderHandler(async (request, cancellationToken) => {
+      requestEntered.TrySetResult();
+      await release.Task.WaitAsync(cancellationToken);
+      return new(HttpStatusCode.OK) {
+        RequestMessage = request,
+        Content = new StringContent("""
+            {"object":"list","data":[{"id":"fixture-model","object":"model","created":1700000000,"owned_by":"fixture"}]}
+            """, System.Text.Encoding.UTF8, "application/json")
+      };
+    });
+    await using var server = new RunningServer(RunningServer.OptionsFor(database),
+        createProviders: (store, callbackUri) => new ProviderManager(store, callbackUri, handler));
+    await server.WaitForReadyAsync();
+    ProviderConnection connection = await PostAsync<ProviderConnection>(server.Client, "/api/providers/custom",
+        new CustomProviderSettings("Fixture", LlmApi.OpenAIResponses, new Uri("https://fixture.invalid/v1/"),
+            AuthenticationMethod.None), HttpStatusCode.Created);
+    string refreshPath = PathFor(connection, "/models/refresh");
+    Task<HttpResponseMessage>? firstRefresh = null;
+    try {
+      firstRefresh = SendAsync(server.Client, HttpMethod.Post, refreshPath);
+      await requestEntered.Task.WaitAsync(TestAsync.TestTimeout);
+
+      using HttpResponseMessage duplicate = await SendAsync(server.Client, HttpMethod.Post, refreshPath,
+          expected: HttpStatusCode.Conflict);
+      using JsonDocument error = JsonDocument.Parse(await duplicate.Content.ReadAsStringAsync());
+      Assert.Equal("catalogRefreshInProgress", error.RootElement.GetProperty("error").GetString());
+      Assert.Single(handler.Requests);
+    } finally {
+      release.TrySetResult();
+      if (firstRefresh is not null)
+        using (HttpResponseMessage completed = await firstRefresh)
+          Assert.Equal(HttpStatusCode.OK, completed.StatusCode);
+    }
+  }
+
+  [Fact]
   public async Task CopilotConnectionUsesBundledVsCodeOAuthConfiguration() {
     using var database = new TemporaryDatabase();
     var handler = new ScriptedOpenAIHandler($$"""

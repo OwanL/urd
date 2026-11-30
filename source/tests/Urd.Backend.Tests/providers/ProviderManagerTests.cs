@@ -119,6 +119,122 @@ public sealed class ProviderManagerTests {
     }
   }
 
+  [Fact]
+  public async Task DuplicateCatalogRefreshIsRejectedWithoutAnotherRequest() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var entered = Signal();
+    var release = Signal();
+    int calls = 0;
+    var handler = new ControlledProviderHandler(async (_, _) => {
+      if (Interlocked.Increment(ref calls) == 1) {
+        entered.TrySetResult();
+        await release.Task;
+      }
+      return CatalogResponse("fixture-model");
+    });
+    var manager = Manager(store, handler);
+    Task<ProviderModelCatalog>? first = null;
+    Task<ProviderModelCatalog>? duplicate = null;
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
+      first = manager.RefreshModelCatalogAsync(connection.Id);
+      await entered.Task.WaitAsync(TestTimeout);
+      duplicate = manager.RefreshModelCatalogAsync(connection.Id);
+      Task completed = await Task.WhenAny(duplicate, Task.Delay(TestTimeout));
+      Assert.Same(duplicate, completed);
+      Exception? error = await Record.ExceptionAsync(() => duplicate);
+      Assert.Single(handler.Requests);
+      Assert.Equal("CatalogRefreshInProgress", Assert.IsType<ProviderOperationException>(error).Failure.ToString());
+    } finally {
+      release.TrySetResult();
+      await CloseAsync(manager, first, duplicate);
+    }
+  }
+
+  [Fact]
+  public async Task DifferentConnectionsRefreshCatalogsInParallel() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var bothEntered = Signal();
+    var release = Signal();
+    int calls = 0;
+    var handler = new ControlledProviderHandler(async (_, _) => {
+      if (Interlocked.Increment(ref calls) == 2)
+        bothEntered.TrySetResult();
+      await release.Task;
+      return CatalogResponse("fixture-model");
+    });
+    var manager = Manager(store, handler);
+    Task<ProviderModelCatalog>? first = null;
+    Task<ProviderModelCatalog>? second = null;
+    try {
+      ProviderConnection one = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
+      ProviderConnection two = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
+      first = manager.RefreshModelCatalogAsync(one.Id);
+      second = manager.RefreshModelCatalogAsync(two.Id);
+      await bothEntered.Task.WaitAsync(TestTimeout);
+      Assert.Equal(2, handler.Requests.Count);
+      release.TrySetResult();
+      await Task.WhenAll(first, second).WaitAsync(TestTimeout);
+    } finally {
+      release.TrySetResult();
+      await CloseAsync(manager, first, second);
+    }
+  }
+
+  [Fact]
+  public async Task FailedCatalogRefreshAllowsAnotherAttempt() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    int calls = 0;
+    var handler = new ControlledProviderHandler((_, _) => Task.FromResult(
+        Interlocked.Increment(ref calls) == 1
+            ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            : CatalogResponse("fixture-model")));
+    var manager = Manager(store, handler);
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
+      await Assert.ThrowsAsync<ProviderOperationException>(
+          () => manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout));
+      ProviderModelCatalog catalog = await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      Assert.Single(catalog.Models);
+      Assert.Equal(2, handler.Requests.Count);
+    } finally {
+      await CloseAsync(manager);
+    }
+  }
+
+  [Fact]
+  public async Task CancelledCatalogRefreshAllowsAnotherAttempt() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var entered = Signal();
+    int calls = 0;
+    var handler = new ControlledProviderHandler(async (_, token) => {
+      if (Interlocked.Increment(ref calls) == 1) {
+        entered.TrySetResult();
+        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+      }
+      return CatalogResponse("fixture-model");
+    });
+    var manager = Manager(store, handler);
+    Task<ProviderModelCatalog>? pending = null;
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(Settings(AuthenticationMethod.ApiKey));
+      await manager.SetApiKeyAsync(connection, "synthetic-original-key");
+      pending = manager.RefreshModelCatalogAsync(connection.Id);
+      await entered.Task.WaitAsync(TestTimeout);
+      await manager.SetApiKeyAsync(connection, "synthetic-replacement-key").WaitAsync(TestTimeout);
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TestTimeout));
+      ProviderModelCatalog catalog = await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      Assert.Single(catalog.Models);
+      Assert.Equal(2, handler.Requests.Count);
+    } finally {
+      await CloseAsync(manager, pending);
+    }
+  }
+
   private static ProviderManager Manager(UrdStore store, HttpMessageHandler handler) =>
       new(store, () => new Uri("http://localhost:54321/api/providers/callback"), handler);
 

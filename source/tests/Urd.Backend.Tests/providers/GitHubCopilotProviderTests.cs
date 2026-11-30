@@ -115,6 +115,68 @@ public sealed class GitHubCopilotProviderTests {
   }
 
   [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task ExplicitRefreshIsRejectedWhileSignInRefreshIsActive(bool fail) {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    TaskCompletionSource refreshing = Signal(), release = Signal();
+    int catalogRequests = 0;
+    long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+    var handler = new ControlledProviderHandler(async (request, token) => {
+      switch (request.RequestUri!.AbsolutePath) {
+        case "/login/device/code":
+          return Reply("""{"device_code":"fixture-device","user_code":"TEST-CODE","verification_uri":"https://github.com/login/device","interval":1,"expires_in":60}""", "application/json");
+        case "/login/oauth/access_token":
+          return Reply("""{"access_token":"synthetic-github-access","token_type":"bearer"}""", "application/json");
+        case "/user":
+          return Reply("""{"id":42,"login":"octocat"}""", "application/json");
+        case "/copilot_internal/v2/token":
+          return Reply($$"""{"token":"{{AccessToken}}","expires_at":{{expiresAt}}}""", "application/json");
+        case "/models":
+          Interlocked.Increment(ref catalogRequests);
+          refreshing.TrySetResult();
+          await release.Task.WaitAsync(token);
+          return fail ? new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("{}") }
+              : Reply(Catalog, "application/json");
+        default:
+          throw new InvalidOperationException($"Unexpected fixture request: {request.RequestUri}");
+      }
+    });
+    using var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
+        copilotClientId: ClientId);
+    try {
+      ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
+      ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id).WaitAsync(TestTimeout);
+      await refreshing.Task.WaitAsync(TestTimeout);
+      Assert.Equal(ProviderSignInStatus.Completing, (await manager.GetSignInAsync(signIn.Id)).Status);
+
+      var duplicate = await Assert.ThrowsAsync<ProviderOperationException>(
+          () => manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout));
+      Assert.Equal(ProviderFailure.CatalogRefreshInProgress, duplicate.Failure);
+      Assert.Equal(1, Volatile.Read(ref catalogRequests));
+      release.TrySetResult();
+
+      using var timeout = new CancellationTokenSource(TestTimeout);
+      ProviderSignIn completed;
+      do {
+        completed = await manager.GetSignInAsync(signIn.Id, timeout.Token);
+        if (completed.Status == ProviderSignInStatus.Completing)
+          await Task.Delay(10, timeout.Token);
+      } while (completed.Status == ProviderSignInStatus.Completing);
+      Assert.Equal(ProviderSignInStatus.Completed, completed.Status);
+      Assert.Equal(fail, completed.CatalogRefreshFailed);
+      Assert.Null(completed.Error);
+      Assert.Equal(1, Volatile.Read(ref catalogRequests));
+      Assert.Equal(fail ? 0 : 3, (await manager.GetModelCatalogAsync(connection.Id)).Models.Count);
+      Assert.Equal(AccessToken, store.Providers.Get(connection.Id).Credentials!.AccessToken);
+    } finally {
+      release.TrySetResult();
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
+  [Theory]
   [InlineData(100, true)]
   [InlineData(99, false)]
   public async Task AnthropicReportsCacheReadsEvenWhenWritesCannotBePriced(int writes5m, bool priceable) {

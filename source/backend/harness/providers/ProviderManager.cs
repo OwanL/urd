@@ -26,6 +26,7 @@ public sealed class ProviderManager : IDisposable {
   private readonly ProviderRequests requests;
   private readonly TimeProvider retryClock;
   private readonly Dictionary<Guid, Task<ProviderState>> refreshes = [];
+  private readonly Dictionary<Guid, (long Generation, Task<ProviderModelCatalog> Task)> catalogRefreshes = [];
   private readonly Dictionary<Guid, Task<ProviderDisconnectResult>> disconnects = [];
   private readonly Dictionary<Guid, long> signInRequired = [];
   private Task? shutdown;
@@ -59,7 +60,7 @@ public sealed class ProviderManager : IDisposable {
     copilotModels = new(client);
     requests = new(gate, storage, modelSettings, new(client, connectSocket: connectSocket, diagnose: diagnose), new(client),
         GetCredentialsAsync, ThrowIfStopping, EnsureAvailable, RequireCurrentGrant, store.Usage, prices, this.retryClock, diagnose);
-    signIns = new(storage, authentication, gate, callbackUri, id => requests.Cancel(id), copilot, RefreshModelCatalogAsync);
+    signIns = new(storage, authentication, gate, callbackUri, id => requests.Cancel(id), copilot, RefreshCopilotCatalogAsync);
   }
 
   // The client borrows this manager. Construction performs no network or credential access.
@@ -124,7 +125,7 @@ public sealed class ProviderManager : IDisposable {
       if (previous.Disconnecting)
         throw new ProviderOperationException(ProviderFailure.Disconnecting);
       updated = storage.UpdateCustom(connectionId, settings);
-      cancelled = updated.Generation != previous.Generation ? requests.Cancel(connectionId) : Task.CompletedTask;
+      cancelled = updated.Generation != previous.Generation ? CancelRequestsAndDrainCatalogAsync(connectionId) : Task.CompletedTask;
       if (updated.Generation != previous.Generation)
         signInRequired.Remove(connectionId);
     }
@@ -165,7 +166,7 @@ public sealed class ProviderManager : IDisposable {
           new(apiKey, null, null, null, null, []));
       signInRequired.Remove(connection.Id);
       status = CredentialStatus(updated);
-      cancelled = requests.Cancel(connection.Id);
+      cancelled = CancelRequestsAndDrainCatalogAsync(connection.Id);
     }
     await cancelled;
     return status;
@@ -299,21 +300,70 @@ public sealed class ProviderManager : IDisposable {
   }
 
   public Task<ProviderModelCatalog> RefreshModelCatalogAsync(Guid connectionId) =>
-      RefreshModelCatalogAsync(connectionId, CancellationToken.None);
+      RefreshModelCatalogAsync(connectionId, false, CancellationToken.None);
 
-  private Task<ProviderModelCatalog> RefreshModelCatalogAsync(Guid connectionId, CancellationToken cancellationToken) =>
-      requests.RunRequestAsync(connectionId, async (state, token) => {
+  private Task<ProviderModelCatalog> RefreshCopilotCatalogAsync(Guid connectionId, CancellationToken cancellationToken) =>
+      RefreshModelCatalogAsync(connectionId, true, cancellationToken);
+
+  private async Task<ProviderModelCatalog> RefreshModelCatalogAsync(
+      Guid connectionId, bool joinActive, CancellationToken cancellationToken) {
+    while (true) {
+      TaskCompletionSource<ProviderModelCatalog>? completion = null;
+      Task<ProviderModelCatalog> result;
+      bool obsolete = false;
+      long generation;
+      using (await gate.AcquireAsync(cancellationToken)) {
+        ThrowIfStopping();
+        generation = storage.Get(connectionId).Generation;
+        if (catalogRefreshes.TryGetValue(connectionId, out var active)) {
+          if (!joinActive)
+            throw new ProviderOperationException(ProviderFailure.CatalogRefreshInProgress);
+          result = active.Task;
+          obsolete = active.Generation != generation;
+        } else {
+          completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+          result = completion.Task;
+          catalogRefreshes.Add(connectionId, (generation, result));
+        }
+      }
+      if (completion is not null)
+        _ = RunCatalogRefreshAsync(connectionId, generation, completion, cancellationToken);
+      if (!obsolete)
+        return await result.WaitAsync(cancellationToken);
+      // Sign-in invalidated this older grant. Drain its refresh before admitting the new one.
+      try {
+        await result.WaitAsync(cancellationToken);
+      } catch (Exception) when (!cancellationToken.IsCancellationRequested) {
+        // Its outcome belongs to the invalidated grant.
+      }
+    }
+  }
+
+  private async Task RunCatalogRefreshAsync(Guid connectionId, long generation,
+      TaskCompletionSource<ProviderModelCatalog> completion, CancellationToken cancellationToken) {
+    try {
+      ProviderModelCatalog catalog = await requests.RunRequestAsync(connectionId, async (state, token) => {
         IReadOnlyList<ProviderModel> fetched = state.Connection.Route == ProviderRoute.GitHubCopilot
             ? await copilotModels.GetModelsAsync(state.Credentials!, token)
             : await modelProbe.GetModelsAsync(state.Connection, state.Credentials, token);
-        var catalog = new ProviderModelCatalog(connectionId, DateTimeOffset.UtcNow, fetched);
+        var fetchedCatalog = new ProviderModelCatalog(connectionId, DateTimeOffset.UtcNow, fetched);
         using var held = await gate.AcquireAsync(token);
         token.ThrowIfCancellationRequested();
         RequireCurrentGrant(state);
-        if (!storage.SaveCatalog(connectionId, state.Generation, catalog))
+        if (!storage.SaveCatalog(connectionId, state.Generation, fetchedCatalog))
           throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
-        return EnrichCatalog(state.Connection, catalog);
-      }, cancellationToken);
+        return EnrichCatalog(state.Connection, fetchedCatalog);
+      }, cancellationToken, generation);
+      using var held = await gate.AcquireAsync(CancellationToken.None);
+      catalogRefreshes.Remove(connectionId);
+      completion.TrySetResult(catalog);
+    } catch (Exception failure) {
+      using var held = await gate.AcquireAsync(CancellationToken.None);
+      catalogRefreshes.Remove(connectionId);
+      completion.TrySetException(failure);
+      _ = completion.Task.Exception;
+    }
+  }
 
   private ProviderModelCatalog EnrichCatalog(ProviderConnection connection, ProviderModelCatalog catalog) =>
       catalog with { Models = catalog.Models.Select(model => {
@@ -345,6 +395,7 @@ public sealed class ProviderManager : IDisposable {
         shutdown = Task.WhenAll(signIns.Shutdown(),
             requests.Cancel(),
             Task.WhenAll(refreshes.Values.Select(task => ObserveCompletion(task))),
+            Task.WhenAll(catalogRefreshes.Values.Select(refresh => ObserveCompletion(refresh.Task))),
             Task.WhenAll(disconnects.Values.Select(task => ObserveCompletion(task))));
       }
       joined = shutdown;
@@ -488,8 +539,11 @@ public sealed class ProviderManager : IDisposable {
   }
 
   // Caller holds the shared guard; callbacks and joins do not execute synchronously under it.
-  private Task JoinConnectionWorkAsync(Guid connectionId) => Task.WhenAll(requests.Cancel(connectionId),
+  private Task JoinConnectionWorkAsync(Guid connectionId) => Task.WhenAll(CancelRequestsAndDrainCatalogAsync(connectionId),
       signIns.CancelConnection(connectionId), ObserveCompletion(refreshes.GetValueOrDefault(connectionId)));
+
+  private Task CancelRequestsAndDrainCatalogAsync(Guid connectionId) => Task.WhenAll(requests.Cancel(connectionId),
+      ObserveCompletion(catalogRefreshes.GetValueOrDefault(connectionId).Task));
 
   // Admission uses local state only; the actual request may refresh credentials or fail remotely.
   private IEnumerable<ProviderState> AvailableProviders(IReadOnlyList<Guid>? connectionIds) {

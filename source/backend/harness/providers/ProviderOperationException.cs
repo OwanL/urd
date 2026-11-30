@@ -261,5 +261,6 @@ public enum ProviderFailure {
   ContextWindowExceeded,
   ImageInputUnsupported,
   RateLimited,
-  CopilotNotConfigured
+  CopilotNotConfigured,
+  CatalogRefreshInProgress
 }

@@ -230,12 +230,19 @@
   padding: 0.55rem 0.7rem;
 }
 
-.model-picker-error {
+.model-picker-feedback {
   min-width: 0;
   flex: 1;
+  font-size: 11px;
+}
+
+.model-picker-refreshing {
+  color: var(--text-secondary);
+}
+
+.model-picker-error {
   overflow: hidden;
   color: var(--danger);
-  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

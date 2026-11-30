@@ -28,7 +28,7 @@ export type ProviderSettingsClient = Pick<
   | "beginSignIn"
   | "cancelSignIn"
   | "disconnect"
-  | "refreshModels"
+  | "catalogDiscovery"
   | "saveModelSettings"
 >;
 
@@ -50,7 +50,6 @@ export type ProviderSettingsOperation =
   | "replaceApiKey"
   | "beginSignIn"
   | "cancelSignIn"
-  | "refreshModels"
   | "saveModelSettings";
 
 export type ProviderSettingsNotice =
@@ -63,7 +62,7 @@ export type ProviderSettingsNotice =
       readonly operation: ProviderSettingsOperation;
       readonly outcome: "rejected";
       readonly httpStatus?: number;
-      readonly errorCode?: "copilotNotConfigured" | "planAccessDenied";
+      readonly errorCode?: "copilotNotConfigured";
     }
   | {
       readonly operation: ProviderSettingsOperation;

@@ -74,7 +74,6 @@ export const operationLabels: Record<ProviderSettingsOperation, string> = {
   replaceApiKey: "Replace API key",
   beginSignIn: "Begin sign-in",
   cancelSignIn: "Cancel sign-in",
-  refreshModels: "Refresh models",
   saveModelSettings: "Save model settings",
 };
 
@@ -94,8 +93,6 @@ export function noticeText(notice: ProviderSettingsNotice): string | null {
 
   if (notice.outcome === "rejected") {
     if (notice.errorCode === "copilotNotConfigured") return copilotConfigurationMessage;
-    if (notice.errorCode === "planAccessDenied")
-      return "The provider denied access to its model list.";
   }
 
   const label = operationLabels[notice.operation];

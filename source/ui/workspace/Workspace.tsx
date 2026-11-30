@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { IconButton } from "../controls/IconButton.tsx";
 import { Settings } from "../settings/Settings.tsx";
-import { ProviderClient } from "../providers/ProviderClient.ts";
+import type { ProviderClient } from "../providers/ProviderClient.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
 import { preferenceSaveBlocks, usePreferences } from "../preferences/usePreferences.ts";
 import type { SettingsTab } from "../settings/Settings.tsx";
@@ -40,13 +40,13 @@ const sessions = new SessionClient(new URL(window.location.href));
 const snoozeClient = new SnoozeClient(new URL(window.location.href));
 const loadSubagents = (rootId: string, signal: AbortSignal) =>
   sessions.getLiveSubagents(rootId, signal);
-const providers = new ProviderClient(new URL(window.location.href));
 const preferencesClient = new PreferencesClient(new URL(window.location.href));
 const storageKey = "urd.workspace.v1";
 const noTabs: readonly string[] = [];
 const storageRetryLabels = { read: "Retry read", write: "Retry save", cleanup: "Retry cleanup" };
 
 export interface WorkspaceProps {
+  providerClient: ProviderClient;
   transcript?: TranscriptDisplay;
   transcriptError?: string | null;
   // The first chat waits for setup so it starts with the chosen defaults.
@@ -54,16 +54,18 @@ export interface WorkspaceProps {
 }
 
 export function Workspace({
+  providerClient: providers,
   transcript,
   transcriptError,
   setup = "complete",
-}: WorkspaceProps = {}) {
+}: WorkspaceProps) {
   const [persistence] = useState(
     () => new WorkspacePersistence(() => sessionStorage, storageKey, forgetTranscriptNavigation),
   );
   const workspace = usePersistedWorkspace(persistence);
   const { isClosed } = workspace;
-  const models = useModelOptions(providers);
+  const setupComplete = setup === "complete";
+  const models = useModelOptions(providers, setupComplete);
   const preferences = usePreferences(preferencesClient);
   const creatingPreferencePending = preferenceSaveBlocks(preferences.pendingFor, "create");
   const [commandError, setCommandError] = useState<string | null>(null);
@@ -87,20 +89,15 @@ export function Workspace({
     () => new MessageEditing(sessions, workspace.access, refreshSnapshot),
   );
   const create = useCallback(() => commands.create(isClosed), [commands, isClosed]);
-  const setupComplete = setup === "complete";
   const snoozed = useSnoozedChats(snoozeClient, setupComplete);
   const { chats: snoozedChats, isSnoozed, refresh: refreshSnoozed } = snoozed;
   const requestSnoozeRefresh = useCallback(() => void refreshSnoozed(), [refreshSnoozed]);
   const previousSetup = useRef(setup);
-  const { providersChanged } = models;
   const { refresh: refreshPreferences } = preferences;
   useEffect(() => {
-    if (previousSetup.current === "required" && setupComplete) {
-      providersChanged();
-      void refreshPreferences();
-    }
+    if (previousSetup.current === "required" && setupComplete) void refreshPreferences();
     previousSetup.current = setup;
-  }, [setup, setupComplete, providersChanged, refreshPreferences]);
+  }, [setup, setupComplete, refreshPreferences]);
   const navigation = useWorkspaceNavigation(
     sessions,
     { ...workspace, loaded: setupComplete && snoozed.ready ? workspace.loaded : null },

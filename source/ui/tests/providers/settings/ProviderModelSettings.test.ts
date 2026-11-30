@@ -5,7 +5,6 @@ import type { ModelSettings } from "../../../providers/ModelSettings.ts";
 import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
 import type { ProviderModelCatalog } from "../../../providers/ProviderModels.ts";
 import type { ProviderSignIn } from "../../../providers/ProviderSignIn.ts";
-import { noticeText } from "../../../providers/settings/ProviderSettingsPresentation.ts";
 import {
   connection,
   credential,
@@ -26,7 +25,7 @@ void test("Copilot catalog failure retains sign-in and clears only after an ackn
   const refreshedCatalog = { ...emptyCatalog, refreshedAt: "2026-11-28T01:00:00Z" };
   let currentCatalog: ProviderModelCatalog = emptyCatalog;
   let refreshes = 0;
-  const { state } = setup({
+  const { state, client } = setup({
     list: async () => [copilot],
     beginSignIn: async () => pending,
     getSignIn: async () => completed,
@@ -47,15 +46,21 @@ void test("Copilot catalog failure retains sign-in and clears only after an ackn
   assert.equal(state.snapshot.signIns[copilot.id]?.catalogRefreshFailed, true);
   assert.equal(state.snapshot.credentials[copilot.id]?.hasCredentials, true);
   assert.equal(refreshes, 0);
-  await state.refreshModels(copilot);
+  await state.retryModels(copilot);
   assert.equal(refreshes, 1);
-  assert.match(noticeText(state.snapshot.notice!)!, /provider denied access to its model list/i);
+  assert.deepEqual(client.catalogDiscovery.get(copilot.id), {
+    phase: "failed",
+    message: "The provider denied access to its model list.",
+  });
   assert.equal(state.snapshot.signIns[copilot.id]?.catalogRefreshFailed, true);
   assert.equal(state.snapshot.credentials[copilot.id]?.requiresSignIn, false);
-  await state.refreshModels(copilot);
+  await state.retryModels(copilot);
   assert.equal(refreshes, 2);
   assert.equal(state.snapshot.signIns[copilot.id]?.status, "completed");
-  assert.equal(state.snapshot.signIns[copilot.id]?.catalogRefreshFailed, false);
+  await state.read();
+  assert.equal(client.catalogDiscovery.get(copilot.id)?.phase, "succeeded");
+  await state.retryModels(copilot);
+  assert.equal(refreshes, 2);
 });
 
 void test("model metadata drafts survive reads, refresh and disconnect; saves are explicit and removal clears them", async (context) => {
@@ -70,7 +75,7 @@ void test("model metadata drafts survive reads, refresh and disconnect; saves ar
   ];
   let connections = [connection];
   const writes: ModelSettings[] = [];
-  const { state } = setup({
+  const { state, client } = setup({
     list: async () => connections,
     getModelSettings: async () => records,
     saveModelSettings: async (settings) => {
@@ -78,7 +83,7 @@ void test("model metadata drafts survive reads, refresh and disconnect; saves ar
       records = [settings];
       return settings;
     },
-    refreshModels: async () => emptyCatalog,
+    refreshModels: async () => ({ ...emptyCatalog, refreshedAt: "2026-11-28T01:00:00Z" }),
     disconnect: async () => ({
       connectionId: "one",
       localCredentialsCleared: true,
@@ -94,7 +99,7 @@ void test("model metadata drafts survive reads, refresh and disconnect; saves ar
   const initial = records[0]!;
   state.editModel(initial, { family: "google", contextWindow: 32_768 });
   await state.read();
-  await state.refreshModels(connection);
+  await client.catalogDiscovery.ensure(connection.id);
   state.requestConfirmation("disconnect", connection);
   await state.confirm();
   assert.deepEqual(state.snapshot.modelSettings.one, [initial]);

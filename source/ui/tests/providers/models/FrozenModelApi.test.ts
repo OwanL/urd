@@ -23,11 +23,12 @@ void test("picker freezes Copilot protocol without rewriting the provider bindin
     endpoint: "https://fixture.invalid/",
     authentication: "none",
   };
+  let modelApi: "anthropicMessages" | "openAIChatCompletions" = "anthropicMessages";
   const readCatalog = (id: string): ProviderModelCatalog => ({
     connectionId: id,
     refreshedAt: "2026-01-01T00:00:00Z",
     models: [
-      { id: "model", name: "Supported", api: "anthropicMessages" },
+      { id: "model", name: "Supported", api: modelApi },
       { id: "no-protocol", name: "Missing protocol" },
     ],
   });
@@ -35,13 +36,6 @@ void test("picker freezes Copilot protocol without rewriting the provider bindin
     listAvailable: async () => [copilot, custom],
     getModels: async (id) => readCatalog(id),
     getModelSettings: async () => [],
-    getCredentials: async () => {
-      throw new Error("unexpected credential read");
-    },
-    refreshModels: async (id) => ({
-      ...readCatalog(id),
-      models: [{ id: "model", name: "Supported", api: "openAIChatCompletions" }],
-    }),
   });
   const cached = await options.readCached(new AbortController().signal);
   assert.deepEqual(
@@ -69,7 +63,8 @@ void test("picker freezes Copilot protocol without rewriting the provider bindin
   assert.equal(isSelection({ ...legacy, modelApi: "anthropicMessages" }), false);
   assert.equal(sameContextModel(legacy, { ...legacy, modelApi: null }), true);
 
-  const refreshed = await options.refresh();
+  modelApi = "openAIChatCompletions";
+  const refreshed = await options.readCached(new AbortController().signal);
   const newSelection = refreshed.options![0]!.selection;
   assert.equal(newSelection.modelApi, "openAIChatCompletions");
   assert.equal(oldSelection.modelApi, "anthropicMessages");

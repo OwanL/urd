@@ -7,11 +7,13 @@ import type { TranscriptDisplay } from "../chat/transcript/TranscriptDisplay.ts"
 import { MarkdownClient } from "../markdown-rendering/MarkdownClient.ts";
 import { SetupDialog } from "../setup/SetupDialog.tsx";
 import type { SetupState } from "../setup/SetupDialog.tsx";
+import { ProviderClient } from "../providers/ProviderClient.ts";
 
 export function mountWorkspace(
   root: HTMLElement,
   limits: Pick<TranscriptDisplay, "retainedPieces" | "retainedTabs">,
 ) {
+  const providerClient = new ProviderClient(new URL(location.href));
   const releases = new Set<Promise<void>>();
   const errors: unknown[] = [];
   let reportError: ((message: string) => void) | null = null;
@@ -42,8 +44,13 @@ export function mountWorkspace(
     }, []);
     return (
       <>
-        <Workspace transcript={display} transcriptError={error} setup={setup} />
-        <SetupDialog state={setup} onStateChange={setSetup} />
+        <Workspace
+          providerClient={providerClient}
+          transcript={display}
+          transcriptError={error}
+          setup={setup}
+        />
+        <SetupDialog providerClient={providerClient} state={setup} onStateChange={setSetup} />
       </>
     );
   }

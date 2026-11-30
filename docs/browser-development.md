@@ -34,8 +34,9 @@ The composer keeps only session cost, context and working time. Its session-cost
 When the row cannot fit the session indicators, they move into More without displacing model,
 reasoning, Stop or Send/Continue. There is no separate accounting footer. The conversation uses the
 available workspace width.
-The model picker loads cached catalogs immediately, discovers missing catalogs on startup and
-rediscovers after provider changes, without polling or a routine refresh action. With no providers,
+The model picker loads cached catalogs immediately. Discovery runs automatically at startup
+and when a provider becomes usable. It does not poll or offer a routine refresh action; a failure
+offers **Retry**. With no providers,
 the model and reasoning selectors are replaced by an Add provider action that opens Settings →
 Providers; search, loading, empty and failure states stay distinct. An otherwise unselected
 chat uses the workspace's last chosen or sent model, then the latest human chat model from the
@@ -260,7 +261,7 @@ It does not implement storage recovery, navigation or catalog request lifecycles
 | --- | --- |
 | `usePersistedWorkspace` | Owns the current workspace and synchronous updates, draft/root persistence, storage failures and explicit recovery. Its stable command access reads the latest state; successful-load identity changes only on read recovery, not ordinary edits. |
 | `useWorkspaceNavigation` | Discovers the initial workspace after a successful read, applies deep links, opens/closes/reorders tabs and synchronizes the URL. It calls the Create command and coordinates permanent closure of idle chats. |
-| `useModelOptions` | Owns cached catalog loading, missing-catalog discovery on startup, rediscovery after provider changes and explicit error retry at workspace lifetime, using `ModelOptions` for request publication ordering. |
+| `useModelOptions` | Loads cached model options, starts automatic discovery at workspace startup and exposes recovery after a failure. `ModelOptions` orders option publication. |
 | `useSessionEvents` | Owns the page-lifetime event stream, saved-ID discovery, open/watched registrations and per-tab status/change notices. |
 | `WorkspaceCommands` | Owns Create, Send/Continue journals and retries, receipt reconciliation, pending-input removal and Stop across conversation switches. Create still journals before dispatch and opens the acknowledged session against current state. |
 | `Chat` | Normal startup retains three recent chats, including the active chat; focused or selected views stay mounted beyond that limit, and other chats unmount. It composes snapshot observation, transcript, status and composer. Its snapshot hook owns cancellable reads, not command lifetime. |
@@ -432,9 +433,9 @@ account requests were made for these checks; screenshots stay in an owned temp f
   Construction does no I/O; callers own selection, polling and reconciliation.
 - Both clients share `http/Requests.ts`: the browser marker, no caching, omitted
   cookies, rejected redirects and status-preserving `RequestError`. Provider reads
-  use saved connections/catalogs. Startup discovers missing catalogs and provider changes
-  rediscover them; Retry repeats failed discovery. No timer or picker-opening refresh runs.
-  Provider settings can also explicitly discover a selected provider's catalog.
+  use saved connections/catalogs. Startup refreshes usable providers in the background, and
+  newly usable providers discover models automatically. Ordinary provider changes reread the
+  saved catalog. Retry is available after failed discovery; no timer or picker-opening refresh runs.
 - Create/Stop/refresh send JSON `{}`; submission fields and opaque list cursors are
   preserved. Selection includes the full secret-free expected connection binding,
   model ID and optional reasoning effort, not lookup by mutable connection ID.

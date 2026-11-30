@@ -8,7 +8,7 @@ import {
 } from "./ProviderBucketSetup.ts";
 import { connectionCommands } from "./ProviderConnectionCommands.ts";
 import { forgetConnectionStatus } from "./ProviderConnectionRecords.ts";
-import { signInPending } from "./ProviderConnectionStatus.ts";
+import { providerReady, signInPending } from "./ProviderConnectionStatus.ts";
 import { credentialCommands } from "./ProviderCredentialCommands.ts";
 import { modelCommands, type ModelSettingsEdit } from "./ProviderModelCommands.ts";
 import { commandFailureNotice, type RunProviderCommand } from "./ProviderSettingsCommand.ts";
@@ -16,6 +16,7 @@ import { readProviderSettings } from "./ProviderSettingsReadCycle.ts";
 import { providerSignInTabs } from "./ProviderSignInTabs.ts";
 import type {
   AddDraft,
+  Confirmation,
   ConnectionBindingDraft,
   ConnectionDraft,
   ProviderChoice,
@@ -90,6 +91,7 @@ export class ProviderSettingsController {
   private readonly credentialCommands: ReturnType<typeof credentialCommands>;
   private readonly modelCommands: ReturnType<typeof modelCommands>;
   private readonly signInTabs: ReturnType<typeof providerSignInTabs>;
+  private readonly unsubscribeDiscovery: () => void;
 
   constructor(
     client: ProviderSettingsClient,
@@ -105,11 +107,24 @@ export class ProviderSettingsController {
     this.offerProviderBuckets = offerProviderBuckets;
     const snapshot = () => this.snapshot;
     const publish = (update: Partial<ProviderSettingsSnapshot>) => this.patch(update);
-    this.connectionCommands = connectionCommands(client, this.command, snapshot, publish, (id) =>
-      this.forgetStatus(id),
+    this.connectionCommands = connectionCommands(
+      client,
+      this.command,
+      snapshot,
+      publish,
+      (connection, kind) => this.forgetStatus(connection, kind),
     );
     this.credentialCommands = credentialCommands(client, this.command, snapshot, publish);
     this.modelCommands = modelCommands(client, this.command, snapshot, publish);
+    this.unsubscribeDiscovery = client.catalogDiscovery.subscribe((id, state, catalog) => {
+      if (!this.snapshot.connections.some((connection) => connection.id === id)) return;
+      if (catalog) {
+        this.patch({ catalogs: { ...this.snapshot.catalogs, [id]: catalog } });
+      } else {
+        for (const listener of this.listeners) listener();
+        if (state?.phase === "uncertain" || state?.phase === "alreadyRunning") void this.read();
+      }
+    });
     this.signInTabs = providerSignInTabs({
       snapshot,
       publish,
@@ -155,6 +170,7 @@ export class ProviderSettingsController {
 
   dispose(): void {
     this.disposed = true;
+    this.unsubscribeDiscovery();
     this.stopReads();
     this.signInTabs.dispose();
     this.clearBucketRequest();
@@ -167,7 +183,19 @@ export class ProviderSettingsController {
   }
 
   private patch(update: Partial<ProviderSettingsSnapshot>): void {
+    const previousSignIns = this.currentSnapshot.signIns;
     this.currentSnapshot = { ...this.currentSnapshot, ...update };
+    if (update.signIns) {
+      for (const connection of this.currentSnapshot.connections) {
+        const id = connection.id;
+        const signIn = update.signIns[id];
+        if (!signIn || signIn === previousSignIns[id]) continue;
+        if (connection.route === "gitHubCopilot")
+          this.client.catalogDiscovery.observeCopilotSignIn(signIn);
+        if (connection.route === "chatGpt" && signIn.status === "completed")
+          this.client.catalogDiscovery.invalidate(id);
+      }
+    }
     if (this.bucketRequest && !this.isCurrentSetup(this.bucketRequest)) {
       this.clearBucketRequest();
       this.currentSnapshot = { ...this.currentSnapshot, bucketSetup: null };
@@ -414,7 +442,11 @@ export class ProviderSettingsController {
     await this.connectionCommands.confirm(confirmation);
   }
 
-  private forgetStatus(id: string): void {
+  private forgetStatus(connection: ProviderConnection, kind: Confirmation["kind"]): void {
+    const { id } = connection;
+    if (kind === "disconnect" && connection.authentication === "none")
+      this.client.catalogDiscovery.suppress(id);
+    else this.client.catalogDiscovery.invalidate(id);
     if (this.newConnectionId === id) this.newConnectionId = null;
     if (this.bucketRequest?.connection.id === id) this.skipBucketSuggestions();
     const signIn = this.snapshot.signIns[id];
@@ -426,6 +458,7 @@ export class ProviderSettingsController {
     const view = this.setupView;
     return this.credentialCommands.replaceApiKey(
       connection,
+      () => this.client.catalogDiscovery.invalidate(connection.id),
       setup ? () => this.notifyProviderReady({ connection, view }) : undefined,
     );
   }
@@ -443,7 +476,10 @@ export class ProviderSettingsController {
     return this.modelCommands.save(settings);
   }
 
-  refreshModels(connection: ProviderConnection): Promise<void> {
-    return this.modelCommands.refresh(connection);
+  retryModels(connection: ProviderConnection): Promise<boolean> {
+    const status = this.snapshot.credentials[connection.id];
+    if (!this.canMutate || this.snapshot.confirmation || !providerReady(connection, status))
+      return Promise.resolve(false);
+    return this.client.catalogDiscovery.retry(connection.id);
   }
 }

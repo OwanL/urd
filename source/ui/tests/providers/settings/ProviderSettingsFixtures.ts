@@ -1,5 +1,7 @@
 import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
 import type { ProviderCredentialStatus } from "../../../providers/ProviderCredentials.ts";
+import { ProviderCatalogDiscovery } from "../../../providers/models/ProviderCatalogDiscovery.ts";
+import type { ProviderClient } from "../../../providers/ProviderClient.ts";
 import type { ProviderSignIn } from "../../../providers/ProviderSignIn.ts";
 import { ProviderSettingsController } from "../../../providers/settings/ProviderSettingsController.ts";
 import type { ProviderSettingsClient } from "../../../providers/settings/ProviderSettingsTypes.ts";
@@ -51,7 +53,7 @@ function unsupported(operation: keyof ProviderSettingsClient) {
   };
 }
 
-const defaultClient: ProviderSettingsClient = {
+const defaultClient: Omit<ProviderSettingsClient, "catalogDiscovery"> = {
   list: async () => [connection],
   getCredentials: async () => credential,
   getModels: async () => emptyCatalog,
@@ -69,18 +71,26 @@ const defaultClient: ProviderSettingsClient = {
   beginSignIn: unsupported("beginSignIn"),
   cancelSignIn: unsupported("cancelSignIn"),
   disconnect: unsupported("disconnect"),
-  refreshModels: unsupported("refreshModels"),
   saveModelSettings: unsupported("saveModelSettings"),
 };
 
 export function setup(
-  overrides: Partial<ProviderSettingsClient> = {},
+  overrides: Partial<ProviderSettingsClient & Pick<ProviderClient, "refreshModels">> = {},
   ready?: (connectionId: string) => Promise<boolean>,
   refreshPreferences?: () => Promise<void>,
   offerProviderBuckets = true,
 ) {
   let notifications = 0;
-  const client: ProviderSettingsClient = { ...defaultClient, ...overrides };
+  const client: ProviderSettingsClient = {
+    ...defaultClient,
+    catalogDiscovery: new ProviderCatalogDiscovery(
+      overrides.refreshModels ??
+        (async () => {
+          throw new Error("Unexpected catalog discovery");
+        }),
+    ),
+    ...overrides,
+  };
   const state = new ProviderSettingsController(
     client,
     () => {

@@ -3,6 +3,7 @@ import type { CustomProviderSettings, ProviderConnection } from "./ProviderConne
 import type { ProviderCredentialStatus, ProviderDisconnectResult } from "./ProviderCredentials.ts";
 import type { ProviderSignIn } from "./ProviderSignIn.ts";
 import type { ProviderModelCatalog } from "./ProviderModels.ts";
+import { ProviderCatalogDiscovery } from "./models/ProviderCatalogDiscovery.ts";
 import type { ModelSettings } from "./ModelSettings.ts";
 import type { ModelBucket } from "../preferences/PreferencesClient.ts";
 
@@ -11,9 +12,10 @@ export interface BucketSuggestions {
   readonly assignments: readonly { readonly bucket: ModelBucket; readonly modelId: string }[];
 }
 
-// Offline reads never trigger discovery; only explicit refresh fetches a new catalog.
+// Offline reads never trigger discovery; the catalog coordinator owns discovery POSTs.
 export class ProviderClient {
   private readonly origin: string;
+  readonly catalogDiscovery = new ProviderCatalogDiscovery((id) => this.refreshModels(id));
 
   constructor(origin: URL) {
     this.origin = origin.origin;

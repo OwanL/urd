@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ProviderClient } from "../ProviderClient.ts";
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { errorMessage } from "../../http/ErrorMessages.ts";
@@ -11,113 +11,92 @@ export interface ModelOptionsState {
   loading: boolean;
   refreshing: boolean;
   error: string | null;
+  canRetry: boolean;
   providersChanged(): void;
   providerReady(connectionId: string): Promise<boolean>;
   retry(): Promise<void>;
 }
 
-export function useModelOptions(client: ProviderClient): ModelOptionsState {
+export function useModelOptions(client: ProviderClient, enabled = true): ModelOptionsState {
   const [catalog] = useState(() => new ModelOptions(client));
   const [options, setOptions] = useState<ModelOption[]>([]);
-  const [hasProviders, setHasProviders] = useState<boolean | null>(null);
+  const [providers, setProviders] = useState<readonly ProviderConnection[] | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
+  const [readError, setReadError] = useState<string | null>(null);
+  const [, render] = useState(0);
+  const readAbort = useRef<AbortController | null>(null);
+  const discovery = client.catalogDiscovery;
 
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    setError(null);
-    const result = await catalog.refresh(true);
-    if (!catalog.isCurrent(result.revision)) return [];
-    setHasProviders(result.hasProviders);
-    if (result.options !== null && result.providers !== null) {
-      setOptions((current) =>
-        replaceProviderOptions(
-          current,
-          result.options!,
-          result.providers!,
-          result.successfulProviderIds,
-        ),
-      );
+  const load = useCallback(async () => {
+    if (!enabled) return;
+    readAbort.current?.abort();
+    const abort = new AbortController();
+    readAbort.current = abort;
+    const cached = await catalog.readCached(abort.signal);
+    if (abort.signal.aborted) return;
+    if (cached.providers !== null) {
+      const available = cached.providers;
+      setProviders(available);
+      if (cached.options !== null) {
+        const replacements = cached.options;
+        setOptions((current) =>
+          replaceProviderOptions(current, replacements, available, cached.successfulProviderIds),
+        );
+      }
+      // /available is the server's offline admission check. ensure() only starts once
+      // for this connection unless a credential or binding change made it newly ready.
+      for (const { id } of available) void discovery.ensure(id);
     }
-    setError(result.error === null ? null : errorMessage(result.error));
     setLoading(false);
-    setRefreshing(false);
-    return result.successfulProviderIds;
-  }, [catalog]);
-
-  const providersChanged = useCallback(() => {
-    setHasProviders(null);
-    setLoading(true);
-    void refresh();
-  }, [refresh]);
-  const providerReady = useCallback(
-    async (connectionId: string) => (await refresh()).includes(connectionId),
-    [refresh],
-  );
-  const retry = useCallback(async () => {
-    await refresh();
-  }, [refresh]);
+    setReadError(cached.error === null ? null : errorMessage(cached.error));
+  }, [catalog, discovery, enabled]);
 
   useEffect(() => {
-    const controller = new AbortController();
-
-    async function load() {
-      const cached = await catalog.readCached(controller.signal);
-      if (!catalog.isCurrent(cached.revision)) return;
-      setHasProviders(cached.hasProviders);
-      if (cached.options !== null && cached.providers !== null) {
-        setOptions((current) =>
-          replaceProviderOptions(
-            current,
-            cached.options!,
-            cached.providers!,
-            cached.successfulProviderIds,
-          ),
-        );
-      }
-      setLoading(false);
-      setError(cached.error === null ? null : errorMessage(cached.error));
-
-      if (cached.providersToRefresh.length === 0) {
-        setRefreshing(false);
-        return;
-      }
-
-      setRefreshing(true);
-      const discovered = await catalog.discover(
-        cached.providersToRefresh,
-        cached.revision,
-        controller.signal,
-      );
-      if (!catalog.isCurrent(discovered.revision)) return;
-      if (discovered.options !== null) {
-        setOptions((current) =>
-          replaceProviderOptions(
-            current,
-            discovered.options!,
-            cached.providers ?? [],
-            discovered.successfulProviderIds,
-          ),
-        );
-      }
-      setError(discovered.error === null ? null : errorMessage(discovered.error));
-      setRefreshing(false);
-    }
-
+    if (!enabled) return;
+    const unsubscribe = discovery.subscribe((_id, state) => {
+      render((version) => version + 1);
+      if (
+        state?.phase === "succeeded" ||
+        state?.phase === "uncertain" ||
+        state?.phase === "alreadyRunning"
+      )
+        void load();
+    });
     void load();
     return () => {
-      controller.abort();
-      catalog.invalidate();
+      unsubscribe();
+      readAbort.current?.abort();
     };
-  }, [catalog]);
+  }, [discovery, enabled, load]);
+
+  const providersChanged = useCallback(() => void load(), [load]);
+  const providerReady = useCallback(
+    (connectionId: string) => {
+      void load();
+      return discovery.ensure(connectionId);
+    },
+    [discovery, load],
+  );
+  const failedIds = providers?.filter(({ id }) => discovery.get(id)?.phase === "failed") ?? [];
+  const retry = async () => {
+    await Promise.all([
+      ...failedIds.map(({ id }) => discovery.retry(id)),
+      readError ? load() : undefined,
+    ]);
+  };
+  const states = providers?.map(({ id }) => discovery.get(id)) ?? [];
+  const discoveryError =
+    states.find((state) => state?.phase === "failed") ??
+    states.find((state) => state?.phase === "uncertain");
 
   return {
     options,
-    hasProviders,
+    hasProviders: providers === null ? null : providers.length > 0,
     loading,
-    refreshing,
-    error,
+    refreshing: states.some((state) => state?.phase === "refreshing"),
+    error:
+      readError ?? (discoveryError && "message" in discoveryError ? discoveryError.message : null),
+    canRetry: readError !== null || failedIds.length > 0,
     providersChanged,
     providerReady,
     retry,

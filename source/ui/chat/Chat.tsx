@@ -572,9 +572,7 @@ export function Chat({
         loadingModels={models.loading}
         refreshingModels={models.refreshing}
         modelsError={models.error}
-        onRetryModels={() => {
-          void models.retry();
-        }}
+        onRetryModels={models.canRetry ? () => void models.retry() : undefined}
         onSetUpProvider={onSetUpProvider}
       />
     </>

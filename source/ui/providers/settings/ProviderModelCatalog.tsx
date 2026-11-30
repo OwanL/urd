@@ -9,12 +9,10 @@ export function ProviderModelCatalog({
   state,
   connection,
   disabled,
-  inSetup = false,
 }: {
   state: ProviderSettingsState;
   connection: ProviderConnection;
   disabled: boolean;
-  inSetup?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const catalog = state.catalogs[connection.id];
@@ -24,20 +22,7 @@ export function ProviderModelCatalog({
   const draftsByModel = new Map(drafts.map((item) => [item.modelId, item]));
   return (
     <div class="provider-settings-group">
-      <div class="provider-settings-group-heading">
-        <h4>Models</h4>
-        {!inSetup && (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => {
-              void state.actions.refreshModels(connection);
-            }}
-          >
-            Refresh models
-          </button>
-        )}
-      </div>
+      <h4>Models</h4>
       {state.errors[`models:${connection.id}`] && (
         <p class="provider-settings-error">{state.errors[`models:${connection.id}`]}</p>
       )}
@@ -48,7 +33,10 @@ export function ProviderModelCatalog({
       {catalog && !catalog.refreshedAt && (
         <p class="provider-settings-secondary">No models discovered yet.</p>
       )}
-      {catalog?.refreshedAt && (
+      {catalog?.refreshedAt && catalog.models.length === 0 && (
+        <p class="provider-settings-secondary">No models available.</p>
+      )}
+      {catalog?.refreshedAt && catalog.models.length > 0 && (
         <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
           <summary>
             {catalog.models.length} saved {catalog.models.length === 1 ? "model" : "models"}

@@ -80,7 +80,9 @@ export function ProviderSettingsOverview({
       )}
       <ul class="provider-settings-connections" aria-label="Set-up providers">
         {visible.map((item) => {
-          const attention = connectionAttention(state, item);
+          const attention =
+            connectionAttention(state, item) ??
+            (state.discovery.get(item.id)?.phase === "failed" ? "Could not refresh models" : null);
           return (
             <li key={item.id}>
               <button

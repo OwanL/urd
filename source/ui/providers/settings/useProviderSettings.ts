@@ -45,7 +45,12 @@ export function useProviderSettings(
     };
   }, [controller, active, providersTab]);
 
-  return { ...controller.snapshot, active, actions: controller };
+  return {
+    ...controller.snapshot,
+    active,
+    discovery: client.catalogDiscovery,
+    actions: controller,
+  };
 }
 
 export type ProviderSettingsState = ReturnType<typeof useProviderSettings>;

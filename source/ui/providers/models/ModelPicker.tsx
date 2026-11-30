@@ -30,7 +30,7 @@ interface ModelPickerProps {
   loadingModels?: boolean;
   refreshingModels?: boolean;
   modelsError?: string | null;
-  onRetryModels?: () => void;
+  onRetryModels?: (() => void) | undefined;
   disabled: boolean;
 }
 
@@ -319,28 +319,37 @@ export function ModelPicker({
               <span role="status">
                 {query.trim()
                   ? "No models match your search"
-                  : loadingModels || refreshingModels
-                    ? "Loading models…"
-                    : "No models available"}
+                  : refreshingModels
+                    ? "Refreshing models…"
+                    : loadingModels
+                      ? "Loading models…"
+                      : "No models available"}
               </span>
             </div>
           )}
-          {modelsError && (
+          {(modelsError || (refreshingModels && options.length > 0)) && (
             <div class="model-picker-footer">
-              <div class="model-picker-error" role="status">
-                {modelsError}
+              <div class="model-picker-feedback">
+                {refreshingModels && (
+                  <div class="model-picker-refreshing" role="status">
+                    Refreshing models…
+                  </div>
+                )}
+                {modelsError && (
+                  <div class="model-picker-error" role="status">
+                    {modelsError}
+                  </div>
+                )}
               </div>
               {onRetryModels && (
                 <button
                   class="model-picker-retry"
                   type="button"
                   aria-label="Retry loading models"
-                  disabled={refreshingModels}
-                  aria-busy={refreshingModels}
                   onClick={onRetryModels}
                 >
                   <Icon name="refresh" />
-                  {refreshingModels ? "Retrying…" : "Retry"}
+                  Retry
                 </button>
               )}
             </div>

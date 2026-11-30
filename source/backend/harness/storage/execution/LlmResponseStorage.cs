@@ -6,14 +6,16 @@ namespace Urd.Core.Storage;
 
 // Appends ordered output segments and records explicit request completion.
 internal sealed class LlmResponseStorage(Database database) {
-  internal bool Append(ExecutionIdentity execution, LlmResponseChunk chunk) {
+  internal bool Append(ExecutionIdentity execution, LlmResponseChunk chunk) => Append(execution, chunk, out _);
+
+  internal bool Append(ExecutionIdentity execution, LlmResponseChunk chunk, out TranscriptTailExtent? extent) {
     ArgumentOutOfRangeException.ThrowIfNegative(chunk.ChunkIndex);
-    if (chunk.RequestId == Guid.Empty || chunk.ResponseId == Guid.Empty
-        || StorageText.StrictUtf8.GetByteCount(chunk.Text) > StorageText.MaximumBytes) {
+    int byteCount = StorageText.StrictUtf8.GetByteCount(chunk.Text);
+    if (chunk.RequestId == Guid.Empty || chunk.ResponseId == Guid.Empty || byteCount > StorageText.MaximumBytes) {
       throw new ArgumentException("Output requires identities and at most 16 KiB of valid UTF-8 text.", nameof(chunk));
     }
 
-    return database.Write(transaction => {
+    var result = database.Write<(bool Accepted, TranscriptTailExtent? Extent)>(transaction => {
       int updatedRequestCount = database.Execute(transaction, $"""
         UPDATE execution_requests SET next_chunk_index = next_chunk_index + 1,
             response_id = CASE WHEN response_id IS NULL AND $hasText = 1 THEN $output ELSE response_id END,
@@ -32,7 +34,7 @@ internal sealed class LlmResponseStorage(Database database) {
           ("$request", chunk.RequestId), ("$output", chunk.ResponseId), ("$index", chunk.ChunkIndex),
           ("$hasText", chunk.Text.Length > 0 ? 1 : 0), ("$final", chunk.IsFinal ? 1 : 0)));
       if (updatedRequestCount == 0)
-        return false;
+        return (false, null);
 
       database.Execute(transaction, """
         INSERT INTO execution_output (request_id, chunk_index, text_utf8, is_final)
@@ -41,8 +43,8 @@ internal sealed class LlmResponseStorage(Database database) {
           ("$request", chunk.RequestId), ("$index", chunk.ChunkIndex),
           ("$text", StorageText.StrictUtf8.GetBytes(chunk.Text)), ("$final", chunk.IsFinal ? 1 : 0));
 
-      bool hasText = chunk.Text.Length > 0;
-      if (hasText) {
+      TranscriptTailExtent? tailExtent = null;
+      if (byteCount > 0) {
         int insertedTextMessageCount = database.Execute(transaction, $"""
           INSERT INTO execution_messages (
               session_id, history_revision, run_id, role, message_id, request_id,
@@ -52,13 +54,17 @@ internal sealed class LlmResponseStorage(Database database) {
               WHERE request_id = $request AND role = {(int)TranscriptEntryKind.Text} AND message_id = $output);
           """, ExecutionSql.Parameters(execution,
             ("$output", chunk.ResponseId), ("$request", chunk.RequestId), ("$index", chunk.ChunkIndex),
-            ("$created", StorageText.UtcTimestamp()), ("$bytes", StorageText.StrictUtf8.GetByteCount(chunk.Text))));
+            ("$created", StorageText.UtcTimestamp()), ("$bytes", byteCount)));
         if (insertedTextMessageCount == 0) {
-          database.Execute(transaction, $"""
+          // The tail trigger advances position_version once for this committed segment.
+          long weight = database.Scalar<long>(transaction, $"""
             UPDATE execution_messages SET layout_weight = layout_weight + $bytes
-            WHERE request_id = $request AND role = {(int)TranscriptEntryKind.Text} AND message_id = $output;
-            """, ("$request", chunk.RequestId), ("$output", chunk.ResponseId),
-              ("$bytes", StorageText.StrictUtf8.GetByteCount(chunk.Text)));
+            WHERE request_id = $request AND role = {(int)TranscriptEntryKind.Text} AND message_id = $output
+            RETURNING layout_weight;
+            """, ("$request", chunk.RequestId), ("$output", chunk.ResponseId), ("$bytes", byteCount));
+          if (!chunk.IsFinal)
+            tailExtent = new(execution.ExecutionId, chunk.ResponseId, execution.HistoryRevision,
+                chunk.ChunkIndex + 1, weight);
         }
       } else {
         // Empty committed segments still advance source cursors in this history revision.
@@ -74,8 +80,10 @@ internal sealed class LlmResponseStorage(Database database) {
           """, ("$end", chunk.ChunkIndex + 1), ("$request", chunk.RequestId), ("$output", chunk.ResponseId));
       }
 
-      return true;
+      return (true, tailExtent);
     });
+    extent = result.Extent;
+    return result.Accepted;
   }
 
   // A provider-observed boundary closes the current text run and reserves a display entry,

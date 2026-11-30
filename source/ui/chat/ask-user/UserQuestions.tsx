@@ -56,6 +56,7 @@ export function UserQuestions({
   const revision = useRef(0);
 
   useEffect(() => {
+    if (!connected) return;
     let disposed = false;
     let reading = false;
     let dirty = false;
@@ -90,10 +91,10 @@ export function UserQuestions({
       controller.abort();
       refresh.current = () => {};
     };
-  }, [client, sessionId]);
+  }, [client, sessionId, connected]);
 
   useEffect(() => {
-    if (connected) refresh.current();
+    if (connected && notice !== null) refresh.current();
   }, [connected, notice]);
 
   const selectedIndex = Math.max(

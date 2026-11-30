@@ -32,19 +32,24 @@ public sealed class TranscriptPositionWriterTests {
 
     Guid output = Guid.NewGuid();
     var firstChunk = new LlmResponseChunk(request, output, 0, "🙂", false);
-    Assert.True(store.LlmResponses.Append(identity, firstChunk));
+    Assert.True(store.LlmResponses.Append(identity, firstChunk, out TranscriptTailExtent? firstExtent));
+    Assert.Null(firstExtent); // First output creates a row, so a tail patch is not sufficient.
     TranscriptPositionWindow initial = store.Positions.Locate(session, 0, long.MaxValue);
     TranscriptPosition text = initial.Target!;
     Assert.Equal(260, text.Weight);
-    Assert.False(store.LlmResponses.Append(identity, firstChunk));
+    Assert.False(store.LlmResponses.Append(identity, firstChunk, out TranscriptTailExtent? rejectedExtent));
+    Assert.Null(rejectedExtent);
     Assert.Equal(initial.State, ReadPositionState(store, session));
-    Assert.True(store.LlmResponses.Append(identity, new(request, output, 1, "\0x", false)));
+    Assert.True(store.LlmResponses.Append(identity, new(request, output, 1, "\0x", false), out TranscriptTailExtent? extent));
+    Assert.Equal(new TranscriptTailExtent(run, output, 0, 2, 262), extent);
     TranscriptPositionWindow grown = store.Positions.Locate(session, 0, long.MaxValue);
     Assert.Equal(text.Entry, grown.Target!.Entry);
     Assert.Equal(text.Rank, grown.Target.Rank);
     Assert.Equal(text.PrefixWeight, grown.Target.PrefixWeight);
     Assert.Equal(262, grown.Target.Weight);
-    Assert.True(grown.State.PositionVersion > initial.State.PositionVersion);
+    Assert.Equal(initial.State.PositionVersion + 1, grown.State.PositionVersion);
+    Assert.Equal(initial.State.TotalWeight + 2, grown.State.TotalWeight);
+    Assert.Equal(extent!.ThroughSegment, grown.Entries[^1].Descriptor.Text!.AvailableThrough.SegmentIndex);
     Assert.Equal(0, grown.State.HistoryRevision);
 
     Assert.True(store.LlmResponses.RecordToolCall(identity, request, "call", null));
@@ -57,7 +62,8 @@ public sealed class TranscriptPositionWriterTests {
     Guid nextText = Guid.NewGuid();
     Assert.True(store.LlmResponses.Append(identity, new(request, nextText, 2, "tail", false)));
     TranscriptPositionWindow beforeFinal = store.Positions.Locate(session, 0, long.MaxValue);
-    Assert.True(store.LlmResponses.Append(identity, new(request, nextText, 3, "", true)));
+    Assert.True(store.LlmResponses.Append(identity, new(request, nextText, 3, "", true), out TranscriptTailExtent? finalExtent));
+    Assert.Null(finalExtent); // Closure/finality requires an authoritative window.
     TranscriptPositionWindow final = store.Positions.Locate(session, 0, long.MaxValue);
     Assert.Equal(beforeFinal.State.TotalWeight, final.State.TotalWeight);
     Assert.True(final.State.PositionVersion > beforeFinal.State.PositionVersion);

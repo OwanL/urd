@@ -25,6 +25,12 @@ public sealed class UserQuestionTests {
     var tabChanges = new ConcurrentQueue<SessionChange>();
     using IDisposable subscription = await primary.SubscribeAsync(tabChanges.Enqueue, watched: false);
     Assert.False(Assert.Single(tabChanges).HasPendingUserQuestion);
+    var watchedChanges = new ConcurrentQueue<SessionChange>();
+    using IDisposable watched = await primary.SubscribeAsync(change => {
+      if (change.Status is null)
+        watchedChanges.Enqueue(change);
+    }, watched: true);
+    Assert.Equal(0, Assert.Single(watchedChanges).QuestionsVersion);
     using var firstCancellation = new CancellationTokenSource();
     using var secondCancellation = new CancellationTokenSource();
     Task<string> firstAsk = primary.AskUserAsync("First?", null, [], false, firstCancellation.Token);
@@ -35,6 +41,7 @@ public sealed class UserQuestionTests {
       PendingUserQuestion second = Assert.Single(published, item => item.Question == "Second?");
       Assert.All(published, item => Assert.Equal(primary.Id, item.AskingSessionId));
       Assert.Equal(new[] { false, true }, tabChanges.Select(change => change.HasPendingUserQuestion));
+      Assert.Equal(new long[] { 0, 1, 2 }, watchedChanges.Select(change => change.QuestionsVersion));
       SessionChange? initial = null;
       using IDisposable reopened = await primary.SubscribeAsync(change => initial = change, watched: false);
       Assert.True(initial?.HasPendingUserQuestion);
@@ -45,6 +52,7 @@ public sealed class UserQuestionTests {
       Assert.Equal("first answer", await firstAsk.WaitAsync(TestTimeout));
       Assert.False(await primary.AnswerUserQuestionAsync(first.Id, "too late"));
       Assert.Equal(new[] { false, true }, tabChanges.Select(change => change.HasPendingUserQuestion));
+      Assert.Equal(new long[] { 0, 1, 2, 3 }, watchedChanges.Select(change => change.QuestionsVersion));
       Assert.True(await primary.HasPendingUserQuestionAsync(CancellationToken.None));
 
       await secondCancellation.CancelAsync();

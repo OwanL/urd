@@ -276,7 +276,20 @@ initial state and live updates. Changes coalesce per session; if more arrive dur
 snapshot/history read, the client performs a trailing read rather than overlapping reads.
 Later `status` events update tabs when execution status, the published title, or the presence of
 pending user questions changes, even for unwatched tabs. Question text is not included.
-`change` notices prompt bounded reads, and
+Each watched `change` carries cumulative `structureVersion` and `questionsVersion` watermarks,
+so coalescing cannot hide a change to the transcript/snapshot or to the question list. Question
+reads do not depend on the status boolean: adding or removing a question advances its watermark
+even if other questions remain pending. Registration replay forces a fresh read of both.
+
+A nonempty append to an existing open text tail can instead carry `tailExtent`: the exact entry
+identity, history revision, exclusive segment index and absolute row weight, without message
+text. The virtual transcript applies it only to a structurally reconciled window for that tail;
+its content reader still fetches body data separately. First output, new rows, closure, edits and
+settlement use the existing bounded reads. Historical windows with the tail outside the window
+retain their geometry until the next seek or structural refresh, since earlier source anchors do
+not move. A conflicting extent permits one repair read per structural version; normal retry and
+reconnect still work after a failed repair.
+
 `session-created` events are discovery hints. Host-wide `attention` events carry only
 `{kind: "question"}` when a primary question becomes pending or `{kind: "completion"}` when
 a primary conversation run completes successfully without more work starting immediately.

@@ -9,7 +9,8 @@ public sealed record SessionChange([property: JsonPropertyName("session")] Guid 
     string? Status = null, string? Title = null,
     [property: JsonPropertyName("toolProgress")] ToolProgressUpdate? ToolProgress = null,
     [property: JsonPropertyName("toolDraft")] ToolDraftUpdate? ToolDraft = null,
-    bool HasPendingUserQuestion = false);
+    bool HasPendingUserQuestion = false, long StructureVersion = 0, long QuestionsVersion = 0,
+    TranscriptTailExtent? TailExtent = null);
 
 // Transient output for one running tool call. A null Text clears its displayed progress.
 public sealed record ToolProgressUpdate(Guid ExecutionId, Guid RequestId, string CallId, string? Text);

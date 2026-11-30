@@ -14,6 +14,8 @@ internal sealed class SessionNotifications(Guid sessionId) {
   // The buffer and replay share this gate so replay can read text that has not been broadcast yet.
   internal Lock ToolDraftGate { get; } = new();
   private long version;
+  private long structureVersion;
+  private long questionsVersion;
   private long nextObserverId;
   private string? currentStatus;
   private string? currentTitle;
@@ -32,7 +34,7 @@ internal sealed class SessionNotifications(Guid sessionId) {
       if (!watched)
         return subscription;
 
-      subscription.Notify(new SessionChange(sessionId, version));
+      subscription.Notify(ReadChange());
       foreach (var draft in drafts.Values.Select(value => value.ReadLatest?.Invoke() ?? value.Published)
           .OrderBy(draft => draft.Order))
         subscription.Notify(new SessionChange(sessionId, version, ToolDraft: draft));
@@ -114,21 +116,31 @@ internal sealed class SessionNotifications(Guid sessionId) {
     return start == 0 ? text : omitted + text[start..];
   }
 
-  internal void Publish(string status, string? publishedTitle, bool pendingUserQuestion) {
+  internal void Publish(string status, string? publishedTitle, bool pendingUserQuestion, bool questionsChanged,
+      TranscriptTailExtent? tailExtent) {
     version = checked(version + 1);
-    if (observers.IsEmpty)
-      return;
-
     bool metadataChanged = currentStatus != status || publishedTitle is not null
         || hasPendingUserQuestion != pendingUserQuestion;
+    if (questionsChanged)
+      questionsVersion = version;
+    if (tailExtent is null || metadataChanged || questionsChanged)
+      structureVersion = version;
+    if (observers.IsEmpty)
+      return;
     currentStatus = status;
     currentTitle = publishedTitle ?? currentTitle;
     hasPendingUserQuestion = pendingUserQuestion;
+    SessionChange? change = null;
     foreach (SessionObserver observer in observers.Values) {
       if (metadataChanged)
         observer.Notify(new SessionChange(sessionId, version, status, currentTitle, HasPendingUserQuestion: pendingUserQuestion));
       if (observer.Watched)
-        observer.Notify(new SessionChange(sessionId, version));
+        observer.Notify(change ??= ReadChange(tailExtent));
     }
   }
+
+  // Every notice carries both watermarks: coalescing across a structural or question change
+  // must not erase the need to reconcile that state before consuming a later text extent.
+  private SessionChange ReadChange(TranscriptTailExtent? tailExtent = null) => new(sessionId, version,
+      StructureVersion: structureVersion, QuestionsVersion: questionsVersion, TailExtent: tailExtent);
 }

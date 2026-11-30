@@ -88,11 +88,11 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   internal async Task<bool> RecordOutputAsync(LlmResponseChunk chunk) {
     using var _ = await sessionLock.AcquireAsync();
     if (!session.CanRecordExecution(Identity)
-        || !store.LlmResponses.Append(Identity, chunk))
+        || !store.LlmResponses.Append(Identity, chunk, out TranscriptTailExtent? tailExtent))
       return false;
 
     imageImports.Observe(chunk);
-    session.PublishChange();
+    session.PublishChange(tailExtent: tailExtent);
     return true;
   }
 

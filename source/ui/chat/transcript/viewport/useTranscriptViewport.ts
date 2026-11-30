@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type {
   TranscriptEntryDescriptor,
   TranscriptPositionWindow,
+  TranscriptTailExtent,
 } from "../../../sessions/transcript/Messages.ts";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import type { TranscriptMeasurement } from "./TranscriptViewport.ts";
@@ -33,12 +34,14 @@ import {
 } from "./TranscriptViewportNavigation.ts";
 import { useTranscriptRows, useTranscriptSelectionEvents } from "./useTranscriptRows.ts";
 import { useTranscriptSourceAnchors } from "./useTranscriptSourceAnchors.ts";
+import { extendTranscriptTail } from "./TranscriptTail.ts";
 
 interface TranscriptViewportOptions {
   client: SessionClient;
   sessionId: string;
   historyRevision: number | null;
   notice: string | null;
+  tailExtent: TranscriptTailExtent | null;
   visible: boolean;
   navigation: TranscriptNavigationState | undefined;
   onNavigationChange: (state: TranscriptNavigationState) => void;
@@ -50,6 +53,7 @@ export function useTranscriptViewport({
   sessionId,
   historyRevision,
   notice,
+  tailExtent,
   visible,
   navigation,
   onNavigationChange,
@@ -61,6 +65,12 @@ export function useTranscriptViewport({
   const [positionWindow, setPositionWindow] = useState<TranscriptPositionWindow | null>(null);
   const hasWindow = positionWindow !== null;
   const positionWindowRef = useRef<TranscriptPositionWindow | null>(null);
+  const appliedNotice = useRef<string | null>(null);
+  const [resync, setResync] = useState<{ notice: string; historyRevision: number | null } | null>(
+    null,
+  );
+  const resyncRequested = resync?.notice === notice && resync?.historyRevision === historyRevision;
+  const positionNotice = resyncRequested ? `${notice}:resync` : notice;
   const viewport = useRef<TranscriptViewportModel | null>(null);
   const [modelVersion, setModelVersion] = useState(0);
   const measurementEpoch = useRef(0);
@@ -159,6 +169,7 @@ export function useTranscriptViewport({
       seekFraction: number,
       initial: boolean,
       finishRead: (accepted: boolean) => void,
+      readNotice: string | null,
     ) => {
       const geometry = transcriptViewportGeometry(sessionId, next, layoutProfile);
       let model = viewport.current;
@@ -193,6 +204,7 @@ export function useTranscriptViewport({
         ({ adjustment, resetAdjustment } = applied);
       }
       updateSelection();
+      appliedNotice.current = readNotice;
       positionWindowRef.current = next;
       setPositionWindow(next);
       if (resetAdjustment) scrollAdjustment.current = null;
@@ -296,7 +308,7 @@ export function useTranscriptViewport({
     client,
     sessionId,
     historyRevision,
-    notice,
+    notice: positionNotice,
     visible,
     documentInactive,
     root,
@@ -308,6 +320,48 @@ export function useTranscriptViewport({
   });
   readLifecycle.current = reading;
   const { isInitialized, suspend, resume, clearSeekTimer, cancelRead } = reading;
+
+  useLayoutEffect(() => {
+    const current = positionWindowRef.current;
+    const model = viewport.current;
+    if (
+      !current ||
+      !model ||
+      !tailExtent ||
+      !visible ||
+      documentInactive ||
+      isSuspended() ||
+      reading.loading ||
+      notice === null ||
+      appliedNotice.current !== positionNotice ||
+      current.state.historyRevision !== historyRevision
+    )
+      return;
+    // Never let a streamed extent supersede a seek or an unreconciled structural change.
+    const next = extendTranscriptTail(current, tailExtent);
+    if (next === current) return;
+    if (!next) {
+      if (!resyncRequested) setResync({ notice, historyRevision });
+      return;
+    }
+    const geometry = transcriptViewportGeometry(sessionId, next, layoutProfile);
+    queueScrollAdjustment(model.updateGeometry(geometry).scrollAdjustment);
+    positionWindowRef.current = next;
+    setPositionWindow(next);
+  }, [
+    documentInactive,
+    historyRevision,
+    isSuspended,
+    notice,
+    positionNotice,
+    positionWindow,
+    queueScrollAdjustment,
+    reading.loading,
+    resyncRequested,
+    sessionId,
+    tailExtent,
+    visible,
+  ]);
 
   useLayoutEffect(() => {
     const node = scroll.current;
@@ -395,6 +449,11 @@ export function useTranscriptViewport({
     programmaticScroll.current = null;
     if (!actualUserScroll) {
       if (!mountedRowsCoverScroll(node)) setScrollVersion((value) => value + 1);
+      // A user scroll can coalesce with a layout correction before its scroll event.
+      // Reconcile uncovered positions even when the resulting event looks programmatic.
+      const fraction = transcriptScrollFraction(node, model);
+      if (!windowCoversFraction(positionWindowRef.current, fraction, 0))
+        reading.updateSeek(fraction, false);
       return;
     }
     setScrollVersion((value) => value + 1);

@@ -437,9 +437,10 @@ public abstract partial class SessionBase {
   protected virtual bool HasPendingUserQuestion => false;
 
   // Caller holds the session lock.
-  internal void PublishChange(string? publishedTitle = null) =>
+  internal void PublishChange(string? publishedTitle = null, bool questionsChanged = false,
+      TranscriptTailExtent? tailExtent = null) =>
       notifications.Publish(status.ReadCurrent(IsAcceptingWork, needsAttention, CurrentExecution), publishedTitle,
-          HasPendingUserQuestion);
+          HasPendingUserQuestion, questionsChanged, tailExtent);
 
   // Caller holds the session lock.
   internal void MarkNeedsAttention() {

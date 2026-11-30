@@ -21,7 +21,7 @@ interface SubagentViewProps {
   display: TranscriptDisplay | undefined;
   streamId: string | null;
   connected: boolean;
-  notice: string | null;
+  questionsNotice: string | null;
 }
 
 const positions = new Map<string, ReadingPosition>();
@@ -43,7 +43,7 @@ export function SubagentView({
   display,
   streamId,
   connected,
-  notice: rootNotice,
+  questionsNotice,
 }: SubagentViewProps) {
   const child = path[path.length - 1];
   const id = child?.id;
@@ -166,7 +166,12 @@ export function SubagentView({
           </MessageEditingContext.Provider>
         </SubagentNavigationContext.Provider>
       )}
-      <UserQuestions client={client} sessionId={rootId} connected={connected} notice={rootNotice} />
+      <UserQuestions
+        client={client}
+        sessionId={rootId}
+        connected={connected}
+        notice={questionsNotice}
+      />
       {id && (
         <SubagentComposer
           key={id}

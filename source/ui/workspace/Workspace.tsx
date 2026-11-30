@@ -376,7 +376,7 @@ export function Workspace({
           display={transcript}
           streamId={events.streamId}
           connected={connected}
-          notice={events.notice}
+          questionsNotice={events.change?.questionsNotice ?? null}
           onNavigate={(path) => inspect(inspected.rootId, path)}
         />
       )}
@@ -411,7 +411,13 @@ export function Workspace({
               closing={commandState.closing.has(id)}
               sessionStatus={events.statuses[id]}
               canPersist={canPersist}
-              notice={id === activeId ? events.notice : null}
+              notice={
+                id === activeId
+                  ? ((transcript ? events.change?.structureNotice : events.change?.notice) ?? null)
+                  : null
+              }
+              questionsNotice={id === activeId ? (events.change?.questionsNotice ?? null) : null}
+              tailExtent={id === activeId ? (events.change?.tailExtent ?? null) : null}
               draftStore={id === activeId && !inspected ? events.draftStore : undefined}
               provisioning={id === activeId ? events.provisioning : null}
               refresh={refresh}

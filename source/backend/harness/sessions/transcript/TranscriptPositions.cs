@@ -10,6 +10,10 @@ public sealed record TranscriptPosition(
 public sealed record TranscriptPositionState(
     Guid SessionId, long HistoryRevision, long PositionVersion, long EntryCount, long TotalWeight);
 
+// An existing, open tail text entry grew; the cursor and weight are absolute so updates can coalesce.
+public sealed record TranscriptTailExtent(
+    Guid ExecutionId, Guid EntryId, long HistoryRevision, long ThroughSegment, long Weight);
+
 public sealed record TranscriptPositionedEntry(TranscriptEntryDescriptor Descriptor, TranscriptPosition Position);
 
 internal sealed record TranscriptPositionedText(TranscriptPosition Position, TranscriptTextFacts Text);

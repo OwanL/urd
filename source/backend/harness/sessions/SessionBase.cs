@@ -189,16 +189,15 @@ public abstract partial class SessionBase {
         : modelSelector.ResolveAsync(purpose, captured, cancellation);
   }
 
-  internal async Task<LlmSelection?> ResolveCompactionModelAsync(LlmSelection chatSelection, CancellationToken cancellation) {
+  internal async Task<IReadOnlyList<LlmSelection>> ListCompactionModelsAsync(LlmSelection chatSelection,
+      CancellationToken cancellation) {
     IReadOnlyList<Guid>? allowedProviders = ReadSubagentProviders();
-    LlmSelection? fallback = allowedProviders?.Contains(chatSelection.Connection.Id) != false ? chatSelection : null;
-    if (modelSelector is null || allowedProviders is { Count: 0 })
-      return fallback;
-    try {
-      return await modelSelector.ResolveAsync(ModelBucket.Small, ReadPreferences(), allowedProviders, cancellation);
-    } catch (AuxiliaryModelUnavailableException) {
-      return fallback;
-    }
+    IReadOnlyList<LlmSelection> candidates = modelSelector is null || allowedProviders is { Count: 0 } ? []
+        : await modelSelector.ListBucketSelectionsAsync(ModelBucket.Small, ReadPreferences(), allowedProviders, cancellation);
+    if (allowedProviders?.Contains(chatSelection.Connection.Id) == false || candidates.Any(candidate =>
+        candidate.Connection.Id == chatSelection.Connection.Id && candidate.ModelId == chatSelection.ModelId))
+      return candidates;
+    return [.. candidates, chatSelection];
   }
 
   internal Task<bool> CanDelegateAsync(CancellationToken cancellation) =>

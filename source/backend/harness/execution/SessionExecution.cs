@@ -41,7 +41,7 @@ internal sealed class SessionExecution : IDisposable {
   private readonly ManualCompactionRequest? manualCompactionRequest;
   private readonly string? compactionSkipReason;
   private const string NoCompactionCut = "No older history can be compacted without dropping recent context.";
-  private const string NoCompactionModel = "History compaction could not run: No eligible Small model is available, and the chat model's provider is not selected.";
+  private const string NoCompactionModel = "History compaction could not run: No permitted model is available. Check the Small bucket and this chat’s provider selection.";
   private const string UnexpectedCompactionError = "History compaction failed unexpectedly. Previous context kept.";
 
   internal SessionExecution(SessionExecutionRecorder recorder, SessionBase session,
@@ -217,15 +217,29 @@ internal sealed class SessionExecution : IDisposable {
 
   private async Task<GeneratedCompactionSummary?> GenerateHistorySummaryAsync(HistoryCompactionPlan plan) {
     try {
-      LlmSelection? summarySelection = await session.ResolveCompactionModelAsync(selection, stop.Token);
-      if (summarySelection is null)
-        return null;
-      IChatClient summaryClient = summarySelection == selection
-          ? chatClient ??= createChatClient(selection.Connection, selection.ModelApi)
-          : createChatClient(summarySelection.Connection, summarySelection.ModelApi);
-      return await HistoryCompactor.GenerateSummaryAsync(summaryClient, summarySelection, plan, stop.Token,
-          new UsageContext(session.Id, ExecutionId, "compaction"));
-    } catch (OperationCanceledException) when (IsStopping) {
+      IReadOnlyList<LlmSelection> candidates = await session.ListCompactionModelsAsync(selection, stop.Token);
+      ProviderOperationException? unavailable = null;
+      var usage = new UsageContext(session.Id, ExecutionId, "compaction");
+      foreach (LlmSelection candidate in candidates) {
+        stop.Token.ThrowIfCancellationRequested();
+        if (session.ReadSubagentProviders()?.Contains(candidate.Connection.Id) == false)
+          continue;
+        try {
+          IChatClient client = candidate == selection
+              ? chatClient ??= createChatClient(selection.Connection, selection.ModelApi)
+              : createChatClient(candidate.Connection, candidate.ModelApi);
+          return await HistoryCompactor.GenerateSummaryAsync(client, candidate, plan, stop.Token, usage);
+        } catch (ProviderOperationException failure) when (failure.ModelUnavailableBeforeOutput) {
+          unavailable = failure;
+        }
+      }
+      stop.Token.ThrowIfCancellationRequested();
+      if (unavailable is not null && plan.Reason != CompactionReason.Threshold)
+        throw new CompactionFailureException($"{NoCompactionModel} ({unavailable.Message})", unavailable);
+      return null;
+    } catch (CompactionFailureException) {
+      throw;
+    } catch (OperationCanceledException) {
       throw;
     } catch (Exception failure) {
       string error = failure switch {

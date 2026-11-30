@@ -17,7 +17,8 @@ public sealed class ProviderOperationException : Exception {
   internal ProviderOperationException(ProviderFailure failure, string reason) :
       this(failure, $"{failure}: {reason}", reason) { }
 
-  private ProviderOperationException(ProviderFailure failure, string message, string? reason) : base(message) {
+  private ProviderOperationException(ProviderFailure failure, string message, string? reason, Exception? inner = null)
+      : base(message, inner) {
     Failure = failure;
     Reason = reason;
   }
@@ -27,6 +28,7 @@ public sealed class ProviderOperationException : Exception {
   internal TimeSpan? RetryAfter { get; private init; }
   internal bool IsRetryableRateLimit { get; private init; }
   internal bool IsPreStreamServiceUnavailable { get; private init; }
+  internal bool ModelUnavailableBeforeOutput { get; private init; }
   internal bool IsSocketConnectionLost { get; private init; }
   internal bool RetrySocketOnHttps { get; set; }
   internal ProviderDiagnostic? SocketRecovery { get; set; }
@@ -73,6 +75,7 @@ public sealed class ProviderOperationException : Exception {
         DiagnosticCause = cause,
         IsRetryableRateLimit = rejectedBeforeStream && failure == ProviderFailure.RateLimited,
         IsPreStreamServiceUnavailable = serviceUnavailable,
+        ModelUnavailableBeforeOutput = rejectedBeforeStream && status is 401 or 403,
         RetryAfter = failure == ProviderFailure.RateLimited || serviceUnavailable
             ? ReadRetryAfter(((ClientResultException)error).GetRawResponse()?.Headers) : null
       };
@@ -102,9 +105,13 @@ public sealed class ProviderOperationException : Exception {
       DiagnosticCause = ProviderDiagnostic.Describe(new HttpRequestException(), status),
       IsRetryableRateLimit = failure == ProviderFailure.RateLimited,
       IsPreStreamServiceUnavailable = serviceUnavailable,
+      ModelUnavailableBeforeOutput = status is 401 or 403,
       RetryAfter = failure == ProviderFailure.RateLimited || serviceUnavailable ? retryAfter : null
     };
   }
+
+  internal static ProviderOperationException FromModelAdmissionFailure(ProviderOperationException failure) =>
+      new(failure.Failure, failure.Message, failure.Reason, failure) { ModelUnavailableBeforeOutput = true };
 
   internal static ProviderOperationException FromProviderStreamError(string? code, string? message,
       string? param, ProviderCredentials? credentials) {

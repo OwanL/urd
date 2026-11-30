@@ -49,13 +49,10 @@ internal sealed class ProviderRequests(
       RateLimitRetry? rateLimitRetry = null;
       bool retriedUnavailable = false;
       while (true) {
-        ProviderState state = await getCredentials(expectedBinding.Id, generation, token);
-        token.ThrowIfCancellationRequested();
-        rateLimitRetry?.CheckDeadline();
-        RequireImagesAllowed(state, imageModel);
+        var (state, transport, wireOptions) = await PrepareInferenceAsync(expectedBinding.Id, generation, prepared,
+            modelApi, imageModel, rateLimitRetry, token);
         ProviderOperationException? rejected = null;
         bool observed = false;
-        var (transport, wireOptions) = SelectInference(state, prepared, modelApi);
         await using (var stream = ObserveInference(transport, input, wireOptions, context).GetAsyncEnumerator(token)) {
           while (true) {
             var (hasUpdate, failure) = await ReadUpdateAsync(stream, state, imageModel, observed, !retriedUnavailable, token);
@@ -103,6 +100,21 @@ internal sealed class ProviderRequests(
     }
     // No executable calls or native-context completion escape before the manager accepts the result.
     yield return completion;
+  }
+
+  private async Task<(ProviderState State, ProviderState Transport, ChatOptions Options)> PrepareInferenceAsync(
+      Guid id, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel, RateLimitRetry? rateLimitRetry,
+      CancellationToken cancellationToken) {
+    try {
+      ProviderState state = await getCredentials(id, generation, cancellationToken);
+      cancellationToken.ThrowIfCancellationRequested();
+      rateLimitRetry?.CheckDeadline();
+      RequireImagesAllowed(state, imageModel);
+      var (transport, wireOptions) = SelectInference(state, options, modelApi);
+      return (state, transport, wireOptions);
+    } catch (ProviderOperationException failure) when (IsUnavailableBinding(failure)) {
+      throw ProviderOperationException.FromModelAdmissionFailure(failure);
+    }
   }
 
   private async Task FinishSocketRecoveryAsync(ProviderRequest request, ProviderState? completedState,
@@ -231,14 +243,31 @@ internal sealed class ProviderRequests(
       CancellationToken cancellationToken, TimeSpan? timeout = null, ProviderConnection? expectedBinding = null) {
     using var held = await gate.AcquireAsync(cancellationToken);
     throwIfStopping();
-    ProviderState state = storage.Get(connectionId);
-    ensureAvailable(state);
-    if (expectedBinding is not null && !ProviderManager.SameBinding(state.Connection, expectedBinding))
-      throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
+    ProviderState state = LoadRequestBinding(connectionId, expectedBinding);
     var request = new ProviderRequest(connectionId, cancellationToken, timeout);
     requests.Add(request);
     return (request, state.Generation);
   }
+
+  // Check availability before admitting a request, not after output has been received.
+  private ProviderState LoadRequestBinding(Guid connectionId, ProviderConnection? expectedBinding) {
+    try {
+      ProviderState state = storage.Get(connectionId);
+      ensureAvailable(state);
+      if (expectedBinding is not null && !ProviderManager.SameBinding(state.Connection, expectedBinding))
+        throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
+      return state;
+    } catch (KeyNotFoundException) when (expectedBinding is not null) {
+      throw ProviderOperationException.FromModelAdmissionFailure(new(ProviderFailure.ConnectionChanged,
+          "The selected provider was removed."));
+    } catch (ProviderOperationException failure) when (expectedBinding is not null && IsUnavailableBinding(failure)) {
+      throw ProviderOperationException.FromModelAdmissionFailure(failure);
+    }
+  }
+
+  private static bool IsUnavailableBinding(ProviderOperationException failure) => failure.Failure is
+      ProviderFailure.ConnectionChanged or ProviderFailure.Disconnecting or ProviderFailure.AuthenticationRequired or
+      ProviderFailure.PlanAccessDenied;
 
   private async Task FinishRequestAsync(ProviderRequest request, ProviderState? completedState = null,
       CancellationToken cancellationToken = default) {

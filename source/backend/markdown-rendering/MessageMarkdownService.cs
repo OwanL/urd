@@ -18,12 +18,8 @@ public sealed class MessageMarkdownService : IAsyncDisposable {
     ArgumentNullException.ThrowIfNull(transcript);
     ArgumentNullException.ThrowIfNull(entry);
 
-    TranscriptPositionWindow window = await transcript.ReadEntryPositionAsync(
-        entry.HistoryRevision, entry, cancellation);
-    TranscriptPositionedEntry positioned = window.Entries.SingleOrDefault(candidate =>
-        candidate.Descriptor.Entry == entry && candidate.Position.Entry == entry)
-        ?? throw new KeyNotFoundException("The entry has no authoritative transcript position.");
-    MessageMarkdownKey key = MessageMarkdownKey.FromPositionedEntry(transcript.SessionId, positioned);
+    TranscriptPositionedText positioned = await transcript.ReadPositionedTextAsync(entry, cancellation);
+    MessageMarkdownKey key = MessageMarkdownKey.FromPositionedText(transcript.SessionId, positioned);
     MessageMarkdownLease lease = await scheduler.RequestAsync(key, transcript, cancellation);
 
     try {

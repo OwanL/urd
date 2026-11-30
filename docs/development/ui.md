@@ -235,7 +235,13 @@ lines and table rows have placeholders and source-anchor geometry, while arbitra
 paragraphs, lines, cells and metadata are not bounded. Generation handoff awaits read drain
 and generation release before another open or final disposal. `MarkdownClient` adapts
 the page-owned HTTP lease API, normalizes Core numeric enums and awaits explicit
-release, including failed opens. Normal startup composes the bridge-backed renderer and activates Markdown
+release, including failed opens. Initial opens without a saved source cursor request
+`initialWindowSize` on `POST /api/events/{streamId}/markdown/{leaseId}`. The response adds
+`initial: { location, page }` for the default tail and the first bounded forward page at
+the corresponding window start. The client consumes that page once; later pages remain
+lazy. Without the option, or when an older server omits `initial`, the existing locate and
+page reads still work. Saved source anchors and generation handoff use their
+own location reads. Normal startup composes the bridge-backed renderer and activates Markdown
 in `Transcript` with explicit limits. Catch-up can be deferred by selection, and unmounting
 loses selection. Fast unit tests cover the model, paging and handoff logic. Browser suites
 and their synthetic renderer harness were removed by owner decision on 2026-11-11;

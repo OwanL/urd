@@ -12,6 +12,8 @@ public sealed record TranscriptPositionState(
 
 public sealed record TranscriptPositionedEntry(TranscriptEntryDescriptor Descriptor, TranscriptPosition Position);
 
+internal sealed record TranscriptPositionedText(TranscriptPosition Position, TranscriptTextFacts Text);
+
 // Target is null only for an empty history. The window is oldest first, at most 60 entries.
 public sealed record TranscriptPositionWindow(
     TranscriptPositionState State, TranscriptPosition? Target,

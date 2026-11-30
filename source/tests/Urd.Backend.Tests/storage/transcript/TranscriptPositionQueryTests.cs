@@ -179,6 +179,15 @@ public sealed class TranscriptPositionQueryTests {
           && positioned.Position.Entry == entry);
       Assert.Equal((TranscriptEntryKind)index, window.Target.Entry.Kind);
     }
+    foreach (TranscriptEntryRef textEntry in entries.Take(2)) {
+      TranscriptPositionedEntry full = store.Positions.LocateEntry(session, 0, textEntry).Entries
+          .Single(entry => entry.Descriptor.Entry == textEntry);
+      TranscriptPositionedText text = store.Positions.ReadText(session, textEntry);
+      Assert.Equal(full.Position, text.Position);
+      Assert.Equal(full.Descriptor.Text, text.Text);
+    }
+    Assert.Throws<KeyNotFoundException>(() => store.Positions.ReadText(session, entries[1] with { Kind = TranscriptEntryKind.User }));
+    Assert.Throws<KeyNotFoundException>(() => store.Positions.ReadText(session, foreignEntry));
     TranscriptEntryDescriptor completion = store.History.Read(session,
         new(TranscriptHistoryMode.Around, 0, entries[3])).Entries.Single(entry => entry.Entry == entries[3]);
     Assert.Null(completion.Text);
@@ -211,6 +220,7 @@ public sealed class TranscriptPositionQueryTests {
         store.Positions.LocateEntry(session, 0, entries[2]));
     Assert.Equal(0L, conflict.ExpectedRevision);
     Assert.Equal(1L, conflict.ActualRevision);
+    Assert.Throws<HistoryRevisionConflictException>(() => store.Positions.ReadText(session, entries[1]));
   }
 
   [Fact]
@@ -224,6 +234,10 @@ public sealed class TranscriptPositionQueryTests {
         ("$session", session), ("$revision", 0L), ("$offset", 0L)
       }),
       (Sql: TranscriptPositionReader.AnchorSql, Index: "execution_messages", Parameters: new (string, object)[] {
+        ("$run", entry.ExecutionId), ("$kind", (int)entry.Kind), ("$entry", entry.EntryId),
+        ("$session", session), ("$revision", 0L)
+      }),
+      (Sql: TranscriptPositionReader.PositionedTextSql, Index: "execution_messages", Parameters: new (string, object)[] {
         ("$run", entry.ExecutionId), ("$kind", (int)entry.Kind), ("$entry", entry.EntryId),
         ("$session", session), ("$revision", 0L)
       }),

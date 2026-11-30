@@ -108,12 +108,16 @@ internal sealed class TranscriptHistoryStorage(
 
   internal static TranscriptHistoryStorage Open(Database database, PrepassDetailsReader prepassDetails,
       SqliteTransaction transaction, Guid sessionId, long expectedRevision) {
+    RequireRevision(database, transaction, sessionId, expectedRevision);
+    return new(database, prepassDetails, transaction, sessionId, expectedRevision);
+  }
+
+  internal static void RequireRevision(Database database, SqliteTransaction transaction, Guid sessionId, long expectedRevision) {
     long revision = database.Scalar<long?>(transaction,
         "SELECT history_revision FROM sessions WHERE session_id = $session;", ("$session", sessionId))
         ?? throw new KeyNotFoundException("The session does not exist.");
     if (revision != expectedRevision)
       throw new HistoryRevisionConflictException(expectedRevision, revision);
-    return new(database, prepassDetails, transaction, sessionId, revision);
   }
 
   internal long OrdinalOf(TranscriptEntryRef anchor) => database.Scalar<long?>(transaction, AnchorSql,
@@ -209,7 +213,7 @@ internal sealed class TranscriptHistoryStorage(
     }
   }
 
-  private static TranscriptTextFacts ReadTextFacts(SqliteDataReader reader, TranscriptEntryRef entry) {
+  internal static TranscriptTextFacts ReadTextFacts(SqliteDataReader reader, TranscriptEntryRef entry) {
     bool isUser = entry.Kind == TranscriptEntryKind.User;
     var message = new MessageRef(entry.ExecutionId, entry.EntryId,
         isUser ? MessageRole.User : MessageRole.Assistant, entry.HistoryRevision);

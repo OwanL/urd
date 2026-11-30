@@ -261,7 +261,11 @@ export class MarkdownMessageView {
   ): Promise<MarkdownPublication> {
     let source: TrackedTextGeneration | null = null;
     try {
-      source = await this.generations.open(pending.request, signal);
+      source = await this.generations.open(
+        pending.request,
+        signal,
+        pending.saved ? undefined : this.retainedPieceCount,
+      );
       const { window, location } = await prepareInitialWindow(
         source,
         pending.saved?.cursor,

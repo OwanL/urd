@@ -28,17 +28,17 @@ public sealed class MessageMarkdownKeyTests {
   [Fact]
   public void CreatesKeysForUserAndAssistantPositionedEntries() {
     Guid sessionId = Guid.NewGuid();
-    TranscriptPositionedEntry user = CreateEntry(user: true);
-    TranscriptPositionedEntry assistant = CreateEntry(sourceUtf8Bytes: Encoding.UTF8.GetByteCount("a🙂"), final: true);
+    TranscriptPositionedText user = CreateEntry(user: true);
+    TranscriptPositionedText assistant = CreateEntry(sourceUtf8Bytes: Encoding.UTF8.GetByteCount("a🙂"), final: true);
 
-    MessageMarkdownKey userKey = MessageMarkdownKey.FromPositionedEntry(sessionId, user);
-    MessageMarkdownKey assistantKey = MessageMarkdownKey.FromPositionedEntry(sessionId, assistant);
+    MessageMarkdownKey userKey = MessageMarkdownKey.FromPositionedText(sessionId, user);
+    MessageMarkdownKey assistantKey = MessageMarkdownKey.FromPositionedText(sessionId, assistant);
 
     Assert.Equal(sessionId, userKey.SessionId);
-    Assert.Equal(user.Descriptor.Text!.From.SegmentIndex, userKey.FromSegment);
-    Assert.Equal(user.Descriptor.Text.AvailableThrough.SegmentIndex, userKey.ThroughSegment);
+    Assert.Equal(user.Text.From.SegmentIndex, userKey.FromSegment);
+    Assert.Equal(user.Text.AvailableThrough.SegmentIndex, userKey.ThroughSegment);
     Assert.Equal(0, userKey.SourceUtf8Bytes);
-    Assert.Equal(assistant.Descriptor.Entry.EntryId, assistantKey.Message.MessageId);
+    Assert.Equal(assistant.Position.Entry.EntryId, assistantKey.Message.MessageId);
     Assert.Equal(Encoding.UTF8.GetByteCount("a🙂"), assistantKey.SourceUtf8Bytes);
     Assert.True(assistantKey.IsClosed);
     Assert.True(assistantKey.FinalOutputCommitted);
@@ -46,29 +46,22 @@ public sealed class MessageMarkdownKeyTests {
 
   [Fact]
   public void RejectsMismatchedTranscriptIdentityAndInvalidTextFacts() {
-    TranscriptPositionedEntry valid = CreateEntry();
+    TranscriptPositionedText valid = CreateEntry();
     TranscriptEntryRef otherEntry = valid.Position.Entry with { EntryId = Guid.NewGuid() };
     AssertInvalid(valid with { Position = valid.Position with { Entry = otherEntry } });
 
-    TranscriptTextFacts facts = valid.Descriptor.Text!;
+    TranscriptTextFacts facts = valid.Text;
     AssertInvalid(valid with {
-      Descriptor = valid.Descriptor with {
-        Text = facts with { From = facts.From with { Message = facts.From.Message with { MessageId = Guid.NewGuid() } } }
-      }
+      Text = facts with { From = facts.From with { Message = facts.From.Message with { MessageId = Guid.NewGuid() } } }
     });
     MessageRef wrongRole = facts.From.Message with { Role = MessageRole.User };
     AssertInvalid(valid with {
-      Descriptor = valid.Descriptor with {
-        Text = facts with {
-          From = facts.From with { Message = wrongRole },
-          AvailableThrough = facts.AvailableThrough with { Message = wrongRole }
-        }
+      Text = facts with {
+        From = facts.From with { Message = wrongRole },
+        AvailableThrough = facts.AvailableThrough with { Message = wrongRole }
       }
     });
-    AssertInvalid(valid with { Descriptor = valid.Descriptor with { Text = null } });
-    AssertInvalid(valid with {
-      Descriptor = valid.Descriptor with { Text = facts with { IsClosed = false, FinalOutputCommitted = true } }
-    });
+    AssertInvalid(valid with { Text = facts with { IsClosed = false, FinalOutputCommitted = true } });
     AssertInvalid(CreateEntry(kind: TranscriptEntryKind.Tool));
   }
 
@@ -96,7 +89,7 @@ public sealed class MessageMarkdownKeyTests {
       key.SessionId, key.Message, new(key.Message, key.FromSegment, 0), new(key.Message, key.ThroughSegment, 0),
       Encoding.UTF8.GetByteCount(text), key.IsClosed, key.FinalOutputCommitted, text, []);
 
-  static TranscriptPositionedEntry CreateEntry(bool user = false, int sourceUtf8Bytes = 0,
+  static TranscriptPositionedText CreateEntry(bool user = false, int sourceUtf8Bytes = 0,
       bool closed = true, bool final = false, long rank = 0, long prefixWeight = 0,
       long? weight = null, long fromSegment = 0, long throughSegment = 1,
       int fromOffset = 0, int throughOffset = 0, TranscriptEntryKind? kind = null) {
@@ -108,11 +101,10 @@ public sealed class MessageMarkdownKeyTests {
     var message = new MessageRef(executionId, entryId, role, revision);
     var facts = new TranscriptTextFacts(
         new(message, fromSegment, fromOffset), new(message, throughSegment, throughOffset), closed, final);
-    var descriptor = new TranscriptEntryDescriptor(transcriptEntry, null, facts, null);
     var position = new TranscriptPosition(transcriptEntry, rank, weight ?? 256L + sourceUtf8Bytes, prefixWeight);
-    return new(descriptor, position);
+    return new(position, facts);
   }
 
-  static void AssertInvalid(TranscriptPositionedEntry entry) =>
-      Assert.ThrowsAny<ArgumentException>(() => MessageMarkdownKey.FromPositionedEntry(Guid.NewGuid(), entry));
+  static void AssertInvalid(TranscriptPositionedText entry) =>
+      Assert.ThrowsAny<ArgumentException>(() => MessageMarkdownKey.FromPositionedText(Guid.NewGuid(), entry));
 }

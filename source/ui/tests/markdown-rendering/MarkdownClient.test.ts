@@ -3,7 +3,12 @@ import type { ServerResponse } from "node:http";
 import test from "node:test";
 import { RequestError } from "../../http/RequestError.ts";
 import { MarkdownClient } from "../../markdown-rendering/MarkdownClient.ts";
-import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
+import { MarkdownTextGenerations } from "../../markdown-rendering/MarkdownTextGenerations.ts";
+import { prepareInitialWindow } from "../../markdown-rendering/windowing/MarkdownWindowPreparation.ts";
+import type {
+  TranscriptEntryRef,
+  TranscriptTextFacts,
+} from "../../sessions/transcript/Messages.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 
 const generation = "00000000-0000-4000-8000-000000000001";
@@ -24,7 +29,7 @@ const manifest = {
   pieceCount: 2,
   contextCount: 1,
 };
-const sourceFacts = {
+const sourceFacts: TranscriptTextFacts = {
   from: {
     message: { executionId, messageId, role: "assistant", historyRevision: 7 },
     segmentIndex: 0,
@@ -67,6 +72,28 @@ function opened() {
   return { manifest, source: sourceFacts };
 }
 
+function piecePage(from = 0, hasMore = true) {
+  return {
+    generation,
+    from,
+    next: from + 1,
+    hasMore,
+    contexts: [context()],
+    pieces: [
+      {
+        id: from,
+        context: 0,
+        kind: 0,
+        text: from === 0 ? "Hi" : "ya",
+        source: { start: from * 2, end: from * 2 + 2 },
+        mapping: 0,
+        part: 0,
+        continued: false,
+      },
+    ],
+  };
+}
+
 function sendJson(response: ServerResponse, value: unknown, status = 200) {
   response.writeHead(status, { "Content-Type": "application/json" });
   response.end(JSON.stringify(value));
@@ -96,46 +123,8 @@ void test("maps lease and page routes, bodies, and numeric Markdown enums", asyn
       sendJson(response, opened());
     } else if (request.url.includes("/locate?")) {
       sendJson(response, { generation, index: 0 });
-    } else if (request.url.includes("/pieces/before?")) {
-      sendJson(response, {
-        generation,
-        from: 0,
-        next: 1,
-        hasMore: true,
-        contexts: [context()],
-        pieces: [
-          {
-            id: 0,
-            context: 0,
-            kind: 0,
-            text: "Hi",
-            source: { start: 0, end: 2 },
-            mapping: 0,
-            part: 0,
-            continued: false,
-          },
-        ],
-      });
-    } else if (request.url.includes("/pieces?")) {
-      sendJson(response, {
-        generation,
-        from: 0,
-        next: 1,
-        hasMore: true,
-        contexts: [context()],
-        pieces: [
-          {
-            id: 0,
-            context: 0,
-            kind: 0,
-            text: "Hi",
-            source: { start: 0, end: 2 },
-            mapping: 0,
-            part: 0,
-            continued: false,
-          },
-        ],
-      });
+    } else if (request.url.includes("/pieces/before?") || request.url.includes("/pieces?")) {
+      sendJson(response, piecePage());
     } else if (request.url.includes("/contexts/0/children/1")) {
       sendJson(response, { generation, index: 2 });
     } else if (request.url.includes("/contexts/0?")) {
@@ -220,6 +209,78 @@ void test("maps lease and page routes, bodies, and numeric Markdown enums", asyn
   assert.deepEqual(JSON.parse(server.requests.at(-2)!.body), saved);
   assert.deepEqual(JSON.parse(server.requests.at(-1)!.body), {});
 });
+
+for (const mode of ["bundled", "partial", "legacy", "saved"] as const) {
+  void test(`prepares an initial Markdown window: ${mode}`, async (t) => {
+    const saved = mode === "saved" ? sourceFacts.from : undefined;
+    const complete = mode === "bundled";
+    const windowManifest = complete ? { ...manifest, pieceCount: 1 } : manifest;
+    const firstPage = complete
+      ? { ...piecePage(0, false), contexts: [context({ pieceCount: 1, valueCount: 0 })] }
+      : { ...piecePage(), contexts: [context({ valueCount: 0 })] };
+    const location = { generation, index: complete ? 0 : 1 };
+    const server = await startHttpServer((request, response) => {
+      const url = new URL(request.url, "http://server.example");
+      if (url.pathname.endsWith("/release")) response.writeHead(204).end();
+      else if (url.pathname.endsWith("/locate"))
+        sendJson(response, saved ? { generation, index: 0 } : location);
+      else if (url.pathname.endsWith("/pieces"))
+        sendJson(
+          response,
+          url.searchParams.get("index") === "0"
+            ? firstPage
+            : {
+                ...piecePage(1, false),
+                contexts: [context({ valueCount: 0 })],
+              },
+        );
+      else
+        sendJson(response, {
+          manifest: windowManifest,
+          source: sourceFacts,
+          ...((complete || mode === "partial") && { initial: { location, page: firstPage } }),
+        });
+    });
+    t.after(() => server.close());
+
+    const signal = new AbortController().signal;
+    const request = new MarkdownClient(server.origin).request(streamId, sessionId, entry);
+    const source = await new MarkdownTextGenerations().open(
+      request,
+      signal,
+      saved ? undefined : 256,
+    );
+    try {
+      const prepared = await prepareInitialWindow(source, saved, 256, signal);
+      assert.deepEqual(prepared.location, saved ? { generation, index: 0 } : location);
+      assert.deepEqual(
+        [...prepared.window.snapshot.pieces.values()].map(({ text }) => text),
+        complete ? ["Hi"] : ["Hi", "ya"],
+      );
+      const [open, ...reads] = server.requests;
+      assert.deepEqual(JSON.parse(open!.body), {
+        sessionId,
+        entry,
+        ...(!saved && { initialWindowSize: 256 }),
+      });
+      const leasePath = open!.url;
+      const pieces = (index: number) =>
+        `${leasePath}/pieces?generation=${generation}&index=${index}`;
+      assert.deepEqual(
+        reads.map(({ url }) => url),
+        complete
+          ? []
+          : mode === "partial"
+            ? [pieces(1)]
+            : [`${leasePath}/locate`, pieces(0), pieces(1)],
+      );
+      if (!complete && mode !== "partial")
+        assert.deepEqual(JSON.parse(reads[0]!.body), saved ?? sourceFacts.availableThrough);
+    } finally {
+      await source.dispose();
+    }
+  });
+}
 
 void test("loads a managed image through the private message route without opening a lease", async (t) => {
   const key = "a".repeat(64);
@@ -310,26 +371,39 @@ void test("treats HTTP 404 as an already released Markdown lease", async (t) => 
   assert.equal(server.requests.length, 2);
 });
 
-void test("releases the client lease after a malformed open payload", async (t) => {
-  const server = await startHttpServer((request, response) => {
-    if (isRoute(request, "POST", "/release")) {
-      response.writeHead(204);
-      response.end();
-    } else sendJson(response, { manifest });
-  });
-  t.after(() => server.close());
+for (const [name, payload] of [
+  ["missing source", { manifest }],
+  [
+    "foreign initial page",
+    {
+      ...opened(),
+      initial: {
+        location: { generation, index: 1 },
+        page: { ...piecePage(), generation: sessionId },
+      },
+    },
+  ],
+] as const) {
+  void test(`releases the client lease after a malformed open: ${name}`, async (t) => {
+    const server = await startHttpServer((request, response) => {
+      if (isRoute(request, "POST", "/release")) {
+        response.writeHead(204);
+        response.end();
+      } else sendJson(response, payload);
+    });
+    t.after(() => server.close());
 
-  await assert.rejects(
-    new MarkdownClient(server.origin)
-      .request(streamId, sessionId, entry)
-      .open(new AbortController().signal),
-    TypeError,
-  );
-  assert.equal(server.requests.length, 2);
-  const openPath = new URL(server.requests[0]!.url, server.origin).pathname;
-  const releasePath = new URL(server.requests[1]!.url, server.origin).pathname;
-  assert.equal(releasePath, `${openPath}/release`);
-});
+    await assert.rejects(
+      new MarkdownClient(server.origin)
+        .request(streamId, sessionId, entry)
+        .open(new AbortController().signal, 256),
+    );
+    assert.equal(server.requests.length, 2);
+    const openPath = new URL(server.requests[0]!.url, server.origin).pathname;
+    const releasePath = new URL(server.requests[1]!.url, server.origin).pathname;
+    assert.equal(releasePath, `${openPath}/release`);
+  });
+}
 
 void test("aborted opens release the known lease before rejecting", async (t) => {
   let sawOpen!: () => void;

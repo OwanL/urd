@@ -104,7 +104,7 @@ public sealed class MessageMarkdownSchedulerSourceTests {
         new(submission, 0, text, TestLlmSelection.Default), true, execution).NewlyAccepted);
     var request = store.Executions.CreateNextRequest(identity)!;
     Assert.True(store.Executions.StartRequest(identity, request.RequestId));
-    var positioned = store.Positions.Locate(session, 0, 0).Entries.Single();
-    return MessageMarkdownKey.FromPositionedEntry(session, positioned);
+    var positioned = store.Positions.ReadText(session, new(execution, submission, TranscriptEntryKind.User, 0));
+    return MessageMarkdownKey.FromPositionedText(session, positioned);
   }
 }

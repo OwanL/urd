@@ -11,13 +11,18 @@ export type TrackedTextGeneration = MarkdownOwnedTextGeneration & {
 export class MarkdownTextGenerations {
   private readonly ownedGenerations = new Set<TrackedTextGeneration>();
 
-  async open(request: MarkdownClientRequest, signal: AbortSignal): Promise<TrackedTextGeneration> {
-    const source = await request.open(signal);
+  async open(
+    request: MarkdownClientRequest,
+    signal: AbortSignal,
+    initialWindowSize?: number,
+  ): Promise<TrackedTextGeneration> {
+    const source = await request.open(signal, initialWindowSize);
     let isDisposed = false;
     let release: Promise<void> | null = null;
     const tracked: TrackedTextGeneration = {
       manifest: source.manifest,
       source: source.source,
+      ...(source.initialLocation && { initialLocation: source.initialLocation }),
       imageLoader: request.imageLoader,
       get isDisposed() {
         return isDisposed;

@@ -1,16 +1,17 @@
 # Provider resilience and pause/resume
 
-This is an agreed design, not current behavior. It changes the retry and recovery contracts in
-[providers](../features/providers.md), [execution](execution.md#send-attempt-and-result-recording)
-and [sessions](sessions.md#stop-recovery-and-shutdown); update those owning guides as the changes
-ship. The design is for one server process on one machine, not distributed coordination.
+Step 1 is shipped; the remaining steps describe agreed future behavior. The current contracts are
+in [providers](../features/providers.md), [execution](execution.md#send-attempt-and-result-recording)
+and [sessions](sessions.md#stop-recovery-and-shutdown). The design is for one server process on
+one machine, not distributed coordination.
 
 ## Today
 
-- [`ProviderRequests.cs`](../../source/backend/harness/providers/ProviderRequests.cs) retries
-  pre-stream rate limits for up to five minutes and makes one short 503 retry; it does not retry
-  after stream output. [`ProviderOperationException.cs`](../../source/backend/harness/providers/ProviderOperationException.cs)
-  classifies quota and billing errors.
+- [`ProviderOperationException.cs`](../../source/backend/harness/providers/ProviderOperationException.cs)
+  classifies inference failures. [`ProviderRequests.cs`](../../source/backend/harness/providers/ProviderRequests.cs)
+  retries transient failures on the same model, including dropped streams. A retry retracts the
+  failed attempt's provisional response before sending again. The wait window is five minutes
+  per logical request from the first transient failure; quota and billing still fail without retry.
 - A child failure becomes tool error text through
   [`SubagentRuns`](../../source/backend/harness/sessions/agents/SubagentRuns.cs) and
   [`SubagentTool`](../../source/backend/harness/tools/runtime/SubagentTool.cs). Stop cancels the
@@ -27,7 +28,7 @@ ship. The design is for one server process on one machine, not distributed coord
 - Treat 5xx (including 529 overload), ordinary 429 rate limits, timeouts, connection resets and
   dropped streams as transient. Authentication, invalid requests and content-policy errors are
   permanent; context-length errors retain the existing compaction path. Quota and billing errors
-  pause immediately rather than retrying as ordinary rate limits.
+  do not retry as ordinary rate limits. Step 3 will make them pause instead of failing.
 - Retry transient failures, including after stream output, as a whole request on the same model.
   Discard the failed turn's partial output from model history and the visible transcript before
   retrying; do not execute its tool calls. Only a positively completed response can authorize
@@ -85,8 +86,8 @@ ship. The design is for one server process on one machine, not distributed coord
 
 ## Delivery plan
 
-1. **Classification and mid-stream retry:** distinguish transient, permanent and quota failures;
-   safely discard failed turns and retry without executing their tools.
+1. **Shipped — Classification and mid-stream retry:** distinguish transient, permanent and quota
+   failures; retract failed attempts and retry without executing their tools.
 2. **Provider health:** add the shared tracker, queue, single probe and gradual ramp. Builds on
    classification and retry in step 1.
 3. **Provider pause:** add the ten-minute provider deadline and immediate quota pause as a

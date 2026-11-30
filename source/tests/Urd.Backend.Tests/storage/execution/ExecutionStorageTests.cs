@@ -97,6 +97,31 @@ public sealed class ExecutionStorageTests {
   }
 
   [Fact]
+  public void DiscardRemovesProvisionalResponseAndAllowsFreshOutputWithoutLosingInput() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    Guid execution = Guid.NewGuid();
+    var identity = new ExecutionIdentity(session, execution, 0);
+    store.UserMessages.Submit(session, 0,
+        new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, execution);
+    Guid request = store.Executions.CreateNextRequest(identity)!.RequestId;
+    Assert.True(store.Executions.StartRequest(identity, request));
+    Assert.True(store.LlmResponses.Append(identity, new(request, Guid.NewGuid(), 0, "discard me", false)));
+    Assert.True(store.LlmResponses.RecordToolCall(identity, request, "old-call", "old-tool"));
+    Assert.False(store.LlmResponses.DiscardProvisionalResponse(identity with { HistoryRevision = 1 }, request));
+    Assert.True(store.LlmResponses.DiscardProvisionalResponse(identity, request));
+    Assert.Empty(StoredLlmResponses.Read(database));
+    var retained = store.History.Read(session, new(TranscriptHistoryMode.Latest, 0)).Entries;
+    Assert.Contains(retained, entry => entry.Entry.Kind == TranscriptEntryKind.User);
+    Assert.DoesNotContain(retained, entry => entry.Entry.Kind is TranscriptEntryKind.Text or TranscriptEntryKind.Tool);
+    Assert.True(store.LlmResponses.Append(identity, new(request, Guid.NewGuid(), 0, "kept", true)));
+    Assert.True(store.LlmResponses.CompleteRequest(identity, new(request, ExecutionOutcome.Completed)));
+    Assert.False(store.LlmResponses.DiscardProvisionalResponse(identity, request));
+    Assert.Single(StoredLlmResponses.Read(database));
+  }
+
+  [Fact]
   public void OutputIdentityAndOrderedContextSurviveReopen() {
     using var database = new TemporaryDatabase();
     Guid session = Guid.NewGuid(), execution = Guid.NewGuid(), output = Guid.NewGuid();

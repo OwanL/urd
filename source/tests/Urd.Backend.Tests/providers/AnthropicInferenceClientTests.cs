@@ -323,6 +323,8 @@ public sealed class AnthropicInferenceClientTests {
     var error = await Assert.ThrowsAsync<ProviderOperationException>(() => CollectAsync(new(transport), State(), History(), Options(), observed));
 
     Assert.Equal(failure, error.Failure);
+    Assert.Equal(variant is "missing-stop" or "unframed-stop" or "late-error"
+        ? ProviderFailureKind.Transient : ProviderFailureKind.Permanent, error.FailureKind);
     Assert.All(observed, update => {
       Assert.Null(update.FinishReason);
       Assert.Null(LlmProviderContext.GetResponse(update));
@@ -330,6 +332,23 @@ public sealed class AnthropicInferenceClientTests {
     });
     Assert.Equal(17, AddUsage(observed).InputTokenCount);
     Assert.True(stream.Disposed);
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task EofWithoutMessageStopIsTransientEvenBeforeAnyOutput(bool withText) {
+    using var stream = new FixtureStream(withText ? messageStart + textBlock : "");
+    using var handler = new FakeHandler(Replies(stream));
+    using var transport = new HttpClient(handler);
+    var observed = new List<ChatResponseUpdate>();
+
+    var error = await Assert.ThrowsAsync<ProviderOperationException>(() =>
+        CollectAsync(new(transport), State(), History(), Options(), observed));
+
+    Assert.Equal(ProviderFailure.IncompleteResponse, error.Failure);
+    Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
+    Assert.DoesNotContain(observed, update => update.FinishReason is not null);
   }
 
   [Fact]
@@ -386,6 +405,7 @@ public sealed class AnthropicInferenceClientTests {
       var error = await Assert.ThrowsAsync<ProviderOperationException>(() => reading);
       Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
       Assert.Equal("Timed out waiting for the next provider stream event.", error.Reason);
+      Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
     }
     Assert.DoesNotContain(observed, update => update.FinishReason is not null || update.Contents.Any(part => part is FunctionCallContent));
     Assert.True(stream.Disposed);

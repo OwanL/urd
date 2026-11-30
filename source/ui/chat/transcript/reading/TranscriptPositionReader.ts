@@ -3,9 +3,10 @@ import type {
   TranscriptPositionWindow,
 } from "../../../sessions/transcript/Messages.ts";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
+import { RequestError } from "../../../http/RequestError.ts";
 
 export type TranscriptPositionTarget =
-  | { readonly kind: "entry"; readonly entry: TranscriptEntryRef }
+  | { readonly kind: "entry" | "persisted-entry"; readonly entry: TranscriptEntryRef }
   | { readonly kind: "fraction"; readonly historyRevision: number; readonly fraction: number };
 
 // Owns the current position-window read for one mounted transcript.
@@ -47,7 +48,7 @@ export class TranscriptPositionReader {
     const generation = ++this.requestGeneration;
     const result = this.readWindow(target, controller, generation);
     const historyRevision =
-      target.kind === "entry" ? target.entry.historyRevision : target.historyRevision;
+      target.kind === "fraction" ? target.historyRevision : target.entry.historyRevision;
     this.latestRead = { result, historyRevision, notice };
     return result;
   }
@@ -70,15 +71,37 @@ export class TranscriptPositionReader {
     generation: number,
   ): Promise<TranscriptPositionWindow | null> {
     try {
-      const window =
-        target.kind === "entry"
-          ? await this.client.getEntryPosition(this.sessionId, target.entry, controller.signal)
-          : await this.client.locatePosition(
-              this.sessionId,
-              target.historyRevision,
-              target.fraction,
-              controller.signal,
-            );
+      let window: TranscriptPositionWindow;
+      if (target.kind === "fraction") {
+        window = await this.client.locatePosition(
+          this.sessionId,
+          target.historyRevision,
+          target.fraction,
+          controller.signal,
+        );
+      } else {
+        try {
+          window = await this.client.getEntryPosition(
+            this.sessionId,
+            target.entry,
+            controller.signal,
+          );
+        } catch (cause) {
+          if (
+            target.kind !== "persisted-entry" ||
+            !(cause instanceof RequestError) ||
+            cause.status !== 404 ||
+            !this.isCurrentRequest(controller, generation)
+          )
+            throw cause;
+          window = await this.client.locatePosition(
+            this.sessionId,
+            target.entry.historyRevision,
+            1,
+            controller.signal,
+          );
+        }
+      }
       return this.isCurrentRequest(controller, generation) ? window : null;
     } catch (cause) {
       if (!this.isCurrentRequest(controller, generation)) return null;

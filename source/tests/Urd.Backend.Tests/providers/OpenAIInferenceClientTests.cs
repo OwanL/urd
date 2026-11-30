@@ -143,6 +143,41 @@ public sealed class OpenAIInferenceClientTests {
   public async Task ResponsesFailureOrMissingTerminalNeverReleasesCalls(string? terminal, ProviderFailure failure) =>
       await Rejected(Responses([Message, Call], terminal), failure, options: Options(tools: true));
 
+  [Fact]
+  public async Task FailedResponseAfterPartialTextIsTransientAfterDrain() {
+    string wire = Responses(terminal: "response.failed", text: "discarded", itemDone: false);
+    using var handler = new ScriptedOpenAIHandler(wire);
+    using var http = new HttpClient(handler);
+    List<ChatResponseUpdate> updates = [];
+    var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+      await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+          State(), History(), Options(), default)) updates.Add(update);
+    });
+    Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
+    Assert.Contains(updates.SelectMany(update => update.Contents).OfType<TextContent>(), text => text.Text == "discarded");
+    Assert.All(updates, update => Assert.Null(update.FinishReason));
+  }
+
+  [Theory]
+  [InlineData(LlmApi.OpenAIResponses)]
+  [InlineData(LlmApi.OpenAIChatCompletions)]
+  public async Task MissingTerminalIsTransientAndDoesNotReleaseCalls(LlmApi api) {
+    string wire = api == LlmApi.OpenAIResponses ? Responses([Message, Call], null)
+        : ChatCalls().Replace("data: [DONE]\n\n", "", StringComparison.Ordinal);
+    if (api == LlmApi.OpenAIChatCompletions)
+      wire = wire.Replace("\"finish_reason\":\"tool_calls\"", "\"finish_reason\":null", StringComparison.Ordinal);
+    using var handler = new ScriptedOpenAIHandler(wire);
+    using var http = new HttpClient(handler);
+    List<ChatResponseUpdate> updates = [];
+    var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
+      await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+          State(api), History(), Options(tools: true), default)) updates.Add(update);
+    });
+    Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
+    Assert.DoesNotContain(updates.SelectMany(update => update.Contents), content => content is FunctionCallContent);
+    Assert.All(updates, update => Assert.Null(update.FinishReason));
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]

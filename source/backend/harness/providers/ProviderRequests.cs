@@ -13,7 +13,11 @@ internal sealed class ProviderRequests(
     AnthropicInferenceClient anthropic, Func<Guid, long, CancellationToken, Task<ProviderState>> getCredentials,
     Action throwIfStopping, Action<ProviderState> ensureAvailable, Action<ProviderState> requireCurrentGrant,
     UsageStorage usage, ModelPriceCatalog? prices, TimeProvider retryClock, Action<ProviderDiagnostic>? diagnose) {
+  internal const string RetractPartialResponseProperty = "urd.retract_partial_response";
+  private static readonly ChatResponseUpdate responseRetraction = new();
   private readonly List<ProviderRequest> requests = [];
+
+  internal static bool IsResponseRetraction(ChatResponseUpdate update) => ReferenceEquals(update, responseRetraction);
 
   internal async Task<T> RunRequestAsync<T>(Guid connectionId,
       Func<ProviderState, CancellationToken, Task<T>> operation, CancellationToken cancellationToken,
@@ -49,20 +53,19 @@ internal sealed class ProviderRequests(
       Func<DateTimeOffset?, Task>? publishRetry = TakeRetryStatus(prepared);
       string? imageModel = options.ModelId is { Length: > 0 and <= 256 } modelId && !modelId.Any(char.IsControl)
           && input.Any(message => message.Contents.Any(ContainsImage)) ? modelId : null;
-      RateLimitRetry? rateLimitRetry = null;
-      bool retriedUnavailable = false;
+      bool canRetract = prepared.AdditionalProperties?.TryGetValue(RetractPartialResponseProperty, out object? retract) == true
+          && retract is true;
+      ProviderRetryPolicy? retry = null;
       while (true) {
         var (state, transport, wireOptions) = await PrepareInferenceAsync(expectedBinding.Id, generation, prepared,
-            modelApi, imageModel, rateLimitRetry, token);
+            modelApi, imageModel, retry, token);
         ProviderOperationException? rejected = null;
         bool observed = false;
         await using (var stream = ObserveInference(transport, input, wireOptions, context).GetAsyncEnumerator(token)) {
           while (true) {
-            var (hasUpdate, failure) = await ReadUpdateAsync(stream, state, imageModel, observed, !retriedUnavailable, token);
+            var (hasUpdate, failure) = await ReadUpdateAsync(stream, state, imageModel, observed && !canRetract, token);
             if (!hasUpdate) {
               rejected = failure;
-              if (rejected?.IsRetryableRateLimit == true)
-                rateLimitRetry ??= new(retryClock);
               if (rejected?.RetrySocketOnHttps == true)
                 socketRecovery = rejected.SocketRecovery;
               break;
@@ -84,15 +87,18 @@ internal sealed class ProviderRequests(
           completedState = state;
           break;
         }
-        if (rejected.RetrySocketOnHttps)
-          continue; // The run now uses HTTPS; usage tracks the lost attempt separately.
-        // Keep the original provider reservation through backoff; Stop and provider changes cancel it.
-        if (rejected.IsRetryableRateLimit) {
-          await rateLimitRetry!.WaitAsync(rejected.RetryAfter, publishRetry, token);
-        } else {
-          retriedUnavailable = true;
-          await ServiceUnavailableRetry.WaitAsync(rejected.RetryAfter, retryClock, token);
+        // Confirm there is time for another attempt before discarding the visible response.
+        TimeSpan? delay = rejected.RetrySocketOnHttps ? null : (retry ??= new(retryClock)).PlanRetry(rejected);
+        // Native tool drafts and estimates can change even when no update was yielded.
+        // Retraction runs on the consumer's enumeration loop, never concurrently with its flush.
+        if (canRetract) {
+          completion = null;
+          yield return responseRetraction;
         }
+        // An immediate socket fallback uses HTTPS; usage tracks the lost attempt separately.
+        // Keep the original reservation through any backoff so Stop and binding changes cancel it.
+        if (delay is { } backoff)
+          await retry!.WaitAsync(backoff, rejected.Failure == ProviderFailure.RateLimited ? publishRetry : null, token);
       }
     } finally {
       if (socketRecovery is null) {
@@ -106,12 +112,12 @@ internal sealed class ProviderRequests(
   }
 
   private async Task<(ProviderState State, ProviderState Transport, ChatOptions Options)> PrepareInferenceAsync(
-      Guid id, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel, RateLimitRetry? rateLimitRetry,
+      Guid id, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel, ProviderRetryPolicy? retry,
       CancellationToken cancellationToken) {
     try {
       ProviderState state = await getCredentials(id, generation, cancellationToken);
       cancellationToken.ThrowIfCancellationRequested();
-      rateLimitRetry?.CheckDeadline();
+      retry?.CheckDeadline();
       RequireImagesAllowed(state, imageModel);
       var (transport, wireOptions) = SelectInference(state, options, modelApi);
       return (state, transport, wireOptions);
@@ -202,11 +208,11 @@ internal sealed class ProviderRequests(
 
   private async ValueTask<(bool HasUpdate, ProviderOperationException? Rejected)> ReadUpdateAsync(
       IAsyncEnumerator<ChatResponseUpdate> stream, ProviderState state, string? imageModel, bool observed,
-      bool canRetryUnavailable, CancellationToken cancellationToken) {
+      CancellationToken cancellationToken) {
     try {
       return (await stream.MoveNextAsync(), null);
     } catch (ProviderOperationException failure) when (!observed &&
-        (failure.RetrySocketOnHttps || failure.IsRetryableRateLimit || canRetryUnavailable && ServiceUnavailableRetry.CanRetry(failure))) {
+        (failure.RetrySocketOnHttps || failure.FailureKind == ProviderFailureKind.Transient)) {
       return (false, failure);
     } catch (ProviderOperationException failure) when (imageModel is not null && failure.Failure == ProviderFailure.ImageInputUnsupported) {
       using var held = await gate.AcquireAsync(cancellationToken);
@@ -225,9 +231,9 @@ internal sealed class ProviderRequests(
   }
 
   private static Func<DateTimeOffset?, Task>? TakeRetryStatus(ChatOptions options) {
-    if (options.AdditionalProperties is not { } properties || !properties.TryGetValue(RateLimitRetry.StatusProperty, out object? value))
+    if (options.AdditionalProperties is not { } properties || !properties.TryGetValue(ProviderRetryPolicy.RateLimitStatusProperty, out object? value))
       return null;
-    properties.Remove(RateLimitRetry.StatusProperty);
+    properties.Remove(ProviderRetryPolicy.RateLimitStatusProperty);
     return (Func<DateTimeOffset?, Task>)value!;
   }
 

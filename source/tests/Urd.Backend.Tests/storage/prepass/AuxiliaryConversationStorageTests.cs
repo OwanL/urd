@@ -13,6 +13,28 @@ namespace Urd.Backend.Tests.Storage;
 
 public sealed class AuxiliaryConversationStorageTests {
   [Fact]
+  public void DiscardResetsOnlyUnstartedResponseAndFencesStartedTools() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var parent = BeginParent(store);
+    Guid conversation = Guid.NewGuid(), request = Guid.NewGuid();
+    Assert.True(store.AuxiliaryConversations.Create(parent.Identity, conversation, "test", TestLlmSelection.Default, [], []));
+    Assert.True(store.AuxiliaryConversations.StartRequest(parent.Identity, conversation, request));
+    Assert.True(store.AuxiliaryConversations.RecordToolCall(parent.Identity, conversation, request, "call", "inspect"));
+    Assert.True(store.AuxiliaryConversations.Append(parent.Identity, conversation, new(request, Guid.NewGuid(), 0, "provisional", true)));
+    Assert.True(store.AuxiliaryConversations.DiscardProvisionalResponse(parent.Identity, conversation, request));
+    Assert.Equal(0L, database.Scalar($"SELECT count(*) FROM auxiliary_output WHERE request_id = '{request:D}';")); // raw-sql: discarded output is absent.
+    Assert.Equal(0L, database.Scalar($"SELECT count(*) FROM auxiliary_tools WHERE request_id = '{request:D}';")); // raw-sql: unstarted calls are absent.
+    Assert.True(store.AuxiliaryConversations.RecordToolCall(parent.Identity, conversation, request, "call", "inspect"));
+    Assert.True(store.AuxiliaryConversations.Append(parent.Identity, conversation, new(request, Guid.NewGuid(), 0, "retry", true)));
+    Assert.True(store.AuxiliaryConversations.CompleteRequest(parent.Identity, conversation,
+        new(request, ExecutionOutcome.Completed, ToolCalls: [Call("call", "inspect")])));
+    Assert.True(store.AuxiliaryConversations.TryStartTool(parent.Identity, conversation, request, "call"));
+    Assert.False(store.AuxiliaryConversations.DiscardProvisionalResponse(parent.Identity, conversation, request));
+    Assert.Equal(1L, database.Scalar($"SELECT count(*) FROM auxiliary_output WHERE request_id = '{request:D}';")); // raw-sql: rejected discard is atomic.
+  }
+
+  [Fact]
   public void ParallelConversationsStayOutsideMainHistoryAndRetainTheirSnapshots() {
     using var database = new TemporaryDatabase();
     Guid session, run, firstConversation = Guid.NewGuid(), secondConversation = Guid.NewGuid();

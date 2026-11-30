@@ -175,7 +175,8 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       native.Patch.TryGetJson(path, out ReadOnlyMemory<byte> json) ? JsonSerializer.Deserialize<string>(json.Span) : null;
 
   internal ChatResponseUpdate Complete() {
-    if (ChatHitOutputLimit || terminal is null) throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
+    if (ChatHitOutputLimit) throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
+    if (terminal is null) throw ProviderOperationException.StreamInterrupted();
     var calls = scope.Api == LlmApi.OpenAIResponses ? ResponseCalls() : chatCalls;
     if (scope.Api == LlmApi.OpenAIChatCompletions && chatCallIndexes.Count != calls.Count)
       throw Invalid("tool call count does not match streamed indexes");

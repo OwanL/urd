@@ -33,8 +33,9 @@ export function applyTranscriptWindow(
 
   const revisionChanged = geometry.historyRevision !== previous.historyRevision;
   if (revisionChanged) restore.cancelWidthRestore();
+  const structuralChange = revisionChanged || geometry.positionVersion > previous.positionVersion;
   const fallbackTarget =
-    revisionChanged && !previous.followsLatest ? (next.target ?? next.entries[0]?.position) : null;
+    structuralChange && !previous.followsLatest ? (next.target ?? next.entries[0]?.position) : null;
   const fallback: TranscriptViewportAnchor | null = fallbackTarget
     ? {
         entry: fallbackTarget,
@@ -48,8 +49,8 @@ export function applyTranscriptWindow(
     : null;
   const update = revisionChanged
     ? model.updateGeometry(geometry, fallback)
-    : geometry.positionVersion > previous.positionVersion
-      ? model.updateGeometry(geometry)
+    : structuralChange
+      ? model.updateGeometry(geometry, fallback, true)
       : model.refreshGeometryWindow(geometry);
   if (revisionChanged) restore.discardRestoreForOtherRevision(geometry.historyRevision);
 

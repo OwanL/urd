@@ -121,6 +121,22 @@ internal sealed class ToolDraftBuffer(Guid executionId, Guid requestId, Lock gat
     }
   }
 
+  // A retry uses the same buffer but none of the previous attempt's identities or previews.
+  internal void Reset() {
+    lock (gate) {
+      if (retired)
+        return;
+      timer?.Dispose();
+      timer = null;
+      flushAt = long.MaxValue;
+      foreach (var (order, call) in calls) {
+        if (call.ReadLatest is not null)
+          publish(Snapshot(order, call, "discarded"), null);
+      }
+      calls.Clear();
+    }
+  }
+
   internal void Retire() {
     lock (gate) {
       if (retired)

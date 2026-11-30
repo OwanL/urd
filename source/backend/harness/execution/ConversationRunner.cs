@@ -148,6 +148,10 @@ internal sealed class ConversationRunner(SessionExecutionRecorder parent,
             await parent.RecordPrepassPreviewAsync(purpose, output: chunk.Text);
           },
           (callId, name) => RequireAcceptedAsync(recorder.RecordToolCallAsync(requestId, callId, name), cancellation),
+          async () => {
+            await RequireAcceptedAsync(recorder.RetractResponseAsync(requestId), cancellation);
+            text.Clear();
+          },
           cancellation,
           chunk => parent.RecordPrepassPreviewAsync(purpose, reasoning: chunk.Text));
     } catch (AggregateException cleanup) {

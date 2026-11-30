@@ -23,8 +23,8 @@ public sealed class LlmResponseReasoningTests {
 
     LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client,
         [new(ChatRole.User, "go")], new ChatOptions(), requestId,
-        chunk => CaptureAsync(output, chunk), (_, _) => Task.CompletedTask, CancellationToken.None,
-        chunk => CaptureAsync(reasoning, chunk)).WaitAsync(TestTimeout);
+        chunk => CaptureAsync(output, chunk), (_, _) => Task.CompletedTask, () => Task.CompletedTask,
+        CancellationToken.None, chunk => CaptureAsync(reasoning, chunk)).WaitAsync(TestTimeout);
 
     Assert.Null(response.Failure);
     Assert.Equal("answer tail", string.Concat(output.Select(chunk => chunk.Text)));
@@ -50,8 +50,8 @@ public sealed class LlmResponseReasoningTests {
 
     Task<LlmResponseRunner.Result> run = LlmResponseRunner.RunAsync(client,
         [new(ChatRole.User, "go")], new ChatOptions(), Guid.NewGuid(),
-        chunk => CaptureAsync(output, chunk), (_, _) => Task.CompletedTask, CancellationToken.None,
-        chunk => CaptureAsync(reasoning, chunk));
+        chunk => CaptureAsync(output, chunk), (_, _) => Task.CompletedTask, () => Task.CompletedTask,
+        CancellationToken.None, chunk => CaptureAsync(reasoning, chunk));
 
     try {
       await waiting.Task.WaitAsync(TestTimeout);
@@ -78,8 +78,8 @@ public sealed class LlmResponseReasoningTests {
 
     LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client,
         [new(ChatRole.User, "go")], new ChatOptions(), requestId,
-        chunk => CaptureAsync(output, chunk), (_, _) => Task.CompletedTask, CancellationToken.None)
-        .WaitAsync(TestTimeout);
+        chunk => CaptureAsync(output, chunk), (_, _) => Task.CompletedTask, () => Task.CompletedTask,
+        CancellationToken.None).WaitAsync(TestTimeout);
 
     Assert.Null(response.Failure);
     Assert.Equal("answer tail", string.Concat(output.Select(chunk => chunk.Text)));

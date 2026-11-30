@@ -27,6 +27,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       IEnumerable<ChatMessage> messages, ChatOptions options,
       [EnumeratorCancellation] CancellationToken cancellationToken, PromptCacheCapture? promptCache = null) {
     using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, cancellationToken);
+    bool canRetract = TakeRetractionSupport(ref options);
     Guid? sessionId = TakeSessionId(ref options);
     ChatGptSocketRun? socketRun = TakeSocketRun(ref options);
     var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout,
@@ -38,7 +39,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         if (!await stream.MoveNextAsync().ConfigureAwait(false))
           break;
       } catch (ProviderOperationException failure) when (!cancellationToken.IsCancellationRequested) {
-        ReportFailure(state, sessionId, progress, socketRun, failure);
+        ReportFailure(state, sessionId, progress, socketRun, failure, canRetract);
         throw;
       }
       yield return stream.Current;
@@ -46,10 +47,10 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
   }
 
   private void ReportFailure(ProviderState state, Guid? sessionId, InferenceStreamProgress progress,
-      ChatGptSocketRun? socketRun, ProviderOperationException failure) {
+      ChatGptSocketRun? socketRun, ProviderOperationException failure, bool canRetract) {
     ProviderRecovery? recovery = null;
     if (failure.IsSocketConnectionLost && socketRun is not null) {
-      if (progress.StreamStarted) {
+      if (progress.StreamStarted && !canRetract) {
         socketRun.ScheduleHttpFallback(state);
         recovery = ProviderRecovery.SkippedAfterStreamStarted;
       } else {
@@ -138,9 +139,12 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials,
               socketTransport: progress.Transport == "websocket", preStreamHttpStatus: progress.PreStreamHttpStatus);
         }
+        ProviderOperationException? terminalFailure = null;
         try {
           while (await MoveNextAsync(stream, progress, state.Credentials, cancellationToken).ConfigureAwait(false)) {
             ChatResponseUpdate nativeUpdate = stream.Current;
+            if (terminalFailure is not null)
+              throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse, "response update after terminal");
             if (diagnose is not null) {
               ProviderStreamTerminalKind? terminal = nativeUpdate.RawRepresentation switch {
                 StreamingResponseCompletedUpdate => ProviderStreamTerminalKind.Completed,
@@ -164,6 +168,11 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
             ChatResponseUpdate? update;
             try {
               update = guard.Accept(nativeUpdate);
+            } catch (ProviderOperationException error) when (nativeUpdate.RawRepresentation is
+                StreamingResponseFailedUpdate or StreamingResponseErrorUpdate) {
+              // Drain the native enumerator before retrying a terminal provider error.
+              terminalFailure = error;
+              continue;
             } catch (Exception error) when (CanClassify(error, cancellationToken)) {
               throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials);
             }
@@ -188,6 +197,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           }
         }
         cancellationToken.ThrowIfCancellationRequested();
+        if (terminalFailure is not null) throw terminalFailure;
         ChatResponseUpdate final;
         try {
           final = guard.Complete();
@@ -215,6 +225,15 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         ModelId = update.ModelId,
         CreatedAt = update.CreatedAt
       };
+
+  private static bool TakeRetractionSupport(ref ChatOptions options) {
+    if (options.AdditionalProperties?.TryGetValue(ProviderRequests.RetractPartialResponseProperty, out object? value) is not true)
+      return false;
+    options = options.Clone();
+    options.AdditionalProperties = new(options.AdditionalProperties!);
+    options.AdditionalProperties.Remove(ProviderRequests.RetractPartialResponseProperty);
+    return value is true;
+  }
 
   private static Guid? TakeSessionId(ref ChatOptions options) {
     if (options.AdditionalProperties?.TryGetValue(SessionIdProperty, out object? value) != true)
@@ -324,12 +343,14 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       InferenceStreamProgress progress, ProviderCredentials? credentials, CancellationToken ct) {
     try {
       await stream.DisposeAsync().ConfigureAwait(false);
+    } catch (ProviderOperationException error) when (!ct.IsCancellationRequested) {
+      throw ProviderOperationException.FromCleanupFailure(error);
     } catch (Exception error) when (CanClassify(error, ct)) {
       ct.ThrowIfCancellationRequested();
       if (progress.Token.IsCancellationRequested)
         throw progress.TimeoutFailure(cleanupFailed: true);
-      throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: credentials,
-          socketTransport: progress.Transport == "websocket");
+      throw ProviderOperationException.FromCleanupFailure(ProviderOperationException.FromProviderError(error,
+          contextWindow: true, credentials: credentials, socketTransport: progress.Transport == "websocket"));
     }
   }
 

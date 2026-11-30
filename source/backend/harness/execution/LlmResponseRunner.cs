@@ -16,7 +16,7 @@ internal static class LlmResponseRunner {
   internal static async Task<Result> RunAsync(IChatClient borrowedClient,
       IReadOnlyList<ChatMessage> messages, ChatOptions options, Guid requestId,
       Func<LlmResponseChunk, Task> saveChunkAsync,
-      Func<string, string?, Task> recordToolCallAsync,
+      Func<string, string?, Task> recordToolCallAsync, Func<Task> retractPartialResponseAsync,
       CancellationToken cancellation, Func<LlmResponseChunk, Task>? saveReasoningAsync = null,
       RequestContextEstimate? contextEstimate = null) {
     using var requestStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -25,7 +25,9 @@ internal static class LlmResponseRunner {
     // reservations, so the second writer keeps its own tool-call identity unused.
     LlmResponseWriter? reasoningWriter = saveReasoningAsync is null ? null
         : new(requestId, saveReasoningAsync, (_, _) => Task.CompletedTask);
-    var response = new LlmResponseAccumulator(writer, reasoningWriter);
+    var response = new LlmResponseAccumulator(writer, reasoningWriter, retractPartialResponseAsync);
+    options.AdditionalProperties ??= new();
+    options.AdditionalProperties[ProviderRequests.RetractPartialResponseProperty] = true;
     (Exception? failure, bool outputObserved) = await StreamAsync(
         borrowedClient, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, cancellation);
     if (failure is ProviderOperationException && !cancellation.IsCancellationRequested) {
@@ -56,10 +58,19 @@ internal static class LlmResponseRunner {
           pendingRead ??= updates.MoveNextAsync().AsTask(), contextEstimate, cancellation)) {
         pendingRead = null;
         cancellation.ThrowIfCancellationRequested();
-        outputObserved |= updates.Current.Contents.Any(content => content is not UsageContent);
-        await response.AddUpdateAsync(updates.Current);
+        ChatResponseUpdate update = updates.Current;
+        if (ProviderRequests.IsResponseRetraction(update)) {
+          // This loop alone reads or flushes response state. Reset before pulling another update.
+          await response.RetractAsync();
+          if (contextEstimate is not null)
+            await contextEstimate.ResetOutputAsync();
+          outputObserved = false;
+          continue;
+        }
+        outputObserved |= update.Contents.Any(content => content is not UsageContent);
+        await response.AddUpdateAsync(update);
         if (contextEstimate is not null)
-          await contextEstimate.ObserveAsync(updates.Current);
+          await contextEstimate.ObserveAsync(update);
       }
 
       pendingRead = null;

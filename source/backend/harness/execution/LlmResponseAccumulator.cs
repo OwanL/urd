@@ -5,7 +5,8 @@ using Urd.Core.Providers;
 namespace Urd.Core.Execution;
 
 // Keeps visible text separate from completed calls and opaque provider continuation state.
-internal sealed class LlmResponseAccumulator(LlmResponseWriter writer, LlmResponseWriter? reasoningWriter) {
+internal sealed class LlmResponseAccumulator(LlmResponseWriter writer, LlmResponseWriter? reasoningWriter,
+    Func<Task> retractPartialResponseAsync) {
   private const int ToolCallLimit = 16;
   private readonly List<LlmToolCall> calls = [];
   private readonly HashSet<string> callIds = new(StringComparer.Ordinal);
@@ -68,6 +69,18 @@ internal sealed class LlmResponseAccumulator(LlmResponseWriter writer, LlmRespon
     }
     finishReason = reason;
     ProviderResponse = providerResponse;
+  }
+
+  internal async Task RetractAsync() {
+    await retractPartialResponseAsync();
+    writer.Reset();
+    reasoningWriter?.Reset();
+    calls.Clear();
+    callIds.Clear();
+    finishReason = null;
+    hasReasoning = false;
+    Usage = null;
+    ProviderResponse = null;
   }
 
   internal async Task FinishAsync() {

@@ -7,8 +7,24 @@ internal sealed class ProviderChatClient(ProviderRequests requests, ProviderConn
   private bool disposed;
 
   public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
-      CancellationToken cancellationToken = default) =>
-      GetStreamingResponseAsync(messages, options, cancellationToken).ToChatResponseAsync(cancellationToken);
+      CancellationToken cancellationToken = default) {
+    ArgumentNullException.ThrowIfNull(options);
+    ChatOptions prepared = options.Clone();
+    prepared.AdditionalProperties = prepared.AdditionalProperties is null ? new() : new(prepared.AdditionalProperties);
+    prepared.AdditionalProperties[ProviderRequests.RetractPartialResponseProperty] = true;
+    return CollectAsync();
+
+    async Task<ChatResponse> CollectAsync() {
+      var updates = new List<ChatResponseUpdate>();
+      await foreach (ChatResponseUpdate update in GetStreamingResponseAsync(messages, prepared, cancellationToken)) {
+        if (ProviderRequests.IsResponseRetraction(update))
+          updates.Clear();
+        else
+          updates.Add(update);
+      }
+      return await updates.ToAsyncEnumerable().ToChatResponseAsync(cancellationToken);
+    }
+  }
 
   public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
       ChatOptions? options = null, CancellationToken cancellationToken = default) {

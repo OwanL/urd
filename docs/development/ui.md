@@ -22,7 +22,7 @@ completion it stays closed while the workspace and Settings remain available for
 bucket and directory recovery.
 
 The workspace has closable, reorderable local tabs, transcript, model and reasoning
-selectors, Send, Stop and integrated [provider settings](../features/providers.md).
+selectors, one contextual play/stop control and integrated [provider settings](../features/providers.md).
 Tabs take the header's remaining width beside New chat, Settings and Snoozed chats. Each tab fits within
 its scroll strip; activation, title changes and strip resizing reveal the active tab without fighting
 a drag. Tabs have a preferred width of 180px and truncate long titles.
@@ -32,7 +32,7 @@ not calendar days.
 The composer keeps only session cost, context and working time. Its session-cost popover has Session,
 24h and 7d tabs; switching scopes reads that scope on demand without changing the session-cost chip.
 When the row cannot fit the session indicators, they move into More without displacing model,
-reasoning, Stop or Send/Continue. There is no separate accounting footer. The conversation uses the
+reasoning or the play/stop control. There is no separate accounting footer. The conversation uses the
 available workspace width.
 The model picker loads cached catalogs immediately. Discovery runs automatically at startup
 and when a provider becomes usable. It does not poll or offer a routine refresh action; a failure
@@ -98,7 +98,7 @@ or the current location when no child is selected. Pending reads and uncommitted
 block selection; failed reads retain the last location and can be retried.
 Unknown directory saves block Send until an explicit snapshot read confirms the current
 directory; writes are never automatically repeated.
-Busy Send remains opportunistic steering. Unclaimed inputs form a quiet, compact queue at the
+Enter in the composer remains opportunistic steering while work is active; Shift+Enter inserts a newline. Unclaimed inputs form a quiet, compact queue at the
 transcript tail. Once a request claims an input, its preview moves to Preparing, including during
 startup and post-compaction pruning. It becomes a transcript message only when the send attempt
 starts. Hovering a row or focusing its controls reveals removal and preview actions;
@@ -109,9 +109,19 @@ instead of Send, without adding a user message. Continue journals its exact oper
 reload checks receipts, and an
 uncertain result offers explicit check/retry without clearing a newer draft. Stop cancels the
 active run and its pending input. The composer keeps its model
-and reasoning pickers and Send/Continue visible on one row at every width. Stop appears only
-while work is active and is disabled while stopping. More options holds session details; these
-never crowd or wrap the toolbar.
+and reasoning pickers and one play/stop control visible on one row at every width. Idle Play sends
+a draft or invokes an eligible Continue; an initial empty chat cannot start. Active work always
+shows Stop, including while typing a steering message. A filled square means agent work; an
+outlined square means the execution is parked waiting for background tools. The distinction comes
+from the same snapshot as the execution identity, not a separately delivered tab status. Stop
+cancels the execution and its owned tools, not just the currently visible activity. Starting and
+stopping acknowledge pending work with a disabled square; stopping is not completion. Fenced or
+disconnected active work retains its square but cannot be stopped from the control until available.
+The muted control has no tile at rest, a 32px desktop target, a 10px stop symbol and 6px additional
+separation. Brief play/stop shape transitions respect reduced motion; activity does not animate
+continuously. Pending controls remain focusable but unavailable, so state changes preserve keyboard
+focus. A press begun on one action or execution cannot activate another after a state change.
+More options holds session details; these never crowd or wrap the toolbar.
 Right-click a chat tab or press Shift+F10 on it and choose **Snooze…**. Scroll or drag the day,
 hour and minute wheels, or use the arrow keys. The wheels default to 9:00 am local time tomorrow
 and show the return time before you confirm. Only idle chats with no pending work can be snoozed.
@@ -384,8 +394,8 @@ its descriptive tooltip retains context details and feedback, also reachable fro
 context indicators overflow. When the server permits it, a request
 made during work queues until execution and cleanup finish. The control shows queued and running
 states from the session snapshot; an acknowledged queue does not block steering. Hover or focus
-**Queued** to reveal **Cancel**. After compaction starts, use **Stop** instead. Send stays available
-during compaction. Prompts appear in the queue and wait until compaction finishes. During manual
+**Queued** to reveal **Cancel**. After compaction starts, use **Stop** instead. Enter can still send
+messages during compaction. Prompts appear in the queue and wait until compaction finishes. During manual
 compaction the first prompt starts the next run; later queued prompts can be removed individually.
 Stop cancels both the compaction and its queued prompts. The control leaves composer drafts
 unchanged and does not automatically repeat a no-op or failure. The

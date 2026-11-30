@@ -25,7 +25,8 @@ public sealed record SessionSnapshot(
     string? Title = null, IReadOnlyList<StartingResourcePruningStatus>? Pruning = null,
     PendingResponse? PendingResponse = null, bool CanCompact = false, Guid? QueuedCompactionId = null,
     string? CompactionUnavailableReason = null, Guid? ManualCompactionId = null, bool RequiresRecovery = false,
-    bool CanCloseAfterFailure = false, DateTimeOffset? RateLimitRetryAt = null, Guid? QueuedInputExecutionId = null);
+    bool CanCloseAfterFailure = false, DateTimeOffset? RateLimitRetryAt = null, Guid? QueuedInputExecutionId = null,
+    bool IsWaitingForBackgroundTools = false);
 
 public sealed record StartingResourcePruningStatus(
     string Category, string State, int Total, int Retained, string? Error = null);

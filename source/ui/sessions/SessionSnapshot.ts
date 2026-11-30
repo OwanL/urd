@@ -59,6 +59,7 @@ export interface SessionSnapshot {
   readonly unsettledExecutionId: string | null;
   readonly queuedInputExecutionId?: string | null;
   readonly isCompacting?: boolean;
+  readonly isWaitingForBackgroundTools?: boolean;
   readonly rateLimitRetryAt?: string | null;
   readonly stopRequested: boolean;
   readonly lastSettlement: SessionExecutionResult | null;

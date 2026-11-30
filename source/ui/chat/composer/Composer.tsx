@@ -2,7 +2,7 @@ import "../../controls/selector.css";
 import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
-import { IconButton } from "../../controls/IconButton.tsx";
+import { ComposerAction, type ComposerActionState } from "./ComposerAction.tsx";
 import { composerSubmissionState } from "./ComposerSubmission.ts";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
 import type { ModelPickerOption } from "../../providers/models/ModelPicker.tsx";
@@ -40,6 +40,10 @@ interface ComposerProps {
   continuationAvailable: boolean;
   working: boolean;
   stopping: boolean;
+  canStop: boolean;
+  executionId?: string | null;
+  starting?: boolean;
+  backgroundWork?: boolean;
   onSend: () => void;
   onContinue: () => void;
   onStop: () => void;
@@ -79,6 +83,10 @@ export function Composer({
   continuationAvailable,
   working,
   stopping,
+  canStop,
+  executionId = null,
+  starting = false,
+  backgroundWork = false,
   onSend,
   onContinue,
   onStop,
@@ -88,7 +96,7 @@ export function Composer({
 }: ComposerProps) {
   const focusInput = useCallback(() => input.current?.focus({ preventScroll: true }), [input]);
   const composing = useRef(false);
-  const locked = selectionLocked || working || stopping;
+  const locked = selectionLocked || working || stopping || starting;
   const submission = composerSubmissionState(
     text,
     canSend,
@@ -96,7 +104,24 @@ export function Composer({
     continuationAvailable,
     hasImages,
   );
-  const canSubmit = submission.action !== null;
+  const canSubmit = submission.action !== null && !stopping && !starting;
+  let actionState: ComposerActionState = "idle";
+  if (stopping) actionState = "stopping";
+  else if (working) actionState = backgroundWork ? "background" : "working";
+  else if (starting) actionState = "starting";
+  const action =
+    actionState === "idle"
+      ? submission.action
+      : working && canStop && !stopping && !starting
+        ? "stop"
+        : null;
+  const actionLabel = {
+    idle: submission.label,
+    starting: "Starting…",
+    working: "Stop",
+    background: "Stop background tools",
+    stopping: "Stopping…",
+  }[actionState];
   function submit() {
     if (submission.action === "send") onSend();
     else if (submission.action === "continue") onContinue();
@@ -202,36 +227,24 @@ export function Composer({
           </>
         }
         actions={
-          <>
-            {working ? (
-              <IconButton
-                icon="stop"
-                label="Stop"
-                hint={stopping ? "Stopping…" : "Stop"}
-                class="composer-stop"
-                disabled={stopping}
-                aria-busy={stopping}
-                onClick={onStop}
-              />
-            ) : null}
-            <IconButton
-              icon="send"
-              label={submission.label}
-              hint={
-                configurationPending ? (
-                  "Saving model settings…"
-                ) : (
-                  <>
-                    {submission.label} <kbd>Enter</kbd>
-                  </>
-                )
-              }
-              class="composer-send"
-              aria-busy={configurationPending}
-              type="submit"
-              disabled={!canSubmit}
-            />
-          </>
+          <ComposerAction
+            state={actionState}
+            action={action}
+            executionId={executionId}
+            label={actionLabel}
+            hint={
+              actionState !== "idle" ? (
+                actionLabel
+              ) : configurationPending ? (
+                "Saving model settings…"
+              ) : (
+                <>
+                  {submission.label} <kbd>Enter</kbd>
+                </>
+              )
+            }
+            onActivate={working ? onStop : submit}
+          />
         }
       />
     </form>

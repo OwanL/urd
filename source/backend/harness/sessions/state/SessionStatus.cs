@@ -34,7 +34,8 @@ internal sealed class SessionStatus(long historyRevision) {
     return stored with {
       AdmissionFenced = fenced,
       StopRequested = stopping,
-      RateLimitRetryAt = ownsExecution && !fenced && !stopping ? execution!.RateLimitRetryAt : null
+      RateLimitRetryAt = ownsExecution && !fenced && !stopping ? execution!.RateLimitRetryAt : null,
+      IsWaitingForBackgroundTools = ownsExecution && execution!.IsWaitingForBackgroundTools
     };
   }
 

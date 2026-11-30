@@ -262,6 +262,47 @@
 .composer-overflow-popover .composer-accounting .usage-control {
   font-size: 12px;
 }
+.composer-action {
+  margin-left: 6px;
+  border-radius: 7px;
+}
+.composer-action:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.composer-action[aria-disabled="true"] {
+  opacity: 0.45;
+}
+.composer-action-icon {
+  width: 16px;
+  height: 16px;
+}
+.composer-action-shape {
+  d: path("M6 4 L20 12 L6 20 L6 12 Z");
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 0;
+  stroke-linejoin: round;
+  transition:
+    d 220ms cubic-bezier(0.2, 0.7, 0.2, 1),
+    fill 180ms,
+    stroke-width 180ms;
+}
+.composer-action:not([data-state="idle"]) .composer-action-shape {
+  d: path("M4.5 4.5 L19.5 4.5 L19.5 19.5 L4.5 19.5 Z");
+}
+.composer-action[data-state="idle"] .composer-action-icon {
+  transform: translateX(0.5px);
+}
+.composer-action[data-state="background"] .composer-action-shape {
+  fill: transparent;
+  stroke-width: 1.8;
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-action-shape {
+    transition: none;
+  }
+}
 .composer .composer-send {
   background: var(--surface-hover);
   border-color: #3e3e3e;
@@ -277,17 +318,6 @@
   border-color: transparent;
   color: var(--text-secondary);
   opacity: 0.6;
-}
-.composer .composer-stop {
-  color: var(--danger);
-}
-.composer .composer-stop:disabled {
-  color: var(--text-secondary);
-}
-.composer-stop .icon {
-  width: 14px;
-  height: 14px;
-  fill: currentColor;
 }
 .composer-add-provider {
   flex: none;

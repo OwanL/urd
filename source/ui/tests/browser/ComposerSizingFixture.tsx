@@ -46,6 +46,7 @@ function Fixture() {
       continuationAvailable={false}
       working={false}
       stopping={false}
+      canStop={false}
       onSend={() => {}}
       onContinue={() => {}}
       onStop={() => {}}

@@ -48,10 +48,12 @@ public sealed class BackgroundToolExecutionTests {
       Assert.Equal(execution, snapshot.UnsettledExecutionId);
       Assert.False(snapshot.AdmissionFenced);
       Assert.False(snapshot.StopRequested);
+      Assert.True(snapshot.IsWaitingForBackgroundTools);
       UserMessageReceipt steering = await fixture.Session.SubmitUserMessageAsync(
           new(Guid.NewGuid(), 0, "steer", TestLlmSelection.Default));
       Assert.Equal(execution, steering.ExecutionId);
       await providerEntered.Task.WaitAsync(TestTimeout);
+      Assert.False((await fixture.Session.ReadSnapshotAsync()).IsWaitingForBackgroundTools);
       Assert.Single(client.LastRequest, message => message.Role == ChatRole.User && message.Text == "steer");
       IEnumerable<ChatMessage> inFlight = client.LastRequestSource;
       string[] frozen = inFlight.Select(message => message.Text).ToArray();
@@ -64,6 +66,7 @@ public sealed class BackgroundToolExecutionTests {
       releaseProvider.TrySetResult();
       Assert.Equal(ExecutionOutcome.Completed,
           (await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+      Assert.False((await fixture.Session.ReadSnapshotAsync()).IsWaitingForBackgroundTools);
       Assert.Equal(4, client.Calls);
       Assert.Equal(frozen, inFlight.Select(message => message.Text));
       string placeholder = Assert.IsType<string>(Assert.Single(client.Requests[1].SelectMany(message => message.Contents)

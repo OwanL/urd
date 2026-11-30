@@ -6,6 +6,8 @@ using Urd.Core.Providers;
 namespace Urd.Core.Usage;
 
 internal sealed class ModelPriceSnapshot {
+  internal const string OllamaAliasScope = "ollama-alias";
+
   private readonly FrozenDictionary<string, UsageRates> rates;
   private readonly FrozenDictionary<(string Scope, string Label), string?> exact;
   private readonly FrozenDictionary<(string Scope, string Label), string?> normalized;
@@ -25,9 +27,14 @@ internal sealed class ModelPriceSnapshot {
     var exactMatches = new Dictionary<(string, string), string?>();
     var normalizedMatches = new Dictionary<(string, string), string?>();
     foreach (ModelPriceAlias alias in data.Aliases) {
-      if (alias is null || alias.Scope is null || alias.Scope.Length > 0 && !HasProviderScope(alias.Scope) ||
+      if (alias is null || alias.Scope is null ||
+          alias.Scope.Length > 0 && !HasProviderScope(alias.Scope) && alias.Scope != OllamaAliasScope ||
           !ValidLabel(alias.Label) || !ValidCanonicalId(alias.Model))
         throw new InvalidDataException("Invalid model price alias.");
+      if (alias.Scope == OllamaAliasScope) {
+        if (alias.IsId) Add(exactMatches, (alias.Scope, alias.Label.ToLowerInvariant()), alias.Model);
+        continue;
+      }
       if (alias.IsId) Add(exactMatches, (alias.Scope, alias.Label), alias.Model);
       string key = Normalize(alias.Label);
       if (key.Length > 0) Add(normalizedMatches, (alias.Scope, key), alias.Model);
@@ -50,8 +57,9 @@ internal sealed class ModelPriceSnapshot {
 
   internal ModelPriceData Data { get; }
 
-  internal UsageRates? FindRates(ProviderConnection connection, string label) {
+  internal UsageRates? FindRates(ProviderConnection connection, string label, string? remoteModel = null) {
     if (!ValidLabel(label)) return null;
+    if (remoteModel is not null) return ValidLabel(remoteModel) ? FindOllamaRates(remoteModel, verifiedRemote: true) : null;
     string? scope = ProviderScope(connection);
     if (scope is not null && exact.TryGetValue((scope, label), out string? model))
       return RateFor(model);
@@ -62,12 +70,40 @@ internal sealed class ModelPriceSnapshot {
       return RateFor(model);
     if (normalized.TryGetValue(("", key), out model)) return RateFor(model);
 
-    const string cloudSuffix = ":cloud";
-    if (!label.EndsWith(cloudSuffix, StringComparison.OrdinalIgnoreCase)) return null;
-    string cloudLabel = label[..^cloudSuffix.Length];
-    if (exact.TryGetValue(("ollama-cloud", cloudLabel), out model)) return RateFor(model);
-    return normalized.TryGetValue(("ollama-cloud", Normalize(cloudLabel)), out model) ? RateFor(model) : null;
+    if (OllamaModelMetadata.HasCloudSuffix(label) || scope == "ollama-cloud" || OllamaModelMetadata.UsesDefaultEndpoint(connection))
+      return FindOllamaRates(label);
+    return null;
   }
+
+  private UsageRates? FindOllamaRates(string label, bool verifiedRemote = false) {
+    string cloudLabel = verifiedRemote ? label : StripCloudSuffix(label);
+    if (FindOllamaLabel(cloudLabel, out string? model)) return RateFor(model);
+    int colon = cloudLabel.LastIndexOf(':');
+    if (colon > 0 && (IsParameterSize(cloudLabel.AsSpan(colon + 1)) ||
+        verifiedRemote && IsDigits(cloudLabel.AsSpan(colon + 1)))) {
+      string sizeLabel = string.Concat(cloudLabel.AsSpan(0, colon), "-", cloudLabel.AsSpan(colon + 1));
+      if (FindOllamaLabel(sizeLabel, out model)) return RateFor(model);
+    }
+    return null;
+  }
+
+  private bool FindOllamaLabel(string label, out string? model) {
+    if (exact.TryGetValue(("ollama-cloud", label), out model)) return true;
+    if (exact.TryGetValue(("", label), out model)) return true;
+    string key = Normalize(label);
+    if (normalized.TryGetValue(("ollama-cloud", key), out model)) return true;
+    if (normalized.TryGetValue(("", key), out model)) return true;
+    return exact.TryGetValue((OllamaAliasScope, label.ToLowerInvariant()), out model);
+  }
+
+  private static bool IsParameterSize(ReadOnlySpan<char> value) => value.Length >= 2 &&
+      (value[^1] is 'b' or 'B' or 'm' or 'M') && IsDigits(value[..^1]);
+
+  private static bool IsDigits(ReadOnlySpan<char> value) => !value.IsEmpty && value.IndexOfAnyExceptInRange('0', '9') < 0;
+
+  private static string StripCloudSuffix(string label) => OllamaModelMetadata.HasCloudSuffix(label) ? label[..^6] : label;
+
+  internal static bool IsUsefulCrossProviderId(string id) => id.Any(char.IsAsciiDigit) || id.Contains('/');
 
   internal static bool HasProviderScope(string provider) => provider is "openai" or "github-copilot" or "ollama-cloud" or "openrouter";
 

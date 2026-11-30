@@ -41,9 +41,9 @@ public sealed class ModelPriceCatalog : IAsyncDisposable {
 
   internal static ModelPriceSnapshot Bundled => Seed.Value;
 
-  internal UsageRates? FindRates(ProviderConnection connection, string model, bool allowRefresh = true) {
+  internal UsageRates? FindRates(ProviderConnection connection, string model, bool allowRefresh = true, string? remoteModel = null) {
     ModelPriceSnapshot snapshot = Volatile.Read(ref current);
-    UsageRates? rate = snapshot.FindRates(connection, model);
+    UsageRates? rate = snapshot.FindRates(connection, model, remoteModel);
     if (allowRefresh && (rate is null || clock.GetUtcNow() - snapshot.Data.CapturedAt >= FreshFor))
       _ = RefreshAsync();
     return rate;

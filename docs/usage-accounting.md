@@ -62,9 +62,18 @@ Ollama Cloud and OpenRouter endpoints get their own ID namespace. A canonical ID
 or a unique full name can also resolve without a provider namespace. Case, spaces
 and ordinary hyphens are ignored for normalized matching; version separators and
 variant names are retained. Short forms such as `6.2sol` require an explicit scoped
-alias. An Ollama ID ending in `:cloud` also retries its base ID in the Ollama
-Cloud namespace after ordinary matching fails. Other variant suffixes remain
-significant. Collisions stay unknown; no nearest-name or model-prefix guessing.
+alias. Ollama IDs ending in `:cloud` or `-cloud` can also look up their base ID.
+On compatible Ollama endpoints, model refresh can read the daemon's `/api/tags`
+for the cloud target. A reported `ollama.com` target takes precedence for pricing;
+it does not change the selected or requested ID. The optional metadata read stays
+on the configured server and does not forward an API key.
+
+Ollama lookups can match numeric size tags such as `:20b` to `-20b`. With a
+reported cloud target, purely numeric tags can match the corresponding hyphenated
+ID too. These lookups keep the full tag. An explicit ID linked by Models.dev to a
+single canonical model can resolve when normal matching fails. Other variant tags
+remain significant. Collisions and missing rate cards stay unknown; there is no
+nearest-name or model-prefix guessing.
 
 The embedded starter snapshot works offline. A miss or a snapshot at least 24 hours
 old can trigger one shared background GET of the public [Models.dev v2 chat feed][models-feed],

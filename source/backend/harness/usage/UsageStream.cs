@@ -10,11 +10,12 @@ internal sealed class UsageStream(
     : IAsyncEnumerable<ChatResponseUpdate> {
   internal static UsageStream Observe(Func<CancellationToken, IAsyncEnumerator<ChatResponseUpdate>> stream,
       UsageStorage storage, ProviderConnection connection, IReadOnlyList<ChatMessage> input, ChatOptions options,
-      UsageContext context, ModelPriceCatalog? prices = null, PromptCacheCapture? promptCache = null) {
+      UsageContext context, ModelPriceCatalog? prices = null, PromptCacheCapture? promptCache = null,
+      ProviderModelCatalog? catalog = null) {
     string model = options.ModelId ?? throw new ArgumentException("A model ID is required.", nameof(options));
     return new(token => {
       token.ThrowIfCancellationRequested();
-      var observation = new UsageObservation(storage, connection, model, context, input, options, prices, promptCache);
+      var observation = new UsageObservation(storage, connection, model, context, input, options, prices, promptCache, catalog);
       try {
         return (stream(token), observation);
       } catch {

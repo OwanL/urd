@@ -39,6 +39,8 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
       aliases.Add(new("", model, model, IsId: true));
       aliases.Add(new("", slug, model));
       if (direct is not null) aliases.Add(new("", direct.Name, model));
+      foreach (Row row in group.Where(row => row.Canonical is not null && ModelPriceSnapshot.IsUsefulCrossProviderId(row.Id)))
+        aliases.Add(new(ModelPriceSnapshot.OllamaAliasScope, row.Id, model, IsId: true));
       foreach (Row row in group.Where(row => ModelPriceSnapshot.HasProviderScope(row.Provider))) {
         aliases.Add(new(row.Provider, row.Id, model, IsId: true));
         aliases.Add(new(row.Provider, row.Name, model));

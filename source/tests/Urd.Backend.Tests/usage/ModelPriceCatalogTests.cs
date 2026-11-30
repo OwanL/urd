@@ -14,7 +14,7 @@ public sealed class ModelPriceCatalogTests {
   private static readonly ProviderConnection OpenAI = Connection("https://api.openai.com/v1/", ProviderRoute.OpenAI);
   private static readonly ProviderConnection Copilot = Connection("https://api.githubcopilot.com/v1");
   private static readonly ProviderConnection Ollama = Connection("https://ollama.com/v1");
-  private static readonly ProviderConnection LocalOllama = Connection("http://127.0.0.1:11434/v1");
+  private static readonly ProviderConnection LocalOllama = Connection("http://127.0.0.1:11434/v1", api: LlmApi.OpenAIChatCompletions);
   private static readonly ProviderConnection Other = Connection("https://fixture.invalid/v1");
 
   [Fact]
@@ -51,7 +51,31 @@ public sealed class ModelPriceCatalogTests {
     var kimi = Assert.IsType<UsageRates>(snapshot.FindRates(LocalOllama, "kimi-k3.1-pro:cloud"));
     Assert.Equal("moonshotai/kimi-k3.1-pro", kimi.Model);
     Assert.Equal(kimi, snapshot.FindRates(Ollama, "kimi-k3.1-pro"));
+    var gptOss = Assert.IsType<UsageRates>(snapshot.FindRates(LocalOllama, "gpt-oss:20b-cloud"));
+    Assert.Equal("openai/gpt-oss-20b", gptOss.Model);
+    Assert.Equal(gptOss, snapshot.FindRates(Ollama, "gpt-oss:20b"));
     Assert.Null(snapshot.FindRates(LocalOllama, "kimi-k3.1-pro:cloud-plus"));
+  }
+
+  [Fact]
+  public void OllamaAliasesRequireUnambiguousLinkedIdsAndKeepRemoteIdentity() {
+    using var document = JsonDocument.Parse(ChatCatalog);
+    ModelPriceSnapshot snapshot = ModelsDevPriceSource.Import(document.RootElement, DateTimeOffset.UtcNow);
+
+    Assert.Equal(4m, snapshot.FindRates(LocalOllama, "fixture-chat:397b")?.Input);
+    Assert.Equal(4m, snapshot.FindRates(LocalOllama, "fixture-chat:397b-cloud")?.Input);
+    Assert.Equal(4m, snapshot.FindRates(Ollama, "fixture-chat-397b")?.Input);
+    Assert.Null(snapshot.FindRates(Other, "fixture-chat-397b"));
+    Assert.Null(snapshot.FindRates(Ollama, "shared-1"));
+    Assert.Null(snapshot.FindRates(Ollama, "generic"));
+    Assert.Null(snapshot.FindRates(LocalOllama, "fixture-chat:397b-instruct"));
+    Assert.Null(snapshot.FindRates(LocalOllama, "fixture-chat:397"));
+    Assert.Null(snapshot.FindRates(LocalOllama, "fixture-chat:0731"));
+    Assert.Equal(4m, snapshot.FindRates(LocalOllama, "fixture-chat:cloud", remoteModel: "fixture-chat:0731")?.Input);
+    Assert.Null(snapshot.FindRates(LocalOllama, "fixture-chat:cloud", remoteModel: "fixture-chat:0732"));
+    Assert.Equal(4m, snapshot.FindRates(LocalOllama, "fixture-chat:cloud", remoteModel: "fixture-chat-397b")?.Input);
+    Assert.Null(snapshot.FindRates(LocalOllama, "fixture-chat:cloud", remoteModel: "unknown-1"));
+    Assert.Equal(3m, snapshot.FindRates(LocalOllama, "fixture-chat:cloud", remoteModel: "fixture/chat-model")?.Input);
   }
 
   [Fact]
@@ -135,6 +159,8 @@ public sealed class ModelPriceCatalogTests {
       Assert.Equal(3m, rate.Input);
       Assert.Contains("#openrouter/fixture/chat-model", rate.Source);
       Assert.Equal(1m, catalog.FindRates(Ollama, "fixed-chat")?.Input);
+      Assert.Equal(4m, catalog.FindRates(LocalOllama, "fixture-chat:397b")?.Input);
+      Assert.Null(catalog.FindRates(LocalOllama, "fixture-chat:free"));
 
       clock.Now = clock.Now.AddHours(2);
       Assert.Null(catalog.FindRates(Ollama, "missing"));
@@ -216,8 +242,9 @@ public sealed class ModelPriceCatalogTests {
     Contents = [new UsageContent(new UsageDetails { InputTokenCount = 2, OutputTokenCount = 2, CachedInputTokenCount = 0 })]
   };
 
-  private static ProviderConnection Connection(string endpoint, ProviderRoute route = ProviderRoute.Custom) =>
-      new(Guid.NewGuid(), "test", route, LlmApi.OpenAIResponses, new Uri(endpoint), AuthenticationMethod.None);
+  private static ProviderConnection Connection(string endpoint, ProviderRoute route = ProviderRoute.Custom,
+      LlmApi api = LlmApi.OpenAIResponses) =>
+      new(Guid.NewGuid(), "test", route, api, new Uri(endpoint), AuthenticationMethod.None);
 
   private sealed class ManualClock : TimeProvider {
     internal DateTimeOffset Now { get; set; } = ModelPriceCatalog.Bundled.Data.CapturedAt.AddDays(2);

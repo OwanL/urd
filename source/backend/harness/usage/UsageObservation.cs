@@ -11,6 +11,9 @@ internal sealed class UsageObservation {
   private readonly ProviderConnection connection;
   private readonly ModelPriceCatalog? prices;
   private readonly PromptCacheCapture? promptCache;
+  private readonly ProviderModelCatalog? catalog;
+  private readonly string requestedModel;
+  private readonly string? requestedRemoteModel;
   private readonly UsageTokenCounter counter;
   private readonly long? estimatedInput;
   private readonly Stopwatch checkpoint = Stopwatch.StartNew();
@@ -22,12 +25,15 @@ internal sealed class UsageObservation {
 
   internal UsageObservation(UsageStorage storage, ProviderConnection connection, string model,
       UsageContext context, IReadOnlyList<ChatMessage> messages, ChatOptions options, ModelPriceCatalog? prices,
-      PromptCacheCapture? promptCache = null) {
+      PromptCacheCapture? promptCache = null, ProviderModelCatalog? catalog = null) {
     this.storage = storage;
     this.connection = connection;
     this.prices = prices;
     this.promptCache = promptCache;
     ArgumentException.ThrowIfNullOrWhiteSpace(model);
+    this.catalog = connection is { Route: ProviderRoute.Custom, Api: LlmApi.OpenAIChatCompletions } ? catalog : null;
+    requestedModel = model;
+    requestedRemoteModel = this.catalog?.OllamaRemoteModelFor(model);
     ArgumentNullException.ThrowIfNull(context);
     ArgumentException.ThrowIfNullOrWhiteSpace(context.Purpose);
     counter = new(model);
@@ -67,7 +73,7 @@ internal sealed class UsageObservation {
   internal void Finish(bool streamEnded = false) {
     if (finished) return;
     if (request.Rates is null && prices is not null)
-      request = request with { Rates = prices.FindRates(connection, request.Model, allowRefresh: false) };
+      request = request with { Rates = FindRates(request.Model, allowRefresh: false) };
     request = Snapshot(final: true) with { FinishedAt = DateTimeOffset.UtcNow };
     storage.Update(request);
     finished = true;
@@ -77,9 +83,14 @@ internal sealed class UsageObservation {
         reportedModel);
   }
 
-  private UsageRates? FindRates(string model) => prices is null
-      ? ModelPriceCatalog.Bundled.FindRates(connection, model)
-      : prices.FindRates(connection, model);
+  private UsageRates? FindRates(string model, bool allowRefresh = true) {
+    // The stream may report the cloud target instead of the requested Ollama alias.
+    string? remote = model == requestedModel || model == requestedRemoteModel
+        ? requestedRemoteModel : catalog?.OllamaRemoteModelFor(model);
+    return prices is null
+        ? ModelPriceCatalog.Bundled.FindRates(connection, model, remoteModel: remote)
+        : prices.FindRates(connection, model, allowRefresh, remoteModel: remote);
+  }
 
   private UsageRequest Snapshot(bool final) {
     long? cached = reported?.CachedInputTokenCount;

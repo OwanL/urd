@@ -370,8 +370,8 @@ public sealed class ProviderManager : IDisposable {
   private ProviderModelCatalog EnrichCatalog(ProviderConnection connection, ProviderModelCatalog catalog) =>
       catalog with { Models = catalog.Models.Select(model => {
         UsageRates? rates = prices is null
-            ? ModelPriceCatalog.Bundled.FindRates(connection, model.Id)
-            : prices.FindRates(connection, model.Id);
+            ? ModelPriceCatalog.Bundled.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel)
+            : prices.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel);
         return model with {
           Price = rates is null ? null : new(rates.Input, rates.Output, rates.Source, rates.CapturedAt),
           Family = ModelIdentity.Resolve(connection, model)
@@ -386,7 +386,7 @@ public sealed class ProviderManager : IDisposable {
         (state, token) => ServiceUnavailableRetry.RunOnceAsync(
             () => state.Connection.Route == ProviderRoute.GitHubCopilot
                 ? requests.TestCopilotModelAsync(state, modelId, token)
-                : modelProbe.TestModelAsync(state.Connection, state.Credentials, modelId, token), retryClock, token), cancellationToken);
+                : modelProbe.TestModelAsync(state, modelId, token), retryClock, token), cancellationToken);
   }
 
   public async Task ShutdownAsync() {

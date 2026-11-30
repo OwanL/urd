@@ -65,30 +65,6 @@
 .composer-selections {
   flex: 1;
   min-width: 0;
-  gap: 8px;
-}
-.composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) {
-  min-height: 32px;
-  padding-inline: 8px;
-  gap: 8px;
-  font-size: 13px;
-}
-.composer-selections .model-picker-trigger {
-  color: var(--accent);
-}
-.composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) > .icon {
-  width: 10px;
-  height: 10px;
-  opacity: 0.7;
-}
-.composer-selections
-  :is(.model-picker-trigger, .reasoning-picker-trigger):is(
-    :hover,
-    :focus-visible,
-    [aria-expanded="true"]
-  ):not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
 }
 .composer-actions {
   flex: none;
@@ -355,21 +331,6 @@
   }
   .composer-selections {
     gap: 0;
-  }
-  .composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) {
-    padding-inline: 5px;
-  }
-}
-@media (pointer: coarse) {
-  .composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) {
-    min-height: 38px;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) {
-    transition:
-      background-color 120ms,
-      color 120ms;
   }
 }
 @media (forced-colors: active) {

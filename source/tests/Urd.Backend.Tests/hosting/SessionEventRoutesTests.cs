@@ -43,6 +43,11 @@ public sealed class SessionEventRoutesTests {
     JsonElement announced = await ReadEventAsync(reader, "session-created");
     Assert.Equal(sessionId, announced.GetProperty("session").GetGuid());
     Assert.Single(announced.EnumerateObject());
+    await ReadEventAsync(reader, "workspace-tabs-changed");
+    using HttpResponseMessage pinned = await RequestAsync(server.Client, HttpMethod.Post, "/api/workspace/tabs",
+        JsonBody($"{{\"revision\":0,\"sessionId\":\"{sessionId:D}\",\"pinned\":true}}"));
+    Assert.Equal(HttpStatusCode.OK, pinned.StatusCode);
+    await ReadEventAsync(reader, "workspace-tabs-changed");
 
     Guid missingId = Guid.NewGuid();
     using HttpResponseMessage registered = await UpdateAsync(server.Client, streamId,

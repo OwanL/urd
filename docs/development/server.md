@@ -261,6 +261,17 @@ use the normal browser API gates; they neither reveal files nor change preferenc
 POST `/api/files/reveal` accepts `{path}` with an existing absolute path and returns 204
 on Windows. It starts Explorer directly without a shell; missing paths return 404.
 
+### Workspace tabs
+
+`GET /api/workspace/tabs` returns `{revision, tabs, pinnedCount}`. `tabs` contains all primary
+session IDs, including snoozed sessions, with the pinned group first. Unarranged and new sessions
+append in creation order. `POST /api/workspace/tabs` accepts `{revision, sessionId, pinned}` to set a
+pin, or `{revision, sessionId, beforeId}` to move within the current group (`null` means the end).
+The server returns the current snapshot on success, or 409 with that snapshot if the revision is
+stale or a referenced tab no longer exists. Invalid bodies return 400. The revision advances only
+when an arrangement changes, not when sessions are created or closed. The layout is stored in the
+host profile; the API does not carry active selection, drafts or reading position.
+
 ### Browser event stream
 
 `GET /api/events` opens a transient server-sent event stream. Its `connected` event provides
@@ -290,7 +301,9 @@ retain their geometry until the next seek or structural refresh, since earlier s
 not move. A conflicting extent permits one repair read per structural version; normal retry and
 reconnect still work after a failed repair.
 
-`session-created` events are discovery hints. Host-wide `attention` events carry only
+`session-created` events are discovery hints. The host-wide `workspace-tabs-changed` event is a
+coalesced invalidation emitted after a committed layout change, creation or closure. It carries
+`{}`; clients re-read the layout on invalidation and reconnect. Host-wide `attention` events carry only
 `{kind: "question"}` when a primary question becomes pending or `{kind: "completion"}` when
 a primary conversation run completes successfully without more work starting immediately.
 They are live-only, not replayed on registration or reconnect, and pending events of the same kind

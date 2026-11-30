@@ -5,12 +5,13 @@ import { tabDragIndex, tabDragOffset } from "./TabOrder.ts";
 export function useTabDrag(
   order: readonly { id: string; pinned: boolean }[],
   onDrop: (id: string, beforeId: string | null) => void,
+  enabled: boolean,
 ) {
   const strip = useRef<HTMLDivElement>(null);
-  const latest = useRef({ order, onDrop });
-  latest.current = { order, onDrop };
+  const latest = useRef({ order, onDrop, enabled });
+  latest.current = { order, onDrop, enabled };
   const stop = useRef<((unmount?: boolean) => void) | null>(null);
-  const snapshot = useRef<string[]>([]);
+  const snapshot = useRef(order);
   const suppressClick = useRef(false);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   useLayoutEffect(() => {
@@ -25,8 +26,13 @@ export function useTabDrag(
 
   function sameOrder() {
     return (
+      latest.current.enabled &&
       snapshot.current.length === latest.current.order.length &&
-      snapshot.current.every((id, index) => id === latest.current.order[index]?.id)
+      snapshot.current.every(
+        (tab, index) =>
+          tab.id === latest.current.order[index]?.id &&
+          tab.pinned === latest.current.order[index]?.pinned,
+      )
     );
   }
 
@@ -43,8 +49,8 @@ export function useTabDrag(
         right: right + element.scrollLeft,
       };
     });
-    snapshot.current = positions.map((tab) => tab.id);
-    const from = snapshot.current.indexOf(id);
+    snapshot.current = order;
+    const from = positions.findIndex((tab) => tab.id === id);
     if (from < 0) return;
     const boundary = order.findIndex((tab) => !tab.pinned);
     const pinned = order[from]!.pinned;

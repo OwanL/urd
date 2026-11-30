@@ -138,3 +138,88 @@ void test("pinning keeps selection and restores compact ordered tabs on reload",
   await action(second, "Unpin tab");
   assert.equal(await first.getAttribute("aria-selected"), "true");
 });
+
+void test("tab order and pins are shared without sharing selection or drafts", async (t) => {
+  const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
+  t.after(() => server.close());
+  server.middlewares.use((request, response, next) => {
+    if (request.url !== "/optimistic-close-test") return next();
+    response.setHeader("Content-Type", "text/html");
+    response.end(
+      '<!doctype html><script type="module" src="/tests/browser/OptimisticCloseFixture.tsx"></script>',
+    );
+  });
+  await server.listen();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  const left = await context.newPage();
+  const right = await context.newPage();
+  const url = `${server.resolvedUrls!.local[0]}optimistic-close-test`;
+  await Promise.all([left.goto(url), right.goto(url)]);
+  const leftFirst = left.getByRole("tab", { name: "First chat" });
+  const leftSecond = left.getByRole("tab", { name: "Second chat" });
+  const rightFirst = right.getByRole("tab", { name: "First chat" });
+  const rightSecond = right.getByRole("tab", { name: "Second chat" });
+  await leftFirst.click();
+  await left.getByRole("textbox", { name: "Message" }).fill("Left draft");
+  await rightSecond.click();
+  await right.getByRole("textbox", { name: "Message" }).fill("Right draft");
+  await Promise.all([
+    left.waitForFunction(() => window.optimisticClose.tabReads > 0),
+    right.waitForFunction(() => window.optimisticClose.tabReads > 0),
+  ]);
+  await leftSecond.press("Shift+F10");
+  await left.getByRole("menuitem", { name: "Pin tab", exact: true }).click();
+  await right.waitForFunction(() => {
+    const tabs = document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]');
+    return (
+      tabs[0]?.getAttribute("aria-label")?.startsWith("Second chat") &&
+      tabs[0]?.closest(".chat-tab")?.classList.contains("is-pinned")
+    );
+  });
+  assert.equal(await leftFirst.getAttribute("aria-selected"), "true");
+  assert.equal(await rightSecond.getAttribute("aria-selected"), "true");
+  assert.equal(await left.getByRole("textbox", { name: "Message" }).inputValue(), "Left draft");
+  assert.equal(await right.getByRole("textbox", { name: "Message" }).inputValue(), "Right draft");
+
+  // Miss the event while hidden; visibility recovery must read the authoritative order.
+  const reads = await right.evaluate(() => window.optimisticClose.tabReads);
+  await right.evaluate(() => window.optimisticClose.setHidden(true));
+  await leftFirst.press("Shift+F10");
+  await left.getByRole("menuitem", { name: "Pin tab", exact: true }).click();
+  await left.waitForFunction(
+    () => JSON.parse(localStorage.getItem("fixture.workspace.tabs")!).revision >= 2,
+  );
+  await leftFirst.press("Alt+Shift+ArrowLeft");
+  await left.waitForFunction(
+    () => JSON.parse(localStorage.getItem("fixture.workspace.tabs")!).revision >= 3,
+  );
+  await left.waitForFunction(() => {
+    const tabs = document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]');
+    return tabs[0]?.getAttribute("aria-label")?.startsWith("First chat");
+  });
+  await right.evaluate(() => window.optimisticClose.setHidden(false));
+  await right.waitForFunction((previous) => window.optimisticClose.tabReads > previous, reads);
+  await right.waitForFunction(() => {
+    const tabs = document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]');
+    return (
+      tabs[0]?.getAttribute("aria-label")?.startsWith("First chat") &&
+      tabs[0]?.closest(".chat-tab")?.classList.contains("is-pinned")
+    );
+  });
+  assert.equal(await rightSecond.getAttribute("aria-selected"), "true");
+  assert.equal(await right.getByRole("textbox", { name: "Message" }).inputValue(), "Right draft");
+  await right.reload();
+  await rightFirst.waitFor();
+  await right.waitForFunction(() => window.optimisticClose.tabReads > 0);
+  await right.waitForFunction(() => {
+    const tabs = document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]');
+    return (
+      tabs[0]?.getAttribute("aria-label")?.startsWith("First chat") &&
+      tabs[0]?.closest(".chat-tab")?.classList.contains("is-pinned")
+    );
+  });
+  assert.equal(await rightSecond.getAttribute("aria-selected"), "true");
+  assert.equal(await right.getByRole("textbox", { name: "Message" }).inputValue(), "Right draft");
+});

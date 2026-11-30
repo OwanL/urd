@@ -26,6 +26,9 @@ import { ModelFavoritesProvider } from "../providers/models/ModelFavorites.tsx";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
 import { defaultModelSelection } from "./DefaultModelSelection.ts";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation.ts";
+import { orderedWorkspaceTabs } from "./WorkspaceTabs.ts";
+import { WorkspaceTabsClient } from "./WorkspaceTabsClient.ts";
+import { WorkspaceTabSync, type WorkspaceTabView } from "./WorkspaceTabSync.ts";
 import { useSessionEvents } from "./useSessionEvents.ts";
 import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { useWorkspaceRetention } from "./useWorkspaceRetention.ts";
@@ -38,6 +41,7 @@ import "./workspace.css";
 
 const sessions = new SessionClient(new URL(window.location.href));
 const snoozeClient = new SnoozeClient(new URL(window.location.href));
+const tabsClient = new WorkspaceTabsClient(new URL(window.location.href));
 const loadSubagents = (rootId: string, signal: AbortSignal) =>
   sessions.getLiveSubagents(rootId, signal);
 const preferencesClient = new PreferencesClient(new URL(window.location.href));
@@ -98,12 +102,14 @@ export function Workspace({
     if (previousSetup.current === "required" && setupComplete) void refreshPreferences();
     previousSetup.current = setup;
   }, [setup, setupComplete, refreshPreferences]);
-  const navigation = useWorkspaceNavigation(
-    sessions,
-    { ...workspace, loaded: setupComplete && snoozed.ready ? workspace.loaded : null },
-    create,
-    isSnoozed,
-  );
+  const loaded = setupComplete && snoozed.ready ? workspace.loaded : null;
+  const [tabView, setTabView] = useState<WorkspaceTabView | null>(null);
+  const [tabSync] = useState(() => new WorkspaceTabSync(tabsClient, setTabView));
+  useEffect(() => () => tabSync.close(), [tabSync]);
+  useEffect(() => {
+    if (loaded) tabSync.refresh();
+  }, [loaded, tabSync]);
+  const navigation = useWorkspaceNavigation(sessions, { ...workspace, loaded }, create, isSnoozed);
   const access = workspace.access;
   useEffect(() => {
     if (!navigation.ready) return;
@@ -133,18 +139,24 @@ export function Workspace({
   };
   const settingsAnchor = useRef<HTMLButtonElement>(null);
   const newChatButton = useRef<HTMLButtonElement>(null);
-  const { lastSelection, chats, tabPins } = workspace.state;
-  const pinnedTabs = useMemo(() => new Set(tabPins?.ids), [tabPins]);
+  const { lastSelection, chats } = workspace.state;
+  const layout = tabView?.layout ?? null;
+  const orderedTabs = useMemo(
+    () => orderedWorkspaceTabs(workspace.state.tabs, layout),
+    [workspace.state.tabs, layout],
+  );
+  const pinnedTabs = useMemo(() => new Set(layout?.tabs.slice(0, layout.pinnedCount)), [layout]);
+  const tabsReady = navigation.ready && tabView !== null;
   // Keep the saved chat intact until closure is confirmed; only hide it from the live view.
   const { closing, unconfirmedCloses } = commandState;
   const tabs = useMemo(() => {
-    if (!navigation.ready) return noTabs;
+    if (!tabsReady) return noTabs;
     const hidden = new Set(snoozedChats.map((chat) => chat.sessionId));
-    return workspace.state.tabs.filter((id) => !closing.has(id) && !hidden.has(id));
-  }, [navigation.ready, closing, snoozedChats, workspace.state.tabs]);
-  const activeId = navigation.ready
+    return orderedTabs.filter((id) => !closing.has(id) && !hidden.has(id));
+  }, [tabsReady, closing, snoozedChats, orderedTabs]);
+  const activeId = tabsReady
     ? activeVisibleTab(
-        workspace.state.tabs,
+        orderedTabs,
         workspace.state.activeId,
         (id) => closing.has(id) || isSnoozed(id),
       )
@@ -180,6 +192,7 @@ export function Workspace({
     activeId,
     requestSnoozeRefresh,
     sounds.play,
+    tabSync.refresh,
   );
   const [inspection, setInspection] = useState<{
     rootId: string;
@@ -213,14 +226,14 @@ export function Workspace({
       if (isClosed(id)) transcriptPositions.current.delete(id);
   }, [tabs, isClosed]);
   const canPersist = workspace.access.canPersist();
-  const connected = navigation.ready && events.connected;
+  const connected = tabsReady && events.connected;
   const disconnected = navigation.error !== null || events.connectionState === "disconnected";
   const closeError = commandState.closeError;
   function closeTab(id: string) {
     const request = commands.close(id, connected ? events.statuses[id] : undefined, forgetClosed);
     if (id === activeId && commands.status.closing.has(id)) {
       const next = activeVisibleTab(
-        workspace.access.read().tabs,
+        orderedTabs,
         id,
         (tab) => commands.status.closing.has(tab) || isSnoozed(tab),
       );
@@ -262,8 +275,11 @@ export function Workspace({
           onOpenSubagent={inspect}
           onClose={closeTab}
           onSnooze={(id, until) => snoozed.change(id, { until })}
-          onReorder={navigation.reorder}
-          onTogglePin={navigation.togglePin}
+          canArrange={connected && tabView?.canArrange === true}
+          onReorder={(sessionId, beforeId) => tabSync.arrange({ sessionId, beforeId })}
+          onTogglePin={(sessionId) =>
+            tabSync.arrange({ sessionId, pinned: !pinnedTabs.has(sessionId) })
+          }
           emptyFocusTarget={newChatButton}
         />
         <IconButton
@@ -348,6 +364,16 @@ export function Workspace({
       {error && (
         <div class="workspace-error" role="alert">
           {error}
+        </div>
+      )}
+      {tabView?.error && (
+        <div class="workspace-error" role="alert">
+          {tabView.error}{" "}
+          {tabView.readFailed && (
+            <button type="button" onClick={tabSync.refresh}>
+              Retry tab layout
+            </button>
+          )}
         </div>
       )}
       {[...unconfirmedCloses].some((id) => chats[id]) && (

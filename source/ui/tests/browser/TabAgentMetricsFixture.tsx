@@ -63,10 +63,14 @@ function Fixture() {
         unread={new Set()}
         emptyFocusTarget={{ current: null }}
         onOpen={() => {}}
-        onTogglePin={() => setPinned((current) => !current)}
+        canArrange
+        onTogglePin={() => {
+          setPinned((current) => !current);
+          return true;
+        }}
         onClose={async () => {}}
         onSnooze={async () => null}
-        onReorder={() => {}}
+        onReorder={() => false}
         modelOptions={modelOptions}
         loadSubagents={async () => agents}
         onOpenSubagent={(_rootId, path) => {

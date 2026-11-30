@@ -14,6 +14,25 @@ const encoder = new TextEncoder();
 let stream: ReadableStreamDefaultController<Uint8Array>;
 let completeClose: ((response: Response) => void) | undefined;
 let revision = 0;
+let tabReads = 0;
+const tabsKey = "fixture.workspace.tabs";
+type Tabs = { revision: number; tabs: string[]; pinnedCount: number };
+
+function readTabs(): Tabs {
+  const saved = localStorage.getItem(tabsKey);
+  return saved
+    ? (JSON.parse(saved) as Tabs)
+    : { revision: 0, tabs: [...sessions.keys()], pinnedCount: 0 };
+}
+
+function writeTabs(tabs: Tabs) {
+  localStorage.setItem(tabsKey, JSON.stringify(tabs));
+  send("workspace-tabs-changed", {});
+}
+
+window.addEventListener("storage", (event) => {
+  if (event.key === tabsKey && stream && !document.hidden) send("workspace-tabs-changed", {});
+});
 
 function send(event: string, data: object) {
   stream.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
@@ -43,6 +62,42 @@ window.fetch = async (input, init) => {
       });
     return new Response(null, { status: 204 });
   }
+  if (path === "/api/workspace/tabs") {
+    const tabs = readTabs();
+    if (!init?.method || init.method === "GET") {
+      tabReads++;
+      return Response.json(tabs);
+    }
+    const command = JSON.parse(String(init.body)) as {
+      revision: number;
+      sessionId: string;
+      pinned?: boolean;
+      beforeId?: string | null;
+    };
+    if (command.revision !== tabs.revision) return Response.json(tabs, { status: 409 });
+    const index = tabs.tabs.indexOf(command.sessionId);
+    if (index < 0 || (command.beforeId && !tabs.tabs.includes(command.beforeId)))
+      return Response.json(tabs, { status: 409 });
+    const wasPinned = index < tabs.pinnedCount;
+    if (command.pinned === wasPinned || command.beforeId === command.sessionId)
+      return Response.json(tabs);
+    tabs.tabs.splice(index, 1);
+    if (command.pinned !== undefined) {
+      if (wasPinned) tabs.pinnedCount--;
+      tabs.tabs.splice(tabs.pinnedCount, 0, command.sessionId);
+      if (command.pinned) tabs.pinnedCount++;
+    } else {
+      const before = command.beforeId ? tabs.tabs.indexOf(command.beforeId) : tabs.tabs.length;
+      const destination = wasPinned
+        ? Math.min(before, tabs.pinnedCount - 1)
+        : Math.max(before, tabs.pinnedCount);
+      if (destination === index) return Response.json(readTabs());
+      tabs.tabs.splice(destination, 0, command.sessionId);
+    }
+    tabs.revision++;
+    writeTabs(tabs);
+    return Response.json(tabs);
+  }
   if (path === "/api/sessions")
     return Response.json({ sessionIds: [...sessions.keys()], nextCursor: null });
   if (path === "/api/sessions/snoozed")
@@ -59,7 +114,17 @@ window.fetch = async (input, init) => {
       const response = await new Promise<Response>((resolve) => {
         completeClose = resolve;
       });
-      if (response.ok) sessions.delete(id);
+      if (response.ok) {
+        sessions.delete(id);
+        const tabs = readTabs();
+        const index = tabs.tabs.indexOf(id);
+        if (index >= 0) {
+          tabs.tabs.splice(index, 1);
+          if (index < tabs.pinnedCount) tabs.pinnedCount--;
+          tabs.revision++;
+          writeTabs(tabs);
+        }
+      }
       return response;
     }
     if (operation === "snapshot") return Response.json(snapshot({ sessionId: id, title }));
@@ -79,6 +144,13 @@ window.fetch = async (input, init) => {
 };
 
 const fixture = {
+  get tabReads() {
+    return tabReads;
+  },
+  setHidden(hidden: boolean) {
+    Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+    document.dispatchEvent(new Event("visibilitychange"));
+  },
   get closePending() {
     return completeClose !== undefined;
   },

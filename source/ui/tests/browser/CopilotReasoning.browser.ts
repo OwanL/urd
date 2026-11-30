@@ -120,6 +120,8 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
   });
   await page.route("**/api/**", async (route) => {
     switch (new URL(route.request().url()).pathname) {
+      case "/api/workspace/tabs":
+        return route.fulfill({ json: { revision: 0, tabs: workspace.tabs, pinnedCount: 0 } });
       case "/api/sessions":
         return route.fulfill({ json: { sessionIds: workspace.tabs, nextCursor: null } });
       case "/api/sessions/snoozed":

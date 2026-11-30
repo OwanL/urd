@@ -18,11 +18,14 @@ public sealed class FdResourceScannerTests {
       Assert.Equal(expected, FdResourceScanner.IsResourcePath(Path.Combine("somewhere", name)));
 
   [Fact]
-  public async Task FindsHiddenAndIgnoredFilesWithinDirectory() {
+  public async Task FindsHiddenResourcesButHonorsGitignoreWithoutAGitRepository() {
     var root = Path.Combine(Path.GetTempPath(), $"urd-fd-{Guid.NewGuid():N}");
     try {
       Directory.CreateDirectory(Path.Combine(root, ".hidden"));
-      await File.WriteAllTextAsync(Path.Combine(root, ".gitignore"), "*\n");
+      Directory.CreateDirectory(Path.Combine(root, "output"));
+      await File.WriteAllTextAsync(Path.Combine(root, ".gitignore"), "/output/\n/.hidden/*\n!/.hidden/skill.MD\n");
+      await File.WriteAllTextAsync(Path.Combine(root, "output", "AGENTS.md"), "");
+      await File.WriteAllTextAsync(Path.Combine(root, ".hidden", "AGENTS.md"), "");
       await File.WriteAllTextAsync(Path.Combine(root, ".hidden", "skill.MD"), "");
       await File.WriteAllTextAsync(Path.Combine(root, "AGENTS.md"), "");
       await File.WriteAllTextAsync(Path.Combine(root, "cLaUdE.Md"), "");
@@ -33,6 +36,7 @@ public sealed class FdResourceScannerTests {
       Assert.Contains(Path.Combine(root, "AGENTS.md"), paths);
       Assert.Contains(Path.Combine(root, "cLaUdE.Md"), paths);
       Assert.Contains(Path.Combine(root, "gEmInI.mD"), paths);
+      Assert.DoesNotContain(Path.Combine(root, "output", "AGENTS.md"), paths);
     } finally {
       Directory.Delete(root, recursive: true);
     }

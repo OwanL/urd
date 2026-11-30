@@ -34,7 +34,11 @@ internal sealed class InstructionResourceCatalogWatch : IDisposable {
       // Windows buffers all subtree changes before managed path filtering can see them.
       if (OperatingSystem.IsWindows())
         tree.InternalBufferSize = 64 * 1024;
-      tree.NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName;
+      tree.NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName | NotifyFilters.LastWrite;
+      tree.Changed += (_, args) => {
+        if (GitIgnoreFilter.IsRuleFile(args.FullPath))
+          changed(args.FullPath, null);
+      };
       tree.Created += (_, args) => changed(args.FullPath, null);
       tree.Deleted += (_, args) => changed(args.FullPath, null);
       tree.Renamed += (_, args) => changed(args.OldFullPath, args.FullPath);

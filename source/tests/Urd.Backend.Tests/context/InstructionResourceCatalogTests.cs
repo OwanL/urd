@@ -371,6 +371,53 @@ public sealed class InstructionResourceCatalogTests : IDisposable {
   }
 
   [Fact]
+  public async Task IgnoredChurnDoesNotOverflowAndNewSiblingDirectoriesShareOneScan() {
+    string keeps = Write("AGENTS.md");
+    await File.WriteAllTextAsync(Path.Combine(Project, ".gitignore"), "/generated/\n!/generated/retained/\n");
+    var changes = new System.Collections.Concurrent.ConcurrentQueue<string[]>();
+    int fullScans = 0;
+    var watch = new ManualWatch();
+    var scanner = new FdResourceScanner();
+    await using var catalog = new InstructionResourceCatalog(Database, (directory, _, cancellation) => {
+      Interlocked.Increment(ref fullScans);
+      return scanner.FindPathsAsync(directory, cancellation);
+    }, watch.Open, (directories, cancellation) => {
+      changes.Enqueue(directories);
+      return scanner.FindChangedPathsAsync(directories, cancellation);
+    });
+    Assert.Equal([keeps], (await SettledAsync(catalog, Project)).Paths);
+
+    Write("generated/retained/AGENTS.md");
+    string ignored = Path.Combine(Project, "generated");
+    watch.Changed(ignored);
+    for (int i = 0; i < 5000; i++)
+      watch.Changed(Path.Combine(ignored, $"change-{i}", "SKILL.md"));
+    string first = Write("first/AGENTS.md");
+    string second = Write("second/SKILL.md");
+    watch.Changed(Path.GetDirectoryName(first)!);
+    watch.Changed(Path.GetDirectoryName(second)!);
+
+    Assert.Equal([keeps, first, second], (await MatchesIndexAsync(catalog, [keeps, first, second])).Paths);
+    Assert.Equal(1, fullScans);
+    Assert.Equal(new[] { Path.GetDirectoryName(first), Path.GetDirectoryName(second) }.Order(StringComparer.Ordinal),
+        Assert.Single(changes).Order(StringComparer.Ordinal));
+  }
+
+  [Fact]
+  public async Task EditingAnIgnoreFileReconcilesPreviouslyIndexedResources() {
+    string initial = Write("output/AGENTS.md");
+    string ignore = Path.Combine(Project, ".gitignore");
+    await File.WriteAllTextAsync(ignore, "# Nothing ignored\n");
+    await using var catalog = new InstructionResourceCatalog(Database, new FdResourceScanner());
+    Assert.Equal([initial], (await SettledAsync(catalog, Project)).Paths);
+
+    await File.WriteAllTextAsync(ignore, "/output/\n");
+    Assert.Empty((await MatchesIndexAsync(catalog, [])).Paths);
+    await File.WriteAllTextAsync(ignore, "# Nothing ignored\n");
+    Assert.Equal([initial], (await MatchesIndexAsync(catalog, [initial])).Paths);
+  }
+
+  [Fact]
   public async Task RestartServesPersistedRowsAndReconcilesOnlyChangedOnes() {
     string kept = Write("AGENTS.md");
     string removed = Write("SKILL.md");

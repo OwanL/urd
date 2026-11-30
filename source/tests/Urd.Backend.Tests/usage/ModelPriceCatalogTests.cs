@@ -14,6 +14,7 @@ public sealed class ModelPriceCatalogTests {
   private static readonly ProviderConnection OpenAI = Connection("https://api.openai.com/v1/", ProviderRoute.OpenAI);
   private static readonly ProviderConnection Copilot = Connection("https://api.githubcopilot.com/v1");
   private static readonly ProviderConnection Ollama = Connection("https://ollama.com/v1");
+  private static readonly ProviderConnection LocalOllama = Connection("http://127.0.0.1:11434/v1");
   private static readonly ProviderConnection Other = Connection("https://fixture.invalid/v1");
 
   [Fact]
@@ -46,6 +47,11 @@ public sealed class ModelPriceCatalogTests {
     Assert.Equal(5m, opus.Input);
     Assert.Equal(opus, snapshot.FindRates(Copilot, "Claude Opus 4.8 (fast mode) (preview)"));
     Assert.Contains("#github-copilot/mai-code-2-flash", snapshot.FindRates(Copilot, "mai-code-2-flash")?.Source);
+
+    var kimi = Assert.IsType<UsageRates>(snapshot.FindRates(LocalOllama, "kimi-k3.1-pro:cloud"));
+    Assert.Equal("moonshotai/kimi-k3.1-pro", kimi.Model);
+    Assert.Equal(kimi, snapshot.FindRates(Ollama, "kimi-k3.1-pro"));
+    Assert.Null(snapshot.FindRates(LocalOllama, "kimi-k3.1-pro:cloud-plus"));
   }
 
   [Fact]

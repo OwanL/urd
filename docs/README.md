@@ -5,6 +5,7 @@
 - [Overview](architecture/overview.md): product direction, system boundaries and governing decisions.
 - [Sessions](architecture/sessions.md): lifetime, input, Stop, delegation and agent communication.
 - [Execution](architecture/execution.md): model requests, tools, process ownership, MCP and web access.
+- [Provider resilience and pause/resume](architecture/provider-resilience.md): agreed design and delivery plan.
 - [Context](architecture/context.md): instruction discovery, pruning, starting context and compaction.
 
 ## Development

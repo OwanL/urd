@@ -1,0 +1,161 @@
+# Backend development
+
+Core is an ASP.NET-free .NET library. The [server](server.md) composes it with SQLite and the provider manager. See the [session](../architecture/sessions.md), [execution](../architecture/execution.md), [context](../architecture/context.md) and [provider](../features/providers.md) guides for their contracts.
+
+## Storage and migration
+
+`UrdStore` owns the shared SQLite database. `DatabaseSchema` defines the current schema; schema 36 is the durable-data baseline, including development builds. Fresh/version-0 databases create current tables and indexes transactionally and start setup incomplete. Schema 36 profiles upgrade with setup complete. Every later durable schema change must bump the version and register a migration from the previous supported version. `DatabaseMigrations` applies required steps and the version change together in one startup transaction before using data. Steps must not manage transactions, change the version themselves or modify sidecar files. Failed upgrades must leave prior data recoverable; unsupported or newer versions are refused, never reset or downgraded. Verify upgrades and failure recovery with owned test profiles, not live data.
+
+Image bytes live in the profile's content-addressed image directory, not SQLite. Request provenance distinguishes known not-attempted from attempted; transcript user entries require request links and receipts require their original model selection. Empty sessions have no selection. Storage uses `response_id`/`response_final` and request-global chunk indexes. The instruction catalog at `<DataRoot>/urd.sqlite.instructions.sqlite` is a rebuildable path-only sidecar, separate from the durable `urd.sqlite` and SQLite sidecars.
+
+`PreferenceManager.Read()` supplies an immutable snapshot. The store lazily caches preferences, serializes updates and publishes only after persistence succeeds. Add typed fields to `UserPreferences`, persist through `PreferencesStorage.Update`, and validate changes in `PreferenceManager`; consumers receive values rather than callbacks per setting. Working-directory fallback applies when creating a session.
+
+## Markdown rendering
+
+`source/backend/markdown-rendering/` owns transcript formatting outside the harness, in the `Urd.Core` assembly. The harness supplies bounded content reads, not Markdown types. `MarkdownParser` produces a render index, `MarkdownPageReader` serves bounded forward/backward pages and manifests, and `MessageMarkdownScheduler` coordinates source capture, queued parsing and separate large/small BelowNormal lanes. Leases keep generations readable during handoff and count against explicit cache budgets. `MessageMarkdownService` resolves positioned text and returns independently owned public leases; `MarkdownRenderJson.Options` is the shared immutable wire-size contract. The server composes the page-scoped bridge; SSE disconnect cancels pending opens and releases delivered leases. Shutdown drains the service and HTTP requests before disposing shared storage.
+
+## Prerequisite and commands
+
+The direct commands below require the exact SDK declared in `source/global.json`; do not
+change that pin just to match another machine. The [Build and Package workflows](../releases/guide.md)
+resolve their pinned tools automatically.
+
+Run from `source/`, because SDK selection follows the working directory:
+
+```powershell
+Set-Location 'C:\dev\repos\urd\source' # or your own copy's source directory
+$dotnet = 'C:\Program Files\dotnet\dotnet.exe' # adjust for your SDK installation
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1' # this terminal/child processes only
+$env:MSBUILDDISABLENODEREUSE = '1'
+& $dotnet --version # must print the global.json pin
+& $dotnet restore Urd.slnx --locked-mode --disable-parallel -m:1 -nodeReuse:false
+& $dotnet test Urd.slnx --no-restore --configuration Release --disable-build-servers -m:1 -p:UseSharedCompilation=false
+```
+
+For iteration, append `--filter 'FullyQualifiedName~ClassName'` to run just the
+relevant tests. For a broader pass without launching the browser-tool Chromium
+fixtures, use `--filter 'Category!=BrowserToolLoopback'`. Run the real browser-tool
+suite with `--filter 'Category=BrowserToolLoopback'` when changing that tool, or
+omit the filter to run the full suite. For an isolated run, point `URD_TEST_BROWSER_CACHE`
+at an absolute, disposable directory before running `BrowserToolLoopbackTests` or
+`WebPageVisitorLiveTests`. A cold cache downloads the pinned Chromium. The latter
+also requires `URD_TEST_LIVE_WEB=1`; its rendering fixture serves HTML inside the
+browser and checks text produced by JavaScript, without contacting a public site.
+
+Normal restore is locked and must not change the committed `packages.lock.json`
+files. A mismatch fails instead of silently upgrading. Restore needs public NuGet
+access or already cached packages; it does not require personal credentials.
+Test also builds Core, Server and tests with nullable checking and the code-quality gate below.
+The command avoids persistent build/compiler servers and limits build parallelism.
+If a running development server owns the normal Release files, preserve it and add
+`-p:BaseOutputPath=bin/Verification/` to build/test commands. This stages isolated per-project
+outputs without changing restore paths. Also add `-p:DefaultItemExcludesInProjectFolder=bin/**`
+to exclude every sibling output directory from SDK content globs; otherwise isolated Web SDK
+builds can recursively copy previous `bin/` outputs. Browser integration can target that server assembly
+with `URD_TEST_SERVER_ASSEMBLY`; never point its temporary test data at a personal profile.
+
+Dependency versions are owned by project references and lockfiles; the shared analyzer is a build-time dependency.
+
+For an intentional reviewed dependency update only, edit the project reference and
+regenerate the project locks from `source/` with:
+
+```powershell
+& $dotnet restore Urd.slnx --force-evaluate -p:RestoreLockedMode=false --disable-parallel -m:1 -nodeReuse:false
+& $dotnet restore Urd.slnx --locked-mode --disable-parallel -m:1 -nodeReuse:false
+```
+
+Review the lock changes and run tests before committing. Do not disable locked mode
+for ordinary builds. SDK maintenance is a separate explicit `global.json` edit.
+
+## Code-quality gate
+
+Ordinary `dotnet build` and `dotnet test` commands enforce the gate in Core, Server and
+their tests, in Debug and Release. No separate lint command, IDE extension, Sonar server
+or cloud upload is required. `dotnet test --no-build` deliberately skips compilation
+and therefore is not a quality-gate check.
+
+- `source/Directory.Build.props` selects the .NET 10 recommended analyzer rules,
+  enables build-time code-style analysis, and loads the pinned Sonar analyzer.
+  Compiler/analyzer warnings are errors: a finding stops compilation before tests run.
+- `.editorconfig` promotes unused private members, unread private members, dead
+  assignments and unused non-public parameters to warnings. Other IDE style rules
+  retain their default severities; formatting preferences are not blanket build errors.
+- Sonar's enabled-by-default rules catch additional bug and smell patterns. Disabled
+  rules and suggestions do not become errors merely because warnings-as-errors is on.
+  This is a concrete rule set, not a promise to detect every smell or prove correctness.
+
+Fix findings rather than disabling analysis or lowering severity to make a build pass.
+An intentional exception must name the specific rule, explain the actual invariant or
+false positive, and cover the smallest practical scope. There is no blanket existing-code
+baseline. Current local exceptions preserve private execution signals, deferred validation
+of captured input arguments, the async lock's managed-only semaphore use, and deliberately
+failing provider cleanup in a test. CA1861 alone is disabled for test sources so expected
+arrays stay beside their assertions rather than becoming shared fixture fields; production
+keeps that rule. Revisit exceptions when their surrounding behavior changes.
+
+Analyzer upgrades are reviewed dependency changes: update the shared reference and project
+locks, triage new diagnostics, then run tests. Verify the gate itself with deliberately bad
+code in an isolated copy: builds and tests must exit unsuccessfully with the expected rule
+IDs, and clean code must pass again after removing the probe. Passing tests or analyzers
+still does not replace review of ownership, concurrency, SQL or error handling.
+
+## Test effectiveness
+
+Prefer improving an existing behavioral case over adding overlapping tests or fixture
+machinery. Assert observable outcomes and durable state, not private helper calls or
+incidental execution order. Assertions on durable state read through the shared `support/`
+readers (`StoredExecutions`, `StoredSubmissions`, `StoredLlmResponses`, `StoredSessions`, `StoredDeliveries`, `StoredTools`),
+not ad-hoc SQL, so schema evolution
+touches one reader instead of every test. Raw `Scalar(...)` observation inside a `*Tests.cs`
+file needs a same-line `// raw-sql:` justification, which the pre-commit hook enforces on
+staged files; current-schema constraint checks and fixture-owned witness tables are the expected
+exceptions. Forging state the API would never produce (stale revisions, corrupt bytes,
+rollback witnesses) stays in arrangement code, shared where repeated (for example
+`TemporaryDatabase.ForceHistoryRevision`). Coverage helps find untested paths; it is not a quality score
+or a percentage target. For critical invariants, use small semantic mutations in an
+isolated copy and verify that tests—not compiler/analyzer errors—reject the broken
+behavior. Keep waits bounded and cleanup safe; teardown must not mask the original
+assertion failure or dispose resources while owned work may still be running.
+
+## Local secret checks
+
+From the repository root, enable the staged-change commit check on each new Windows x64
+checkout:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .githooks/install.ps1
+```
+
+The installer downloads pinned Gitleaks **8.30.1**, verifies its SHA256, stores the binary
+and license under ignored `.tools/gitleaks/`, and sets only this checkout's
+`core.hooksPath` to `.githooks`. It refuses to replace another hook setup. No machine-wide
+installation or CI is involved. Other platforms need their native Gitleaks binary at
+`.tools/gitleaks/gitleaks` and the same local hook setting; the installer is Windows x64 only.
+
+Commits scan **staged changes**, not the working copy or full history, using the standard
+rules in `.gitleaks.toml`. Findings are redacted; findings, scanner errors and a missing
+scanner block the commit. Commits do not download tools or run builds/tests. The hook also rejects staged `*Tests.cs`
+changes whose raw SQL observation lacks a `// raw-sql:` justification (see Test
+effectiveness). Re-run the
+installer if the managed scanner is missing; review the version and checksum together
+when upgrading it. Investigate findings rather than bypassing the check or adding a
+blanket allowlist. Hooks are a local guardrail, not access control or proof that no secret
+exists. Existing history needs a separate scan.
+
+Local `.env` files and SQLite databases/sidecars are ignored; `.env.example` and
+`.env.template` remain trackable and must contain placeholders, never real credentials.
+Git attributes normalize text to LF, preserve detected binary files, and check out
+`.bat`/`.cmd` files with CRLF. Adding this policy does not require mass-renormalizing files.
+
+## Outputs and data
+
+Normal generated `bin/`, `obj/` and test results stay inside the repository and are
+ignored. NuGet uses its standard package cache. The instruction-resource catalog is a
+rebuildable sidecar at `<DataRoot>/urd.sqlite.instructions.sqlite` (plus SQLite sidecars),
+separate from the durable `<DataRoot>/urd.sqlite` session database. Tests own disposable
+temporary SQLite directories; they must not open personal sessions, credentials or the per-user
+OS profile. Build/test never resets application data. See the [portable Windows trial](../releases/guide.md)
+for packaging and staged-build activation. When agents share a checkout, assign one owner
+for restore/build/test and run commands that write the same outputs serially. Agree on file
+ownership before editing; if unexpected edits overlap your work, check with the other writer
+or the owner before replacing them.

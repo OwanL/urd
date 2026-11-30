@@ -1,10 +1,6 @@
 # Browser automation
 
-Status: browser host, session tool and viewer implemented. The launch configuration matches the
-successful spike; real-account Google sign-in, restart persistence and third-party sign-in passed
-in the finished viewer on 2026-11-24. Replaces the shipped preview (shared profile, restricted
-tool, headed sign-in relaunch, network proxy). The earlier design and probes are in Git history
-before this revision.
+The agent browser and viewer share one persistent headless Chromium profile.
 
 ## Goals
 
@@ -19,14 +15,13 @@ before this revision.
 
 ## Trust model
 
-The browser has the same trust as the shell tools: none of the earlier restrictions remain. Agents
-read full page text, type anything (including codes and passwords the user supplies), and reach
-any destination including localhost. Browsing stays available with LAN hosting on; securing the
+The browser has the same trust as the shell tools. Agents can read page text, type into pages,
+and reach destinations including localhost. Users enter secrets on the page, not in chat.
+Browsing stays available with LAN hosting on; securing the
 network is the user's responsibility. Urd's API already rejects requests from other origins, so a
 web page cannot drive Urd. Urd's shared agent guidance (all tools, not just the browser) asks
 agents to confirm high-risk actions with the user first, such as payments or communicating with
-third parties, and to treat page and email content as data rather than instructions. That
-guidance does not exist yet; add it in `SharedAgentGuidance.cs` as part of this work.
+third parties, and to treat page and email content as data rather than instructions.
 
 ## One browser, pages per chat
 
@@ -94,8 +89,6 @@ Its tab strip lists the chat's and its helpers' pages.
 - Because the same page keeps running, a half-finished login, popup or form survives the handoff.
   There is no headed relaunch and no profile release.
 
-A disposable probe already showed frame display and click mapping on headless Chromium with
-35–61 ms local click-to-frame latency (Git history). Real identity providers were not tested.
 
 ## Handoff
 
@@ -170,15 +163,13 @@ Chromium can report navigation just after input returns, so `click`, `click_at`,
 actions have no grace period. There is no network-idle wait: fragment changes, subframes,
 background requests and script timers beyond that window do not hold up the result.
 
-Oversized results use only the general tool output cap (prerequisite below), which includes one
+Oversized results use the general tool output cap, which includes one
 notice pointing to the complete result on disk. The baseline still advances to the complete page
 capture: later diffs describe what actually changed, rather than repeatedly spilling the same
 unchanged tree. Read the spill to see omitted content, or use `snapshot` with a ref to inspect
 just that subtree. A scoped snapshot leaves the page baseline intact, as does `evaluate`, which
 returns only its value and notices. If a ref is stale, request `snapshot` without a ref; the tool
 does not auto-refresh or retry.
-
-Measured with gpt-6.1-terra agents, 3 runs per task: on large app-like pages (grid, settings, 200-row inbox), diffs cut uncached input tokens ~45% and list-price cost ~35% vs full snapshots (grid −49%, settings −59%, inbox −10% because its first snapshot overflowed the output cap), with equal accuracy, step counts and no stale-ref errors. On small pages the difference was within run-to-run noise, so no size gate.
 
 | Action | Arguments |
 | --- | --- |
@@ -198,6 +189,7 @@ Measured with gpt-6.1-terra agents, 3 runs per task: on large app-like pages (gr
 | `upload` | `ref`, local file `paths` |
 | `dialog` | `accept` or `dismiss`, optional prompt text |
 | `evaluate` | JavaScript run in the page; returns its JSON result |
+| `fill_saved_login` | exact HTTPS `origin`; fills without submitting or returning credentials |
 
 An open dialog (alert, confirm, prompt, leave-page) is reported in the result and waits for
 `dialog` rather than being dismissed silently. Results also list new console errors and failed
@@ -219,79 +211,26 @@ This includes page text, iframes and `[ref=eN]` references; either view's refs r
 The email-code flow needs no special support: the agent opens Gmail in a second tab, searches, reads
 the code from the snapshot and types it into the first tab.
 
-## Browser and Google sign-in
 
-Urd uses one browser it owns for all browser work: the Chrome for Testing build pinned by its
-Playwright version, already provisioned for web_read. It does not depend on installed Edge or
-Chrome, so every machine runs the same version; it updates when Urd updates Playwright.
+## Sign-in and persistence limits
 
-Google refuses sign-in when it detects an automated browser ("This browser or app may not be
-secure"). A spike (2026-11-24, Playwright 1.65.1, settings below) passed with the owner's real
-account on both headless Edge 158 and Chrome for Testing 158.0.8127.18, each with a fresh profile:
-Google sign-in with 2FA through the screencast viewer, a full browser restart with Gmail still
-signed in, and Sign in with Google on a third-party site. The viewer also worked from another laptop
-over LAN. Pages reported `navigator.webdriver = false`. Phone input was not tested. A viewer must
-receive the latest frame when it connects: unchanged pages produce no new frames.
+Urd uses the Playwright-pinned Chrome for Testing, not an installed browser. Headless
+browser-owned passkey and Windows Hello dialogs are unavailable; use another sign-in
+method. Sites can refuse automated browsers or expire logins. Do not bypass access
+challenges: hand them to the user. A historical finished-viewer check covered Google
+sign-in with 2FA, persistence across restart and third-party sign-in on one fresh profile;
+it does not guarantee current acceptance or other accounts and devices.
 
-Measured on the same machine with fresh profiles, Edge, Chrome and Chrome for Testing were alike:
-launch in about 0.6–0.7 s, about 250 MB private memory with one blank page, and about 75–150 MB
-more per loaded page. Idle shutdown is what keeps resource use low.
+Persistent cookies and site storage live in the shared profile. On normal browser exit,
+session cookies are saved and restored on launch; a crash can lose cookies since the
+last save. Sites can end sessions server-side. `web_read` uses a separate browser.
 
-- The first staged check used standard Playwright identification instead of the spike's settings.
-  On 2026-11-24 the owner opened Gmail in that viewer on a fresh profile and Google reported that
-  the browser may not be secure. The refusal did not identify the exact trigger, and restart
-  persistence and third-party Google sign-in were not reached.
-- The implementation now matches the spike: omit `--enable-automation`, pass
-  `--disable-blink-features=AutomationControlled`, and remove `Headless` markers from the actual
-  browser user agent. The user agent is captured on a blank first launch, then cached by Chromium
-  product version; a browser update captures a new value. Real-page tests assert
-  `navigator.webdriver == false` and no `Headless` marker. The corrected staged build passed Gmail
-  sign-in with 2FA, stayed signed in after a full Urd and Chromium restart, and completed ChatGPT's
-  third-party "Continue with Google" flow in the same fresh profile.
-- Risk: Chrome for Testing identifies as plain Chromium, and a pinned build ages between Urd
-  updates. If Google starts refusing it, revisit using an installed browser.
-- If Google still refuses headless, run headed with an off-screen window; the screencast viewer
-  works the same.
-- Headless has no browser-owned dialogs: passkeys and Windows Hello are unavailable, so the user
-  chooses another sign-in method. The browser's save-password prompt is also unavailable.
+## Output and qualification
 
-## Keeping logins
+The shared tool runner caps inline UTF-8 text at 50 KiB / 2,000 lines, including the
+spill-file notice. This includes text accompanying images, errors and remote MCP calls;
+images themselves are not truncated by that cap. Spill files are temporary.
 
-The profile directory keeps persistent cookies and site storage across restarts. Session cookies
-(no expiry) die when Chromium exits, so idle shutdown and Urd restarts would sign the user out of
-some sites at seemingly random times. Urd's browser should behave like one that never closes: on
-every browser exit, save session cookies (`ctx.cookies()` with no expiry) beside the profile and
-add them back with `AddCookiesAsync` on launch. Tested with Chrome for Testing: this restores
-them, while the "Continue where you left off" preference does not. Sites still end sessions
-server-side when they choose. If Urd crashes, cookies since the last save are lost; accepted.
-
-## Replaces
-
-Delete the network proxy (`PlaywrightNetwork*`), profile lease and serialization, the headed
-sign-in relaunch with its routes and UI prompt, the sensitive-field filter, the LAN pause and
-`URD_PLAYWRIGHT_LOCAL_ORIGINS`. Keep browser provisioning. web_read keeps its own browser for now; running it as a
-no-login context in the same Chromium is a later follow-up to save memory.
-
-## Prerequisite: one tool output cap
-
-Implemented in the shared tool runner: keep at most 50 KiB of UTF-8 text / 2,000 lines inline,
-including the notice pointing to the complete temp file. This applies to text returned with images,
-errors and remote MCP calls. Do not truncate the source text in the MCP adapter.
-
-Existing pieces to unify rather than duplicate: `tools/runtime/ToolOutputLimits.cs` (the limits),
-`tools/shell/BashOutput.cs` (spill file and `fullOutputPath`), web_read's `spillPath`, and
-`tools/pruning/ToolResultPruner.HasSpill`, which special-cases both names. Text is capped; image
-results are not. The browser tool's own 12,000-character truncation goes away with it.
-
-## Qualification order
-
-1. Done: the spike verified Google sign-in with the proposed browser configuration (see above).
-   The finished Urd viewer then passed the required real-account checks on a fresh profile: Gmail
-   sign-in with 2FA, Gmail still signed in after a full Urd restart, and third-party Sign in with
-   Google. Google is not an optional provider; any regression in these checks blocks release.
-2. Done: shared tool output cap (separate change).
-3. Browser host and `browser` tool, replacing the current tool.
-4. Viewer and handoff in the chat, including from a LAN device. Suggested slices: screencast and
-   input over WebSocket in a docked window; chip, tabs and **Open browser**; page resizing;
-   floating, maximize and minimize; phone full screen.
-5. End-to-end mailbox-to-insurer flow, including an emailed code and a user-solved captcha.
+The mailbox-to-insurer end-to-end flow, including emailed code and user-solved CAPTCHA,
+remains a qualification goal, not a delivered acceptance claim. Phone input is best-effort;
+high-DPI viewer text can appear soft. The viewer opens only on user request.

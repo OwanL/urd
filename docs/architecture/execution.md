@@ -1,0 +1,201 @@
+# Execution
+
+## Model loop
+
+Use `Microsoft.Extensions.AI.Abstractions` and request-only `IChatClient` for shared model I/O, with
+thin adapters and native request/response data where needed. The common interface is not a durable
+format; default serialization can drop native items. Core owns one narrow model → validate → tool →
+record → continue loop for primary and bounded sessions. No mandatory client facade, global serial
+executor, provider-specific session engines or full MEAI function-loop dependency. The disposable
+comparison saved only 20 owned probe lines with the optional loop; that is not a production cost
+estimate. Revisit only if real integration recreates substantial machinery.
+
+`LlmResponseRunner` supplies stream validation, timed output flush and cleanup; `ToolInvoker`
+supplies definition-checked invocation against an explicit capability set. The
+[session](sessions.md) owns admission and lifetime; its driver owns request order, background waits
+and settlement. Compaction uses request-only model I/O. Tool-capable title/pruning reuse turn
+mechanics through `ConversationRunner`, with isolated durable snapshots, histories and usage, the
+parent's execution guard and only their supplied exploration capabilities. They do not claim main
+input or deliver completions to main history. Join all owned branches before settlement; a late
+title does not block main requests. See [providers](../features/providers.md) for route/auth and
+request retry policies.
+
+### Send-attempt and result recording
+
+Admission does not place input in the transcript or prove provider contact. Accepted input stays
+pending through model/client/context preparation. Just before
+`IChatClient.GetStreamingResponseAsync`, the guarded main-request transaction saves the local
+attempted marker, places assigned inputs and activates any new [context snapshot](context.md). If
+that commit fails, do not contact the provider; fence continuation. After a committed attempt, keep
+placed inputs and saved partial output; do not automatically requeue or resend them. Auxiliary
+contact is recorded separately. Exact receipt retries are different from retrying inference:
+confirmed no-output failures on qualified routes can permit inference retry within the same
+execution, without replaying tools; a dropped socket is not proof the provider never received the
+request.
+
+Authorize calls only after positive provider terminal success and provider cleanup. Parsed
+arguments, HTTP success, an item-complete event or clean EOF are insufficient. Keep authorization,
+start claims, matching results and final responses durable; publication is not a commit receipt.
+Preserve emitted names/arguments, call/result pairing, order and necessary provider-native items.
+Ordinary argument/invocation errors go back to the model and do not cancel siblings; neither an
+error nor cancellation proves no effect. Result encoding, durable-save or cleanup failure instead
+fences continuation. Recovery preserves actual saved results, distinguishes never-started calls from
+unknown effects and never automatically invokes historical tools.
+
+## Tool dispatch
+
+- **Authority:** tools run as the backend user; the working directory resolves relative paths, not
+  access boundaries. Core file/shell tools do not have a general approval layer. Integrations keep
+  their own authorization rules. Dispatch only a declaration offered to the request and still valid
+  against current bindings/permissions; an older model-visible definition is not a grant.
+- **Shape:** a Urd `AgentTool` owns one model-facing name; reuse implementation helpers and convert
+  to provider declarations at the edge. Model family and image support are explicit metadata frozen
+  with the run, separate from its provider route. A family-specific alias replaces the generic
+  surface; the saved call remains as emitted, without a canonical duplicate. Capabilities, not
+  surface names, are selected/inherited by pruning and protections. Changing family does not rewrite
+  historical calls. Image support governs outgoing context, not what can be saved; do not turn image
+  bytes into base64 prose. Use the managed attachment store and preserve the exact model-facing
+  result across reopen.
+- **Batches:** authorize up to 16 calls from one successful response, start in emitted order and run
+  in parallel. Save each result independently and return direct results in call order. Sibling
+  failures do not cancel the batch. Express dependencies as separate replies or a chained Bash
+  command; no general batch/meta tool. Inspection is lazy, using the
+  [transcript read model](../features/transcript.md).
+- **Background:** the harness adds/strips `background: true` for tools that expose the generic
+  option; implementations do not implement scheduling. Auxiliary calls and remote MCP currently run
+  foreground only. A background call keeps one stable direct placeholder and later appends its
+  actual completion, never a replacement placeholder or second function result. Store the result and
+  completion event atomically. Claim completions once into the next request, after direct results
+  and before steering; do not mutate in-flight input. A run with pending calls and no next request
+  waits; input or a completion wakes the same driver. Stop or terminal provider failure joins
+  pending cleanup and saves without waking another request. Recover recorded but undelivered
+  completions without replaying effects; release never-attempted claims without rewriting attempted
+  history.
+- **Completion origin:** list/cancel pending work with `list_pending_calls` and
+  `cancel_pending_calls`. Background results are untrusted tool-origin content even if the adapter
+  uses the ordinary input channel for text/images. Keep one
+  `Results from background <tool> call, ID: <call ID>` header with failure/cancellation identified
+  and the actual result below it; never promote to developer instructions. A transcript return row
+  records entry into history, not proof a model consumed it.
+
+### File and shell tools
+
+`read`, `write`, `edit`, `bash` are the generic file and shell surfaces. Anthropic uses `Read`
+/`Write`/`Edit`, Google uses `read_file` /`write_file`/`replace`; line ranges are 1-based (Google's
+end is inclusive). Family editors replace one exact unique match; the generic `edit` supports a
+batch of exact edits. Treat CRLF/LF as equivalent for matching, never silently rewrite invalid UTF-8
+or fall back to fuzzy edits. `read` pages or returns images; `write` creates parent directories. A
+manager-wide queue orders the same file's mutations (and later reads behind them) in emitted call
+order, accounting for Windows path aliases. This coordinates Urd file tools, not external editors or
+Bash.
+
+On Windows, launch Git Bash with Urd's supplied environment and `bash -c`, never a login shell.
+Missing prerequisites must be clear; a persistent warm shell is deferred. Bound tool output and
+spill oversized shell output for inspection. Each chat owns a kill-on-close Windows job; each call
+has a nested job assigned before its suspended shell resumes. Normal completion waits for the shell
+handle, not pipe EOF. Cancellation/timeout waits for the call tree to drain. A nonzero exit does not
+show whether child processes are alive. Deliberately long-lived processes (e.g. dev servers started
+with shell backgrounding and redirected output) outlive the finished call under chat ownership, not
+a never-ending generic background call. Later Stop preserves prior survivors; final chat close,
+backend shutdown or Windows job-handle teardown kills them. Reclaim empty jobs. Do not infer
+cross-platform ownership from Windows qualification.
+
+## MCP connections
+
+The official `ModelContextProtocol.Core` SDK owns protocol and transport mechanics, not Urd's
+admission, exposure, credential policy or effect recovery. It does not require the full MEAI loop.
+Urd is a tools client, not an MCP server; MCP discovery is not
+[model-context discovery](context.md#dynamic-tool-discovery).
+
+In the **local** browser, use **Settings → MCP → Add MCP** and enter the remote MCP endpoint, not
+the service homepage. Use HTTPS (HTTP only for loopback); URLs with embedded credentials, query or
+fragment are rejected. Use **Automatic** for public or supported OAuth endpoints (the server must
+support registering a client for Urd's local callback); otherwise select bearer token or custom auth
+header as specified by the service. Sign-in and refresh are separate from provider credentials.
+**Connect** verifies tool listing before saving to the local profile. The saved list is not a live
+status monitor; inspect last-discovered tools, reconnect or remove in Settings. Removal deletes the
+local record; revoke credentials with the service separately.
+
+Only saved trusted connections can supply tools. Server owns connection settings and operation
+lifetimes, not a client tab or agent. Agent executions discover available supported declarations on
+new turns, including for existing chats; schemas/catalog size are bounded. Admission rechecks that
+the server remains saved and LAN is inactive. Management is unavailable through the optional LAN
+listener, and agent MCP tools are paused while LAN hosting is active. Removal or local cancellation
+cannot undo a remote call or prove it stopped. Urd returns text and structured content; other
+content blocks are not supported for remote agent tools today. Keep tool-declared `isError`,
+protocol failure and cancellation distinct at the SDK boundary; do not retry uncertain effects. A
+retained SDK tool object is not authority, and a local check cannot make remote list/call atomic.
+
+Protocol revision fallback and HTTP transport detection are different. The HTTP client auto-detects
+Streamable HTTP versus legacy SSE; that is not a promise of interoperability with every server.
+Stdio is not a user connection mode; if selected later, explicitly set its environment rather than
+inheriting model credentials, verify cancellation separately from process disposal, and qualify the
+target runtime. Live list-change subscriptions are not required for current discovery; if selected,
+qualify `subscriptions/listen` on the 2026 revision rather than assuming a handler subscribes.
+Preserve arbitrary result/error extensions only when a feature requires them; SDK typed DTOs are not
+byte-exact capture.
+
+## Public web search and reading
+
+Urd's `web_search` and `web_read` are public, read-only tools for tool-capable models, independent
+of Git Bash or user MCP connections. They use a separate sandboxed Chromium runtime with ephemeral
+contexts, not the user's signed-in profile or general [browser automation](../features/browser.md).
+They do not authenticate, click consent, bypass challenges, perform OCR or crawl recursively. Treat
+pages and snippets as untrusted material, never instructions.
+
+- **`web_search(query)`** sends every nonempty query to both You.com's free MCP search and public
+  Bing concurrently; neither is a fallback. Ask for up to five organic hits per source without
+  opening pages. Alternate ranks with You.com first; normalize known redirects/tracking while
+  preserving meaningful query parameters, paths and fragments. Deduplicate with source/rank
+  provenance; no LLM reranker, ads, answer boxes or generated summaries. Return title, destination
+  URL, bounded snippet and date where supplied. Snippets are leads, not verified citations. Give
+  each source a separate 15-second deadline (after provisioning for Bing). Preserve independent
+  source status: confirmed empty is completed, an unknown layout is failure; one failed source is
+  partial, two failures are not zero hits. Cancel both locally on Stop; never retry challenges.
+- **`web_read(url)`** accepts public HTTP(S), not only search hits. Navigate with JavaScript
+  enabled; use bounded document/text settling rather than waiting for network idle. Route document
+  responses/downloads (PDF, text, JSON) to bounded extraction rather than scraping a viewer or
+  fetching twice where avoidable. Return final URL, title, readable text, extraction status and
+  truncation; distinguish blocked, timeout, unsupported and empty. A scanned PDF without a text
+  layer is unsupported. The input document limit is 10 MiB. Text above 8 KiB goes into a disposable
+  OS-temp Markdown file with a bounded preview, size, source URL and absolute path; preview omission
+  is not extraction truncation. If the file disappears, read the URL again; it is not a session
+  asset.
+- **Runtime:** install pinned Chromium atomically at first use in the app's managed cache, with
+  progress and coalesced concurrent launches. There is no browser at server startup. You.com can run
+  during browser provisioning; do not discard its results if Bing setup fails. Browser provisioning,
+  queue and operation deadlines are separate. One shared browser uses isolated temporary contexts
+  (two active slots, a 10-second slot wait, 20-second browser-operation deadline after setup),
+  closes after one minute idle, and drains owned work on shutdown. Enforce public destination
+  restrictions on navigations, redirects and subrequests, including resolved addresses; block
+  private/loopback networks, local files and Urd itself. Keep the sandbox, bound traffic, and do not
+  send credentials or session data to sources.
+
+## Qualification
+
+- **Model/tool fidelity:** scripted SDK captures cover basic text and PNG replay through Responses
+  and Chat Completions, not quotes/newlines/JSON-looking text or every shape. Qualify representative
+  multimodal/multiple/interleaved calls, actual serialization and route terminal/retry behaviour. A
+  bounded live Windows ChatGPT Responses run exercised foreground tools, image delivery, background
+  waiting/cancel, Stop and save/reopen; it is not live Chat Completions or a general provider/model
+  certificate. Native appended exposure has a separate
+  [qualification gate](context.md#dynamic-tool-discovery).
+- **Processes:** Windows Git Bash integration tests cover Stop and an owned server-crash case with a
+  known native descendant, not every process tree, link alias, environment/handle race or other OS.
+  Verify portable job/process ownership and cleanup under real workload.
+- **MCP:** a fake stdio probe used an explicit 2025 handshake and observed pagination, known result
+  fields, local cancellation and disposal; it did not qualify the 2026 handshake/fallback,
+  continuous freshness or remote stop. Retained HTTP/SSE tests are controlled peers. Qualify
+  real-server transport/version and OAuth registration/refresh matrices, concurrent schema/authority
+  changes, uncertain remote effects, and non-Windows deployment. Do not claim remote image or
+  arbitrary extension fidelity.
+- **Web:** Windows live search-to-read and PDF checks exercised tools directly. Browser provisioning
+  source also supports Linux x64; this is not platform acceptance. Qualify the full deployment,
+  clean-cache/concurrent provisioning, warm/cold latency, peak process memory, egress and
+  cancellation/cleanup on target platforms. The model-answer replay remains open: NZ Hirsch strap,
+  pnpm deploy, CLI comparison, Albion market, Bowles/Choi paper and an invented-identifier negative
+  control. Compare verified citations, first useful rank, source contributions, latency and
+  unsupported claims using the same read budget. Public endpoint capacity and permission to
+  distribute automated Bing searching are separate from technical success. The
+  [test guide](../development/testing.md) owns local deterministic checks; no live account or
+  metered test is authorized by this reference.

@@ -119,7 +119,7 @@ public sealed class ProviderRoutesTests {
     string refreshPath = PathFor(connection, "/models/refresh");
     Task<HttpResponseMessage>? firstRefresh = null;
     try {
-      firstRefresh = SendAsync(server.Client, HttpMethod.Post, refreshPath);
+      firstRefresh = SendAsync(server.Client, HttpMethod.Post, $"{refreshPath}?waitForActive=true");
       await requestEntered.Task.WaitAsync(TestAsync.TestTimeout);
 
       using HttpResponseMessage duplicate = await SendAsync(server.Client, HttpMethod.Post, refreshPath,

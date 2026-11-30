@@ -208,6 +208,52 @@ public sealed class ProviderManagerTests {
     }
   }
 
+  [Theory]
+  [InlineData(false, false)]
+  [InlineData(true, false)]
+  [InlineData(false, true)]
+  public async Task CatalogRefreshObserverReceivesActiveAttemptOutcome(bool providerDeniesAccess, bool callerLeaves) {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    using var caller = new CancellationTokenSource();
+    var entered = Signal();
+    var release = Signal();
+    var handler = new ControlledProviderHandler(async (_, cancellationToken) => {
+      entered.TrySetResult();
+      await release.Task.WaitAsync(cancellationToken);
+      return providerDeniesAccess ? new(HttpStatusCode.Forbidden) : CatalogResponse("fixture-model");
+    });
+    var manager = Manager(store, handler);
+    Task<ProviderModelCatalog>? first = null;
+    Task<ProviderModelCatalog>? observer = null;
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
+      first = manager.RefreshOrObserveModelCatalogAsync(connection.Id, caller.Token);
+      await entered.Task.WaitAsync(TestTimeout);
+      observer = manager.RefreshOrObserveModelCatalogAsync(connection.Id, CancellationToken.None);
+      Assert.False(observer.IsCompleted);
+      if (callerLeaves) {
+        await caller.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TestTimeout));
+      }
+      release.TrySetResult();
+      if (providerDeniesAccess) {
+        ProviderOperationException failure = await Assert.ThrowsAsync<ProviderOperationException>(() => first.WaitAsync(TestTimeout));
+        Assert.Equal(ProviderFailure.PlanAccessDenied, failure.Failure);
+        Assert.Same(failure, await Assert.ThrowsAsync<ProviderOperationException>(() => observer.WaitAsync(TestTimeout)));
+      } else {
+        ProviderModelCatalog result = await observer.WaitAsync(TestTimeout);
+        Assert.Equal("fixture-model", Assert.Single(result.Models).Id);
+        if (!callerLeaves)
+          Assert.Same(await first.WaitAsync(TestTimeout), result);
+      }
+      Assert.Single(handler.Requests);
+    } finally {
+      release.TrySetResult();
+      await CloseAsync(manager, first, observer);
+    }
+  }
+
   [Fact]
   public async Task DifferentConnectionsRefreshCatalogsInParallel() {
     using var database = new TemporaryDatabase();

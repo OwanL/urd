@@ -15,7 +15,9 @@ export interface BucketSuggestions {
 // Offline reads never trigger discovery; the catalog coordinator owns discovery POSTs.
 export class ProviderClient {
   private readonly origin: string;
-  readonly catalogDiscovery = new ProviderCatalogDiscovery((id) => this.refreshModels(id));
+  readonly catalogDiscovery = new ProviderCatalogDiscovery((id) =>
+    this.refreshModels(id, { waitForActive: true }),
+  );
 
   constructor(origin: URL) {
     this.origin = origin.origin;
@@ -114,8 +116,13 @@ export class ProviderClient {
     );
   }
 
-  refreshModels(connectionId: string): Promise<ProviderModelCatalog> {
-    return requestJson(this.url(`/${encodeURIComponent(connectionId)}/models/refresh`), "POST", {});
+  refreshModels(
+    connectionId: string,
+    options?: { readonly waitForActive?: boolean },
+  ): Promise<ProviderModelCatalog> {
+    const url = this.url(`/${encodeURIComponent(connectionId)}/models/refresh`);
+    if (options?.waitForActive) url.searchParams.set("waitForActive", "true");
+    return requestJson(url, "POST", {});
   }
 
   getBucketSuggestions(connectionId: string, signal?: AbortSignal): Promise<BucketSuggestions> {

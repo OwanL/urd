@@ -4,19 +4,22 @@
 
 .message-edit-action {
   position: absolute;
+  top: 100%;
   right: 4px;
-  bottom: -18px;
   padding: 2px 5px;
   border: 0;
   background: var(--surface-popover);
   color: var(--text-secondary);
   font-size: 11px;
   opacity: 0;
+  pointer-events: none;
 }
 
-.editable-message:hover > .message-edit-action,
-.editable-message:focus-within > .message-edit-action {
+.editable-message:has(> .message-user:hover) > .message-edit-action,
+.editable-message:focus-within > .message-edit-action,
+.message-edit-action:hover {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .message-edit-action:disabled {
@@ -73,5 +76,6 @@
 @media (hover: none) {
   .message-edit-action {
     opacity: 1;
+    pointer-events: auto;
   }
 }

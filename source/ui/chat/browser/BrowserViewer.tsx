@@ -38,6 +38,7 @@ export function BrowserViewer({
   const [open, setOpen] = useState(false);
   const [fromQuestion, setFromQuestion] = useState(false);
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
+  const dismissedLoginPrompts = useRef(new Set<string>());
   const trigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<(() => void) | null>(null);
   const panelId = useId();
@@ -56,6 +57,11 @@ export function BrowserViewer({
       .then((result) => {
         if (controller.signal.aborted) return;
         const nextPages = result.pages ?? [];
+        const dismissed = dismissedLoginPrompts.current;
+        if (dismissed.size) {
+          const livePrompts = new Set(nextPages.map((page) => page.loginPrompt?.id));
+          for (const id of dismissed) if (!livePrompts.has(id)) dismissed.delete(id);
+        }
         setPages(nextPages);
         setBitwardenAvailable(result.bitwarden === true);
         setSavedLoginsAvailable(result.savedLogins === true);
@@ -108,6 +114,19 @@ export function BrowserViewer({
   } catch {
     // Pages without a valid HTTPS URL cannot use saved logins.
   }
+  const prompt = selected?.loginPrompt;
+  let validPrompt = false;
+  if (prompt) {
+    try {
+      const url = new URL(prompt.origin);
+      validPrompt =
+        url.protocol === "https:" &&
+        url.origin === prompt.origin &&
+        (prompt.kind === "save" || (prompt.kind === "fill" && prompt.origin === origin));
+    } catch {
+      // Ignore invalid prompt origins.
+    }
+  }
   const bitwardenNotice =
     bitwarden?.kind === "opening"
       ? "Opening Bitwarden…"
@@ -157,12 +176,18 @@ export function BrowserViewer({
         selected={selected}
         showingBitwarden={showingBitwarden}
         savedLoginControl={
-          viewerOpen && savedLoginsAvailable && !showingBitwarden && selected && origin ? (
+          viewerOpen &&
+          savedLoginsAvailable &&
+          !showingBitwarden &&
+          selected &&
+          (origin || validPrompt) ? (
             <SavedLogin
-              key={JSON.stringify([sessionId, selected.id, selected.url])}
+              key={JSON.stringify([sessionId, selected.id])}
               sessionId={sessionId}
               pageId={selected.id}
               origin={origin}
+              prompt={validPrompt ? prompt : null}
+              dismissedPrompts={dismissedLoginPrompts.current}
             />
           ) : undefined
         }

@@ -111,14 +111,18 @@ A disposable probe already showed frame display and click mapping on headless Ch
 
 ## Saved logins
 
-In the local Windows browser viewer, open **Saved login** (the key icon). Type your login into
-an HTTPS page and choose **Save login**. Later, choose **Fill login**, then review and submit the
-form yourself. **Forget login** removes the entry for that site. Urd does not fill automatically
-or submit forms, and skips cross-origin, ambiguous and explicitly marked new-password forms.
+The local Windows browser viewer offers **Save login?** after you submit a recognized sign-in
+form that has no saved login. The prompt names the site where you submitted the form, even
+if the page has redirected. Click a matching credential field on a site with a saved login to see
+**Use saved login?**. Filling does not submit the form. The key menu also supports manual
+save, fill and forget. Urd skips cross-origin, ambiguous and explicitly marked new-password
+forms; sites that sign in without submitting an HTML form may need a manual save.
 
 Windows Credential Manager holds one login per exact HTTPS origin and Urd data folder. It stays
-with the current Windows account on this computer, outside the portable folder. Once filled, the
-page can read the values, just as if you had typed them.
+with the current Windows account on this computer, outside the portable folder. Agents can use
+`browser` with `action: fill_saved_login` and the exact site `origin` to sign in when the task
+calls for it. The action fills without submitting or returning credentials. Once filled, the
+page can read the values, just as if they had been typed.
 
 ## Bitwarden
 

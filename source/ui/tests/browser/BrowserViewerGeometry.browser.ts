@@ -458,6 +458,97 @@ void test("keyboard layout control changes layout without a pointer gesture", as
   }
 });
 
+void test("a save prompt follows navigation and sends the prompt origin and id", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${server.resolvedUrls!.local[0]}geometry-test#login-prompt-save`);
+    await page.getByRole("button", { name: "Join browser" }).click();
+    await page.getByRole("tab", { name: "Target" }).click();
+    const prompt = page.getByRole("group", { name: "Save login?" });
+    await prompt.waitFor();
+    assert.equal(await prompt.getByText("https://target.example").count(), 1);
+    await prompt.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Login saved." }).waitFor();
+    const requests = await page.evaluate(
+      () => (window as unknown as { loginRequests: unknown[] }).loginRequests,
+    );
+    assert.deepEqual(requests, [
+      {
+        url: `${new URL(page.url()).origin}/api/sessions/session/browser/target/login`,
+        method: "POST",
+        body: { action: "save-prompt", origin: "https://target.example", promptId: "prompt-1" },
+      },
+    ]);
+  } finally {
+    await page.close();
+  }
+});
+
+void test("a fill prompt sends the prompt origin", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${server.resolvedUrls!.local[0]}geometry-test#login-prompt-fill`);
+    await page.getByRole("button", { name: "Join browser" }).click();
+    await page.getByRole("tab", { name: "Target" }).click();
+    const prompt = page.getByRole("group", { name: "Use saved login?" });
+    await prompt.getByRole("button", { name: "Fill", exact: true }).click();
+    await page.getByRole("status").filter({ hasText: "Login filled." }).waitFor();
+    const request = await page.evaluate(
+      () => (window as unknown as { loginRequest: unknown }).loginRequest,
+    );
+    assert.deepEqual(request, {
+      url: `${new URL(page.url()).origin}/api/sessions/session/browser/target/login`,
+      method: "POST",
+      body: { action: "fill", origin: "https://target.example" },
+    });
+  } finally {
+    await page.close();
+  }
+});
+
+void test("dismissing a save prompt sends a dismiss request without showing a notice", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${server.resolvedUrls!.local[0]}geometry-test#login-prompt-save`);
+    await page.getByRole("button", { name: "Join browser" }).click();
+    await page.getByRole("tab", { name: "Target" }).click();
+    const prompt = page.getByRole("group", { name: "Save login?" });
+    await prompt.getByRole("button", { name: "Not now" }).click();
+    await prompt.waitFor({ state: "detached" });
+    assert.equal(await page.getByRole("status").count(), 0);
+    const request = await page.evaluate(
+      () => (window as unknown as { loginRequest: unknown }).loginRequest,
+    );
+    assert.deepEqual(request, {
+      url: `${new URL(page.url()).origin}/api/sessions/session/browser/target/login`,
+      method: "POST",
+      body: { action: "dismiss-prompt", origin: "https://target.example", promptId: "prompt-1" },
+    });
+  } finally {
+    await page.close();
+  }
+});
+
+void test("a fill prompt for a stale origin is not exposed for the selected page", async () => {
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${server.resolvedUrls!.local[0]}geometry-test#login-prompt-stale`);
+    await page.getByRole("button", { name: "Join browser" }).click();
+    await page.getByRole("tab", { name: "Target" }).click();
+    assert.equal(await page.getByRole("group", { name: "Save login?" }).count(), 0);
+    assert.equal(await page.getByRole("group", { name: "Use saved login?" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Saved login" }).count(), 1);
+    assert.equal(
+      await page.evaluate(
+        () => (window as unknown as { loginRequests?: unknown[] }).loginRequests?.length ?? 0,
+      ),
+      0,
+    );
+  } finally {
+    await page.close();
+  }
+});
+
 void test("saved login menu sends the selected HTTPS origin and reports the result", async () => {
   const page = await browser.newPage();
   try {

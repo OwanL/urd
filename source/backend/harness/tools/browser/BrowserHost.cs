@@ -31,7 +31,7 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
   private bool disposed;
 
   internal BrowserHost(string dataRoot, Func<Guid, Task<bool>> hasPendingQuestion, string? bitwardenExtensionPath = null,
-      string? browserCache = null) {
+      string? browserCache = null, IBrowserLoginFill? savedLoginFill = null) {
     ArgumentNullException.ThrowIfNull(hasPendingQuestion);
     string root = Path.GetFullPath(dataRoot);
     this.browserCache = Path.GetFullPath(browserCache ?? WebBrowserInstall.DefaultCache);
@@ -40,14 +40,16 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
     downloadRoot = Path.Combine(Path.GetTempPath(), "urd-browser-downloads");
     this.hasPendingQuestion = hasPendingQuestion;
     this.bitwardenExtensionPath = bitwardenExtensionPath;
+    SavedLoginFill = savedLoginFill;
     sweeper = SweepAsync();
   }
 
   // The registry behind OpenAsync; selection and listing belong to the tool and viewer.
   internal BrowserPages<IPage> Pages => pages;
+  internal IBrowserLoginFill? SavedLoginFill { get; }
   internal event Action<Guid>? Changed;
 
-  private void NotifyChanged(Guid owner) {
+  internal void NotifyChanged(Guid owner) {
     try {
       Changed?.Invoke(owner);
     } catch (Exception) {

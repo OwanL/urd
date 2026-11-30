@@ -196,6 +196,11 @@ internal sealed class FdResourceScanner {
       start.ArgumentList.Add(root);
 
     using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the bundled fd scanner.");
+    try {
+      process.PriorityClass = ProcessPriorityClass.BelowNormal;
+    } catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception) {
+      // The process may already have exited, or priority adjustment may be unavailable.
+    }
     using var registration = cancellation.Register(() => {
       try {
         if (!process.HasExited)

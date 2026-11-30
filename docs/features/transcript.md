@@ -113,14 +113,53 @@ fidelity, navigation, explicit reference expansion, unavailable fallback, respon
 resource release. Never dereference arbitrary path-like text or imply a referenced file was
 sent to the model.
 
-## Scroll, fetch and memory audit (2026-11-30)
+## Loading and retaining readable rows
+
+- Position reads no longer wait for a scroll pause. The first uncovered location can start a
+  read immediately. While one is in flight, movement updates the desired location instead of
+  cancelling and restarting the request. Adjacent reads start before the viewport reaches the
+  metadata edge. Results that miss the new location do not replace the displayed window.
+- An ordinary short message needs one Markdown open to get its first readable content. The
+  server resolves one exact text entry at the requested history revision. When opening at the
+  default tail it can return the location and first bounded page together. Larger windows,
+  saved source anchors and replacements can still require separate reads.
+- Committed extensions to an existing open reply carry its absolute cursor and layout weight.
+  They do not invalidate the question list or trigger a full snapshot/window read. Structural
+  changes (including first and final output), a changed question list, edits and reconnects
+  still reconcile. A reader in an older window keeps their anchor; its scrollbar total catches
+  up on the next seek or structural refresh instead of moving that reader per chunk.
+- Message bodies and pasted images warm in the direction of travel and remain available a
+  little farther behind the viewport. Visible gaps in a long message take priority over
+  prefetch. Hidden panels do not start speculative work. The page normally admits up to 24
+  formatted bodies (four initial reads at once) and 4 MiB of estimated formatted content.
+  Visible or pinned content can exceed those soft budgets; a 30-body ceiling leaves room for
+  overlapping old/new leases during handoff. Pasted images have separate limits: eight
+  retained, two loads at a time and 48 MiB estimated from decoded dimensions. These are
+  admission and retention controls, **not** limits on DOM, JS heap, decoded browser resources
+  or process memory. Selection can pin additional pieces inside retained views.
+
+### What changed in the synthetic checks
+
+The checks below used isolated profiles, loopback responses and headless Chromium. They
+measure this fixture, not production latency or a process-memory budget.
+
+| Check | Post-fix observation |
+| --- | --- |
+| Scroll across 2,400 rows for 30 frames | The first position request started in 16–19 ms. Six or seven reads started during movement, rather than none. All twelve trials settled with rows at the target. At roughly 57 rows/frame, 29–30 samples were still blank; a 60-row window cannot stay ahead at that speed. At roughly six rows/frame, 1–2 samples were blank with instant metadata and 21–23 with 50 ms reads. |
+| Switch back to the populated chat | Two retained returns in the final loopback run took 29 and 55 ms to show the marker, with **no Markdown opens or releases**. The two evicted returns took 111 and 129 ms and made 19–20 API requests (56–57 in the control). Other tab state still refreshes on return. |
+| Stream 40 chunks into the following chat | The final loopback run made **217 requests, versus 332 in the control**. Snapshot reads fell from 33 to 5, position-window reads from 32 to 4, and question reads from 33 to 0. Formatting was still substantial: 38 Markdown opens and 79 piece reads. The final marker rendered; in a separate 460-row table reply the final cell intersected the viewport after settlement. Neither check measures commit-to-paint latency. |
+| Evict and return twice | From the empty start to the end of both cycles, Chromium's working set rose from 269 to 390 MiB, the backend's from 129 to 144 MiB, and page JS heap after diagnostic GC from 3.3 to 4.9 MiB. Chromium also rose by about 120 MiB in the control. Eviction did **not** imply an immediate drop in resident memory. |
+
+## Scroll, fetch and memory baseline (2026-11-30)
+
+This section records the **pre-fix** implementation and measurements from the original audit, not current qualification.
 
 **Finding:** the bounded history is worth keeping. Two different scheduling decisions can leave
 readers looking at empty space: position reads wait for scrolling to stop, and formatted bodies
 are discarded close to the viewport and must be fetched again. A larger server cache alone
 would fix neither.
 
-### What is fetched and retained
+### Baseline fetch and retention behavior
 
 - On normal startup, open tabs receive lightweight status events. The active primary chat waits
   for a watch notice, reads a snapshot, then uses its history revision to locate an indexed
@@ -206,7 +245,7 @@ renderer memory. Working sets were sampled before that phase's GC.
 Eviction released leases but did not immediately lower the working set. These small, short runs
 do not establish a leak, a per-tab budget or a peak for image-heavy sessions or huge replies.
 
-### Recommended order
+### Priorities identified by the audit
 
 1. **Fix uncovered scrolling first.** Start a seek when coverage is lost; keep one read in flight
    and coalesce subsequent moves to the newest target. Prefetch adjacent metadata before the

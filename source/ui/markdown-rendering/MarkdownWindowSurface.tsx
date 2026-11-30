@@ -10,8 +10,9 @@ import { MarkdownSelectionPins } from "./MarkdownSelectionPins.ts";
 import { normalizeIntervals } from "./windowing/MarkdownWindowAlignment.ts";
 import {
   MarkdownWindowGeometry,
-  visibleMarkdownGapDirection,
+  markdownGapRead,
   type MarkdownWindowAnchor,
+  type MarkdownWindowDirection,
   type MarkdownWindowSeekTarget,
 } from "./windowing/MarkdownWindowGeometry.ts";
 
@@ -35,7 +36,6 @@ export class MarkdownWindowSurface {
     imageLoader: MarkdownImageLoader | null;
     closed: boolean;
   } | null = null;
-  private lastScrollTop: number | null = null;
 
   constructor(host: HTMLElement, scrollport: HTMLElement, callbacks: SurfaceCallbacks) {
     this.host = host;
@@ -124,20 +124,8 @@ export class MarkdownWindowSurface {
     return null;
   }
 
-  readDirection(
-    snapshot: MarkdownRenderSnapshot,
-    visible: MarkdownPieceInterval | null,
-  ): "forward" | "backward" {
-    const top = this.scrollport.scrollTop;
-    const movement = this.lastScrollTop === null ? 0 : top - this.lastScrollTop;
-    this.lastScrollTop = top;
-    if (this.root) {
-      const direction = visibleMarkdownGapDirection(this.root, this.scrollport, snapshot, movement);
-      if (direction) return direction;
-    }
-    if (movement !== 0) return movement > 0 ? "forward" : "backward";
-    if (visible && visible.from - snapshot.from <= snapshot.next - visible.next) return "backward";
-    return "forward";
+  gapRead(snapshot: MarkdownRenderSnapshot, direction: MarkdownWindowDirection | null) {
+    return this.root ? markdownGapRead(this.root, this.scrollport, snapshot, direction) : null;
   }
 
   publish(
@@ -145,13 +133,13 @@ export class MarkdownWindowSurface {
     anchor: MarkdownWindowAnchor | null,
     imageLoader: MarkdownImageLoader | null,
     closed: boolean,
-  ): number | undefined {
+  ): { top: number; adjustment: number } | undefined {
     const previous = this.published;
     const top = this.scrollport.scrollTop;
     try {
       this.renderSnapshot(snapshot, anchor, imageLoader, closed);
       const restoredTop = this.scrollport.scrollTop;
-      return restoredTop === top ? undefined : restoredTop;
+      return restoredTop === top ? undefined : { top: restoredTop, adjustment: restoredTop - top };
     } catch (error) {
       // Rendering or measurement may already have changed the DOM. Rebuild the last
       // good surface while its lease is still owned, before rejecting the replacement.
@@ -160,7 +148,6 @@ export class MarkdownWindowSurface {
         try {
           this.renderSnapshot(previous.snapshot, null, previous.imageLoader, previous.closed);
           this.scrollport.scrollTop = top;
-          this.lastScrollTop = this.scrollport.scrollTop;
         } catch (restoreError) {
           this.unmount();
           throw new AggregateError(
@@ -196,7 +183,6 @@ export class MarkdownWindowSurface {
     renderWindow();
     if (this.root && this.geometry.measure(this.root, this.scrollport)) renderWindow();
     if (this.root) this.geometry.restore(this.root, anchor, this.scrollport);
-    this.lastScrollTop = this.scrollport.scrollTop;
     this.published = { snapshot, imageLoader, closed };
     if (this.root && !this.pins) {
       this.pins = new MarkdownSelectionPins(

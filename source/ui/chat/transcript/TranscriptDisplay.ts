@@ -6,10 +6,13 @@ import type {
 import type { MarkdownClient } from "../../markdown-rendering/MarkdownClient.ts";
 import type { MarkdownSavedSourcePosition } from "../../markdown-rendering/MarkdownMessageView.tsx";
 
+import type { TranscriptResourceBudget } from "../TranscriptResourceBudget.ts";
+
 // Shared bounded resources supplied by the application composition.
 export interface TranscriptDisplay {
   readonly MessageBody: ComponentType<RichMessageBodyProps>;
   readonly client: MarkdownClient;
+  readonly formattedBodies: TranscriptResourceBudget;
   readonly retainedPieces: number;
   readonly retainedTabs: number;
   readonly release: (work: Promise<void>) => void;

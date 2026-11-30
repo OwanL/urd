@@ -7,7 +7,7 @@ import {
   refreshRange,
   sameIntervals,
 } from "./MarkdownWindowAlignment.ts";
-import type { MarkdownWindowAnchor } from "./MarkdownWindowGeometry.ts";
+import type { MarkdownWindowAnchor, MarkdownWindowDirection } from "./MarkdownWindowGeometry.ts";
 import { anchorNearCursor } from "./MarkdownWindowPosition.ts";
 import { alignAndTrimWindow, fillWindow } from "./MarkdownWindowPreparation.ts";
 
@@ -15,10 +15,11 @@ export async function refreshMarkdownWindow(
   handoff: MarkdownGenerationHandoff,
   viewport: Pick<
     MarkdownWindowSurface,
-    "seekTarget" | "watchSeek" | "retainedPins" | "visiblePieces" | "readDirection" | "capture"
+    "seekTarget" | "watchSeek" | "retainedPins" | "visiblePieces" | "gapRead" | "capture"
   >,
   range: {
     readonly trimOnly: boolean;
+    readonly movement: MarkdownWindowDirection | null;
     readonly pieceCount: number | undefined;
     readonly retainedPieceCount: number;
   },
@@ -30,10 +31,11 @@ export async function refreshMarkdownWindow(
 ): Promise<MarkdownRenderSnapshot | null> {
   const prior = handoff.snapshot;
   if (prior.from === prior.next) return prior;
-  const seek = viewport.seekTarget(prior);
-  const { trimOnly, pieceCount, retainedPieceCount } = range;
+  const { trimOnly, movement, pieceCount, retainedPieceCount } = range;
+  const gap = trimOnly ? null : viewport.gapRead(prior, movement);
+  if (!trimOnly && !gap?.visible && !gap?.direction) return prior;
+  const seek = gap?.visible ? viewport.seekTarget(prior) : null;
   if (
-    !trimOnly &&
     seek?.generation === prior.generation &&
     pieceCount !== undefined &&
     (!("index" in seek) || (seek.index >= 0 && seek.index < pieceCount))
@@ -64,17 +66,20 @@ export async function refreshMarkdownWindow(
     );
   }
 
-  const visible = viewport.visiblePieces(prior);
-  const direction = viewport.readDirection(prior, visible);
+  let active = { from: prior.from, next: prior.next };
+  if (!trimOnly) {
+    const visible = viewport.visiblePieces(prior);
+    const nearest =
+      visible && visible.from - prior.from <= prior.next - visible.next ? "backward" : "forward";
+    const direction = gap?.direction ?? nearest;
+    const loaded = await (direction === "forward"
+      ? handoff.append(signal)
+      : handoff.prepend(signal));
+    if (signal.aborted || !fence.isCurrent()) return null;
+    // Scrolling and native selection can change while a prefetch is in flight.
+    active = refreshRange(loaded, direction, viewport.visiblePieces(prior), retainedPieceCount);
+  }
   const retained = viewport.retainedPins();
-  const active = trimOnly
-    ? { from: prior.from, next: prior.next }
-    : refreshRange(
-        await (direction === "forward" ? handoff.append(signal) : handoff.prepend(signal)),
-        direction,
-        visible,
-        retainedPieceCount,
-      );
   if (signal.aborted || !fence.isCurrent()) return null;
   const desiredDisplay = normalizeIntervals([active, ...retained]);
   if (

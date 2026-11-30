@@ -1,8 +1,18 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { MarkdownMessageView } from "../../markdown-rendering/MarkdownMessageView.tsx";
 import type { MarkdownSavedSourcePosition } from "../../markdown-rendering/MarkdownMessageView.tsx";
+import { RequestError } from "../../http/RequestError.ts";
 import type { RichMessageBodyProps } from "./TranscriptDisplay.ts";
 import { MarkdownRequestCadence } from "./MarkdownRequestCadence.ts";
+import {
+  observeTranscriptWarmth,
+  refreshTranscriptWarmth,
+  adjustTranscriptWarmthScroll,
+  Warmth,
+  hasTranscriptPin,
+  type ScrollDirection,
+  type WarmthPriority,
+} from "../TranscriptWarmth.ts";
 import "../../markdown-rendering/markdown-renderer.css";
 
 export function RichMessageBody(props: RichMessageBodyProps) {
@@ -15,13 +25,18 @@ export function RichMessageBody(props: RichMessageBodyProps) {
   );
   const restoreSource = useRef<(saved: MarkdownSavedSourcePosition) => boolean>(() => false);
   const [error, setError] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState(false);
   const { display, root, sessionId, entry, registerSource, registerRestore } = props;
 
   useEffect(() => {
     const element = host.current;
     if (!element || !root) return;
     let stopped = false;
-    let nearViewport = false;
+    let priority: WarmthPriority = Warmth.outside;
+    let distance = Infinity;
+    let direction: ScrollDirection | null = null;
+    let lastHeight = 0;
+    let published = false;
     let view: MarkdownMessageView | null = null;
     let restore = latest.current.saved;
     let releasing = false;
@@ -36,21 +51,11 @@ export function RichMessageBody(props: RichMessageBodyProps) {
       timer = undefined;
     }
     const report = (cause: unknown) => {
-      if (!stopped && !(cause instanceof DOMException && cause.name === "AbortError"))
-        setError(cause instanceof Error ? cause.message : "Markdown read failed.");
+      if (stopped || (cause instanceof DOMException && cause.name === "AbortError")) return;
+      if (cause instanceof RequestError && cause.status === 503) setError("Markdown is busy.");
+      else setError(cause instanceof Error ? cause.message : "Markdown read failed.");
     };
-    const pinned = () => {
-      const selection = element.ownerDocument.getSelection();
-      return (
-        element.contains(element.ownerDocument.activeElement) ||
-        Boolean(
-          selection &&
-          !selection.isCollapsed &&
-          selection.rangeCount &&
-          selection.getRangeAt(0).intersectsNode(element),
-        )
-      );
-    };
+    const pinned = () => published && hasTranscriptPin(element);
     async function capturePosition(signal: AbortSignal) {
       signal.throwIfAborted();
       const current = view;
@@ -61,36 +66,37 @@ export function RichMessageBody(props: RichMessageBodyProps) {
     }
     capture.current = capturePosition;
     restoreSource.current = (position) => view?.restoreCapturedSource(position) ?? false;
-    function release() {
+    async function release() {
       if (!view || releasing) return;
       const current = view;
       cancelTimer();
       cadence.reset();
       releasing = true;
       // The flow-root host includes Markdown margins in the frozen height.
-      element!.style.minHeight = `${element!.getBoundingClientRect().height}px`;
+      const height = published ? element!.getBoundingClientRect().height || lastHeight : 0;
+      if (height > 0) element!.style.minHeight = `${height}px`;
       const work = current.dispose();
       display.release(work);
-      void work
-        .then(() => {}, report)
-        .finally(() => {
-          if (view === current) view = null;
-          releasing = false;
-          applied = "";
-          if (!latest.current.paused) schedule();
-        });
-    }
-    async function refresh() {
-      if (stopped || releasing) return;
-      if (!nearViewport && !latest.current.paused && !pinned()) {
-        release();
-        return;
+      try {
+        await work;
+      } catch (cause) {
+        report(cause);
+        throw cause;
+      } finally {
+        view = null;
+        published = false;
+        releasing = false;
+        applied = "";
+        restore = latest.current.saved;
       }
-      const current = latest.current;
-      const paused = current.paused || !current.streamId;
-      if (!view && paused) return;
-      view ??= new MarkdownMessageView(element!, root!, display.retainedPieces, {
-        changed(restoredScrollTop) {
+    }
+    async function load() {
+      restore = latest.current.saved;
+      view = new MarkdownMessageView(element!, root!, display.retainedPieces, {
+        changed(restoredScrollTop, estimatedBytes, adjustment) {
+          if (adjustment) adjustTranscriptWarmthScroll(root!, adjustment);
+          published = true;
+          resource.estimate(estimatedBytes);
           element!.style.minHeight = "";
           setError(null);
           latest.current.onPublished?.(restoredScrollTop);
@@ -98,8 +104,34 @@ export function RichMessageBody(props: RichMessageBodyProps) {
         },
         error: report,
       });
-      await view.setPaused(paused);
-      if (paused || stopped || releasing) {
+      await refresh();
+    }
+    const resource = display.formattedBodies.watch({
+      start: load,
+      stop: release,
+      estimate: 128 * 1024,
+      pinned,
+      blocked: setBlocked,
+    });
+    function updatePriority() {
+      if (view && !releasing && pinned()) {
+        resource.update(Warmth.pinned);
+      } else if (latest.current.paused || !latest.current.streamId) {
+        resource.update(published ? Warmth.paused : Warmth.outside);
+      } else {
+        resource.update(priority, distance);
+      }
+    }
+    async function refresh() {
+      if (stopped) return;
+      updatePriority();
+      const active = view;
+      if (!active || releasing) return;
+      const current = latest.current;
+      const paused = current.paused || !current.streamId;
+      const visible = priority === Warmth.visible;
+      await active.setPaused(paused);
+      if (paused || stopped || releasing || view !== active) {
         cancelTimer();
         return;
       }
@@ -107,10 +139,14 @@ export function RichMessageBody(props: RichMessageBodyProps) {
       // Restore the parent's explicit source before testing gaps at the old scroll offset.
       if (current.saved) {
         const top = root!.scrollTop;
-        if (view.restoreCapturedSource(current.saved)) {
+        if (active.restoreCapturedSource(current.saved)) {
           const restoredTop = root!.scrollTop;
           current.onPublished?.(restoredTop === top ? undefined : restoredTop);
         }
+      }
+      if (published && !visible) {
+        cancelTimer();
+        return;
       }
       if (reading) {
         queued = true;
@@ -134,23 +170,14 @@ export function RichMessageBody(props: RichMessageBodyProps) {
         if (request) {
           applied = key;
           cadence.started(performance.now());
-          const publication = await view.setRequest(
+          const publication = await active.setRequest(
             display.client.request(current.streamId!, sessionId, current.entry),
             restore,
           );
           if (publication === "published") restore = undefined;
-        } else if (nearViewport) {
-          const port = root!.getBoundingClientRect();
-          const gapVisible = [
-            ...element!.querySelectorAll<HTMLElement>("[data-markdown-gap]"),
-          ].some((gap) => {
-            const rect = gap.getBoundingClientRect();
-            return rect.bottom > port.top && rect.top < port.bottom;
-          });
-          if (gapVisible) await view.refreshWindow();
+        } else if (visible) {
+          await active.refreshWindow(direction);
         }
-        if (!stopped && nearViewport && !latest.current.paused)
-          await capturePosition(new AbortController().signal);
       } catch (cause) {
         if (cause instanceof DOMException && cause.name === "AbortError") {
           // Other rows can reflow during a seek. Retry its new target without
@@ -177,36 +204,38 @@ export function RichMessageBody(props: RichMessageBodyProps) {
         });
     }
     function selectionChanged() {
-      if (!latest.current.paused && view) schedule();
+      if (view) schedule();
     }
-    function scrolled() {
-      if (!latest.current.paused && nearViewport) schedule();
-    }
-    update.current = schedule;
-    // Warm the body before it enters the scrollport and keep it on short reversals.
-    const observer = new IntersectionObserver(
-      ([intersection]) => {
-        nearViewport = intersection?.isIntersecting ?? false;
-        schedule();
-      },
-      { root, rootMargin: "160px 0px" },
-    );
-    observer.observe(element);
-    root.addEventListener("scroll", scrolled, { passive: true });
+    update.current = () => {
+      if (latest.current.paused) void refresh().catch(report);
+      else schedule();
+    };
+    const unobserve = observeTranscriptWarmth(root, element, (next, gap, movement, height) => {
+      // A panel can regain its box before its saved scroll position is restored.
+      if (latest.current.paused) return;
+      const wasVisible = priority === Warmth.visible;
+      priority = next;
+      distance = gap;
+      direction = movement;
+      if (height > 0) lastHeight = height;
+      updatePriority();
+      if (view && (wasVisible || next === Warmth.visible) && !latest.current.paused) schedule();
+    });
     element.ownerDocument.addEventListener("selectionchange", selectionChanged);
+    element.addEventListener("focusin", selectionChanged);
     element.addEventListener("focusout", selectionChanged);
     return () => {
       stopped = true;
       update.current = () => {};
       capture.current = async () => null;
       restoreSource.current = () => false;
-      observer.disconnect();
-      root.removeEventListener("scroll", scrolled);
+      unobserve();
       element.ownerDocument.removeEventListener("selectionchange", selectionChanged);
+      element.removeEventListener("focusin", selectionChanged);
       element.removeEventListener("focusout", selectionChanged);
       cancelAnimationFrame(frame);
       cancelTimer();
-      release();
+      resource.dispose();
     };
   }, [
     display,
@@ -226,10 +255,14 @@ export function RichMessageBody(props: RichMessageBodyProps) {
     registerRestore?.((position) => restoreSource.current(position));
     return () => registerRestore?.(null);
   }, [registerRestore]);
+  useEffect(() => {
+    if (!props.paused) refreshTranscriptWarmth(root, host.current);
+  }, [props.paused, root]);
   useEffect(() => update.current(), [props.paused, props.streamId, props.text]);
   return (
     <div class={`message message-${entry.kind === "user" ? "user" : "assistant"}`}>
       <div ref={host} style={{ display: "flow-root", minHeight: "1lh" }} />
+      {blocked && !error && <div class="inline-error">Scroll to load this message.</div>}
       {error && (
         <div class="inline-error">
           {error} <button onClick={() => update.current()}>Retry read</button>

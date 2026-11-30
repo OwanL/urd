@@ -7,7 +7,10 @@ import {
 import { MarkdownTextGenerations, type TrackedTextGeneration } from "./MarkdownTextGenerations.ts";
 import { MarkdownWindowSurface } from "./MarkdownWindowSurface.tsx";
 import { MarkdownGenerationHandoff } from "./windowing/MarkdownGenerationHandoff.ts";
-import type { MarkdownWindowAnchor } from "./windowing/MarkdownWindowGeometry.ts";
+import type {
+  MarkdownWindowAnchor,
+  MarkdownWindowDirection,
+} from "./windowing/MarkdownWindowGeometry.ts";
 import { anchorNearCursor } from "./windowing/MarkdownWindowPosition.ts";
 import { prepareInitialWindow } from "./windowing/MarkdownWindowPreparation.ts";
 import { refreshMarkdownWindow } from "./windowing/MarkdownWindowRefresh.ts";
@@ -15,7 +18,7 @@ import { refreshMarkdownWindow } from "./windowing/MarkdownWindowRefresh.ts";
 export type MarkdownTextRequest = MarkdownClientRequest;
 export type { MarkdownSavedSourcePosition } from "./MarkdownSourceMappings.ts";
 export interface MarkdownMessageViewCallbacks {
-  changed(restoredScrollTop?: number): void;
+  changed(restoredScrollTop: number | undefined, estimatedBytes: number, adjustment: number): void;
   error(error: unknown): void;
 }
 export type MarkdownPublication = "published" | "cancelled";
@@ -150,12 +153,15 @@ export class MarkdownMessageView {
     return anchor !== null && this.surface.restoreSource(anchor);
   }
 
-  // Called by the parent at a visible scroll edge; no listener, timer or polling is installed.
-  refreshWindow(): Promise<MarkdownRenderSnapshot | null> {
-    return this.updateWindow(false);
+  // Called by the parent while visible; only a visible or approaching gap starts a read.
+  refreshWindow(direction: MarkdownWindowDirection | null): Promise<MarkdownRenderSnapshot | null> {
+    return this.updateWindow(false, direction);
   }
 
-  private updateWindow(trimOnly: boolean): Promise<MarkdownRenderSnapshot | null> {
+  private updateWindow(
+    trimOnly: boolean,
+    movement: MarkdownWindowDirection | null = null,
+  ): Promise<MarkdownRenderSnapshot | null> {
     if (this.paused || this.disposed || !this.handoff) return Promise.resolve(null);
     const controller = new AbortController();
     this.mutationControllers.add(controller);
@@ -169,6 +175,7 @@ export class MarkdownMessageView {
         this.surface,
         {
           trimOnly,
+          movement,
           pieceCount: this.activeGeneration?.manifest.pieceCount,
           retainedPieceCount: this.retainedPieceCount,
         },
@@ -348,7 +355,7 @@ export class MarkdownMessageView {
     // resources get a bounded retry at the closed publication.
     const closed =
       generation !== null && (generation.source.isClosed || generation.source.finalOutputCommitted);
-    const restoredScrollTop = this.surface.publish(
+    const restoration = this.surface.publish(
       snapshot,
       anchor,
       generation?.imageLoader ?? null,
@@ -358,7 +365,11 @@ export class MarkdownMessageView {
     this.sourceMappings.prune(generation, snapshot);
     this.publicationVersion++;
     try {
-      this.callbacks.changed(restoredScrollTop);
+      this.callbacks.changed(
+        restoration?.top,
+        estimatedRetainedBytes(snapshot),
+        restoration?.adjustment ?? 0,
+      );
     } catch (error) {
       // A failed notification cannot roll back a successfully published surface.
       queueMicrotask(() => this.callbacks.error(error));
@@ -389,6 +400,15 @@ export class MarkdownMessageView {
     );
     return next;
   }
+}
+
+// Account for the projection and renderer copies, not the browser heap or server lease contents.
+function estimatedRetainedBytes(snapshot: MarkdownRenderSnapshot): number {
+  let bytes = 4096 + snapshot.pieces.size * 160 + snapshot.contexts.size * 192;
+  for (const piece of snapshot.pieces.values()) bytes += piece.text.length * 4;
+  for (const { values } of snapshot.contexts.values())
+    for (const value of Object.values(values)) bytes += value.length * 4;
+  return bytes;
 }
 
 function linkedController(signal: AbortSignal): { controller: AbortController; dispose(): void } {

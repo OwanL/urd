@@ -1,6 +1,8 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
+import { StoredUserImage } from "../../chat/user-images/StoredUserImage.tsx";
 import { RichMessageBody } from "../../chat/transcript/RichMessageBody.tsx";
+import { TranscriptResourceBudget } from "../../chat/TranscriptResourceBudget.ts";
 import type { TranscriptDisplay } from "../../chat/transcript/TranscriptDisplay.ts";
 import {
   MarkdownClient,
@@ -11,6 +13,8 @@ import {
   SyntheticMarkdownPageSource,
 } from "../markdown-rendering/MarkdownRenderFixture.ts";
 
+const longReply = location.hash === "#long-reply";
+const lineCount = 320;
 const entry = {
   executionId: "execution",
   entryId: "prompt",
@@ -24,7 +28,7 @@ const from = {
 } as const;
 const text = {
   from,
-  availableThrough: { ...from, utf8Offset: 19 },
+  availableThrough: { ...from, utf8Offset: longReply ? lineCount : 19 },
   isClosed: true,
   finalOutputCommitted: true,
 };
@@ -41,15 +45,39 @@ class FixtureClient extends MarkdownClient {
       open: async () => {
         const generation = `generation-${++opens}`;
         document.body.dataset.opens = String(opens);
-        const source = new SyntheticMarkdownPageSource(
-          [createMarkdownPiece(0, 0, "Example user prompt")],
-          [{ kind: "document", pieces: [0, 1] }],
-          { generation },
-        );
+        const source = longReply
+          ? new SyntheticMarkdownPageSource(
+              Array.from({ length: lineCount }, (_, id) =>
+                createMarkdownPiece(id, id + 2, `Line ${id}`),
+              ),
+              [
+                { kind: "document", children: [1, 1], pieces: [0, lineCount] },
+                { kind: "code", parent: 0, children: [2, lineCount], pieces: [0, lineCount] },
+                ...Array.from({ length: lineCount }, (_, id) => ({
+                  kind: "codeLine" as const,
+                  parent: 1,
+                  position: id,
+                  nextSibling: id + 1 < lineCount ? id + 3 : -1,
+                  pieces: [id, 1] as const,
+                })),
+              ],
+              { generation, piecePageSize: 80 },
+            )
+          : new SyntheticMarkdownPageSource(
+              [createMarkdownPiece(0, 0, "Example user prompt")],
+              [{ kind: "document", pieces: [0, 1] }],
+              { generation },
+            );
         const dispose = source.dispose.bind(source);
+        const readPieces = source.readPieces.bind(source);
         return Object.assign(source, {
+          readPieces: async (...args: Parameters<typeof readPieces>) => {
+            if (longReply)
+              document.body.dataset.forwardReads = String(source.pieceRequests.length + 1);
+            return readPieces(...args);
+          },
           source: text,
-          locateSource: async () => ({ generation, index: 0 }),
+          locateSource: async () => ({ generation, index: longReply ? lineCount - 1 : 0 }),
           sourceCursor: async () => from,
           dispose: async () => {
             dispose();
@@ -63,6 +91,11 @@ class FixtureClient extends MarkdownClient {
 
 const display: TranscriptDisplay = {
   MessageBody: RichMessageBody,
+  formattedBodies: new TranscriptResourceBudget({
+    retained: 24,
+    concurrent: 4,
+    estimatedBytes: 4 * 1024 * 1024,
+  }),
   retainedPieces: 100,
   retainedTabs: 0,
   release: () => {},
@@ -71,26 +104,39 @@ const display: TranscriptDisplay = {
 
 function Fixture() {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const [paused, setPaused] = useState(false);
   return (
-    <div
-      ref={setRoot}
-      data-scrollport
-      style={{ height: "300px", overflow: "auto", overflowAnchor: "none" }}
-    >
-      <div style={{ height: "500px" }} />
-      <div data-prompt>
-        <RichMessageBody
-          display={display}
-          root={root}
-          streamId="stream"
-          sessionId="session"
-          entry={entry}
-          text={text}
-          paused={false}
-        />
+    <>
+      <button onClick={() => setPaused(!paused)}>
+        {paused ? "Show transcript" : "Hide transcript"}
+      </button>
+      <div
+        hidden={paused}
+        ref={setRoot}
+        data-scrollport
+        style={{ height: "300px", overflow: "auto", overflowAnchor: "none" }}
+      >
+        <div style={{ height: "950px" }} />
+        <div data-prompt>
+          <RichMessageBody
+            display={display}
+            root={root}
+            streamId="stream"
+            sessionId="session"
+            entry={entry}
+            text={text}
+            paused={paused}
+          />
+          <StoredUserImage
+            sessionId="session"
+            image={{ imageId: "image", width: 24, height: 24 }}
+            root={root}
+            paused={paused}
+          />
+        </div>
+        <div style={{ height: "850px" }} />
       </div>
-      <div style={{ height: "500px" }} />
-    </div>
+    </>
   );
 }
 

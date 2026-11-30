@@ -31,6 +31,9 @@ internal sealed class InstructionResourceCatalogWatch : IDisposable {
       }
 
       var tree = watch.Add(directory, "*", recursive: true, lost);
+      // Windows buffers all subtree changes before managed path filtering can see them.
+      if (OperatingSystem.IsWindows())
+        tree.InternalBufferSize = 64 * 1024;
       tree.NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName;
       tree.Created += (_, args) => changed(args.FullPath, null);
       tree.Deleted += (_, args) => changed(args.FullPath, null);

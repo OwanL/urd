@@ -4,6 +4,9 @@ namespace Urd.Core.Context;
 // waits when a cold root has no persisted rows and its in-flight scan has matched nothing yet.
 internal sealed class InstructionResourceCatalog : IAsyncDisposable {
   private const int maxPendingPaths = 4096;
+  private const int recoveryQuietMilliseconds = 1500;
+  private const int maxRecoveryWaitMilliseconds = 15000;
+  private const int recoveryStreakResetMilliseconds = 30000;
   private static readonly StringComparer pathNames = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
   private static readonly StringComparison pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
@@ -144,9 +147,9 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
       while (true) {
         cancellation.ThrowIfCancellationRequested();
         if (reconcile) {
-          // Recovery is coalesced. A watcher which keeps failing leaves the root to settle
-          // on its last reconcile instead of rescanning for every request.
-          ResetWatch(root, tryWatching: attempts++ < 2);
+          // Reopen coverage after the burst settles. A watcher that fails again during the
+          // same update gets one further attempt before falling back to an on-demand scan.
+          await ResetWatchAsync(root, tryWatching: attempts++ < 2, cancellation);
           try {
             baseline = new(await ScanAsync(root.Path, path => BufferMatch(root, path), cancellation), pathNames);
             lock (gate) {
@@ -256,7 +259,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
   // A cold scan publishes each match as fd reports it, so early callers serve partial results.
   private void BufferMatch(Root root, string path) {
     lock (gate) {
-      if (root.Retired.Task.IsCompleted)
+      if (root.Retired.Task.IsCompleted || root.Lost)
         return;
       if (root.Buffer.Add(path))
         root.FirstBatch?.TrySetResult();
@@ -300,14 +303,22 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
     return false;
   }
 
-  private void ResetWatch(Root root, bool tryWatching) {
+  private async Task ResetWatchAsync(Root root, bool tryWatching, CancellationToken cancellation) {
     IDisposable? previous;
     long generation;
-    lock (gate) {
-      if (root.Retired.Task.IsCompleted)
-        return;
-      previous = DetachWatch(root);
-      generation = root.Generation;
+    while (true) {
+      int delay;
+      lock (gate) {
+        if (root.Retired.Task.IsCompleted)
+          return;
+        delay = RecoveryDelay(root);
+        if (delay == 0) {
+          previous = DetachWatch(root);
+          generation = root.Generation;
+          break;
+        }
+      }
+      await Task.Delay(delay, cancellation);
     }
     previous?.Dispose();
 
@@ -336,17 +347,39 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
     return previous;
   }
 
+  private static int RecoveryDelay(Root root) {
+    if (!root.Lost)
+      return 0;
+
+    long now = Environment.TickCount64;
+    long quietPeriod = root.LastLossActivity + recoveryQuietMilliseconds - now;
+    long backoff = root.LostAt + (recoveryQuietMilliseconds << (root.LossStreak - 1)) - now;
+    long remaining = root.LostAt + maxRecoveryWaitMilliseconds - now;
+    // Keep the coalescing window bounded even if the subtree never goes quiet.
+    return (int)Math.Clamp(Math.Min(Math.Max(quietPeriod, backoff), remaining), 0, maxRecoveryWaitMilliseconds);
+  }
+
   private void Notify(Root root, long generation, string? path, string? renamedTo) {
     lock (gate) {
-      if (root.Retired.Task.IsCompleted || root.Generation != generation || root.Lost)
+      if (root.Retired.Task.IsCompleted || root.Generation != generation)
         return;
+      if (root.Lost) {
+        root.LastLossActivity = Environment.TickCount64;
+        return;
+      }
       if (path is not null)
         QueuePath(root, path);
       if (renamedTo is not null)
         QueuePath(root, renamedTo);
       if (path is null || root.Pending.Count > maxPendingPaths) {
+        long now = Environment.TickCount64;
+        root.LossStreak = now - root.LostAt < recoveryStreakResetMilliseconds ? Math.Min(4, root.LossStreak + 1) : 1;
+        root.LostAt = root.LastLossActivity = now;
         root.Lost = true;
         root.Pending.Clear();
+        root.Buffer.Clear();
+        root.FirstBatch?.TrySetResult();
+        root.FirstBatch = new(TaskCreationOptions.RunContinuationsAsynchronously);
       }
       if (root.Work is null && (root.Lost || root.Pending.Count != 0))
         Start(root, debounce: true);
@@ -442,6 +475,9 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
     internal IDisposable? Watch;
     internal Task? Work;
     internal long Generation;
+    internal long LastLossActivity;
+    internal long LostAt;
+    internal int LossStreak;
     internal bool Ready;
     internal bool SnapshotKnown;
     internal bool Lost;

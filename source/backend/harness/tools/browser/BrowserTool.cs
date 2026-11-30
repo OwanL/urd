@@ -19,9 +19,12 @@ internal sealed partial class BrowserTool(BrowserHost host) : HarnessTool {
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => """
     Drive this session's pages in shared headless Chromium. The user can watch or interact with
-    the same live page via Join browser in chat. For sign-in, MFA, CAPTCHA, or another step the user
-    needs to do, use ask_user in the primary session: tell them to click Open browser, do the step
-    there (enter secrets on the page, not in chat), and reply when done. Wait without acting on
+    the same live page via Join browser in chat. When the task calls for sign-in, use
+    fill_saved_login with the exact https origin of the intended site on the selected page. It fills
+    a saved login without submitting; click sign-in separately if appropriate. If filling is unavailable,
+    no login is saved, or for MFA, CAPTCHA, or another step the user needs to do, use ask_user in
+    the primary session: tell them to click Open browser, do the step there (enter secrets on the
+    page, not in chat), and reply when done. Wait without acting on
     the page, then take a fresh snapshot. In a subagent, use ask_agent to notify the parent;
     if the parent is blocked on your delegation, report the blocker instead. Never bypass bot
     detection or access controls.
@@ -55,7 +58,8 @@ internal sealed partial class BrowserTool(BrowserHost host) : HarnessTool {
       "properties": {
         "action": { "type": "string",
           "enum": ["navigate", "snapshot", "click", "type", "fill_form", "hover", "press",
-            "select", "back", "tabs", "screenshot", "click_at", "wait", "upload", "dialog", "evaluate"] },
+            "select", "back", "tabs", "screenshot", "click_at", "wait", "upload", "dialog", "evaluate", "fill_saved_login"] },
+        "origin": { "type": "string", "description": "Exact https origin of the site intended for saved-login filling" },
         "url": { "type": "string", "description": "Absolute http(s) address to open" },
         "new_tab": { "type": "boolean", "description": "Navigate in a new page instead of the active one" },
         "ref": { "type": "string", "description": "Element identifier [ref=eN] from a snapshot or diff; optional subtree root for snapshot" },
@@ -112,6 +116,7 @@ internal sealed partial class BrowserTool(BrowserHost host) : HarnessTool {
       case "click": return await ClickAsync(context.SessionId, arguments, cancellation).ConfigureAwait(false);
       case "type": return await TypeAsync(context.SessionId, arguments, cancellation).ConfigureAwait(false);
       case "fill_form": return await FillFormAsync(context.SessionId, arguments, cancellation).ConfigureAwait(false);
+      case "fill_saved_login": return await FillSavedLoginAsync(context.SessionId, arguments, cancellation).ConfigureAwait(false);
       case "hover": return await HoverAsync(context.SessionId, arguments, cancellation).ConfigureAwait(false);
       case "press": return await PressAsync(context.SessionId, arguments, cancellation).ConfigureAwait(false);
       case "select": return await SelectAsync(context.SessionId, arguments, cancellation).ConfigureAwait(false);
@@ -132,6 +137,33 @@ internal sealed partial class BrowserTool(BrowserHost host) : HarnessTool {
     BrowserPage<IPage> page = host.Pages.Selected(owner)
         ?? throw new InvalidOperationException("No page is open for this session; use the navigate action.");
     return (page, BrowserInteraction.For(page.Page));
+  }
+
+  private async Task<ToolOutput> FillSavedLoginAsync(Guid owner, JsonElement arguments, CancellationToken cancellation) {
+    cancellation.ThrowIfCancellationRequested();
+    string origin = Require(arguments, "origin");
+    if (BrowserLoginOrigin.FromUrl(origin) != origin)
+      throw new ArgumentException("origin must be an exact https origin (without a path, query or fragment).");
+    (BrowserPage<IPage> page, BrowserInteraction interaction) = Current(owner);
+    host.Touch(owner, page.Id);
+    string status;
+    if (BrowserLoginOrigin.FromUrl(page.Page.Url) != origin)
+      status = "site-changed";
+    else if (interaction.PendingDialog is not null || host.SavedLoginFill is null)
+      status = "unavailable";
+    else {
+      try {
+        status = await host.SavedLoginFill.FillAsync(page.Page, origin, cancellation).ConfigureAwait(false);
+      } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
+        throw;
+      } catch (Exception) {
+        // Provider and browser exceptions can contain page values; never expose them.
+        status = "unavailable";
+      }
+    }
+    if (status is not ("filled" or "not-saved" or "no-form" or "site-changed" or "unavailable"))
+      status = "unavailable";
+    return new ToolOutput(status, []);
   }
 
   private async Task<ToolOutput> NavigateAsync(Guid owner, JsonElement arguments, CancellationToken cancellation) {

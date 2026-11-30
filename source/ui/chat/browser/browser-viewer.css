@@ -326,6 +326,7 @@
   z-index: 3;
 }
 .browser-saved-login-menu,
+.browser-saved-login-prompt,
 .browser-saved-login-notice {
   position: absolute;
   top: 100%;
@@ -356,6 +357,32 @@
 }
 .browser-saved-login-menu button:hover,
 .browser-saved-login-menu button:focus-visible {
+  background: var(--surface-hover);
+}
+.browser-saved-login-prompt {
+  display: grid;
+  gap: 8px;
+  min-width: 190px;
+  padding: 10px;
+}
+.browser-saved-login-origin {
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+.browser-saved-login-actions {
+  display: flex;
+  gap: 6px;
+}
+.browser-saved-login-actions button {
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.browser-saved-login-actions button:hover,
+.browser-saved-login-actions button:focus-visible {
   background: var(--surface-hover);
 }
 .browser-saved-login-notice {

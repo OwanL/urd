@@ -124,7 +124,8 @@ internal static class Program {
           tools, preferences, new ModelSelector(providers), mcp);
       if (installBitwarden)
         await bitwarden.InitializeAsync(stopping);
-      manager.ConfigureBrowser(options.DataRoot, bitwarden.ActiveExtensionPath);
+      IBrowserLoginStore? logins = OperatingSystem.IsWindows() ? new WindowsBrowserLoginStore(options.DataRoot) : null;
+      manager.ConfigureBrowser(options.DataRoot, bitwarden.ActiveExtensionPath, logins is null ? null : new BrowserLoginFill(logins));
       eventHub = new SessionEventHub(manager);
       // Initial local limits reuse the exercised workload; transient parser memory is separate.
       markdown = createMarkdown?.Invoke() ?? new MessageMarkdownService(new(
@@ -132,7 +133,6 @@ internal static class Program {
           PendingKeys: 32, Leases: 64, SmallMessageUtf8Bytes: 16 * 1024));
       manager.SessionClosed += markdown.CloseSession;
       var lanAccess = new LanAccess();
-      IBrowserLoginStore? logins = OperatingSystem.IsWindows() ? new WindowsBrowserLoginStore(options.DataRoot) : null;
       app = CreateApplication([IPAddress.Loopback], options.Port, manager, providers, eventHub, markdown, preferences, store,
           () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, lan: false, logins);
       app.MapMcpConnections(mcp);

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.WebSockets;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -40,6 +41,7 @@ public sealed class BrowserLoginRoutesTests {
     var lan = new LanAccess();
     lan.Replace([IPAddress.Parse(lanHost)]);
     app.Use(next => new LocalBrowserGate(next, () => address, lan).InvokeAsync);
+    app.UseWebSockets();
     app.MapBrowserViewer(sessions, () => address, logins);
     await app.StartAsync(cancellation);
     address = new Uri(app.Urls.Single());
@@ -101,21 +103,86 @@ public sealed class BrowserLoginRoutesTests {
       Assert.False(await page.EvaluateAsync<bool>("() => !!window.submitted").WaitAsync(cancellation));
       await Check("forget", "forgotten");
       await Check("fill", "not-saved");
+
+      using var viewer = new ClientWebSocket();
+      viewer.Options.Proxy = null;
+      viewer.Options.SetRequestHeader("Origin", address.GetLeftPart(UriPartial.Authority));
+      var viewAddress = new UriBuilder(new Uri(address, $"/browser-view/{owner}/{tab.Id}")) { Scheme = "ws" }.Uri;
+      await viewer.ConnectAsync(viewAddress, cancellation);
+      byte[] buffer = new byte[1024];
+      WebSocketReceiveResult frame = await viewer.ReceiveAsync(new ArraySegment<byte>(buffer), cancellation);
+      Assert.Equal(WebSocketMessageType.Binary, frame.MessageType);
+
+      const string landing = "https://landing.example.test/";
+      await page.GotoAsync(site + "/sign-in").WaitAsync(cancellation);
+      await page.EvaluateAsync("""
+        landing => { document.querySelector('form').onsubmit = event => {
+          event.preventDefault();
+          location.assign(landing);
+        }; }
+        """, landing).WaitAsync(cancellation);
+      await user.FillAsync(dummyUser).WaitAsync(cancellation);
+      await password.FillAsync(dummyPassword).WaitAsync(cancellation);
+      await page.GetByRole(AriaRole.Button, new() { Name = "Sign in" }).ClickAsync().WaitAsync(cancellation);
+      await page.WaitForURLAsync(landing).WaitAsync(cancellation);
+
+      Guid saveOffer = await PromptAsync("save");
+      using (var request = new HttpRequestMessage(HttpMethod.Get, $"/api/sessions/{owner}/browser")) {
+        request.Headers.Host = lanAddress.Authority;
+        using HttpResponseMessage response = await http.SendAsync(request, cancellation);
+        response.EnsureSuccessStatusCode();
+        using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
+        Assert.Equal(JsonValueKind.Null,
+            Assert.Single(payload.RootElement.GetProperty("pages").EnumerateArray()).GetProperty("loginPrompt").ValueKind);
+      }
+      Assert.Null(logins.Read(site));
+      await Check("save-prompt", "prompt-expired", "https://landing.example.test", saveOffer);
+      await Check("save-prompt", "saved", promptId: saveOffer);
+      await Check("save-prompt", "prompt-expired", promptId: saveOffer);
+      Assert.Equal(new BrowserLogin(dummyUser, dummyPassword), logins.Read(site));
+      Assert.Null(logins.Read("https://landing.example.test"));
+
+      await page.GotoAsync(site + "/sign-in").WaitAsync(cancellation);
+      await password.ClickAsync().WaitAsync(cancellation);
+      Guid fillOffer = await PromptAsync("fill");
+      await Check("dismiss-prompt", "dismissed", promptId: fillOffer);
+      await Check("dismiss-prompt", "prompt-expired", promptId: fillOffer);
+      Assert.Equal("", await password.InputValueAsync().WaitAsync(cancellation));
+      await Check("fill", "filled");
+      Assert.Equal(dummyPassword, await password.InputValueAsync().WaitAsync(cancellation));
     } finally {
       logins.Forget(site);
     }
 
-    async Task<HttpResponseMessage> Send(Guid session, string action, string origin, string? viewerOrigin = null, string? host = null) {
+    async Task<Guid> PromptAsync(string kind) {
+      using var promptDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+      promptDeadline.CancelAfter(TimeSpan.FromSeconds(5));
+      while (true) {
+        using JsonDocument payload = await http.GetFromJsonAsync<JsonDocument>($"/api/sessions/{owner}/browser", promptDeadline.Token)
+            ?? throw new InvalidOperationException("Missing viewer response.");
+        JsonElement prompt = Assert.Single(payload.RootElement.GetProperty("pages").EnumerateArray()).GetProperty("loginPrompt");
+        if (prompt.ValueKind == JsonValueKind.Object) {
+          Assert.Equal(kind, prompt.GetProperty("kind").GetString());
+          Assert.Equal(site, prompt.GetProperty("origin").GetString());
+          Assert.Equal(3, prompt.EnumerateObject().Count());
+          return prompt.GetProperty("id").GetGuid();
+        }
+        await Task.Delay(50, promptDeadline.Token);
+      }
+    }
+
+    async Task<HttpResponseMessage> Send(Guid session, string action, string origin, string? viewerOrigin = null,
+        string? host = null, Guid? promptId = null) {
       using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/sessions/{session}/browser/{tab.Id}/login") {
-        Content = JsonContent.Create(new { action, origin })
+        Content = JsonContent.Create(new { action, origin, promptId })
       };
       request.Headers.Host = host;
       request.Headers.Add("Origin", viewerOrigin ?? address.GetLeftPart(UriPartial.Authority));
       return await http.SendAsync(request, cancellation);
     }
 
-    async Task Check(string action, string expected, string origin = site) {
-      using HttpResponseMessage response = await Send(owner, action, origin);
+    async Task Check(string action, string expected, string origin = site, Guid? promptId = null) {
+      using HttpResponseMessage response = await Send(owner, action, origin, promptId: promptId);
       response.EnsureSuccessStatusCode();
       using JsonDocument payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
       JsonProperty status = Assert.Single(payload.RootElement.EnumerateObject());

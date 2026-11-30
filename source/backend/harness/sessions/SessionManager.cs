@@ -33,10 +33,11 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   // Configure before publishing session routes or creating sessions.
   public void ConfigureBrowser(string dataRoot) => ConfigureBrowser(dataRoot, bitwardenExtensionPath: null);
 
-  internal void ConfigureBrowser(string dataRoot, string? bitwardenExtensionPath) {
+  internal void ConfigureBrowser(string dataRoot, string? bitwardenExtensionPath, IBrowserLoginFill? savedLoginFill = null) {
     if (BrowserHost is not null)
       throw new InvalidOperationException("Browser is already configured.");
-    BrowserHost = new BrowserHost(dataRoot, sessionId => HasPendingUserQuestionAsync(sessionId), bitwardenExtensionPath);
+    BrowserHost = new BrowserHost(dataRoot, sessionId => HasPendingUserQuestionAsync(sessionId), bitwardenExtensionPath,
+        savedLoginFill: savedLoginFill);
     BrowserHost.Changed += OnBrowserChanged;
   }
 

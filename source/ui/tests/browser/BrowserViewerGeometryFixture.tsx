@@ -10,14 +10,57 @@ import "../../chat/chat.css";
 import "../../chat/transcript/transcript.css";
 import "../../chat/composer/composer.css";
 
+function fixturePages() {
+  const hash = location.hash;
+  if (hash === "#bitwarden-empty") return [];
+  if (hash.startsWith("#login-prompt")) {
+    const kind = hash === "#login-prompt-fill" || hash === "#login-prompt-stale" ? "fill" : "save";
+    const targetOrigin =
+      hash === "#login-prompt-stale" ? "https://stale.example" : "https://target.example";
+    return [
+      {
+        id: "first",
+        ownerId: "owner",
+        title: "Example",
+        url: "https://example.com",
+        active: true,
+      },
+      {
+        id: "target",
+        ownerId: "owner",
+        title: "Target",
+        url: "https://target.example",
+        active: false,
+        loginPrompt: { id: "prompt-1", kind, origin: targetOrigin },
+      },
+    ];
+  }
+  return [
+    {
+      id: "page",
+      ownerId: "owner",
+      title: "Example",
+      url: "https://example.com",
+      active: true,
+    },
+  ];
+}
+
 window.fetch = async (input, init) => {
   if (String(input).endsWith("/login")) {
-    (window as unknown as { loginRequest: unknown }).loginRequest = {
+    const request = {
       url: String(input),
       method: init?.method,
       body: JSON.parse(String(init?.body)),
     };
-    return Response.json({ status: "filled" });
+    const fixture = window as unknown as { loginRequests: unknown[]; loginRequest: unknown };
+    fixture.loginRequests ??= [];
+    fixture.loginRequests.push(request);
+    fixture.loginRequest = request;
+    const action = (request.body as { action: string }).action;
+    return Response.json({
+      status: action === "dismiss-prompt" ? "dismissed" : action === "fill" ? "filled" : "saved",
+    });
   }
   if (init?.method === "DELETE") return new Response(null, { status: 204 });
   const body =
@@ -25,19 +68,9 @@ window.fetch = async (input, init) => {
       ? { id: "vault", ownerId: "session", title: "Bitwarden", url: "", active: false }
       : {
           bitwarden: location.hash.startsWith("#bitwarden"),
-          savedLogins: location.hash.startsWith("#saved-login"),
-          pages:
-            location.hash === "#bitwarden-empty"
-              ? []
-              : [
-                  {
-                    id: "page",
-                    ownerId: "owner",
-                    title: "Example",
-                    url: "https://example.com",
-                    active: true,
-                  },
-                ],
+          savedLogins:
+            location.hash.startsWith("#saved-login") || location.hash.startsWith("#login-prompt"),
+          pages: fixturePages(),
         };
   return Response.json(body);
 };

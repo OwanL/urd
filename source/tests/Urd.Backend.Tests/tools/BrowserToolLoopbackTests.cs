@@ -22,6 +22,55 @@ public sealed class BrowserToolLoopbackTests {
   private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(30);
 
   [Fact]
+  public async Task FillSavedLoginUsesTheSelectedOwnersPageAndCanonicalHttpsOrigin() {
+    var fill = new RecordingLoginFill("filled");
+    await using Sandbox sandbox = await Sandbox.StartAsync(fill);
+    Guid owner = Guid.NewGuid();
+    Guid otherOwner = Guid.NewGuid();
+    const string loginUrl = "https://login.example.test:443/sign-in";
+    IPage page = await sandbox.NavigateToHttpsAsync(owner, loginUrl);
+    IPage otherPage = await sandbox.NavigateToHttpsAsync(otherOwner, "https://other.example.test/sign-in");
+
+    ToolOutput result = await sandbox.CallAsync(owner, "fill_saved_login", ("origin", "https://login.example.test"));
+
+    Assert.Equal("filled", result.Text);
+    Assert.Same(page, Assert.Single(fill.Pages));
+    Assert.Equal("https://login.example.test", Assert.Single(fill.Origins));
+    Assert.DoesNotContain(loginUrl, result.Text);
+    Assert.DoesNotContain("other.example.test", result.Text);
+    Assert.NotSame(otherPage, fill.Pages[0]);
+  }
+
+  [Fact]
+  public async Task FillSavedLoginReturnsOnlyTheServiceStatusWithoutCapturingPageContent() {
+    var fill = new RecordingLoginFill("not-saved");
+    await using Sandbox sandbox = await Sandbox.StartAsync(fill);
+    Guid owner = Guid.NewGuid();
+    await sandbox.NavigateToHttpsAsync(owner, "https://login.example.test/sign-in");
+
+    ToolOutput result = await sandbox.CallAsync(owner, "fill_saved_login", ("origin", "https://login.example.test"));
+
+    Assert.Equal("not-saved", result.Text);
+    Assert.DoesNotContain("sign-in page marker", result.Text);
+    Assert.DoesNotContain("https://login.example.test", result.Text);
+    Assert.Single(fill.Pages);
+  }
+
+  [Fact]
+  public async Task FillSavedLoginRejectsMismatchedOriginWithoutCallingTheFillService() {
+    var fill = new RecordingLoginFill("filled");
+    await using Sandbox sandbox = await Sandbox.StartAsync(fill);
+    Guid owner = Guid.NewGuid();
+    await sandbox.NavigateToHttpsAsync(owner, "https://login.example.test/sign-in");
+
+    ToolOutput result = await sandbox.CallAsync(owner, "fill_saved_login", ("origin", "https://other.example.test"));
+
+    Assert.Equal("site-changed", result.Text);
+    Assert.Empty(fill.Pages);
+    Assert.Empty(fill.Origins);
+  }
+
+  [Fact]
   public async Task RefClickActsAndReturnsSnapshotAfterTheAction() {
     await using Sandbox sandbox = await Sandbox.StartAsync();
     Guid owner = Guid.NewGuid();
@@ -1066,7 +1115,7 @@ public sealed class BrowserToolLoopbackTests {
     public BrowserTool Tool { get; private set; } = null!;
     public LoopbackSite Site { get; private set; } = null!;
 
-    public static async Task<Sandbox> StartAsync() {
+    public static async Task<Sandbox> StartAsync(IBrowserLoginFill? savedLoginFill = null) {
       Sandbox sandbox = new(Path.Combine(Path.GetTempPath(), "urd-browser-tests", Guid.NewGuid().ToString("N")));
       Directory.CreateDirectory(sandbox.profileRoot);
       sandbox.Site = new LoopbackSite();
@@ -1187,7 +1236,7 @@ public sealed class BrowserToolLoopbackTests {
         </body></html>
         """);
       sandbox.host = new BrowserHost(sandbox.profileRoot, _ => Task.FromResult(false),
-          browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
+          browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), savedLoginFill: savedLoginFill);
       sandbox.Tool = new BrowserTool(sandbox.host);
       // Provisioning surfaces here, before any assertion, on the machine's first run.
       Guid warmingOwner = Guid.NewGuid();
@@ -1218,6 +1267,17 @@ public sealed class BrowserToolLoopbackTests {
 
     public Task<BrowserPage<IPage>> OpenPageAsync(Guid owner) =>
         host.OpenAsync(owner, CancellationToken.None).WaitAsync(StepTimeout);
+
+    public async Task<IPage> NavigateToHttpsAsync(Guid owner, string url) {
+      IPage page = (await OpenPageAsync(owner)).Page;
+      await page.RouteAsync("**/*", route => route.FulfillAsync(new() {
+        Status = 200,
+        ContentType = "text/html",
+        Body = "<h1>sign-in page marker</h1>"
+      }));
+      await CallAsync(owner, "navigate", ("url", url));
+      return page;
+    }
 
     // Direct page access, bypassing the tool's drains, for arming page state between tool calls.
     public IPage PageOf(Guid owner) =>
@@ -1268,6 +1328,18 @@ public sealed class BrowserToolLoopbackTests {
       ToolOutput result = await CallAsync(owner, "evaluate", ("expression", "document.getElementById('out').textContent"));
       Assert.StartsWith("Evaluated: \"", result.Text);
       return result.Text["Evaluated: ".Length..].Split('\n')[0].Trim('"');
+    }
+  }
+
+  private sealed class RecordingLoginFill(string status) : IBrowserLoginFill {
+    public List<IPage> Pages { get; } = [];
+    public List<string> Origins { get; } = [];
+
+    public Task<string> FillAsync(IPage page, string origin, CancellationToken cancellation) {
+      cancellation.ThrowIfCancellationRequested();
+      Pages.Add(page);
+      Origins.Add(origin);
+      return Task.FromResult(status);
     }
   }
 

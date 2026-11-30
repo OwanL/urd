@@ -6,6 +6,7 @@ export interface BrowserPage {
   title: string;
   url: string;
   active: boolean;
+  loginPrompt?: { id: string; kind: "save" | "fill"; origin: string } | null;
 }
 
 export type BrowserPageCommand =

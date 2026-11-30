@@ -115,7 +115,7 @@ export function ChatTabs({
   async function closeTab(id: string) {
     const closingTab = document.getElementById(`tab-${id}`);
     closingTab?.focus({ preventScroll: true });
-    await onClose(id);
+    const closing = onClose(id);
     requestAnimationFrame(() => {
       if (closingTab?.isConnected || document.activeElement !== document.body) return;
       const selected = drag.strip.current?.querySelector<HTMLButtonElement>(
@@ -123,6 +123,7 @@ export function ChatTabs({
       );
       (selected ?? emptyFocusTarget.current)?.focus({ preventScroll: true });
     });
+    await closing;
   }
   const activeTitle = tabs.find((tab) => tab.id === activeId)?.title;
   useLayoutEffect(() => {

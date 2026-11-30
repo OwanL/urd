@@ -16,9 +16,12 @@ internal sealed class ProviderRequests(
   private readonly List<ProviderRequest> requests = [];
 
   internal async Task<T> RunRequestAsync<T>(Guid connectionId,
-      Func<ProviderState, CancellationToken, Task<T>> operation, CancellationToken cancellationToken) {
+      Func<ProviderState, CancellationToken, Task<T>> operation, CancellationToken cancellationToken,
+      long? expectedGeneration = null) {
     var (request, generation) = await BeginRequestAsync(connectionId, cancellationToken);
     try {
+      if (expectedGeneration is not null && generation != expectedGeneration)
+        throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
       ProviderState state = await getCredentials(connectionId, generation, request.Cancellation.Token);
       request.Cancellation.Token.ThrowIfCancellationRequested();
       T result = await operation(state, request.Cancellation.Token);

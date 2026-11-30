@@ -92,8 +92,11 @@ export function noticeText(notice: ProviderSettingsNotice): string | null {
     return `Local credentials ${localCredentialsCleared ? "cleared" : "not confirmed cleared"}. Remote revocation: ${remoteRevocation}.`;
   }
 
-  if (notice.outcome === "rejected" && notice.errorCode === "copilotNotConfigured")
-    return copilotConfigurationMessage;
+  if (notice.outcome === "rejected") {
+    if (notice.errorCode === "copilotNotConfigured") return copilotConfigurationMessage;
+    if (notice.errorCode === "planAccessDenied")
+      return "The provider denied access to its model list.";
+  }
 
   const label = operationLabels[notice.operation];
   const detail = notice.httpStatus === undefined ? "" : ` (HTTP ${notice.httpStatus})`;

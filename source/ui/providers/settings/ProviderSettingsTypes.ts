@@ -63,7 +63,7 @@ export type ProviderSettingsNotice =
       readonly operation: ProviderSettingsOperation;
       readonly outcome: "rejected";
       readonly httpStatus?: number;
-      readonly errorCode?: "copilotNotConfigured";
+      readonly errorCode?: "copilotNotConfigured" | "planAccessDenied";
     }
   | {
       readonly operation: ProviderSettingsOperation;

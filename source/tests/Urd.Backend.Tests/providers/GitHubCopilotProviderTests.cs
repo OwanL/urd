@@ -335,6 +335,97 @@ public sealed class GitHubCopilotProviderTests {
   }
 
   [Fact]
+  public async Task RefreshedEndpointDiscardsPreviousHealth() {
+    const string githubToken = "synthetic-github-access";
+    const string refreshedToken = "tid=fixture;proxy-ep=proxy.business.githubcopilot.com;example";
+    long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var handler = new ControlledProviderHandler((request, _) => {
+      if (request.RequestUri!.Host == "api.github.com")
+        return Task.FromResult(Reply($$"""{"token":"{{refreshedToken}}","expires_at":{{expiresAt}}}""", "application/json"));
+      if (request.Method == HttpMethod.Get)
+        return Task.FromResult(Reply(Catalog, "application/json"));
+      return Task.FromResult(Reply(ProviderModelStreams.Responses(model: "fixture-responses"), "text/event-stream", request));
+    });
+    var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
+        copilotClientId: ClientId);
+    try {
+      ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
+      store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
+          new(null, AccessToken, githubToken, null, DateTimeOffset.UtcNow.AddHours(1), []));
+      await manager.RefreshModelCatalogAsync(connection.Id);
+      using IChatClient client = manager.CreateChatClient(connection, LlmApi.OpenAIResponses);
+      await ReadAsync(client, "fixture-responses");
+      Assert.NotNull(manager.ReadHealth(connection.Id).LastUsefulProgressAt);
+      ProviderState state = store.Providers.Get(connection.Id);
+      Assert.True(store.Providers.SaveRefresh(connection.Id, state.Generation, state.CredentialVersion,
+          state.Credentials! with { ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1) }));
+      await manager.RefreshModelCatalogAsync(connection.Id);
+      Assert.Null(manager.ReadHealth(connection.Id).LastUsefulProgressAt);
+    } finally {
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+      manager.Dispose();
+    }
+  }
+
+  [Fact]
+  public async Task EndpointRefreshReleasesQueuedInferenceToNewHealth() {
+    const string githubToken = "synthetic-github-access";
+    const string refreshedToken = "tid=fixture;proxy-ep=proxy.business.githubcopilot.com;example";
+    long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+    int inferenceCalls = 0;
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var handler = new ControlledProviderHandler((request, _) => {
+      if (request.RequestUri!.Host == "api.github.com")
+        return Task.FromResult(Reply($$"""{"token":"{{refreshedToken}}","expires_at":{{expiresAt}}}""", "application/json"));
+      if (request.Method == HttpMethod.Get)
+        return Task.FromResult(Reply(Catalog, "application/json"));
+      if (Interlocked.Increment(ref inferenceCalls) == 1) {
+        var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests) { RequestMessage = request };
+        limited.Headers.TryAddWithoutValidation("Retry-After", "60");
+        return Task.FromResult(limited);
+      }
+      Assert.Equal("api.business.githubcopilot.com", request.RequestUri.Host);
+      return Task.FromResult(Reply(ProviderModelStreams.Responses(model: "fixture-responses"), "text/event-stream", request));
+    });
+    var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
+        copilotClientId: ClientId);
+    try {
+      ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
+      store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
+          new(null, AccessToken, githubToken, null, DateTimeOffset.UtcNow.AddHours(1), []));
+      await manager.RefreshModelCatalogAsync(connection.Id);
+      using IChatClient client = manager.CreateChatClient(connection, LlmApi.OpenAIResponses);
+      Task<List<ChatResponseUpdate>> inference = ReadAsync(client, "fixture-responses");
+      await WaitForQueueAsync(manager, connection.Id).WaitAsync(TestTimeout);
+      ProviderState state = store.Providers.Get(connection.Id);
+      Assert.True(store.Providers.SaveRefresh(connection.Id, state.Generation, state.CredentialVersion,
+          state.Credentials! with { ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1) }));
+      await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      try {
+        await inference.WaitAsync(TestTimeout);
+        Assert.Equal(2, inferenceCalls);
+        Assert.NotNull(manager.ReadHealth(connection.Id).LastUsefulProgressAt);
+      } catch (ProviderOperationException failure) when (failure.Failure == ProviderFailure.ConnectionChanged) {
+        // The new endpoint invalidates the catalog before its refresh can complete.
+        Assert.Equal(1, inferenceCalls);
+      }
+      Assert.Equal(0, manager.ReadHealth(connection.Id).WaitingCount);
+    } finally {
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+      manager.Dispose();
+    }
+  }
+
+  private static async Task WaitForQueueAsync(ProviderManager manager, Guid connectionId) {
+    using var timeout = new CancellationTokenSource(TestTimeout);
+    while (manager.ReadHealth(connectionId).WaitingCount != 1)
+      await Task.Delay(10, timeout.Token);
+  }
+
+  [Fact]
   public async Task DirectGrantCredentialsFromTheOldRouteRequireSignInWithoutRequests() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);

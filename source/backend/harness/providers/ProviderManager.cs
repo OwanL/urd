@@ -500,6 +500,8 @@ public sealed class ProviderManager : IDisposable {
       using var held = await gate.AcquireAsync();
       if (!storage.SaveRefresh(id, state.Generation, state.CredentialVersion, credentials, endpointChanged))
         throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
+      if (endpointChanged || !state.Credentials!.Scopes.ToHashSet(StringComparer.Ordinal).SetEquals(credentials.Scopes))
+        requests.InvalidateHealth(id);
       completion.TrySetResult(storage.Get(id));
     } catch (Exception failure) {
       // A lost refresh acknowledgement may have rotated the remote token; require explicit recovery.

@@ -141,14 +141,15 @@ action visible. A small chevron expands long previews on request; claimed inputs
 Removal never stops active work. With an empty composer, an eligible idle conversation offers Continue
 instead of Send, without adding a user message. Continue journals its exact operation before dispatch;
 reload checks receipts, and an
-uncertain result offers explicit check/retry without clearing a newer draft. Stop cancels the
-active run and its pending input. The composer keeps its model
+uncertain result offers explicit check/retry without clearing a newer draft. The backend's Stop
+command interrupts an active unpaused tree; pending input survives. Stop on a paused tree is
+terminal. The composer keeps its model
 and reasoning pickers and one play/stop control visible on one row at every width. Idle Play sends
 a draft or invokes an eligible Continue; an initial empty chat cannot start. Active work always
 shows Stop, including while typing a steering message. A filled square means agent work; an
 outlined square means the execution is parked waiting for background tools. The distinction comes
 from the same snapshot as the execution identity, not a separately delivered tab status. Stop
-cancels the execution and its owned tools, not just the currently visible activity. Starting and
+signals cancellation for the whole tree, not just the currently visible activity. Starting and
 stopping acknowledge pending work with a disabled square; stopping is not completion. Fenced or
 disconnected active work retains its square but cannot be stopped from the control until available.
 The muted control has no tile at rest, a 32px desktop target, a 10px stop symbol and 6px additional
@@ -434,7 +435,7 @@ states from the session snapshot; an acknowledged queue does not block steering.
 **Queued** to reveal **Cancel**. After compaction starts, use **Stop** instead. Enter can still send
 messages during compaction. Prompts appear in the queue and wait until compaction finishes. During manual
 compaction the first prompt starts the next run; later queued prompts can be removed individually.
-Stop cancels both the compaction and its queued prompts. The control leaves composer drafts
+Interrupt preserves the compaction and its queued prompts; terminal Stop retires both. The control leaves composer drafts
 unchanged and does not automatically repeat a no-op or failure. The
 browser control has no focus-instructions field; the HTTP operation still accepts optional focus.
 Successful manual or automatic compaction adds a quiet **History compacted** entry; its summary

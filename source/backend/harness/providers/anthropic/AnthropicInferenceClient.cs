@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
@@ -13,8 +14,9 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
   private static readonly TimeSpan defaultReadTimeout = TimeSpan.FromMinutes(2);
 
   internal async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(ProviderState state,
-      IEnumerable<ChatMessage> messages, ChatOptions options, [EnumeratorCancellation] CancellationToken cancellationToken) {
-    await using var exchange = ExchangeAsync(state, messages, options, cancellationToken).GetAsyncEnumerator(cancellationToken);
+      IEnumerable<ChatMessage> messages, ChatOptions options, [EnumeratorCancellation] CancellationToken cancellationToken,
+      bool isProbe = false, TimeProvider? clock = null) {
+    await using var exchange = ExchangeAsync(state, messages, options, isProbe, clock, cancellationToken).GetAsyncEnumerator(cancellationToken);
     while (true) {
       try {
         if (!await exchange.MoveNextAsync().ConfigureAwait(false)) break;
@@ -29,7 +31,7 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
   }
 
   private async IAsyncEnumerable<ChatResponseUpdate> ExchangeAsync(ProviderState state, IEnumerable<ChatMessage> messages,
-      ChatOptions options, [EnumeratorCancellation] CancellationToken cancellationToken) {
+      ChatOptions options, bool isProbe, TimeProvider? clock, [EnumeratorCancellation] CancellationToken cancellationToken) {
     cancellationToken.ThrowIfCancellationRequested();
     var scope = new LlmProviderScope(state.Connection.Id, state.Generation, state.Connection.Api, options.ModelId ?? "");
     IReadOnlyList<ChatMessage> original = messages as IReadOnlyList<ChatMessage> ?? messages.ToArray();
@@ -39,6 +41,7 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
     var guard = new AnthropicStreamState(scope, options, state.Credentials, drafts, estimate is not null);
     using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, cancellationToken);
     TimeSpan timeout = readTimeout ?? defaultReadTimeout;
+    long lastProgress = Stopwatch.GetTimestamp();
     try {
       using var request = AnthropicRequest.Create(state, original, history, options, cancellationToken);
       estimate?.Prepare(history, options, original);
@@ -48,7 +51,7 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
       try {
         CheckRead("provider response headers");
         if (!response.IsSuccessStatusCode) {
-          var failure = await ReadAsync(ct => AnthropicErrors.FromHttpAsync(response, state.Credentials, ct),
+          var failure = await ReadAsync(ct => AnthropicErrors.FromHttpAsync(response, state.Credentials, ct, clock),
               "the provider error body").ConfigureAwait(false);
           CheckRead("the provider error body");
           throw failure;
@@ -80,7 +83,9 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
               done = true;
             } else {
               if (done) throw Invalid("Anthropic event after Copilot done marker");
-              if (guard.Accept(stream.Current) is { } update) yield return update;
+              ChatResponseUpdate? update = guard.Accept(stream.Current);
+              if (guard.UsefulProgress) lastProgress = Stopwatch.GetTimestamp();
+              if (update is not null) yield return update;
             }
           }
         } finally {
@@ -127,7 +132,11 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
     }
 
     async ValueTask<T> ReadAsync<T>(Func<CancellationToken, ValueTask<T>> read, string stage) {
-      readStop.SetDeadline(timeout);
+      CheckRead(stage);
+      // A probe must produce useful output, not merely keep its connection alive with pings.
+      TimeSpan remaining = isProbe ? timeout - Stopwatch.GetElapsedTime(lastProgress) : timeout;
+      if (remaining <= TimeSpan.Zero) throw ReadTimeout(stage);
+      readStop.SetDeadline(remaining);
       try {
         return await read(readStop.Token).ConfigureAwait(false);
       } catch (Exception error) when (readStop.IsCancellationRequested &&
@@ -141,8 +150,13 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
 
     void CheckRead(string stage) {
       cancellationToken.ThrowIfCancellationRequested();
-      if (readStop.IsCancellationRequested)
-        throw ProviderOperationException.Timeout($"Timed out waiting for {stage}.");
+      if (readStop.IsCancellationRequested || isProbe && Stopwatch.GetElapsedTime(lastProgress) >= timeout)
+        throw ReadTimeout(stage);
+    }
+
+    ProviderOperationException ReadTimeout(string stage) {
+      _ = readStop.CancelAsync();
+      return ProviderOperationException.Timeout($"Timed out waiting for {stage}.");
     }
   }
 

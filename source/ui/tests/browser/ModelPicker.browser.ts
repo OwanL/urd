@@ -251,6 +251,17 @@ void test("searches hidden models by label, provider and raw ID and restores in 
     await page.getByRole("list", { name: "Hidden models" }).getByRole("listitem").count(),
     1,
   );
+  const visibleLabel = await page.locator(".model-picker-option .model-picker-label").boundingBox();
+  const hiddenLabel = await hiddenList.locator(".model-picker-label").boundingBox();
+  const hiddenRow = await hiddenList.getByRole("listitem").boundingBox();
+  const heading = await page.locator(".model-picker-hidden-heading").boundingBox();
+  const restoreBounds = await hiddenList.getByRole("button").boundingBox();
+  assert.ok(visibleLabel && hiddenLabel && hiddenRow && heading && restoreBounds);
+  assert.equal(hiddenLabel.x, visibleLabel.x, "hidden names align with visible model names");
+  assert.equal(heading.x + 31, hiddenLabel.x, "heading text shares the name inset");
+  assert.equal(heading.height, 24, "search heading stays compact");
+  assert.equal(hiddenRow.height, 31, "hidden rows keep the normal row height");
+  assert.ok(restoreBounds.height >= 26, "Restore keeps its click target");
   await search().fill("Provider One");
   assert.equal(await page.getByRole("option").count(), 1);
   const restoreModelA = page.getByRole("button", { name: "Restore Model A, Provider One" });

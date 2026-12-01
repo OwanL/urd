@@ -245,6 +245,8 @@
 }
 
 .model-picker-hidden-heading {
+  min-height: 24px;
+  padding: 3px 10px 1px 31px;
   color: var(--text-secondary);
 }
 
@@ -261,10 +263,12 @@
 .model-picker-hidden {
   max-height: min(139px, 25vh);
   margin: 0;
+  padding-top: 0;
 }
 
 .model-picker-hidden-row {
   grid-template-columns: minmax(0, 1fr) minmax(52px, 32%) auto;
+  padding: 2px 3px 2px 27px;
 }
 
 .model-picker-hidden-row .model-picker-label {

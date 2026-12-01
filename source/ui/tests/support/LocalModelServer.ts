@@ -29,7 +29,7 @@ export interface ModelRequest {
 // A loopback-only, credential-free provider fixture. Urd still uses its real SDK,
 // provider manager, execution driver, SQLite and HTTP routes; no production bypass.
 export async function startLocalModelServer(onShutdown?: () => void) {
-  const replies: FixtureReply[] = [];
+  const replies: { reply: FixtureReply; matches?: (request: ModelRequest) => boolean }[] = [];
   const calls: { request: ModelRequest; cancelled: boolean }[] = [];
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const server = await startHttpServer((request, response) => {
@@ -70,7 +70,7 @@ export async function startLocalModelServer(onShutdown?: () => void) {
         return;
       }
       // Replace an unconsumed control reply: Stop may prevent a request entirely.
-      replies.splice(0, replies.length, reply);
+      replies.splice(0, replies.length, { reply });
       json(response, {});
       return;
     }
@@ -81,7 +81,8 @@ export async function startLocalModelServer(onShutdown?: () => void) {
     const body = JSON.parse(request.body) as ModelRequest;
     const call = { request: body, cancelled: false };
     calls.push(call);
-    const reply = replies.shift() ?? { text: "Hello from Urd." };
+    const next = replies.findIndex((queued) => !queued.matches || queued.matches(body));
+    const reply = next < 0 ? { text: "Hello from Urd." } : replies.splice(next, 1)[0]!.reply;
     const points = [...reply.text];
     const chunkSize = reply.chunkSize ?? 80;
     const id = `chatcmpl-${randomUUID()}`;
@@ -168,8 +169,8 @@ export async function startLocalModelServer(onShutdown?: () => void) {
   return {
     origin: server.origin,
     calls,
-    enqueue(reply: FixtureReply) {
-      replies.push(reply);
+    enqueue(reply: FixtureReply, matches?: (request: ModelRequest) => boolean) {
+      replies.push({ reply, matches });
     },
     async install(urdOrigin: URL): Promise<ProviderConnection> {
       const connection = await requestJson<ProviderConnection>(

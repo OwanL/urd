@@ -31,6 +31,16 @@ serialization/planner wording. A wire field, transactional boundary or bounded
 query requirement may itself be a contract: retain a direct assertion where it is
 needed. Keep cancellation and cleanup barriers deterministic and waits bounded.
 
+Deadline-policy tests should advance a controlled monotonic clock rather than race
+short wall-clock sleeps. Polling intervals may wait for an observable condition;
+elapsed time alone does not prove asynchronous work has finished. Release held work
+and join its cleanup on assertion-failure paths before disposing its storage.
+Resource-selection fixtures should own their candidate files and exclude bundled or
+ambient resources unless discovery of those resources is the behavior under test.
+When a provider handles both auxiliary and main requests, route scripted replies by
+request role rather than arrival order. Compare repeated runs of the same source and
+build before classifying a failure as intermittent; record intervening fixes separately.
+
 ## Coverage limits
 
 The owner-approved budget reductions removed coverage, not application behavior. The

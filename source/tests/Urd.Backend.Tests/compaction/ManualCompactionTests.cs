@@ -535,6 +535,14 @@ public sealed class ManualCompactionTests {
       Assert.Null(store.Compactions.ReadContext(session.Id, revision).PreviousCompaction);
       Assert.DoesNotContain((await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, revision))).Entries,
           entry => entry.Entry.Kind == TranscriptEntryKind.Compaction);
+    } catch {
+      cleanupRelease.TrySetResult();
+      try {
+        await session.StopExecutionAsync().WaitAsync(TestTimeout);
+      } catch (Exception) {
+        // Preserve the original test failure if cleanup fails or times out.
+      }
+      throw;
     } finally {
       cleanupRelease.TrySetResult();
     }

@@ -98,8 +98,7 @@ public sealed class SessionAttentionTests {
         new UserMessageSubmission(Guid.NewGuid(), 0, "hello", TestLlmSelection.Default));
     await entered.Task.WaitAsync(TestTimeout);
     await session.RequestStopAsync(receipt.ExecutionId!.Value);
-    Assert.Equal(ExecutionOutcome.Cancelled, (await session.WaitForExecutionFinishAsync(receipt.ExecutionId.Value)
-        .WaitAsync(TestTimeout)).Outcome);
+    await WaitForPauseAsync(session, receipt.ExecutionId.Value);
     Assert.Empty(attention);
   }
 }

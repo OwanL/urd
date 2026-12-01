@@ -9,6 +9,7 @@ using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Sessions;
+using Urd.Core.Storage;
 using Xunit;
 using static Urd.Backend.Tests.Support.ScriptedResponses;
 using static Urd.Backend.Tests.Support.TestAsync;
@@ -110,7 +111,7 @@ public sealed class SessionHttpLifetimeTests {
             FileMode.Open, FileAccess.ReadWrite, FileShare.None);
       });
       StoredExecution pending = Assert.Single(StoredExecutions.Read(database));
-      Assert.True(pending.Stopping);
+      Assert.False(pending.Stopping);
       Assert.Null(pending.Outcome);
       await AssertCreationBlockedAsync(server.Client);
       Assert.Single(StoredSessions.Read(database));
@@ -120,7 +121,10 @@ public sealed class SessionHttpLifetimeTests {
       releaseCleanup.TrySetResult();
       await stopped;
       Assert.Equal(1, client.DisposeCalls);
-      Assert.Equal(ExecutionOutcome.Cancelled, Assert.Single(StoredExecutions.Read(database)).Outcome);
+      Assert.Null(Assert.Single(StoredExecutions.Read(database)).Outcome);
+      using UrdStore reopened = UrdStore.Open(database.Path);
+      Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1),
+          Assert.Single(reopened.Pauses.ReadNotices(sessionId)));
       using var releasedLease = new FileStream(Path.Combine(dataRoot, "urd.lock"),
           FileMode.Open, FileAccess.ReadWrite, FileShare.None);
     } finally {

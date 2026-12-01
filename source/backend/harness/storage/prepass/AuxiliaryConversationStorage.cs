@@ -327,21 +327,26 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
   }
 
   // Preserve saved responses and actual results; replace unresolved work with uncertainty.
-  // Restart drains the auxiliary records but leaves the parent outcome for final settlement.
+  // A checkpoint retires pending auxiliary work without settling the parent.
   internal void Retire(SqliteTransaction transaction, Guid executionId, ExecutionOutcome parentOutcome,
-      bool restarting = false) {
+      bool keepParentUnsettled = false, bool interrupted = false) {
+    if (interrupted)
+      RetractInterruptedResponses(transaction, executionId);
     foreach (Guid conversation in previewCheckpoints.Where(pair => pair.Value.RunId == executionId)
         .Select(pair => pair.Key).ToArray())
       previewCheckpoints.Remove(conversation);
     string ended = StorageText.UtcTimestamp();
     string notExecuted = "Tool was not executed.";
-    string unknown = "Tool result unavailable; effects may have occurred. Do not automatically retry.";
+    string unknown = interrupted ? SessionExecutionStorage.InterruptedTool
+        : "Tool result unavailable; effects may have occurred. Do not automatically retry.";
     bool cancelled = parentOutcome == ExecutionOutcome.Cancelled;
     string interruption = cancelled ? "cancelled with its parent execution" : "interrupted with its parent execution";
     string requestError = cancelled ? "Interrupted by parent cancellation." : "Interrupted by parent failure.";
-    if (restarting) {
+    if (keepParentUnsettled && !interrupted) {
       interruption = "interrupted by backend restart";
       requestError = "Interrupted by backend restart.";
+    } else if (interrupted) {
+      requestError = "Execution interrupted.";
     }
     database.Execute(transaction, """
       UPDATE auxiliary_tools SET outcome = $tool_outcome, interrupted = 1,
@@ -355,7 +360,7 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
       WHERE conversation_id IN (SELECT conversation_id FROM auxiliary_conversations WHERE run_id = $run)
           AND outcome IS NULL;
       UPDATE auxiliary_conversations SET retired_at = $ended, parent_outcome = $parent_outcome
-      WHERE run_id = $run AND retired_at IS NULL AND $restarting = 0;
+      WHERE run_id = $run AND retired_at IS NULL AND $unsettled = 0;
       UPDATE session_pruning_status SET state = $pruning_state,
           error = COALESCE(error, $pruning_error)
       WHERE session_id = (SELECT session_id FROM execution_runs WHERE run_id = $run)
@@ -373,7 +378,31 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
       ("$pruning_error", $"Pruning was {interruption}."),
       ("$detail_state", cancelled ? "cancelled" : "interrupted"),
       ("$detail_error", $"Prepass was {interruption}."),
-      ("$parent_outcome", (int)parentOutcome), ("$restarting", restarting ? 1 : 0), ("$run", executionId));
+      ("$parent_outcome", (int)parentOutcome), ("$unsettled", keepParentUnsettled), ("$run", executionId));
+  }
+
+  private void RetractInterruptedResponses(SqliteTransaction transaction, Guid executionId) {
+    var open = database.Query(transaction, """
+      SELECT q.request_id, c.conversation_id, c.session_id, c.purpose
+      FROM auxiliary_requests q JOIN auxiliary_conversations c ON c.conversation_id = q.conversation_id
+      WHERE c.run_id = $run AND q.outcome IS NULL;
+      """, row => (Request: row.Guid("request_id"), Conversation: row.Guid("conversation_id"),
+        Session: row.Guid("session_id"), Purpose: row.String("purpose")), ("$run", executionId));
+    foreach (var response in open) {
+      previewCheckpoints.TryGetValue(response.Conversation, out PreviewCheckpoint? preview);
+      database.Execute(transaction, """
+        DELETE FROM auxiliary_output WHERE request_id = $request;
+        DELETE FROM auxiliary_observed_calls WHERE request_id = $request;
+        UPDATE auxiliary_requests SET next_chunk_index = 0, response_final = 0 WHERE request_id = $request;
+        UPDATE session_prepass_details SET output_text = $output, reasoning_text = $reasoning,
+            output_truncated = $output_truncated, reasoning_truncated = $reasoning_truncated
+        WHERE session_id = $session AND run_id = $run AND category = $category
+            AND ($boundary IS NULL OR boundary_id = $boundary);
+        """, ("$request", response.Request), ("$session", response.Session), ("$run", executionId),
+        ("$boundary", preview?.BoundaryId), ("$category", PrepassStorage.CategoryForPurpose(response.Purpose)),
+        ("$output", preview?.Output ?? ""), ("$reasoning", preview?.Reasoning ?? ""),
+        ("$output_truncated", preview?.OutputTruncated ?? 0), ("$reasoning_truncated", preview?.ReasoningTruncated ?? 0));
+    }
   }
 
   private static string WriteInputSnapshot(IReadOnlyList<ChatMessage> input,

@@ -139,10 +139,13 @@ public sealed class BackgroundToolExecutionTests {
     } finally {
       cleanupRelease.TrySetResult();
       providerRelease.TrySetResult();
-      await settlement.WaitAsync(TestTimeout);
     }
-    Assert.Equal(providerFails ? ExecutionOutcome.Failed : ExecutionOutcome.Cancelled, (await settlement).Outcome);
-    Assert.Equal(ExecutionOutcome.Cancelled, Assert.Single(StoredTools.Read(fixture.Database)).Outcome);
+    if (providerFails)
+      Assert.Equal(ExecutionOutcome.Failed, (await settlement.WaitAsync(TestTimeout)).Outcome);
+    else
+      await EndInterruptedExecutionAsync(fixture.Session, execution, settlement);
+    Assert.Equal(providerFails ? ExecutionOutcome.Cancelled : ExecutionOutcome.Failed,
+        Assert.Single(StoredTools.Read(fixture.Database)).Outcome);
     Assert.NotNull(Assert.Single(StoredTools.Read(fixture.Database)).ResultJson);
     Assert.Equal(2, client.Calls);
     Guid following = await fixture.StartExecutionAsync("deliberate follow-up");

@@ -347,7 +347,7 @@ public sealed class StartingPrepassTests {
   }
 
   [Fact]
-  public async Task StopDuringPruningJoinsSelectorBeforeSettlingWithoutStartingMain() {
+  public async Task InterruptDuringPruningJoinsSelectorBeforePausingWithoutStartingMain() {
     var selectorStarted = Signal();
     var selectorCancelled = Signal();
     var cleanupRelease = Signal();
@@ -367,15 +367,15 @@ public sealed class StartingPrepassTests {
       Assert.False(settlement.IsCompleted);
 
       cleanupRelease.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Cancelled, (await settlement.WaitAsync(TestTimeout)).Outcome);
+      await WaitForPauseAsync(fixture.Session, execution, settlement);
       Assert.True(selectorRetired.Task.IsCompletedSuccessfully);
       Assert.Equal(0, Volatile.Read(ref mainContacts));
       Assert.Single(StoredExecutions.ReadRequests(fixture.Database));
       Assert.Equal(1L, fixture.Database.Scalar("SELECT attempt FROM execution_requests;")); // raw-sql: 1 is known not-attempted; only main request start changes it to 2.
-      Assert.Single((await fixture.Session.ReadNotSentInputsAsync()).Inputs);
+      Assert.Empty((await fixture.Session.ReadNotSentInputsAsync()).Inputs);
       Assert.Equal(0L, fixture.Database.Scalar("SELECT COUNT(*) FROM execution_messages WHERE role = 0;")); // raw-sql: auxiliary work must not place the unattempted main input.
       Assert.Contains(fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Pruning!,
-          status => status.Category == "skills" && status.State == "cancelled");
+          status => status.Category == "skills" && status.State is "cancelled" or "failed");
     } finally {
       cleanupRelease.TrySetResult();
     }
@@ -438,7 +438,7 @@ public sealed class StartingPrepassTests {
   }
 
   [Fact]
-  public async Task StopJoinsHeldTitleCleanupAndPublishesThePromptFallback() {
+  public async Task InterruptJoinsHeldTitleCleanupWithoutPublishingLateOutput() {
     var titleHeld = Signal();
     var titleRelease = Signal();
     var mainCompleted = Signal();
@@ -462,11 +462,8 @@ public sealed class StartingPrepassTests {
       Assert.False(settlement.IsCompleted);
       Assert.Null(fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Title);
 
-      // The late generated answer is neither recorded nor published, but Stop still settles the
-      // one-shot attempt with the first prompt as the fallback title.
       titleRelease.TrySetResult();
-      SessionExecutionResult result = await settlement.WaitAsync(TestTimeout);
-      Assert.Equal(ExecutionOutcome.Cancelled, result.Outcome);
+      await WaitForPauseAsync(fixture.Session, execution, settlement);
       SessionSnapshot snapshot = fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id);
       Assert.Equal("orbit compass stop", snapshot.Title);
       Assert.Equal("fallback", fixture.Database.ReadRows(
@@ -475,7 +472,7 @@ public sealed class StartingPrepassTests {
       Assert.Equal("Title generation was cancelled.", fixture.Database.ReadRows(
           $"SELECT error FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = 'title';",
           row => row.GetString(0)).Single());
-      Assert.Equal([1L], fixture.Database.ReadRows("""
+      Assert.Equal([(long)ExecutionOutcome.Failed], fixture.Database.ReadRows("""
           SELECT r.outcome FROM auxiliary_requests r JOIN auxiliary_conversations c ON c.conversation_id = r.conversation_id
           WHERE c.purpose = 'title' ORDER BY r.request_index;
           """, row => row.GetInt64(0)));
@@ -483,7 +480,7 @@ public sealed class StartingPrepassTests {
           SELECT COUNT(*) FROM auxiliary_output o JOIN auxiliary_conversations c ON c.conversation_id = o.conversation_id
           WHERE c.purpose = 'title';
           """;
-      Assert.Equal(1L, fixture.Database.Scalar(titleOutput)); // raw-sql: only the pre-Stop chunk exists; the late answer was rejected.
+      Assert.Equal(0L, fixture.Database.Scalar(titleOutput)); // raw-sql: interruption retracts provisional title chunks.
     } finally {
       titleRelease.TrySetResult();
     }

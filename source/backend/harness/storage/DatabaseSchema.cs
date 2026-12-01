@@ -4,9 +4,9 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 53;
+  private const int SchemaVersion = 54;
 
-  private const string ExecutionPauseSchema = """
+  private const string ProviderPauseTable = """
       CREATE TABLE execution_pauses (
           pause_id TEXT PRIMARY KEY NOT NULL,
           primary_session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
@@ -16,8 +16,28 @@ internal static class DatabaseSchema {
           provider_name TEXT NOT NULL,
           purpose TEXT NOT NULL
       ) STRICT;
+      """;
+
+  private const string ExecutionPauseTable = """
+      CREATE TABLE execution_pauses (
+          pause_id TEXT PRIMARY KEY NOT NULL,
+          primary_session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+          run_id TEXT NOT NULL REFERENCES execution_runs(run_id) ON DELETE CASCADE,
+          reason INTEGER NOT NULL CHECK (reason IN (1, 2, 3)),
+          provider_id TEXT,
+          provider_name TEXT,
+          purpose TEXT NOT NULL,
+          CHECK ((reason = 3 AND provider_id IS NULL AND provider_name IS NULL)
+              OR (reason <> 3 AND provider_id IS NOT NULL AND provider_name IS NOT NULL))
+      ) STRICT;
+      """;
+
+  private const string PauseIndexes = """
       CREATE INDEX execution_pauses_primary ON execution_pauses(primary_session_id);
       CREATE INDEX execution_pauses_run ON execution_pauses(run_id);
+      """;
+
+  private const string ResumeReceiptSchema = """
       CREATE TABLE execution_resume_receipts (
           operation_id TEXT PRIMARY KEY NOT NULL,
           run_id TEXT NOT NULL REFERENCES execution_runs(run_id) ON DELETE CASCADE,
@@ -276,7 +296,17 @@ internal static class DatabaseSchema {
     [49] = [RequestReferenceIndexes],
     [50] = [RunReferenceIndexes],
     [51] = [WorkspaceTabsSchema],
-    [52] = [ExecutionPauseSchema]
+    [52] = [ProviderPauseTable, PauseIndexes, ResumeReceiptSchema],
+    [53] = [
+      "ALTER TABLE execution_pauses RENAME TO provider_pauses;",
+      ExecutionPauseTable,
+      """
+      INSERT INTO execution_pauses (pause_id, primary_session_id, run_id, reason, provider_id, provider_name, purpose)
+      SELECT pause_id, primary_session_id, run_id, reason, provider_id, provider_name, purpose FROM provider_pauses;
+      DROP TABLE provider_pauses;
+      """,
+      PauseIndexes
+    ]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -475,7 +505,9 @@ internal static class DatabaseSchema {
                   AND continuation_expected_last_execution_id IS NOT NULL
                   AND continuation_expected_last_execution_id <> '00000000-0000-0000-0000-000000000000'))
       ) STRICT;
-      {{ExecutionPauseSchema}}
+      {{ExecutionPauseTable}}
+      {{PauseIndexes}}
+      {{ResumeReceiptSchema}}
       CREATE TABLE execution_requests (
           request_id TEXT PRIMARY KEY NOT NULL,
           run_id TEXT NOT NULL REFERENCES execution_runs(run_id),

@@ -808,19 +808,23 @@ public sealed class ProviderSessionExecutionTests {
     } finally {
       releaseRetry.TrySetResult();
     }
-    SessionExecutionResult settlement = await session.WaitForExecutionFinishAsync(executionId).WaitAsync(timeout.Token);
+    if (stop)
+      await WaitForPauseAsync(session, executionId);
+    else
+      Assert.Equal(ExecutionOutcome.Completed,
+          (await session.WaitForExecutionFinishAsync(executionId).WaitAsync(timeout.Token)).Outcome);
     Assert.False(changes.Reader.TryRead(out _));
-    Assert.Equal(stop ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed, settlement.Outcome);
     Assert.Equal(0, effects);
     Assert.Equal(1, first.StreamDisposals);
     Assert.Empty(StoredTools.Read(database));
-    Assert.Equal(settlement.Outcome, Assert.Single(StoredExecutions.ReadRequests(database)).Outcome);
     if (stop) {
-      Assert.Equal(0, Volatile.Read(ref removalVersion));
+      Assert.Null(Assert.Single(StoredExecutions.ReadRequests(database)).Outcome);
+      Assert.True(Volatile.Read(ref removalVersion) > seenVersion);
       Assert.Single(handler.Requests);
       Assert.Empty(ReadProviderResponses(database));
-      Assert.All(StoredLlmResponses.Read(database), chunk => Assert.False(chunk.Final));
+      Assert.Empty(StoredLlmResponses.Read(database));
     } else {
+      Assert.Equal(ExecutionOutcome.Completed, Assert.Single(StoredExecutions.ReadRequests(database)).Outcome);
       Assert.Equal(2, handler.Requests.Count);
       Assert.Equal(handler.Requests[0].Body, handler.Requests[1].Body);
       Assert.Equal(replacement, StoredLlmResponses.ReadText(database));
@@ -916,8 +920,7 @@ public sealed class ProviderSessionExecutionTests {
     else
       Assert.InRange(newTurnPrompt - 20_017, 1, 12);
     await fixture.Session.RequestStopAsync(stopped).WaitAsync(timeout.Token);
-    Assert.Equal(ExecutionOutcome.Cancelled, (await fixture.Session.WaitForExecutionFinishAsync(stopped)
-        .WaitAsync(timeout.Token)).Outcome);
+    await WaitForPauseAsync(fixture.Session, stopped);
     Assert.Equal(changeModel ? null : new SessionContextUsage(20_017, SessionContextUsageSource.LastMeasured),
         (await fixture.Session.ReadSnapshotAsync(timeout.Token)).ContextUsage);
 

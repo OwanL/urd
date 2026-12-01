@@ -24,12 +24,13 @@ internal sealed class AuxiliaryConversationRecorder(SessionExecutionRecorder par
     parent.RecordChangeAsync(() => storage.RecordToolCall(parent.Identity, conversationId, requestId, callId, name));
 
   internal Task<bool> CompleteRequestAsync(LlmRequestResult result) =>
-    parent.RecordChangeAsync(() => storage.CompleteRequest(parent.Identity, conversationId, result),
+    parent.RecordChangeAsync(() => parent.IsSuspending || storage.CompleteRequest(parent.Identity, conversationId, result),
       allowStopping: result.Outcome != ExecutionOutcome.Completed);
 
   internal Task<bool> TryStartToolAsync(Guid requestId, string callId) =>
     parent.RecordChangeAsync(() => storage.TryStartTool(parent.Identity, conversationId, requestId, callId));
 
   internal Task<bool> CompleteToolAsync(Guid requestId, LlmToolResult result) =>
-    parent.RecordChangeAsync(() => storage.CompleteTool(parent.Identity, conversationId, requestId, result), allowStopping: true);
+    parent.RecordChangeAsync(() => parent.IsSuspending ||
+        storage.CompleteTool(parent.Identity, conversationId, requestId, result), allowStopping: true);
 }

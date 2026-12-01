@@ -1,5 +1,5 @@
+using Urd.Core.Context;
 using Urd.Core.Execution;
-using Urd.Core.Providers;
 using Urd.Core.Preferences;
 using Urd.Core.Storage;
 using Urd.Core.Tools;
@@ -12,11 +12,12 @@ public sealed partial class SessionManager {
       await primary.PublishSavedPauseAsync();
   }
 
-  private Task PreparePausedShutdownAsync(SessionBase[] sessions) {
-    HashSet<Guid> preserved = store.Pauses.ReadPausedTreeRuns();
-    return preserved.Count == 0 ? Task.CompletedTask
-        : Task.WhenAll(sessions.Select(session => session.PreparePausedShutdownAsync(preserved)));
-  }
+  internal Task<StopReceipt> StopTreeAsync(SessionBase primary, Guid executionId) =>
+      registry.WithTreeAsync(primary, tree => primary.StopTree(executionId, tree));
+
+  private Task<bool[]> InterruptRunningTreesAsync(SessionBase[] sessions) => Task.WhenAll(sessions
+      .Where(session => session.Kind == SessionKind.Primary)
+      .Select(primary => registry.WithTreeAsync(primary, tree => primary.InterruptTreeForShutdown(tree))));
 
   internal Task<SubagentRunResult?> RejoinSubagentAsync(ExecutionIdentity parent, int depth, RecoveredDelegation call,
       ModelBucket bucket, CancellationToken cancellation) =>

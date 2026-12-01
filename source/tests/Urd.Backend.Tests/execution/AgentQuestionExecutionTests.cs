@@ -166,7 +166,7 @@ public sealed class AgentQuestionExecutionTests {
       Assert.Empty(fixture.Manager.Questions.Queued(fixture.Recipient.Id));
       Assert.False(settlement.IsCompleted);
       cleanupRelease.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Cancelled, (await settlement).Outcome);
+      await WaitForPauseAsync(fixture.Recipient, execution, settlement);
     } finally {
       cleanupRelease.TrySetResult();
       providerRelease.TrySetResult();
@@ -187,12 +187,13 @@ public sealed class AgentQuestionExecutionTests {
       Guid execution = Assert.IsType<Guid>((await fixture.Recipient.ReadSnapshotAsync()).UnsettledExecutionId);
       Task<AgentQuestionResult> second = fixture.Ask("still queued", wake: stop);
       await fixture.WaitForQueueAsync(2);
-      if (stop)
+      if (stop) {
         Assert.Equal(StopStatus.Requested, (await fixture.Recipient.RequestStopAsync(execution)).Status);
-      else
+        await EndInterruptedExecutionAsync(fixture.Recipient, execution);
+      } else {
         release.TrySetResult();
-      Assert.Equal(stop ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed,
-          (await fixture.FinishAsync(execution)).Outcome);
+        Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(execution)).Outcome);
+      }
       AgentQuestionResult failed = await first.WaitAsync(TestTimeout);
       Assert.Null(failed.Answer);
       Assert.Equal(AgentQuestions.RecipientFinished, failed.Error);
@@ -542,10 +543,9 @@ public sealed class AgentQuestionExecutionTests {
 
       Assert.Equal(StopStatus.Requested, (await fixture.Recipient.RequestStopAsync(compaction.ExecutionId)).Status);
       summaryRelease.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Cancelled, (await fixture.FinishAsync(compaction.ExecutionId)).Outcome);
+      await WaitForPauseAsync(fixture.Recipient, compaction.ExecutionId);
 
-      // A cancelled settlement never restarts on its own; the unpresented ask stays queued.
-      Assert.Null((await fixture.Recipient.ReadSnapshotAsync()).UnsettledExecutionId);
+      // Interruption never restarts on its own; the unpresented ask stays queued.
       Assert.Empty(fixture.QuestionRows());
       Assert.Single(fixture.Manager.Questions.Queued(fixture.Recipient.Id));
       Assert.False(waking.IsCompleted);

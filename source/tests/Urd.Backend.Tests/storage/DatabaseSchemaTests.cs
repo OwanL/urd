@@ -2,13 +2,14 @@ using Microsoft.Data.Sqlite;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Preferences;
+using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Xunit;
 
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 53;
+  private const long CurrentSchemaVersion = 54;
 
   [Fact]
   public void FreshDatabaseCreatesAndReopensCurrentSchema() {
@@ -75,6 +76,42 @@ public sealed class DatabaseSchemaTests {
     Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: upgrade now succeeds without reset
     Assert.Equal(run, reopened.Snapshots.ReadPersisted(session).UnsettledExecutionId);
     Assert.Empty(reopened.Pauses.ReadNotices(session));
+  }
+
+  [Fact]
+  public void Schema53UpgradePreservesProviderPausesAndSupportsProviderlessInterruptions() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid(), run = Guid.NewGuid(), provider = Guid.NewGuid();
+    var identity = new ExecutionIdentity(session, run, 0);
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(session);
+      Assert.True(store.UserMessages.Submit(session, 0,
+          new(Guid.NewGuid(), 0, "paused prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
+      store.Pauses.Register(identity, new(PauseReason.Quota, provider, "fixture", () => true), "main");
+    }
+    database.Execute("""
+      ALTER TABLE execution_pauses RENAME TO interrupt_pauses;
+      CREATE TABLE execution_pauses (
+          pause_id TEXT PRIMARY KEY NOT NULL,
+          primary_session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+          run_id TEXT NOT NULL REFERENCES execution_runs(run_id) ON DELETE CASCADE,
+          reason INTEGER NOT NULL CHECK (reason IN (1, 2)),
+          provider_id TEXT NOT NULL,
+          provider_name TEXT NOT NULL,
+          purpose TEXT NOT NULL
+      ) STRICT;
+      INSERT INTO execution_pauses SELECT * FROM interrupt_pauses;
+      DROP TABLE interrupt_pauses;
+      CREATE INDEX execution_pauses_primary ON execution_pauses(primary_session_id);
+      CREATE INDEX execution_pauses_run ON execution_pauses(run_id);
+      PRAGMA user_version = 53;
+      """);
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: opens the upgraded provider pause schema
+    Assert.Equal(new SessionPause(PauseReason.Quota, provider, "fixture", 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
+    Assert.NotNull(reopened.Executions.RequestInterrupt(identity, shuttingDown: true));
+    Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
   }
 
   [Theory]

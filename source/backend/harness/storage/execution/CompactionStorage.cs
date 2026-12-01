@@ -135,6 +135,10 @@ internal sealed class CompactionStorage(Database database, ToolResultCodec toolR
         """, row => new CompactionReceipt(operationId, (ExecutionOutcome?)row.NullableInt("outcome"), row.NullableString("error")),
           ("$run", operationId), ("$session", sessionId), ("$kind", (int)ExecutionRunKind.Compaction)));
 
+  internal bool HasSavedSummary(Guid runId) => database.RunLocked(() => database.Scalar<bool>(null, """
+      SELECT EXISTS (SELECT 1 FROM session_compactions WHERE run_id = $run);
+      """, ("$run", runId)));
+
   internal void RecordError(Guid sessionId, Guid runId, string? error) => database.Write(transaction =>
       database.Execute(transaction, """
         UPDATE execution_runs SET error = $error WHERE session_id = $session AND run_id = $run AND outcome IS NULL;

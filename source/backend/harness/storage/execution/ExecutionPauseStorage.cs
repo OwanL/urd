@@ -107,9 +107,6 @@ internal sealed class ExecutionPauseStorage(Database database) {
       """, row => new SessionPause((PauseReason)row.Int("reason"), row.NullableGuid("provider_id"),
         row.NullableString("provider_name"), row.Int("agents")), ("$session", sessionId)).ToArray());
 
-  internal HashSet<Guid> ReadPausedTreeRuns() => database.RunLocked(() => database.Query(null,
-      $"""{PausedTree} SELECT run_id FROM tree;""", row => row.Guid("run_id")).ToHashSet());
-
   internal RecoveredExecution? ReadExecution(Guid sessionId) => database.Read(transaction => ReadExecution(transaction, sessionId));
 
   private RecoveredExecution? ReadExecution(SqliteTransaction transaction, Guid sessionId) =>

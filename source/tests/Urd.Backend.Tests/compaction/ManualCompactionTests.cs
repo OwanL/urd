@@ -489,18 +489,18 @@ public sealed class ManualCompactionTests {
       await cleanupEntered.Task.WaitAsync(TestTimeout);
       Assert.Equal(MessageAcceptance.Accepted, queued.Acceptance);
       Assert.Equal(queued, await session.SubmitUserMessageAsync(submission));
-      Assert.Empty((await session.ReadSnapshotAsync()).PendingInputs);
-      Assert.Equal(submission.SubmissionId, Assert.Single((await session.ReadNotSentInputsAsync()).Inputs).SubmissionId);
+      Assert.Equal(submission.SubmissionId, Assert.Single((await session.ReadSnapshotAsync()).PendingInputs).SubmissionId);
+      Assert.Empty((await session.ReadNotSentInputsAsync()).Inputs);
       Assert.False(settlement.IsCompleted);
       Assert.Null(store.Compactions.ReadContext(session.Id, revision).PreviousCompaction);
       Assert.DoesNotContain((await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, revision))).Entries,
           entry => entry.Entry.Kind == TranscriptEntryKind.Compaction);
     } finally {
       cleanupRelease.TrySetResult();
-      await settlement.WaitAsync(TestTimeout);
     }
 
-    Assert.Equal(ExecutionOutcome.Cancelled, (await settlement).Outcome);
+    await EndInterruptedExecutionAsync(session, accepted.ExecutionId, settlement);
+    Assert.Equal(submission.SubmissionId, Assert.Single((await session.ReadNotSentInputsAsync()).Inputs).SubmissionId);
     SessionSnapshot stopped = await session.ReadSnapshotAsync();
     Assert.Null(stopped.UnsettledExecutionId);
     Assert.Null(stopped.QueuedInputExecutionId);

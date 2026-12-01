@@ -133,6 +133,7 @@ internal sealed class SubagentRuns(
   private Task<SubagentSession> CreateSubagentAsync(SubagentAssignment assignment, AgentWaitSource owner,
       CancellationToken cancellation) =>
     registry.RunOpenAsync(() => {
+      cancellation.ThrowIfCancellationRequested();
       // Serialize admission with user toggles. The model may have returned a tool call from an
       // older request, or the provider may have been disabled while routing was in progress.
       if (store.Sessions.ReadSubagentProviders(assignment.ParentSessionId) is { } allowed
@@ -155,7 +156,8 @@ internal sealed class SubagentRuns(
       CancellationToken cancellation) {
     Guid executionId;
     try {
-      executionId = await child.StartAssignmentAsync(assignment.Task, assignment.ContextBlock, assignment.Selection);
+      executionId = await registry.StartChildAsync(
+          () => child.StartAssignmentAsync(assignment.Task, assignment.ContextBlock, assignment.Selection), cancellation);
     } catch (Exception) {
       await StopChildAsync(child);
       if (cancellation.IsCancellationRequested)

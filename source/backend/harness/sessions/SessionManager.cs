@@ -196,10 +196,10 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   Task<IReadOnlyList<LiveAgent>> ISubagentRunner.ListLiveAgentsAsync(CancellationToken cancellation) =>
       recipients.ListLiveAgentsAsync(cancellation);
 
-  // Fences new work and stops this manager's primary sessions and children, waiting for saved
-  // settlement. Cancellation abandons only this wait. The caller still owns the store and client.
+  // Fences new work, then interrupts and drains the live trees. Cancellation abandons only
+  // this wait. The caller still owns the store and client.
   public async Task ShutdownSessionsAsync(CancellationToken waitCancellation = default) {
-    (TaskCompletionSource shutdown, SessionBase[]? sessionsToStop) = await registry.BeginShutdownAsync(agentQuestions);
+    (TaskCompletionSource shutdown, SessionBase[]? sessionsToStop) = await registry.BeginShutdownAsync();
 
     // Start outside the registry lock: cancellation callbacks may reenter the manager.
     if (sessionsToStop is not null)
@@ -212,7 +212,8 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     var failures = new List<Exception>();
     // Fence every handle before a Stop callback can submit a user message to another session.
     await JoinAsync(Task.WhenAll(sessions.Select(session => session.StopAcceptingUserMessagesAsync())));
-    await JoinAsync(PreparePausedShutdownAsync(sessions));
+    await JoinAsync(InterruptRunningTreesAsync(sessions));
+    agentQuestions.CloseAll();
     await JoinAsync(Task.WhenAll(sessions.Select(session => session.StopExecutionAsync())));
     await JoinAsync(Task.WhenAll(sessions.Select(session => session.JoinSnoozeCleanupAsync())));
     await JoinAsync(Task.WhenAll(sessions.Select(session => session.JoinCloseCleanupAsync())));

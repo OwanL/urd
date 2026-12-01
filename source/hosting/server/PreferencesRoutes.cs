@@ -16,6 +16,7 @@ internal static class PreferencesRoutes {
     routes.MapGet("/resources", (Delegate)(async (HttpContext http) =>
         Results.Ok(await sessions.ReadStartingResourcesAsync(http.RequestAborted))));
     routes.MapPost("/working-directory", (Delegate)((HttpContext http) => SetWorkingDirectoryAsync(http, preferences, store)));
+    routes.MapPost("/ui", (Delegate)((HttpContext http) => SetUiAsync(http, preferences)));
     routes.MapPost("/compaction-trigger",
         (Delegate)((HttpContext http) => SetCompactionTriggerTokenCountAsync(http, preferences)));
     routes.MapPost("/model-choice", (Delegate)((HttpContext http) => SetModelChoiceAsync(http, preferences)));
@@ -37,6 +38,15 @@ internal static class PreferencesRoutes {
     preferences.SetWorkingDirectory(body.WorkingDirectory);
     if (body.WorkingDirectory is not null)
       store.WarmInstructionResources();
+    return Results.Ok(preferences.Read());
+  }
+
+  private static async Task<IResult> SetUiAsync(HttpContext http, PreferenceManager preferences) {
+    UiPreferencesRequest? body = await http.Request.ReadFromJsonAsync<UiPreferencesRequest>(http.RequestAborted);
+    if (body is null || (body.AlwaysAnimate is null && body.AttentionSounds is null))
+      return Results.BadRequest();
+
+    preferences.SetUi(body.AlwaysAnimate, body.AttentionSounds, body.OnlyIfUnset);
     return Results.Ok(preferences.Read());
   }
 
@@ -140,6 +150,7 @@ internal static class PreferencesRoutes {
   }
 
   private sealed record WorkingDirectoryRequest(string? WorkingDirectory);
+  private sealed record UiPreferencesRequest(bool? AlwaysAnimate = null, bool? AttentionSounds = null, bool OnlyIfUnset = false);
   private sealed record CompactionTriggerRequest(
       [property: JsonRequired, JsonNumberHandling(JsonNumberHandling.Strict)] int? CompactionTriggerTokenCount);
   private sealed record ModelChoiceRequest(AuxiliaryModelPurpose Purpose, ModelChoice Choice);

@@ -24,6 +24,7 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
     modelFavorites: [{ connectionId: "connection-1", modelId: "small-model" }],
     hiddenModels: [{ connectionId: "connection-2", modelId: "hidden-model" }],
     maxSubagentDepth: 4,
+    ui: { alwaysAnimate: true, attentionSounds: false },
     protectedResources: {
       tools: ["bash", "read"],
       skills: ["C:\\work\\project\\skills\\safe\\SKILL.md"],
@@ -77,6 +78,8 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
   assert.deepEqual(await client.setHiddenModels(saved.hiddenModels, true), saved);
   assert.deepEqual(await client.setHiddenModels(saved.hiddenModels, false), saved);
   assert.deepEqual(await client.setMaxSubagentDepth(0), saved);
+  assert.deepEqual(await client.setUiPreferences({ alwaysAnimate: true }), saved);
+  assert.deepEqual(await client.setUiPreferences({ attentionSounds: false }, true), saved);
   assert.deepEqual(
     await client.setProtectedItems("skills", ["C:\\work\\project\\skills\\safe\\SKILL.md"]),
     saved,
@@ -161,6 +164,12 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
         method: "POST",
         url: "/api/preferences/subagent-depth",
         body: '{"maxSubagentDepth":0}',
+      },
+      { method: "POST", url: "/api/preferences/ui", body: '{"alwaysAnimate":true}' },
+      {
+        method: "POST",
+        url: "/api/preferences/ui",
+        body: '{"attentionSounds":false,"onlyIfUnset":true}',
       },
       {
         method: "POST",

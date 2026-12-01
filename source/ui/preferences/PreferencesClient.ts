@@ -53,6 +53,14 @@ export interface SelectableResources {
   readonly instructions: readonly SelectableResource[];
 }
 
+export interface UiPreferences {
+  readonly alwaysAnimate: boolean | null;
+  readonly attentionSounds: boolean | null;
+}
+
+export type UiPreference = keyof UiPreferences;
+export type UiPreferencePatch = Partial<Record<UiPreference, boolean>>;
+
 export interface Preferences {
   readonly workingDirectory: string | null;
   readonly compactionTriggerTokenCount: number | null;
@@ -62,6 +70,7 @@ export interface Preferences {
   readonly modelFavorites: readonly ModelFavorite[];
   readonly hiddenModels: readonly ModelIdentity[];
   readonly maxSubagentDepth: number;
+  readonly ui: UiPreferences;
 }
 
 // Typed access to profile preferences; construction performs no I/O.
@@ -128,6 +137,14 @@ export class PreferencesClient {
       models: models.map(({ connectionId, modelId }) => ({ connectionId, modelId })),
       hidden,
     });
+  }
+
+  setUiPreferences(patch: UiPreferencePatch, onlyIfUnset = false): Promise<Preferences> {
+    return requestJson(
+      new URL("/api/preferences/ui", this.origin),
+      "POST",
+      onlyIfUnset ? { ...patch, onlyIfUnset } : patch,
+    );
   }
 
   setMaxSubagentDepth(maxSubagentDepth: number): Promise<Preferences> {

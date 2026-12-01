@@ -9,7 +9,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 58;
+  private const long CurrentSchemaVersion = 59;
   private const string RemoveSessionPreparations = """
       DROP TRIGGER IF EXISTS session_preparation_closed;
       DROP TRIGGER IF EXISTS session_preparation_id_reserved;
@@ -54,6 +54,31 @@ public sealed class DatabaseSchemaTests {
       INSERT INTO sessions (session_id, history_revision, kind, parent_session_id, owning_call_id, owning_request_id)
       VALUES ('{Guid.NewGuid():D}', 0, 1, '{primary:D}', 'empty-call', '');
       """)); // raw-sql: current schema must reject an empty request identity
+  }
+
+  [Fact]
+  public void Schema58UiPreferencesMigrationPreservesDataOnFailureAndRetry() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(session);
+      new PreferenceManager(store).SetCompactionTriggerTokenCount(4096);
+    }
+    database.Execute("PRAGMA user_version = 58;"); // raw-sql: retain the new column to obstruct the migration
+
+    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Equal(58L, database.Scalar("PRAGMA user_version;")); // raw-sql: failure preserves the source version
+    Assert.Equal(4096L, database.Scalar("SELECT compaction_trigger_token_count FROM preferences;")); // raw-sql: failure preserves preferences
+    Assert.Equal(session.ToString("D"), database.Scalar("SELECT session_id FROM sessions;")); // raw-sql: failure preserves sessions
+    database.Execute("ALTER TABLE preferences DROP COLUMN ui_preferences_json;");
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry upgrades the original profile
+    Assert.Equal(4096, new PreferenceManager(reopened).Read().CompactionTriggerTokenCount);
+    Assert.Equal(session, Assert.Single(reopened.Sessions.ListPrimaryIds(null).SessionIds));
+    Assert.Equal("TEXT", database.Scalar("SELECT type FROM pragma_table_info('preferences') WHERE name = 'ui_preferences_json';")); // raw-sql: migrated column type
+    Assert.Equal(0L, database.Scalar("SELECT \"notnull\" FROM pragma_table_info('preferences') WHERE name = 'ui_preferences_json';")); // raw-sql: migrated column is nullable
+    Assert.Equal(1L, database.Scalar("SELECT ui_preferences_json IS NULL FROM preferences;")); // raw-sql: existing preferences default to null
   }
 
   [Fact]
@@ -151,7 +176,7 @@ public sealed class DatabaseSchemaTests {
     Guid legacy = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(legacy);
-    RemoveHiddenModelPreferences(database);
+    RemoveLaterPreferencesColumns(database);
     database.Execute(RemoveSessionPreparations + "\n" + """
       PRAGMA user_version = 56;
       CREATE TRIGGER session_preparation_id_reserved BEFORE INSERT ON sessions BEGIN SELECT 1; END;
@@ -176,7 +201,7 @@ public sealed class DatabaseSchemaTests {
     Guid session = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
-    RemoveHiddenModelPreferences(database);
+    RemoveLaterPreferencesColumns(database);
     database.Execute(RemoveSessionPreparations + "\n" + $"""
       UPDATE sessions SET completed_working_ms = 1234, working_time_incomplete = 1 WHERE session_id = '{session:D}';
       DROP TABLE session_working_time_buckets;
@@ -766,6 +791,9 @@ public sealed class DatabaseSchemaTests {
     Assert.Equal("TEXT", database.Scalar("SELECT type FROM pragma_table_info('preferences') WHERE name = 'model_favorites_json';")); // raw-sql: verify fresh column type
     Assert.Equal(0L, database.Scalar("SELECT \"notnull\" FROM pragma_table_info('preferences') WHERE name = 'model_favorites_json';")); // raw-sql: verify fresh column is nullable
     Assert.Equal(1L, database.Scalar("SELECT model_favorites_json IS NULL FROM preferences;")); // raw-sql: verify the default is null
+    Assert.Equal("TEXT", database.Scalar("SELECT type FROM pragma_table_info('preferences') WHERE name = 'ui_preferences_json';")); // raw-sql: fresh UI preferences column type
+    Assert.Equal(0L, database.Scalar("SELECT \"notnull\" FROM pragma_table_info('preferences') WHERE name = 'ui_preferences_json';")); // raw-sql: UI preferences are nullable
+    Assert.Equal(1L, database.Scalar("SELECT ui_preferences_json IS NULL FROM preferences;")); // raw-sql: no saved UI preferences by default
     Assert.Equal(1L, database.Scalar("SELECT \"notnull\" FROM pragma_table_info('model_settings') WHERE name = 'family_explicit';")); // raw-sql: family source is always known
     Assert.Equal("1", database.Scalar("SELECT dflt_value FROM pragma_table_info('model_settings') WHERE name = 'family_explicit';")); // raw-sql: manually saved settings default to explicit
     Assert.Contains("family_explicit IN (0, 1)", Assert.IsType<string>(database.Scalar(
@@ -950,12 +978,14 @@ public sealed class DatabaseSchemaTests {
   // Reverse newer schemas to exercise older shapes with normal seeded data.
   // These fixtures start from the current table layout and remove later additions.
   private static void RecreateLegacySchema(TemporaryDatabase database, string changes) {
-    RemoveHiddenModelPreferences(database);
+    RemoveLaterPreferencesColumns(database);
     database.Execute(RemoveSessionPreparations + "\n" +
         "DROP TABLE IF EXISTS session_working_time_buckets; DROP TABLE IF EXISTS auxiliary_preview_checkpoints; " + changes);
   }
 
-  private static void RemoveHiddenModelPreferences(TemporaryDatabase database) {
+  private static void RemoveLaterPreferencesColumns(TemporaryDatabase database) {
+    if (database.Scalar("SELECT 1 FROM pragma_table_info('preferences') WHERE name = 'ui_preferences_json';") is not null) // raw-sql: legacy fixtures predate UI preferences
+      database.Execute("ALTER TABLE preferences DROP COLUMN ui_preferences_json;");
     if (database.Scalar("SELECT 1 FROM pragma_table_info('preferences') WHERE name = 'hidden_models_json';") is not null) // raw-sql: fixtures can be reused after rolling back a newer schema
       database.Execute("ALTER TABLE preferences DROP COLUMN hidden_models_json;");
   }

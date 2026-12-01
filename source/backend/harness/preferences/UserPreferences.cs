@@ -4,6 +4,7 @@ public sealed record UserPreferences(string? WorkingDirectory, int? CompactionTr
   public const int DefaultMaxSubagentDepth = 4;
   public int MaxSubagentDepth { get; init; } = DefaultMaxSubagentDepth;
   public bool LanHostingEnabled { get; init; }
+  public UiPreferences Ui { get; init; } = new();
   public AuxiliaryModelPreferences ModelChoices { get; init; } = new();
   public IReadOnlyList<ModelFavorite> ModelFavorites { get; init; } = [];
   public IReadOnlyList<ModelIdentity> HiddenModels { get; init; } = [];

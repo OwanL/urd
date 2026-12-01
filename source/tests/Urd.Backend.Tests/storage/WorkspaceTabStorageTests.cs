@@ -56,6 +56,7 @@ public sealed class WorkspaceTabStorageTests {
       store.Sessions.CreatePrimary(session);
     database.Execute("""
       ALTER TABLE preferences DROP COLUMN hidden_models_json;
+      ALTER TABLE preferences DROP COLUMN ui_preferences_json;
       DROP TRIGGER session_preparation_closed;
       DROP TRIGGER session_preparation_id_reserved;
       DROP TABLE session_preparations;
@@ -75,6 +76,6 @@ public sealed class WorkspaceTabStorageTests {
     database.Execute("DROP VIEW workspace_tabs;"); // raw-sql: permit retry
     using UrdStore upgraded = UrdStore.Open(database.Path);
     Assert.Equal(new[] { session }, upgraded.WorkspaceTabs.Read().Tabs);
-    Assert.Equal(58L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
+    Assert.Equal(59L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
   }
 }

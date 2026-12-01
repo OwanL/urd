@@ -331,7 +331,7 @@ void test("text selectors fit narrow layouts, retain touch targets and stay lock
   }
 });
 
-void test("always animate overrides reduced motion and persists across reloads", async () => {
+void test("always animate restores composer transitions under reduced motion", async () => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.waitForFunction(() => document.documentElement.hasAttribute("data-reduced-motion"));
   assert.equal(await alwaysAnimate().isChecked(), false);
@@ -347,11 +347,6 @@ void test("always animate overrides reduced motion and persists across reloads",
       .transitionDuration.split(",")
       .some((duration) => parseFloat(duration) > 0),
   );
-
-  await page.reload();
-  await page.waitForSelector(".composer-action");
-  assert.equal(await alwaysAnimate().isChecked(), true);
-  assert.notEqual(await transitionDuration(), "0s");
 
   await alwaysAnimate().uncheck();
   await page.waitForFunction(

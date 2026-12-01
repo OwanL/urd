@@ -68,6 +68,12 @@ See [history compaction](../architecture/context.md#history-compaction).
 `GET /api/preferences` includes `maxSubagentDepth`, a nonnegative integer defaulting to 4.
 A depth of 0 disables delegation.
 
+`GET /api/preferences` includes `ui: { alwaysAnimate, attentionSounds }`. A null field means no
+explicit choice; the effective defaults are false for Always animate and true for sounds.
+`POST /api/preferences/ui` atomically updates only the supplied boolean fields and returns the
+full snapshot. At least one setting must be supplied. For legacy import, `onlyIfUnset: true`
+updates each field only if it is null on the server, so a stale browser cannot override a saved choice.
+
 `GET /api/preferences` includes `hiddenModels`, the profile's list of `{ connectionId, modelId }`
 identities hidden from model pickers. `POST /api/preferences/hidden-models` takes
 `{ models: [{ connectionId, modelId }], hidden: true | false }`, adds or removes those identities

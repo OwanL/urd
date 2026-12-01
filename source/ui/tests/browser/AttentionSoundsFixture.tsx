@@ -1,4 +1,8 @@
 import { render } from "preact";
+import { startMotionPreference, useMotionPreference } from "../../preferences/MotionPreference.ts";
+import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
+import { usePreferences } from "../../preferences/usePreferences.ts";
+import { UiPreferenceCheckbox } from "../../settings/UiPreferenceCheckbox.tsx";
 import { useAttentionSounds } from "../../workspace/useAttentionSounds.ts";
 import { useSessionEvents } from "../../workspace/useSessionEvents.ts";
 import { emptyWorkspace } from "../../workspace/WorkspaceState.ts";
@@ -51,20 +55,19 @@ window.fetch = async (input, init) => {
   return fetchFromServer(input, init);
 };
 
+const preferences = new PreferencesClient(new URL(location.href));
+startMotionPreference();
+
 function Fixture() {
-  const sounds = useAttentionSounds();
-  const events = useSessionEvents(access, noop, isClosed, true, open, tab, noop, sounds.play);
+  const state = usePreferences(preferences);
+  useMotionPreference(state.ui.alwaysAnimate);
+  const playSound = useAttentionSounds(state.ui.attentionSounds);
+  const events = useSessionEvents(access, noop, isClosed, true, open, tab, noop, playSound);
   return (
     <>
       <button type="button">Use Urd</button>
-      <label>
-        <input
-          type="checkbox"
-          checked={sounds.enabled}
-          onChange={(event) => sounds.setEnabled(event.currentTarget.checked)}
-        />
-        Sounds
-      </label>
+      <UiPreferenceCheckbox state={state} preference="attentionSounds" label="Sounds" />
+      <UiPreferenceCheckbox state={state} preference="alwaysAnimate" label="Always animate" />
       <output>{events.provisioning}</output>
     </>
   );

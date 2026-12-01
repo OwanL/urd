@@ -210,6 +210,9 @@ public sealed class ProviderManager : IDisposable {
     return await result;
   }
 
+  public Task<bool> ObserveModelReferenceAsync(DateTimeOffset? since, CancellationToken cancellationToken) =>
+      prices?.ObserveMetadataAsync(since, cancellationToken) ?? Task.FromResult(false);
+
   public async Task<ProviderModelCatalog> GetModelCatalogAsync(
       Guid connectionId, CancellationToken cancellationToken = default) {
     using var held = await gate.AcquireAsync(cancellationToken);
@@ -383,18 +386,22 @@ public sealed class ProviderManager : IDisposable {
   }
 
   private ProviderModelCatalog EnrichCatalog(ProviderConnection connection, ProviderModelCatalog catalog) =>
-      catalog with { Models = catalog.Models.Select(model => {
-        UsageRates? rates = prices?.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel);
-        ModelCatalogMetadata? metadata = FindMetadata(connection, model);
-        return model with {
-          Price = rates is null ? null : new(rates.Input, rates.Output, rates.Source, rates.CapturedAt, rates.CachedInput),
-          Family = ModelIdentity.Resolve(connection, model),
-          ReleaseDate = metadata?.ReleaseDate,
-          ModelSeries = metadata?.ModelSeries,
-          CanonicalModelId = metadata?.CanonicalModelId,
-          SupportsImages = metadata?.SupportsImages
-        };
-      }).ToArray() };
+      catalog with {
+        // Sample before enrichment so a concurrent publication can still trigger a reread.
+        ReferenceCapturedAt = prices?.MetadataCapturedAt,
+        Models = catalog.Models.Select(model => {
+          UsageRates? rates = prices?.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel);
+          ModelCatalogMetadata? metadata = FindMetadata(connection, model);
+          return model with {
+            Price = rates is null ? null : new(rates.Input, rates.Output, rates.Source, rates.CapturedAt, rates.CachedInput),
+            Family = ModelIdentity.Resolve(connection, model),
+            ReleaseDate = metadata?.ReleaseDate,
+            ModelSeries = metadata?.ModelSeries,
+            CanonicalModelId = metadata?.CanonicalModelId,
+            SupportsImages = metadata?.SupportsImages
+          };
+        }).ToArray()
+      };
 
   private ModelCatalogMetadata? FindMetadata(ProviderConnection connection, ProviderModel model) =>
       prices?.FindMetadata(connection, model.Id, model.OllamaRemoteModel);

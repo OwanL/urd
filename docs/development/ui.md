@@ -72,15 +72,16 @@ hidden section to its collapsed state.
 Hiding does not alter saved chat or bucket selections. Hidden choices belong to the Urd profile
 and are shared by pickers and clients using that profile. Each choice identifies a provider
 connection and model. Existing server favorites are retained but do not affect picker ordering.
-The model picker loads cached catalogs immediately. Discovery runs automatically at startup
-and when a provider becomes usable. It does not poll or offer a routine refresh action; a failure
-offers **Retry**. With no providers,
-the model and reasoning selectors are replaced by an Add provider action that opens Settings →
-Providers; search, loading, empty and failure states stay distinct. An otherwise unselected
-chat uses the workspace's last chosen or sent model, then the latest human chat model from the
-server's saved runs. The picker resolves these against the current provider catalog; if neither
-is available, it selects the first available model after discovery. With no catalog models it
-stays empty. An explicit chat choice or the chat's own execution model takes precedence.
+The model picker loads cached catalogs immediately. It observes the shared Models.dev fetch once
+at startup and rereads cached catalogs when new reference data arrives. This neither reruns provider
+discovery nor changes a model the user chose. Discovery runs automatically at startup and when a
+provider becomes usable. It does not poll or offer a routine refresh action; a failure offers **Retry**.
+With no providers, the model and reasoning selectors are replaced by an Add provider action
+that opens Settings → Providers; search, loading, empty and failure states stay distinct. An
+otherwise unselected chat uses the workspace's last chosen or sent model, then the latest human
+chat model from the server's saved runs. The picker resolves these against the current provider
+catalog; if neither is available, it selects the first available model after discovery. With no
+catalog models it stays empty. An explicit chat choice or the chat's own execution model takes precedence.
 If that idle chat's provider is no longer available, Send and Continue wait for an explicit model
 selection or reconnection. The stored selection, draft and history are preserved; another
 connection with the same provider and model labels is not selected automatically.

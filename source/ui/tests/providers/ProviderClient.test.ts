@@ -233,6 +233,56 @@ void test("confirm exact bucket suggestions proposal", { timeout: 5_000 }, async
   assert.equal(request.headers["content-type"], "application/json");
 });
 
+void test(
+  "observe model reference omits null cursors and URL-encodes non-null cursors",
+  {
+    timeout: 5_000,
+  },
+  async (t) => {
+    const server = await startHttpServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ changed: true }));
+    });
+    t.after(() => server.close());
+    const client = new ProviderClient(server.origin);
+
+    assert.deepEqual(await client.observeModelReference(null), { changed: true });
+    const since = "2026-11-08T10:30:00+00:00";
+    assert.deepEqual(await client.observeModelReference(since), { changed: true });
+
+    assert.deepEqual(
+      server.requests.map(({ method, url }) => [method, url]),
+      [
+        ["GET", "/api/providers/model-reference"],
+        ["GET", "/api/providers/model-reference?since=2026-11-08T10%3A30%3A00%2B00%3A00"],
+      ],
+    );
+  },
+);
+
+void test("observe model reference forwards its abort signal", async (t) => {
+  const controller = new AbortController();
+  const fetchMock = t.mock.method(
+    globalThis,
+    "fetch",
+    async (_input: RequestInfo | URL, init?: RequestInit) => {
+      assert.equal(init?.signal, controller.signal);
+      return new Response(JSON.stringify({ changed: false }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  );
+
+  assert.deepEqual(
+    await new ProviderClient(new URL("https://server.example")).observeModelReference(
+      null,
+      controller.signal,
+    ),
+    { changed: false },
+  );
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
 void test("construction does no I/O", (t) => {
   const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("null"));
   new ProviderClient(new URL("https://server.example"));

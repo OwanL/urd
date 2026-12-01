@@ -29,5 +29,6 @@ export interface ProviderModelPrice {
 export interface ProviderModelCatalog {
   readonly connectionId: string;
   readonly refreshedAt: string | null;
+  readonly referenceCapturedAt?: string | null;
   readonly models: readonly ProviderModel[];
 }

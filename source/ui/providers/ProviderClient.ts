@@ -121,6 +121,15 @@ export class ProviderClient {
     );
   }
 
+  observeModelReference(
+    since: string | null,
+    signal?: AbortSignal,
+  ): Promise<{ readonly changed: boolean }> {
+    const url = this.url("/model-reference");
+    if (since !== null) url.searchParams.set("since", since);
+    return requestJson(url, "GET", undefined, signal);
+  }
+
   refreshModels(
     connectionId: string,
     options?: { readonly waitForActive?: boolean },

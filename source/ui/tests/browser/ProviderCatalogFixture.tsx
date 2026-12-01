@@ -1,4 +1,5 @@
 import { render } from "preact";
+import { useState } from "preact/hooks";
 import "../../base.css";
 import { ProviderClient } from "../../providers/ProviderClient.ts";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
@@ -11,6 +12,8 @@ const refreshPreferences = async () => {};
 
 function Fixture() {
   const models = useModelOptions(client);
+  const [selected, setSelected] = useState<string | null>(null);
+  const selectedModel = models.options.find((option) => option.key === selected);
   const state = useProviderSettings(
     client,
     true,
@@ -24,15 +27,16 @@ function Fixture() {
       <ProviderSettings state={state} />
       <ModelPicker
         models={models.options}
-        modelKey={null}
-        modelLabel="Choose model"
+        modelKey={selected}
+        modelLabel={selectedModel?.modelLabel ?? "Choose model"}
         loadingModels={models.loading}
         refreshingModels={models.refreshing}
         modelsError={models.error}
         onRetryModels={models.canRetry ? () => void models.retry() : undefined}
-        onModelChange={() => {}}
+        onModelChange={setSelected}
         disabled={false}
       />
+      <output aria-label="Selected model">{selected}</output>
       <button type="button" onClick={models.providersChanged}>
         Notify metadata change
       </button>

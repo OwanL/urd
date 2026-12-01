@@ -126,6 +126,8 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
         return route.fulfill({ json: { sessionIds: workspace.tabs, nextCursor: null } });
       case "/api/sessions/snoozed":
         return route.fulfill({ json: { now: catalog.refreshedAt, sessions: [] } });
+      case "/api/providers/model-reference":
+        return route.fulfill({ json: { changed: false } });
       case "/api/providers":
         await savedProvidersRead.promise;
         return route.fulfill({ json: [connection, disconnected] });

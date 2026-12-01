@@ -21,7 +21,8 @@ public sealed record ProviderModelPrice(decimal? InputPerMillion, decimal? Outpu
 
 // The last successfully fetched catalog; a null timestamp means it has never been fetched.
 public sealed record ProviderModelCatalog(
-    Guid ConnectionId, DateTimeOffset? RefreshedAt, IReadOnlyList<ProviderModel> Models) {
+    Guid ConnectionId, DateTimeOffset? RefreshedAt, IReadOnlyList<ProviderModel> Models,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? ReferenceCapturedAt = null) {
   internal string? OllamaRemoteModelFor(string modelId) => Models.FirstOrDefault(model => model.Id == modelId)?.OllamaRemoteModel;
 }
 

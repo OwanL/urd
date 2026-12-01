@@ -20,39 +20,72 @@ export interface ModelOptionsState {
   retry(): Promise<void>;
 }
 
+interface ReferenceObservation {
+  readonly controller: AbortController;
+  refreshAfterRead: boolean;
+}
+
 export function useModelOptions(client: ProviderClient, enabled = true): ModelOptionsState {
-  const [catalog] = useState(() => new ModelOptions(client));
+  const catalog = useMemo(() => new ModelOptions(client), [client]);
   const [options, setOptions] = useState<ModelOption[]>([]);
   const [providers, setProviders] = useState<readonly ProviderConnection[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState<string | null>(null);
   const [, render] = useState(0);
   const readAbort = useRef<AbortController | null>(null);
+  const reference = useRef<ReferenceObservation | null>(null);
   const discovery = client.catalogDiscovery;
 
-  const load = useCallback(async () => {
-    if (!enabled) return;
-    readAbort.current?.abort();
-    const abort = new AbortController();
-    readAbort.current = abort;
-    const cached = await catalog.readCached(abort.signal);
-    if (abort.signal.aborted) return;
-    if (cached.providers !== null) {
-      const available = cached.providers;
-      setProviders(available);
-      if (cached.options !== null) {
-        const replacements = cached.options;
-        setOptions((current) =>
-          replaceProviderOptions(current, replacements, available, cached.successfulProviderIds),
-        );
+  const load = useCallback(
+    async function load(mode: "discover" | "cachedOnly" = "discover") {
+      if (!enabled) return;
+      // A new read already sees any publication that queued a cached reread.
+      if (reference.current) reference.current.refreshAfterRead = false;
+      readAbort.current?.abort();
+      const abort = new AbortController();
+      readAbort.current = abort;
+      const cached = await catalog.readCached(abort.signal);
+      if (abort.signal.aborted) return;
+      readAbort.current = null;
+      if (cached.providers !== null) {
+        const available = cached.providers;
+        setProviders(available);
+        if (cached.options !== null) {
+          const replacements = cached.options;
+          setOptions((current) =>
+            replaceProviderOptions(current, replacements, available, cached.successfulProviderIds),
+          );
+        }
+        // /available is the server's offline admission check. ensure() only starts once
+        // for this connection unless a credential or binding change made it newly ready.
+        if (mode === "discover") for (const { id } of available) void discovery.ensure(id);
       }
-      // /available is the server's offline admission check. ensure() only starts once
-      // for this connection unless a credential or binding change made it newly ready.
-      for (const { id } of available) void discovery.ensure(id);
-    }
-    setLoading(false);
-    setReadError(cached.error === null ? null : errorMessage(cached.error));
-  }, [catalog, discovery, enabled]);
+      setLoading(false);
+      setReadError(cached.error === null ? null : errorMessage(cached.error));
+
+      if (reference.current) {
+        if (reference.current.refreshAfterRead) void load("cachedOnly");
+        return;
+      }
+      if (cached.successfulProviderIds.length === 0) return;
+      const observation: ReferenceObservation = {
+        controller: new AbortController(),
+        refreshAfterRead: false,
+      };
+      reference.current = observation;
+      const { signal } = observation.controller;
+      void client.observeModelReference(cached.referenceCapturedAt, signal).then(
+        (result) => {
+          if (signal.aborted || result?.changed !== true) return;
+          // Don't cut off an active read that may need to admit a newly ready provider.
+          if (readAbort.current) observation.refreshAfterRead = true;
+          else void load("cachedOnly");
+        },
+        () => {}, // The reference endpoint is optional; keep using the cached rows.
+      );
+    },
+    [catalog, client, discovery, enabled],
+  );
 
   useEffect(() => {
     if (!enabled) return;
@@ -69,6 +102,9 @@ export function useModelOptions(client: ProviderClient, enabled = true): ModelOp
     return () => {
       unsubscribe();
       readAbort.current?.abort();
+      readAbort.current = null;
+      reference.current?.controller.abort();
+      reference.current = null;
     };
   }, [discovery, enabled, load]);
 

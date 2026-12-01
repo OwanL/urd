@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { chromium } from "playwright";
+import { createServer } from "vite";
+
+void test("tab strip scrolls without activation or reorder, while mouse dragging still reorders", async (t) => {
+  const server = await createServer({ server: { port: 0 }, appType: "custom" });
+  t.after(() => server.close());
+  server.middlewares.use((request, response, next) => {
+    if (request.url !== "/chat-tabs-scroll-test") return next();
+    response.setHeader("Content-Type", "text/html");
+    response.end(
+      '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><script type="module" src="/tests/browser/ChatTabsScrollFixture.tsx"></script>',
+    );
+  });
+  await server.listen();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 500, height: 300 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  const url = `${server.resolvedUrls!.local[0]}chat-tabs-scroll-test`;
+  const strip = page.getByRole("tablist", { name: "Chats" });
+
+  async function checkScrolledWithoutActivation() {
+    await page.waitForFunction(() => document.querySelector(".chat-tabs")!.scrollLeft > 0, null, {
+      timeout: 2_000,
+    });
+    assert.equal(await page.getByRole("tab", { selected: true }).getAttribute("id"), "tab-chat-0");
+    assert.equal(await page.locator("output").textContent(), "0");
+  }
+
+  await t.test("vertical wheel scrolls horizontally", async () => {
+    await page.goto(url);
+    await strip.hover();
+    await page.mouse.wheel(0, 220);
+    await checkScrolledWithoutActivation();
+  });
+
+  await t.test("native touch swipe scrolls horizontally", async () => {
+    await page.goto(url);
+    const bounds = (await strip.boundingBox())!;
+    const session = await page.context().newCDPSession(page);
+    const y = bounds.y + bounds.height / 2;
+    const x = bounds.x + bounds.width - 45;
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let distance = 20; distance <= 180; distance += 20)
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x - distance, y }],
+      });
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await checkScrolledWithoutActivation();
+  });
+
+  await t.test("mouse dragging on a touch-capable device still reorders tabs", async () => {
+    await page.goto(url);
+    const first = (await page.getByRole("tab", { name: "Chat number 0" }).boundingBox())!;
+    const second = (await page.getByRole("tab", { name: "Chat number 1" }).boundingBox())!;
+    const y = first.y + first.height / 2;
+    await page.mouse.move(first.x + first.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(second.x + second.width - 10, y, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector("output")!.textContent === "1");
+    assert.equal(await page.locator(".chat-tab").first().getAttribute("data-tab-id"), "chat-1");
+  });
+});

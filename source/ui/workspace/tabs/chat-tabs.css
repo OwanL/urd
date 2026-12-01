@@ -48,7 +48,6 @@
   color: inherit;
   text-align: left;
   font-size: 12px;
-  touch-action: pan-y;
   user-select: none;
 }
 

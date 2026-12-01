@@ -202,13 +202,14 @@ connected clients and restarts, including while a pinned chat is snoozed. Active
 reading position stay client-local. Existing browser-only layouts are not imported: the shared
 layout starts in creation order with no pins. Browser drafts and command journals still load.
 
-Drag tabs with a pointer, or focus a tab and use Alt+Shift+Left/Right to move it within
-its group. Reordering does not pin or unpin a tab.
+Scroll through overflowing tabs with the mouse wheel or a horizontal swipe. Scrolling does
+not switch chats, and touch swipes never reorder tabs. To reorder, drag with a mouse or
+focus a tab and use Alt+Shift+Left/Right to move it within its group. Reordering does not
+pin or unpin a tab.
 The held tab follows the pointer; neighbours move aside when its facing edge crosses
 their midpoint, without waiting for release. Stable layout geometry prevents jitter;
 short sibling transitions respect reduced motion. At strip edges the held tab stays
-visible while overflowing content scrolls beneath it. Small movements remain clicks,
-and vertical touch gestures do not reorder.
+visible while overflowing content scrolls beneath it. Small mouse movements remain clicks.
 
 Only release inside the strip submits a new order to the host. The moving tab settles immediately;
 a stale change restores the host's layout rather than overwriting another client's edit. Arrangement

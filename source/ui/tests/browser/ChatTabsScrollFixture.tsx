@@ -1,0 +1,45 @@
+import { render } from "preact";
+import { useState } from "preact/hooks";
+import { ChatTabs } from "../../workspace/tabs/ChatTabs.tsx";
+import { moveTab } from "../../workspace/tabs/TabOrder.ts";
+import "../../base.css";
+
+const initialTabs = Array.from({ length: 10 }, (_, index) => ({
+  id: `chat-${index}`,
+  title: `Chat number ${index}`,
+  pinned: false,
+  closeAvailable: true,
+  snoozeAvailable: false,
+  closing: false,
+}));
+
+function Fixture() {
+  const [tabs, setTabs] = useState(initialTabs);
+  const [active, setActive] = useState("chat-0");
+  const [reorders, setReorders] = useState(0);
+  return (
+    <>
+      <div style={{ display: "flex", width: "320px", height: "40px" }}>
+        <ChatTabs
+          tabs={tabs}
+          activeId={active}
+          unread={new Set()}
+          emptyFocusTarget={{ current: null }}
+          onOpen={setActive}
+          canArrange
+          onTogglePin={() => false}
+          onClose={async () => {}}
+          onSnooze={async () => null}
+          onReorder={(id, beforeId) => {
+            setTabs((current) => [...moveTab(current, id, beforeId)]);
+            setReorders((current) => current + 1);
+            return true;
+          }}
+        />
+      </div>
+      <output>{reorders}</output>
+    </>
+  );
+}
+
+render(<Fixture />, document.body);

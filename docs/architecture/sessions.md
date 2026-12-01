@@ -124,11 +124,13 @@ The primary inherits the Settings default provider scope and can change it live.
 available connections; an explicit list restricts to that list, and an empty list disables
 delegation and compaction. Main chat and primary prepass selection are separate. Child main/prepass
 calls use eligible saved assignments for the requested bucket, picked randomly when multiple apply,
-with saved reasoning (high by default). Do not derive substitutes from catalogs, switch tiers or
-widen scope. Recheck provider scope and depth for new work at exposure and admission; changing
-either does not cancel admitted children. Default depth is four subagent levels; zero disables
-delegation, and depth is not a sibling count limit. See [providers](../features/providers.md) for
-model settings and opt-in setup suggestions.
+with saved reasoning (high by default). For a new child's main model, a down connection triggers
+[same-bucket fallback](provider-resilience.md#provider-pause-and-subagent-start-fallback); if no
+alternative qualifies, the original connection's queue applies. Do not derive substitutes from
+catalogs, switch tiers or widen scope. Recheck provider scope and depth for new work at exposure and
+admission; changing either does not cancel admitted children. Default depth is four subagent levels;
+zero disables delegation, and depth is not a sibling count limit. See [providers](../features/providers.md)
+for model settings and opt-in setup suggestions.
 
 A foreground or background invocation owns its child and descendants until the child's final
 response and pending background calls are finished. The tool returns that report or a failure, not

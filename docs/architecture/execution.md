@@ -35,7 +35,7 @@ execution guard. Start the replacement with fresh response identities; retain ea
 responses and tool results. Model context never includes retracted output. A failed retraction
 cannot authorize another attempt. A dropped stream is not proof the provider never received the
 request, so retries may duplicate provider work and charges, not tool effects. At the provider's
-[wait deadline](provider-resilience.md#provider-pause-and-future-fallback), or after a classified
+[wait deadline](provider-resilience.md#provider-pause-and-subagent-start-fallback), or after a classified
 quota/billing rejection, park the logical request after its attempt drains. A paused request is
 neither a failure nor permission to invoke provisional tools.
 

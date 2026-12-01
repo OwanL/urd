@@ -1,6 +1,6 @@
 # Provider resilience and pause/resume
 
-Steps 1–4 have shipped in the backend; the remaining steps describe future behavior. The current contracts are
+Steps 1–5 have shipped in the backend; the remaining steps describe future behavior. The current contracts are
 in [providers](../features/providers.md), [execution](execution.md#send-attempt-and-result-recording)
 and [sessions](sessions.md#stop-recovery-and-shutdown). The design is for one server process on
 one machine, not distributed coordination.
@@ -64,7 +64,7 @@ one machine, not distributed coordination.
   reason and optional HTTP status, total waiting requests and counts by attributed agent/session ID.
   Health contains no provider error text, is not persisted and is not yet exposed over HTTP.
 
-### Provider pause and future fallback
+### Provider pause and subagent start fallback
 
 - One monotonic ten-minute wait deadline per connection starts at the later of the first
   transient failure in the current streak and the latest useful wire progress or reply. Idle time
@@ -80,10 +80,16 @@ one machine, not distributed coordination.
 - Quota or billing pause comes from the classified inference failure, after retracting provisional
   output and draining the attempt. Neither passage of time nor recovered provider health resumes a
   paused request. Resuming uses the saved model and normal provider admission; it can pause again.
-- Never change the model of a running session. At subagent start only, a future step will change
-  selection: if the chosen provider is
-  down, choose another available model within the enabled buckets. Down providers are avoided in
-  this selection; this is not a model switch for an existing child.
+- When assigning a model to a new subagent, keep the random pick unless its connection's current
+  inference tracker says `Down`. Then randomly pick another saved assignment in the **requested
+  bucket** whose provider is allowed for the session, catalog-eligible and not `Down`. Never try
+  another bucket: the requested tier expresses a capability and cost choice. `Recovering` counts
+  as available because the successful probe restored service; ramp limits still govern admission.
+- If no same-bucket alternative qualifies, keep the original pick and use normal admission on its
+  connection, including the probe queue and ten-minute outage pause. Selection does not reserve an
+  admission slot. Record the chosen model as usual; fallback itself is not a parent tool error.
+  Do not reselect for running or resumed work. Explicit choices, prepasses and compaction keep
+  their existing selection rules.
 
 ## Interrupt, persistence and resume
 
@@ -132,8 +138,7 @@ one machine, not distributed coordination.
   through Continue. The submitted selection is validated but the run keeps its own selection.
   No new endpoint is required and no UI changes ship in step 3.
 - The addressed Stop command also requests interruption; its tree-wide `Interrupted` notice
-  has no provider identity. No new endpoint or UI ships in step 4. Step 5 still needs a policy
-  for when no enabled-bucket model has an available provider.
+  has no provider identity. No new endpoint or UI ships in steps 4 or 5.
 
 ## Delivery plan
 
@@ -145,7 +150,7 @@ one machine, not distributed coordination.
 4. **Shipped — Interrupt and resume:** pause the whole tree on interrupt, resume it only via the main
    session, and recover paused trees on restart, preserving uncertain tool results and pending
    child reports.
-5. **Subagent start fallback:** select an available model from enabled buckets when the initially
-   chosen provider is down. Depends on the health tracker in step 2; follows tree recovery in step 4.
+5. **Shipped — Subagent start fallback:** avoid down providers within the requested bucket and
+   provider scope. With no eligible alternative, use normal admission on the original connection.
 6. **UI:** add the global health indicator and chat retry/paused rows. Depends on health and pause
    state from steps 2–4; reflect fallback behavior from step 5.

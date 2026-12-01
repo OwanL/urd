@@ -149,26 +149,31 @@ void test("positions details diagonally with a connected pointer on either side"
     const rowBounds = await row.boundingBox();
     const panel = await details.boundingBox();
     assert.ok(rowBounds && panel);
-    assert.ok(panel.y + panel.height < rowBounds.y);
-    const overlap =
-      side === "right"
-        ? rowBounds.x + rowBounds.width - panel.x
-        : panel.x + panel.width - rowBounds.x;
-    assert.ok(Math.abs(overlap - 24) < 1, `${side} overlap is ${overlap}px`);
-    const arrow = await details
-      .locator(".model-picker-details-hover")
-      .evaluate(
-        (element) =>
-          element.getBoundingClientRect().x +
-          Number.parseFloat(getComputedStyle(element, "::after").left),
-      );
-    const target = side === "right" ? rowBounds.x + rowBounds.width - 12 : rowBounds.x + 12;
-    assert.ok(Math.abs(arrow - target) < 1, `arrow ${arrow} points to ${target}`);
+    assert.ok(Math.abs(rowBounds.y - (panel.y + panel.height) - 18) < 1);
+    const panelEdge = side === "right" ? panel.x : panel.x + panel.width;
+    const rowEdge = side === "right" ? rowBounds.x + rowBounds.width : rowBounds.x;
+    assert.ok(Math.abs(panelEdge - rowEdge) < 1, `${side} edges align`);
+    assert.equal(await details.getAttribute("data-diagonal-side"), side);
+    const line = await details.locator(".model-picker-details-hover").evaluate((element) => {
+      const style = getComputedStyle(element, "::after");
+      return { width: style.width, height: style.height, transform: style.transform };
+    });
+    assert.equal(line.width, "30px");
+    assert.equal(line.height, "1px");
+    assert.notEqual(line.transform, "none");
     assert.ok(panel.x >= 8 && panel.x + panel.width <= 992);
 
-    // Travel through the connected corner, not across unrelated rows.
-    await page.mouse.move(target, rowBounds.y + 2);
-    await page.mouse.move(target, panel.y + panel.height - 2, { steps: 8 });
+    // Move slowly through the connector, longer than the normal close grace.
+    const direction = side === "right" ? 1 : -1;
+    await page.mouse.move(rowEdge - direction * 12, rowBounds.y + 2);
+    for (let step = 0; step <= 12; step++) {
+      await page.mouse.move(
+        rowEdge - direction * 12 + direction * step * 2,
+        rowBounds.y - step * 1.5,
+      );
+      await page.waitForTimeout(30);
+    }
+    await page.mouse.move(rowEdge + direction * 12, panel.y + panel.height - 2);
     await page.waitForTimeout(300);
     assert.equal(await details.isVisible(), true);
     assert.equal(await selection().textContent(), "");

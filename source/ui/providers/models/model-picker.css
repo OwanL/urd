@@ -181,6 +181,47 @@
   border-left: 1px solid var(--border-subtle);
 }
 
+/* Keep pointer travel across the connector without changing surface measurements. */
+.model-picker-details[data-diagonal-side="right"] .model-picker-details-hover::before,
+.model-picker-details[data-diagonal-side="left"] .model-picker-details-hover::before {
+  position: absolute;
+  bottom: -18px;
+  width: 24px;
+  height: 18px;
+  content: "";
+}
+
+.model-picker-details[data-diagonal-side="right"] .model-picker-details-hover::before {
+  left: -12px;
+}
+
+.model-picker-details[data-diagonal-side="left"] .model-picker-details-hover::before {
+  right: -12px;
+}
+
+.model-picker-details[data-diagonal-side="right"] .model-picker-details-hover::after,
+.model-picker-details[data-diagonal-side="left"] .model-picker-details-hover::after {
+  top: auto;
+  bottom: 0;
+  width: 30px;
+  height: 1px;
+  border: 0;
+  background: var(--border-subtle);
+}
+
+.model-picker-details[data-diagonal-side="right"] .model-picker-details-hover::after {
+  left: 12px;
+  transform: rotate(143.13deg);
+  transform-origin: left center;
+}
+
+.model-picker-details[data-diagonal-side="left"] .model-picker-details-hover::after {
+  left: auto;
+  right: 12px;
+  transform: rotate(-143.13deg);
+  transform-origin: right center;
+}
+
 .model-picker-details-content {
   box-sizing: border-box;
   max-height: inherit;

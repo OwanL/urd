@@ -48,7 +48,8 @@ an info icon or repeated model/provider metadata. Prices are reference USD rates
 Cache is the cached-input/read rate, not a cache-write rate, and missing prices remain unknown.
 The popout opens diagonally above and to the right of the row, or to the left when the right
 side lacks room. When neither side fits it uses a viewport-contained above/below placement.
-A small pointer connects it to the row. Moving into it keeps it open; revealing details does not select
+Its nearest edge aligns with the row edge, with a subtle diagonal connector across the gap.
+The fallback uses an ordinary pointer. Moving into it keeps it open; revealing details does not select
 a model or steal search focus.
 Search matches model names, identifiers and providers.
 Ordering is stable: highest reference output-token price first, with newer recognized generations

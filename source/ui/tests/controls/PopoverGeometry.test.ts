@@ -65,11 +65,11 @@ void test("places diagonal popovers above and to the right, with a connector nea
   const anchor = { left: 100, right: 300, top: 300, bottom: 330 };
   assert.deepEqual(placePopover(anchor, size, viewport, "diagonal"), {
     placement: "above",
-    left: 276,
-    top: 174,
+    diagonalSide: "right",
+    left: 300,
+    top: 162,
     maxWidth: 784,
-    maxHeight: 286,
-    anchorX: 288,
+    maxHeight: 274,
   });
 });
 
@@ -77,8 +77,9 @@ void test("mirrors diagonal placement to the left when the right side does not f
   const anchor = { left: 560, right: 760, top: 300, bottom: 330 };
   const result = placePopover(anchor, size, viewport, "diagonal");
   assert.equal(result.placement, "above");
-  assert.equal(result.left, 384);
-  assert.equal(result.anchorX, 572);
+  assert.equal(result.left, 360);
+  assert.equal(result.diagonalSide, "left");
+  assert.equal(result.top, 162);
 });
 
 void test("diagonal placement falls back to the usual above or below placement when needed", () => {
@@ -86,6 +87,7 @@ void test("diagonal placement falls back to the usual above or below placement w
   const above = placePopover(wideAnchor, { width: 500, height: 120 }, viewport, "diagonal");
   assert.equal(above.placement, "above");
   assert.equal(above.left, 100);
+  assert.ok("anchorX" in above);
   assert.equal(above.anchorX, 400);
   const below = placePopover(
     { left: 100, right: 300, top: 50, bottom: 80 },

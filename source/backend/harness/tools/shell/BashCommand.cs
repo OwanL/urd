@@ -6,7 +6,10 @@ using System.Text.Json;
 namespace Urd.Core.Tools;
 
 // Runs one finite shell call; a completed shell may leave servers owned by the chat.
-internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<string, string> environment) {
+internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<string, string> environment,
+    TimeProvider? clock = null) {
+  internal const int DefaultTimeoutSeconds = 120;
+
   internal async Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     var elapsed = Stopwatch.StartNew();
@@ -32,7 +35,7 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
       BashOutput output, Stopwatch elapsed, CancellationToken cancellation) {
     try {
       string command = ToolArguments.RequireString(arguments, "command");
-      double? timeoutSeconds = TimeoutSeconds(arguments);
+      double timeoutSeconds = TimeoutSeconds(arguments);
       long lastProgressMs = -100;
       void ReceiveOutput(ReadOnlyMemory<byte> bytes) {
         output.Append(bytes);
@@ -58,7 +61,7 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
   }
 
   private async Task<(int? ExitCode, bool TimedOut)> RunShellAsync(string command, string directory,
-      double? timeoutSeconds, Action<ReadOnlyMemory<byte>> receiveOutput, CancellationToken cancellation) {
+      double timeoutSeconds, Action<ReadOnlyMemory<byte>> receiveOutput, CancellationToken cancellation) {
     IShellProcess shell;
     try {
       shell = processes.StartBash(command, directory, environment, receiveOutput);
@@ -86,12 +89,10 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
   private static ToolCleanupException CleanupFailure(string message, Exception? execution, Exception cleanup) =>
       new(message, execution is null ? cleanup : new AggregateException(execution, cleanup));
 
-  private static async Task<(int? ExitCode, bool TimedOut)> WaitForShellAsync(IShellProcess shell,
-      double? timeoutSeconds, CancellationToken cancellation) {
-    using var timeout = new CancellationTokenSource();
+  private async Task<(int? ExitCode, bool TimedOut)> WaitForShellAsync(IShellProcess shell,
+      double timeoutSeconds, CancellationToken cancellation) {
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds), clock ?? TimeProvider.System);
     using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellation, timeout.Token);
-    if (timeoutSeconds is { } seconds)
-      timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
     int? exitCode;
     try {
       exitCode = await shell.WaitForExitAsync().WaitAsync(wait.Token).ConfigureAwait(false);
@@ -105,9 +106,9 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
     return (exitCode, false);
   }
 
-  private static double? TimeoutSeconds(JsonElement arguments) {
+  private static double TimeoutSeconds(JsonElement arguments) {
     if (!arguments.TryGetProperty("timeout", out JsonElement value))
-      return null;
+      return DefaultTimeoutSeconds;
     if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out double seconds)
         || !double.IsFinite(seconds) || seconds <= 0 || seconds * 1000 > int.MaxValue)
       throw new ArgumentException("timeout must be a finite positive number of seconds, at most 2147483.647.");

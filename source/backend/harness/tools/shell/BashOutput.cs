@@ -52,7 +52,7 @@ internal sealed class BashOutput : IDisposable {
 
   public string Preview() => Snapshot().Text;
 
-  public ToolOutput Result(long durationMs, int? exitCode, bool timedOut, double? timeoutSeconds, string executable) {
+  public ToolOutput Result(long durationMs, int? exitCode, bool timedOut, double timeoutSeconds, string executable) {
     SnapshotData snapshot = Snapshot();
     string text = snapshot.Text.Length == 0 ? "(no output)" : snapshot.Text;
     int previewEnd = text.Length;

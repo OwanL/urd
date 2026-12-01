@@ -66,6 +66,24 @@ public sealed class UsagePricingFlowTests {
   }
 
   [Fact]
+  public async Task DatedOpenAIResponseIsPricedUsingItsVerifiedModel() {
+    using var profile = new TemporaryDatabase("urd-usage-pricing-dated");
+    string wire = ProviderModelStreams.Responses(model: "gpt-5.4-2026-03-05", usage: new {
+      input_tokens = 100_000, output_tokens = 10_000, total_tokens = 110_000,
+      input_tokens_details = new { cached_tokens = 0 }
+    });
+    await using var server = Start(RunningServer.OptionsForIsolatedWorkspace(profile), wire);
+    await server.WaitForReadyAsync();
+    ProviderConnection openAI = await AddAsync(server, "OpenAI fixture", "https://api.openai.com/v1/", LlmApi.OpenAIResponses);
+    Guid session = await RunSessionAsync(server, openAI, "gpt-5.4");
+
+    var request = Assert.Single((await ReadAsync<UsageSummary>(server, $"/api/usage?sessionId={session}")).Recent);
+    Assert.Equal("gpt-5.4-2026-03-05", request.Model);
+    Assert.Equal("openai/gpt-5.4", request.Rates?.Model);
+    Assert.Equal(.40m, request.CostUsd);
+  }
+
+  [Fact]
   public async Task ColdRequestSettlesWithoutWaitingThenNewQuotesUseTheRefreshedCacheAcrossRestart() {
     using var profile = new TemporaryDatabase("urd-usage-pricing-reopen");
     ServerOptions options = RunningServer.OptionsForIsolatedWorkspace(profile);

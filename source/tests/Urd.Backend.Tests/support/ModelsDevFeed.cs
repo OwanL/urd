@@ -20,7 +20,8 @@ internal sealed class ModelsDevFeed(Func<int, CancellationToken, Task<string>> r
     {
       "openai":{"models":{
         "gpt-6.2-sol":{"id":"gpt-6.2-sol","canonical_id":"openai/gpt-6.2-sol","type":"chat","name":"GPT-6.2 Sol",
-          "cost":{"text":{"input":{"price":7},"output":{"price":14}}}}
+          "cost":{"text":{"input":{"price":7},"output":{"price":14}},
+            "multipliers":[{"when":{"batch":{"equals":true}},"factor":{"text":0.5}}]}}
       }},
       "github-copilot":{"models":{
         "gpt-6.2-sol":{"id":"gpt-6.2-sol","canonical_id":"openai/gpt-6.2-sol","type":"chat","name":"GPT-6.2 Sol",

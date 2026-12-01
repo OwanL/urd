@@ -70,10 +70,9 @@ export function placePopover(
     preferred === "diagonal" &&
     anchor.right !== undefined &&
     anchor.top <= viewport.height - margin &&
-    size.height <= above
+    size.height <= Math.max(0, anchor.top - margin)
   ) {
-    const diagonalGap = 18;
-    const diagonalAbove = Math.min(viewportHeight, Math.max(0, anchor.top - diagonalGap - margin));
+    const diagonalAbove = Math.min(viewportHeight, Math.max(0, anchor.top - margin));
     const right = anchor.right;
     const left = anchor.left - width;
     if (size.height <= diagonalAbove && right >= margin && right + width <= viewport.width - margin)
@@ -81,7 +80,7 @@ export function placePopover(
         placement: "above" as const,
         diagonalSide: "right" as const,
         left: right,
-        top: anchor.top - diagonalGap - size.height,
+        top: anchor.top - size.height,
         maxWidth,
         maxHeight: diagonalAbove,
       };
@@ -90,7 +89,7 @@ export function placePopover(
         placement: "above" as const,
         diagonalSide: "left" as const,
         left,
-        top: anchor.top - diagonalGap - size.height,
+        top: anchor.top - size.height,
         maxWidth,
         maxHeight: diagonalAbove,
       };

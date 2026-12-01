@@ -540,7 +540,7 @@ export function ModelPicker({
             <Popover
               anchor={details.anchor}
               id={`${id}-details`}
-              placement="above"
+              placement="diagonal"
               label={`${detailsModel.modelLabel} details`}
               class="model-picker-details"
               autoFocus={false}

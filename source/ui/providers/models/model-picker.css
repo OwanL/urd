@@ -147,8 +147,8 @@
 }
 
 .model-picker-details {
-  --popover-max-width: 300px;
-  width: min(300px, calc(100vw - 16px));
+  --popover-max-width: 270px;
+  width: min(270px, calc(100vw - 16px));
   padding: 0;
   overflow: visible;
   border: 0;
@@ -175,27 +175,43 @@
   bottom: auto;
 }
 
+/* An invisible corner bridge makes diagonal pointer travel forgiving. */
+.model-picker-details[data-diagonal-side="right"] .model-picker-details-hover::before,
+.model-picker-details[data-diagonal-side="left"] .model-picker-details-hover::before {
+  right: auto;
+  bottom: -12px;
+  left: -6px;
+  width: 24px;
+  height: 12px;
+}
+
+.model-picker-details[data-diagonal-side="left"] .model-picker-details-hover::before {
+  right: -6px;
+  left: auto;
+}
+
 .model-picker-details-content {
   box-sizing: border-box;
   max-height: inherit;
   overflow: auto;
   border: 1px solid var(--border-subtle);
-  border-radius: 9px;
+  border-radius: 7px;
   background: var(--surface-popover);
-  padding: 8px 10px;
+  padding: 10px 12px;
 }
 
 .model-picker-details dl {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(55px, 100%), 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
 
 .model-picker-details dt {
+  margin-bottom: 4px;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 10px;
 }
 
 .model-picker-details dd {

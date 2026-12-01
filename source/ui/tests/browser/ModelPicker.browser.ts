@@ -127,6 +127,49 @@ void test("reveals row details on hover and keyboard without inline controls", a
   assert.equal(await search().count(), 0);
 });
 
+for (const side of ["right", "left"] as const) {
+  void test(`aligns details to the row's upper ${side} corner and preserves hover`, async () => {
+    await page.goto(url());
+    await page.locator("main").evaluate((element, side) => {
+      Object.assign(element.style, {
+        position: "fixed",
+        bottom: "40px",
+        [side === "right" ? "left" : "right"]: "40px",
+      });
+    }, side);
+    await trigger().click();
+    const row = model(/Model A, Provider One/);
+    await row.hover();
+    const details = page.getByRole("dialog", { name: "Model A details" });
+    await details.waitFor();
+    assert.equal(await details.getAttribute("data-diagonal-side"), side);
+    const rowBounds = await row.boundingBox();
+    const detailBounds = await details.boundingBox();
+    assert.ok(rowBounds && detailBounds);
+    assert.ok(Math.abs(detailBounds.y + detailBounds.height - rowBounds.y) <= 1);
+    const rowCorner = side === "right" ? rowBounds.x + rowBounds.width : rowBounds.x;
+    const detailCorner = side === "right" ? detailBounds.x : detailBounds.x + detailBounds.width;
+    assert.ok(Math.abs(detailCorner - rowCorner) <= 1);
+    assert.equal(
+      await details.locator(".model-picker-details-tail, .model-picker-details-arrow").count(),
+      0,
+    );
+    const pseudoContent = await details.evaluate((element) =>
+      ["::before", "::after"].map((pseudo) => getComputedStyle(element, pseudo).content),
+    );
+    assert.ok(pseudoContent.every((content) => content === "none" || content === "normal"));
+
+    // Move through the adjoining corners, not directly across the space between centers.
+    const direction = side === "right" ? 1 : -1;
+    await page.mouse.move(rowCorner - direction * 2, rowBounds.y + 2);
+    await page.mouse.move(detailCorner + direction * 2, detailBounds.y + detailBounds.height - 2, {
+      steps: 8,
+    });
+    await page.waitForTimeout(350);
+    assert.equal(await details.isVisible(), true);
+  });
+}
+
 void test("keeps compact details near the row within narrow viewports", async () => {
   await page.setViewportSize({ width: 320, height: 300 });
   await page.goto(url());

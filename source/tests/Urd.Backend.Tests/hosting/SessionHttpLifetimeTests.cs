@@ -122,16 +122,64 @@ public sealed class SessionHttpLifetimeTests {
       await stopped;
       Assert.Equal(1, client.DisposeCalls);
       Assert.Null(Assert.Single(StoredExecutions.Read(database)).Outcome);
-      using UrdStore reopened = UrdStore.Open(database.Path);
-      Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1),
-          Assert.Single(reopened.Pauses.ReadNotices(sessionId)));
-      using var releasedLease = new FileStream(Path.Combine(dataRoot, "urd.lock"),
-          FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+      using (UrdStore reopened = UrdStore.Open(database.Path))
+        Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1),
+            Assert.Single(reopened.Pauses.ReadNotices(sessionId)));
+      using (var releasedLease = new FileStream(Path.Combine(dataRoot, "urd.lock"),
+          FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        Assert.True(releasedLease.CanWrite);
+
+      await using var restarted = new RunningServer(RunningServer.OptionsFor(database));
+      await restarted.WaitForReadyAsync();
+      restarted.Client.DefaultRequestHeaders.Add("X-Urd-Client", "browser");
+      JsonElement snapshot = await restarted.Client.GetFromJsonAsync<JsonElement>($"/api/sessions/{sessionId}/snapshot");
+      Assert.Equal(receipt.ExecutionId!.Value, snapshot.GetProperty("unsettledExecutionId").GetGuid());
+      Assert.False(snapshot.GetProperty("stopRequested").GetBoolean());
+      AssertInterruptedPause(snapshot.GetProperty("pauses"));
+
+      using HttpResponseMessage stream = await restarted.Client.GetAsync("/api/events", HttpCompletionOption.ResponseHeadersRead);
+      Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
+      using var reader = new StreamReader(await stream.Content.ReadAsStreamAsync());
+      Guid streamId = (await ReadEventAsync(reader, "connected")).GetProperty("stream").GetGuid();
+      using HttpResponseMessage registration = await restarted.Client.PostAsJsonAsync($"/api/events/{streamId}",
+          new { open = new[] { sessionId }, watched = Array.Empty<Guid>() });
+      Assert.Equal(HttpStatusCode.NoContent, registration.StatusCode);
+      await ReadEventAsync(reader, "browser");
+      JsonElement status = await ReadEventAsync(reader, "status");
+      Assert.Equal(sessionId, status.GetProperty("session").GetGuid());
+      Assert.Equal("paused", status.GetProperty("status").GetString());
+      AssertInterruptedPause(status.GetProperty("pauses"));
     } finally {
       releaseCleanup.TrySetResult();
       await server.DisposeAsync();
       database.Dispose();
     }
+  }
+
+  private static void AssertInterruptedPause(JsonElement pauses) {
+    JsonElement pause = Assert.Single(pauses.EnumerateArray());
+    Assert.Equal("interrupted", pause.GetProperty("reason").GetString());
+    Assert.Equal(JsonValueKind.Null, pause.GetProperty("providerId").ValueKind);
+    Assert.Equal(JsonValueKind.Null, pause.GetProperty("providerName").ValueKind);
+    Assert.Equal(1, pause.GetProperty("agentCount").GetInt32());
+  }
+
+  private static async Task<JsonElement> ReadEventAsync(StreamReader reader, string expectedName) {
+    string? name = null, data = null;
+    while (true) {
+      string? line = await reader.ReadLineAsync().WaitAsync(TestTimeout);
+      Assert.NotNull(line);
+      if (line.Length == 0 && name is not null)
+        break;
+      if (line.StartsWith("event: ", StringComparison.Ordinal))
+        name = line[7..];
+      else if (line.StartsWith("data: ", StringComparison.Ordinal))
+        data = line[6..];
+    }
+    Assert.Equal(expectedName, name);
+    Assert.NotNull(data);
+    using JsonDocument document = JsonDocument.Parse(data);
+    return document.RootElement.Clone();
   }
 
   private static async Task<Guid> CreateSessionAsync(HttpClient client) {

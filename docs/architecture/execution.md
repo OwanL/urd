@@ -92,6 +92,10 @@ manager-wide queue orders the same file's mutations (and later reads behind them
 order, accounting for Windows path aliases. This coordinates Urd file tools, not external editors or
 Bash.
 
+Bash calls have a 120-second wall-clock timeout by default, including when scheduled as background
+tools. An explicit `timeout` in seconds overrides it. On timeout, stop the call, retain its output,
+and report the timeout without backgrounding or retrying the command.
+
 On Windows, launch Git Bash with Urd's supplied environment and `bash -c`, never a login shell.
 Missing prerequisites must be clear; a persistent warm shell is deferred. Bound tool output and
 spill oversized shell output for inspection. Each chat owns a kill-on-close Windows job; each call

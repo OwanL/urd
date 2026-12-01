@@ -7,17 +7,18 @@ internal sealed class BashTool(IChatProcesses processes, IReadOnlyDictionary<str
   public override string Name => "bash";
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => $"""
-    Run a {(OperatingSystem.IsWindows() ? "Git Bash" : "Bash")} command in the working directory, including directory listings and scoped file searches. Optional timeout; no default timeout.
+    Run a {(OperatingSystem.IsWindows() ? "Git Bash" : "Bash")} command in the working directory, including directory listings and scoped file searches.
+    Commands time out after {BashCommand.DefaultTimeoutSeconds} seconds by default. Set timeout explicitly for builds, tests or other commands expected to take longer.
     Long output is truncated and saved to a temp file.
     """;
   public override JsonElement ParametersSchema => schema;
 
-  private static readonly JsonElement schema = ToolSchema.Parse("""
+  private static readonly JsonElement schema = ToolSchema.Parse($$"""
     {
       "type": "object",
       "properties": {
         "command": { "type": "string", "description": "Bash command to execute" },
-        "timeout": { "type": "number", "description": "Timeout in seconds (optional, no default timeout)", "exclusiveMinimum": 0 }
+        "timeout": { "type": "number", "description": "Wall-clock timeout in seconds (defaults to {{BashCommand.DefaultTimeoutSeconds}})", "exclusiveMinimum": 0 }
       },
       "required": ["command"]
     }

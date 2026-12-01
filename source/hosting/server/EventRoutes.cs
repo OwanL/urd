@@ -1,13 +1,13 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Extensions.Options;
 using Urd.Core.Sessions;
 
 namespace Urd.Server;
 
 // Streams bounded session notices without moving writes or request ownership into Core.
 internal static class EventRoutes {
-  private static readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web);
-
   internal static RouteGroupBuilder MapEvents(this IEndpointRouteBuilder app,
       SessionManager sessions, SessionEventHub hub) {
     RouteGroupBuilder routes = app.MapGroup("/api/events");
@@ -30,7 +30,8 @@ internal static class EventRoutes {
       http.Response.Headers.ContentEncoding = "identity";
       http.Response.Headers["X-Accel-Buffering"] = "no";
       http.Response.Headers["X-Content-Type-Options"] = "nosniff";
-      await WriteEventAsync(http, "connected", new { stream = page.Id, boot = page.Boot });
+      JsonSerializerOptions json = http.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+      await WriteEventAsync(http, "connected", new { stream = page.Id, boot = page.Boot }, json);
 
       while (!http.RequestAborted.IsCancellationRequested) {
         SessionSseRead next = await page.ReadNextAsync(http.RequestAborted);
@@ -40,7 +41,7 @@ internal static class EventRoutes {
           await http.Response.WriteAsync(": heartbeat\n\n", http.RequestAborted);
           await http.Response.Body.FlushAsync(http.RequestAborted);
         } else if (next.Event is { } message) {
-          await WriteEventAsync(http, message.Name, message.Data);
+          await WriteEventAsync(http, message.Name, message.Data, json);
         }
       }
     } catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested) {
@@ -74,7 +75,7 @@ internal static class EventRoutes {
     return Results.NoContent();
   }
 
-  private static async Task WriteEventAsync(HttpContext http, string name, object data) {
+  private static async Task WriteEventAsync(HttpContext http, string name, object data, JsonSerializerOptions json) {
     string payload = JsonSerializer.Serialize(data, json);
     await http.Response.WriteAsync($"event: {name}\ndata: {payload}\n\n", http.RequestAborted);
     await http.Response.Body.FlushAsync(http.RequestAborted);

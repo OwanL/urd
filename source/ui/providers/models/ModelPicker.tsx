@@ -1,4 +1,4 @@
-import type { TargetedKeyboardEvent } from "preact";
+import type { JSX, TargetedKeyboardEvent } from "preact";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import { Popover, scrollOptionIntoView } from "../../controls/Popover.tsx";
@@ -59,10 +59,17 @@ export function ModelPicker({
   const activeRow = useRef<HTMLDivElement>(null);
   const hiddenDisclosure = useRef<HTMLButtonElement>(null);
   const hideAction = useRef<HTMLButtonElement>(null);
+  const rows = useRef(new Map<string, HTMLDivElement>());
+  const enterTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const touchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const suppressClick = useRef(false);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [context, setContext] = useState<ModelContext | null>(null);
+  const [details, setDetails] = useState<ModelContext | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const expanded = open && !disabled;
@@ -91,7 +98,12 @@ export function ModelPicker({
   const keyedActiveIndex = options.findIndex((model) => model.key === activeKey);
   const activeIndex = keyedActiveIndex >= 0 ? keyedActiveIndex : term && options.length ? 0 : -1;
   const activeModel = options[activeIndex];
-  const contextModel = context ? options.find((model) => model.key === context.key) : undefined;
+  const contextModel = context
+    ? [...options, ...hiddenResults].find((model) => model.key === context.key)
+    : undefined;
+  const detailsModel = details
+    ? [...options, ...hiddenResults].find((model) => model.key === details.key)
+    : undefined;
   const selectedModel = models.find((model) => model.key === modelKey);
   const sameLabelModels = selectedModel
     ? models.filter(
@@ -107,6 +119,8 @@ export function ModelPicker({
   const triggerLabel = selectionQualifier ? `${modelLabel} · ${selectionQualifier}` : modelLabel;
 
   function close(returnFocus: boolean) {
+    clearTimeout(touchTimer.current);
+    clearDetails();
     setContext(null);
     setOpen(false);
     if (returnFocus) trigger.current?.focus({ preventScroll: true });
@@ -114,6 +128,7 @@ export function ModelPicker({
 
   function show() {
     if (disabled) return;
+    clearDetails();
     setQuery("");
     setActiveKey(modelKey);
     setContext(null);
@@ -129,7 +144,8 @@ export function ModelPicker({
   }
 
   function showContext(model: ModelPickerOption, row: HTMLDivElement) {
-    setActiveKey(model.key);
+    clearDetails();
+    if (!hiddenKeys.has(hiddenModelKey(model))) setActiveKey(model.key);
     setContext({ key: model.key, anchor: { current: row } });
   }
 
@@ -138,17 +154,116 @@ export function ModelPicker({
     if (returnFocus) search.current?.focus({ preventScroll: true });
   }
 
-  function restore(model: ModelPickerOption) {
-    const saved = setModelHidden(model, false);
-    setSaveFailed(!saved);
-    if (!saved) return;
-    if (term) search.current?.focus({ preventScroll: true });
-    else if (hiddenModels.length > 1) hiddenDisclosure.current?.focus({ preventScroll: true });
-    else {
-      setShowHidden(false);
-      search.current?.focus({ preventScroll: true });
-    }
+  function clearDetails() {
+    clearTimeout(enterTimer.current);
+    clearTimeout(closeTimer.current);
+    setDetails(null);
   }
+
+  function reveal(model: ModelPickerOption, row: HTMLDivElement) {
+    clearTimeout(enterTimer.current);
+    clearTimeout(closeTimer.current);
+    setDetails({ key: model.key, anchor: { current: row } });
+  }
+
+  function closeDetailsSoon() {
+    clearTimeout(enterTimer.current);
+    clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => {
+      const focused = document.activeElement;
+      if (
+        details?.anchor.current === focused ||
+        document.getElementById(`${id}-details`)?.contains(focused)
+      )
+        return;
+      setDetails(null);
+    }, 220);
+  }
+
+  function rowEvents(model: ModelPickerOption, hidden: boolean): JSX.IntrinsicElements["div"] {
+    return {
+      ref: (row) => {
+        if (row) rows.current.set(model.key, row);
+        else rows.current.delete(model.key);
+      },
+      tabIndex: hidden ? 0 : -1,
+      onFocus: (event) => {
+        if (!context) reveal(model, event.currentTarget);
+      },
+      onPointerEnter: (event) => {
+        if (event.pointerType === "touch" || context) return;
+        clearTimeout(closeTimer.current);
+        clearTimeout(enterTimer.current);
+        const row = event.currentTarget;
+        enterTimer.current = setTimeout(() => reveal(model, row), 300);
+      },
+      onPointerMove: (event) => {
+        if (event.pointerType === "touch" && touchStart.current) {
+          if (
+            Math.hypot(event.clientX - touchStart.current.x, event.clientY - touchStart.current.y) >
+            10
+          )
+            clearTimeout(touchTimer.current);
+        } else if (event.pointerType !== "touch" && !context && !hidden) setActiveKey(model.key);
+      },
+      onPointerLeave: () => {
+        clearTimeout(touchTimer.current);
+        closeDetailsSoon();
+      },
+      onPointerDown: (event) => {
+        suppressClick.current = false;
+        if (event.pointerType === "mouse" && event.button === 0) event.preventDefault();
+        if (event.pointerType !== "touch") return;
+        touchStart.current = { x: event.clientX, y: event.clientY };
+        const row = event.currentTarget;
+        touchTimer.current = setTimeout(() => {
+          suppressClick.current = true;
+          showContext(model, row);
+        }, 500);
+      },
+      onPointerUp: () => clearTimeout(touchTimer.current),
+      onPointerCancel: () => clearTimeout(touchTimer.current),
+      onContextMenu: (event) => {
+        event.preventDefault();
+        clearTimeout(touchTimer.current);
+        showContext(model, event.currentTarget);
+      },
+      onKeyDown: (event) => {
+        if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        showContext(model, event.currentTarget);
+      },
+      onClick: () => {
+        if (suppressClick.current) {
+          suppressClick.current = false;
+          return;
+        }
+        if (!hidden) choose(model.key);
+      },
+    };
+  }
+
+  useLayoutEffect(() => {
+    if (!details) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      clearDetails();
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [details]);
+
+  useEffect(
+    () => () => {
+      clearTimeout(enterTimer.current);
+      clearTimeout(closeTimer.current);
+      clearTimeout(touchTimer.current);
+    },
+    [],
+  );
 
   function navigate(event: TargetedKeyboardEvent<HTMLInputElement>) {
     if (event.isComposing || event.keyCode === 229) return;
@@ -166,7 +281,11 @@ export function ModelPicker({
     if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
       const next = event.key === "Home" ? options[0] : options.at(-1);
-      if (next) setActiveKey(next.key);
+      if (next) {
+        setActiveKey(next.key);
+        const row = rows.current.get(next.key);
+        if (row) reveal(next, row);
+      }
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -179,11 +298,16 @@ export function ModelPicker({
           ? 0
           : options.length - 1
         : (activeIndex + direction + options.length) % options.length;
-    setActiveKey(options[next]!.key);
+    const model = options[next]!;
+    setActiveKey(model.key);
+    const row = rows.current.get(model.key);
+    if (row) reveal(model, row);
   }
 
   useEffect(() => {
     if (!disabled) return;
+    clearTimeout(touchTimer.current);
+    clearDetails();
     setContext(null);
     setOpen(false);
   }, [disabled]);
@@ -193,10 +317,14 @@ export function ModelPicker({
   }, [expanded, activeModel?.key]);
 
   useLayoutEffect(() => {
-    if (!expanded || !context || contextModel) return;
+    if (!expanded || !context || (contextModel && context.anchor.current.isConnected)) return;
     setContext(null);
     search.current?.focus({ preventScroll: true });
-  }, [expanded, context, contextModel]);
+  }, [expanded, context, contextModel, hiddenKeys]);
+
+  useLayoutEffect(() => {
+    if (details && (!detailsModel || !details.anchor.current.isConnected)) clearDetails();
+  }, [details, detailsModel, hiddenKeys]);
 
   return (
     <div class="model-picker">
@@ -247,7 +375,7 @@ export function ModelPicker({
               type="search"
               placeholder="Search models"
               aria-label="Search models"
-              aria-description="Right-click a model or use Shift+F10 for the highlighted model's menu. Tab opens model details."
+              aria-description="Arrow keys show details. Right-click or press Shift+F10 for actions; touch and hold for actions."
               role="combobox"
               list={undefined}
               aria-autocomplete="list"
@@ -256,8 +384,10 @@ export function ModelPicker({
               aria-expanded="true"
               aria-controls={`${id}-options`}
               aria-activedescendant={activeModel ? `${id}-option-${activeIndex}` : undefined}
+              aria-describedby={detailsModel ? `${id}-details` : undefined}
               value={query}
               onInput={(event) => {
+                clearDetails();
                 setQuery(event.currentTarget.value);
                 setShowHidden(false);
                 setActiveKey(null);
@@ -277,43 +407,26 @@ export function ModelPicker({
               return (
                 <div
                   key={model.key}
-                  class={`model-picker-row${active ? " is-active" : ""}`}
-                  role="presentation"
-                  ref={active ? activeRow : null}
-                  onPointerMove={(event) => {
-                    if (!context && event.pointerType !== "touch") setActiveKey(model.key);
+                  id={`${id}-option-${index}`}
+                  class={`model-picker-row model-picker-option${active ? " is-active" : ""}`}
+                  role="option"
+                  aria-selected={selected}
+                  aria-label={`${model.modelLabel}, ${model.providerLabel}/${model.modelId}`}
+                  {...rowEvents(model, false)}
+                  ref={(row) => {
+                    if (row) rows.current.set(model.key, row);
+                    else rows.current.delete(model.key);
+                    if (active) activeRow.current = row;
                   }}
                 >
-                  <div
-                    id={`${id}-option-${index}`}
-                    class="model-picker-option"
-                    role="option"
-                    aria-selected={selected}
-                    aria-label={`${model.modelLabel}, ${model.providerLabel}/${model.modelId}`}
-                    onPointerDown={(event) => {
-                      if (event.pointerType === "mouse" && event.button === 0)
-                        event.preventDefault();
-                    }}
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      showContext(model, event.currentTarget);
-                    }}
-                    onClick={() => choose(model.key)}
-                  >
-                    <span class="model-picker-selection" aria-hidden="true">
-                      {selected && <Icon name="check" />}
-                    </span>
-                    <span class="model-picker-option-identity">
-                      <span class="model-picker-label">{model.modelLabel}</span>
-                      {showModelId && <span class="model-picker-model-id">{model.modelId}</span>}
-                    </span>
-                    <span class="model-picker-provider">{model.providerLabel}</span>
-                  </div>
-                  <ModelDetails
-                    model={model}
-                    enabled={!context}
-                    tabIndex={index === Math.max(activeIndex, 0) ? 0 : -1}
-                  />
+                  <span class="model-picker-selection" aria-hidden="true">
+                    {selected && <Icon name="check" />}
+                  </span>
+                  <span class="model-picker-option-identity">
+                    <span class="model-picker-label">{model.modelLabel}</span>
+                    {showModelId && <span class="model-picker-model-id">{model.modelId}</span>}
+                  </span>
+                  <span class="model-picker-provider">{model.providerLabel}</span>
                 </div>
               );
             })}
@@ -359,22 +472,30 @@ export function ModelPicker({
                       !visibleIdentity.toLocaleLowerCase().includes(term) &&
                       model.modelId.toLocaleLowerCase().includes(term);
                     return (
-                      <li class="model-picker-hidden-row" key={model.key}>
-                        <span class="model-picker-option-identity">
-                          <span class="model-picker-label">{model.modelLabel}</span>
-                          {showModelId && (
-                            <span class="model-picker-model-id">{model.modelId}</span>
-                          )}
-                        </span>
-                        <span class="model-picker-provider">{model.providerLabel}</span>
-                        <button
-                          type="button"
-                          class="model-picker-restore"
-                          aria-label={`Restore ${model.modelLabel}, ${model.providerLabel}`}
-                          onClick={() => restore(model)}
+                      <li key={model.key}>
+                        <div
+                          class={`model-picker-row model-picker-hidden-row${
+                            details?.key === model.key || context?.key === model.key
+                              ? " is-active"
+                              : ""
+                          }`}
+                          role="group"
+                          aria-label={`${model.modelLabel}, ${model.providerLabel}/${model.modelId}`}
+                          aria-description="Press Shift+F10 for actions."
+                          aria-describedby={
+                            details?.key === model.key ? `${id}-details` : undefined
+                          }
+                          {...rowEvents(model, true)}
                         >
-                          Restore
-                        </button>
+                          <span class="model-picker-selection" aria-hidden="true" />
+                          <span class="model-picker-option-identity">
+                            <span class="model-picker-label">{model.modelLabel}</span>
+                            {showModelId && (
+                              <span class="model-picker-model-id">{model.modelId}</span>
+                            )}
+                          </span>
+                          <span class="model-picker-provider">{model.providerLabel}</span>
+                        </div>
                       </li>
                     );
                   })}
@@ -414,6 +535,25 @@ export function ModelPicker({
               )}
             </div>
           )}
+          {details && detailsModel && (
+            <Popover
+              anchor={details.anchor}
+              id={`${id}-details`}
+              placement="right"
+              label={`${detailsModel.modelLabel} details`}
+              class="model-picker-details"
+              autoFocus={false}
+              onClose={clearDetails}
+            >
+              <div
+                class="model-picker-details-content"
+                onPointerEnter={() => clearTimeout(closeTimer.current)}
+                onPointerLeave={closeDetailsSoon}
+              >
+                <ModelDetails model={detailsModel} />
+              </div>
+            </Popover>
+          )}
           {context && contextModel && (
             <Popover
               anchor={context.anchor}
@@ -428,15 +568,35 @@ export function ModelPicker({
                 class="model-picker-hide"
                 type="button"
                 role="menuitem"
-                aria-disabled={contextModel.key === modelKey}
-                aria-description={contextModel.key === modelKey ? "Selected model" : undefined}
                 onClick={() => {
-                  if (contextModel.key === modelKey) return;
-                  setSaveFailed(!setModelHidden(contextModel, true));
+                  const row = context.anchor.current;
+                  setContext(null);
+                  search.current?.focus({ preventScroll: true });
+                  reveal(contextModel, row);
+                }}
+              >
+                Details
+              </button>
+              <button
+                class="model-picker-hide"
+                type="button"
+                role="menuitem"
+                aria-disabled={
+                  !hiddenKeys.has(hiddenModelKey(contextModel)) && contextModel.key === modelKey
+                }
+                aria-description={
+                  !hiddenKeys.has(hiddenModelKey(contextModel)) && contextModel.key === modelKey
+                    ? "Selected model"
+                    : undefined
+                }
+                onClick={() => {
+                  const hidden = hiddenKeys.has(hiddenModelKey(contextModel));
+                  if (!hidden && contextModel.key === modelKey) return;
+                  setSaveFailed(!setModelHidden(contextModel, !hidden));
                   closeContext(true);
                 }}
               >
-                Hide model
+                {hiddenKeys.has(hiddenModelKey(contextModel)) ? "Unhide" : "Hide model"}
               </button>
             </Popover>
           )}

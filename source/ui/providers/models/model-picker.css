@@ -72,9 +72,6 @@
 }
 
 .model-picker-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 29px;
-  align-items: center;
   border-radius: 5px;
 }
 
@@ -132,10 +129,8 @@
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
-.model-picker-info,
 .model-picker-disclosure,
 .model-picker-hide,
-.model-picker-restore,
 .model-picker-retry {
   border: 0;
   border-radius: 4px;
@@ -144,44 +139,21 @@
   font: inherit;
 }
 
-.model-picker-info:hover,
-.model-picker-info[aria-expanded="true"],
 .model-picker-disclosure:hover,
 .model-picker-hide:not([aria-disabled="true"]):hover,
-.model-picker-restore:hover,
 .model-picker-retry:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
 
-.model-picker-info {
-  display: grid;
-  width: 26px;
-  height: 27px;
-  padding: 0;
-  place-items: center;
-  opacity: 0;
-}
-
-.model-picker-row:is(.is-active, :hover, :focus-within) .model-picker-info,
-.model-picker-info[aria-expanded="true"] {
-  opacity: 1;
-}
-
-.model-picker-info:hover,
-.model-picker-info[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--surface-hover), var(--text-primary) 10%);
-}
-
-.model-picker-info .icon {
-  width: 14px;
-  height: 14px;
-}
-
 .model-picker-details {
   --popover-max-width: 280px;
-  padding: 10px 12px;
+  padding: 0;
   font-size: 12px;
+}
+
+.model-picker-details-content {
+  padding: 10px 12px;
 }
 
 .model-picker-details-name {
@@ -264,18 +236,13 @@
   max-height: min(139px, 25vh);
   margin: 0;
   padding-top: 0;
-}
-
-.model-picker-hidden-row {
-  grid-template-columns: minmax(0, 1fr) minmax(52px, 32%) auto;
-  padding: 2px 3px 2px 27px;
+  list-style: none;
 }
 
 .model-picker-hidden-row .model-picker-label {
   color: var(--text-secondary);
 }
 
-.model-picker-restore,
 .model-picker-retry {
   min-height: 26px;
   font-size: 11px;
@@ -337,22 +304,12 @@
 }
 
 @media (pointer: coarse) {
-  .model-picker-row {
-    grid-template-columns: minmax(0, 1fr) 38px;
-  }
-
   .model-picker-search,
   .model-picker-option,
+  .model-picker-hidden-row,
   .model-picker-disclosure,
-  .model-picker-restore,
   .model-picker-hide {
     min-height: 38px;
-  }
-
-  .model-picker-info {
-    width: 36px;
-    height: 38px;
-    opacity: 1;
   }
 }
 

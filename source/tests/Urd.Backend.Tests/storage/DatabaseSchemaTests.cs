@@ -9,7 +9,12 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 56;
+  private const long CurrentSchemaVersion = 57;
+  private const string RemoveSessionPreparations = """
+      DROP TRIGGER IF EXISTS session_preparation_closed;
+      DROP TRIGGER IF EXISTS session_preparation_id_reserved;
+      DROP TABLE IF EXISTS session_preparations;
+      """;
 
   [Fact]
   public void FreshDatabaseCreatesAndReopensCurrentSchema() {
@@ -141,12 +146,36 @@ public sealed class DatabaseSchemaTests {
   }
 
   [Fact]
+  public void Schema56PreparationMigrationRollsBackAndPreservesLegacyVisibility() {
+    using var database = new TemporaryDatabase();
+    Guid legacy = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path))
+      store.Sessions.CreatePrimary(legacy);
+    database.Execute(RemoveSessionPreparations + "\n" + """
+      PRAGMA user_version = 56;
+      CREATE TRIGGER session_preparation_id_reserved BEFORE INSERT ON sessions BEGIN SELECT 1; END;
+      """);
+
+    var failure = Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Contains("session_preparation_id_reserved", failure.Message, StringComparison.Ordinal);
+    Assert.Equal(56L, database.Scalar("PRAGMA user_version;")); // raw-sql: a failed schema upgrade leaves the old version
+    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('session_preparations', 'session_preparation_closed');")); // raw-sql: creation of both schema objects rolled back
+    database.Execute("DROP TRIGGER session_preparation_id_reserved;");
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the original profile
+    Assert.Equal(legacy, Assert.Single(reopened.Sessions.ListPrimaryIds(null).SessionIds));
+    Assert.Equal(legacy, Assert.Single(reopened.WorkspaceTabs.Read().Tabs));
+    Assert.Null(reopened.Sessions.ReadPreparation(legacy));
+  }
+
+  [Fact]
   public void Schema55WorkingTimeMigrationPreservesDataOnFailureAndRetry() {
     using var database = new TemporaryDatabase();
     Guid session = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
-    database.Execute($"""
+    database.Execute(RemoveSessionPreparations + "\n" + $"""
       UPDATE sessions SET completed_working_ms = 1234, working_time_incomplete = 1 WHERE session_id = '{session:D}';
       DROP TABLE session_working_time_buckets;
       CREATE VIEW session_working_time_buckets AS SELECT 1;
@@ -919,7 +948,8 @@ public sealed class DatabaseSchemaTests {
   // Reverse newer schemas to exercise older shapes with normal seeded data.
   // These fixtures start from the current table layout and remove later additions.
   private static void RecreateLegacySchema(TemporaryDatabase database, string changes) =>
-      database.Execute("DROP TABLE IF EXISTS session_working_time_buckets; DROP TABLE IF EXISTS auxiliary_preview_checkpoints; " + changes);
+      database.Execute(RemoveSessionPreparations + "\n" +
+          "DROP TABLE IF EXISTS session_working_time_buckets; DROP TABLE IF EXISTS auxiliary_preview_checkpoints; " + changes);
 
   private static void RecreateSchema37(TemporaryDatabase database) {
     RecreateSchema38(database);

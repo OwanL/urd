@@ -6,6 +6,13 @@ Core is an ASP.NET-free .NET library. The [server](server.md) composes it with S
 
 `UrdStore` owns the shared SQLite database. `DatabaseSchema` defines the current schema; schema 36 is the durable-data baseline, including development builds. Fresh/version-0 databases create current tables and indexes transactionally and start setup incomplete. Schema 36 profiles upgrade with setup complete. Every later durable schema change must bump the version and register a migration from the previous supported version. `DatabaseMigrations` applies required steps and the version change together in one startup transaction before using data. Steps must not manage transactions, change the version themselves or modify sidecar files. Failed upgrades must leave prior data recoverable; unsupported or newer versions are refused, never reset or downgraded. Verify upgrades and failure recovery with owned test profiles, not live data.
 
+Schema 57 adds `session_preparations`. A live claim holds a normalized request fingerprint;
+closure scrubs it and retains only the reserved session ID. Legacy sessions still get
+`session_creation` at create; prepared primaries get it in the transaction admitting their first
+human message. The existing discovery and layout joins therefore never expose an unaccepted
+preparation, including after restart. The preparation and session row are inserted together, and
+closed IDs cannot be reused.
+
 Image bytes live in the profile's content-addressed image directory, not SQLite. Request provenance distinguishes known not-attempted from attempted; transcript user entries require request links and receipts require their original model selection. Empty sessions have no selection. Storage uses `response_id`/`response_final` and request-global chunk indexes. The instruction catalog at `<DataRoot>/urd.sqlite.instructions.sqlite` is a rebuildable path-only sidecar, separate from the durable `urd.sqlite` and SQLite sidecars.
 
 `PreferenceManager.Read()` supplies an immutable snapshot. The store lazily caches preferences, serializes updates and publishes only after persistence succeeds. Add typed fields to `UserPreferences`, persist through `PreferencesStorage.Update`, and validate changes in `PreferenceManager`; consumers receive values rather than callbacks per setting. Working-directory fallback applies when creating a session.

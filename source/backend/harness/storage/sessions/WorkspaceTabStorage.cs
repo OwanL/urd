@@ -53,7 +53,7 @@ public sealed class WorkspaceTabStorage {
 
   private WorkspaceTabSnapshot Read(SqliteTransaction transaction) {
     long revision = database.Scalar<long>(transaction, "SELECT revision FROM workspace_tab_revision WHERE singleton = 1;");
-    // Unrecorded primary sessions, including new sessions, append in creation ordinal order.
+    // Unarranged visible primaries append in creation ordinal order. Preparations have no ordinal until acceptance.
     var rows = database.Query(transaction, """
         SELECT s.session_id, COALESCE(w.pinned, 0)
         FROM session_creation c JOIN sessions s ON s.session_id = c.session_id

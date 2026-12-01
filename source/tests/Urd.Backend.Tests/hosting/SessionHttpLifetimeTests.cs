@@ -23,7 +23,7 @@ public sealed class SessionHttpLifetimeTests {
   };
 
   [Fact]
-  public async Task DisconnectWithoutReadingAcknowledgementRetainsWorkAndOriginalRetryDoesNotReplay() {
+  public async Task PreparedFirstSendPromotesAfterAcceptanceAndSurvivesLostAcknowledgementWithoutReplay() {
     var entered = Signal();
     var finish = Signal();
     CancellationToken llmCancellation = default;
@@ -37,9 +37,33 @@ public sealed class SessionHttpLifetimeTests {
     try {
       Uri origin = await server.WaitForReadyAsync();
       server.Client.DefaultRequestHeaders.Add("X-Urd-Client", "browser");
-      Guid sessionId = await CreateSessionAsync(server.Client);
+      using HttpResponseMessage stream = await server.Client.GetAsync("/api/events", HttpCompletionOption.ResponseHeadersRead);
+      using var reader = new StreamReader(await stream.Content.ReadAsStreamAsync());
+      await ReadEventAsync(reader, "connected");
+      Guid sessionId = Guid.NewGuid();
+      string preparation = $"/api/sessions/{sessionId}/preparation";
+      using HttpResponseMessage prepared = await server.Client.PutAsJsonAsync(preparation,
+          new { workingDirectory = (string?)null, connectionIds = Array.Empty<Guid>() });
+      Assert.Equal(HttpStatusCode.OK, prepared.StatusCode);
+      Assert.Equal("prepared", (await prepared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
+
+      var refused = new UserMessageSubmission(Guid.NewGuid(), 1, "test stale revision", TestLlmSelection.Default);
+      using HttpResponseMessage stale = await server.Client.PostAsJsonAsync($"/api/sessions/{sessionId}/message-submissions", refused, json);
+      Assert.Equal(MessageRefusalReason.StaleRevision, (await stale.Content.ReadFromJsonAsync<UserMessageReceipt>(json))!.RefusalReason);
+      Assert.Equal(0, client.Calls);
+
+      // Legacy empty creation must still be visible, and is the first discovery event on the stream.
+      Guid legacy = await CreateSessionAsync(server.Client);
+      Assert.Equal(legacy, (await ReadEventAsync(reader, "session-created")).GetProperty("session").GetGuid());
+      await ReadEventAsync(reader, "workspace-tabs-changed");
+      await AssertVisibleAsync(server.Client, [legacy], [legacy]);
+
       var submission = new UserMessageSubmission(Guid.NewGuid(), 0, "survives a disconnected sender", TestLlmSelection.Default);
       await SendWithoutReadingAcknowledgementAsync(origin, sessionId, submission, entered.Task);
+      Assert.Equal(sessionId, (await ReadEventAsync(reader, "session-created")).GetProperty("session").GetGuid());
+      await ReadEventAsync(reader, "workspace-tabs-changed");
+      Assert.Equal("visible", (await server.Client.GetFromJsonAsync<JsonElement>(preparation)).GetProperty("status").GetString());
+      await AssertVisibleAsync(server.Client, [sessionId, legacy], [legacy, sessionId]);
 
       UserMessageReceipt receipt = (await server.Client.GetFromJsonAsync<UserMessageReceipt>(
           $"/api/sessions/{sessionId}/message-submissions/{submission.SubmissionId}", json))!;
@@ -57,7 +81,7 @@ public sealed class SessionHttpLifetimeTests {
       SessionSnapshot settled = await WaitForSettlementAsync(server.Client, sessionId, receipt.ExecutionId!.Value);
       Assert.Equal(ExecutionOutcome.Completed, settled.LastSettlement!.Outcome);
       Assert.Equal("visible", StoredLlmResponses.ReadText(database));
-      Assert.Single(StoredSubmissions.Read(database));
+      Assert.Equal(submission.SubmissionId, Assert.Single(StoredSubmissions.Read(database), input => input.ExecutionId is not null).SubmissionId);
       Assert.Single(StoredExecutions.ReadRequests(database));
       Assert.Equal(1, client.Calls);
     } finally {
@@ -192,6 +216,11 @@ public sealed class SessionHttpLifetimeTests {
     Assert.NotNull(data);
     using JsonDocument document = JsonDocument.Parse(data);
     return document.RootElement.Clone();
+  }
+
+  private static async Task AssertVisibleAsync(HttpClient client, Guid[] newestFirst, Guid[] tabs) {
+    Assert.Equal(newestFirst, (await client.GetFromJsonAsync<SessionIdPage>("/api/sessions", json))!.SessionIds);
+    Assert.Equal(tabs, (await client.GetFromJsonAsync<WorkspaceTabSnapshot>("/api/workspace/tabs", json))!.Tabs);
   }
 
   private static async Task<Guid> CreateSessionAsync(HttpClient client) {

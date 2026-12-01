@@ -170,6 +170,14 @@ public sealed class PreferenceManager {
   }
 
   internal static string NormalizeWorkingDirectory(string path) {
+    string normalized = NormalizeWorkingDirectoryPath(path);
+    if (!Directory.Exists(normalized))
+      throw InvalidWorkingDirectory();
+    return normalized;
+  }
+
+  // Replay compares the original path without requiring the directory to still exist.
+  internal static string NormalizeWorkingDirectoryPath(string path) {
     if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
       throw InvalidWorkingDirectory();
 
@@ -182,9 +190,6 @@ public sealed class PreferenceManager {
     } catch (Exception failure) when (failure is ArgumentException or NotSupportedException or PathTooLongException) {
       throw InvalidWorkingDirectory();
     }
-
-    if (!Directory.Exists(normalized))
-      throw InvalidWorkingDirectory();
 
     return normalized;
   }

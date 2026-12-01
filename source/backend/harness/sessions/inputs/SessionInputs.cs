@@ -83,13 +83,17 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     // A new execution starts only after the lock is released.
     TaskCompletionSource? executionStart = null;
     UserMessageReceipt receipt;
+    bool promoted;
     using (await sessionLock.AcquireAsync()) {
       session.ThrowIfClosed();
-      (receipt, bool newlyAccepted, bool resumed, var recovery) = session.WriteToStore(() => session.DecideInputAdmission(open => store.Pauses.Admit(session.Id,
-          session.CurrentExecution is not null, (transaction, cold, _) =>
-              store.UserMessages.Submit(transaction, session.Id, session.HistoryRevision, submission,
-                  open && session.IsAcceptingWork && session.CurrentExecution?.IsDrainingInterrupt != true,
-                  Guid.NewGuid(), session.CurrentExecution?.ExecutionId ?? cold?.Id))));
+      ((receipt, promoted), bool newlyAccepted, bool resumed, var recovery) = session.WriteToStore(() =>
+          session.DecideInputAdmission(open => store.Pauses.Admit(session.Id,
+              session.CurrentExecution is not null, (transaction, cold, _) => {
+                var decision = store.UserMessages.Submit(transaction, session.Id, session.HistoryRevision, submission,
+                    open && session.IsAcceptingWork && session.CurrentExecution?.IsDrainingInterrupt != true,
+                    Guid.NewGuid(), session.CurrentExecution?.ExecutionId ?? cold?.Id);
+                return ((decision.Receipt, decision.Promoted), decision.NewlyAccepted);
+              })));
       if (receipt.Acceptance == MessageAcceptance.Accepted)
         session.MarkAcceptedInput();
 
@@ -109,6 +113,9 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     }
 
     executionStart?.SetResult();
+    // Notify outside the guard after releasing the driver: a discovery subscriber can reenter Core.
+    if (promoted)
+      session.NotifyDiscovery();
     return receipt;
   }
 

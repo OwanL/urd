@@ -9,6 +9,8 @@ internal sealed class AgentRecipients(UrdStore store, AgentQuestions questions, 
     SessionBase[] handles = await registry.SnapshotAsync(cancellation);
     var observations = new List<(Guid Id, Guid? ParentId, string? Title, bool Generating, string State)>();
     foreach (SessionBase session in handles) {
+      if (session is PrimarySession && store.Sessions.IsPendingPreparation(session.Id))
+        continue;
       string? status = null;
       using IDisposable subscription = await session.SubscribeAsync(change => status ??= change.Status, watched: false, cancellation);
       SessionSnapshot snapshot;
@@ -64,6 +66,8 @@ internal sealed class AgentRecipients(UrdStore store, AgentQuestions questions, 
     SessionBase[] handles = await registry.SnapshotAsync(cancellation);
     var titled = new List<(Guid Id, string? Title, bool Generating)>();
     foreach (SessionBase session in handles) {
+      if (session is PrimarySession && store.Sessions.IsPendingPreparation(session.Id))
+        continue;
       (string? title, bool generating) = store.Sessions.ReadAgentTitle(session.Id);
       if (!session.IsClosed)
         titled.Add((session.Id, title, generating));

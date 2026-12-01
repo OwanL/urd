@@ -183,7 +183,9 @@ provider calls.
 
 | Method and path | Request / successful response |
 | --- | --- |
-| POST `/api/sessions` | Empty JSON object `{}` → 201 `{sessionId}`; Location names its snapshot |
+| POST `/api/sessions` | Legacy visible empty chat: `{}` → 201 `{sessionId}`; Location names its snapshot |
+| PUT `/api/sessions/{sessionId}/preparation` | `{workingDirectory, connectionIds}` → 200 `{sessionId, status}` for a new or exact prior preparation; 409 for conflicting reuse, 410 after closure |
+| GET `/api/sessions/{sessionId}/preparation` | 200 `{sessionId, status}` for a live preparation, 404 if never prepared, 410 after closure |
 | POST `/api/sessions/{sessionId}/close` | Empty JSON object `{}` → 204 after permanent closure; 404 if absent, 409 if work is active or cannot be confirmed stopped. Does not stop an active execution. |
 | GET `/api/sessions?cursor=...` | Optional opaque string cursor → 200 `SessionIdPage` (`sessionIds`, `nextCursor`, optional first-page `latestLlmSelection`); includes snoozed chats |
 | GET `/api/sessions/snoozed` | 200 `{now, sessions}` with server time and unexpired `{sessionId, until, title}` entries in deadline order |
@@ -216,6 +218,33 @@ provider calls.
 | GET `/api/sessions/{sessionId}/positions/entries/{executionId}/{entryId}` | `expectedHistoryRevision`, `kind` → 200 positioned entry window |
 | GET `/api/sessions/{sessionId}/positions/prompts` | `expectedHistoryRevision`, optional `afterRank` and `limit` (1–60) → 200 `TranscriptPromptPage` |
 | GET `/api/sessions/{sessionId}/positions/prompts/{executionId}/{entryId}` | `expectedHistoryRevision` → 200 positioned user-prompt window |
+
+### New chat preparation
+
+The browser's local draft has no session until its first Send attempt. PUT chooses a nonempty
+GUID that is both the preparation identity and the session ID. Both fields are required. An
+explicit `workingDirectory` must be an existing fully qualified directory when first prepared;
+`null` takes the host's validated default at that point. Runtimes without directory tools keep
+legacy no-directory behavior. `connectionIds` is `null` for Automatic, `[]` to disable delegation
+and compaction, or an explicit list of unique nonempty connection IDs.
+
+Exact PUT retries compare the original normalized directory (including `null`) and ordered
+connection list, without revalidating directory existence or applying current defaults. Reusing
+an ID with different values or calling PUT on a legacy session ID returns 409. GET is read-only
+and does not report legacy sessions. Both routes return `status: "prepared"` before first
+acceptance and `status: "visible"` after it. A closed preparation returns 410 and retains only
+its GUID, not settings, attachments, or receipts. There is no automatic expiration.
+
+Use ordinary addressed routes for snapshot, provider scope, eligible directory edits, user images,
+Send and receipts. Settings changes do not modify the original preparation request. At first
+Accepted Send, the input admission transaction also makes the new chat discoverable and appends
+it to the shared workspace layout; `session-created` and layout invalidation follow commit.
+A refusal does not do this. The preparation status does not establish the outcome of an
+individual submission; reconcile that with its exact receipt. Reload/reconnect can GET the
+preparation; a 404 alone does not settle an in-flight PUT. Only an explicit retry repeats the
+original PUT under the same ID. Never fall back to legacy create to retry an uncertain preparation.
+
+### Session commands and reads
 
 Stop requires the action observed by the caller: `interrupt` for an active unpaused run or
 `endPaused` for a paused run. A stale action/state pairing returns 409 and does not perform the
@@ -274,9 +303,10 @@ on Windows. It starts Explorer directly without a shell; missing paths return 40
 
 ### Workspace tabs
 
-`GET /api/workspace/tabs` returns `{revision, tabs, pinnedCount}`. `tabs` contains all primary
-session IDs, including snoozed sessions, with the pinned group first. Unarranged and new sessions
-append in creation order. `POST /api/workspace/tabs` accepts `{revision, sessionId, pinned}` to set a
+`GET /api/workspace/tabs` returns `{revision, tabs, pinnedCount}`. `tabs` contains every visible
+primary session ID, including snoozed and legacy empty sessions, with the pinned group first.
+Unaccepted preparations are absent. Unarranged and new sessions append in creation order;
+a preparation enters that order when its first Send is accepted. `POST /api/workspace/tabs` accepts `{revision, sessionId, pinned}` to set a
 pin, or `{revision, sessionId, beforeId}` to move within the current group (`null` means the end).
 The server returns the current snapshot on success, or 409 with that snapshot if the revision is
 stale or a referenced tab no longer exists. Invalid bodies return 400. The revision advances only
@@ -322,8 +352,9 @@ drafts. The structural watermark survives coalescing with replacement output. A 
 removes the old rows and their content identities without changing the history revision. A
 missing position for a saved viewport anchor allows the browser to reopen at the latest row.
 
-`session-created` events are discovery hints. The host-wide `workspace-tabs-changed` event is a
-coalesced invalidation emitted after a committed layout change, creation or closure. It carries
+`session-created` events are discovery hints, emitted at legacy creation or at a prepared chat's
+first Accepted Send, never for preparation alone. The host-wide `workspace-tabs-changed` event
+is a coalesced invalidation emitted after a committed layout change, discovery addition or closure. It carries
 `{}`; clients re-read the layout on invalidation and reconnect. Host-wide `attention` events carry only
 `{kind: "question"}` when a primary question becomes pending or `{kind: "completion"}` when
 a primary conversation run completes successfully without more work starting immediately.
@@ -424,8 +455,8 @@ Exact retries resolve the original decision without replaying work. A reused ID 
 changed text, revision **or any original selection member** remains a 409 conflict.
 
 Listing calls `SessionManager.ListPrimaryIdsAsync` and returns at most 60 IDs in newest-created
-order, without handles, summaries, titles, history loading or execution. Empty and retained
-unsettled chats are included. Omit `cursor` for the newest page; copy `nextCursor` unchanged
+order, without handles, summaries, titles, history loading or execution. Legacy empty and retained
+unsettled chats are included; unaccepted preparations are excluded. Omit `cursor` for the newest page; copy `nextCursor` unchanged
 until null. It is an opaque positive Int64 ordinal encoded as an invariant decimal string,
 not a JSON number. Supplied empty, malformed, nonpositive or overflowing cursors return 400;
 a valid cursor with no remaining entries returns 200 with an empty page, not 404.
@@ -440,7 +471,7 @@ explicit Continue. It is ordered by run creation, not session creation, and omit
 agent-initiated runs. This reads existing run data; it adds no mutable preference or recovery.
 Transcript history has a separate bounded API; the browser loads visible content on demand.
 
-POST requires JSON. Encoded bodies are limited to 128 KiB, including chunked requests;
+POST and preparation PUT require JSON. Encoded bodies are limited to 128 KiB, including chunked requests;
 Core no longer applies the old separate 16 KiB submission-text cap. Missing required submission members,
 null text, empty/malformed GUIDs and invalid cursors are rejected before admission.
 JSON uses camelCase properties and enum names, string GUIDs and integer revisions.
@@ -509,8 +540,8 @@ Errors: 400 malformed input/cursor, 413 oversized body/text, 415 non-JSON POST o
 None of these errors—or an absent receipt—proves an earlier Send was durably refused.
 Only a receipt matching the session and entire original submission resolves unknown admission.
 An explicit retry repeats the exact ID/text/revision/selection; no server mutation retries occur.
-Lost creation acknowledgement remains unknown. Listing can rediscover saved IDs, but cannot
-associate any returned ID with that unacknowledged create or justify automatic retry.
+Lost legacy creation acknowledgement remains unknown. Listing can rediscover visible IDs, but cannot
+associate any returned ID with that unacknowledged legacy create or justify automatic retry.
 Do not automatically create another chat to hide that uncertainty.
 
 ## Data and lifetime

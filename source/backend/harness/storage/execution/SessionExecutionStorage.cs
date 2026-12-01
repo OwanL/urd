@@ -22,7 +22,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
   internal LlmRequest StartQuestionRun(ExecutionIdentity run, Guid requestId, QuestionPresentation question,
       LlmSelection selection) => database.Write(transaction => {
     var submission = new UserMessageSubmission(question.QuestionId, run.HistoryRevision, question.Prompt, selection);
-    (UserMessageReceipt receipt, bool accepted) = userMessages.Submit(transaction, run.SessionId, run.HistoryRevision,
+    (UserMessageReceipt receipt, bool accepted, _) = userMessages.Submit(transaction, run.SessionId, run.HistoryRevision,
         submission, accepting: true, run.ExecutionId, provenance: InputProvenance.AgentQuestion,
         senderSessionId: question.SenderId);
     if (!accepted || receipt.ExecutionId != run.ExecutionId)

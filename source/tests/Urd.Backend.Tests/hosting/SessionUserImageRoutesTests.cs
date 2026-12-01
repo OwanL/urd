@@ -15,7 +15,10 @@ public sealed class SessionUserImageRoutesTests {
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
     HttpClient client = server.Client;
-    Guid sessionId = await CreateSessionAsync(client);
+    Guid sessionId = Guid.NewGuid();
+    using (HttpResponseMessage prepared = await RequestAsync(client, HttpMethod.Put, $"/api/sessions/{sessionId}/preparation",
+        JsonBody("""{"workingDirectory":null,"connectionIds":null}""")))
+      Assert.Equal(HttpStatusCode.OK, prepared.StatusCode);
     Guid other = await CreateSessionAsync(client);
     Guid imageId = Guid.NewGuid();
     string path = $"/api/sessions/{sessionId}/user-images/{imageId}";
@@ -42,6 +45,10 @@ public sealed class SessionUserImageRoutesTests {
     Assert.Equal("image/png", read.Content.Headers.ContentType?.MediaType);
     using SKBitmap bitmap = SKBitmap.Decode(await read.Content.ReadAsByteArrayAsync());
     Assert.Equal((8, 6), (bitmap.Width, bitmap.Height));
+    using HttpResponseMessage closed = await RequestAsync(client, HttpMethod.Post, $"/api/sessions/{sessionId}/close", JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.NoContent, closed.StatusCode);
+    using HttpResponseMessage deleted = await RequestAsync(client, HttpMethod.Get, path);
+    Assert.Equal(HttpStatusCode.NotFound, deleted.StatusCode);
   }
 
   [Fact]

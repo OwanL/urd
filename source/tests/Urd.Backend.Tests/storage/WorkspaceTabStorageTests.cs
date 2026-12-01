@@ -54,13 +54,26 @@ public sealed class WorkspaceTabStorageTests {
     Guid session = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
-    database.Execute("DROP TABLE session_working_time_buckets; DROP TABLE auxiliary_preview_checkpoints; DROP TRIGGER execution_run_id_not_reserved; DROP TABLE execution_resume_receipts; DROP TABLE execution_pauses; DROP TABLE workspace_tabs; DROP TABLE workspace_tab_revision; CREATE VIEW workspace_tabs AS SELECT 1; PRAGMA user_version = 51;"); // raw-sql: recreate schema 51 with a migration conflict
+    database.Execute("""
+      DROP TRIGGER session_preparation_closed;
+      DROP TRIGGER session_preparation_id_reserved;
+      DROP TABLE session_preparations;
+      DROP TABLE session_working_time_buckets;
+      DROP TABLE auxiliary_preview_checkpoints;
+      DROP TRIGGER execution_run_id_not_reserved;
+      DROP TABLE execution_resume_receipts;
+      DROP TABLE execution_pauses;
+      DROP TABLE workspace_tabs;
+      DROP TABLE workspace_tab_revision;
+      CREATE VIEW workspace_tabs AS SELECT 1;
+      PRAGMA user_version = 51;
+      """); // raw-sql: recreate schema 51 with a migration conflict
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
     Assert.Equal(51L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade retains version
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name = 'workspace_tab_revision';")); // raw-sql: failed upgrade rolls back
     database.Execute("DROP VIEW workspace_tabs;"); // raw-sql: permit retry
     using UrdStore upgraded = UrdStore.Open(database.Path);
     Assert.Equal(new[] { session }, upgraded.WorkspaceTabs.Read().Tabs);
-    Assert.Equal(56L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
+    Assert.Equal(57L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
   }
 }

@@ -89,7 +89,7 @@ work has ended. Failed Stop persistence still triggers local cancellation but no
 acknowledgement. Actual tool outcomes can be saved during cleanup. Processes intentionally left by
 earlier completed shell calls are chat-owned survivors, not part of this Stop;
 [process ownership](execution.md#file-and-shell-tools) defines their cleanup. Provider retry is
-owned work in the same execution: Stop cancels backoff as well as active reads. A retry neither
+owned work in the same execution: Stop cancels shared provider queue waits as well as active reads. A retry neither
 admits new input nor repeats finished tools. Permanent and quota/billing errors, and transient
 failures that exhaust the retry window, still settle as failures; no pause state or automatic
 resume is involved.

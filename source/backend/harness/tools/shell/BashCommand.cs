@@ -36,20 +36,9 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
     try {
       string command = ToolArguments.RequireString(arguments, "command");
       double timeoutSeconds = TimeoutSeconds(arguments);
-      long lastProgressMs = -100;
-      void ReceiveOutput(ReadOnlyMemory<byte> bytes) {
-        output.Append(bytes);
-        long now = elapsed.ElapsedMilliseconds;
-        if (now - lastProgressMs < 100 || cancellation.IsCancellationRequested)
-          return;
-        lastProgressMs = now;
-        context.ReportProgress(new ToolOutput(output.Preview(), [], JsonSerializer.SerializeToElement(new {
-          durationMs = now, running = true
-        })));
-      }
       cancellation.ThrowIfCancellationRequested();
       (int? exitCode, bool timedOut) = await RunShellAsync(command, context.WorkingDirectory,
-          timeoutSeconds, ReceiveOutput, cancellation).ConfigureAwait(false);
+          timeoutSeconds, output.Append, cancellation).ConfigureAwait(false);
       output.Finish();
       return output.Result(elapsed.ElapsedMilliseconds, exitCode, timedOut, timeoutSeconds, processes.Executable);
     } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {

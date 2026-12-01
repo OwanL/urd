@@ -44,27 +44,30 @@ public sealed class BashToolTests {
   }
 
   [Fact]
-  public async Task CommandReportsBoundedLiveOutputBeforeReturningItsFinalResult() {
+  public async Task LargeShellOutputDoesNotPublishProgressAndPreservesTheFinalResult() {
     if (!OperatingSystem.IsWindows())
       return;
     string directory = Directory.CreateTempSubdirectory("urd-bash-progress-").FullName;
+    string? spill = null;
     try {
       var bash = new GitBash();
       await using var processes = new ChatProcesses(bash);
       var tool = new BashTool(processes, ShellEnvironment());
       var progress = new ConcurrentQueue<ToolOutput>();
       ToolOutput result = await tool.RunAsync(
-          Arguments("for ((i=1; i<=5; i++)); do printf 'line-%d\\n' \"$i\"; sleep 0.11; done"),
+          Arguments("printf '☃%.0s' {1..40000}; sleep 0.11; printf 'end'"),
           Context(directory, progress.Enqueue), CancellationToken.None).WaitAsync(Deadline);
 
+      spill = result.Details!.Value.GetProperty("fullOutputPath").GetString();
       Assert.False(result.IsError);
-      Assert.True(progress.Count >= 2);
-      Assert.All(progress, update => {
-        Assert.Contains("line-", update.Text, StringComparison.Ordinal);
-        Assert.True(update.Details!.Value.GetProperty("running").GetBoolean());
-        Assert.True(Encoding.UTF8.GetByteCount(update.Text) <= 50 * 1024);
-      });
+      Assert.Empty(progress);
+      Assert.NotNull(spill);
+      Assert.True(result.Details.Value.GetProperty("truncation").GetProperty("truncated").GetBoolean());
+      Assert.Contains("end", result.Text, StringComparison.Ordinal);
+      Assert.Equal(string.Concat(Enumerable.Repeat("☃", 40000)) + "end", await File.ReadAllTextAsync(spill));
     } finally {
+      if (spill is not null)
+        File.Delete(spill);
       Directory.Delete(directory, recursive: true);
     }
   }
@@ -89,11 +92,10 @@ public sealed class BashToolTests {
       await using var processes = new ChatProcesses(bash);
       var clock = new ManualProviderClock();
       var command = new BashCommand(processes, ShellEnvironment(), clock);
-      var startedOutput = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
       Task<ToolOutput> running = command.RunAsync(
-          Arguments("while :; do printf 'alive\\n'; sleep 0.05; done", timeout),
-          Context(directory, _ => startedOutput.TrySetResult()), CancellationToken.None);
-      await startedOutput.Task.WaitAsync(Deadline);
+          Arguments("printf 'alive\\n'; : > started; while :; do printf 'alive\\n'; sleep 0.05; done", timeout),
+          Context(directory), CancellationToken.None);
+      await WaitForFileAsync(Path.Combine(directory, "started"));
       TimeSpan deadline = TimeSpan.FromSeconds(expectedSeconds);
       Assert.Equal(deadline, await clock.NextDelayAsync());
       clock.Advance(deadline);
@@ -152,6 +154,12 @@ public sealed class BashToolTests {
         File.Delete(spill);
       Directory.Delete(directory, recursive: true);
     }
+  }
+
+  private static async Task WaitForFileAsync(string path) {
+    using var deadline = new CancellationTokenSource(Deadline);
+    while (!File.Exists(path))
+      await Task.Delay(10, deadline.Token);
   }
 
   private static JsonElement Arguments(string command, double? timeout = null) => timeout is { } seconds

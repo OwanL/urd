@@ -68,8 +68,9 @@ Provider-supplied partial tool arguments can appear as provisional `tool-draft` 
 before execution. They are not durable calls, may be incomplete JSON and do not authorize
 execution. Validated reservation promotes a matching draft; failure, stop or retry discards
 it. Providers without incremental input do not get invented streaming. Unfinished drafts
-can be lost on backend crash. Running-tool progress is transient and bounded; completed
-inspection reflects the model-facing result, not raw process I/O. UI availability does not
+can be lost on backend crash. Core running-tool progress is transient and bounded; it is not
+forwarded to the browser, and shell output is reported on completion. Completed inspection
+reflects the model-facing result, not raw process I/O. UI availability does not
 prove the model consumed it. The producer/pruner owns reduction, omission and recall;
 transcript display must not independently prune, invent notices or retain a second raw log.
 Load details on demand and release their resources when closed.

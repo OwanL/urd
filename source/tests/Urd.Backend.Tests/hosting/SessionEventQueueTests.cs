@@ -58,47 +58,11 @@ public sealed class SessionEventQueueTests {
   }
 
   [Fact]
-  public async Task ProgressCoalescesPerToolCallAndIsDiscardedWhenTheSessionIsUnwatched() {
-    var queue = new SessionEventQueue();
-    Guid session = Guid.NewGuid();
-    queue.Enqueue(Progress(session, "first", "old"));
-    queue.Enqueue(Progress(session, "second", "other"));
-    queue.Enqueue(Progress(session, "first", "latest"));
-
-    SessionSseRead first = await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
-    SessionSseRead second = await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
-    Assert.Equal("latest", ReadText(first.Event!.Data));
-    Assert.Equal("other", ReadText(second.Event!.Data));
-
-    queue.Enqueue(Progress(session, "first", "stale"));
-    queue.RemoveSessionUpdates(session);
-    Assert.True((await queue.ReadNextAsync(TimeSpan.FromMilliseconds(20), CancellationToken.None)).Heartbeat);
-  }
-
-  [Fact]
-  public async Task ProgressOverflowDropsOldTransientEventsWithoutClosingThePage() {
-    var queue = new SessionEventQueue();
-    Guid session = Guid.NewGuid();
-    for (int index = 0; index <= SessionEventQueue.MaxProgressEvents; index++) {
-      string key = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
-      Assert.True(queue.Enqueue(Progress(session, key, key)));
-    }
-
-    Assert.False(queue.IsClosed);
-    var received = new List<SessionSseEvent>();
-    for (int index = 0; index < SessionEventQueue.MaxProgressEvents; index++)
-      received.Add(Assert.IsType<SessionSseEvent>((await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None)).Event));
-    Assert.DoesNotContain(received, message => ReadText(message.Data) == "0");
-    Assert.Equal(SessionEventQueue.MaxProgressEvents, received.Count);
-  }
-
-  [Fact]
-  public async Task DraftsCoalescePerCallWithoutReplacingProgressAndAreRemovedOnUnwatch() {
+  public async Task DraftsCoalescePerCallAndAreRemovedOnUnwatch() {
     var queue = new SessionEventQueue();
     Guid session = Guid.NewGuid();
     queue.Enqueue(new("tool-draft", session, new { text = "drafting" }, "first"));
     queue.Enqueue(new("tool-draft", session, new { text = "other" }, "second"));
-    queue.Enqueue(Progress(session, "first", "running"));
     queue.Enqueue(new("tool-draft", session, new { text = "promoted" }, "first"));
 
     SessionSseRead first = await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
@@ -106,9 +70,6 @@ public sealed class SessionEventQueueTests {
     Assert.Equal("promoted", ReadText(first.Event!.Data));
     SessionSseRead second = await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
     Assert.Equal("other", ReadText(second.Event!.Data));
-    SessionSseRead third = await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
-    Assert.Equal("tool-progress", third.Event?.Name);
-    Assert.Equal("running", ReadText(third.Event!.Data));
 
     queue.Enqueue(new("tool-draft", session, new { text = "discarded" }, "first"));
     queue.RemoveSessionUpdates(session);
@@ -145,9 +106,6 @@ public sealed class SessionEventQueueTests {
 
   private static SessionSseEvent Message(string name, Guid session, long version) =>
       new(name, session, new { session, version });
-
-  private static SessionSseEvent Progress(Guid session, string key, string text) =>
-      new("tool-progress", session, new { text }, key);
 
   private static string ReadText(object data) =>
       JsonDocument.Parse(JsonSerializer.Serialize(data)).RootElement.GetProperty("text").GetString()!;

@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Urd.Core.Preferences;
+using Urd.Core.Sessions;
 using Xunit;
 using static Urd.Backend.Tests.Support.HttpTest;
 
@@ -93,6 +94,63 @@ public sealed class ProviderRoutesTests {
     Assert.Empty(StoredSessions.Read(database));
     Assert.Empty(StoredSubmissions.Read(database));
     Assert.Empty(StoredExecutions.Read(database));
+  }
+
+  [Fact]
+  public async Task HealthIsBrowserGatedReadOnlyAndReportsQueuedRetriesWithoutCredentials() {
+    using var database = new TemporaryDatabase();
+    var handler = new ControlledProviderHandler((request, _) => {
+      var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests) {
+        RequestMessage = request, Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json")
+      };
+      response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(5));
+      return Task.FromResult(response);
+    });
+    ProviderManager? manager = null;
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database),
+        createProviders: (store, callbackUri) => manager = new ProviderManager(store, callbackUri, handler));
+    await server.WaitForReadyAsync();
+    ProviderConnection connection = await PostAsync<ProviderConnection>(server.Client, "/api/providers/custom",
+        new CustomProviderSettings("Health fixture", LlmApi.OpenAIResponses, new Uri("https://fixture.invalid/v1/"),
+            AuthenticationMethod.ApiKey), HttpStatusCode.Created);
+    await PostAsync<ProviderCredentialStatus>(server.Client, PathFor(connection, "/api-key"), new { connection, apiKey = Secret });
+
+    using (HttpResponseMessage rejected = await server.Client.GetAsync("/api/providers/health"))
+      Assert.Equal(HttpStatusCode.Forbidden, rejected.StatusCode);
+    using HttpResponseMessage created = await SendAsync(server.Client, HttpMethod.Post, "/api/sessions",
+        expected: HttpStatusCode.Created);
+    Guid sessionId = (await created.Content.ReadFromJsonAsync<JsonElement>(json)).GetProperty("sessionId").GetGuid();
+    var submission = new UserMessageSubmission(Guid.NewGuid(), 0, "hello", TestLlmSelection.Create(connection, "fixture-model"));
+    UserMessageReceipt receipt = await PostAsync<UserMessageReceipt>(server.Client,
+        $"/api/sessions/{sessionId}/message-submissions", submission);
+    Assert.Equal(MessageAcceptance.Accepted, receipt.Acceptance);
+    using var timeout = new CancellationTokenSource(TestAsync.TestTimeout);
+    while (manager!.ReadHealth(connection.Id).WaitingCount == 0)
+      await Task.Delay(20, timeout.Token);
+
+    int requests = handler.Requests.Count;
+    using HttpResponseMessage first = await SendAsync(server.Client, HttpMethod.Get, "/api/providers/health");
+    JsonElement health = Assert.Single((await first.Content.ReadFromJsonAsync<JsonElement>(json)).EnumerateArray());
+    Assert.Equal(connection.Id, health.GetProperty("id").GetGuid());
+    Assert.Equal(connection.Name, health.GetProperty("name").GetString());
+    Assert.Equal("down", health.GetProperty("state").GetString());
+    Assert.Equal("rateLimited", health.GetProperty("reason").GetString());
+    Assert.Equal(429, health.GetProperty("httpStatus").GetInt32());
+    Assert.Equal(1, health.GetProperty("waitingCount").GetInt32());
+    Assert.True(health.GetProperty("downForMs").GetInt64() >= 0);
+    Assert.NotEqual(JsonValueKind.Null, health.GetProperty("downSince").ValueKind);
+    Assert.NotEqual(JsonValueKind.Null, health.GetProperty("nextProbeAt").ValueKind);
+    Assert.NotEqual(JsonValueKind.Null, health.GetProperty("queuedRetryAt").ValueKind);
+    Assert.NotEqual(JsonValueKind.Null, health.GetProperty("outagePauseAt").ValueKind);
+    Assert.False(health.GetProperty("probeEligible").GetBoolean());
+    JsonElement affected = Assert.Single(health.GetProperty("affectedSessions").EnumerateArray());
+    Assert.Equal(sessionId, affected.GetProperty("id").GetGuid());
+    Assert.Equal(1, affected.GetProperty("agentCount").GetInt32());
+    Assert.True(affected.GetProperty("retrying").GetBoolean());
+    Assert.Equal(2, affected.GetProperty("retryAttempt").GetInt32());
+    using HttpResponseMessage second = await SendAsync(server.Client, HttpMethod.Get, "/api/providers/health");
+    Assert.Equal(requests, handler.Requests.Count);
+    Assert.Equal(1, manager.ReadHealth(connection.Id).WaitingCount);
   }
 
   [Fact]

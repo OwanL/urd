@@ -135,6 +135,20 @@ internal sealed class SessionStorage(Database database) {
 
   private static string? SerializeProviders(IReadOnlyList<Guid>? ids) => ids is null ? null : JsonSerializer.Serialize(ids);
 
+  // Resolve only the ancestry of an attributed request; no sessions are opened by this read.
+  internal (Guid Id, string? Title)? ReadOwningChat(Guid agentId) => database.RunLocked(() =>
+      database.QuerySingleOrDefault<(Guid, string?)?>(null, """
+          WITH RECURSIVE ancestry(id, parent, kind) AS (
+            SELECT session_id, parent_session_id, kind FROM sessions WHERE session_id = $agent
+            UNION
+            SELECT s.session_id, s.parent_session_id, s.kind
+            FROM sessions s JOIN ancestry a ON a.parent = s.session_id
+          )
+          SELECT a.id, t.title FROM ancestry a LEFT JOIN session_prepass_title t ON t.session_id = a.id
+          WHERE a.kind = $primary;
+          """, row => (row.Guid("id"), row.NullableString("title")), ("$agent", agentId),
+          ("$primary", (int)SessionKind.Primary)));
+
   // Read title and generation state together so a completed attempt is never shown as a placeholder.
   internal (string? Title, bool Generating) ReadAgentTitle(Guid sessionId) => database.RunLocked(() =>
       database.QuerySingleOrDefault(null, """

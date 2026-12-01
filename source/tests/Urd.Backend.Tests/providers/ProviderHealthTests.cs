@@ -122,7 +122,7 @@ public sealed class ProviderHealthTests {
     Assert.Equal(ProviderFailure.ProviderUnavailable, outage.Reason);
     Assert.Equal(0, health.Read().WaitingCount);
 
-    Task<ProviderHealth.Attempt> QueueRetry() => health.EnterAsync(null, true, false, null, default);
+    Task<ProviderHealth.Attempt> QueueRetry() => health.EnterAsync(null, 2, false, null, default);
   }
 
   [Fact]
@@ -169,7 +169,7 @@ public sealed class ProviderHealthTests {
     using var probe = await Enter(health).WaitAsync(timeout);
     Assert.True(probe.IsProbe);
     probe.Fail(throttle);
-    Task<ProviderHealth.Attempt> waiting = health.EnterAsync(null, true, false, null, default);
+    Task<ProviderHealth.Attempt> waiting = health.EnterAsync(null, 2, false, null, default);
     Assert.Equal(TimeSpan.FromMinutes(10), await clock.NextDelayAsync());
     clock.Advance(TimeSpan.FromMinutes(10));
     await Assert.ThrowsAsync<ProviderHealth.OutageException>(() => waiting.WaitAsync(timeout));
@@ -181,9 +181,12 @@ public sealed class ProviderHealthTests {
     var health = new ProviderHealth(clock, () => 1);
     (await Enter(health)).Fail(Failure(429, retryAfter: TimeSpan.FromSeconds(1)));
     Assert.True(health.IsDown());
+    clock.MoveWallTime(TimeSpan.FromHours(1));
     clock.Advance(TimeSpan.FromSeconds(1));
+    Assert.Equal(TimeSpan.FromSeconds(1), health.Read().ContinuousDownTime);
     (await Enter(health)).Succeed();
     Assert.Equal(ProviderHealthState.Recovering, health.Read().State);
+    Assert.Equal(TimeSpan.Zero, health.Read().ContinuousDownTime);
     Assert.False(health.IsDown());
 
     foreach (int limit in new[] { 1, 2, 4, 8 }) {
@@ -208,6 +211,8 @@ public sealed class ProviderHealthTests {
     (await Enter(health)).Succeed();
     (await Enter(health)).Fail(unavailable);
     Assert.Equal(ProviderHealthState.Down, health.Read().State);
+    Assert.Equal(TimeSpan.Zero, health.Read().ContinuousDownTime);
+    Assert.Equal(clock.GetUtcNow(), health.Read().DownSince);
     Assert.Equal(clock.GetUtcNow().AddSeconds(2), health.Read().NextProbeAt);
   }
 
@@ -227,7 +232,7 @@ public sealed class ProviderHealthTests {
     try {
       for (int slot = 0; slot < 8; slot++)
         admitted.Add(await Enter(health).WaitAsync(timeout));
-      Task<ProviderHealth.Attempt> retry = health.EnterAsync(null, true, false, null, default);
+      Task<ProviderHealth.Attempt> retry = health.EnterAsync(null, 2, false, null, default);
       Assert.Equal(1, health.Read().WaitingCount);
       clock.Advance(TimeSpan.FromMinutes(10), fireTimers: false);
       clock.Advance(TimeSpan.Zero);
@@ -324,5 +329,5 @@ public sealed class ProviderHealthTests {
 
   private static Task<ProviderHealth.Attempt> Enter(ProviderHealth health, Guid? agent = null,
       CancellationToken cancellation = default) =>
-      health.EnterAsync(agent, false, false, null, cancellation);
+      health.EnterAsync(agent, null, false, null, cancellation);
 }

@@ -110,11 +110,7 @@ internal sealed class ProviderRequests(
         if (observed && !canRetract)
           throw rejected;
         retry.RecordFailure(rejected);
-        try {
-          health.CheckRetry(retry, rejected.RetrySocketOnHttps);
-        } catch (ProviderHealth.InvalidatedException) {
-          // The next admission uses the new grant's tracker.
-        }
+        health.CheckRetry(retry, rejected.RetrySocketOnHttps);
         previousFailure = rejected;
         // Native tool drafts and estimates can change even when no update was yielded.
         // Retraction runs on the consumer's enumeration loop, never concurrently with its flush.
@@ -276,9 +272,7 @@ internal sealed class ProviderRequests(
     using var held = await gate.AcquireAsync(cancellationToken);
     throwIfStopping();
     ProviderState state = LoadRequestBinding(connectionId, expectedBinding);
-    ProviderHealth? health = expectedBinding is null ? null : healthByConnection.GetOrAdd(connectionId,
-        _ => new(retryClock, Random.Shared.NextDouble));
-    var request = new ProviderRequest(connectionId, timeout, health, cancellationToken);
+    var request = new ProviderRequest(connectionId, timeout, cancellationToken);
     requests.Add(request);
     return (request, state.Generation);
   }
@@ -328,6 +322,7 @@ internal sealed class ProviderRequests(
   private async Task<ProviderHealth> CurrentHealthAsync(Guid connectionId, CancellationToken cancellationToken) {
     using var held = await gate.AcquireAsync(cancellationToken);
     cancellationToken.ThrowIfCancellationRequested();
+    throwIfStopping();
     return healthByConnection.GetOrAdd(connectionId, _ => new(retryClock, Random.Shared.NextDouble));
   }
 
@@ -346,8 +341,13 @@ internal sealed class ProviderRequests(
   // Caller holds the shared guard; callbacks and joins do not execute synchronously under it.
   internal Task Cancel(Guid? connectionId = null) {
     // Binding/grant replacement detaches old observations as well as cancelling old requests.
-    if (connectionId is { } id)
+    if (connectionId is { } id) {
       InvalidateHealth(id);
+    } else {
+      foreach (ProviderHealth health in healthByConnection.Values)
+        health.Invalidate();
+      healthByConnection.Clear();
+    }
     return Task.WhenAll(requests.Where(request => connectionId is null || request.ConnectionId == connectionId)
         .Select(request => Task.WhenAll(request.Cancellation.CancelAsync(), request.Finished.Task)));
   }

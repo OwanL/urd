@@ -1,3 +1,4 @@
+using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Xunit;
 
@@ -9,7 +10,7 @@ public sealed class ProviderHealthTests {
 
   [Fact]
   public async Task ThreeFailuresWithinRollingWindowTripEvenWithSuccessBetweenThem() {
-    var clock = new ManualClock();
+    var clock = new ManualProviderClock();
     var health = new ProviderHealth(clock, () => 1);
     (await Enter(health, clock)).Fail(unavailable);
     clock.Advance(TimeSpan.FromSeconds(29));
@@ -28,7 +29,7 @@ public sealed class ProviderHealthTests {
 
   [Fact]
   public async Task ProbeIsExclusiveAndBackoffUsesJitterCapAndRetryAfterMinimum() {
-    var clock = new ManualClock();
+    var clock = new ManualProviderClock();
     var health = new ProviderHealth(clock, () => 0); // Lower jitter bound: half the backoff.
     (await Enter(health, clock)).Fail(Failure(429, retryAfter: TimeSpan.FromSeconds(3)));
     Assert.Equal(clock.GetUtcNow().AddSeconds(3), health.Read().NextProbeAt);
@@ -47,6 +48,11 @@ public sealed class ProviderHealthTests {
     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => blocked.WaitAsync(timeout));
     Assert.Equal(0, health.Read().WaitingCount);
     Assert.Empty(health.Read().WaitingByAgent);
+    var expiring = Enter(health, clock);
+    clock.Advance(TimeSpan.FromMinutes(5));
+    await Assert.ThrowsAsync<ProviderOperationException>(() => expiring.WaitAsync(timeout));
+    Assert.Equal(0, health.Read().WaitingCount);
+    Assert.Null(health.Read().NextProbeAt);
     probe.Fail(unavailable);
 
     foreach (double seconds in new[] { 1d, 2, 4, 8, 16, 30, 30 }) {
@@ -60,7 +66,7 @@ public sealed class ProviderHealthTests {
 
   [Fact]
   public async Task RecoveryRampsOnlyAfterSuccessAndRelapseReturnsToDown() {
-    var clock = new ManualClock();
+    var clock = new ManualProviderClock();
     var health = new ProviderHealth(clock, () => 1);
     (await Enter(health, clock)).Fail(Failure(429, retryAfter: TimeSpan.FromSeconds(1)));
     clock.Advance(TimeSpan.FromSeconds(1));
@@ -93,8 +99,73 @@ public sealed class ProviderHealthTests {
   }
 
   [Fact]
+  public async Task ACompletionAfterTheFinalRampDeadlineClassifiesTheSameWithOrWithoutPolling() {
+    ProviderHealthSnapshot unobserved = await RunSequence(poll: false);
+    ProviderHealthSnapshot observed = await RunSequence(poll: true);
+    Assert.Equal(ProviderHealthState.Healthy, unobserved.State);
+    Assert.Equal(unobserved, observed);
+
+    static async Task<ProviderHealthSnapshot> RunSequence(bool poll) {
+      var clock = new ManualProviderClock();
+      var health = new ProviderHealth(clock, () => 1);
+      (await Enter(health, clock)).Fail(Failure(429, retryAfter: TimeSpan.FromSeconds(1)));
+      clock.Advance(TimeSpan.FromSeconds(1));
+      (await Enter(health, clock)).Succeed();
+      for (int stage = 0; stage < 3; stage++) {
+        clock.Advance(TimeSpan.FromSeconds(10));
+        (await Enter(health, clock)).Succeed();
+      }
+      using var finalAttempt = await Enter(health, clock);
+      // A delayed timer callback must not leave the completion classified against the old ramp.
+      clock.Advance(TimeSpan.FromSeconds(10), fireTimers: false);
+      if (poll)
+        Assert.Equal(ProviderHealthState.Recovering, health.Read().State);
+      finalAttempt.Fail(unavailable);
+      return health.Read();
+    }
+  }
+
+  [Fact]
+  public async Task RecoveryRequiresSuccessFromTheCurrentAdmissionStageEvenAfterTimeElapses() {
+    var clock = new ManualProviderClock();
+    var health = new ProviderHealth(clock, () => 1);
+    using var old = await Enter(health, clock);
+    (await Enter(health, clock)).Fail(Failure(429, retryAfter: TimeSpan.FromSeconds(1)));
+    clock.Advance(TimeSpan.FromSeconds(1));
+    (await Enter(health, clock)).Succeed();
+    clock.Advance(TimeSpan.FromSeconds(10));
+
+    using var currentStage = await Enter(health, clock).WaitAsync(timeout);
+    old.Succeed();
+    using var secondAtCurrentStage = await Enter(health, clock).WaitAsync(timeout);
+    Task<ProviderHealth.Attempt> firstQueued = Enter(health, clock);
+    Task<ProviderHealth.Attempt> secondQueued = Enter(health, clock);
+    clock.Advance(TimeSpan.FromSeconds(30));
+    Assert.False(firstQueued.IsCompleted);
+    Assert.False(secondQueued.IsCompleted);
+    Assert.Equal(2, health.Read().WaitingCount);
+
+    currentStage.Succeed();
+    using var firstAdmitted = await firstQueued.WaitAsync(timeout);
+    using var secondAdmitted = await secondQueued.WaitAsync(timeout);
+    Assert.Equal(ProviderHealthState.Recovering, health.Read().State);
+    Assert.Equal(0, health.Read().WaitingCount);
+
+    // An earlier recovery stage is stale too: completion frees one slot but cannot unlock stage 8.
+    using var fourth = await Enter(health, clock).WaitAsync(timeout);
+    Task<ProviderHealth.Attempt> refill = Enter(health, clock);
+    Task<ProviderHealth.Attempt> stageEight = Enter(health, clock);
+    secondAtCurrentStage.Succeed();
+    using var refilled = await refill.WaitAsync(timeout);
+    clock.Advance(TimeSpan.FromSeconds(30));
+    Assert.Equal(1, health.Read().WaitingCount);
+    firstAdmitted.Succeed();
+    using var atEight = await stageEight.WaitAsync(timeout);
+  }
+
+  [Fact]
   public async Task PermanentAndQuotaFailuresDoNotAffectHealth() {
-    var clock = new ManualClock();
+    var clock = new ManualProviderClock();
     var health = new ProviderHealth(clock, () => 1);
     for (int i = 0; i < 3; i++) {
       (await Enter(health, clock)).Fail(Failure(401));
@@ -113,42 +184,4 @@ public sealed class ProviderHealthTests {
   private static Task<ProviderHealth.Attempt> Enter(ProviderHealth health, TimeProvider clock, Guid? agent = null,
       CancellationToken cancellation = default) =>
       health.EnterAsync(agent, new ProviderRetryPolicy(clock), false, false, null, cancellation);
-
-  private sealed class ManualClock : TimeProvider {
-    private readonly object gate = new();
-    private readonly List<ManualTimer> timers = [];
-    private long ticks;
-
-    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-    public override long GetTimestamp() => Interlocked.Read(ref ticks);
-    public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(GetTimestamp());
-
-    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
-      Assert.Equal(Timeout.InfiniteTimeSpan, period);
-      lock (gate) {
-        var timer = new ManualTimer(callback, state, GetTimestamp() + dueTime.Ticks);
-        timers.Add(timer);
-        return timer;
-      }
-    }
-
-    internal void Advance(TimeSpan elapsed) {
-      List<ManualTimer> due;
-      lock (gate) {
-        Interlocked.Add(ref ticks, elapsed.Ticks);
-        due = timers.Where(timer => timer.Deadline <= ticks).ToList();
-        timers.RemoveAll(timer => timer.Deadline <= ticks);
-      }
-      foreach (var timer in due) timer.Fire();
-    }
-
-    private sealed class ManualTimer(TimerCallback callback, object? state, long deadline) : ITimer {
-      private TimerCallback? pending = callback;
-      internal long Deadline { get; } = deadline;
-      internal void Fire() => Interlocked.Exchange(ref pending, null)?.Invoke(state);
-      public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
-      public void Dispose() => Interlocked.Exchange(ref pending, null);
-      public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
-    }
-  }
 }

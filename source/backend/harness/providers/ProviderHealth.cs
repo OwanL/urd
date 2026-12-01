@@ -9,112 +9,144 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
   private static readonly TimeSpan rampInterval = TimeSpan.FromSeconds(10);
   private readonly Lock gate = new();
   private readonly Queue<long> recentFailures = new(TripThreshold);
-  private readonly Dictionary<Guid, int> waitingByAgent = [];
-  private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+  private readonly LinkedList<Waiter> waiting = [];
+  private Dictionary<Guid, int>? waitingByAgent;
+  private Waiter? firstExpiring;
   private ProviderHealthState state;
   private (ProviderFailure Reason, int? HttpStatus)? lastFailure;
-  private DateTimeOffset? downSince, lastUsefulProgressAt;
+  private DateTimeOffset? downSince, lastUsefulProgressAt, publishedRetryAt;
   private (long Start, TimeSpan Delay, DateTimeOffset? At) retrySchedule;
-  private int backoffSeconds = 1, inFlight, waitingCount, recoveryLimit;
-  private bool probeInFlight, recoverySuccess;
-  private long rampStarted;
+  private (long Start, TimeSpan Delay)? wakeDeadline;
+  private ITimer? wakeTimer;
+  private int backoffSeconds = 1, inFlight, recoveryLimit;
+  private bool probeInFlight, recoverySuccess, invalidated;
+  private long rampStarted, recoveryStage;
 
   internal ProviderHealthSnapshot Read() {
-    lock (gate) {
-      long now = clock.GetTimestamp();
-      AdvanceRamp(now);
+    lock (gate)
       return new(state, downSince, lastUsefulProgressAt,
           state == ProviderHealthState.Down && !probeInFlight ? retrySchedule.At : null,
           downSince is null ? null : lastFailure?.Reason, downSince is null ? null : lastFailure?.HttpStatus,
-          waitingCount, waitingByAgent.ToImmutableDictionary());
-    }
+          waiting.Count, waitingByAgent?.ToImmutableDictionary() ?? ImmutableDictionary<Guid, int>.Empty);
   }
 
   // Check the known wait before the caller retracts a failed stream. Admission rechecks after retraction.
   internal void CheckRetry(ProviderRetryPolicy retry, bool immediateFallback) {
     lock (gate) {
+      // A replaced grant has no relevant schedule; the retry will check the new tracker.
+      if (invalidated) return;
       long now = clock.GetTimestamp();
+      if (AdvanceRamp(now))
+        Dispatch(now);
       retry.RequireTimeFor(AdmissionDelay(now, isRetry: true, immediateFallback) ?? TimeSpan.Zero);
     }
   }
 
-  internal async Task<Attempt> EnterAsync(Guid? agentId, ProviderRetryPolicy budget, bool isRetry,
+  internal Task<Attempt> EnterAsync(Guid? agentId, ProviderRetryPolicy budget, bool isRetry,
       bool immediateFallback, Func<DateTimeOffset?, Task>? publishRetry, CancellationToken cancellationToken) {
-    Attempt? attempt = null;
-    bool queued = false;
+    Waiter waiter;
+    lock (gate) {
+      cancellationToken.ThrowIfCancellationRequested();
+      ThrowIfInvalidated();
+      long now = clock.GetTimestamp();
+      if (AdvanceRamp(now) || waiting.First is { Value: var first }
+          && AdmissionDelay(now, first.IsRetry, first.ImmediateFallback) == TimeSpan.Zero)
+        Dispatch(now);
+      TimeSpan? delay = AdmissionDelay(now, isRetry, immediateFallback);
+      if (delay == TimeSpan.Zero) {
+        budget.RequireTimeFor(TimeSpan.Zero);
+        return Task.FromResult(Admit());
+      }
+      budget.StartWaiting(lastFailure?.Reason ?? ProviderFailure.ProviderUnavailable);
+      budget.RequireTimeFor(isRetry && state != ProviderHealthState.Recovering ? delay.GetValueOrDefault() : TimeSpan.Zero);
+      waiter = new(agentId, budget, isRetry, immediateFallback, publishRetry is not null, cancellationToken);
+      if (firstExpiring is null || budget.RemainingAt(now) < firstExpiring.Budget.RemainingAt(now))
+        firstExpiring = waiter;
+      waiter.Node = waiting.AddLast(waiter);
+      if (agentId is { } id) {
+        waitingByAgent ??= [];
+        waitingByAgent[id] = waitingByAgent.GetValueOrDefault(id) + 1;
+      }
+      ScheduleWake(now);
+    }
+    return WaitForAdmissionAsync(waiter, publishRetry);
+  }
+
+  internal void Invalidate() {
+    lock (gate) {
+      invalidated = true;
+      while (waiting.First is { } node) {
+        Remove(node.Value);
+        node.Value.Changed.TrySetResult();
+      }
+      SetWakeDeadline(null, clock.GetTimestamp());
+    }
+  }
+
+  private async Task<Attempt> WaitForAdmissionAsync(Waiter waiter, Func<DateTimeOffset?, Task>? publishRetry) {
     DateTimeOffset? published = null;
+    bool claimed = false;
     try {
-      while (attempt is null) {
-        TimeSpan wait = TimeSpan.Zero;
-        DateTimeOffset? retryAt = null;
-        Task signal = Task.CompletedTask;
-        long now;
+      while (true) {
+        Task signal;
+        Attempt? admitted;
+        DateTimeOffset? retryAt;
         lock (gate) {
-          cancellationToken.ThrowIfCancellationRequested();
-          now = clock.GetTimestamp();
-          AdvanceRamp(now);
-          TimeSpan? delay = AdmissionDelay(now, isRetry, immediateFallback);
-          if (delay == TimeSpan.Zero) {
-            budget.RequireTimeFor(TimeSpan.Zero);
-            attempt = new(this, state == ProviderHealthState.Down);
-            probeInFlight |= attempt.IsProbe;
-            inFlight++;
-          } else {
-            budget.StartWaiting(lastFailure?.Reason ?? ProviderFailure.ProviderUnavailable);
-            TimeSpan? scheduledRetry = state == ProviderHealthState.Recovering ? null : delay;
-            budget.RequireTimeFor(isRetry ? scheduledRetry.GetValueOrDefault() : TimeSpan.Zero);
-            if (!queued) {
-              ChangeWaitingCount(agentId, 1);
-              queued = true;
-            }
-            wait = delay is { } timed && timed < budget.Remaining ? timed : budget.Remaining;
-            if (scheduledRetry is not null)
-              retryAt = retrySchedule.At;
-            signal = changed.Task;
-          }
-          if (attempt is not null && queued) {
-            ChangeWaitingCount(agentId, -1);
-            queued = false;
-          }
+          waiter.Token.ThrowIfCancellationRequested();
+          ThrowIfInvalidated();
+          long now = clock.GetTimestamp();
+          admitted = waiter.Admitted;
+          waiter.Budget.RequireTimeFor(admitted is null && waiter.IsRetry && state != ProviderHealthState.Recovering
+              ? AdmissionDelay(now, true, waiter.ImmediateFallback).GetValueOrDefault() : TimeSpan.Zero);
+          retryAt = admitted is null && waiter.PublishRetry ? ScheduledRetryAt(now) : null;
+          signal = waiter.Changed.Task;
         }
         if (publishRetry is not null && retryAt != published) {
           published = retryAt;
           await publishRetry(retryAt);
+          continue;
         }
-        if (attempt is null)
-          await WaitForChangeAsync(signal, wait - clock.GetElapsedTime(now), cancellationToken);
+        if (admitted is not null) {
+          claimed = true;
+          return admitted;
+        }
+        await signal.WaitAsync(waiter.Token);
       }
-      return attempt;
-    } catch {
-      attempt?.Dispose();
-      throw;
     } finally {
-      if (queued) {
-        lock (gate)
-          ChangeWaitingCount(agentId, -1);
+      Attempt? abandoned;
+      lock (gate) {
+        if (Remove(waiter))
+          ScheduleWake(clock.GetTimestamp());
+        abandoned = claimed ? null : waiter.Admitted;
       }
+      abandoned?.Dispose();
       if (published is not null && publishRetry is not null)
         await publishRetry(null);
     }
   }
 
-  private async Task WaitForChangeAsync(Task signal, TimeSpan wait, CancellationToken cancellationToken) {
-    if (wait <= TimeSpan.Zero) return;
-    try {
-      // WaitAsync truncates to whole milliseconds. Round up so it cannot fire before the deadline.
-      await signal.WaitAsync(TimeSpan.FromMilliseconds(Math.Ceiling(wait.TotalMilliseconds)), clock, cancellationToken);
-    } catch (TimeoutException) {
-      // A scheduled probe, ramp check or request deadline is now due. Recheck under the lock.
-    }
+  private void ThrowIfInvalidated() {
+    if (invalidated)
+      throw new InvalidatedException();
+  }
+
+  private Attempt Admit() {
+    bool probe = state == ProviderHealthState.Down;
+    probeInFlight |= probe;
+    inFlight++;
+    return new(this, probe, state == ProviderHealthState.Recovering ? recoveryStage : null);
   }
 
   // Null means a slot must finish (or the state must change) before another request can enter.
   private TimeSpan? AdmissionDelay(long now, bool isRetry, bool immediateFallback) => state switch {
     ProviderHealthState.Down => probeInFlight ? null : RetryDelay(now),
-    ProviderHealthState.Recovering when inFlight >= recoveryLimit => recoverySuccess ? RampDelay(now) : null,
+    ProviderHealthState.Recovering when inFlight >= recoveryLimit => null,
     ProviderHealthState.Healthy when isRetry && !immediateFallback => RetryDelay(now),
     _ => TimeSpan.Zero
   };
+
+  private DateTimeOffset? ScheduledRetryAt(long now) => state != ProviderHealthState.Recovering && !probeInFlight
+      && RetryDelay(now) > TimeSpan.Zero ? retrySchedule.At : null;
 
   private TimeSpan RetryDelay(long now) => RemainingDelay(retrySchedule.Start, retrySchedule.Delay, now);
 
@@ -130,25 +162,38 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     return delay >= DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + delay;
   }
 
-  private void ChangeWaitingCount(Guid? agentId, int delta) {
-    waitingCount += delta;
-    if (agentId is not { } id) return;
-    int count = waitingByAgent.GetValueOrDefault(id) + delta;
-    if (count == 0)
-      waitingByAgent.Remove(id);
-    else
-      waitingByAgent[id] = count;
+  private bool Remove(Waiter waiter) {
+    if (waiter.Node is not { } node) return false;
+    waiting.Remove(node);
+    waiter.Node = null;
+    if (firstExpiring == waiter)
+      firstExpiring = null;
+    if (waiting.Count == 0) {
+      waitingByAgent = null;
+    } else if (waiter.AgentId is { } id && waitingByAgent is { } counts) {
+      int count = counts[id] - 1;
+      if (count == 0)
+        counts.Remove(id);
+      else
+        counts[id] = count;
+    }
+    return true;
   }
 
   private void RecordProgress() {
-    lock (gate)
-      lastUsefulProgressAt = clock.GetUtcNow();
+    lock (gate) {
+      if (!invalidated)
+        lastUsefulProgressAt = clock.GetUtcNow();
+    }
   }
 
-  private void FinishAttempt(bool probe, bool succeeded, ProviderOperationException? failure) {
+  private void FinishAttempt(bool probe, long? stage, bool succeeded, ProviderOperationException? failure) {
     lock (gate) {
-      long now = clock.GetTimestamp();
       inFlight--;
+      if (invalidated) return;
+      long now = clock.GetTimestamp();
+      // The result belongs to the state at completion, not to the last state an observer read.
+      AdvanceRamp(now);
       if (probe)
         probeInFlight = false;
       if (failure?.FailureKind == ProviderFailureKind.Transient)
@@ -160,12 +205,14 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
           state = ProviderHealthState.Recovering;
           rampStarted = now;
           recoveryLimit = 1;
-        }
-        if (state == ProviderHealthState.Recovering)
+          recoveryStage++;
           recoverySuccess = true;
+        } else if (state == ProviderHealthState.Recovering && stage == recoveryStage) {
+          recoverySuccess = true;
+          AdvanceRamp(now);
+        }
       }
-      if (state != ProviderHealthState.Healthy)
-        NotifyWaiters();
+      Dispatch(now);
     }
   }
 
@@ -178,7 +225,6 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       bool rateLimit = failure.Failure == ProviderFailure.RateLimited && failure.RetryAfter > TimeSpan.Zero;
       if (recentFailures.Count < TripThreshold && !rateLimit) {
         ScheduleRetry(now, failure, backoff: false);
-        NotifyWaiters();
         return;
       }
       downSince = clock.GetUtcNow();
@@ -202,10 +248,11 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       retrySchedule = (now, delay, AtUtc(delay));
   }
 
-  private void AdvanceRamp(long now) {
-    if (state != ProviderHealthState.Recovering || !recoverySuccess || RampDelay(now) > TimeSpan.Zero) return;
+  private bool AdvanceRamp(long now) {
+    if (state != ProviderHealthState.Recovering || !recoverySuccess || RampDelay(now) > TimeSpan.Zero) return false;
     if (recoveryLimit < 8) {
       recoveryLimit *= 2;
+      recoveryStage++;
       recoverySuccess = false;
       rampStarted = now;
     } else {
@@ -215,17 +262,111 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       backoffSeconds = 1;
       retrySchedule = default;
     }
-    NotifyWaiters();
+    return true;
   }
 
-  private void NotifyWaiters() {
-    if (waitingCount == 0) return;
-    changed.TrySetResult();
-    changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+  private void Dispatch(long now) {
+    if (firstExpiring?.Budget.RemainingAt(now) <= TimeSpan.Zero)
+      ExpireWaiters(now);
+    for (var node = waiting.First; node is not null;) {
+      Waiter waiter = node.Value;
+      node = node.Next;
+      if (AdmissionDelay(now, waiter.IsRetry, waiter.ImmediateFallback) != TimeSpan.Zero) {
+        if (state != ProviderHealthState.Healthy) break;
+        continue;
+      }
+      // Reserve the slot before waking its owner; other waiters need not race for it.
+      if (!waiter.Token.IsCancellationRequested && waiter.Budget.RemainingAt(now) > TimeSpan.Zero)
+        waiter.Admitted = Admit();
+      Remove(waiter);
+      waiter.Changed.TrySetResult();
+    }
+    DateTimeOffset? retryAt = ScheduledRetryAt(now);
+    if (retryAt != publishedRetryAt) {
+      publishedRetryAt = retryAt;
+      // Update active countdowns without letting their owners contend for admission.
+      foreach (Waiter waiter in waiting) {
+        if (waiter.PublishRetry)
+          waiter.Notify();
+      }
+    }
+    ScheduleWake(now);
+  }
+
+  private void ExpireWaiters(long now) {
+    for (var node = waiting.First; node is not null;) {
+      Waiter waiter = node.Value;
+      node = node.Next;
+      if (waiter.Budget.RemainingAt(now) <= TimeSpan.Zero) {
+        Remove(waiter);
+        waiter.Changed.TrySetResult();
+      }
+    }
+  }
+
+  private void ScheduleWake(long now) {
+    (long Start, TimeSpan Delay)? deadline = null;
+    if (state == ProviderHealthState.Recovering && recoverySuccess)
+      deadline = (rampStarted, rampInterval);
+    else if (waiting.Count != 0 && !probeInFlight && RetryDelay(now) > TimeSpan.Zero)
+      deadline = (retrySchedule.Start, retrySchedule.Delay);
+    if (firstExpiring is null && waiting.Count != 0)
+      firstExpiring = FindFirstExpiring(now);
+    if (firstExpiring is { } earliest && (deadline is not { } due
+        || earliest.Budget.RemainingAt(now) < RemainingDelay(due.Start, due.Delay, now)))
+      deadline = earliest.Budget.Deadline;
+    SetWakeDeadline(deadline, now);
+  }
+
+  private Waiter? FindFirstExpiring(long now) => waiting.MinBy(waiter => waiter.Budget.RemainingAt(now));
+
+  private void SetWakeDeadline((long Start, TimeSpan Delay)? deadline, long now) {
+    if (deadline == wakeDeadline) return;
+    wakeTimer?.Dispose();
+    wakeTimer = null;
+    wakeDeadline = deadline;
+    if (deadline is { } due) {
+      TimeSpan delay = RoundUp(RemainingDelay(due.Start, due.Delay, now));
+      wakeTimer = clock.CreateTimer(static owner => ((ProviderHealth)owner!).OnWake(), this, delay, Timeout.InfiniteTimeSpan);
+    }
+  }
+
+  private void OnWake() {
+    lock (gate) {
+      if (invalidated) return;
+      long now = clock.GetTimestamp();
+      SetWakeDeadline(null, now);
+      AdvanceRamp(now);
+      Dispatch(now);
+    }
+  }
+
+  private static TimeSpan RoundUp(TimeSpan delay) => TimeSpan.FromMilliseconds(Math.Ceiling(delay.TotalMilliseconds));
+
+#pragma warning disable S3871 // This signal is consumed by ProviderRequests and never crosses the provider API.
+  internal sealed class InvalidatedException : Exception;
+#pragma warning restore S3871
+
+  private sealed class Waiter(Guid? agentId, ProviderRetryPolicy budget, bool isRetry, bool immediateFallback,
+      bool publishRetry, CancellationToken token) {
+    internal Guid? AgentId { get; } = agentId;
+    internal ProviderRetryPolicy Budget { get; } = budget;
+    internal bool IsRetry { get; } = isRetry;
+    internal bool ImmediateFallback { get; } = immediateFallback;
+    internal bool PublishRetry { get; } = publishRetry;
+    internal CancellationToken Token { get; } = token;
+    internal LinkedListNode<Waiter>? Node { get; set; }
+    internal Attempt? Admitted { get; set; }
+    internal TaskCompletionSource Changed { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal void Notify() {
+      Changed.TrySetResult();
+      Changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
   }
 
   // Dispose without a result on caller cancellation, a permanent rejection or an abandoned stream.
-  internal sealed class Attempt(ProviderHealth health, bool isProbe) : IDisposable {
+  internal sealed class Attempt(ProviderHealth health, bool isProbe, long? recoveryStage) : IDisposable {
     private bool finished;
     internal bool IsProbe { get; } = isProbe;
 
@@ -238,7 +379,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     private void Finish(bool succeeded, ProviderOperationException? failure) {
       if (finished) return;
       finished = true;
-      health.FinishAttempt(IsProbe, succeeded, failure);
+      health.FinishAttempt(IsProbe, recoveryStage, succeeded, failure);
     }
   }
 }

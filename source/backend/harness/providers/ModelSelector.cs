@@ -63,7 +63,13 @@ public sealed class ModelSelector {
           : $"No model is available for the {name} bucket.");
     }
 
-    return candidates[Random.Shared.Next(candidates.Length)];
+    LlmSelection chosen = candidates[Random.Shared.Next(candidates.Length)];
+    if (!subagent || !providers.IsInferenceDown(chosen.Connection.Id))
+      return chosen;
+
+    Random.Shared.Shuffle(candidates);
+    return candidates.FirstOrDefault(candidate => candidate.Connection.Id != chosen.Connection.Id
+        && !providers.IsInferenceDown(candidate.Connection.Id)) ?? chosen;
   }
 
   internal async Task<IReadOnlyList<LlmSelection>> ListBucketSelectionsAsync(ModelBucket bucket,

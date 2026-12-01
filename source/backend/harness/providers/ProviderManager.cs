@@ -77,6 +77,8 @@ public sealed class ProviderManager : IDisposable {
   // Reads in-memory inference state only; an unused connection has an empty healthy snapshot.
   public ProviderHealthSnapshot ReadHealth(Guid connectionId) => requests.ReadHealth(connectionId);
 
+  internal bool IsInferenceDown(Guid connectionId) => requests.IsInferenceDown(connectionId);
+
   public async Task<IReadOnlyList<ProviderConnection>> ListAsync(CancellationToken cancellationToken = default) {
     using var held = await gate.AcquireAsync(cancellationToken);
     ObjectDisposedException.ThrowIf(disposed, this);

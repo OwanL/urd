@@ -107,7 +107,10 @@ void test("a qualified prompt-cache warning shows its measured details for the s
   assert.equal(promptCacheReads, 1, "opening the warning does not issue another detail request");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Context window: 4k/128k" }).hover();
-  await page.getByRole("tooltip").getByText("Last turn", { exact: true }).waitFor();
+  await page
+    .getByRole("dialog", { name: "Context details" })
+    .getByText("Last turn", { exact: true })
+    .waitFor();
   assert.equal(
     promptCacheReads,
     1,

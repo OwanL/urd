@@ -159,10 +159,11 @@ snapshot as the execution identity, not a separately delivered tab status. Stop 
 for the whole tree, not just the tools listed. Starting and stopping acknowledge pending work with
 a disabled square; stopping is not completion. Fenced or disconnected active work retains its square
 but cannot be stopped from the control until available.
-The muted control has no tile at rest, a 32px desktop target, a 10px stop symbol and 6px additional
-separation. Brief play/stop shape transitions respect reduced motion; activity does not animate
-continuously. Pending controls remain focusable but unavailable, so state changes preserve keyboard
-focus. A press begun on one action or execution cannot activate another after a state change.
+The play/stop control has a muted tile, a 32px desktop target and a 10px stop symbol. Its
+right and bottom insets are equal, with a tighter corner radius than the surrounding composer.
+Brief play/stop shape transitions respect reduced motion; activity does not animate continuously.
+Pending controls remain focusable but unavailable, so state changes preserve keyboard focus.
+A press begun on one action or execution cannot activate another after a state change.
 More options holds session details; these never crowd or wrap the toolbar.
 Right-click a chat tab or press Shift+F10 on it and choose **Snooze…**. Scroll or drag the day,
 hour and minute wheels, or use the arrow keys. The wheels default to 9:00 am local time tomorrow
@@ -463,12 +464,11 @@ not in a separate footer above the composer. Followers stay at the tail; readers
 position when feedback changes. Show one run status at a time. A recovery fault explains why
 sending is blocked; an ordinary admission block does not imply a failure or require a restart.
 
-The Context control reveals **Compact** on hover or keyboard focus and starts compaction directly;
-its descriptive tooltip retains context details and feedback, also reachable from More when
-context indicators overflow. When the server permits it, a request
-made during work queues until execution and cleanup finish. The control shows queued and running
-states from the session snapshot; an acknowledged queue does not block steering. Hover or focus
-**Queued** to reveal **Cancel**. After compaction starts, use **Stop** instead. Enter can still send
+The Context control fits the visible token count. Its popover holds context details, feedback and
+compaction actions, also reachable from More when the indicators overflow. When the server permits
+it, a request made during work queues until execution and cleanup finish. Queued and running states
+come from the session snapshot; an acknowledged queue does not block steering. Cancel a queued
+request from the popover. After compaction starts, use **Stop** instead. Enter can still send
 messages during compaction. Prompts appear in the queue and wait until compaction finishes. During manual
 compaction the first prompt starts the next run; later queued prompts can be removed individually.
 Interrupt preserves the compaction and its queued prompts; terminal Stop retires both. The control leaves composer drafts

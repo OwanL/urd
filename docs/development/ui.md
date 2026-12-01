@@ -72,9 +72,7 @@ it. Hidden-only matches do not produce a misleading empty result. Clearing searc
 hidden section to its collapsed state.
 Hiding does not alter saved chat or bucket selections. Hidden choices belong to the Urd profile
 and are shared by pickers and clients using that profile. Each choice identifies a provider
-connection and model. On upgrade, legacy browser hides are added to the profile and removed
-from that browser only after the server saves them. Existing server favorites are retained but
-do not affect picker ordering.
+connection and model. Existing server favorites are retained but do not affect picker ordering.
 The model picker loads cached catalogs immediately. Discovery runs automatically at startup
 and when a provider becomes usable. It does not poll or offer a routine refresh action; a failure
 offers **Retry**. With no providers,
@@ -90,11 +88,10 @@ connection with the same provider and model labels is not selected automatically
 Setup and Settings → General set the default working directory through a folder browser. General's
 **Always animate** checkbox overrides each client's system reduced-motion setting without changing it.
 It is off by default; question and completion sounds are on by default. Both are profile settings.
-Legacy overrides are imported only for unset choices and removed from browser storage after a
-successful save. General also lets you turn LAN hosting on or off and copy its addresses.
-LAN hosting is off by default and remembers
-your choice across restarts. Only enable it on a trusted network: connected devices can use Urd
-without signing in. The tray and browser change the same setting. The General compaction slider
+General also lets you turn LAN hosting on or off and copy its addresses. LAN hosting is off by
+default and remembers your choice across restarts. Only enable it on a trusted network: connected
+devices can use Urd without signing in. The tray and browser change the same setting.
+The General compaction slider
 saves when an adjustment is committed. Moving it to 150,000 tokens restores the default.
 Existing overrides outside the slider's steps are kept until the slider is adjusted. Both default
 and explicit counts are capped to leave headroom in a known model window.
@@ -361,8 +358,6 @@ renders editable messages and prepass rows inline.
 
 `tests/` mirrors this tree; shared fixtures and servers live in `tests/support/`.
 
-## Workspace composition
-
 ## Where to save state
 
 Use the existing profile preferences (`PreferencesClient` and `usePreferences`) for settings that
@@ -372,9 +367,10 @@ Keep effective defaults in the shared preferences code, not individual controls.
 subsystem for host or workspace settings that already have one.
 
 Browser storage is for intentionally browser- or tab-local state, such as an unsent draft or a
-reading position. Version the stored shape and discard incompatible records. Import prior browser
-settings only when moving them to the profile; preserve explicit profile choices and remove a
-legacy value only after the server accepts the import.
+reading position. Version the stored shape and discard incompatible records. Do not add imports
+from obsolete browser settings; use the saved profile choice or the default.
+
+## Workspace composition
 
 `workspace/Workspace.tsx` connects the behavioral owners and renders the workspace shell.
 It does not implement storage recovery, navigation or catalog request lifecycles.

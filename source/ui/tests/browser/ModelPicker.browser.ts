@@ -523,7 +523,6 @@ void test("persists hidden models in a fresh context without local storage", asy
   await model(/Model A, Provider One/).click({ button: "right" });
   await saveHidden(() => hide().click());
   await model(/Model A, Provider One/).waitFor({ state: "detached" });
-  assert.equal(await page.evaluate(() => localStorage.getItem("urd.hidden-models")), null);
   const fresh = await browser.newContext();
   try {
     const other = await fresh.newPage();
@@ -537,71 +536,6 @@ void test("persists hidden models in a fresh context without local storage", asy
   }
 });
 
-void test("migrates legacy hides without replacing profile hides and removes the key only on success", async () => {
-  hiddenModels = [{ connectionId: "two", modelId: "model-c" }];
-  await page.addInitScript(() => {
-    if (!sessionStorage.getItem("seeded")) {
-      localStorage.setItem(
-        "urd.hidden-models",
-        JSON.stringify({ version: 1, models: [{ connectionId: "one", modelId: "model-a" }] }),
-      );
-      sessionStorage.setItem("seeded", "yes");
-    }
-  });
-  const response = page.waitForResponse(
-    (r) => r.url().endsWith("/api/preferences/hidden-models") && r.request().method() === "POST",
-  );
-  await page.goto(url());
-  await response;
-  await page.waitForFunction(() => localStorage.getItem("urd.hidden-models") === null);
-  assert.deepEqual(saves, [
-    { models: [{ connectionId: "one", modelId: "model-a" }], hidden: true },
-  ]);
-  assert.deepEqual(hiddenModels, [
-    { connectionId: "two", modelId: "model-c" },
-    { connectionId: "one", modelId: "model-a" },
-  ]);
-  await trigger().click();
-  await page.getByRole("button", { name: "Hidden models (2)" }).waitFor();
-  await page.reload();
-  await trigger().click();
-  await page.getByRole("button", { name: "Hidden models (2)" }).waitFor();
-  assert.equal(saves.length, 1);
-});
-
-void test("retains legacy hides on failed migration and keeps server membership", async () => {
-  hiddenModels = [{ connectionId: "two", modelId: "model-c" }];
-  failSave = true;
-  const legacy = JSON.stringify({
-    version: 1,
-    models: [{ connectionId: "one", modelId: "model-a" }],
-  });
-  await page.addInitScript((value) => localStorage.setItem("urd.hidden-models", value), legacy);
-  const response = page.waitForResponse(
-    (r) => r.url().endsWith("/api/preferences/hidden-models") && r.request().method() === "POST",
-  );
-  await page.goto(url());
-  await response;
-  await trigger().click();
-  await page.getByRole("button", { name: "Hidden models (1)" }).waitFor();
-  assert.equal(await model(/Model A, Provider One/).isVisible(), true);
-  assert.equal(await page.evaluate(() => localStorage.getItem("urd.hidden-models")), legacy);
-  assert.deepEqual(hiddenModels, [{ connectionId: "two", modelId: "model-c" }]);
-});
-
-void test("ignores incompatible legacy preferences", async () => {
-  const legacy = JSON.stringify({
-    version: 0,
-    models: [{ connectionId: "two", modelId: "model-c" }],
-  });
-  await page.addInitScript((value) => localStorage.setItem("urd.hidden-models", value), legacy);
-  await page.goto(url());
-  await trigger().click();
-  assert.equal(await model(/Model C/).isVisible(), true);
-  assert.deepEqual(saves, []);
-  assert.equal(await page.evaluate(() => localStorage.getItem("urd.hidden-models")), legacy);
-});
-
 void test("failed saves do not change hidden membership", async () => {
   failSave = true;
   await page.goto(url());
@@ -612,5 +546,4 @@ void test("failed saves do not change hidden membership", async () => {
   assert.equal(await model(/Model C/).isVisible(), true);
   assert.equal(await hidden().count(), 0);
   assert.deepEqual(hiddenModels, []);
-  assert.equal(await page.evaluate(() => localStorage.getItem("urd.hidden-models")), null);
 });

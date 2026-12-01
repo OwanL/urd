@@ -22,15 +22,15 @@ public sealed class PreferenceManager {
   public void SetLanHostingEnabled(bool enabled) =>
       store.Preferences.Update(preferences => preferences with { LanHostingEnabled = enabled });
 
-  public UserPreferences SetUi(bool? alwaysAnimate, bool? attentionSounds, bool onlyIfUnset) {
+  public UserPreferences SetUi(bool? alwaysAnimate, bool? attentionSounds) {
     if (alwaysAnimate is null && attentionSounds is null)
       throw new ArgumentException("At least one UI preference must be supplied.");
 
     return store.Preferences.Update(preferences => {
       UiPreferences current = preferences.Ui;
       UiPreferences updated = current with {
-        AlwaysAnimate = onlyIfUnset ? current.AlwaysAnimate ?? alwaysAnimate : alwaysAnimate ?? current.AlwaysAnimate,
-        AttentionSounds = onlyIfUnset ? current.AttentionSounds ?? attentionSounds : attentionSounds ?? current.AttentionSounds
+        AlwaysAnimate = alwaysAnimate ?? current.AlwaysAnimate,
+        AttentionSounds = attentionSounds ?? current.AttentionSounds
       };
       return updated == current ? preferences : preferences with { Ui = updated };
     });

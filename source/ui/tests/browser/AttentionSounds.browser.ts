@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { chromium, type BrowserContext } from "playwright";
 import { createServer } from "vite";
-import type {
-  UiPreference,
-  UiPreferencePatch,
-  UiPreferences,
-} from "../../preferences/PreferencesClient.ts";
+import type { UiPreferencePatch, UiPreferences } from "../../preferences/PreferencesClient.ts";
 
 async function startFixture(t: TestContext) {
   const server = await createServer({ server: { port: 0 }, appType: "custom" });
@@ -25,10 +21,8 @@ async function startFixture(t: TestContext) {
   return { browser, url };
 }
 
-async function mockPreferences(
-  context: BrowserContext,
-  ui: UiPreferences = { alwaysAnimate: null, attentionSounds: null },
-) {
+async function mockPreferences(context: BrowserContext) {
+  let ui: UiPreferences = { alwaysAnimate: null, attentionSounds: null };
   const state = { nextFailure: null as Promise<void> | null };
   await context.route("**/api/preferences**", async (route) => {
     if (route.request().method() === "POST") {
@@ -38,12 +32,8 @@ async function mockPreferences(
         await failure;
         return route.fulfill({ status: 503 });
       }
-      const patch = route.request().postDataJSON() as UiPreferencePatch & { onlyIfUnset?: boolean };
-      const changes = Object.entries(patch).filter(
-        ([key]) =>
-          key !== "onlyIfUnset" && (!patch.onlyIfUnset || ui[key as UiPreference] === null),
-      );
-      ui = { ...ui, ...Object.fromEntries(changes) };
+      const patch = route.request().postDataJSON() as UiPreferencePatch;
+      ui = { ...ui, ...patch };
     }
     await route.fulfill({ json: { ui } });
   });
@@ -101,44 +91,14 @@ void test("browser chimes work in the background without keeping chat subscripti
   assert.equal(await sounds.isChecked(), false);
 });
 
-void test("legacy UI overrides yield to profile choices and toggles sync after a save", async (t) => {
+void test("motion rolls back a failed save and syncs successful saves across tabs", async (t) => {
   const { browser, url } = await startFixture(t);
-  const context = await browser.newContext({
-    reducedMotion: "reduce",
-    storageState: {
-      cookies: [],
-      origins: [
-        {
-          origin: url.origin,
-          localStorage: [
-            { name: "urd.always-animate.v1", value: "on" },
-            { name: "urd.attention-sounds.v1", value: "off" },
-          ],
-        },
-      ],
-    },
-  });
-  const mock = await mockPreferences(context, { alwaysAnimate: false, attentionSounds: null });
-  mock.nextFailure = Promise.resolve();
+  const context = await browser.newContext({ reducedMotion: "reduce" });
+  const mock = await mockPreferences(context);
   const page = await context.newPage();
-  const rejectedImport = page.waitForResponse((response) =>
-    response.url().endsWith("/preferences/ui"),
-  );
   await page.goto(url.href);
-  assert.equal((await rejectedImport).status(), 503);
-  assert.deepEqual(
-    await page.evaluate(() => [
-      localStorage.getItem("urd.always-animate.v1"),
-      localStorage.getItem("urd.attention-sounds.v1"),
-    ]),
-    ["on", "off"],
-  );
-
-  await page.reload();
-  await page.waitForFunction(() => localStorage.length === 0);
   const motion = page.getByRole("checkbox", { name: "Always animate" });
   assert.equal(await motion.isChecked(), false);
-  assert.equal(await page.getByRole("checkbox", { name: "Sounds" }).isChecked(), false);
   await page.locator("html[data-reduced-motion] > body").waitFor();
 
   const peer = await context.newPage();

@@ -46,7 +46,7 @@ internal static class PreferencesRoutes {
     if (body is null || (body.AlwaysAnimate is null && body.AttentionSounds is null))
       return Results.BadRequest();
 
-    preferences.SetUi(body.AlwaysAnimate, body.AttentionSounds, body.OnlyIfUnset);
+    preferences.SetUi(body.AlwaysAnimate, body.AttentionSounds);
     return Results.Ok(preferences.Read());
   }
 
@@ -150,7 +150,7 @@ internal static class PreferencesRoutes {
   }
 
   private sealed record WorkingDirectoryRequest(string? WorkingDirectory);
-  private sealed record UiPreferencesRequest(bool? AlwaysAnimate = null, bool? AttentionSounds = null, bool OnlyIfUnset = false);
+  private sealed record UiPreferencesRequest(bool? AlwaysAnimate = null, bool? AttentionSounds = null);
   private sealed record CompactionTriggerRequest(
       [property: JsonRequired, JsonNumberHandling(JsonNumberHandling.Strict)] int? CompactionTriggerTokenCount);
   private sealed record ModelChoiceRequest(AuxiliaryModelPurpose Purpose, ModelChoice Choice);

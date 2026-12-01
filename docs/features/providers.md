@@ -285,12 +285,18 @@ its vendor metadata when present, and otherwise identity comes from conservative
 patterns. An explicit saved family, including an explicit `other`, always wins. This metadata
 does not enable a model or alter model policy.
 
-Models allow image input by default. An explicit provider rejection that says the model does
-not accept images can turn support off for that exact connection and model, but only after an
-image request and only if there is no saved model setting. Learned image rejection records do
-not become family overrides. A saved Images setting always wins. Generic request failures and
-bad image formats do not change settings, and rejected requests are not retried with the image
-removed.
+Catalog reads include matching Models.dev release dates, model series and canonical IDs when
+known. These describe models already discovered on the connection; they do not affect model
+availability. The maker's ID and series are separate from Urd's model-policy family.
+
+Image support defaults to what Models.dev lists for the serving provider's exact model, or to
+allowed when unknown. In particular, another provider's image support or the public OpenAI API's
+support on a ChatGPT plan is not evidence. An explicit provider rejection that says the model
+does not accept images can turn support off for that exact connection and model, but only after
+an image request (including a tool result) and only if there is no saved model setting. Learned
+rejections override catalog metadata and do not become family overrides. A saved Images setting
+always wins. Generic request failures and bad image formats do not change settings, and rejected
+requests are not retried with the image removed.
 
 Saved settings survive refresh/disconnect and are deleted only with their connection. Each
 submission freezes its selection. If the chat still has an older selection after a rejection,

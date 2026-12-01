@@ -286,8 +286,9 @@ public sealed class ProviderManager : IDisposable {
         string effort = assignment.ReasoningEffort ?? "high";
         if (state.Connection.Route == ProviderRoute.GitHubCopilot)
           effort = CopilotReasoning.Resolve(model, effort) ?? effort;
+        bool supportsImages = overrides?.SupportsImages ?? FindMetadata(state.Connection, model)?.SupportsImages ?? true;
         selections.Add(new(state.Connection, model.Id, effort, family,
-            overrides?.SupportsImages ?? true, overrides?.ContextWindow ?? model.ContextWindow,
+            supportsImages, overrides?.ContextWindow ?? model.ContextWindow,
             state.Connection.Route == ProviderRoute.GitHubCopilot ? model.Api : null));
       }
     }
@@ -384,11 +385,19 @@ public sealed class ProviderManager : IDisposable {
   private ProviderModelCatalog EnrichCatalog(ProviderConnection connection, ProviderModelCatalog catalog) =>
       catalog with { Models = catalog.Models.Select(model => {
         UsageRates? rates = prices?.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel);
+        ModelCatalogMetadata? metadata = FindMetadata(connection, model);
         return model with {
           Price = rates is null ? null : new(rates.Input, rates.Output, rates.Source, rates.CapturedAt, rates.CachedInput),
-          Family = ModelIdentity.Resolve(connection, model)
+          Family = ModelIdentity.Resolve(connection, model),
+          ReleaseDate = metadata?.ReleaseDate,
+          ModelSeries = metadata?.ModelSeries,
+          CanonicalModelId = metadata?.CanonicalModelId,
+          SupportsImages = metadata?.SupportsImages
         };
       }).ToArray() };
+
+  private ModelCatalogMetadata? FindMetadata(ProviderConnection connection, ProviderModel model) =>
+      prices?.FindMetadata(connection, model.Id, model.OllamaRemoteModel);
 
   public Task<ProviderModelTestResult> TestModelAsync(Guid connectionId, string modelId,
       CancellationToken cancellationToken = default) {

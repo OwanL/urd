@@ -1,4 +1,4 @@
-import type { RefObject } from "preact";
+import type { RefObject, TargetedWheelEvent } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
 import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
@@ -52,6 +52,24 @@ export interface ChatTabsProps {
   modelOptions?: readonly Pick<ModelOption, "modelId" | "modelLabel">[];
   loadSubagents?(rootId: string, signal: AbortSignal): Promise<readonly LiveSubagent[]>;
   onOpenSubagent?(rootId: string, path: readonly SubagentLink[]): void;
+}
+
+function scrollTabs(event: TargetedWheelEvent<HTMLDivElement>) {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+    return;
+  const { currentTarget: strip, deltaMode, deltaX, deltaY } = event;
+  // Leave horizontal trackpad gestures and scrolling inside tab menus to the browser.
+  if (deltaX || !deltaY || (event.target instanceof Element && event.target.closest("[popover]")))
+    return;
+  const pixelsPerUnit =
+    deltaMode === WheelEvent.DOM_DELTA_PAGE
+      ? strip.clientWidth
+      : deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 16
+        : 1;
+  const start = strip.scrollLeft;
+  strip.scrollLeft = start + deltaY * pixelsPerUnit;
+  if (strip.scrollLeft !== start) event.preventDefault();
 }
 
 export function ChatTabs({
@@ -176,6 +194,7 @@ export function ChatTabs({
       class="chat-tabs"
       role="tablist"
       aria-label="Chats"
+      onWheel={dragging ? undefined : scrollTabs}
       onPointerDownCapture={drag.resetClick}
       onClickCapture={drag.suppressClick}
       onKeyDown={(event) => {

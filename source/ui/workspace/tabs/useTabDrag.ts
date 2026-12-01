@@ -37,7 +37,8 @@ export function useTabDrag(
   }
 
   function start(event: PointerEvent, id: string) {
-    if (event.button !== 0 || !event.isPrimary || stop.current) return;
+    if (event.pointerType === "touch" || event.button !== 0 || !event.isPrimary || stop.current)
+      return;
     const element = strip.current!;
     const control = event.currentTarget as HTMLElement;
     const elements = [...element.querySelectorAll<HTMLElement>(".chat-tab")];
@@ -130,11 +131,6 @@ export function useTabDrag(
       y = event.clientY;
       if (!active) {
         if (Math.hypot(x - originX, y - originY) < 5) return;
-        // Let vertical touch gestures scroll rather than claiming the pointer.
-        if (event.pointerType === "touch" && Math.abs(y - originY) > Math.abs(x - originX)) {
-          finish(false);
-          return;
-        }
         active = true;
         suppressClick.current = true;
         control.setPointerCapture(pointerId);

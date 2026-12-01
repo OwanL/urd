@@ -557,6 +557,7 @@ export function ModelPicker({
                 <div class="model-picker-details-content">
                   <ModelDetails model={detailsModel} />
                 </div>
+                <span class="model-picker-details-tail" aria-hidden="true" />
               </div>
             </Popover>
           )}

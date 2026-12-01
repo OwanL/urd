@@ -58,7 +58,7 @@ public sealed class ProviderManagerTests {
       await manager.SetApiKeyAsync(connection, "synthetic-key");
       ProviderModelCatalog refreshed = await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
       ProviderModelPrice price = Assert.IsType<ProviderModelPrice>(refreshed.Models.Single(model => model.Id == "gpt-6.2-sol").Price);
-      Assert.Equal((2m, 10m), (price.InputPerMillion, price.OutputPerMillion));
+      Assert.Equal((2m, 10m, 0.1m), (price.InputPerMillion, price.OutputPerMillion, price.CachedInputPerMillion));
       Assert.Contains("#openai/gpt-6.2-sol", price.Source);
       Assert.NotEqual(default, price.CapturedAt);
       Assert.Null(refreshed.Models.Single(model => model.Id == "unknown-fixture").Price);

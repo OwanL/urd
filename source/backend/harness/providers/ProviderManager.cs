@@ -385,7 +385,7 @@ public sealed class ProviderManager : IDisposable {
             ? ModelPriceCatalog.Bundled.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel)
             : prices.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel);
         return model with {
-          Price = rates is null ? null : new(rates.Input, rates.Output, rates.Source, rates.CapturedAt),
+          Price = rates is null ? null : new(rates.Input, rates.Output, rates.Source, rates.CapturedAt, rates.CachedInput),
           Family = ModelIdentity.Resolve(connection, model)
         };
       }).ToArray() };

@@ -86,7 +86,10 @@ no starter prices or rate overrides. At startup it reads the profile's `model-pr
 If the cache is missing, invalid or at least 24 hours old, a shared download starts in
 the background without delaying requests. Lookups can also trigger a refresh on a miss
 or after 24 hours; retries are limited to one attempt per 15 minutes after completion.
-The GET sends no model IDs, connection details, credentials or prompt data.
+The GET sends no model IDs, connection details, credentials or prompt data. The same cache
+stores release dates, model series, canonical IDs and image input support for exact provider
+listings, including unpriced listings. Upgrading a rates-only cache keeps its prices usable
+while fetching the added metadata in the background.
 
 On a fresh offline install, costs are unknown. After the first successful download,
 the last valid fetched catalog works offline, even when stale. A failed download,

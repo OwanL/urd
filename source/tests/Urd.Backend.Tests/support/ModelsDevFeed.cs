@@ -42,6 +42,8 @@ internal sealed class ModelsDevFeed(Func<int, CancellationToken, Task<string>> r
         "gpt-4o-mini":{"id":"gpt-4o-mini","canonical_id":"openai/gpt-4o-mini","type":"chat","name":"GPT 4o Mini",
           "cost":{"text":{"input":{"price":2,"cache":{"read":1}},"output":{"price":4}}}},
         "gpt-6.2-sol":{"id":"gpt-6.2-sol","canonical_id":"openai/gpt-6.2-sol","type":"chat","name":"GPT-6.2 Sol",
+          "family":"gpt-sol","release_date":"2026-11-17","last_updated":"2026-11-30",
+          "modalities":{"input":["text","image/png","application/pdf"],"output":["text"]},
           "cost":{"text":{"input":{"price":7},"output":{"price":14}},
             "multipliers":[{"when":{"batch":{"equals":true}},"factor":{"text":0.5}}]}}
       }},
@@ -51,10 +53,16 @@ internal sealed class ModelsDevFeed(Func<int, CancellationToken, Task<string>> r
       }},
       "github-copilot":{"models":{
         "gpt-6.2-sol":{"id":"gpt-6.2-sol","canonical_id":"openai/gpt-6.2-sol","type":"chat","name":"GPT-6.2 Sol",
-          "cost":{"text":{"input":{"price":8},"output":{"price":16}}}}
+          "family":"gpt-sol","release_date":"2026-11-17","modalities":{"input":["text"],"output":["text","image/png"]},
+          "cost":{"text":{"input":{"price":8},"output":{"price":16}}}},
+        "unpriced-2":{"id":"unpriced-2","canonical_id":"fixture/unpriced-2","type":"chat","name":"Unpriced 2",
+          "family":"unpriced","release_date":"2026-11","modalities":{"input":["image"]}},
+        "unpriced-1":{"id":"unpriced-1","canonical_id":"fixture/unpriced-1","type":"chat","name":"Unpriced 1",
+          "family":"unpriced","release_date":"2026-02-30","modalities":{"input":[null]}}
       }},
       "ollama-cloud":{"models":{
         "fixture-chat":{"id":"fixture-chat","canonical_id":"fixture/chat-model","type":"chat","name":"Fixture Chat",
+          "family":"fixture","release_date":"2026-01-17","modalities":{"input":["text","image/jpeg"]},
           "cost":{"text":{"input":{"price":0.1},"output":{"price":0.2}},"multipliers":[{"when":{"utc_hours":{"gte":"18:00"}},"factor":2}]}},
         "fixed-chat":{"id":"fixed-chat","canonical_id":"fixture/fixed-chat","type":"chat","name":"Fixed Chat",
           "cost":{"text":{"input":{"price":1},"output":{"price":2}}}}

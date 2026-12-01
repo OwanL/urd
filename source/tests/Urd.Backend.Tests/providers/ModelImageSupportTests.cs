@@ -10,6 +10,64 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Providers;
 
 public sealed class ModelImageSupportTests {
+  [Fact]
+  public async Task LearnedToolImageRejectionOverridesProviderMetadataForOnlyThatConnection() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
+    using var handler = new ScriptedOpenAIHandler("""
+      {"error":{"message":"This model does not support image inputs.","code":"invalid_value"}}
+      """, "application/json", HttpStatusCode.BadRequest);
+    var manager = new ProviderManager(store, () => new Uri("http://localhost:54321/"), handler, prices: prices);
+    const string id = "gpt-6.2-sol";
+    try {
+      async Task<ProviderConnection> AddAsync(string name, string endpoint) {
+        ProviderConnection connection = await manager.AddCustomAsync(new(name, LlmApi.OpenAIResponses,
+            new(endpoint), AuthenticationMethod.None));
+        ProviderState state = store.Providers.Get(connection.Id);
+        Assert.True(store.Providers.SaveCatalog(connection.Id, state.Generation, new(connection.Id, DateTimeOffset.UtcNow,
+            [new(id, "GPT-6.2 Sol")])));
+        return connection;
+      }
+
+      ProviderConnection first = await AddAsync("first", "https://api.openai.com/v1");
+      ProviderConnection second = await AddAsync("second", "https://api.openai.com/v1");
+      ProviderConnection textOnly = await AddAsync("text-only", "https://api.githubcopilot.com/v1");
+      async Task<LlmSelection> ReadSelectionAsync(ProviderConnection connection) =>
+          Assert.Single(await manager.ListAssignedSelectionsAsync([new(connection.Id, id)], null, CancellationToken.None));
+
+      var entry = Assert.Single((await manager.GetModelCatalogAsync(first.Id)).Models);
+      Assert.Equal("2026-11-17", entry.ReleaseDate);
+      Assert.Equal("gpt-sol", entry.ModelSeries);
+      Assert.Equal("openai/gpt-6.2-sol", entry.CanonicalModelId);
+      Assert.True(entry.SupportsImages);
+      Assert.True((await ReadSelectionAsync(first)).SupportsImages);
+      Assert.False((await ReadSelectionAsync(textOnly)).SupportsImages);
+
+      using IChatClient client = manager.CreateChatClient(first);
+      var call = new FunctionCallContent("call-image", "read", new Dictionary<string, object?>());
+      var result = new FunctionResultContent(call.CallId, new AIContent[] {
+        new TextContent("Image read"), new DataContent(new byte[] { 1, 2, 3 }, "image/png")
+      });
+      var rejection = await Assert.ThrowsAsync<ProviderOperationException>(() => client.GetResponseAsync([
+          new(ChatRole.Assistant, [call]), new(ChatRole.Tool, [result])
+        ], new() { ModelId = id }).WaitAsync(TestTimeout));
+      Assert.Equal(ProviderFailure.ImageInputUnsupported, rejection.Failure);
+      Assert.Contains("input_image", Assert.Single(handler.Requests).Body, StringComparison.Ordinal);
+      Assert.False((await ReadSelectionAsync(first)).SupportsImages);
+      Assert.True((await ReadSelectionAsync(second)).SupportsImages);
+      Assert.True(Assert.Single((await manager.GetModelCatalogAsync(first.Id)).Models).SupportsImages);
+
+      await manager.SaveModelSettingsAsync(new(first.Id, id, ModelFamily.OpenAI, SupportsImages: true));
+      await manager.SaveModelSettingsAsync(new(textOnly.Id, id, ModelFamily.OpenAI, SupportsImages: true));
+      Assert.True((await ReadSelectionAsync(first)).SupportsImages);
+      Assert.True((await ReadSelectionAsync(textOnly)).SupportsImages);
+    } finally {
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+      manager.Dispose();
+    }
+  }
+
   [Theory]
   [InlineData(true, false, "This model does not support image inputs.", true)]
   [InlineData(true, true, "This model does not support image inputs.", false)]

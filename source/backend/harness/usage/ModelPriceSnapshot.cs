@@ -12,6 +12,7 @@ internal sealed class ModelPriceSnapshot {
   private readonly FrozenDictionary<string, UsageRates> rates;
   private readonly FrozenDictionary<(string Scope, string Label), string?> exact;
   private readonly FrozenDictionary<(string Scope, string Label), string?> normalized;
+  private readonly FrozenDictionary<(string Provider, string ModelId), ModelCatalogMetadata> metadata;
 
   internal ModelPriceSnapshot(ModelPriceData data) {
     if (data.Version != ModelPriceData.CurrentVersion || data.CapturedAt == default ||
@@ -40,13 +41,47 @@ internal sealed class ModelPriceSnapshot {
       if (key.Length > 0) Add(normalizedMatches, (alias.Scope, key), alias.Model);
     }
 
+    var byProviderModel = new Dictionary<(string, string), ModelCatalogMetadata>();
+    foreach (ModelCatalogMetadata entry in data.Metadata ?? []) {
+      if (entry is null || !HasProviderScope(entry.Provider) || !ValidLabel(entry.ModelId) ||
+          entry.CanonicalModelId is { } canonical && !ValidCanonicalId(canonical) ||
+          entry.ReleaseDate is { } date && !ModelCatalogMetadata.ValidReleaseDate(date) ||
+          entry.ModelSeries is { } series && !ValidLabel(series) ||
+          !byProviderModel.TryAdd((entry.Provider, entry.ModelId), entry))
+        throw new InvalidDataException("Invalid or duplicate model catalog metadata.");
+    }
+
     Data = data;
+    metadata = byProviderModel.ToFrozenDictionary();
     rates = byModel.ToFrozenDictionary(StringComparer.Ordinal);
     exact = exactMatches.ToFrozenDictionary();
     normalized = normalizedMatches.ToFrozenDictionary();
   }
 
   internal ModelPriceData Data { get; }
+
+  internal ModelCatalogMetadata? FindMetadata(ProviderConnection connection, string modelId, string? remoteModel) {
+    if (!ValidLabel(modelId)) return null;
+    if (remoteModel is not null)
+      return ValidLabel(remoteModel) ? FindOllamaMetadata(remoteModel, verifiedRemote: true) : null;
+    string? provider = ProviderScope(connection);
+    if (provider is not null && metadata.TryGetValue((provider, modelId), out ModelCatalogMetadata? entry)) {
+      // The plan-backed transport is not the public OpenAI API; share dates, not image capabilities.
+      return connection.Route == ProviderRoute.ChatGpt ? entry with { SupportsImages = null } : entry;
+    }
+    return OllamaModelMetadata.HasCloudSuffix(modelId) &&
+        (provider == "ollama-cloud" || OllamaModelMetadata.UsesDefaultEndpoint(connection))
+        ? FindOllamaMetadata(StripCloudSuffix(modelId)) : null;
+  }
+
+  private ModelCatalogMetadata? FindOllamaMetadata(string cloudModelId, bool verifiedRemote = false) {
+    if (metadata.TryGetValue(("ollama-cloud", cloudModelId), out ModelCatalogMetadata? entry)) return entry;
+    int colon = cloudModelId.LastIndexOf(':');
+    if (colon <= 0) return null;
+    ReadOnlySpan<char> tag = cloudModelId.AsSpan(colon + 1);
+    if (!IsParameterSize(tag) && !(verifiedRemote && IsDigits(tag))) return null;
+    return metadata.GetValueOrDefault(("ollama-cloud", string.Concat(cloudModelId.AsSpan(0, colon), "-", tag)));
+  }
 
   internal UsageRates? FindRates(ProviderConnection connection, string label, string? remoteModel = null, string? requestedModel = null) =>
       FindRates(connection, label, out _, remoteModel, requestedModel);
@@ -163,7 +198,8 @@ internal sealed class ModelPriceSnapshot {
 
 internal sealed record ModelPriceAlias(string Scope, string Label, string Model, bool IsId = false);
 
-internal sealed record ModelPriceData(int Version, DateTimeOffset CapturedAt, UsageRates[] Rates, ModelPriceAlias[] Aliases) {
+internal sealed record ModelPriceData(int Version, DateTimeOffset CapturedAt, UsageRates[] Rates, ModelPriceAlias[] Aliases,
+    ModelCatalogMetadata[]? Metadata = null) {
   // Version 1 snapshots discarded 5-minute and 1-hour cache-write rates.
   internal const int CurrentVersion = 2;
 }

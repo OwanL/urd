@@ -33,10 +33,10 @@ public sealed class ModelPriceCatalog : IAsyncDisposable {
     DateTimeOffset now = clock.GetUtcNow();
     ModelPriceSnapshot? disk = ReadCache(cachePath, now);
     current = disk;
-    mayRefreshAt = disk?.Data.CapturedAt.Add(RetryAfter) ?? now;
+    mayRefreshAt = disk?.Data.Metadata is not null ? disk.Data.CapturedAt.Add(RetryAfter) : now;
     client = new(handler) { Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = ModelsDevPriceSource.MaximumFeedBytes };
     source = new(client);
-    if (disk is null || now - disk.Data.CapturedAt >= FreshFor)
+    if (disk?.Data.Metadata is null || now - disk.Data.CapturedAt >= FreshFor)
       _ = RefreshAsync();
   }
 
@@ -51,6 +51,13 @@ public sealed class ModelPriceCatalog : IAsyncDisposable {
     if (allowRefresh && (snapshot is null || rate is null || clock.GetUtcNow() - snapshot.Data.CapturedAt >= FreshFor))
       _ = RefreshAsync();
     return rate;
+  }
+
+  internal ModelCatalogMetadata? FindMetadata(ProviderConnection connection, string model, string? remoteModel) {
+    ModelPriceSnapshot? snapshot = Volatile.Read(ref current);
+    if (snapshot?.Data.Metadata is null || clock.GetUtcNow() - snapshot.Data.CapturedAt >= FreshFor)
+      _ = RefreshAsync();
+    return snapshot?.FindMetadata(connection, model, remoteModel);
   }
 
   internal Task RefreshAsync() {

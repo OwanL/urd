@@ -2,11 +2,15 @@ using System.Text.Json.Serialization;
 
 namespace Urd.Core.Providers;
 
-// Provider-supplied catalog metadata, enriched with reference prices on reads.
+// Provider-supplied catalog metadata, enriched with reference model information on reads.
 public sealed record ProviderModel(string Id, string Name, int? ContextWindow = null,
     LlmApi? Api = null, int? MaxOutputTokens = null, IReadOnlyList<string>? ReasoningEfforts = null,
     ProviderModelPrice? Price = null, ModelFamily? Family = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OllamaRemoteModel = null) {
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OllamaRemoteModel = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReleaseDate = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ModelSeries = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CanonicalModelId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SupportsImages = null) {
   internal bool CanSelect(ProviderConnection connection) =>
       connection.Route != ProviderRoute.GitHubCopilot || Api is { } api && Enum.IsDefined(api);
 }

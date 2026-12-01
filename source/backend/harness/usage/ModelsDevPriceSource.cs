@@ -52,7 +52,9 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
       throw new InvalidDataException("Models.dev returned no usable rates for an expected provider catalog.");
     return new(new(ModelPriceData.CurrentVersion, capturedAt, [.. rates.OrderBy(rate => rate.Model, StringComparer.Ordinal)],
         [.. aliases.Distinct().OrderBy(alias => alias.Scope, StringComparer.Ordinal)
-            .ThenBy(alias => alias.Label, StringComparer.Ordinal).ThenBy(alias => alias.Model, StringComparer.Ordinal)]));
+            .ThenBy(alias => alias.Label, StringComparer.Ordinal).ThenBy(alias => alias.Model, StringComparer.Ordinal)],
+        [.. rows.Select(row => row.Metadata).OfType<ModelCatalogMetadata>()
+            .OrderBy(entry => entry.Provider, StringComparer.Ordinal).ThenBy(entry => entry.ModelId, StringComparer.Ordinal)]));
   }
 
   private static readonly string[] RequiredProviders = ["openai", "github-copilot", "ollama-cloud"];
@@ -70,9 +72,31 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
         JsonElement canonical = Get(model.Value, "canonical_id");
         string? id = Text(canonical);
         if (canonical.ValueKind != JsonValueKind.Undefined && !ModelPriceSnapshot.ValidCanonicalId(id)) continue;
-        yield return new(provider.Name, model.Name, name, id, Get(model.Value, "cost"));
+        ModelCatalogMetadata? metadata = ModelPriceSnapshot.HasProviderScope(provider.Name)
+            ? ReadMetadata(provider.Name, model.Name, id, model.Value) : null;
+        yield return new(provider.Name, model.Name, name, id, Get(model.Value, "cost"), metadata);
       }
     }
+  }
+
+  private static ModelCatalogMetadata ReadMetadata(string provider, string modelId, string? canonicalId, JsonElement model) {
+    string? release = Text(Get(model, "release_date"));
+    string? series = Text(Get(model, "family"));
+    return new(provider, modelId, canonicalId,
+        release is not null && ModelCatalogMetadata.ValidReleaseDate(release) ? release : null,
+        ModelPriceSnapshot.ValidLabel(series) ? series : null,
+        ReadImageSupport(Get(Get(model, "modalities"), "input")));
+  }
+
+  private static bool? ReadImageSupport(JsonElement input) {
+    if (input.ValueKind != JsonValueKind.Array || input.GetArrayLength() == 0) return null;
+    bool supportsImages = false;
+    foreach (JsonElement modality in input.EnumerateArray()) {
+      if (Text(modality) is not { Length: > 0 } type || string.IsNullOrWhiteSpace(type)) return null;
+      if (type == "image" || type.StartsWith("image/", StringComparison.Ordinal) && type.Length > "image/".Length)
+        supportsImages = true;
+    }
+    return supportsImages;
   }
 
   private static UsageRates? Benchmark(IEnumerable<Row> rows, string model, string slug, DateTimeOffset capturedAt) {
@@ -188,7 +212,7 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
   private static decimal? Amount(JsonElement element) => element.ValueKind == JsonValueKind.Number &&
       element.TryGetDecimal(out decimal price) && price >= 0 ? price : null;
 
-  private sealed record Row(string Provider, string Id, string Name, string? Canonical, JsonElement Cost) {
+  private sealed record Row(string Provider, string Id, string Name, string? Canonical, JsonElement Cost, ModelCatalogMetadata? Metadata) {
     internal string QualifiedId => $"{Provider}/{Id}";
   }
 

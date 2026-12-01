@@ -127,7 +127,7 @@ internal sealed class SessionToolExecution {
       return;
     ToolOutput output = await ToolOutputLimit.ApplyAsync(SubagentTool.FormatReport(report));
     var result = new LlmToolResult(call.CallId, output.IsError ? ExecutionOutcome.Failed : ExecutionOutcome.Completed, output);
-    if (!await recorder.CompleteToolAsync(call.RequestId, result, isDelegation: true))
+    if (!await recorder.CompleteToolAsync(call.RequestId, result))
       throw new InvalidOperationException("The recovered subagent report could not be saved.");
   }
 
@@ -191,7 +191,7 @@ internal sealed class SessionToolExecution {
             session.WorkingDirectory, supportsImages, runInBackground, cancellation, contextStamp,
             recorder.CreateHarnessToolContext, reportProgress);
         // A rejected or failed save leaves effects uncertain, never an ordinary tool error.
-        if (!await recorder.CompleteToolAsync(requestId, result, call.Name == SubagentTool.ToolName))
+        if (!await recorder.CompleteToolAsync(requestId, result))
           throw new InvalidOperationException("The tool result could not be saved.");
       } finally {
         if (Volatile.Read(ref reportedProgress) != 0)

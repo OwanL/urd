@@ -106,9 +106,9 @@ public sealed class SessionShutdownTests {
       Assert.False(secondWait.IsCompleted);
       callbackRelease.TrySetResult();
       await secondWait.WaitAsync(TestTimeout);
-      SessionExecutionResult[] settlements = await Task.WhenAll(ownedExecutions.Select(execution =>
-          execution.Session.WaitForExecutionFinishAsync(execution.ExecutionId).WaitAsync(TestTimeout))).WaitAsync(TestTimeout);
-      Assert.All(settlements, settlement => Assert.Equal(ExecutionOutcome.Cancelled, settlement.Outcome));
+      SessionSnapshot[] paused = await Task.WhenAll(ownedExecutions.Select(execution =>
+          WaitForPauseAsync(execution.Session, execution.ExecutionId)));
+      Assert.All(paused, snapshot => Assert.False(snapshot.CanContinue));
       Assert.Equal(2, client.Calls);
       Assert.Equal(0, client.DisposeCalls);
     } finally {
@@ -125,7 +125,7 @@ public sealed class SessionShutdownTests {
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
-  public async Task StopPersistenceFailuresStillCancelAndDrainEverySessionAndRemainSticky(bool failEveryStop) {
+  public async Task InterruptPersistenceFailuresStillCancelAndDrainEverySessionAndRemainSticky(bool failEveryInterrupt) {
     var database = new TemporaryDatabase();
     UrdStore store = UrdStore.Open(database.Path);
     var entered = new[] { Signal(), Signal() };
@@ -149,14 +149,13 @@ public sealed class SessionShutdownTests {
         await entered[index].Task.WaitAsync(TestTimeout);
       }
 
-      Guid rejectedStopExecution = ownedExecutions[0].ExecutionId;
+      Guid rejectedInterruptExecution = ownedExecutions[0].ExecutionId;
       database.Execute($"""
-        CREATE TRIGGER reject_stops BEFORE UPDATE OF stopping ON execution_runs
-        WHEN NEW.stopping = 1
+        CREATE TRIGGER reject_interrupts BEFORE INSERT ON execution_pauses
         BEGIN
           SELECT CASE
-            WHEN NEW.run_id = '{rejectedStopExecution:D}' THEN RAISE(ABORT, 'Injected first Stop failure')
-            WHEN {(failEveryStop ? 1 : 0)} = 1 THEN RAISE(ABORT, 'Injected second Stop failure')
+            WHEN NEW.run_id = '{rejectedInterruptExecution:D}' THEN RAISE(ABORT, 'Injected first interrupt failure')
+            WHEN {(failEveryInterrupt ? 1 : 0)} = 1 THEN RAISE(ABORT, 'Injected second interrupt failure')
           END;
         END;
         """);
@@ -165,35 +164,37 @@ public sealed class SessionShutdownTests {
       await Task.WhenAll(cleanupEntered.Select(signal => signal.Task)).WaitAsync(TestTimeout);
       Assert.All(llmTokens, token => Assert.True(token.IsCancellationRequested));
       Assert.False(shutdown.IsCompleted);
-      Assert.False(Assert.Single(StoredExecutions.Read(database), execution => execution.ExecutionId == rejectedStopExecution).Stopping);
-      Assert.Equal(!failEveryStop,
-          Assert.Single(StoredExecutions.Read(database), execution => execution.ExecutionId == ownedExecutions[1].ExecutionId).Stopping);
+      Assert.Null((await sessions[0].ReadSnapshotAsync()).Pauses);
+      SessionSnapshot second = await sessions[1].ReadSnapshotAsync();
+      Assert.Equal(!failEveryInterrupt, second.Pauses is { Count: 1 });
 
       cleanupRelease[1].TrySetResult();
-      await sessions[1].WaitForExecutionFinishAsync(ownedExecutions[1].ExecutionId).WaitAsync(TestTimeout);
+      if (failEveryInterrupt)
+        Assert.Equal(ExecutionOutcome.Cancelled, (await sessions[1]
+            .WaitForExecutionFinishAsync(ownedExecutions[1].ExecutionId).WaitAsync(TestTimeout)).Outcome);
+      else
+        await WaitForPauseAsync(sessions[1], ownedExecutions[1].ExecutionId);
       Assert.False(shutdown.IsCompleted);
 
-      database.Execute("DROP TRIGGER reject_stops;");
+      database.Execute("DROP TRIGGER reject_interrupts;");
       cleanupRelease[0].TrySetResult();
       Exception failure = await ExpectFailureAsync(shutdown);
       Exception repeatedFailure = await ExpectFailureAsync(manager.ShutdownSessionsAsync());
       foreach (Exception observed in new[] { failure, repeatedFailure }) {
         SqliteException[] failures = FlattenFailures(observed).OfType<SqliteException>().ToArray();
-        Assert.Equal(failEveryStop ? 2 : 1, failures.Length);
+        Assert.Equal(failEveryInterrupt ? 2 : 1, failures.Length);
         Assert.All(failures, error => Assert.Equal(19, error.SqliteErrorCode));
-        Assert.Contains(failures, error => error.Message.Contains("Injected first Stop failure", StringComparison.Ordinal));
-        if (failEveryStop)
-          Assert.Contains(failures, error => error.Message.Contains("Injected second Stop failure", StringComparison.Ordinal));
+        Assert.Contains(failures, error => error.Message.Contains("Injected first interrupt failure", StringComparison.Ordinal));
+        if (failEveryInterrupt)
+          Assert.Contains(failures, error => error.Message.Contains("Injected second interrupt failure", StringComparison.Ordinal));
       }
-      SessionExecutionResult[] settlements = await Task.WhenAll(ownedExecutions.Select(execution =>
-          execution.Session.WaitForExecutionFinishAsync(execution.ExecutionId).WaitAsync(TestTimeout))).WaitAsync(TestTimeout);
-      Assert.All(settlements, settlement => Assert.Equal(ExecutionOutcome.Cancelled, settlement.Outcome));
-      Assert.All(StoredExecutions.Read(database), execution => Assert.Equal(ExecutionOutcome.Cancelled, execution.Outcome));
+      Assert.Equal(ExecutionOutcome.Cancelled, (await sessions[0]
+          .WaitForExecutionFinishAsync(rejectedInterruptExecution).WaitAsync(TestTimeout)).Outcome);
       Assert.Equal(0, client.DisposeCalls);
     } finally {
       foreach (TaskCompletionSource release in cleanupRelease)
         release.TrySetResult();
-      database.Execute("DROP TRIGGER IF EXISTS reject_stops;");
+      database.Execute("DROP TRIGGER IF EXISTS reject_interrupts;");
       await JoinOwnedExecutionsAsync(manager, ownedExecutions.ToArray());
       store.Dispose();
       client.Dispose();
@@ -239,8 +240,8 @@ public sealed class SessionShutdownTests {
     await Task.WhenAll(executions.Select(async execution => {
       try {
         await execution.Session.WaitForExecutionFinishAsync(execution.ExecutionId).WaitAsync(TestTimeout);
-      } catch (Exception failure) when (IsInjectedStoreFailure(failure)) {
-        // The session joins its execution before returning the injected settlement failure.
+      } catch (Exception failure) when (failure is OperationCanceledException || IsInjectedStoreFailure(failure)) {
+        // The session has joined its driver before reporting a pause or a saved-write failure.
       }
     })).WaitAsync(TestTimeout);
   }

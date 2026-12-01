@@ -68,7 +68,8 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
       if (recovering)
         await execution.RejoinSubagentsAsync();
       if (execution.IsManualCompaction) {
-        await AdvanceAsync(await execution.RunCompactionAsync());
+        await AdvanceAsync(recovering && store.Compactions.HasSavedSummary(Identity.ExecutionId)
+            ? ExecutionOutcome.Completed : await execution.RunCompactionAsync());
         return;
       }
       LlmRequest? request;
@@ -160,7 +161,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
           settled = execution.StopCallbacks.IsCompletedSuccessfully;
           if (settled) {
             if (IsSuspending) {
-              Release();
+              session.FinishSuspension(this);
               settlement.TrySetCanceled();
               return null;
             }

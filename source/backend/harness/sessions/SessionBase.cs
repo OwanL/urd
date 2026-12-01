@@ -96,7 +96,7 @@ public abstract partial class SessionBase {
   internal bool CanStartWork => IsAcceptingWork && !needsAttention;
   // Caller holds the session lock.
   internal bool CanAcceptEdits => !closed && acceptingUserMessages && !needsAttention && !IsSnoozed
-      && snoozeCleanup is null;
+      && snoozeCleanup is null && !IsInterrupted;
 
   internal void ThrowIfClosed() {
     if (closed)
@@ -310,7 +310,17 @@ public abstract partial class SessionBase {
     await Task.WhenAll(activeExecution.StopAndDrainAsync(), MessageEditing.JoinPendingEditAsync(pendingEdit));
   }
 
-  public Task<StopReceipt> RequestStopAsync(Guid executionId) => activeExecution.RequestStopAsync(executionId);
+  public Task<StopReceipt> RequestStopAsync(Guid executionId) {
+    if (executionId == Guid.Empty)
+      throw new ArgumentException("An execution ID is required.", nameof(executionId));
+    return Kind == SessionKind.Primary && manager is not null
+        ? manager.StopTreeAsync(this, executionId) : StopLocalAsync(executionId);
+  }
+
+  private async Task<StopReceipt> StopLocalAsync(Guid executionId) {
+    using var _ = await sessionLock.AcquireAsync();
+    return StopTree(executionId, [this]);
+  }
   internal Task<SessionExecutionResult> WaitForExecutionFinishAsync(Guid executionId, CancellationToken cancellation = default) =>
       activeExecution.WaitForFinishAsync(executionId, cancellation);
 

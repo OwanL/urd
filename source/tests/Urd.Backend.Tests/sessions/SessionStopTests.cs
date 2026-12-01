@@ -11,7 +11,7 @@ using static Urd.Backend.Tests.Support.TestAsync;
 
 namespace Urd.Backend.Tests.Sessions;
 
-// Public Stop acknowledges durable intent; settlement still joins all locally owned work.
+// Public Stop acknowledges durable intent; the pause still joins all locally owned work.
 public sealed class SessionStopTests {
   [Fact]
   public async Task AcknowledgesWhileCancellationCallbackAndLlmCleanupAreHeld() {
@@ -54,7 +54,8 @@ public sealed class SessionStopTests {
           await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout));
       Assert.Equal(1, Volatile.Read(ref callbacks));
       Assert.False(settlement.IsCompleted);
-      Assert.True(Assert.Single(StoredExecutions.Read(fixture.Database)).Stopping);
+      Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1),
+          Assert.Single((await fixture.Session.ReadSnapshotAsync()).Pauses!));
       Assert.Null(Assert.Single(StoredExecutions.Read(fixture.Database)).Outcome);
       SessionSnapshot snapshot = await fixture.Session.ReadSnapshotAsync();
       Assert.True(snapshot.StopRequested);
@@ -70,16 +71,15 @@ public sealed class SessionStopTests {
     } finally {
       callbackRelease.TrySetResult();
       cleanupRelease.TrySetResult();
-      await settlement.WaitAsync(TestTimeout);
     }
 
-    Assert.Equal(ExecutionOutcome.Cancelled, (await settlement).Outcome);
+    await EndInterruptedExecutionAsync(fixture.Session, executionId, settlement);
     Assert.Equal(new StopReceipt(executionId, StopStatus.Settled, ExecutionOutcome.Cancelled),
         await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout));
   }
 
   [Fact]
-  public async Task NoncooperatingParallelToolsKeepStopPendingUntilAllReturnWithoutLlmContinuation() {
+  public async Task NoncooperatingParallelToolsDrainAndAreNotReplayedOnContinue() {
     var entered = Signal();
     var release = Signal();
     var cancellationObserved = Signal();
@@ -93,13 +93,15 @@ public sealed class SessionStopTests {
     }
 
     AIFunction step = AIFunctionFactory.Create(Step, name: "step");
-    var client = new ScriptedChatClient(token => ToolBatch(token,
+    int requests = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) == 1 ? ToolBatch(token,
         new("first", "step", new Dictionary<string, object?> { ["number"] = 1 }),
-        new("second", "step", new Dictionary<string, object?> { ["number"] = 2 })));
+        new("second", "step", new Dictionary<string, object?> { ["number"] = 2 })) : Complete(token));
     await using var fixture = new ExecutionFixture(client, [step]);
     Guid executionId = await fixture.StartExecutionAsync("start");
     Task<SessionExecutionResult> settlement = fixture.Session.WaitForExecutionFinishAsync(executionId);
     var submission = new UserMessageSubmission(Guid.NewGuid(), 0, "pending steering", TestLlmSelection.Default);
+    var continuation = new ContinuationSubmission(Guid.NewGuid(), 0, executionId, TestLlmSelection.Default);
     UserMessageReceipt? accepted = null;
     try {
       await entered.Task.WaitAsync(TestTimeout);
@@ -116,7 +118,7 @@ public sealed class SessionStopTests {
       Assert.Equal(executionId, snapshot.UnsettledExecutionId);
       Assert.Null(snapshot.LastSettlement);
       Assert.False(settlement.IsCompleted);
-      Assert.Empty(snapshot.PendingInputs); // Stop retires accepted inputs that never reached a send.
+      Assert.Equal(submission.SubmissionId, Assert.Single(snapshot.PendingInputs).SubmissionId);
       Assert.Null(Assert.Single(StoredExecutions.Read(fixture.Database)).Outcome);
       TranscriptHistoryPage history = await fixture.Session.Transcript.ReadHistoryAsync(
           new(TranscriptHistoryMode.Latest, snapshot.HistoryRevision));
@@ -124,7 +126,7 @@ public sealed class SessionStopTests {
       Assert.Empty(history.Settlements); // The run is not settled yet.
       StoredDelivery retired = Assert.Single(StoredDeliveries.Read(fixture.Database), row => row.SubmissionId == submission.SubmissionId);
       Assert.Null(retired.RequestId);
-      Assert.Equal(ExecutionOutcome.Cancelled, retired.Outcome); // Retired in the acknowledgement transaction.
+      Assert.Null(retired.Outcome); // Interrupt preserves pending steering.
       Assert.Equal(accepted, await fixture.Session.SubmitUserMessageAsync(submission));
       Assert.Equal(2, Volatile.Read(ref effects));
       Assert.Equal(1, client.Calls);
@@ -134,21 +136,35 @@ public sealed class SessionStopTests {
       });
       UserMessageReceipt refused = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "replacement", TestLlmSelection.Default));
       Assert.Equal(MessageRefusalReason.Stopping, refused.RefusalReason);
+      Assert.Null(await fixture.Session.ContinueAsync(continuation));
     } finally {
       release.TrySetResult();
-      await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout);
-      await settlement.WaitAsync(TestTimeout);
     }
 
-    Assert.Equal(ExecutionOutcome.Cancelled, (await settlement).Outcome);
+    SessionSnapshot paused = await WaitForPauseAsync(fixture.Session, executionId, settlement);
+    Assert.True(paused.CanContinue);
+    Assert.Equal(submission.SubmissionId, Assert.Single(paused.PendingInputs).SubmissionId);
     Assert.Equal(2, Volatile.Read(ref effects));
     Assert.Equal(1, client.Calls);
     Assert.All(StoredTools.Read(fixture.Database), tool => {
-      Assert.True(tool.Started); // Cancelled means Stop was observed, not that effects rolled back.
-      Assert.Equal(ExecutionOutcome.Cancelled, tool.Outcome);
+      Assert.True(tool.Started);
+      Assert.Equal(ExecutionOutcome.Failed, tool.Outcome);
+      Assert.Equal("interrupted; may or may not have run", tool.Error);
       Assert.NotNull(tool.ResultJson);
     });
     Assert.Equal(accepted, await fixture.Session.ReadUserMessageReceiptAsync(submission.SubmissionId));
+
+    Assert.Equal(executionId, Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(continuation)).ExecutionId);
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+    Assert.Equal(2, Volatile.Read(ref effects));
+    Assert.Equal(2, client.Calls);
+    Assert.Contains(client.LastRequest, message => message.Text == submission.Text);
+    FunctionResultContent[] results = client.LastRequest.SelectMany(message => message.Contents)
+        .OfType<FunctionResultContent>().ToArray();
+    Assert.Equal(new[] { "first", "second" }, results.Select(result => result.CallId));
+    Assert.All(results, result => Assert.Contains("interrupted; may or may not have run", result.Result!.ToString(),
+        StringComparison.Ordinal));
   }
 
   [Theory]
@@ -187,8 +203,7 @@ public sealed class SessionStopTests {
       Assert.Equal(finalOutput, lastChunk.Final);
       string outputBeforeStop = StoredLlmResponses.ReadText(fixture.Database);
       fixture.Database.Execute("""
-        CREATE TRIGGER reject_stop BEFORE UPDATE OF stopping ON execution_runs
-        WHEN NEW.stopping = 1
+        CREATE TRIGGER reject_stop BEFORE INSERT ON execution_pauses
         BEGIN SELECT RAISE(ABORT, 'Injected Stop failure'); END;
         """);
 
@@ -268,8 +283,7 @@ public sealed class SessionStopTests {
 
     Assert.Equal(new StopReceipt(original, StopStatus.Requested),
         await fixture.Session.RequestStopAsync(original).WaitAsync(TestTimeout));
-    Assert.Equal(ExecutionOutcome.Cancelled,
-        (await fixture.Session.WaitForExecutionFinishAsync(original).WaitAsync(TestTimeout)).Outcome);
+    await EndInterruptedExecutionAsync(fixture.Session, original);
 
     Guid replacement = await fixture.StartExecutionAsync("replacement");
     await replacementEntered.Task.WaitAsync(TestTimeout);
@@ -344,7 +358,7 @@ public sealed class SessionStopTests {
 
       Assert.Equal(new StopReceipt(replacement, StopStatus.Requested),
           await target.RequestStopAsync(replacement).WaitAsync(TestTimeout));
-      Assert.Equal(ExecutionOutcome.Cancelled, (await replacementSettlement.WaitAsync(TestTimeout)).Outcome);
+      await WaitForPauseAsync(target, replacement, replacementSettlement);
       Assert.False(independentToken.IsCancellationRequested);
       Assert.False(independentSettlement.IsCompleted);
       independentRelease.TrySetResult();

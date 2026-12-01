@@ -87,7 +87,8 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
       session.ThrowIfClosed();
       (receipt, bool newlyAccepted, bool resumed, var recovery) = session.WriteToStore(() => store.Pauses.Admit(session.Id,
           session.CurrentExecution is not null, (transaction, cold, _) =>
-              store.UserMessages.Submit(transaction, session.Id, session.HistoryRevision, submission, session.IsAcceptingWork,
+              store.UserMessages.Submit(transaction, session.Id, session.HistoryRevision, submission,
+                  session.IsAcceptingWork && session.CurrentExecution?.IsSuspending != true,
                   Guid.NewGuid(), session.CurrentExecution?.ExecutionId ?? cold?.Id)));
       if (receipt.Acceptance == MessageAcceptance.Accepted)
         session.MarkAcceptedInput();

@@ -82,7 +82,7 @@ public sealed class UsageCaptureTests {
   }
 
   [Fact]
-  public async Task StopSettlesObservedUsageInsteadOfDiscardingIt() {
+  public async Task InterruptFinalizesObservedUsageInsteadOfDiscardingIt() {
     using var database = new TemporaryDatabase("urd-usage-stop");
     using UrdStore store = UrdStore.Open(database.Path);
     var observed = Signal();
@@ -101,8 +101,7 @@ public sealed class UsageCaptureTests {
       Guid execution = Assert.IsType<Guid>(accepted.ExecutionId);
       await observed.Task.WaitAsync(TestTimeout);
       await session.RequestStopAsync(execution).WaitAsync(TestTimeout);
-      Assert.Equal(ExecutionOutcome.Cancelled,
-          (await session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+      await WaitForPauseAsync(session, execution);
 
       UsageRequest captured = Assert.Single(store.ReadUsage(session.Id).Recent);
       Assert.NotNull(captured.FinishedAt);

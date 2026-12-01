@@ -318,16 +318,43 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
   }
 
   private ExecutionIdentity[] ReadOwnedTree(SqliteTransaction transaction, Guid sessionId, Guid runId,
-      bool requirePause = false) => database.Query(transaction, $"""
+      bool requirePause = false, bool excludeStopping = false) => database.Query(transaction, $"""
       WITH RECURSIVE tree(run_id, session_id, history_revision, depth) AS (
           SELECT r.run_id, r.session_id, r.history_revision, 0 FROM execution_runs r
           WHERE r.session_id = $session AND r.run_id = $run AND r.outcome IS NULL AND r.queued_after_compaction IS NULL
+              AND ($excludeStopping = 0 OR r.stopping = 0)
               AND ($requirePause = 0 OR EXISTS (SELECT 1 FROM execution_pauses p WHERE p.primary_session_id = $session))
           UNION ALL
           SELECT r.run_id, r.session_id, r.history_revision, parent.depth + 1
-          FROM tree parent {ExecutionPauseStorage.ChildEdges} WHERE r.outcome IS NULL
+          FROM tree parent {ExecutionPauseStorage.ChildEdges}
+          WHERE r.outcome IS NULL AND ($excludeStopping = 0 OR r.stopping = 0)
       ) SELECT run_id, session_id, history_revision FROM tree ORDER BY depth;
-      """, ReadIdentity, ("$session", sessionId), ("$run", runId), ("$requirePause", requirePause)).ToArray();
+      """, ReadIdentity, ("$session", sessionId), ("$run", runId), ("$requirePause", requirePause),
+        ("$excludeStopping", excludeStopping)).ToArray();
+
+  // Called with the live tree guarded. The saved intent survives a crash before callbacks drain.
+  internal HashSet<Guid>? RequestInterrupt(ExecutionIdentity primary, bool shuttingDown) => database.Write(transaction => {
+    if (!shuttingDown && database.Scalar<bool>(transaction, """
+        SELECT EXISTS (SELECT 1 FROM execution_pauses WHERE primary_session_id = $primary);
+        """, ("$primary", primary.SessionId)))
+      return null; // Already provider-paused: Stop retains the terminal cancellation meaning.
+
+    ExecutionIdentity[] tree = ReadOwnedTree(transaction, primary.SessionId, primary.ExecutionId, excludeStopping: true);
+    if (tree.Length == 0 || tree[0] != primary)
+      throw new InvalidOperationException("The execution no longer owns the tree to interrupt.");
+    database.Execute(transaction, "DELETE FROM execution_pauses WHERE primary_session_id = $primary;",
+        ("$primary", primary.SessionId));
+    foreach (ExecutionIdentity run in tree)
+      database.Execute(transaction, """
+        INSERT INTO execution_pauses (pause_id, primary_session_id, run_id, reason, purpose)
+        VALUES ($pause, $primary, $run, $reason, 'execution');
+        """, ("$pause", Guid.NewGuid()), ("$primary", primary.SessionId), ("$run", run.ExecutionId),
+        ("$reason", (int)PauseReason.Interrupted));
+    return tree.Select(run => run.ExecutionId).ToHashSet();
+  });
+
+  internal bool FinishInterrupt(ExecutionIdentity run) => database.Write(transaction =>
+      CheckpointPausedExecution(transaction, run, interrupted: true, restarting: false));
 
   private void CancelSavedTree(SqliteTransaction transaction, IEnumerable<ExecutionIdentity> tree) {
     foreach (ExecutionIdentity run in tree.Reverse()) {
@@ -368,11 +395,13 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     database.Write(transaction => {
       var preserved = database.Query(transaction, $"""
           {ExecutionPauseStorage.PausedTree}
-          SELECT r.run_id, r.session_id, r.history_revision FROM execution_runs r JOIN tree ON r.run_id = tree.run_id;
-          """, ReadIdentity);
-      var preservedIds = preserved.Select(run => run.ExecutionId).ToHashSet();
-      foreach (var run in preserved)
-        RecoverPausedExecution(transaction, run);
+          SELECT r.run_id, r.session_id, r.history_revision, EXISTS (SELECT 1 FROM execution_pauses p
+              WHERE p.run_id = r.run_id AND p.reason = $reason) AS interrupted
+          FROM execution_runs r JOIN tree ON r.run_id = tree.run_id;
+          """, row => (Run: ReadIdentity(row), Interrupted: row.Bool("interrupted")), ("$reason", (int)PauseReason.Interrupted));
+      var preservedIds = preserved.Select(entry => entry.Run.ExecutionId).ToHashSet();
+      foreach (var (run, pausedByInterrupt) in preserved)
+        CheckpointPausedExecution(transaction, run, pausedByInterrupt, restarting: true);
 
       var interrupted = database.Query(transaction, """
           SELECT run_id, session_id, history_revision, queued_after_compaction FROM execution_runs WHERE outcome IS NULL;
@@ -421,36 +450,50 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
   private static ExecutionIdentity ReadIdentity(SqliteDataReader row) =>
       new(row.Guid("session_id"), row.Guid("run_id"), row.Long("history_revision"));
 
-  private void RecoverPausedExecution(SqliteTransaction transaction, ExecutionIdentity run) {
-    if (ReadOpenRequest(transaction, run.ExecutionId) is { } request
-        && !responses.DiscardProvisionalResponse(transaction, run, request).Accepted)
-      throw new InvalidOperationException("Could not retract the interrupted provider response.");
+  private bool CheckpointPausedExecution(SqliteTransaction transaction, ExecutionIdentity run, bool interrupted, bool restarting) {
+    bool removed = false;
+    if (ReadOpenRequest(transaction, run.ExecutionId) is { } request) {
+      var retraction = responses.DiscardProvisionalResponse(transaction, run, request);
+      if (!retraction.Accepted)
+        throw new InvalidOperationException("Could not retract the interrupted provider response.");
+      removed = retraction.RemovedEntries;
+    }
 
     // Keep the owning calls of existing children pending, including a child that committed its
     // report just before the process exited. Other unknown effects are recorded, never replayed.
     const string unstarted = "Interrupted before tool execution; tool was not executed.";
-    const string unknown = "Tool execution interrupted; effects may have occurred. Do not automatically retry.";
+    string unknown = interrupted ? InterruptedTool : "Tool execution interrupted; effects may have occurred. Do not automatically retry.";
+    var started = database.QuerySingleOrDefault<DateTimeOffset?>(transaction,
+        "SELECT working_started_at FROM execution_runs WHERE run_id = $run;",
+        row => row.NullableTimestamp("working_started_at"), ("$run", run.ExecutionId));
+    TimeSpan elapsed = !restarting && started is { } start ? DateTimeOffset.UtcNow - start : TimeSpan.Zero;
     database.Execute(transaction, $$"""
       UPDATE execution_tools SET outcome = $failed, interrupted = 1,
-          error = CASE WHEN started = 0 THEN $unstarted WHEN name = 'ask_agent' THEN $ask ELSE $unknown END,
+          error = CASE WHEN started = 0 THEN $unstarted WHEN name = 'ask_agent' AND $explicit = 0 THEN $ask ELSE $unknown END,
           result_json = CASE WHEN started = 0 THEN $unstartedResult
-              WHEN name = 'ask_agent' THEN $askResult ELSE $unknownResult END,
+              WHEN name = 'ask_agent' AND $explicit = 0 THEN $askResult ELSE $unknownResult END,
           ended_at = CASE WHEN started = 1 THEN $ended ELSE NULL END
       WHERE run_id = $run AND result_json IS NULL AND NOT EXISTS (
           SELECT 1 FROM execution_runs parent {{ExecutionPauseStorage.ChildEdges}}
           WHERE parent.run_id = $run AND tool.request_id = execution_tools.request_id
               AND tool.call_id = execution_tools.call_id);
-      UPDATE sessions SET working_time_incomplete = 1 WHERE session_id = $session AND EXISTS (
-          SELECT 1 FROM execution_runs WHERE run_id = $run AND working_started_at IS NOT NULL);
+      UPDATE sessions SET completed_working_ms = completed_working_ms + $elapsed,
+          working_time_incomplete = max(working_time_incomplete, $unknownDuration) WHERE session_id = $session;
       UPDATE execution_runs SET working_started_at = NULL WHERE run_id = $run;
       """, ExecutionSql.Parameters(run, ("$failed", (int)ExecutionOutcome.Failed), ("$ended", StorageText.UtcTimestamp()),
+        ("$explicit", interrupted), ("$elapsed", Math.Max(0L, (long)elapsed.TotalMilliseconds)),
+        ("$unknownDuration", (restarting && started is not null) || elapsed < TimeSpan.Zero),
         ("$unstarted", unstarted), ("$unstartedResult", toolResults.Error(unstarted)),
         ("$unknown", unknown), ("$unknownResult", toolResults.Error(unknown)),
         ("$ask", AskInterrupted), ("$askResult", toolResults.Error(AskInterrupted))));
-    auxiliaryConversations.Retire(transaction, run.ExecutionId, ExecutionOutcome.Failed, restarting: true);
+    auxiliaryConversations.Retire(transaction, run.ExecutionId, ExecutionOutcome.Failed,
+        keepParentUnsettled: true, interrupted: interrupted);
     QueueMissingCompletions(transaction, run.ExecutionId);
     PublishCompletions(transaction, run.SessionId, run.HistoryRevision);
+    return removed;
   }
+
+  internal const string InterruptedTool = "interrupted; may or may not have run";
 
   // Questions are in-memory only, so a restart discards every outstanding ask and its question.
   private const string AskInterrupted =

@@ -168,15 +168,14 @@ public sealed class SessionSubscriptionTests {
       versionAtStop = watched.Last().Version;
 
       toolRelease.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Cancelled,
-          (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+      await EndInterruptedExecutionAsync(fixture.Session, executionId);
     } finally {
       toolRelease.TrySetResult();
     }
 
     StoredTool completedTool = Assert.Single(StoredTools.Read(fixture.Database));
     Assert.True(completedTool.Started);
-    Assert.Equal(ExecutionOutcome.Cancelled, completedTool.Outcome);
+    Assert.Equal(ExecutionOutcome.Failed, completedTool.Outcome);
     Assert.NotNull(completedTool.ResultJson);
 
     SessionChange[] changes = watched.ToArray();
@@ -184,13 +183,13 @@ public sealed class SessionSubscriptionTests {
     Assert.All(watchedChanges.Zip(watchedChanges.Skip(1)), pair =>
         Assert.True(pair.First.Version < pair.Second.Version));
     SessionChange[] statuses = changes.Where(change => change.Status is not null).ToArray();
-    Assert.Equal(new[] { "idle", "running", "idle" }, StatusTransitions(statuses));
+    Assert.Equal(new[] { "idle", "running", "paused", "idle" }, StatusTransitions(statuses));
     Assert.All(statuses, status => Assert.Contains(watchedChanges, change => change.Version == status.Version));
     long settledVersion = statuses[^1].Version;
     Assert.Contains(watchedChanges, change => change.Version > versionAtStop && change.Version < settledVersion);
     Assert.Equal(settledVersion, watchedChanges[^1].Version);
     Assert.Equal(settledVersion, watchedChanges[^1].StructureVersion);
-    Assert.Equal(new[] { "idle", "running", "idle" }, StatusTransitions(unwatched));
+    Assert.Equal(new[] { "idle", "running", "paused", "idle" }, StatusTransitions(unwatched));
     Assert.All(unwatched, change => Assert.NotNull(change.Status));
   }
 

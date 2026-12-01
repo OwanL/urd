@@ -146,7 +146,7 @@ public sealed class ToolExecutionTests {
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
-  public async Task ReturnedOutputAfterStopHasCancelledOutcomeRegardlessOfErrorFlag(bool isError) {
+  public async Task ReturnedOutputAfterInterruptDoesNotOverrideUncertainOutcome(bool isError) {
     var entered = Signal();
     var tool = new TestAgentTool("cancelled", async (_, _, cancellation) => {
       var stopped = Signal();
@@ -160,9 +160,10 @@ public sealed class ToolExecutionTests {
     Guid execution = await fixture.StartExecutionAsync("go");
     await entered.Task.WaitAsync(TestTimeout);
     await fixture.Session.RequestStopAsync(execution);
-    Assert.Equal(ExecutionOutcome.Cancelled,
-        (await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
-    Assert.Equal(ExecutionOutcome.Cancelled, Assert.Single(StoredTools.Read(fixture.Database)).Outcome);
+    await WaitForPauseAsync(fixture.Session, execution);
+    StoredTool interrupted = Assert.Single(StoredTools.Read(fixture.Database));
+    Assert.Equal(ExecutionOutcome.Failed, interrupted.Outcome);
+    Assert.Equal("interrupted; may or may not have run", interrupted.Error);
     Assert.Equal(1, client.Calls);
   }
 

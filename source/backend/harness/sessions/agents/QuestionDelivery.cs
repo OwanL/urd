@@ -21,6 +21,8 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
       SessionExecutionDriver? active = session.CurrentExecution;
       if (wake && active is { IsStopping: true })
         return new(null, "The recipient agent is stopping; try again after it stops.");
+      if (wake && session.IsInterrupted)
+        return new(null, "The recipient agent is paused.");
 
       AgentQuestions broker = agentQuestions!;
       var source = new AgentWaitSource(caller.SessionId, caller.ExecutionId, caller.Background || !wake);

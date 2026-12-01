@@ -1,3 +1,4 @@
+using Urd.Core.Concurrency;
 using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Storage;
@@ -54,10 +55,58 @@ public abstract partial class SessionBase {
       RefreshPauses();
   }
 
-  internal async Task PreparePausedShutdownAsync(HashSet<Guid> preservedRuns) {
-    using var _ = await sessionLock.AcquireAsync();
-    if (CurrentExecution is { IsStopping: false } current && preservedRuns.Contains(current.ExecutionId))
-      current.PrepareSuspend();
+  internal bool IsInterrupted => pauses.Any(pause => pause.Reason == PauseReason.Interrupted);
+
+  internal ValueTask<AsyncLock.Lease> LockAsync() => sessionLock.AcquireAsync();
+
+  // The root and all live descendants are guarded for the decision and cancellation signals.
+  internal StopReceipt StopTree(Guid executionId, SessionBase[] tree) {
+    ThrowIfClosed();
+    if (Kind == SessionKind.Primary && CurrentExecution is { } current && current.ExecutionId == executionId
+        && (current.IsSuspending || (!current.IsStopping && !needsAttention && !messageEditing.IsEditing
+            && InterruptTree(current, tree, shuttingDown: false))))
+      return new(executionId, StopStatus.Requested);
+    return activeExecution.RequestTerminalStop(executionId);
+  }
+
+  internal bool InterruptTreeForShutdown(SessionBase[] tree) => CurrentExecution is { IsStopping: false } current
+      && !needsAttention && !messageEditing.IsEditing && InterruptTree(current, tree, shuttingDown: true);
+
+  private bool InterruptTree(SessionExecutionDriver current, SessionBase[] tree, bool shuttingDown) {
+    HashSet<Guid>? preserved;
+    try {
+      preserved = WriteToStore(() => store.Executions.RequestInterrupt(current.Identity, shuttingDown));
+    } catch {
+      // As with terminal Stop, a failed intent write must not prevent local cancellation.
+      _ = current.StopAsync();
+      throw;
+    }
+    if (preserved is null)
+      return false;
+
+    foreach (SessionBase session in tree) {
+      if (session.CurrentExecution is { } owned && preserved.Contains(owned.ExecutionId)) {
+        owned.PrepareSuspend();
+        _ = owned.StopAsync();
+      }
+    }
+    foreach (SessionBase session in tree)
+      session.RefreshPauses();
+    return true;
+  }
+
+  // Cancellation has drained, including pending subagent calls. Only now can Send or Continue
+  // acquire a new driver for the same execution, or Stop durably end the saved tree.
+  internal void FinishSuspension(SessionExecutionDriver execution) {
+    bool removed = WriteToStore(() => store.Executions.FinishInterrupt(execution.Identity));
+    Questions.FinishExecution(failedConversation: false);
+    execution.Release();
+    activeExecution.ClearSuspended(execution.ExecutionId);
+    notifications.ClearToolDrafts();
+    completionPending = false;
+    status.Update(store.Snapshots.ReadPersisted(Id), execution: null);
+    pauses = store.Pauses.ReadNotices(Id);
+    PublishChange(transcriptRemoved: removed);
   }
 
   private bool CanResume(SessionSnapshot snapshot) => Kind == SessionKind.Primary && CanStartWork
@@ -69,6 +118,7 @@ public abstract partial class SessionBase {
 
   // Caller holds the session lock; no execution owner exists to publish this settlement.
   internal void PublishColdStop(Guid executionId) {
+    manualCompaction.Invalidate("Queued compaction skipped because the paused execution ended.");
     status.Settled(new(executionId, ExecutionOutcome.Cancelled));
     RefreshPauses();
   }

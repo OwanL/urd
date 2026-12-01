@@ -1198,7 +1198,7 @@ public sealed class SubagentRunTests {
   }
 
   [Fact]
-  public async Task ParentStopCascadesThroughNestedSubagentsAndJoinsCleanup() {
+  public async Task ParentInterruptPausesNestedSubagentsAndJoinsCleanup() {
     const string nestedTask = "nested compass mission";
     var entered = Signal();
     var never = Signal();
@@ -1219,14 +1219,15 @@ public sealed class SubagentRunTests {
       Assert.Equal(StopStatus.Requested, (await parent.RequestStopAsync(execution)).Status);
       await cleanupEntered.Task.WaitAsync(TestTimeout);
       Assert.False(settlement.IsCompleted);
+      Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 3),
+          Assert.Single((await parent.ReadSnapshotAsync()).Pauses!));
       cleanupRelease.TrySetResult();
-      Assert.Equal(ExecutionOutcome.Cancelled, (await settlement.WaitAsync(TestTimeout)).Outcome);
+      await WaitForPauseAsync(parent, execution, settlement);
       await AssertOwnedChild(fixture, parent.Id, child.Id, "outer-stop");
       await AssertOwnedChild(fixture, child.Id, nested.Id, "inner-stop");
-      Assert.Equal(ExecutionOutcome.Cancelled, fixture.Store.Snapshots.ReadPersisted(child.Id).LastSettlement!.Outcome);
-      Assert.Equal(ExecutionOutcome.Cancelled, fixture.Store.Snapshots.ReadPersisted(nested.Id).LastSettlement!.Outcome);
+      Assert.All(StoredExecutions.Read(fixture.Database), run => Assert.Null(run.Outcome));
       Assert.All(StoredTools.Read(fixture.Database).Where(call => call.Name == "subagent"),
-          call => Assert.Equal(ExecutionOutcome.Cancelled, call.Outcome));
+          call => Assert.Null(call.ResultJson));
     } finally {
       cleanupRelease.TrySetResult();
       await parent.StopExecutionAsync().WaitAsync(TestTimeout);
@@ -1283,9 +1284,10 @@ public sealed class SubagentRunTests {
   }
 
   [Fact]
-  public async Task RestartDoesNotReviveStoppedChildren() {
+  public async Task RestartContinuesInterruptedChildAndDeliversOneReportOnlyOnPrimaryContinue() {
     var entered = Signal();
     var never = Signal();
+    int childRequests = 0;
     var client = new ScriptedChatClient(Route);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
@@ -1294,18 +1296,32 @@ public sealed class SubagentRunTests {
     SessionRecord child = ChildForCall(fixture, "restart-child");
     Assert.True(await fixture.Manager.IsSubagentLiveAsync(child.Id).WaitAsync(TestTimeout));
     await fixture.Manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
-    Assert.Equal(ExecutionOutcome.Cancelled,
-        (await parent.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+    await WaitForPauseAsync(parent, execution);
     int callsBeforeRestart = client.Calls;
     using UrdStore reopened = UrdStore.Open(fixture.Database.Path);
-    var restarted = new SessionManager(reopened, _ => client);
+    reopened.RecoverInterruptedExecutions();
+    var restarted = new SessionManager(reopened, _ => client, modelSelector: fixture.Selector);
     try {
       Assert.False(await restarted.IsSubagentLiveAsync(child.Id).WaitAsync(TestTimeout));
-      Assert.Equal(parent.Id, (await restarted.GetPrimaryAsync(parent.Id).WaitAsync(TestTimeout)).Id);
+      PrimarySession resumed = await restarted.GetPrimaryAsync(parent.Id).WaitAsync(TestTimeout);
       Assert.False(await restarted.IsSubagentLiveAsync(child.Id).WaitAsync(TestTimeout));
       Assert.Equal(callsBeforeRestart, client.Calls);
       Assert.Equal(parent.Id, reopened.Sessions.Read(child.Id)!.ParentSessionId);
-      Assert.Equal(ExecutionOutcome.Cancelled, reopened.Snapshots.ReadPersisted(child.Id).LastSettlement!.Outcome);
+      Assert.Null(reopened.Snapshots.ReadPersisted(child.Id).LastSettlement);
+      SessionSnapshot saved = await resumed.ReadSnapshotAsync();
+      Assert.Equal(execution, saved.UnsettledExecutionId);
+      Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 2), Assert.Single(saved.Pauses!));
+      Assert.True(saved.CanContinue);
+      var continuation = new ContinuationSubmission(Guid.NewGuid(), saved.HistoryRevision, execution, TestLlmSelection.Default);
+      Assert.Equal(execution, Assert.IsType<ContinuationReceipt>(await resumed.ContinueAsync(continuation)).ExecutionId);
+      Assert.Equal(ExecutionOutcome.Completed,
+          (await resumed.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+      Assert.Equal(2, Volatile.Read(ref childRequests));
+      Assert.Equal(child, ChildForCall(fixture, "restart-child"));
+      Assert.Equal(ExecutionOutcome.Completed, reopened.Snapshots.ReadPersisted(child.Id).LastSettlement!.Outcome);
+      FunctionResultContent report = Assert.Single(client.Requests.SelectMany(messages => messages)
+          .SelectMany(message => message.Contents).OfType<FunctionResultContent>(), result => result.CallId == "restart-child");
+      Assert.Contains(ChildReport, report.Result!.ToString(), StringComparison.Ordinal);
     } finally {
       await restarted.ShutdownSessionsAsync().WaitAsync(TestTimeout);
     }
@@ -1315,8 +1331,13 @@ public sealed class SubagentRunTests {
         case "title":
           return TextUpdates([ChildTitle], token);
         case "conversation":
-          return HasUserText(request, AssignmentTask) ? Paused(entered, never, token)
-              : ToolBatch(token, Delegate("restart-child", AssignmentTask));
+          if (HasUserText(request, AssignmentTask))
+            return Interlocked.Increment(ref childRequests) == 1 ? Paused(entered, never, token)
+                : TextUpdates([ChildReport], token);
+          if (request.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
+              .Any(result => result.CallId == "restart-child"))
+            return TextUpdates(["done"], token);
+          return ToolBatch(token, Delegate("restart-child", AssignmentTask));
         case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
           return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
         default:

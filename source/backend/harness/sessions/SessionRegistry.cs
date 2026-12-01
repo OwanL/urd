@@ -17,6 +17,30 @@ internal sealed class SessionRegistry {
     return work();
   }
 
+  // Hold all live guards while deciding interruption, so provider pauses, child starts and
+  // settlement cannot cross the checkpoint. Never join cancellation or work under these guards.
+  internal async Task<T> WithTreeAsync<T>(SessionBase primary, Func<SessionBase[], T> change) {
+    using var held = await sessionsLock.AcquireAsync();
+    SessionBase[] tree = [primary, .. LiveDescendantIds(primary.Id).Select(id => children[id])];
+    var leases = new AsyncLock.Lease[tree.Length];
+    int acquired = 0;
+    try {
+      for (; acquired < tree.Length; acquired++)
+        leases[acquired] = await tree[acquired].LockAsync();
+      return change(tree);
+    } finally {
+      while (acquired > 0)
+        leases[--acquired].Dispose();
+    }
+  }
+
+  internal async Task<Guid> StartChildAsync(Func<Task<Guid>> start, CancellationToken cancellation) {
+    using var held = await sessionsLock.AcquireAsync(cancellation);
+    cancellation.ThrowIfCancellationRequested();
+    ThrowIfShuttingDown();
+    return await start();
+  }
+
   // Lock order is registry, then owning sessions from the primary down. Shutdown snapshots
   // the registry under this gate; Stop changes each owner's state under its session lock.
   internal async Task<SubagentSession?> AdmitRecoveredChildAsync(ExecutionIdentity parent,
@@ -105,12 +129,11 @@ internal sealed class SessionRegistry {
       RunOpenAsync<SessionBase?>(() => sessions.GetValueOrDefault(id) is { IsClosed: false } primary
           ? primary : children.GetValueOrDefault(id), cancellation);
 
-  internal async Task<(TaskCompletionSource Shutdown, SessionBase[]? Handles)> BeginShutdownAsync(AgentQuestions questions) {
+  internal async Task<(TaskCompletionSource Shutdown, SessionBase[]? Handles)> BeginShutdownAsync() {
     using var held = await sessionsLock.AcquireAsync(CancellationToken.None);
     SessionBase[]? handles = null;
     if (shutdown is null) {
       shutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
-      questions.CloseAll();
       handles = [.. sessions.Values, .. children.Values, .. childrenPendingProcessCleanup];
       childrenPendingProcessCleanup.Clear();
     }

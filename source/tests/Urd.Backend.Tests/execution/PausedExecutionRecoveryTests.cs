@@ -32,10 +32,37 @@ public sealed class PausedExecutionRecoveryTests {
     await AssertStoppedWithoutStartingAsync(tree);
   });
 
+  [Fact]
+  public Task NewPromptResumesAnInterruptedTreeAfterRestartWithoutChangingItsModel() => WithPausedTreeAsync(async tree => {
+    SessionSnapshot paused = await tree.Primary.ReadSnapshotAsync();
+    Assert.Equal(tree.RunId, paused.UnsettledExecutionId);
+    Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 2), Assert.Single(paused.Pauses!));
+    Assert.Equal(0, tree.ChatRequests());
+
+    var wrongModel = new UserMessageSubmission(Guid.NewGuid(), 0, "wrong selection",
+        tree.Selection with { ModelId = "different model" });
+    Assert.Equal(MessageRefusalReason.SelectionLocked,
+        (await tree.Primary.SubmitUserMessageAsync(wrongModel)).RefusalReason);
+    Assert.Equal(0, tree.ChatRequests());
+
+    var prompt = new UserMessageSubmission(Guid.NewGuid(), 0, "new steering", tree.Selection);
+    UserMessageReceipt accepted = await tree.Primary.SubmitUserMessageAsync(prompt);
+    Assert.Equal(MessageAcceptance.Accepted, accepted.Acceptance);
+    Assert.Equal(tree.RunId, accepted.ExecutionId);
+    Assert.Equal(ExecutionOutcome.Completed, (await tree.FinishAsync()).Outcome);
+    Assert.Null((await tree.Primary.ReadSnapshotAsync()).Pauses);
+    Assert.Equal(accepted, await tree.Primary.ReadUserMessageReceiptAsync(prompt.SubmissionId));
+    var lastRequest = tree.Client.LastRequest;
+    Assert.Contains(lastRequest, message => message.Text == "queued steering");
+    Assert.Contains(lastRequest, message => message.Text == prompt.Text);
+    Assert.Equal(tree.Selection.ModelId, tree.Client.Options[^1]!.ModelId);
+    Assert.Equal(1, tree.ToolStarts());
+  }, recoveredReport: token => TextUpdates(["recovered child report"], token));
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
-  public async Task StopOrShutdownBetweenChildRegistrationAndStartLeavesTheSavedChildUnstarted(bool shutdown) {
+  public async Task InterruptOrShutdownBetweenChildRegistrationAndStartLeavesTheSavedChildUnstarted(bool shutdown) {
     var registered = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
     var release = Signal();
     await WithPausedTreeAsync(async tree => {
@@ -55,7 +82,15 @@ public sealed class PausedExecutionRecoveryTests {
       }
       if (shuttingDown is not null)
         await shuttingDown.WaitAsync(TestTimeout);
-      await AssertStoppedWithoutStartingAsync(tree, expectAdmissionFenced: shutdown);
+      SessionSnapshot paused = await WaitForPauseAsync(tree.Primary, tree.RunId);
+      Assert.Equal(shutdown, paused.AdmissionFenced);
+      Assert.Equal(!shutdown, paused.CanContinue);
+      Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 2), Assert.Single(paused.Pauses!));
+      StoredExecution savedChild = Assert.Single(StoredExecutions.Read(tree.Database), run => run.SessionId != tree.Primary.Id);
+      Assert.Null(savedChild.Outcome);
+      Assert.False(await tree.Manager.IsSubagentLiveAsync(savedChild.SessionId));
+      Assert.Equal(1, tree.ToolStarts());
+      Assert.Equal(0, tree.ProviderSends());
     }, beforeStart: child => {
       registered.TrySetResult(child);
       return release.Task.WaitAsync(TestTimeout);
@@ -117,12 +152,12 @@ public sealed class PausedExecutionRecoveryTests {
     }, recoveredReport: token => TextUpdates([oversized], token));
   }
 
-  private static async Task AssertStoppedWithoutStartingAsync(PausedTree tree, bool expectAdmissionFenced = false) {
+  private static async Task AssertStoppedWithoutStartingAsync(PausedTree tree) {
     Assert.Equal(ExecutionOutcome.Cancelled, (await tree.FinishAsync()).Outcome);
     SessionSnapshot snapshot = await tree.Primary.ReadSnapshotAsync();
     Assert.Null(snapshot.UnsettledExecutionId);
     Assert.Null(snapshot.Pauses);
-    Assert.Equal(expectAdmissionFenced, snapshot.AdmissionFenced);
+    Assert.False(snapshot.AdmissionFenced);
     var child = Assert.Single(StoredExecutions.Read(tree.Database), run => run.SessionId != tree.Primary.Id);
     Assert.Equal(ExecutionOutcome.Cancelled, child.Outcome);
     Assert.False(await tree.Manager.IsSubagentLiveAsync(child.SessionId));
@@ -201,7 +236,7 @@ public sealed class PausedExecutionRecoveryTests {
     var manager = new SessionManager(reopened, _ => client, [effectTool], directory, new ModelSelector(restartedProviders), beforeStart);
     try {
       PrimarySession primary = await manager.GetPrimaryAsync(sessionId);
-      await verify(new PausedTree(database, manager, primary, runId, TestLlmSelection.Create(saved), queued, completedEffect,
+      await verify(new PausedTree(database, manager, primary, runId, TestLlmSelection.Create(saved), queued, completedEffect, client,
           () => Volatile.Read(ref sends) - initialSends, () => client.Calls - initialRequests, () => Volatile.Read(ref effects)));
     } finally {
       try {
@@ -258,7 +293,7 @@ public sealed class PausedExecutionRecoveryTests {
   }
 
   private sealed record PausedTree(TemporaryDatabase Database, SessionManager Manager, PrimarySession Primary, Guid RunId,
-      LlmSelection Selection, UserMessageReceipt QueuedInput, StoredTool CompletedEffect, Func<int> ProviderSends,
+      LlmSelection Selection, UserMessageReceipt QueuedInput, StoredTool CompletedEffect, ScriptedChatClient Client, Func<int> ProviderSends,
       Func<int> ChatRequests, Func<int> ToolStarts) {
     internal Task<SessionExecutionResult> FinishAsync() => Primary.WaitForExecutionFinishAsync(RunId).WaitAsync(TestTimeout);
     internal async Task ResumeAsync() {

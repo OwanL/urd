@@ -118,13 +118,13 @@ public sealed class PausedExecutionRecoveryTests {
         ExecutionIdentity owner;
         using (await parent.LockAsync())
           owner = parent.Recorder.Identity;
-        Assert.Same(grandchild, await registry.AdmitRecoveredChildAsync(owner,
+        Assert.Same(grandchild, await registry.WithChildAdmissionAsync<SubagentSession>(owner,
             () => Task.FromResult<SubagentSession?>(grandchild), CancellationToken.None).WaitAsync(TestTimeout));
 
         // Mark only the root as suspending, before signalling anyone's cancellation. The
         // immediate owner is still eligible in isolation, so checking only that owner fails.
         using (await tree.Primary.LockAsync())
-          tree.Primary.CurrentExecution!.PrepareSuspend();
+          tree.Primary.CurrentExecution!.BeginInterruptDrain();
         Assert.Null(await ProbeAdmissionAsync(tree.Manager, owner));
       } finally {
         Task shutdown = tree.Manager.ShutdownSessionsAsync();
@@ -141,7 +141,7 @@ public sealed class PausedExecutionRecoveryTests {
   }
 
   private static Task<SubagentSession?> ProbeAdmissionAsync(SessionManager manager, ExecutionIdentity owner) =>
-      manager.Registry.AdmitRecoveredChildAsync(owner,
+      manager.Registry.WithChildAdmissionAsync<SubagentSession>(owner,
           () => throw new InvalidOperationException("The admission fence allowed the child to start."),
           CancellationToken.None).WaitAsync(TestTimeout);
 

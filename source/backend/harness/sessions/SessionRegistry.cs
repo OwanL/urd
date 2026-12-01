@@ -6,6 +6,7 @@ namespace Urd.Core.Sessions;
 // Owns live session handles and serializes admission against shutdown.
 internal sealed class SessionRegistry {
   private readonly AsyncLock sessionsLock = new();
+  private readonly Lock inputAdmission = new();
   private readonly Dictionary<Guid, PrimarySession> sessions = new();
   private readonly Dictionary<Guid, SubagentSession> children = new();
   private readonly List<SubagentSession> childrenPendingProcessCleanup = [];
@@ -16,6 +17,11 @@ internal sealed class SessionRegistry {
     ThrowIfShuttingDown();
     return work();
   }
+
+  internal Task WithTreeAsync(SessionBase primary, Action<SessionBase[]> change) => WithTreeAsync(primary, tree => {
+    change(tree);
+    return true;
+  });
 
   // Hold all live guards while deciding interruption, so provider pauses, child starts and
   // settlement cannot cross the checkpoint. Never join cancellation or work under these guards.
@@ -34,20 +40,13 @@ internal sealed class SessionRegistry {
     }
   }
 
-  internal async Task<Guid> StartChildAsync(Func<Task<Guid>> start, CancellationToken cancellation) {
-    using var held = await sessionsLock.AcquireAsync(cancellation);
-    cancellation.ThrowIfCancellationRequested();
-    ThrowIfShuttingDown();
-    return await start();
-  }
-
   // Lock order is registry, then owning sessions from the primary down. Shutdown snapshots
   // the registry under this gate; Stop changes each owner's state under its session lock.
-  internal async Task<SubagentSession?> AdmitRecoveredChildAsync(ExecutionIdentity parent,
-      Func<Task<SubagentSession?>> admit, CancellationToken cancellation) {
+  internal async Task<T?> WithChildAdmissionAsync<T>(ExecutionIdentity parent,
+      Func<Task<T?>> admit, CancellationToken cancellation) {
     using var held = await sessionsLock.AcquireAsync(cancellation);
     if (shutdown is not null)
-      return null;
+      return default;
 
     var lineage = new List<SessionBase>();
     Guid id = parent.SessionId;
@@ -55,13 +54,13 @@ internal sealed class SessionRegistry {
       lineage.Add(child);
       id = child.ParentSessionId;
     }
-    lineage.Add(FindPrimary(id) ?? throw new InvalidOperationException("The recovered child has no live owner."));
+    lineage.Add(FindPrimary(id) ?? throw new InvalidOperationException("The child has no live owner."));
     return await AdmitUnderAncestorAsync(lineage.Count - 1);
 
-    Task<SubagentSession?> AdmitUnderAncestorAsync(int index) {
+    Task<T?> AdmitUnderAncestorAsync(int index) {
       if (index < 0)
         return admit();
-      return lineage[index].WithRecoveredChildAdmissionAsync(index == 0 ? parent : null,
+      return lineage[index].WithChildOwnerAsync(index == 0 ? parent : null,
           () => AdmitUnderAncestorAsync(index - 1), cancellation);
     }
   }
@@ -129,11 +128,19 @@ internal sealed class SessionRegistry {
       RunOpenAsync<SessionBase?>(() => sessions.GetValueOrDefault(id) is { IsClosed: false } primary
           ? primary : children.GetValueOrDefault(id), cancellation);
 
+  // Callers hold their session guard for the durable admission decision. Shutdown never
+  // takes a session guard while holding this gate.
+  internal T DecideInputAdmission<T>(Func<bool, T> decide) {
+    lock (inputAdmission)
+      return decide(shutdown is null);
+  }
+
   internal async Task<(TaskCompletionSource Shutdown, SessionBase[]? Handles)> BeginShutdownAsync() {
     using var held = await sessionsLock.AcquireAsync(CancellationToken.None);
     SessionBase[]? handles = null;
     if (shutdown is null) {
-      shutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
+      lock (inputAdmission)
+        shutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
       handles = [.. sessions.Values, .. children.Values, .. childrenPendingProcessCleanup];
       childrenPendingProcessCleanup.Clear();
     }

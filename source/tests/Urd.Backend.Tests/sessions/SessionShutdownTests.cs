@@ -122,6 +122,115 @@ public sealed class SessionShutdownTests {
     }
   }
 
+  [Fact]
+  public async Task ShutdownFenceRefusesQueuedInputOnRetainedHandleBeforeLocalFence() {
+    var first = Signal();
+    var second = Signal();
+    var pending = Signal();
+    int calls = 0;
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    using var client = new ScriptedChatClient(token => Paused(
+        Interlocked.Increment(ref calls) == 1 ? first : second, pending, token));
+    await using var manager = new SessionManager(store, _ => client);
+    PrimarySession session = await manager.CreatePrimaryAsync();
+    var original = new UserMessageSubmission(Guid.NewGuid(), 0, "retained", TestLlmSelection.Default);
+    UserMessageReceipt originalReceipt = await session.SubmitUserMessageAsync(original);
+    Guid run = Assert.IsType<Guid>(originalReceipt.ExecutionId);
+    await first.Task.WaitAsync(TestTimeout);
+    await session.RequestStopAsync(run);
+    await WaitForPauseAsync(session, run);
+
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default);
+    ContinuationReceipt receipt = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
+    await second.Task.WaitAsync(TestTimeout);
+    await session.RequestStopAsync(run);
+    await WaitForPauseAsync(session, run);
+
+    Task<UserMessageReceipt> freshSend, replaySend;
+    Task<ContinuationReceipt?> freshContinue, replayContinue;
+    Task shutdown;
+    using (await session.LockAsync()) {
+      // Queue these ahead of shutdown's local session fence, but let shutdown publish
+      // its manager fence before the queued requests can make their admission decision.
+      freshContinue = session.ContinueAsync(resume with { OperationId = Guid.NewGuid() });
+      freshSend = session.SubmitUserMessageAsync(original with { SubmissionId = Guid.NewGuid() });
+      replayContinue = session.ContinueAsync(resume);
+      replaySend = session.SubmitUserMessageAsync(original);
+      shutdown = manager.ShutdownSessionsAsync();
+      await Assert.ThrowsAsync<InvalidOperationException>(() => manager.GetPrimaryAsync(session.Id));
+    }
+
+    Assert.Null(await freshContinue.WaitAsync(TestTimeout));
+    UserMessageReceipt refused = await freshSend.WaitAsync(TestTimeout);
+    Assert.Equal(MessageRefusalReason.Stopping, refused.RefusalReason);
+    Assert.Equal(refused, await session.ReadUserMessageReceiptAsync(refused.Submission.SubmissionId));
+    Assert.Equal(receipt, await replayContinue.WaitAsync(TestTimeout));
+    Assert.Equal(originalReceipt, await replaySend.WaitAsync(TestTimeout));
+    await shutdown.WaitAsync(TestTimeout);
+    SessionSnapshot paused = await session.ReadSnapshotAsync();
+    Assert.Equal(run, paused.UnsettledExecutionId);
+    Assert.Equal(PauseReason.Interrupted, Assert.Single(paused.Pauses!).Reason);
+    Assert.Equal(2, client.Calls);
+  }
+
+  [Fact]
+  public async Task FaultedInterruptCannotResumeAfterShutdownAndRecovery() {
+    const string failureMessage = "fixture interrupt cancellation callback failed";
+    var entered = Signal();
+    var releaseCallback = Signal();
+    using var database = new TemporaryDatabase();
+    using var client = new ScriptedChatClient(Response);
+    Guid sessionId, run;
+    using (var store = UrdStore.Open(database.Path)) {
+      var manager = new SessionManager(store, _ => client);
+      PrimarySession session = await manager.CreatePrimaryAsync();
+      sessionId = session.Id;
+      run = Assert.IsType<Guid>((await session.SubmitUserMessageAsync(
+          new(Guid.NewGuid(), 0, "interrupt with fault", TestLlmSelection.Default))).ExecutionId);
+      try {
+        await entered.Task.WaitAsync(TestTimeout);
+        Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
+        Assert.Equal(PauseReason.Interrupted, Assert.Single((await session.ReadSnapshotAsync()).Pauses!).Reason);
+        releaseCallback.TrySetResult();
+        Exception fault = await ExpectFailureAsync(session.WaitForExecutionFinishAsync(run));
+        Assert.Contains(failureMessage, fault.ToString(), StringComparison.Ordinal);
+        Assert.Equal(StopStatus.Unavailable, (await session.RequestStopAsync(run)).Status);
+        SessionSnapshot faulted = await session.ReadSnapshotAsync();
+        Assert.Equal(run, faulted.UnsettledExecutionId);
+        Assert.True(faulted.RequiresRecovery);
+        Assert.False(faulted.CanContinue);
+        Assert.Null(faulted.Pauses);
+      } finally {
+        releaseCallback.TrySetResult();
+        Exception shutdownFault = await ExpectFailureAsync(manager.ShutdownSessionsAsync());
+        Assert.Contains(failureMessage, shutdownFault.ToString(), StringComparison.Ordinal);
+      }
+    }
+
+    using var reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    await using var restarted = new SessionManager(reopened, _ => client);
+    SessionSnapshot recovered = await (await restarted.GetPrimaryAsync(sessionId)).ReadSnapshotAsync();
+    Assert.Null(recovered.UnsettledExecutionId);
+    Assert.Null(recovered.Pauses);
+    Assert.Equal(run, recovered.LastSettlement!.ExecutionId);
+    Assert.Equal(ExecutionOutcome.Failed, recovered.LastSettlement.Outcome);
+    Assert.Equal(1, client.Calls);
+
+    async IAsyncEnumerable<ChatResponseUpdate> Response([EnumeratorCancellation] CancellationToken token) {
+      // Keep registration alive until the driver joins it. Disposing it from the iterator
+      // would incorrectly make provider cleanup depend on the test's callback barrier.
+      token.Register(() => {
+        releaseCallback.Task.WaitAsync(TestTimeout).GetAwaiter().GetResult();
+        throw new InvalidOperationException(failureMessage);
+      });
+      yield return Text("working");
+      entered.TrySetResult();
+      await Task.Delay(Timeout.InfiniteTimeSpan, token);
+    }
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]

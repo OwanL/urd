@@ -11,7 +11,7 @@ namespace Urd.Core.Sessions;
 internal sealed class SubagentRuns(
     UrdStore store, PreferenceManager preferences, ModelSelector? modelSelector, AgentQuestions questions,
     SessionRegistry registry, Func<SessionRecord, int, ModelBucket, SubagentSession> createChild, Func<Guid, Task> closeBrowserOwner,
-    Func<Guid, Task>? beforeRecoveredChildStart = null) {
+    Func<Guid, Task>? beforeChildStart = null) {
   // Runs one bounded child to its final report. The child is registered under the shutdown fence
   // before any of its work runs, cancellation stops and joins it, and its processes and registry
   // entry are released only after the run finishes. Cross-session waits hold no manager locks.
@@ -23,7 +23,12 @@ internal sealed class SubagentRuns(
 
     SubagentSession? child = null;
     try {
-      child = await CreateSubagentAsync(assignment, new(caller.SessionId, caller.ExecutionId, caller.Background), cancellation);
+      child = await CreateSubagentAsync(assignment, caller.Background, cancellation);
+      if (child is null) {
+        // Shutdown can publish its fence before signalling this owner.
+        await WaitForOwnerCancellationAsync(cancellation);
+        return Cancelled(Guid.Empty);
+      }
       return await RunChildAsync(child, assignment, cancellation);
     } finally {
       if (child is not null) {
@@ -39,7 +44,7 @@ internal sealed class SubagentRuns(
 
     SubagentSession? child = null;
     try {
-      child = await registry.AdmitRecoveredChildAsync(parent, () => {
+      child = await registry.WithChildAdmissionAsync(parent, () => {
         cancellation.ThrowIfCancellationRequested();
         SessionRecord record = store.Sessions.Read(call.ChildId)
             ?? throw new InvalidOperationException("The recovered subagent is missing.");
@@ -49,9 +54,9 @@ internal sealed class SubagentRuns(
         return Task.FromResult<SubagentSession?>(reopened);
       }, cancellation);
       if (child is not null) {
-        if (beforeRecoveredChildStart is not null)
-          await beforeRecoveredChildStart(child.Id);
-        SubagentSession? started = await registry.AdmitRecoveredChildAsync(parent, async () => {
+        if (beforeChildStart is not null)
+          await beforeChildStart(child.Id);
+        SubagentSession? started = await registry.WithChildAdmissionAsync(parent, async () => {
           RecoveredExecution run = store.Pauses.ReadExecution(child.Id)
               ?? throw new InvalidOperationException("The recovered subagent has no execution.");
           if (run.Id != call.ExecutionId)
@@ -82,6 +87,8 @@ internal sealed class SubagentRuns(
     } catch (Exception failure) {
       throw new ToolCleanupException("Subagent resource cleanup failed.", failure);
     } finally {
+      // A pinned handle must not enqueue into a replacement mailbox after rejoin.
+      await child.StopAcceptingUserMessagesAsync();
       questions.CloseRecipient(child.Id);
       await registry.UntrackChildAsync(child.Id, retainForShutdown: processCleanup is { IsCompletedSuccessfully: false });
     }
@@ -102,7 +109,8 @@ internal sealed class SubagentRuns(
     LlmSelection selection = await modelSelector.ResolveSubagentAsync(bucket, captured,
         store.Sessions.ReadSubagentProviders(parent.Id), cancellation);
     string? contextBlock = ReadParentContext(parent, caller, request);
-    return new(parent.Id, childDepth, caller.RequestId, caller.CallId, parent.WorkingDirectory, request.Task,
+    return new(new(parent.Id, caller.ExecutionId, parent.HistoryRevision), childDepth, caller.RequestId, caller.CallId,
+        parent.WorkingDirectory, request.Task,
         contextBlock, bucket, selection);
   }
 
@@ -130,41 +138,56 @@ internal sealed class SubagentRuns(
         caller.RequestId, caller.CallId);
   }
 
-  private Task<SubagentSession> CreateSubagentAsync(SubagentAssignment assignment, AgentWaitSource owner,
+  private Task<SubagentSession?> CreateSubagentAsync(SubagentAssignment assignment, bool background,
       CancellationToken cancellation) =>
-    registry.RunOpenAsync(() => {
+    registry.WithChildAdmissionAsync(assignment.Owner, () => {
       cancellation.ThrowIfCancellationRequested();
       // Serialize admission with user toggles. The model may have returned a tool call from an
       // older request, or the provider may have been disabled while routing was in progress.
-      if (store.Sessions.ReadSubagentProviders(assignment.ParentSessionId) is { } allowed
+      if (store.Sessions.ReadSubagentProviders(assignment.Owner.SessionId) is { } allowed
           && !allowed.Contains(assignment.Selection.Connection.Id))
         throw new AuxiliaryModelUnavailableException("This session no longer allows the selected subagent provider.");
       // Serialize durable creation with the global depth setting as well.
       SessionRecord record = store.Preferences.WithCurrent(current => assignment.Depth > current.MaxSubagentDepth
           ? throw NestingLimit(current.MaxSubagentDepth)
-          : store.Sessions.CreateSubagent(Guid.NewGuid(), assignment.ParentSessionId, assignment.OwningCallId,
+          : store.Sessions.CreateSubagent(Guid.NewGuid(), assignment.Owner.SessionId, assignment.OwningCallId,
               assignment.WorkingDirectory, assignment.OwningRequestId));
       // Install ownership before publishing the handle or starting the assignment.
       var child = createChild(record, assignment.Depth, assignment.Bucket);
-      questions.TrackDelegation(child.Id, owner);
+      questions.TrackDelegation(child.Id, new(assignment.Owner.SessionId, assignment.Owner.ExecutionId, background));
       // Children are deliberately absent from SessionCreated and the primary tab list.
       registry.TrackChild(child);
-      return child;
+      return Task.FromResult<SubagentSession?>(child);
     }, cancellation);
 
   private async Task<SubagentRunResult> RunChildAsync(SubagentSession child, SubagentAssignment assignment,
       CancellationToken cancellation) {
-    Guid executionId;
+    Guid? executionId;
     try {
-      executionId = await registry.StartChildAsync(
-          () => child.StartAssignmentAsync(assignment.Task, assignment.ContextBlock, assignment.Selection), cancellation);
+      if (beforeChildStart is not null)
+        await beforeChildStart(child.Id);
+      executionId = await registry.WithChildAdmissionAsync<Guid?>(assignment.Owner, async () => {
+        cancellation.ThrowIfCancellationRequested();
+        return await child.StartAssignmentAsync(assignment.Task, assignment.ContextBlock, assignment.Selection);
+      }, cancellation);
     } catch (Exception) {
       await StopChildAsync(child);
       if (cancellation.IsCancellationRequested)
         return Cancelled(child.Id);
       throw;
     }
-    return await WaitForChildAsync(child, executionId, cancellation);
+    if (executionId is { } started)
+      return await WaitForChildAsync(child, started, cancellation);
+    await WaitForOwnerCancellationAsync(cancellation);
+    return Cancelled(child.Id);
+  }
+
+  private static async Task WaitForOwnerCancellationAsync(CancellationToken cancellation) {
+    try {
+      await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
+    } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
+      // The owning tool can now report cancellation without starting the child.
+    }
   }
 
   private async Task<SubagentRunResult> WaitForChildAsync(SubagentSession child, Guid executionId,
@@ -213,6 +236,6 @@ internal sealed class SubagentRuns(
       new(childSessionId, Report: null, Error: "The subagent task was cancelled.", Cancelled: true);
 
   // One prepared bounded child: ownership, inherited directory and its whole assignment.
-  private sealed record SubagentAssignment(Guid ParentSessionId, int Depth, Guid OwningRequestId, string OwningCallId,
+  private sealed record SubagentAssignment(ExecutionIdentity Owner, int Depth, Guid OwningRequestId, string OwningCallId,
       string? WorkingDirectory, string Task, string? ContextBlock, ModelBucket Bucket, LlmSelection Selection);
 }

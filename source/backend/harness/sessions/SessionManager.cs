@@ -84,13 +84,13 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   // Focused execution tests supply Urd-owned tools without composing shell processes.
   internal SessionManager(UrdStore store, Func<ProviderConnection, IChatClient> createChatClient,
       IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null,
-      Func<Guid, Task>? beforeRecoveredChildStart = null)
-      : this(store, IgnoreModelApi(createChatClient), tools, workingDirectory, modelSelector, beforeRecoveredChildStart) { }
+      Func<Guid, Task>? beforeChildStart = null)
+      : this(store, IgnoreModelApi(createChatClient), tools, workingDirectory, modelSelector, beforeChildStart) { }
 
   internal SessionManager(UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
       IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null,
-      Func<Guid, Task>? beforeRecoveredChildStart = null)
-      : this(store, createChatClient, null, null, modelSelector, null, tools, Path.GetFullPath(workingDirectory), beforeRecoveredChildStart) { }
+      Func<Guid, Task>? beforeChildStart = null)
+      : this(store, createChatClient, null, null, modelSelector, null, tools, Path.GetFullPath(workingDirectory), beforeChildStart) { }
 
   private static Func<ProviderConnection, LlmApi?, IChatClient> IgnoreModelApi(Func<ProviderConnection, IChatClient> createChatClient) {
     ArgumentNullException.ThrowIfNull(createChatClient);
@@ -100,7 +100,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   private SessionManager(UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
       AgentToolSettings? toolSettings, PreferenceManager? preferences, ModelSelector? modelSelector,
       IRemoteMcpTools? remoteMcpTools, IReadOnlyList<AgentTool> injectedTools, string? fallbackWorkingDirectory,
-      Func<Guid, Task>? beforeRecoveredChildStart = null) {
+      Func<Guid, Task>? beforeChildStart = null) {
     ArgumentNullException.ThrowIfNull(store);
     ArgumentNullException.ThrowIfNull(createChatClient);
     this.store = store;
@@ -113,7 +113,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     this.fallbackWorkingDirectory = fallbackWorkingDirectory;
     browserViewers = new BrowserViewerAncestry(store, registry);
     subagentRuns = new SubagentRuns(store, this.preferences, modelSelector, agentQuestions, registry, CreateChild, CloseBrowserOwnerAsync,
-        beforeRecoveredChildStart);
+        beforeChildStart);
     recipients = new AgentRecipients(store, agentQuestions, registry);
     toolCatalog = new SessionToolCatalog(toolSettings, browser, () => BrowserHost,
         Array.AsReadOnly(injectedTools.ToArray()), this);

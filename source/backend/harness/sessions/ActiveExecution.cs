@@ -15,7 +15,7 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
     ISubagentRunner? subagents) {
   private readonly StartingContextBuilder startingContextBuilder = new(tools, instructionDiscovery: store.InstructionDiscovery);
   private ChatGptSocketFallback? socketFallback;
-  private Guid? suspendedExecutionId;
+  private Guid? interruptedExecutionId;
 
   internal SessionExecutionDriver? Current { get; private set; }
   internal Task? RetainedTask { get; private set; }
@@ -31,7 +31,7 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
     var work = new SessionExecution(recorder, session, createChatClient, selection,
         startingContextBuilder, tools, pending, compaction, compactionSkipReason,
         (subagents as SessionManager)?.RemoteMcpTools, fallback);
-    suspendedExecutionId = null;
+    interruptedExecutionId = null;
     Current = new SessionExecutionDriver(session, sessionLock, work, store);
     RetainedTask = Current.RunAsync(executionStart.Task, firstRequest, recovering);
     return executionStart;
@@ -43,8 +43,8 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
   // Caller holds the session lock; retain the task after settlement for shutdown.
   internal void Clear() => Current = null;
 
-  internal void ClearSuspended(Guid executionId) {
-    suspendedExecutionId = executionId;
+  internal void ReleaseInterruptedDriver(Guid executionId) {
+    interruptedExecutionId = executionId;
     Clear();
   }
 
@@ -58,7 +58,9 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
       pendingSettlement = Current is { } current ? JoinSettlementAsync(current.Settlement) : Task.CompletedTask;
       if (Current is not null) {
         try {
-          if (!Current.IsSuspending) {
+          if (Current.InterruptDrainFailed) {
+            Current.FenceFaultedInterrupt();
+          } else if (!Current.IsDrainingInterrupt) {
             StopReceipt stop = session.WriteToStore(
                 () => store.Executions.RequestStop(session.Id, Current.ExecutionId, ownsExecution: true));
             if (stop.Status == StopStatus.Requested)
@@ -112,7 +114,7 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
       if (!IsCurrent(executionId)) {
         if (store.Executions.ReadSettlement(session.Id, executionId) is { } saved)
           return saved;
-        if (suspendedExecutionId == executionId)
+        if (interruptedExecutionId == executionId)
           throw new OperationCanceledException("The execution was interrupted without settling.");
         throw new InvalidOperationException($"Execution '{executionId}' has no known settlement in this session.");
       }

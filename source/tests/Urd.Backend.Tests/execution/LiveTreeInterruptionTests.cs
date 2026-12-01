@@ -1,0 +1,204 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
+using Urd.Backend.Tests.Support;
+using Urd.Core.Execution;
+using Urd.Core.Preferences;
+using Urd.Core.Providers;
+using Urd.Core.Sessions;
+using Urd.Core.Storage;
+using Urd.Core.Tools;
+using Xunit;
+using static Urd.Backend.Tests.Support.ScriptedResponses;
+using static Urd.Backend.Tests.Support.TestAsync;
+
+namespace Urd.Backend.Tests.Execution;
+
+public sealed class LiveTreeInterruptionTests {
+  [Fact]
+  public async Task TerminalStopOfProviderPausedTreeFencesHealthyBranchBeforeNestedAssignmentStarts() {
+    var nestedRegistered = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var releaseStart = Signal();
+    using var separateCancellation = new CancellationTokenSource();
+    // Hold parent-to-child cancellation until the test permits it. Terminal Stop must signal
+    // the healthy descendant directly, not rely on the primary's tool wait to unwind first.
+    var holdDelegation = new HoldDelegationTool(separateCancellation.Token);
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    using var providers = await CreateProvidersAsync(store);
+    ProviderConnection connection = Assert.Single(await providers.ListAsync());
+    using var quotaClient = providers.CreateChatClient(connection);
+    using var client = new ScriptedChatClient((request, cancellation) => PrepassOr(request, () =>
+        request.LastUserText switch {
+          "paused branch" => quotaClient.GetStreamingResponseAsync(request.Messages, request.Options, cancellation),
+          "healthy sibling" => ToolBatch(cancellation, Delegate("nested", "late assignment")),
+          "late assignment" => throw new InvalidOperationException("The nested assignment must not start."),
+          _ => ToolBatch(cancellation, Delegate("paused", "paused branch"), new("healthy", "hold_delegation"))
+        }, cancellation));
+    var manager = new SessionManager(store, _ => client, [holdDelegation], Path.GetDirectoryName(database.Path)!,
+        new ModelSelector(providers), async id => {
+          if (store.Sessions.Read(id)!.OwningCallId != "nested")
+            return;
+          nestedRegistered.TrySetResult(id);
+          await releaseStart.Task.WaitAsync(TestTimeout);
+        });
+    PrimarySession root = await manager.CreatePrimaryAsync();
+    Guid run = await StartAsync(root, connection);
+    try {
+      Guid nestedId = await nestedRegistered.Task.WaitAsync(TestTimeout);
+      var nested = Assert.IsType<SubagentSession>(await manager.Registry.FindOpenAsync(nestedId));
+      var healthy = Assert.IsType<SubagentSession>(await manager.Registry.FindOpenAsync(nested.ParentSessionId));
+      await WaitUntilAsync(async () => (await root.ReadSnapshotAsync()).Pauses is { Count: 1 });
+      Assert.Equal(PauseReason.Quota, Assert.Single((await root.ReadSnapshotAsync()).Pauses!).Reason);
+      Assert.Null(store.Snapshots.ReadPersisted(nestedId).UnsettledExecutionId);
+
+      Assert.Equal(StopStatus.Requested, (await root.RequestStopAsync(run)).Status);
+      using (await healthy.LockAsync())
+        Assert.True(healthy.CurrentExecution!.IsStopping);
+      releaseStart.TrySetResult();
+      SessionExecutionResult result = await root.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout);
+      Assert.Equal(ExecutionOutcome.Cancelled, result.Outcome);
+      Assert.Null((await root.ReadSnapshotAsync()).Pauses);
+      Assert.DoesNotContain(StoredExecutions.Read(database), saved => saved.SessionId == nestedId);
+      Assert.False(await manager.IsSubagentLiveAsync(nestedId));
+    } finally {
+      releaseStart.TrySetResult();
+      await separateCancellation.CancelAsync();
+      await ShutdownAsync(manager, providers);
+    }
+  }
+
+  [Fact]
+  public async Task InProcessRejoinAcceptsANewAskWithoutRevivingOldAsks() {
+    const string oldPrompt = "old unanswered question";
+    const string newPrompt = "question for the rejoined child";
+    const string answer = "answer after resume";
+    const string childTask = "wait for a question";
+    var initial = Signal();
+    var resumed = Signal();
+    var release = Signal();
+    int childRequests = 0;
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    using var providers = await CreateProvidersAsync(store);
+    ProviderConnection connection = Assert.Single(await providers.ListAsync());
+    using var client = new ScriptedChatClient((request, cancellation) => PrepassOr(request, () => {
+      if (request.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Any())
+        return Complete(cancellation);
+      if (request.Messages.Any(message => message.Text.Contains(newPrompt, StringComparison.Ordinal))) {
+        Assert.DoesNotContain(request.Messages, message => message.Text.Contains(oldPrompt, StringComparison.Ordinal));
+        return ToolBatch(cancellation, new FunctionCallContent("answer", "answer_agent",
+            new Dictionary<string, object?> { ["answer"] = answer }));
+      }
+      if (request.LastUserText == childTask)
+        return Paused(Interlocked.Increment(ref childRequests) == 1 ? initial : resumed, release, cancellation);
+      return ToolBatch(cancellation, Delegate("child", childTask));
+    }, cancellation));
+    var manager = new SessionManager(store, _ => client, [], Path.GetDirectoryName(database.Path)!,
+        new ModelSelector(providers));
+    PrimarySession root = await manager.CreatePrimaryAsync();
+    var asker = await manager.CreatePrimaryAsync();
+    Guid run = await StartAsync(root, connection);
+    using var deadline = new CancellationTokenSource(TestTimeout);
+    try {
+      await initial.Task.WaitAsync(TestTimeout);
+      Guid childId = Assert.Single(StoredExecutions.Read(database), saved => saved.SessionId != root.Id).SessionId;
+      await WaitUntilAsync(() => Task.FromResult(store.Sessions.ReadAgentTitle(childId).Title is not null));
+      string title = store.Sessions.ReadAgentTitle(childId).Title!;
+      var original = Assert.IsType<SubagentSession>(await manager.Registry.FindOpenAsync(childId));
+      Task<AgentQuestionResult> oldAsk = ((IAgentQuestions)manager).AskAgentAsync(Caller("old"), title, oldPrompt,
+          wake: true, deadline.Token);
+      await WaitUntilAsync(() => Task.FromResult(manager.Questions.Queued(childId).Count == 1));
+      Assert.Equal(StopStatus.Requested, (await root.RequestStopAsync(run)).Status);
+      await WaitForPauseAsync(root, run);
+      Assert.Equal(AgentQuestions.RecipientFinished, (await oldAsk.WaitAsync(TestTimeout)).Error);
+
+      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Create(connection));
+      Assert.Equal(run, Assert.IsType<ContinuationReceipt>(await root.ContinueAsync(resume)).ExecutionId);
+      await resumed.Task.WaitAsync(TestTimeout);
+      Assert.NotSame(original, await manager.Registry.FindOpenAsync(childId));
+      Assert.Empty(manager.Questions.Queued(childId));
+      AgentQuestionResult stale = await original.Questions.QueueQuestionAsync(Caller("stale"), oldPrompt, wake: false,
+          deadline.Token);
+      Assert.Contains("not accepting work", stale.Error, StringComparison.Ordinal);
+      Task<AgentQuestionResult> ask = ((IAgentQuestions)manager).AskAgentAsync(Caller("new"), title, newPrompt,
+          wake: true, deadline.Token);
+      await WaitUntilAsync(() => Task.FromResult(ask.IsCompleted || manager.Questions.Queued(childId).Count != 0));
+      Assert.Equal(newPrompt, Assert.Single(manager.Questions.Queued(childId)).Prompt);
+      release.TrySetResult();
+      Assert.Equal(new AgentQuestionResult(answer, null), await ask.WaitAsync(TestTimeout));
+      Assert.Equal(ExecutionOutcome.Completed, (await root.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+    } finally {
+      release.TrySetResult();
+      await ShutdownAsync(manager, providers);
+    }
+
+    HarnessToolContext Caller(string callId) => new(asker.Id, Guid.NewGuid(), callId,
+        new ToolSessionServices(store.Sessions, manager, manager)) { RequestId = Guid.NewGuid() };
+  }
+
+  private static async Task<ProviderManager> CreateProvidersAsync(UrdStore store) {
+    const string model = "fixture-model";
+    var providers = new ProviderManager(store, () => new Uri("http://127.0.0.1:1234/auth/callback"),
+        new ControlledProviderHandler((request, _) => Task.FromResult(request.Method == HttpMethod.Get
+            ? new HttpResponseMessage(HttpStatusCode.OK) {
+              Content = JsonContent.Create(new { @object = "list", data = new[] { new { id = model, @object = "model" } } })
+            }
+            : new HttpResponseMessage(HttpStatusCode.TooManyRequests) {
+              Content = new StringContent("""{"error":{"code":"insufficient_quota"}}""")
+            })));
+    try {
+      ProviderConnection connection = await providers.AddCustomAsync(new("live tree fixture", LlmApi.OpenAIResponses,
+          new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
+      await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(connection.Id, model)]);
+      return providers;
+    } catch {
+      await providers.ShutdownAsync().WaitAsync(TestTimeout);
+      providers.Dispose();
+      throw;
+    }
+  }
+
+  private static async Task ShutdownAsync(SessionManager manager, ProviderManager providers) {
+    try {
+      await manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
+    } finally {
+      await providers.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+  }
+
+  private static async Task<Guid> StartAsync(PrimarySession root, ProviderConnection connection) {
+    UserMessageReceipt receipt = await root.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "delegate",
+        TestLlmSelection.Create(connection)));
+    return Assert.IsType<Guid>(receipt.ExecutionId);
+  }
+
+  private static FunctionCallContent Delegate(string callId, string task) => new(callId, "subagent",
+      new Dictionary<string, object?> { ["bucket"] = "small", ["includeUserInput"] = false, ["task"] = task });
+
+  private static IAsyncEnumerable<ChatResponseUpdate> PrepassOr(ScriptedRequest request,
+      Func<IAsyncEnumerable<ChatResponseUpdate>> conversation, CancellationToken token) => request.Purpose switch {
+    "title" => TextUpdates(["Tree fixture"], token),
+    "conversation" => conversation(),
+    _ => TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token)
+  };
+
+  private sealed class HoldDelegationTool(CancellationToken separateCancellation) : HarnessTool {
+    public override string Name => "hold_delegation";
+    public override string Description => "Runs a fixture child with separate cancellation.";
+    public override ToolRelevance RelevantWhen => ToolRelevance.Always;
+    public override JsonElement ParametersSchema { get; } = JsonSerializer.SerializeToElement(new { type = "object" });
+
+    public override async Task<ToolOutput> RunAsync(JsonElement arguments, HarnessToolContext context,
+        CancellationToken cancellation) => SubagentTool.FormatReport(await context.Sessions.RunSubagentAsync(context,
+            new("small", false, "healthy sibling"), separateCancellation));
+  }
+
+  private static async Task WaitUntilAsync(Func<Task<bool>> ready) {
+    using var timeout = new CancellationTokenSource(TestTimeout);
+    while (!await ready())
+      await Task.Delay(10, timeout.Token);
+  }
+}

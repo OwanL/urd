@@ -1,4 +1,3 @@
-using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Preferences;
 using Urd.Core.Storage;
@@ -15,8 +14,8 @@ public sealed partial class SessionManager {
   internal Task<StopReceipt> StopTreeAsync(SessionBase primary, Guid executionId) =>
       registry.WithTreeAsync(primary, tree => primary.StopTree(executionId, tree));
 
-  private Task<bool[]> InterruptRunningTreesAsync(SessionBase[] sessions) => Task.WhenAll(sessions
-      .Where(session => session.Kind == SessionKind.Primary)
+  private Task InterruptRunningTreesAsync(SessionBase[] sessions) => Task.WhenAll(sessions
+      .OfType<PrimarySession>()
       .Select(primary => registry.WithTreeAsync(primary, tree => primary.InterruptTreeForShutdown(tree))));
 
   internal Task<SubagentRunResult?> RejoinSubagentAsync(ExecutionIdentity parent, int depth, RecoveredDelegation call,

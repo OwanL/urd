@@ -94,6 +94,9 @@ public abstract partial class SessionBase {
       && snoozeCleanup is null;
   // Caller holds the session lock.
   internal bool CanStartWork => IsAcceptingWork && !needsAttention;
+
+  internal T DecideInputAdmission<T>(Func<bool, T> decide) => manager is null
+      ? decide(true) : manager.Registry.DecideInputAdmission(decide);
   // Caller holds the session lock.
   internal bool CanAcceptEdits => !closed && acceptingUserMessages && !needsAttention && !IsSnoozed
       && snoozeCleanup is null && !IsInterrupted;
@@ -327,7 +330,7 @@ public abstract partial class SessionBase {
 
   // Caller holds the session lock. Results may finish during Stop, but no new work may start.
   internal bool CanRecordExecution(Guid executionId, bool allowStopping = false) =>
-      IsCurrentExecution(executionId) && (allowStopping || (!CurrentExecution!.IsStopping && !CurrentExecution.IsSuspending));
+      IsCurrentExecution(executionId) && (allowStopping || (!CurrentExecution!.IsStopping && !CurrentExecution.IsDrainingInterrupt));
 
   // Captured identities can outlive a history edit; never authorize their writes in a new revision.
   internal bool CanRecordExecution(ExecutionIdentity identity, bool allowStopping = false) =>

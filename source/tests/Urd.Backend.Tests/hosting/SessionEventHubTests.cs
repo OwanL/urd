@@ -41,6 +41,34 @@ public sealed class SessionEventHubTests {
   }
 
   [Fact]
+  public async Task SwitchingWatchedChatReplaysUnchangedTabsWithoutWaitingForTheirSessionLocks() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => new FakeChatClient());
+    PrimarySession background = await sessions.CreatePrimaryAsync();
+    PrimarySession first = await sessions.CreatePrimaryAsync();
+    PrimarySession second = await sessions.CreatePrimaryAsync();
+    Guid[] open = [background.Id, first.Id, second.Id];
+    using var page = new SessionEventPage(sessions.BootId, _ => { });
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    await page.UpdateAsync(sessions, open, [first.Id], deadline.Token);
+    for (int index = 0; index < 7; index++) // Three browser hints, three statuses, one change.
+      await page.ReadNextAsync(deadline.Token);
+
+    using var held = await background.LockAsync();
+    background.PublishChange(publishedTitle: "Updated title");
+    var latest = Assert.IsType<SessionSseEvent>((await page.ReadNextAsync(deadline.Token)).Event);
+    Assert.Equal("status", latest.Name);
+    await page.UpdateAsync(sessions, open, [second.Id], deadline.Token);
+    var messages = new List<SessionSseEvent>();
+    while (messages.Count < 6) // Only the two changed watches get browser hints.
+      messages.Add(Assert.IsType<SessionSseEvent>((await page.ReadNextAsync(deadline.Token)).Event));
+    Assert.Contains(latest, messages);
+    Assert.Equal(open.Order(), messages.Where(message => message.Name == "status").Select(message => message.Session!.Value).Order());
+    Assert.Equal(second.Id, Assert.Single(messages, message => message.Name == "change").Session);
+  }
+
+  [Fact]
   public async Task AttentionIsLiveOnlyAndCoalescesPerKind() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);

@@ -53,7 +53,7 @@ internal sealed class SessionEventPage : IDisposable {
         }
       }
 
-      var refresh = new List<(PrimarySession? Session, Registration Registration, bool Added)>();
+      var refresh = new List<(PrimarySession? Session, Registration Registration)>();
       var watchedIds = watched.ToHashSet();
       lock (gate) {
         if (disposed || queue.IsClosed)
@@ -68,29 +68,30 @@ internal sealed class SessionEventPage : IDisposable {
         }
 
         foreach ((Guid sessionId, PrimarySession? session) in opened) {
-          bool added = !registrations.TryGetValue(sessionId, out Registration? registration);
-          if (registration is null) {
+          if (!registrations.TryGetValue(sessionId, out Registration? registration)) {
             registration = new Registration(this, sessionId, watchedIds.Contains(sessionId));
             registrations.Add(sessionId, registration);
             // Reconcile changes that occurred before this registration became visible.
             queue.Enqueue(new SessionSseEvent("browser", sessionId, new { session = sessionId }));
+          } else if (session is not null && registration.LiveTabStatus is { } status) {
+            // The retained status-only subscription has observed every tab change. Replay
+            // under the same gate as publication so an older status cannot replace a newer one.
+            queue.Enqueue(status);
+            continue;
           }
-          refresh.Add((session, registration, added));
+          refresh.Add((session, registration));
         }
       }
 
       try {
-        foreach (var (session, registration, added) in refresh) {
+        foreach (var (session, registration) in refresh) {
           if (session is null) {
             registration.Notify(new SessionChange(registration.Session, 0, "unavailable"));
             continue;
           }
 
           IDisposable subscription = await session.SubscribeAsync(registration.Notify, registration.Watched, cancellation);
-          if (added)
-            registration.Attach(subscription);
-          else
-            subscription.Dispose();
+          registration.Attach(subscription);
         }
       } catch {
         Dispose();
@@ -150,11 +151,13 @@ internal sealed class SessionEventPage : IDisposable {
               callId = progress.CallId, text = progress.Text
             }, key));
       } else if (change.Status is { } status) {
-        queue.Enqueue(new SessionSseEvent("status", change.SessionId,
+        var message = new SessionSseEvent("status", change.SessionId,
             new {
               session = change.SessionId, boot, version = change.Version, status, title = change.Title,
               hasPendingUserQuestion = change.HasPendingUserQuestion, pauses = change.Pauses
-            }));
+            });
+        registration.LiveTabStatus = !registration.Watched && status != "unavailable" ? message : null;
+        queue.Enqueue(message);
       } else if (registration.Watched) {
         queue.Enqueue(new SessionSseEvent("change", change.SessionId,
             new {
@@ -173,6 +176,7 @@ internal sealed class SessionEventPage : IDisposable {
 
     internal Guid Session { get; } = session;
     internal bool Watched { get; } = watched;
+    internal SessionSseEvent? LiveTabStatus { get; set; }
     internal void Notify(SessionChange change) {
       if (Volatile.Read(ref active) != 0)
         page.OnSessionChange(this, change);

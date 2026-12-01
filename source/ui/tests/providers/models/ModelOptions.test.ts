@@ -72,19 +72,24 @@ void test("catalog reference pricing remains nullable in picker options", async 
           price: {
             inputPerMillion: 1.25,
             outputPerMillion: null,
+            cachedInputPerMillion: 0.125,
             source: "Reference rates",
             capturedAt: "2026-11-28T00:00:00Z",
           },
         },
+        { id: "unknown", name: "Unknown price" },
       ],
     }),
     getModelSettings: async () => [],
   });
 
-  const option = (await models.readCached(new AbortController().signal)).options?.[0];
+  const options = (await models.readCached(new AbortController().signal)).options;
+  const option = options?.[0];
   assert.equal(option?.connectionId, firstConnection.id);
   assert.equal(option?.inputPrice, 1.25);
   assert.equal(option?.outputPrice, null);
+  assert.equal(option?.cachePrice, 0.125);
+  assert.equal(options?.[1]?.cachePrice, null);
   assert.equal(option?.priceSource, "Reference rates");
   assert.equal(option?.priceCapturedAt, "2026-11-28T00:00:00Z");
 });

@@ -43,10 +43,12 @@ word-sized gap and no chevrons, but retain independent menus, hover and keyboard
 The model is 12px; reasoning is lowercase, 11px and light-weight. Their existing 30px desktop
 and 38px coarse-pointer targets remain; non-composer selector triggers are unchanged.
 The model picker is a flat list with model names, persistent provider labels and one selection check.
-Reference API input/output prices, their source and image support appear on whole-row hover or
-keyboard navigation, without a separate info icon. The detail popout sits beside the row, flips to
-the other side when needed, and falls back above or below on narrow screens. Moving into the
-popout keeps it open; revealing details does not select a model or steal search focus.
+A compact whole-row hover or keyboard popout shows only Input, Output, Cache and Images, without
+an info icon or repeated model/provider metadata. Prices are reference USD rates per million tokens;
+Cache is the cached-input/read rate, not a cache-write rate, and missing prices remain unknown.
+The popout opens above the row with a small connecting pointer, falling below only when needed
+and staying within the viewport. Moving into it keeps it open; revealing details does not select
+a model or steal search focus.
 Search matches model names, identifiers and providers.
 Ordering is stable: highest reference output-token price first, with newer recognized generations
 required to precede older versions of the same model family without grouping families into blocks.

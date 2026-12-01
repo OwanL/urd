@@ -18,6 +18,7 @@ export interface ModelOption {
   providerLabel: string;
   inputPrice: number | null;
   outputPrice: number | null;
+  cachePrice?: number | null;
   priceSource: string | null;
   priceCapturedAt: string | null;
   supportsImages: boolean;
@@ -125,6 +126,7 @@ function mapModels(
       providerLabel: label,
       inputPrice: model.price?.inputPerMillion ?? null,
       outputPrice: model.price?.outputPerMillion ?? null,
+      cachePrice: model.price?.cachedInputPerMillion ?? null,
       priceSource: model.price?.source ?? null,
       priceCapturedAt: model.price?.capturedAt ?? null,
       supportsImages,

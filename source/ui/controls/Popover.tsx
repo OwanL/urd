@@ -57,21 +57,32 @@ export function Popover({
       const viewport = { width: window.innerWidth, height: window.innerHeight };
       element.style.maxWidth = `min(var(--popover-max-width, 28rem), ${Math.max(0, viewport.width - 16)}px)`;
       element.style.maxHeight = "";
-      const cssMaxHeight = Number.parseFloat(getComputedStyle(element).maxHeight);
+      const style = getComputedStyle(element);
+      const cssMaxHeight = Number.parseFloat(style.maxHeight);
       const heightLimit = Number.isFinite(cssMaxHeight) ? cssMaxHeight : Number.POSITIVE_INFINITY;
       const bounds = element.getBoundingClientRect();
-      const height = Math.min(
-        Math.max(bounds.height, element.scrollHeight + element.offsetHeight - element.clientHeight),
-        heightLimit,
-      );
+      // Visible overflow is decoration (such as a connector), not surface height.
+      const contentHeight =
+        style.overflowY === "visible"
+          ? bounds.height
+          : Math.max(
+              bounds.height,
+              element.scrollHeight + element.offsetHeight - element.clientHeight,
+            );
+      const height = Math.min(contentHeight, heightLimit);
+      const anchorBounds = control.getBoundingClientRect();
       const placed = placePopover(
-        control.getBoundingClientRect(),
+        anchorBounds,
         { width: bounds.width, height },
         viewport,
         placement,
       );
       element.style.left = `${placed.left}px`;
       element.style.top = `${placed.top}px`;
+      element.style.setProperty(
+        "--popover-anchor-x",
+        `${(anchorBounds.left + anchorBounds.right) / 2 - placed.left}px`,
+      );
       element.style.maxHeight = `${Math.min(heightLimit, placed.maxHeight)}px`;
       element.dataset.placement = placed.placement;
       element.style.visibility = "visible";

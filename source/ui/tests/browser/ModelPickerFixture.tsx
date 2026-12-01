@@ -12,6 +12,7 @@ const models = [
     providerLabel: "Provider One",
     inputPrice: 1,
     outputPrice: 5,
+    cachePrice: 0.1,
     priceSource: "Fixture rates",
     priceCapturedAt: "2026-11-28T00:00:00Z",
     supportsImages: true,

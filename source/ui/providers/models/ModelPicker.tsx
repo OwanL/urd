@@ -17,6 +17,7 @@ export interface ModelPickerOption {
   providerLabel: string;
   inputPrice: number | null;
   outputPrice: number | null;
+  cachePrice?: number | null;
   priceSource: string | null;
   priceCapturedAt: string | null;
   supportsImages: boolean;
@@ -539,18 +540,23 @@ export function ModelPicker({
             <Popover
               anchor={details.anchor}
               id={`${id}-details`}
-              placement="right"
+              placement="above"
               label={`${detailsModel.modelLabel} details`}
               class="model-picker-details"
               autoFocus={false}
               onClose={clearDetails}
             >
               <div
-                class="model-picker-details-content"
-                onPointerEnter={() => clearTimeout(closeTimer.current)}
+                class="model-picker-details-hover"
+                onPointerEnter={() => {
+                  clearTimeout(enterTimer.current);
+                  clearTimeout(closeTimer.current);
+                }}
                 onPointerLeave={closeDetailsSoon}
               >
-                <ModelDetails model={detailsModel} />
+                <div class="model-picker-details-content">
+                  <ModelDetails model={detailsModel} />
+                </div>
               </div>
             </Popover>
           )}

@@ -183,5 +183,5 @@ public sealed class ProviderHealthTests {
 
   private static Task<ProviderHealth.Attempt> Enter(ProviderHealth health, TimeProvider clock, Guid? agent = null,
       CancellationToken cancellation = default) =>
-      health.EnterAsync(agent, new ProviderRetryPolicy(clock), false, false, null, cancellation);
+      health.EnterAsync(agent, new ProviderAdmissionBudget(clock), false, false, null, cancellation);
 }

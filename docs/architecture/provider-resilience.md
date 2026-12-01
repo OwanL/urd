@@ -10,9 +10,10 @@ one machine, not distributed coordination.
 - [`ProviderOperationException.cs`](../../source/backend/harness/providers/ProviderOperationException.cs)
   classifies inference failures. [`ProviderRequests.cs`](../../source/backend/harness/providers/ProviderRequests.cs)
   retries transient failures on the same model, including dropped streams. A retry retracts the
-  failed attempt's provisional response before sending again. The admission window is five minutes
-  per logical request from its first transient failure or first shared-queue wait; quota and billing
-  still fail without retry.
+  failed attempt's provisional response before sending again. The
+  [`ProviderAdmissionBudget`](../../source/backend/harness/providers/ProviderAdmissionBudget.cs)
+  bounds admission to five minutes per logical request from its first transient failure or first
+  shared-queue wait; the shared tracker schedules retries. Quota and billing still fail without retry.
 - A child failure becomes tool error text through
   [`SubagentRuns`](../../source/backend/harness/sessions/agents/SubagentRuns.cs) and
   [`SubagentTool`](../../source/backend/harness/tools/runtime/SubagentTool.cs). Stop cancels the
@@ -34,10 +35,13 @@ one machine, not distributed coordination.
   Discard the failed turn's partial output from model history and the visible transcript before
   retrying; do not execute its tool calls. Only a positively completed response can authorize
   tools. Retrying inference may duplicate provider work or charges, but never replays tool effects.
-  Honor `Retry-After`.
+  Honor `Retry-After`. Convert an HTTP date using the injected wall clock at classification, then
+  enforce the resulting delay in monotonic time, just like delta-seconds.
 - The server's `ProviderManager` owns one health tracker per saved connection, shared by primary
   and child sessions, including their prepasses and compaction. Diagnostic tests, discovery and
   credentials do not use the queue. A binding or grant replacement clears that connection's health.
+  A refresh that changes the OAuth scope set or Copilot endpoint retires the old tracker; queued
+  and re-prepared requests must acquire the current tracker. Token-only rotation preserves health.
 - Three transient failures in a rolling 30-second window (not necessarily consecutive), or an
   ordinary 429 with a positive `Retry-After`, mark the connection down. Before tripping, all
   ordinary retries share a 0.5–1 second jittered cooldown; this does not throttle fresh healthy
@@ -47,8 +51,13 @@ one machine, not distributed coordination.
   Probe backoff starts at 0.5–1 second and doubles to a 30–60 second jittered cap, with
   `Retry-After` as a minimum (including when it exceeds the cap). A cancelled probe or permanent
   or quota failure releases its slot without changing health. The tracker sends no synthetic probes.
+  Anthropic probe pings and usage-only frames do not renew the useful-progress idle deadline.
+  A timed-out probe is cancelled and drained before its transient failure releases the slot.
 - A successful probe starts recovery at concurrency 1. Each stage needs 10 seconds and a
-  successful completion (the probe counts at 1) before moving to 2, 4, 8 or, after 8, unbounded.
+  successful completion from an attempt admitted into that stage (the probe counts at 1) before
+  moving to 2, 4, 8 or, after 8, unbounded. Older attempts still occupy capacity but cannot validate
+  a later stage. The tracker reserves only the available slots for queued requests. It settles
+  elapsed ramp transitions before classifying completion; display reads never advance the ramp.
   A transient failure during recovery goes back down. Waiting requests stay owned by their
   execution and are cancellable. The five-minute request bound still applies to admission, not
   active streams; exhausting it still fails the request, not pauses it.
@@ -109,7 +118,14 @@ one machine, not distributed coordination.
 2. **Shipped — Provider health:** shared tracker, cancellable queue, single probe and gradual ramp.
    The five-minute request admission bound remains until step 3.
 3. **Provider pause:** add the ten-minute provider deadline and immediate quota pause as a
-   recoverable paused state. Builds on steps 1–2.
+   recoverable paused state. Builds on steps 1–2. Step 3 notes:
+   - `ReadHealth` is a display snapshot; it must not authorize a pause.
+   - Replace the five-minute outage-wait failure path with a monotonic, per-connection deadline.
+     Apply it only to waits still owned by the affected executions, not to work that has since left
+     the queue or changed provider bindings.
+   - Handle quota and billing at the classified request failure, not through health polling.
+   - For step 6, distinguish an eligible probe from a scheduled retry and define whether recovery
+     ends the 30-second warning.
 4. **Interrupt and resume:** pause the whole tree on interrupt, resume it only via the main
    session, and recover paused trees on restart. Builds on the paused state from step 3 and must
    preserve uncertain tool results and pending child reports.

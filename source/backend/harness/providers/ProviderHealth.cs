@@ -31,7 +31,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
   }
 
   // Check the known wait before the caller retracts a failed stream. Admission rechecks after retraction.
-  internal void CheckRetry(ProviderRetryPolicy retry, bool immediateFallback) {
+  internal void CheckRetry(ProviderAdmissionBudget retry, bool immediateFallback) {
     lock (gate) {
       // A replaced grant has no relevant schedule; the retry will check the new tracker.
       if (invalidated) return;
@@ -42,7 +42,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     }
   }
 
-  internal Task<Attempt> EnterAsync(Guid? agentId, ProviderRetryPolicy budget, bool isRetry,
+  internal Task<Attempt> EnterAsync(Guid? agentId, ProviderAdmissionBudget budget, bool isRetry,
       bool immediateFallback, Func<DateTimeOffset?, Task>? publishRetry, CancellationToken cancellationToken) {
     Waiter waiter;
     lock (gate) {
@@ -347,10 +347,10 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
   internal sealed class InvalidatedException : Exception;
 #pragma warning restore S3871
 
-  private sealed class Waiter(Guid? agentId, ProviderRetryPolicy budget, bool isRetry, bool immediateFallback,
+  private sealed class Waiter(Guid? agentId, ProviderAdmissionBudget budget, bool isRetry, bool immediateFallback,
       bool publishRetry, CancellationToken token) {
     internal Guid? AgentId { get; } = agentId;
-    internal ProviderRetryPolicy Budget { get; } = budget;
+    internal ProviderAdmissionBudget Budget { get; } = budget;
     internal bool IsRetry { get; } = isRetry;
     internal bool ImmediateFallback { get; } = immediateFallback;
     internal bool PublishRetry { get; } = publishRetry;

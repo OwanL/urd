@@ -60,7 +60,7 @@ internal sealed class ProviderRequests(
           && input.Any(message => message.Contents.Any(ContainsImage)) ? modelId : null;
       bool canRetract = prepared.AdditionalProperties?.TryGetValue(RetractPartialResponseProperty, out object? retract) == true
           && retract is true;
-      var retry = new ProviderRetryPolicy(retryClock);
+      var retry = new ProviderAdmissionBudget(retryClock);
       ProviderOperationException? previousFailure = null;
       while (completedState is null) {
         ProviderHealth health = await CurrentHealthAsync(expectedBinding.Id, token);
@@ -131,7 +131,7 @@ internal sealed class ProviderRequests(
   }
 
   private async Task<(ProviderState State, ProviderState Transport, ChatOptions Options)> PrepareInferenceAsync(
-      Guid id, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel, ProviderRetryPolicy retry,
+      Guid id, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel, ProviderAdmissionBudget retry,
       CancellationToken cancellationToken) {
     try {
       ProviderState state = await getCredentials(id, generation, cancellationToken);
@@ -250,9 +250,9 @@ internal sealed class ProviderRequests(
   }
 
   private static Func<DateTimeOffset?, Task>? TakeRetryStatus(ChatOptions options) {
-    if (options.AdditionalProperties is not { } properties || !properties.TryGetValue(ProviderRetryPolicy.RateLimitStatusProperty, out object? value))
+    if (options.AdditionalProperties is not { } properties || !properties.TryGetValue(ProviderAdmissionBudget.RateLimitStatusProperty, out object? value))
       return null;
-    properties.Remove(ProviderRetryPolicy.RateLimitStatusProperty);
+    properties.Remove(ProviderAdmissionBudget.RateLimitStatusProperty);
     return (Func<DateTimeOffset?, Task>)value!;
   }
 

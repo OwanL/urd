@@ -446,7 +446,7 @@ internal sealed class SessionExecution : IDisposable {
           PromptCache = request.Stamp is { } sentStamp ? (session.PromptCache, sentStamp) : null
         },
         [OpenAIInferenceClient.SessionIdProperty] = session.Id,
-        [ProviderRetryPolicy.RateLimitStatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync
+        [ProviderAdmissionBudget.RateLimitStatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync
       };
       if (socketRun is not null)
         options.AdditionalProperties[ChatGptSocketRun.PropertyName] = socketRun;

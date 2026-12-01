@@ -1,0 +1,83 @@
+.fold-turn {
+  min-width: 0;
+}
+
+.fold-turn + .fold-turn {
+  margin-top: 32px;
+}
+
+.fold-turn .message-user {
+  margin-bottom: 12px;
+}
+
+.fold-work {
+  margin-bottom: 8px;
+}
+
+.fold-work summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.fold-work summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold-work summary > .icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transform: rotate(-90deg);
+}
+
+.fold-work[open] summary > .icon {
+  transform: none;
+}
+
+.fold-work summary:hover {
+  color: var(--text-primary);
+  background: var(--surface-popover);
+}
+
+.fold-separator {
+  color: var(--text-secondary);
+}
+
+.fold-status.is-failed {
+  color: var(--danger);
+}
+
+.fold-trace {
+  margin: 2px 0 8px 11px;
+  padding: 1px 0 2px 12px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.fold-trace .message,
+.fold-trace-comment,
+.fold-trace-event {
+  margin: 6px 0;
+}
+
+.fold-trace-comment,
+.fold-trace-event {
+  color: var(--text-secondary);
+}
+
+.fold-trace-event {
+  font-size: 12px;
+}
+
+.fold-trace .tool-row-icon {
+  cursor: default;
+}

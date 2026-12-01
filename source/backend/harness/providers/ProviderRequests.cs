@@ -93,11 +93,12 @@ internal sealed class ProviderRequests(
       bool canRetract = prepared.AdditionalProperties?.TryGetValue(RetractPartialResponseProperty, out object? retract) == true
           && retract is true;
       ProviderOperationException? previousFailure = null;
+      int attemptNumber = 0;
       while (completedState is null) {
         ProviderHealth health = await CurrentHealthAsync(expectedBinding.Id, token);
         ProviderHealth.Attempt attempt;
         try {
-          attempt = await health.EnterAsync(context.SessionId, previousFailure is not null,
+          attempt = await health.EnterAsync(context.SessionId, previousFailure is not null ? attemptNumber + 1 : null,
               previousFailure?.RetrySocketOnHttps == true,
               previousFailure?.Failure == ProviderFailure.RateLimited ? publishRetry : null, token);
         } catch (ProviderHealth.InvalidatedException) {
@@ -116,6 +117,7 @@ internal sealed class ProviderRequests(
         ProviderOperationException? rejected;
         bool observed = false;
         bool hasNativeProgress = transport.Connection.Api == LlmApi.AnthropicMessages;
+        attemptNumber++;
         await using (var stream = ObserveInference(transport, input, wireOptions, context, attempt).GetAsyncEnumerator(token)) {
           var read = await ReadUpdateAsync(stream, state, imageModel, token);
           while (read.HasUpdate) {

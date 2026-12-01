@@ -21,16 +21,24 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
   private ITimer? wakeTimer;
   private int backoffSeconds = 1, inFlight, recoveryLimit;
   private bool probeInFlight, recoverySuccess, invalidated;
-  private long rampStarted, recoveryStage;
+  private long downStarted, rampStarted, recoveryStage;
 
   internal ProviderHealthSnapshot Read() {
     lock (gate) {
+      long now = clock.GetTimestamp();
       bool probeAvailable = state == ProviderHealthState.Down && !probeInFlight;
-      bool probeEligible = probeAvailable && RetryDelay(clock.GetTimestamp()) == TimeSpan.Zero;
+      bool probeEligible = probeAvailable && RetryDelay(now) == TimeSpan.Zero;
+      var failure = downSince is not null || waiting.Any(waiter => waiter.IsRetry) ? lastFailure : null;
       return new(state, downSince, lastUsefulProgressAt,
           probeAvailable && !probeEligible ? retrySchedule.At : null,
-          downSince is null ? null : lastFailure?.Reason, downSince is null ? null : lastFailure?.HttpStatus,
-          waiting.Count, waitingByAgent?.ToImmutableDictionary() ?? ImmutableDictionary<Guid, int>.Empty, probeEligible);
+          failure?.Reason, failure?.HttpStatus,
+          waiting.Count, waitingByAgent?.ToImmutableDictionary() ?? ImmutableDictionary<Guid, int>.Empty, probeEligible) {
+        ContinuousDownTime = state == ProviderHealthState.Down ? clock.GetElapsedTime(downStarted, now) : TimeSpan.Zero,
+        QueuedRetryAt = ScheduledRetryAt(now),
+        OutagePauseAt = waiting.Count != 0 && OutageDelay(now) is { } delay ? AtUtc(delay) : null,
+        Waiters = waiting.Where(waiter => waiter.AgentId is not null)
+            .Select(waiter => new ProviderHealthWait(waiter.AgentId!.Value, waiter.RetryAttempt)).ToImmutableArray()
+      };
     }
   }
 
@@ -40,8 +48,9 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       return !invalidated && state == ProviderHealthState.Down;
   }
 
-  internal Task<Attempt> EnterAsync(Guid? agentId, bool isRetry,
+  internal Task<Attempt> EnterAsync(Guid? agentId, int? retryAttempt,
       bool immediateFallback, Func<DateTimeOffset?, Task>? publishRetry, CancellationToken cancellationToken) {
+    bool isRetry = retryAttempt is not null;
     Waiter waiter;
     lock (gate) {
       cancellationToken.ThrowIfCancellationRequested();
@@ -58,7 +67,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       if (AdmissionDelay(now, isRetry, immediateFallback) == TimeSpan.Zero)
         return Task.FromResult(Admit());
 
-      waiter = new(agentId, isRetry, immediateFallback, publishRetry is not null, cancellationToken);
+      waiter = new(agentId, retryAttempt, immediateFallback, publishRetry is not null, cancellationToken);
       waiter.Node = waiting.AddLast(waiter);
       if (agentId is { } id) {
         waitingByAgent ??= [];
@@ -244,8 +253,11 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
         ScheduleRetry(now, failure, backoff: false);
         return;
       }
-      downSince = clock.GetUtcNow();
       recentFailures.Clear();
+    }
+    if (state != ProviderHealthState.Down) {
+      downSince = clock.GetUtcNow();
+      downStarted = now;
     }
     bool newBackoff = state != ProviderHealthState.Down || probe;
     state = ProviderHealthState.Down;
@@ -362,10 +374,11 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
   }
 #pragma warning restore S3871
 
-  private sealed class Waiter(Guid? agentId, bool isRetry, bool immediateFallback,
+  private sealed class Waiter(Guid? agentId, int? retryAttempt, bool immediateFallback,
       bool publishRetry, CancellationToken token) {
     internal Guid? AgentId { get; } = agentId;
-    internal bool IsRetry { get; } = isRetry;
+    internal int? RetryAttempt { get; } = retryAttempt;
+    internal bool IsRetry => RetryAttempt is not null;
     internal bool ImmediateFallback { get; } = immediateFallback;
     internal bool PublishRetry { get; } = publishRetry;
     internal CancellationToken Token { get; } = token;

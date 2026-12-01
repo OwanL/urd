@@ -2,13 +2,15 @@ using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Http.Features;
 using Urd.Core.Providers;
 using Urd.Core.Preferences;
+using Urd.Core.Storage;
 using static Urd.Server.HttpRouteHelpers;
 
 namespace Urd.Server;
 
 // Exposes provider management without starting work on offline reads or returning credentials.
 internal static class ProviderRoutes {
-  internal static void MapProviders(this IEndpointRouteBuilder app, ProviderManager providers, PreferenceManager preferences) {
+  internal static void MapProviders(this IEndpointRouteBuilder app, ProviderManager providers, PreferenceManager preferences,
+      UrdStore store) {
     RouteGroupBuilder routes = app.MapGroup("/api/providers");
     routes.AddEndpointFilter<JsonRequestFilter>();
     routes.AddRouteExceptionFilter(RouteExceptionPolicy.MissingKey | RouteExceptionPolicy.StorageAndShutdown
@@ -17,6 +19,8 @@ internal static class ProviderRoutes {
     routes.MapGet("", (Delegate)(async (HttpContext http) => Results.Ok(await providers.ListAsync(http.RequestAborted))));
     routes.MapGet("/available", (Delegate)(async (HttpContext http) =>
         Results.Ok(await providers.ListAvailableAsync(http.RequestAborted))));
+    routes.MapGet("/health", (Delegate)((HttpContext http) => ProviderHealthRead.ReadAsync(providers, store.Sessions,
+        http.RequestAborted)));
     routes.MapPost("/openai", (Delegate)((HttpContext http) => AddAsync(http, providers.AddOpenAIAsync)));
     routes.MapPost("/chatgpt", (Delegate)((HttpContext http) => AddAsync(http, providers.AddChatGptAsync)));
     routes.MapPost("/github-copilot", (Delegate)((HttpContext http) => AddAsync(http, providers.AddGitHubCopilotAsync)));

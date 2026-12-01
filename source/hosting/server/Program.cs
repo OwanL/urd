@@ -269,7 +269,7 @@ internal static class Program {
     app.MapEvents(manager, eventHub);
     if (markdown is not null)
       app.MapMarkdown(manager, eventHub, markdown);
-    app.MapProviders(providers, preferences);
+    app.MapProviders(providers, preferences, store);
     app.MapPreferences(preferences, manager, store);
     app.MapSetup(store);
     app.MapUsage(store, manager);

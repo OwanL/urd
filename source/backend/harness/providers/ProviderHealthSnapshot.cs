@@ -4,9 +4,17 @@ namespace Urd.Core.Providers;
 public sealed record ProviderHealthSnapshot(ProviderHealthState State, DateTimeOffset? DownSince,
     DateTimeOffset? LastUsefulProgressAt, DateTimeOffset? NextProbeAt, ProviderFailure? Reason, int? HttpStatus,
     int WaitingCount, IReadOnlyDictionary<Guid, int> WaitingByAgent, bool ProbeEligible = false) {
+  internal TimeSpan ContinuousDownTime { get; init; }
+  internal DateTimeOffset? QueuedRetryAt { get; init; }
+  internal DateTimeOffset? OutagePauseAt { get; init; }
+  internal IReadOnlyList<ProviderHealthWait> Waiters { get; init; } = [];
+
   internal static ProviderHealthSnapshot Empty { get; } = new(ProviderHealthState.Healthy, null, null, null, null,
       null, 0, System.Collections.Immutable.ImmutableDictionary<Guid, int>.Empty);
 }
+
+// A queued request's attributed agent and, for actual retries, the next attempt number.
+internal readonly record struct ProviderHealthWait(Guid AgentId, int? RetryAttempt);
 
 // Recovering still limits admissions; only Down requires a probe.
 public enum ProviderHealthState { Healthy, Down, Recovering }

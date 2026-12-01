@@ -153,7 +153,7 @@ internal sealed class SessionEventPage : IDisposable {
         queue.Enqueue(new SessionSseEvent("status", change.SessionId,
             new {
               session = change.SessionId, boot, version = change.Version, status, title = change.Title,
-              hasPendingUserQuestion = change.HasPendingUserQuestion
+              hasPendingUserQuestion = change.HasPendingUserQuestion, pauses = change.Pauses
             }));
       } else if (registration.Watched) {
         queue.Enqueue(new SessionSseEvent("change", change.SessionId,

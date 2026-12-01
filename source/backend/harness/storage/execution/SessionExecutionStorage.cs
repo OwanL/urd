@@ -9,7 +9,7 @@ namespace Urd.Core.Storage;
 
 // Creates execution requests and retains stop and settlement facts. The caller joins request cleanup first.
 internal sealed class SessionExecutionStorage(Database database, ToolResultCodec toolResults,
-    AuxiliaryConversationStorage auxiliaryConversations, UserMessageStorage userMessages) {
+    AuxiliaryConversationStorage auxiliaryConversations, UserMessageStorage userMessages, LlmResponseStorage responses) {
   // A first-presented agent question is written into the request it is claimed by. A waking
   // question may create the request on its own; otherwise it rides along with other ready work.
   internal LlmRequest? CreateNextRequest(ExecutionIdentity execution, Guid? requestId = null,
@@ -82,6 +82,19 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         execution.SessionId, execution.HistoryRevision, execution.ExecutionId, requestId);
     return new LlmRequest(requestId, context.ReadMessages(), context, ReadClaimStamp(transaction, execution));
   }
+
+  internal LlmRequest? ReadInterruptedRequest(ExecutionIdentity execution) => database.Read<LlmRequest?>(transaction => {
+    Guid? requestId = ReadOpenRequest(transaction, execution.ExecutionId);
+    if (requestId is not { } id)
+      return null;
+    ModelHistory context = new LlmContextReader(database, toolResults).ReadContext(transaction,
+        execution.SessionId, execution.HistoryRevision, execution.ExecutionId, id);
+    return new(id, context.ReadMessages(), context, ReadClaimStamp(transaction, execution));
+  });
+
+  private Guid? ReadOpenRequest(SqliteTransaction transaction, Guid runId) => database.QuerySingleOrDefault<Guid?>(transaction,
+      "SELECT request_id FROM execution_requests WHERE run_id = $run AND outcome IS NULL ORDER BY request_index DESC LIMIT 1;",
+      row => row.Guid("request_id"), ("$run", runId));
 
   // The context stamp claimed at request creation: the latest compaction boundary and every
   // continuation omission applying to this run's tail. Requests send it to their tool calls so
@@ -172,8 +185,14 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       if (receipt.Status == StopStatus.Settled)
         return receipt;
 
-      if (!ownsExecution)
-        return new StopReceipt(executionId, StopStatus.Unavailable);
+      if (!ownsExecution) {
+        // Only a primary's durable pause proves this unowned run is a resumable checkpoint.
+        ExecutionIdentity[] tree = ReadOwnedTree(transaction, sessionId, executionId, requirePause: true);
+        if (tree.Length == 0)
+          return new StopReceipt(executionId, StopStatus.Unavailable);
+        CancelSavedTree(transaction, tree);
+        return receipt;
+      }
 
       database.Execute(transaction, $"""
         UPDATE execution_runs SET stopping = 1
@@ -200,93 +219,123 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     if (!Enum.IsDefined(driverOutcome))
       throw new ArgumentOutOfRangeException(nameof(driverOutcome));
 
-    return database.Write<(SessionExecutionResult?, QueuedInputStart?)>(transaction => {
-      RunFinishState? state = database.QuerySingleOrDefault(transaction, $"""
-        SELECT r.outcome, r.stopping,
-            (SELECT q.outcome FROM execution_requests q WHERE q.run_id = r.run_id
-                ORDER BY q.request_index DESC LIMIT 1) AS last_outcome,
-            (EXISTS (SELECT 1 FROM execution_inputs i WHERE i.run_id = r.run_id AND i.request_id IS NULL AND i.outcome IS NULL)
-                OR EXISTS (SELECT 1 FROM execution_tool_completions c WHERE c.session_id = r.session_id
-                    AND c.history_revision = r.history_revision AND c.claimed_request_id IS NULL)) AS pending_inputs,
-            EXISTS (SELECT 1 FROM execution_tools t WHERE t.run_id = r.run_id
-                AND (t.outcome IS NULL OR t.result_json IS NULL)) AS missing_results,
-            EXISTS (SELECT 1 FROM auxiliary_conversations c WHERE c.run_id = r.run_id AND (
-                EXISTS (SELECT 1 FROM auxiliary_requests q
-                    WHERE q.conversation_id = c.conversation_id AND q.outcome IS NULL)
-                OR EXISTS (SELECT 1 FROM auxiliary_tools t
-                    WHERE t.conversation_id = c.conversation_id AND t.result_json IS NULL))) AS auxiliary_work_pending,
-            EXISTS (SELECT 1 FROM execution_tools t JOIN execution_requests q ON q.request_id = t.request_id
-                WHERE q.run_id = r.run_id AND q.request_index =
-                    (SELECT MAX(request_index) FROM execution_requests WHERE run_id = r.run_id)) AS needs_tool_continuation,
-            r.kind = $compaction AS is_compaction,
-            COALESCE((SELECT substr(q.error, 1, 1024) FROM execution_requests q
-                WHERE q.run_id = r.run_id AND q.outcome = {(int)ExecutionOutcome.Failed}
-                ORDER BY q.request_index DESC LIMIT 1), substr(r.error, 1, 1024)) AS error,
-            r.working_started_at
-        FROM execution_runs r WHERE r.session_id = $session AND r.run_id = $run AND r.queued_after_compaction IS NULL;
-        """, row => new RunFinishState((ExecutionOutcome?)row.NullableInt("outcome"), row.Bool("stopping"),
-          (ExecutionOutcome?)row.NullableInt("last_outcome"), row.Bool("pending_inputs"), row.Bool("missing_results"),
-          row.Bool("needs_tool_continuation"), row.Bool("auxiliary_work_pending"), row.Bool("is_compaction"),
-          row.NullableString("error"), row.NullableTimestamp("working_started_at")),
-        ("$session", sessionId), ("$run", executionId), ("$compaction", (int)ExecutionRunKind.Compaction));
-      if (ChooseFinalOutcome(state, driverOutcome) is not { } settlement)
-        return default;
+    return database.Write(transaction => Finish(transaction, sessionId, executionId, driverOutcome, canStartQueuedInput));
+  }
 
-      var result = new SessionExecutionResult(executionId, settlement.Outcome, settlement.Error);
-      if (settlement.AlreadySettled)
-        return (result, null);
+  private (SessionExecutionResult?, QueuedInputStart?) Finish(SqliteTransaction transaction, Guid sessionId, Guid executionId,
+      ExecutionOutcome driverOutcome, bool canStartQueuedInput, bool cancelSavedChildren = true) {
+    RunFinishState? state = database.QuerySingleOrDefault(transaction, $"""
+      SELECT r.outcome, r.stopping,
+          (SELECT q.outcome FROM execution_requests q WHERE q.run_id = r.run_id
+              ORDER BY q.request_index DESC LIMIT 1) AS last_outcome,
+          (EXISTS (SELECT 1 FROM execution_inputs i WHERE i.run_id = r.run_id AND i.request_id IS NULL AND i.outcome IS NULL)
+              OR EXISTS (SELECT 1 FROM execution_tool_completions c WHERE c.session_id = r.session_id
+                  AND c.history_revision = r.history_revision AND c.claimed_request_id IS NULL)) AS pending_inputs,
+          EXISTS (SELECT 1 FROM execution_tools t WHERE t.run_id = r.run_id
+              AND (t.outcome IS NULL OR t.result_json IS NULL)) AS missing_results,
+          EXISTS (SELECT 1 FROM auxiliary_conversations c WHERE c.run_id = r.run_id AND (
+              EXISTS (SELECT 1 FROM auxiliary_requests q
+                  WHERE q.conversation_id = c.conversation_id AND q.outcome IS NULL)
+              OR EXISTS (SELECT 1 FROM auxiliary_tools t
+                  WHERE t.conversation_id = c.conversation_id AND t.result_json IS NULL))) AS auxiliary_work_pending,
+          EXISTS (SELECT 1 FROM execution_tools t JOIN execution_requests q ON q.request_id = t.request_id
+              WHERE q.run_id = r.run_id AND q.request_index =
+                  (SELECT MAX(request_index) FROM execution_requests WHERE run_id = r.run_id)) AS needs_tool_continuation,
+          r.kind = $compaction AS is_compaction,
+          COALESCE((SELECT substr(q.error, 1, 1024) FROM execution_requests q
+              WHERE q.run_id = r.run_id AND q.outcome = {(int)ExecutionOutcome.Failed}
+              ORDER BY q.request_index DESC LIMIT 1), substr(r.error, 1, 1024)) AS error,
+          r.working_started_at
+      FROM execution_runs r WHERE r.session_id = $session AND r.run_id = $run AND r.queued_after_compaction IS NULL;
+      """, row => new RunFinishState((ExecutionOutcome?)row.NullableInt("outcome"), row.Bool("stopping"),
+        (ExecutionOutcome?)row.NullableInt("last_outcome"), row.Bool("pending_inputs"), row.Bool("missing_results"),
+        row.Bool("needs_tool_continuation"), row.Bool("auxiliary_work_pending"), row.Bool("is_compaction"),
+        row.NullableString("error"), row.NullableTimestamp("working_started_at")),
+      ("$session", sessionId), ("$run", executionId), ("$compaction", (int)ExecutionRunKind.Compaction));
+    if (ChooseFinalOutcome(state, driverOutcome) is not { } settlement)
+      return default;
 
-      auxiliaryConversations.Retire(transaction, executionId, settlement.Outcome);
-      TimeSpan elapsed = settlement.StartedAt is { } startedAt
-          ? DateTimeOffset.UtcNow - startedAt : TimeSpan.Zero;
-      bool unknownDuration = settlement.StartedAt is null || elapsed < TimeSpan.Zero;
-      long elapsedMilliseconds = elapsed > TimeSpan.Zero ? (long)elapsed.TotalMilliseconds : 0L;
-      int updatedSessionCount = database.Execute(transaction, """
-        UPDATE sessions SET completed_working_ms = completed_working_ms + $elapsed,
-            working_time_incomplete = CASE WHEN $unknown = 1 THEN 1 ELSE working_time_incomplete END
-        WHERE session_id = $session AND EXISTS (SELECT 1 FROM execution_runs
-            WHERE session_id = $session AND run_id = $run AND outcome IS NULL);
-        """, ("$session", sessionId), ("$run", executionId), ("$elapsed", elapsedMilliseconds),
-          ("$unknown", unknownDuration ? 1 : 0));
-      if (updatedSessionCount != 1)
-        throw new InvalidOperationException("The active execution working-time interval could not be settled.");
+    var result = new SessionExecutionResult(executionId, settlement.Outcome, settlement.Error);
+    if (settlement.AlreadySettled)
+      return (result, null);
 
-      database.Execute(transaction, $"""
-        UPDATE execution_tool_completions SET claimed_request_id = NULL WHERE claimed_request_id IN (
-            SELECT request_id FROM execution_requests WHERE run_id = $run AND attempt = 1);
-        UPDATE execution_messages SET end_chunk_index = (
-            SELECT next_chunk_index FROM execution_requests q WHERE q.request_id = execution_messages.request_id)
-        WHERE run_id = $run AND role = {(int)TranscriptEntryKind.Text} AND end_chunk_index IS NULL;
-        UPDATE execution_requests SET outcome = $outcome WHERE run_id = $run AND outcome IS NULL;
-        UPDATE execution_inputs SET outcome = $outcome,
-            not_sent = CASE WHEN provenance <> $agentQuestion AND (request_id IS NULL OR EXISTS (
-                SELECT 1 FROM execution_requests q WHERE q.request_id = execution_inputs.request_id AND q.attempt = 1))
-                AND NOT EXISTS (SELECT 1 FROM execution_messages m WHERE m.run_id = execution_inputs.run_id
-                    AND m.role = {(int)TranscriptEntryKind.User} AND m.input_id = execution_inputs.input_id) THEN 1 ELSE 0 END
-        WHERE run_id = $run AND outcome IS NULL;
-        UPDATE execution_tools SET outcome = $toolOutcome, interrupted = 1,
-            error = CASE WHEN started = 0 THEN 'Tool was not executed.' ELSE 'Tool result unavailable; effects may have occurred.' END,
-            result_json = CASE WHEN started = 0 THEN $unstartedResult ELSE $unknownResult END,
-            ended_at = CASE WHEN started = 1 THEN $ended ELSE NULL END
-        WHERE run_id = $run AND result_json IS NULL;
-        UPDATE execution_runs SET outcome = $outcome, working_started_at = NULL
-        WHERE session_id = $session AND run_id = $run;
-        """,
-          ("$session", sessionId), ("$run", executionId), ("$outcome", (int)settlement.Outcome),
-          ("$agentQuestion", (int)InputProvenance.AgentQuestion),
-          ("$ended", StorageText.UtcTimestamp()),
-          ("$unstartedResult", toolResults.Error("Tool was not executed.")),
-          ("$unknownResult", toolResults.Error("Tool result unavailable; effects may have occurred.")),
-          ("$toolOutcome", (int)(settlement.Outcome == ExecutionOutcome.Cancelled
-              ? ExecutionOutcome.Cancelled : ExecutionOutcome.Failed)));
-      QueueMissingCompletions(transaction, executionId);
-      long revision = database.Scalar<long>(transaction,
-          "SELECT history_revision FROM execution_runs WHERE run_id = $run;", ("$run", executionId));
-      PublishCompletions(transaction, sessionId, revision);
-      QueuedInputStart? next = state!.IsCompaction
-          ? SettleCompactionQueue(transaction, executionId, settlement.Outcome, canStartQueuedInput) : null;
-      return (result, next);
-    });
+    // Cleanup joined the live tree. A cold resume may have been stopped before all saved
+    // children acquired drivers. Retire what is still owned before settling the parent call.
+    if (cancelSavedChildren && settlement.Outcome != ExecutionOutcome.Completed)
+      CancelSavedTree(transaction, ReadOwnedTree(transaction, sessionId, executionId).Skip(1));
+
+    auxiliaryConversations.Retire(transaction, executionId, settlement.Outcome);
+    TimeSpan elapsed = settlement.StartedAt is { } startedAt
+        ? DateTimeOffset.UtcNow - startedAt : TimeSpan.Zero;
+    bool unknownDuration = settlement.StartedAt is null || elapsed < TimeSpan.Zero;
+    long elapsedMilliseconds = elapsed > TimeSpan.Zero ? (long)elapsed.TotalMilliseconds : 0L;
+    int updatedSessionCount = database.Execute(transaction, """
+      UPDATE sessions SET completed_working_ms = completed_working_ms + $elapsed,
+          working_time_incomplete = CASE WHEN $unknown = 1 THEN 1 ELSE working_time_incomplete END
+      WHERE session_id = $session AND EXISTS (SELECT 1 FROM execution_runs
+          WHERE session_id = $session AND run_id = $run AND outcome IS NULL);
+      """, ("$session", sessionId), ("$run", executionId), ("$elapsed", elapsedMilliseconds),
+        ("$unknown", unknownDuration ? 1 : 0));
+    if (updatedSessionCount != 1)
+      throw new InvalidOperationException("The active execution working-time interval could not be settled.");
+
+    database.Execute(transaction, $"""
+      UPDATE execution_tool_completions SET claimed_request_id = NULL WHERE claimed_request_id IN (
+          SELECT request_id FROM execution_requests WHERE run_id = $run AND attempt = 1);
+      UPDATE execution_messages SET end_chunk_index = (
+          SELECT next_chunk_index FROM execution_requests q WHERE q.request_id = execution_messages.request_id)
+      WHERE run_id = $run AND role = {(int)TranscriptEntryKind.Text} AND end_chunk_index IS NULL;
+      UPDATE execution_requests SET outcome = $outcome WHERE run_id = $run AND outcome IS NULL;
+      UPDATE execution_inputs SET outcome = $outcome,
+          not_sent = CASE WHEN provenance <> $agentQuestion AND (request_id IS NULL OR EXISTS (
+              SELECT 1 FROM execution_requests q WHERE q.request_id = execution_inputs.request_id AND q.attempt = 1))
+              AND NOT EXISTS (SELECT 1 FROM execution_messages m WHERE m.run_id = execution_inputs.run_id
+                  AND m.role = {(int)TranscriptEntryKind.User} AND m.input_id = execution_inputs.input_id) THEN 1 ELSE 0 END
+      WHERE run_id = $run AND outcome IS NULL;
+      UPDATE execution_tools SET outcome = $toolOutcome, interrupted = 1,
+          error = CASE WHEN started = 0 THEN 'Tool was not executed.' ELSE 'Tool result unavailable; effects may have occurred.' END,
+          result_json = CASE WHEN started = 0 THEN $unstartedResult ELSE $unknownResult END,
+          ended_at = CASE WHEN started = 1 THEN $ended ELSE NULL END
+      WHERE run_id = $run AND result_json IS NULL;
+      DELETE FROM execution_pauses WHERE run_id = $run;
+      UPDATE execution_runs SET outcome = $outcome, working_started_at = NULL
+      WHERE session_id = $session AND run_id = $run;
+      """,
+        ("$session", sessionId), ("$run", executionId), ("$outcome", (int)settlement.Outcome),
+        ("$agentQuestion", (int)InputProvenance.AgentQuestion),
+        ("$ended", StorageText.UtcTimestamp()),
+        ("$unstartedResult", toolResults.Error("Tool was not executed.")),
+        ("$unknownResult", toolResults.Error("Tool result unavailable; effects may have occurred.")),
+        ("$toolOutcome", (int)(settlement.Outcome == ExecutionOutcome.Cancelled
+            ? ExecutionOutcome.Cancelled : ExecutionOutcome.Failed)));
+    QueueMissingCompletions(transaction, executionId);
+    long revision = database.Scalar<long>(transaction,
+        "SELECT history_revision FROM execution_runs WHERE run_id = $run;", ("$run", executionId));
+    PublishCompletions(transaction, sessionId, revision);
+    QueuedInputStart? next = state!.IsCompaction
+        ? SettleCompactionQueue(transaction, executionId, settlement.Outcome, canStartQueuedInput) : null;
+    return (result, next);
+  }
+
+  private ExecutionIdentity[] ReadOwnedTree(SqliteTransaction transaction, Guid sessionId, Guid runId,
+      bool requirePause = false) => database.Query(transaction, $"""
+      WITH RECURSIVE tree(run_id, session_id, history_revision, depth) AS (
+          SELECT r.run_id, r.session_id, r.history_revision, 0 FROM execution_runs r
+          WHERE r.session_id = $session AND r.run_id = $run AND r.outcome IS NULL AND r.queued_after_compaction IS NULL
+              AND ($requirePause = 0 OR EXISTS (SELECT 1 FROM execution_pauses p WHERE p.primary_session_id = $session))
+          UNION ALL
+          SELECT r.run_id, r.session_id, r.history_revision, parent.depth + 1
+          FROM tree parent {ExecutionPauseStorage.ChildEdges} WHERE r.outcome IS NULL
+      ) SELECT run_id, session_id, history_revision FROM tree ORDER BY depth;
+      """, ReadIdentity, ("$session", sessionId), ("$run", runId), ("$requirePause", requirePause)).ToArray();
+
+  private void CancelSavedTree(SqliteTransaction transaction, IEnumerable<ExecutionIdentity> tree) {
+    foreach (ExecutionIdentity run in tree.Reverse()) {
+      var (saved, _) = Finish(transaction, run.SessionId, run.ExecutionId, ExecutionOutcome.Cancelled,
+          canStartQueuedInput: false, cancelSavedChildren: false);
+      if (saved is not { Outcome: ExecutionOutcome.Cancelled })
+        throw new InvalidOperationException("The saved execution could not be cancelled.");
+    }
   }
 
   // Compaction and the handoff commit together: there is never an idle gap that can admit other work.
@@ -317,17 +366,20 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
   // alone never changes history or restarts work. Completed facts remain untouched.
   internal void RecoverInterruptedExecutions() {
     database.Write(transaction => {
-      var interrupted = database.Query(transaction,
-          """
-          SELECT run_id, session_id, history_revision FROM execution_runs
-          WHERE outcome IS NULL AND queued_after_compaction IS NULL
-          UNION ALL
-          SELECT run_id, session_id, history_revision FROM execution_runs
-          WHERE outcome IS NULL AND queued_after_compaction IS NOT NULL;
-          """,
-          row => (RunId: row.Guid("run_id"), SessionId: row.Guid("session_id"), Revision: row.Long("history_revision")));
+      var preserved = database.Query(transaction, $"""
+          {ExecutionPauseStorage.PausedTree}
+          SELECT r.run_id, r.session_id, r.history_revision FROM execution_runs r JOIN tree ON r.run_id = tree.run_id;
+          """, ReadIdentity);
+      var preservedIds = preserved.Select(run => run.ExecutionId).ToHashSet();
+      foreach (var run in preserved)
+        RecoverPausedExecution(transaction, run);
 
-      foreach (var run in interrupted) {
+      var interrupted = database.Query(transaction, """
+          SELECT run_id, session_id, history_revision, queued_after_compaction FROM execution_runs WHERE outcome IS NULL;
+          """, row => (Run: ReadIdentity(row), QueuedAfter: row.NullableGuid("queued_after_compaction")));
+      foreach (var (run, queuedAfter) in interrupted) {
+        if (preservedIds.Contains(queuedAfter ?? run.ExecutionId))
+          continue;
         database.Execute(transaction, $"""
           UPDATE execution_tool_completions SET claimed_request_id = NULL WHERE claimed_request_id IN (
               SELECT request_id FROM execution_requests WHERE run_id = $run AND attempt = 1);
@@ -347,9 +399,10 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
               ended_at = CASE WHEN started = 1 THEN $ended ELSE NULL END
           WHERE run_id = $run AND result_json IS NULL;
           UPDATE sessions SET working_time_incomplete = 1 WHERE session_id = $session;
+          DELETE FROM execution_pauses WHERE run_id = $run;
           UPDATE execution_runs SET outcome = $failed, working_started_at = NULL, queued_after_compaction = NULL
           WHERE run_id = $run;
-          """, ("$run", run.RunId), ("$session", run.SessionId), ("$failed", (int)ExecutionOutcome.Failed),
+          """, ("$run", run.ExecutionId), ("$session", run.SessionId), ("$failed", (int)ExecutionOutcome.Failed),
             ("$agentQuestion", (int)InputProvenance.AgentQuestion),
             ("$unstarted", "Interrupted before tool execution; tool was not executed."),
             ("$unknown", "Tool execution interrupted; effects may have occurred. Do not automatically retry."),
@@ -357,12 +410,46 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
             ("$unknownResult", toolResults.Error("Tool execution interrupted; effects may have occurred. Do not automatically retry.")),
             ("$ask", "ask_agent"), ("$askInterrupted", AskInterrupted), ("$askInterruptedResult", toolResults.Error(AskInterrupted)),
             ("$ended", StorageText.UtcTimestamp()));
-        auxiliaryConversations.Retire(transaction, run.RunId, ExecutionOutcome.Failed);
-        QueueMissingCompletions(transaction, run.RunId);
-        PublishCompletions(transaction, run.SessionId, run.Revision);
+        auxiliaryConversations.Retire(transaction, run.ExecutionId, ExecutionOutcome.Failed);
+        QueueMissingCompletions(transaction, run.ExecutionId);
+        PublishCompletions(transaction, run.SessionId, run.HistoryRevision);
       }
       return true;
     });
+  }
+
+  private static ExecutionIdentity ReadIdentity(SqliteDataReader row) =>
+      new(row.Guid("session_id"), row.Guid("run_id"), row.Long("history_revision"));
+
+  private void RecoverPausedExecution(SqliteTransaction transaction, ExecutionIdentity run) {
+    if (ReadOpenRequest(transaction, run.ExecutionId) is { } request
+        && !responses.DiscardProvisionalResponse(transaction, run, request).Accepted)
+      throw new InvalidOperationException("Could not retract the interrupted provider response.");
+
+    // Keep the owning calls of existing children pending, including a child that committed its
+    // report just before the process exited. Other unknown effects are recorded, never replayed.
+    const string unstarted = "Interrupted before tool execution; tool was not executed.";
+    const string unknown = "Tool execution interrupted; effects may have occurred. Do not automatically retry.";
+    database.Execute(transaction, $$"""
+      UPDATE execution_tools SET outcome = $failed, interrupted = 1,
+          error = CASE WHEN started = 0 THEN $unstarted WHEN name = 'ask_agent' THEN $ask ELSE $unknown END,
+          result_json = CASE WHEN started = 0 THEN $unstartedResult
+              WHEN name = 'ask_agent' THEN $askResult ELSE $unknownResult END,
+          ended_at = CASE WHEN started = 1 THEN $ended ELSE NULL END
+      WHERE run_id = $run AND result_json IS NULL AND NOT EXISTS (
+          SELECT 1 FROM execution_runs parent {{ExecutionPauseStorage.ChildEdges}}
+          WHERE parent.run_id = $run AND tool.request_id = execution_tools.request_id
+              AND tool.call_id = execution_tools.call_id);
+      UPDATE sessions SET working_time_incomplete = 1 WHERE session_id = $session AND EXISTS (
+          SELECT 1 FROM execution_runs WHERE run_id = $run AND working_started_at IS NOT NULL);
+      UPDATE execution_runs SET working_started_at = NULL WHERE run_id = $run;
+      """, ExecutionSql.Parameters(run, ("$failed", (int)ExecutionOutcome.Failed), ("$ended", StorageText.UtcTimestamp()),
+        ("$unstarted", unstarted), ("$unstartedResult", toolResults.Error(unstarted)),
+        ("$unknown", unknown), ("$unknownResult", toolResults.Error(unknown)),
+        ("$ask", AskInterrupted), ("$askResult", toolResults.Error(AskInterrupted))));
+    auxiliaryConversations.Retire(transaction, run.ExecutionId, ExecutionOutcome.Failed, restarting: true);
+    QueueMissingCompletions(transaction, run.ExecutionId);
+    PublishCompletions(transaction, run.SessionId, run.HistoryRevision);
   }
 
   // Questions are in-memory only, so a restart discards every outstanding ask and its question.

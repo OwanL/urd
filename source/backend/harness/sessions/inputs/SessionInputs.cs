@@ -48,15 +48,27 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     ContinuationReceipt? receipt;
     using (await sessionLock.AcquireAsync()) {
       session.ThrowIfClosed();
-      var admission = session.WriteToStore(() => store.Continuations.Start(session.Id, session.HistoryRevision, submission,
-          session.CanStartWork && session.CurrentExecution is null));
+      var (admission, _, resumed, recovery) = session.WriteToStore(() => store.Pauses.Admit(session.Id,
+          session.CurrentExecution is not null, (transaction, cold, paused) => {
+            SessionExecutionDriver? current = session.CurrentExecution;
+            Guid? resumable = paused && current?.IsStopping != true ? current?.ExecutionId ?? cold?.Id : null;
+            var decision = store.Continuations.Start(transaction, session.Id, session.HistoryRevision, submission,
+                session.CanStartWork && (current is null || resumable is not null), resumable);
+            return (decision, decision?.New == true);
+          }));
       if (admission is null)
         return null;
 
       receipt = admission.Value.Receipt;
       if (admission.Value.New) {
-        executionStart = session.StartExecutionAfterUnlock(receipt.ExecutionId, submission.LlmSelection!);
-        session.PublishChange();
+        if (recovery is not null)
+          executionStart = session.RestoreExecutionAfterUnlock(recovery);
+        else if (!resumed)
+          executionStart = session.StartExecutionAfterUnlock(receipt.ExecutionId, submission.LlmSelection!);
+        if (resumed)
+          session.RefreshPauses();
+        else
+          session.PublishChange();
       }
     }
 
@@ -73,18 +85,25 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     UserMessageReceipt receipt;
     using (await sessionLock.AcquireAsync()) {
       session.ThrowIfClosed();
-      (receipt, bool newlyAccepted) = session.WriteToStore(
-          () => store.UserMessages.Submit(session.Id, session.HistoryRevision, submission, session.IsAcceptingWork, Guid.NewGuid(), session.CurrentExecution?.ExecutionId));
+      (receipt, bool newlyAccepted, bool resumed, var recovery) = session.WriteToStore(() => store.Pauses.Admit(session.Id,
+          session.CurrentExecution is not null, (transaction, cold, _) =>
+              store.UserMessages.Submit(transaction, session.Id, session.HistoryRevision, submission, session.IsAcceptingWork,
+                  Guid.NewGuid(), session.CurrentExecution?.ExecutionId ?? cold?.Id)));
       if (receipt.Acceptance == MessageAcceptance.Accepted)
         session.MarkAcceptedInput();
 
       // Steering wakes the owned execution; a prompt queued behind compaction waits for settlement.
       if (newlyAccepted) {
-        if (session.CurrentExecution is null)
+        if (recovery is not null)
+          executionStart = session.RestoreExecutionAfterUnlock(recovery);
+        else if (session.CurrentExecution is null)
           executionStart = session.StartExecutionAfterUnlock(receipt.ExecutionId!.Value, receipt.Submission.LlmSelection!);
         else if (session.CurrentExecution.ExecutionId == receipt.ExecutionId)
           session.CurrentExecution.Wake();
-        session.PublishChange();
+        if (resumed)
+          session.RefreshPauses();
+        else
+          session.PublishChange();
       }
     }
 

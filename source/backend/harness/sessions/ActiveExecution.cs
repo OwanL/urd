@@ -21,7 +21,8 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
 
   // Caller holds the session lock; the start signal is released after admission unlocks.
   internal TaskCompletionSource Register(Guid executionId, LlmSelection selection,
-      ManualCompactionRequest? compaction = null, LlmRequest? firstRequest = null, string? compactionSkipReason = null) {
+      ManualCompactionRequest? compaction = null, LlmRequest? firstRequest = null, string? compactionSkipReason = null,
+      bool recovering = false) {
     var executionStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var identity = new ExecutionIdentity(session.Id, executionId, session.HistoryRevision);
     var recorder = new SessionExecutionRecorder(session, store, sessionLock, identity, subagents);
@@ -29,8 +30,8 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
     var work = new SessionExecution(recorder, session, createChatClient, selection,
         startingContextBuilder, tools, pending, compaction, compactionSkipReason,
         (subagents as SessionManager)?.RemoteMcpTools, fallback);
-    Current = new SessionExecutionDriver(session, sessionLock, work);
-    RetainedTask = Current.RunAsync(executionStart.Task, firstRequest);
+    Current = new SessionExecutionDriver(session, sessionLock, work, store);
+    RetainedTask = Current.RunAsync(executionStart.Task, firstRequest, recovering);
     return executionStart;
   }
 
@@ -47,13 +48,15 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
     Exception? stopFailure = null;
     using (await sessionLock.AcquireAsync()) {
       pendingExecution = RetainedTask ?? Task.CompletedTask;
-      pendingSettlement = Current?.Settlement ?? Task.CompletedTask;
+      pendingSettlement = Current is { IsSuspending: false } current ? current.Settlement : Task.CompletedTask;
       if (Current is not null) {
         try {
-          StopReceipt stop = session.WriteToStore(
-              () => store.Executions.RequestStop(session.Id, Current.ExecutionId, ownsExecution: true));
-          if (stop.Status == StopStatus.Requested)
-            session.PublishChange();
+          if (!Current.IsSuspending) {
+            StopReceipt stop = session.WriteToStore(
+                () => store.Executions.RequestStop(session.Id, Current.ExecutionId, ownsExecution: true));
+            if (stop.Status == StopStatus.Requested)
+              session.PublishChange();
+          }
         } catch (Exception failure) {
           stopFailure = failure;
         }
@@ -84,8 +87,12 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
         _ = Current!.StopAsync();
 
       StopReceipt receipt = session.WriteToStore(() => store.Executions.RequestStop(session.Id, executionId, ownsExecution));
-      if (receipt.Status == StopStatus.Requested)
-        session.PublishChange();
+      if (receipt.Status == StopStatus.Requested) {
+        if (ownsExecution)
+          session.PublishChange();
+        else
+          session.PublishColdStop(executionId);
+      }
       return receipt;
     }
   }

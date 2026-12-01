@@ -29,7 +29,7 @@ internal sealed class SessionStatus(long historyRevision) {
   internal SessionSnapshot WithLiveState(SessionSnapshot stored, bool acceptingUserMessages, SessionExecutionDriver? execution) {
     bool ownsExecution = stored.UnsettledExecutionId is { } executionId && execution?.ExecutionId == executionId;
     bool fenced = !acceptingUserMessages || stored.HistoryRevision != historyRevision
-        || (stored.UnsettledExecutionId is not null && !ownsExecution);
+        || (stored.UnsettledExecutionId is not null && !ownsExecution && stored.Pauses is not { Count: > 0 });
     bool stopping = stored.StopRequested || (ownsExecution && execution!.IsStopping);
     return stored with {
       AdmissionFenced = fenced,
@@ -41,18 +41,22 @@ internal sealed class SessionStatus(long historyRevision) {
 
   internal string CurrentStatus(SessionSnapshot stored, bool acceptingUserMessages, bool needsAttention, SessionExecutionDriver? execution) {
     SessionSnapshot snapshot = WithLiveState(stored, acceptingUserMessages, execution);
-    return Read(needsAttention, snapshot.AdmissionFenced, execution, snapshot.LastSettlement?.Outcome);
+    return Read(needsAttention, snapshot.AdmissionFenced, execution, snapshot.LastSettlement?.Outcome, snapshot.Pauses);
   }
 
-  internal string ReadCurrent(bool acceptingUserMessages, bool needsAttention, SessionExecutionDriver? execution) =>
-      Read(needsAttention, !acceptingUserMessages || hasUnownedExecution || historyRevisionChanged,
-          execution, lastSettlement?.Outcome);
+  internal string ReadCurrent(bool acceptingUserMessages, bool needsAttention, SessionExecutionDriver? execution,
+      IReadOnlyList<SessionPause> pauses) =>
+      Read(needsAttention, !acceptingUserMessages || (hasUnownedExecution && execution is null && pauses.Count == 0)
+          || historyRevisionChanged, execution, lastSettlement?.Outcome, pauses);
 
-  private static string Read(bool needsAttention, bool admissionFenced, SessionExecutionDriver? execution, ExecutionOutcome? lastOutcome) {
+  private static string Read(bool needsAttention, bool admissionFenced, SessionExecutionDriver? execution, ExecutionOutcome? lastOutcome,
+      IReadOnlyList<SessionPause>? pauses) {
     if (needsAttention)
       return execution?.CanCloseAfterFailure == true ? "faulted-can-close" : "needs-attention";
     if (admissionFenced)
       return "fenced";
+    if (pauses is { Count: > 0 } && execution?.IsStopping != true)
+      return "paused";
     if (execution is not null) {
       if (execution.IsCompacting)
         return "compacting";

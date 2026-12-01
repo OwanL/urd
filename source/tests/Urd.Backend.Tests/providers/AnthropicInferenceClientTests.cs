@@ -4,7 +4,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
+using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
+using Urd.Core.Storage;
 using Xunit;
 using static Urd.Backend.Tests.Support.TestAsync;
 
@@ -488,6 +490,67 @@ public sealed class AnthropicInferenceClientTests {
     Assert.True(stream.Disposed);
   }
 
+  [Fact]
+  public async Task ToolArgumentOnlyWireProgressExtendsAnotherRequestsOutageDeadline() {
+    var clock = new ManualProviderClock();
+    string start = messageStart + Event("content_block_start", """{"index":0,"content_block":{"type":"tool_use","id":"call","name":"lookup","input":{}}}""");
+    using var stream = new GatedArgumentStream(start, ToolDelta(0, "{}"), BlockStop(0) + End("tool_use"));
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    int sends = 0;
+    using var handler = new ControlledProviderHandler((_, _) => Task.FromResult(Interlocked.Increment(ref sends) == 1
+        ? new HttpResponseMessage(HttpStatusCode.OK) {
+          Content = new StreamContent(stream) { Headers = { ContentType = new MediaTypeHeaderValue("text/event-stream") } }
+        } : new HttpResponseMessage(HttpStatusCode.TooManyRequests) {
+          Content = new StringContent("""{"error":{"type":"rate_limit_error","message":"slow down"}}"""),
+          Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(30)) }
+        }));
+    const string copilotClientId = "fixture-client";
+    using var manager = new ProviderManager(store, () => new Uri("http://127.0.0.1:1234/auth/callback"), handler,
+        copilotClientId: copilotClientId, retryClock: clock);
+    ProviderConnection connection = await manager.AddGitHubCopilotAsync("Anthropic fixture");
+    ProviderState state = store.Providers.SetCredentials(connection.Id, 0, new(copilotClientId, "42", "fixture"),
+        new(null, Bearer, "synthetic-github-access", null, DateTimeOffset.UtcNow.AddHours(1), []));
+    Assert.True(store.Providers.SaveCatalog(connection.Id, state.Generation, new(connection.Id, DateTimeOffset.UtcNow,
+        [new(Model, "Claude", Api: LlmApi.AnthropicMessages)])));
+    using var client = manager.CreateChatClient(connection, LlmApi.AnthropicMessages);
+    using var stopRunning = new CancellationTokenSource(TestTimeout);
+    using var stopWaiting = new CancellationTokenSource(TestTimeout);
+    var updates = new List<ChatResponseUpdate>();
+    Task running = CollectAsync(updates, stopRunning.Token);
+    try {
+      await stream.WaitingForArguments.Task.WaitAsync(TestTimeout);
+      Task queued = CollectAsync([], stopWaiting.Token);
+      Assert.Equal(TimeSpan.FromMinutes(10), await clock.NextDelayAsync());
+      Assert.Equal(1, manager.ReadHealth(connection.Id).WaitingCount);
+      clock.Advance(TimeSpan.FromMinutes(9));
+      stream.ReleaseArguments.TrySetResult();
+      await stream.WaitingForEnding.Task.WaitAsync(TestTimeout);
+
+      Assert.Equal(clock.GetUtcNow(), manager.ReadHealth(connection.Id).LastUsefulProgressAt);
+      clock.Advance(TimeSpan.FromMinutes(1));
+      Assert.Equal(1, manager.ReadHealth(connection.Id).WaitingCount);
+      Assert.False(queued.IsCompleted);
+      Assert.Equal(2, Volatile.Read(ref sends));
+
+      stream.ReleaseEnding.TrySetResult();
+      await running.WaitAsync(TestTimeout);
+      Assert.Equal(ChatFinishReason.ToolCalls, updates[^1].FinishReason);
+      Assert.All(updates[..^1], update => Assert.All(update.Contents, part => Assert.IsType<UsageContent>(part)));
+      await stopWaiting.CancelAsync();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued.WaitAsync(TestTimeout));
+    } finally {
+      await stopWaiting.CancelAsync();
+      stream.ReleaseArguments.TrySetResult();
+      stream.ReleaseEnding.TrySetResult();
+      await manager.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+    async Task CollectAsync(List<ChatResponseUpdate> observed, CancellationToken cancellation) {
+      await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(History(), Options(), cancellation))
+        observed.Add(update);
+    }
+  }
+
   private static string WithoutBreakpoint(JsonElement block) {
     var copy = JsonNode.Parse(block.GetRawText())!.AsObject();
     Assert.True(copy.Remove("cache_control"));
@@ -595,6 +658,31 @@ public sealed class AnthropicInferenceClientTests {
       if (Disposed) return;
       Disposed = true;
       if (failDisposal) throw new IOException("test-only disposal detail");
+    }
+  }
+
+  private sealed class GatedArgumentStream(string start, string arguments, string ending)
+      : MemoryStream(Encoding.UTF8.GetBytes(start + arguments + ending)) {
+    private readonly int argumentStart = Encoding.UTF8.GetByteCount(start);
+    private readonly int endingStart = Encoding.UTF8.GetByteCount(start + arguments);
+    internal TaskCompletionSource WaitingForArguments { get; } = Signal();
+    internal TaskCompletionSource ReleaseArguments { get; } = Signal();
+    internal TaskCompletionSource WaitingForEnding { get; } = Signal();
+    internal TaskCompletionSource ReleaseEnding { get; } = Signal();
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+      if (Position == argumentStart) {
+        WaitingForArguments.TrySetResult();
+        await ReleaseArguments.Task.WaitAsync(cancellationToken);
+      }
+      if (Position == endingStart) {
+        WaitingForEnding.TrySetResult();
+        await ReleaseEnding.Task.WaitAsync(cancellationToken);
+      }
+      long boundary = Position < argumentStart ? argumentStart : Length;
+      if (Position >= argumentStart && Position < endingStart)
+        boundary = endingStart;
+      return await base.ReadAsync(buffer[..(int)Math.Min(buffer.Length, boundary - Position)], cancellationToken);
     }
   }
 

@@ -1,6 +1,9 @@
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Urd.Core.Sessions;
+using Urd.Core.Providers;
+using Urd.Core.Preferences;
+using Urd.Core.Storage;
 using Urd.Core.Tools;
 
 namespace Urd.Core.Execution;
@@ -61,7 +64,8 @@ internal sealed class SessionToolExecution {
         // Invoke immediately after the durable claim, before claiming the next call. File tools
         // admit to their shared path queue synchronously, preserving emitted order without Task.Run.
         if (runInBackground)
-          StartBackgroundTool(requestId, call, offeredDefinitions, runInBackground, contextStamp);
+          StartBackgroundTool(requestId, call, cancellation => InvokeAndSaveToolAsync(requestId, call,
+              offeredDefinitions, runInBackground, contextStamp, cancellation));
         else
           foregroundTasks.Add(InvokeAndSaveToolAsync(requestId, call, offeredDefinitions, runInBackground,
               contextStamp, stopToken));
@@ -84,8 +88,51 @@ internal sealed class SessionToolExecution {
     return IsStopping ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed;
   }
 
+  internal async Task RejoinSubagentsAsync() {
+    var foreground = new List<Task>();
+    try {
+      foreach (RecoveredDelegation delegation in recorder.ReadRecoveredDelegations()) {
+        if (IsStopping)
+          break;
+        using JsonDocument arguments = JsonDocument.Parse(delegation.Arguments);
+        ModelBucket bucket = ModelSelector.ParseBucket(ToolArguments.RequireString(arguments.RootElement, "bucket"));
+        if (delegation.Background) {
+          var call = new LlmToolCall(delegation.CallId, SubagentTool.ToolName, arguments.RootElement.Clone());
+          StartBackgroundTool(delegation.RequestId, call, cancellation => RejoinAsync(delegation, bucket, cancellation));
+        } else {
+          foreground.Add(RejoinForegroundAsync(delegation, bucket));
+        }
+      }
+    } catch (Exception failure) {
+      await session.ReportToolOutcomeAsync(ExecutionId, failure);
+      throw;
+    } finally {
+      await Task.WhenAll(foreground);
+    }
+  }
+
+  private async Task RejoinForegroundAsync(RecoveredDelegation call, ModelBucket bucket) {
+    try {
+      await RejoinAsync(call, bucket, stopToken);
+    } catch (Exception failure) {
+      // A sibling may be paused indefinitely. Cancel the execution before joining all rejoins.
+      await session.ReportToolOutcomeAsync(ExecutionId, failure);
+      throw;
+    }
+  }
+
+  private async Task RejoinAsync(RecoveredDelegation call, ModelBucket bucket, CancellationToken cancellation) {
+    SubagentRunResult? report = await recorder.RejoinSubagentAsync(call, bucket, cancellation);
+    if (report is null)
+      return;
+    ToolOutput output = await ToolOutputLimit.ApplyAsync(SubagentTool.FormatReport(report));
+    var result = new LlmToolResult(call.CallId, output.IsError ? ExecutionOutcome.Failed : ExecutionOutcome.Completed, output);
+    if (!await recorder.CompleteToolAsync(call.RequestId, result, isDelegation: true))
+      throw new InvalidOperationException("The recovered subagent report could not be saved.");
+  }
+
   private void StartBackgroundTool(Guid requestId, LlmToolCall call,
-      IReadOnlyList<AIFunctionDeclaration> offeredDefinitions, bool runInBackground, ContextStamp? contextStamp) {
+      Func<CancellationToken, Task> run) {
     // The registry is the only cancellation owner; linked-source callbacks would bypass its join.
     var cancellation = new CancellationTokenSource();
     var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -103,16 +150,14 @@ internal sealed class SessionToolExecution {
     if (IsStopping)
       CancelBackgroundTools();
     // Registration precedes invocation, including tools that finish synchronously.
-    _ = RunBackgroundToolAsync(requestId, call, offeredDefinitions, completion, runInBackground, contextStamp,
-        cancellation.Token);
+    _ = RunBackgroundToolAsync(run, completion, cancellation.Token);
   }
 
-  private async Task RunBackgroundToolAsync(Guid requestId, LlmToolCall call,
-      IReadOnlyList<AIFunctionDeclaration> offeredDefinitions, TaskCompletionSource completion,
-      bool runInBackground, ContextStamp? contextStamp, CancellationToken cancellation) {
+  private async Task RunBackgroundToolAsync(Func<CancellationToken, Task> run, TaskCompletionSource completion,
+      CancellationToken cancellation) {
     Exception? failure = null;
     try {
-      await InvokeAndSaveToolAsync(requestId, call, offeredDefinitions, runInBackground, contextStamp, cancellation);
+      await run(cancellation);
     } catch (Exception error) {
       failure = error;
     }
@@ -146,7 +191,7 @@ internal sealed class SessionToolExecution {
             session.WorkingDirectory, supportsImages, runInBackground, cancellation, contextStamp,
             recorder.CreateHarnessToolContext, reportProgress);
         // A rejected or failed save leaves effects uncertain, never an ordinary tool error.
-        if (!await recorder.CompleteToolAsync(requestId, result))
+        if (!await recorder.CompleteToolAsync(requestId, result, call.Name == SubagentTool.ToolName))
           throw new InvalidOperationException("The tool result could not be saved.");
       } finally {
         if (Volatile.Read(ref reportedProgress) != 0)

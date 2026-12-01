@@ -15,8 +15,9 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
 
   internal async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(ProviderState state,
       IEnumerable<ChatMessage> messages, ChatOptions options, [EnumeratorCancellation] CancellationToken cancellationToken,
-      bool isProbe = false, TimeProvider? clock = null) {
-    await using var exchange = ExchangeAsync(state, messages, options, isProbe, clock, cancellationToken).GetAsyncEnumerator(cancellationToken);
+      bool isProbe = false, TimeProvider? clock = null, Action? recordProgress = null) {
+    await using var exchange = ExchangeAsync(state, messages, options, isProbe, clock, recordProgress, cancellationToken)
+        .GetAsyncEnumerator(cancellationToken);
     while (true) {
       try {
         if (!await exchange.MoveNextAsync().ConfigureAwait(false)) break;
@@ -31,7 +32,8 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
   }
 
   private async IAsyncEnumerable<ChatResponseUpdate> ExchangeAsync(ProviderState state, IEnumerable<ChatMessage> messages,
-      ChatOptions options, bool isProbe, TimeProvider? clock, [EnumeratorCancellation] CancellationToken cancellationToken) {
+      ChatOptions options, bool isProbe, TimeProvider? clock, Action? recordProgress,
+      [EnumeratorCancellation] CancellationToken cancellationToken) {
     cancellationToken.ThrowIfCancellationRequested();
     var scope = new LlmProviderScope(state.Connection.Id, state.Generation, state.Connection.Api, options.ModelId ?? "");
     IReadOnlyList<ChatMessage> original = messages as IReadOnlyList<ChatMessage> ?? messages.ToArray();
@@ -84,7 +86,10 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
             } else {
               if (done) throw Invalid("Anthropic event after Copilot done marker");
               ChatResponseUpdate? update = guard.Accept(stream.Current);
-              if (guard.UsefulProgress) lastProgress = Stopwatch.GetTimestamp();
+              if (guard.UsefulProgress) {
+                lastProgress = Stopwatch.GetTimestamp();
+                recordProgress?.Invoke();
+              }
               if (update is not null) yield return update;
             }
           }

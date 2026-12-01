@@ -30,21 +30,21 @@ internal sealed class StartingContextBuilder {
     return Compose(input, tools, cancellation);
   }
 
-  // A non-null inherited context supplies the tool and instruction selection instead of pruning them.
+  // An inherited context supplies tools and instructions. A cold resume without a pruner uses
+  // the normal non-model fallback: all tools and only protected skills and instructions.
   internal async Task<StartingContext> PrepareAsync(
       StartingContextInput input,
       Guid boundaryId,
       string taskInput,
       UserPreferences preferences,
       IReadOnlySet<string> runtimeProtectedTools,
-      StartingResourcePruner pruner,
+      StartingResourcePruner? pruner,
       CancellationToken cancellation,
       StartingContext? inherited = null) {
     ArgumentNullException.ThrowIfNull(input);
     ArgumentNullException.ThrowIfNull(taskInput);
     ArgumentNullException.ThrowIfNull(preferences);
     ArgumentNullException.ThrowIfNull(runtimeProtectedTools);
-    ArgumentNullException.ThrowIfNull(pruner);
     cancellation.ThrowIfCancellationRequested();
     InstructionResourceDiscovery discovery = instructionDiscovery
         ?? throw new InvalidOperationException("Starting context preparation requires instruction resource discovery.");
@@ -80,16 +80,19 @@ internal sealed class StartingContextBuilder {
     // Start every independent category before awaiting any result. Task.WhenAll does not
     // complete until all three operations have settled, including fatal and cancelled work.
     Task<StartingResourcePruningResult<AIFunctionDeclaration>> toolPruning = inherited is null
-        ? pruner.PruneAsync(toolCandidates, protectedToolCount, cancellation)
+        ? pruner?.PruneAsync(toolCandidates, protectedToolCount, cancellation) ?? Task.FromResult(
+            new StartingResourcePruningResult<AIFunctionDeclaration>(toolCandidates))
         : Task.FromResult(Inherit(toolCandidates, tool => toolCatalog.CapabilityName(tool.Name),
             inherited.Tools.Select(tool => toolCatalog.CapabilityName(tool.Name)).ToHashSet(StringComparer.Ordinal)));
     Task<StartingResourcePruningResult<DiscoveredSkill>> skillPruning =
-        pruner.PruneAsync(skillCandidates, protectedSkillCount, cancellation, indexWarning);
+        pruner?.PruneAsync(skillCandidates, protectedSkillCount, cancellation, indexWarning) ?? Task.FromResult(
+            new StartingResourcePruningResult<DiscoveredSkill>([]));
     Task<StartingResourcePruningResult<DiscoveredInstructionDocument>> instructionPruning =
         inherited?.InstructionPaths is { } inheritedPaths
         ? Task.FromResult(Inherit(instructionCandidates, document => CanonicalPath(document.Identity),
             inheritedPaths.Select(CanonicalPath).ToHashSet(pathComparer)))
-        : pruner.PruneAsync(instructionCandidates, protectedInstructionCount, cancellation, indexWarning);
+        : pruner?.PruneAsync(instructionCandidates, protectedInstructionCount, cancellation, indexWarning) ?? Task.FromResult(
+            new StartingResourcePruningResult<DiscoveredInstructionDocument>([]));
     await Task.WhenAll(toolPruning, skillPruning, instructionPruning);
 
     cancellation.ThrowIfCancellationRequested();

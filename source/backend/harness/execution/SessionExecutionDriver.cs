@@ -1,11 +1,12 @@
 using Urd.Core.Sessions;
 using Urd.Core.Concurrency;
+using Urd.Core.Storage;
 
 namespace Urd.Core.Execution;
 
 // Drives one execution through requests, background waits and saved settlement.
 // Live state uses the owning session's lock; provider work and cleanup joins run outside it.
-internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sessionLock, SessionExecution execution) {
+internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sessionLock, SessionExecution execution, UrdStore store) {
   private readonly TaskCompletionSource<SessionExecutionResult> settlement = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private TaskCompletionSource? executionWake;
   private Exception? backgroundToolFailure;
@@ -14,6 +15,8 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   internal ExecutionIdentity Identity => execution.Identity;
   internal SessionExecutionRecorder Recorder => execution.Recorder;
   internal Guid ExecutionId => Identity.ExecutionId;
+  internal bool IsSuspending { get; private set; }
+  internal void PrepareSuspend() => IsSuspending = true;
   internal bool IsStopping => execution.IsStopping;
   internal bool IsCompacting => execution.IsCompacting;
   internal bool IsManualCompaction => execution.IsManualCompaction;
@@ -59,26 +62,27 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     Wake();
   }
 
-  internal async Task RunAsync(Task lockReleased, LlmRequest? firstRequest) {
+  internal async Task RunAsync(Task lockReleased, LlmRequest? firstRequest, bool recovering) {
     try {
       await lockReleased;
+      if (recovering)
+        await execution.RejoinSubagentsAsync();
       if (execution.IsManualCompaction) {
         await AdvanceAsync(await execution.RunCompactionAsync());
         return;
       }
       LlmRequest? request;
       using (await sessionLock.AcquireAsync())
-        request = IsStopping ? null : firstRequest ?? ClaimContinuation();
+        request = IsStopping ? null : firstRequest ?? ReadInitialRequest(recovering);
       if (request is null) {
-        if (!IsStopping)
+        if (!IsStopping && !recovering)
           throw new InvalidOperationException("The execution has no initial request and was not stopped.");
-
-        await AdvanceAsync(ExecutionOutcome.Cancelled);
-        return;
+        request = await AdvanceAsync(IsStopping ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed);
       }
 
       while (request is not null) {
-        ExecutionOutcome outcome = await execution.RunRequestAsync(request);
+        ExecutionOutcome outcome = await execution.RunRequestAsync(request, recovering);
+        recovering = false;
         request = await AdvanceAsync(outcome);
       }
     } catch (Exception failure) {
@@ -155,6 +159,11 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
           // A late Stop must join its newly installed callback task too.
           settled = execution.StopCallbacks.IsCompletedSuccessfully;
           if (settled) {
+            if (IsSuspending) {
+              Release();
+              settlement.TrySetCanceled();
+              return null;
+            }
             if (outcome == ExecutionOutcome.Completed && !IsStopping) {
               LlmRequest? next = ClaimContinuation();
               if (next is not null)
@@ -182,6 +191,9 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   // remaining callback/notification ownership before the final guarded decision.
   private Task WaitOrJoinAsync(Task? wake, Task stopCallbacks) =>
       wake ?? Task.WhenAll(stopCallbacks, execution.JoinOwnedWorkAsync());
+
+  private LlmRequest? ReadInitialRequest(bool recovering) =>
+      (recovering ? store.Executions.ReadInterruptedRequest(Identity) : null) ?? ClaimContinuation();
 
   // Caller holds the session lock. Admission cannot slip between recheck and settlement.
   private LlmRequest? ClaimContinuation() {

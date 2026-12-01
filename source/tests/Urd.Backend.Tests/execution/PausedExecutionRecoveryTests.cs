@@ -1,0 +1,269 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.Extensions.AI;
+using Urd.Backend.Tests.Support;
+using Urd.Core.Execution;
+using Urd.Core.Preferences;
+using Urd.Core.Providers;
+using Urd.Core.Sessions;
+using Urd.Core.Storage;
+using Urd.Core.Tools;
+using Xunit;
+using static Urd.Backend.Tests.Support.ScriptedResponses;
+using static Urd.Backend.Tests.Support.TestAsync;
+
+namespace Urd.Backend.Tests.Execution;
+
+public sealed class PausedExecutionRecoveryTests {
+  private const string ChildTask = "recover the first branch";
+  private const string OtherTask = "recover the second branch";
+  private const string SaveFailure = "recovered report save rejected by fixture";
+
+  [Fact]
+  public Task StopImmediatelyAfterRestartCancelsTheSavedTreeWithoutStartingWork() => WithPausedTreeAsync(async tree => {
+    var changes = new List<SessionChange>();
+    using var subscription = await tree.Primary.SubscribeAsync(changes.Add, watched: true);
+    Assert.Single((await tree.Primary.ReadSnapshotAsync()).Pauses!);
+    Assert.Equal(StopStatus.Requested, (await tree.Primary.RequestStopAsync(tree.RunId)).Status);
+    Assert.Equal(new StopReceipt(tree.RunId, StopStatus.Settled, ExecutionOutcome.Cancelled),
+        await tree.Primary.RequestStopAsync(tree.RunId));
+    Assert.Contains(changes, change => change.Status == "idle" && change.Pauses is null);
+    await AssertStoppedWithoutStartingAsync(tree);
+  });
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task StopOrShutdownBetweenChildRegistrationAndStartLeavesTheSavedChildUnstarted(bool shutdown) {
+    var registered = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = Signal();
+    await WithPausedTreeAsync(async tree => {
+      await tree.ResumeAsync();
+      Task? shuttingDown = null;
+      try {
+        Guid child = await registered.Task.WaitAsync(TestTimeout);
+        Assert.True(await tree.Manager.IsSubagentLiveAsync(child));
+        if (shutdown) {
+          shuttingDown = tree.Manager.ShutdownSessionsAsync();
+          await WaitUntilAsync(async () => (await tree.Primary.ReadSnapshotAsync()).AdmissionFenced);
+        } else {
+          Assert.Equal(StopStatus.Requested, (await tree.Primary.RequestStopAsync(tree.RunId)).Status);
+        }
+      } finally {
+        release.TrySetResult();
+      }
+      if (shuttingDown is not null)
+        await shuttingDown.WaitAsync(TestTimeout);
+      await AssertStoppedWithoutStartingAsync(tree, expectAdmissionFenced: shutdown);
+    }, beforeStart: child => {
+      registered.TrySetResult(child);
+      return release.Task.WaitAsync(TestTimeout);
+    });
+  }
+
+  [Fact]
+  public async Task ARecoveredReportSaveFaultCancelsAndJoinsAStillPausedForegroundSibling() {
+    var reportStreaming = Signal();
+    var finishReport = Signal();
+    await WithPausedTreeAsync(async tree => {
+      tree.Database.Execute($"""
+        CREATE TRIGGER fail_second_report BEFORE UPDATE OF result_json ON execution_tools
+        WHEN OLD.call_id = 'second-child' AND NEW.result_json IS NOT NULL
+        BEGIN SELECT RAISE(ABORT, '{SaveFailure}'); END;
+        """);
+      try {
+        await tree.ResumeAsync();
+        await reportStreaming.Task.WaitAsync(TestTimeout);
+        await WaitUntilAsync(async () => (await tree.Primary.ReadSnapshotAsync()).Pauses is { Count: 1 });
+        finishReport.TrySetResult();
+
+        Exception fault = await Assert.ThrowsAnyAsync<Exception>(() => tree.FinishAsync());
+        Assert.Contains(SaveFailure, fault.ToString(), StringComparison.Ordinal);
+        Assert.True((await tree.Primary.ReadSnapshotAsync()).RequiresRecovery);
+        var children = StoredExecutions.Read(tree.Database).Where(run => run.SessionId != tree.Primary.Id).ToArray();
+        Assert.Equal(2, children.Length);
+        Assert.Single(children, child => child.Outcome == ExecutionOutcome.Completed);
+        Assert.Single(children, child => child.Outcome == ExecutionOutcome.Cancelled);
+        foreach (StoredExecution child in children)
+          Assert.False(await tree.Manager.IsSubagentLiveAsync(child.SessionId));
+      } finally {
+        finishReport.TrySetResult();
+      }
+    }, twoChildren: true, recoveredReport: token => Paused(reportStreaming, finishReport, token),
+        expectedShutdownError: SaveFailure);
+  }
+
+  [Fact]
+  public Task ARecoveredChildReportUsesTheSameOutputCapAndSpillAsALiveTool() {
+    string oversized = new('r', ToolOutputLimits.MaxBytes + 4096);
+    return WithPausedTreeAsync(async tree => {
+      await tree.ResumeAsync();
+      Assert.Equal(ExecutionOutcome.Completed, (await tree.FinishAsync()).Outcome);
+      var saved = Assert.Single(StoredTools.Read(tree.Database), tool => tool.CallId == "first-child");
+      using JsonDocument result = JsonDocument.Parse(saved.ResultJson!);
+      string text = result.RootElement.GetProperty("text").GetString()!;
+      const string prefix = "[Output truncated. Full output: ";
+      Assert.StartsWith(prefix, text, StringComparison.Ordinal);
+      string spill = text[prefix.Length..text.IndexOf("]\n", StringComparison.Ordinal)];
+      try {
+        Assert.True(ToolOutputLimit.Fits(text));
+        Assert.Equal(oversized, await File.ReadAllTextAsync(spill));
+        Assert.Equal(1, tree.ToolStarts());
+        Assert.Equal(0, tree.ProviderSends());
+      } finally {
+        File.Delete(spill);
+      }
+    }, recoveredReport: token => TextUpdates([oversized], token));
+  }
+
+  private static async Task AssertStoppedWithoutStartingAsync(PausedTree tree, bool expectAdmissionFenced = false) {
+    Assert.Equal(ExecutionOutcome.Cancelled, (await tree.FinishAsync()).Outcome);
+    SessionSnapshot snapshot = await tree.Primary.ReadSnapshotAsync();
+    Assert.Null(snapshot.UnsettledExecutionId);
+    Assert.Null(snapshot.Pauses);
+    Assert.Equal(expectAdmissionFenced, snapshot.AdmissionFenced);
+    var child = Assert.Single(StoredExecutions.Read(tree.Database), run => run.SessionId != tree.Primary.Id);
+    Assert.Equal(ExecutionOutcome.Cancelled, child.Outcome);
+    Assert.False(await tree.Manager.IsSubagentLiveAsync(child.SessionId));
+    StoredTool completed = Assert.Single(StoredTools.Read(tree.Database), tool => tool.CallId == "effect");
+    Assert.Equal(tree.CompletedEffect, completed);
+    StoredTool uncertain = Assert.Single(StoredTools.Read(tree.Database), tool => tool.CallId == "first-child");
+    Assert.Equal(ExecutionOutcome.Cancelled, uncertain.Outcome);
+    Assert.Contains("effects may have occurred", uncertain.Error, StringComparison.Ordinal);
+    Assert.Equal(tree.QueuedInput.Submission.SubmissionId,
+        Assert.Single((await tree.Primary.ReadNotSentInputsAsync()).Inputs).SubmissionId);
+    Assert.Equal(tree.QueuedInput, await tree.Primary.ReadUserMessageReceiptAsync(tree.QueuedInput.Submission.SubmissionId));
+    Assert.Equal(0, tree.ProviderSends());
+    Assert.Equal(0, tree.ChatRequests());
+    Assert.Equal(1, tree.ToolStarts());
+  }
+
+  private static async Task WithPausedTreeAsync(Func<PausedTree, Task> verify, bool twoChildren = false,
+      Func<Guid, Task>? beforeStart = null, Func<CancellationToken, IAsyncEnumerable<ChatResponseUpdate>>? recoveredReport = null,
+      string? expectedShutdownError = null) {
+    const string model = "fixture-model";
+    using var database = new TemporaryDatabase();
+    string directory = Path.GetDirectoryName(database.Path)!;
+    var firstSend = Signal();
+    var releaseQuota = Signal();
+    int effects = 0, sends = 0;
+    bool restarted = false;
+    IChatClient? providerClient = null;
+    using var client = new ScriptedChatClient(Route);
+    var effectTool = new TestAgentTool("lookup", (_, _, _) => {
+      Interlocked.Increment(ref effects);
+      return Task.FromResult(new ToolOutput("retained effect result", []));
+    });
+    Guid sessionId, runId, providerId;
+    UserMessageReceipt queued;
+    using (var store = UrdStore.Open(database.Path)) {
+      using var providers = Providers(store);
+      ProviderConnection connection = await providers.AddCustomAsync(new("paused child fixture", LlmApi.OpenAIResponses,
+          new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
+      providerId = connection.Id;
+      await providers.RefreshModelCatalogAsync(providerId).WaitAsync(TestTimeout);
+      new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(providerId, model)]);
+      using var initialClient = providers.CreateChatClient(connection);
+      providerClient = initialClient;
+      var sessions = new SessionManager(store, _ => client, [effectTool], directory, new ModelSelector(providers));
+      try {
+        PrimarySession parent = await sessions.CreatePrimaryAsync();
+        sessionId = parent.Id;
+        LlmSelection selection = TestLlmSelection.Create(connection);
+        runId = Assert.IsType<Guid>((await parent.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "delegate", selection))).ExecutionId);
+        await firstSend.Task.WaitAsync(TestTimeout);
+        queued = await parent.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "queued steering", selection));
+        Assert.Equal(runId, queued.ExecutionId);
+        releaseQuota.TrySetResult();
+        await WaitUntilAsync(async () => (await parent.ReadSnapshotAsync()).Pauses?.Sum(pause => pause.AgentCount)
+            == (twoChildren ? 2 : 1));
+      } finally {
+        releaseQuota.TrySetResult();
+        try {
+          await sessions.ShutdownSessionsAsync().WaitAsync(TestTimeout);
+        } finally {
+          await providers.ShutdownAsync().WaitAsync(TestTimeout);
+        }
+      }
+    }
+
+    int initialRequests = client.Calls, initialSends = Volatile.Read(ref sends);
+    var completedEffect = Assert.Single(StoredTools.Read(database), tool => tool.CallId == "effect");
+    Assert.Equal(ExecutionOutcome.Completed, completedEffect.Outcome);
+    using var reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    restarted = true;
+    using var restartedProviders = Providers(reopened);
+    ProviderConnection saved = await restartedProviders.GetAsync(providerId);
+    using var reopenedClient = restartedProviders.CreateChatClient(saved);
+    providerClient = reopenedClient;
+    var manager = new SessionManager(reopened, _ => client, [effectTool], directory, new ModelSelector(restartedProviders), beforeStart);
+    try {
+      PrimarySession primary = await manager.GetPrimaryAsync(sessionId);
+      await verify(new PausedTree(database, manager, primary, runId, TestLlmSelection.Create(saved), queued, completedEffect,
+          () => Volatile.Read(ref sends) - initialSends, () => client.Calls - initialRequests, () => Volatile.Read(ref effects)));
+    } finally {
+      try {
+        await manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
+      } catch (AggregateException fault) when (expectedShutdownError is not null &&
+          fault.ToString().Contains(expectedShutdownError, StringComparison.Ordinal)) {
+        // The driver retains the injected fault for shutdown to observe again.
+      } finally {
+        await restartedProviders.ShutdownAsync().WaitAsync(TestTimeout);
+      }
+    }
+
+    ProviderManager Providers(UrdStore store) => new(store,
+        () => new Uri("http://127.0.0.1:1234/auth/callback"), new ControlledProviderHandler(RespondAsync));
+
+    async Task<HttpResponseMessage> RespondAsync(HttpRequestMessage request, CancellationToken cancellation) {
+      if (request.Method == HttpMethod.Get) return new(HttpStatusCode.OK) {
+        Content = JsonContent.Create(new { @object = "list", data = new[] { new { id = model, @object = "model" } } })
+      };
+      Interlocked.Increment(ref sends);
+      firstSend.TrySetResult();
+      await releaseQuota.Task.WaitAsync(cancellation);
+      return new(HttpStatusCode.TooManyRequests) {
+        Content = new StringContent("""{"error":{"code":"insufficient_quota"}}""")
+      };
+    }
+
+    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
+      if (request.Purpose == "title") return TextUpdates(["Paused tree"], token);
+      if (request.Purpose?.StartsWith("pruning.", StringComparison.Ordinal) == true)
+        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+      if (request.LastUserText is ChildTask or OtherTask) {
+        if (restarted && recoveredReport is not null && request.LastUserText == (twoChildren ? OtherTask : ChildTask))
+          return recoveredReport(token);
+        return providerClient!.GetStreamingResponseAsync(request.Messages, request.Options, token);
+      }
+      if (request.Messages.Any(message => message.Role == ChatRole.Tool))
+        return Complete(token);
+      FunctionCallContent completed = new("effect", "lookup", new Dictionary<string, object?>());
+      FunctionCallContent firstChild = Delegate("first-child", ChildTask);
+      FunctionCallContent[] calls = twoChildren ? [completed, firstChild, Delegate("second-child", OtherTask)] : [completed, firstChild];
+      return ToolBatch(token, calls);
+    }
+  }
+
+  private static FunctionCallContent Delegate(string id, string task) => new(id, "subagent", new Dictionary<string, object?> {
+    ["bucket"] = "small", ["includeUserInput"] = false, ["task"] = task
+  });
+
+  private static async Task WaitUntilAsync(Func<Task<bool>> condition) {
+    using var timeout = new CancellationTokenSource(TestTimeout);
+    while (!await condition())
+      await Task.Delay(10, timeout.Token);
+  }
+
+  private sealed record PausedTree(TemporaryDatabase Database, SessionManager Manager, PrimarySession Primary, Guid RunId,
+      LlmSelection Selection, UserMessageReceipt QueuedInput, StoredTool CompletedEffect, Func<int> ProviderSends,
+      Func<int> ChatRequests, Func<int> ToolStarts) {
+    internal Task<SessionExecutionResult> FinishAsync() => Primary.WaitForExecutionFinishAsync(RunId).WaitAsync(TestTimeout);
+    internal async Task ResumeAsync() {
+      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, RunId, Selection);
+      Assert.Equal(RunId, Assert.IsType<ContinuationReceipt>(await Primary.ContinueAsync(resume)).ExecutionId);
+    }
+  }
+}

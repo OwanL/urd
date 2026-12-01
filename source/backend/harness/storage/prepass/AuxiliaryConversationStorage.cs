@@ -326,14 +326,23 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
     });
   }
 
-  // Retirement preserves saved responses and actual results, replacing only unresolved work with uncertainty.
-  internal void Retire(SqliteTransaction transaction, Guid executionId, ExecutionOutcome parentOutcome) {
+  // Preserve saved responses and actual results; replace unresolved work with uncertainty.
+  // Restart drains the auxiliary records but leaves the parent outcome for final settlement.
+  internal void Retire(SqliteTransaction transaction, Guid executionId, ExecutionOutcome parentOutcome,
+      bool restarting = false) {
     foreach (Guid conversation in previewCheckpoints.Where(pair => pair.Value.RunId == executionId)
         .Select(pair => pair.Key).ToArray())
       previewCheckpoints.Remove(conversation);
     string ended = StorageText.UtcTimestamp();
     string notExecuted = "Tool was not executed.";
     string unknown = "Tool result unavailable; effects may have occurred. Do not automatically retry.";
+    bool cancelled = parentOutcome == ExecutionOutcome.Cancelled;
+    string interruption = cancelled ? "cancelled with its parent execution" : "interrupted with its parent execution";
+    string requestError = cancelled ? "Interrupted by parent cancellation." : "Interrupted by parent failure.";
+    if (restarting) {
+      interruption = "interrupted by backend restart";
+      requestError = "Interrupted by backend restart.";
+    }
     database.Execute(transaction, """
       UPDATE auxiliary_tools SET outcome = $tool_outcome, interrupted = 1,
           error = CASE WHEN started = 0 THEN $not_executed ELSE $unknown END,
@@ -346,7 +355,7 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
       WHERE conversation_id IN (SELECT conversation_id FROM auxiliary_conversations WHERE run_id = $run)
           AND outcome IS NULL;
       UPDATE auxiliary_conversations SET retired_at = $ended, parent_outcome = $parent_outcome
-      WHERE run_id = $run AND retired_at IS NULL;
+      WHERE run_id = $run AND retired_at IS NULL AND $restarting = 0;
       UPDATE session_pruning_status SET state = $pruning_state,
           error = COALESCE(error, $pruning_error)
       WHERE session_id = (SELECT session_id FROM execution_runs WHERE run_id = $run)
@@ -355,21 +364,16 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
           error = COALESCE(error, $detail_error)
       WHERE session_id = (SELECT session_id FROM execution_runs WHERE run_id = $run)
           AND run_id = $run AND state = 'running';
-      """,  ("$tool_outcome", (int)(parentOutcome == ExecutionOutcome.Cancelled
-          ? ExecutionOutcome.Cancelled : ExecutionOutcome.Failed)),
+      """, ("$tool_outcome", (int)(cancelled ? ExecutionOutcome.Cancelled : ExecutionOutcome.Failed)),
       ("$not_executed", notExecuted), ("$unknown", unknown),
       ("$not_executed_result", toolResults.Error(notExecuted)), ("$unknown_result", toolResults.Error(unknown)),
-      ("$ended", ended), ("$request_outcome", (int)(parentOutcome == ExecutionOutcome.Cancelled
-          ? ExecutionOutcome.Cancelled : ExecutionOutcome.Failed)),
-      ("$request_error", parentOutcome == ExecutionOutcome.Cancelled
-          ? "Interrupted by parent cancellation." : "Interrupted by parent failure."),
-      ("$pruning_state", parentOutcome == ExecutionOutcome.Cancelled ? "cancelled" : "interrupted"),
-      ("$pruning_error", parentOutcome == ExecutionOutcome.Cancelled
-          ? "Pruning was cancelled with its parent execution." : "Pruning was interrupted with its parent execution."),
-      ("$detail_state", parentOutcome == ExecutionOutcome.Cancelled ? "cancelled" : "interrupted"),
-      ("$detail_error", parentOutcome == ExecutionOutcome.Cancelled
-          ? "Prepass was cancelled with its parent execution." : "Prepass was interrupted with its parent execution."),
-      ("$parent_outcome", (int)parentOutcome), ("$run", executionId));
+      ("$ended", ended), ("$request_outcome", (int)(cancelled ? ExecutionOutcome.Cancelled : ExecutionOutcome.Failed)),
+      ("$request_error", requestError),
+      ("$pruning_state", cancelled ? "cancelled" : "interrupted"),
+      ("$pruning_error", $"Pruning was {interruption}."),
+      ("$detail_state", cancelled ? "cancelled" : "interrupted"),
+      ("$detail_error", $"Prepass was {interruption}."),
+      ("$parent_outcome", (int)parentOutcome), ("$restarting", restarting ? 1 : 0), ("$run", executionId));
   }
 
   private static string WriteInputSnapshot(IReadOnlyList<ChatMessage> input,

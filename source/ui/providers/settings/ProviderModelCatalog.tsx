@@ -51,7 +51,7 @@ export function ProviderModelCatalog({
                     connectionId: connection.id,
                     modelId: model.id,
                     family: model.family ?? "other",
-                    supportsImages: true,
+                    supportsImages: model.supportsImages ?? true,
                     contextWindow: null,
                     familyExplicit: false,
                   };

@@ -4,6 +4,7 @@ import { defaultModelSelection } from "../../workspace/DefaultModelSelection.ts"
 import { selection } from "./WorkspaceCommandsFixture.ts";
 import { ModelOptions, type ModelOption } from "../../providers/models/ModelOptions.ts";
 import type { ProviderConnection } from "../../providers/ProviderConnection.ts";
+import { replaceProviderOptions } from "../../providers/models/useModelOptions.ts";
 
 const first: ModelOption = {
   key: "first",
@@ -86,12 +87,25 @@ void test("fresh chats choose a supported Copilot effort or keep their choice wh
           name: "First",
           api: "openAIResponses",
           reasoningEfforts: ["xhigh", "medium"],
+          releaseDate: "2026-01",
         },
-        { id: "second", name: "Second", api: "anthropicMessages", reasoningEfforts: ["high"] },
+        {
+          id: "second",
+          name: "Second",
+          api: "anthropicMessages",
+          reasoningEfforts: ["high"],
+          releaseDate: "2026-02",
+        },
       ],
     }),
   });
-  const { options } = await reader.readCached(new AbortController().signal);
+  const cached = await reader.readCached(new AbortController().signal);
+  const options = replaceProviderOptions(
+    [],
+    cached.options!,
+    cached.providers!,
+    cached.successfulProviderIds,
+  );
   const rememberedCopilot = { ...history, connection, modelApi: "openAIResponses" } as const;
   const historyCopilot = { ...remembered, connection, modelApi: "anthropicMessages" } as const;
   assert.equal(
@@ -116,6 +130,7 @@ void test("fresh chats choose a supported Copilot effort or keep their choice wh
       ?.reasoningEffort,
     "high",
   );
-  assert.equal(defaultModelSelection(options!, null, null, false)?.reasoningEffort, "medium");
-  assert.equal(defaultModelSelection([options![1]!], null, null, false)?.reasoningEffort, "high");
+  const fallback = defaultModelSelection(options, null, null, false);
+  assert.equal(fallback?.modelId, "second");
+  assert.equal(fallback?.reasoningEffort, "high");
 });

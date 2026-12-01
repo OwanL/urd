@@ -59,6 +59,7 @@
 }
 
 .model-picker-options,
+.model-picker-older,
 .model-picker-hidden {
   min-height: 0;
   overflow: auto;
@@ -268,6 +269,7 @@
   transform: none;
 }
 
+.model-picker-older,
 .model-picker-hidden {
   max-height: min(139px, 25vh);
   margin: 0;

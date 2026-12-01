@@ -47,7 +47,7 @@ available workspace width. Composer model and reasoning controls read as one phr
 word-sized gap and no chevrons, but retain independent menus, hover and keyboard focus.
 The model is 12px; reasoning is lowercase, 11px and light-weight. Their existing 30px desktop
 and 38px coarse-pointer targets remain; non-composer selector triggers are unchanged.
-The model picker is a flat list with model names, persistent provider labels and one selection check.
+The model picker shows model names, persistent provider labels and one selection check.
 A compact whole-row hover or keyboard popout shows only Input, Output, Cache and Images, without
 an info icon or repeated model/provider metadata. Prices are reference USD rates per million tokens;
 Cache is the cached-input/read rate, not a cache-write rate, and missing prices remain unknown.
@@ -56,12 +56,11 @@ edges meeting the row's right and top edges. It mirrors to the upper-left when n
 back above or below the row on narrow screens or when vertical space is limited. It stays within
 the viewport without an arrow or visible connector. Moving into it keeps it open; revealing
 details does not select a model or steal search focus.
-Search matches model names, identifiers and providers.
-Ordering is stable: highest reference output-token price first, with newer recognized generations
-required to precede older versions of the same model family without grouping families into blocks.
-Provider and model identity break ties. Unknown prices sort behind priced eligible models; generation
-precedence still applies. Version numbers are not compared across families, and unrecognized names
-keep price ordering rather than guessing their generation.
+Search matches model names, identifiers and providers. Models sort by Models.dev release date,
+newest first, with undated models last and reference output price and identity as stable fallbacks.
+A demonstrably older release in the same model line moves to **Older versions**, unless selected.
+Unmatched models and distinct variants stay visible. Older versions are selectable when expanded
+and appear automatically among search results.
 Right-click a model, or press Shift+F10 / Context Menu on the highlighted or focused row, for its
 actions. Touch users can long-press a row for the same menu and deliberate access to details.
 Hidden models are excluded from the normal list and recoverable from a collapsed Hidden models

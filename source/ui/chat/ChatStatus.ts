@@ -117,7 +117,7 @@ export function deriveChatStatus(
     !chat.pendingContinuation &&
     !chat.messageEdit &&
     (!chat.knownExecutionId || chat.knownExecutionId === pausedId) &&
-    !stop &&
+    !stopId &&
     !pendingCommand,
   );
 

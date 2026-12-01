@@ -27,7 +27,8 @@ public sealed record SessionSnapshot(
     string? CompactionUnavailableReason = null, Guid? ManualCompactionId = null, bool RequiresRecovery = false,
     bool CanCloseAfterFailure = false, DateTimeOffset? RateLimitRetryAt = null, Guid? QueuedInputExecutionId = null,
     bool IsWaitingForBackgroundTools = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SessionPause>? Pauses = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SessionPause>? Pauses = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? InterruptId = null);
 
 public sealed record StartingResourcePruningStatus(
     string Category, string State, int Total, int Retained, string? Error = null);

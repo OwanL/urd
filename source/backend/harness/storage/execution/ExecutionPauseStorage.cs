@@ -107,6 +107,11 @@ internal sealed class ExecutionPauseStorage(Database database) {
       """, row => new SessionPause((PauseReason)row.Int("reason"), row.NullableGuid("provider_id"),
         row.NullableString("provider_name"), row.Int("agents")), ("$session", sessionId)).ToArray());
 
+  internal Guid? ReadInterruptId(ExecutionIdentity run) => database.RunLocked(() => database.QuerySingleOrDefault<Guid?>(null, """
+      SELECT p.pause_id FROM execution_pauses p JOIN execution_runs r ON r.run_id = p.run_id
+      WHERE p.run_id = $run AND r.session_id = $session AND r.history_revision = $revision AND p.reason = $reason;
+      """, row => row.Guid("pause_id"), ExecutionSql.Parameters(run, ("$reason", (int)PauseReason.Interrupted))));
+
   internal RecoveredExecution? ReadExecution(Guid sessionId) => database.Read(transaction => ReadExecution(transaction, sessionId));
 
   private RecoveredExecution? ReadExecution(SqliteTransaction transaction, Guid sessionId) =>

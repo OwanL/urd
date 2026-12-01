@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { RequestError } from "../../http/RequestError.ts";
+import { nextSnapshotOrder } from "../../sessions/SessionSnapshot.ts";
 import type { StopReceipt } from "../../sessions/inputs/Stop.ts";
 import {
   sessionId,
@@ -39,6 +41,7 @@ void test("a late Stop failure for an earlier execution cannot replace or block 
       lastSettlement: { executionId: firstExecutionId, outcome: "completed" },
     }),
     null,
+    nextSnapshotOrder(),
   );
   const stopSecond = coordinator.stop(
     sessionId,
@@ -61,30 +64,77 @@ void test("a late Stop failure for an earlier execution cannot replace or block 
     undefined,
   );
   assert.deepEqual(executions, [firstExecutionId, nextExecutionId, nextExecutionId]);
-  third.resolve({ executionId: nextExecutionId, status: "requested", outcome: null });
+  third.resolve({
+    executionId: nextExecutionId,
+    status: "requested",
+    outcome: null,
+    action: "interrupt",
+    interruptId: firstExecutionId,
+  });
   await retrySecond;
 });
 
-void test("interrupt Stop acknowledgement remains pending until the interrupted pause is observed", async () => {
+void test("interrupt Stop ignores a same-run drained snapshot started before acknowledgement", async () => {
   const workspace = fixture();
-  const coordinator = commands(workspace.access, emptyClient());
-  const running = snapshot({ unsettledExecutionId: firstExecutionId });
-
-  await coordinator.stop(sessionId, running, undefined);
-  assert.deepEqual(coordinator.status.stopping[sessionId], {
-    executionId: firstExecutionId,
-    pending: true,
-    interrupting: true,
-    error: null,
-  });
-  coordinator.observeSnapshot({ ...running, stopRequested: true }, null);
-  assert.ok(coordinator.status.stopping[sessionId]);
-  coordinator.observeSnapshot(
-    {
-      ...running,
-      pauses: [{ reason: "interrupted", providerId: null, providerName: null, agentCount: 0 }],
-    },
-    null,
+  const acknowledged = deferred<StopReceipt>();
+  const coordinator = commands(
+    workspace.access,
+    emptyClient(undefined, () => acknowledged.promise),
   );
+  const running = snapshot({ unsettledExecutionId: firstExecutionId });
+  const olderRead = nextSnapshotOrder();
+  const stop = coordinator.stop(sessionId, running, undefined);
+  const readBeforeAcknowledgement = nextSnapshotOrder();
+  acknowledged.resolve({
+    executionId: firstExecutionId,
+    status: "requested",
+    outcome: null,
+    action: "interrupt",
+    interruptId: nextExecutionId,
+  });
+  await stop;
+  assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
+  coordinator.observeSnapshot(
+    { ...running, stopRequested: true, interruptId: nextExecutionId },
+    null,
+    nextSnapshotOrder(),
+  );
+  assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
+  const drained = {
+    ...running,
+    pauses: [
+      { reason: "interrupted" as const, providerId: null, providerName: null, agentCount: 1 },
+    ],
+    interruptId: nextExecutionId,
+  };
+  coordinator.observeSnapshot({ ...drained, interruptId: firstExecutionId }, null, olderRead);
+  coordinator.observeSnapshot(drained, null, readBeforeAcknowledgement);
+  assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
+  coordinator.observeSnapshot(drained, null, nextSnapshotOrder());
   assert.equal(coordinator.status.stopping[sessionId], undefined);
+});
+
+void test("a stale Stop reports the state change and does not keep the composer pending", async () => {
+  const workspace = fixture();
+  const running = snapshot({ unsettledExecutionId: firstExecutionId });
+  const paused = {
+    ...running,
+    pauses: [
+      { reason: "quota" as const, providerId: "provider", providerName: "Provider", agentCount: 1 },
+    ],
+  };
+  const actions: string[] = [];
+  const coordinator = commands(
+    workspace.access,
+    emptyClient(undefined, async (_id, executionId, action) => {
+      actions.push(action);
+      throw new RequestError(409, { executionId, status: "stale" });
+    }),
+  );
+  for (const observed of [running, paused]) {
+    await coordinator.stop(sessionId, observed, undefined);
+    assert.equal(coordinator.status.stopping[sessionId]?.pending, false);
+    assert.match(coordinator.status.stopping[sessionId]?.error ?? "", /run changed state/);
+  }
+  assert.deepEqual(actions, ["interrupt", "endPaused"]);
 });

@@ -86,6 +86,33 @@ void test("active completions are not marked unread and existing markers survive
   assert.equal(activity.unread.has("background"), false);
 });
 
+void test("paused tabs beyond the observation cap keep status without inventing unread completions", () => {
+  const open = Array.from({ length: 130 }, (_, index) => `tab-${index}`);
+  const pausedTab = open[129]!;
+  const unreadTab = open[128]!;
+  const observed = open.slice(0, 128);
+
+  let activity = recordSessionStatus(emptySessionActivity, pausedTab, "running", null);
+  activity = recordSessionStatus(activity, pausedTab, "paused", null);
+  activity = recordSessionStatus(activity, unreadTab, "running", null);
+  activity = recordSessionStatus(activity, unreadTab, "idle", null);
+
+  activity = retainOpenSessionActivity(activity, open, observed, null);
+  assert.equal(activity.statuses[pausedTab], "paused");
+  assert.equal(pausedTab in activity.transitionStatuses, false);
+  assert.equal(activity.unread.has(pausedTab), false);
+  assert.equal(activity.unread.has(unreadTab), true);
+
+  // A fresh idle snapshot after the tab returns to observation is not a busy-to-idle
+  // transition; the previously missed interval must not create a false unread marker.
+  activity = recordSessionStatus(activity, pausedTab, "idle", null);
+  assert.equal(activity.unread.has(pausedTab), false);
+  assert.equal(activity.unread.has(unreadTab), true);
+
+  activity = retainOpenSessionActivity(activity, open.slice(0, 128), observed, null);
+  assert.equal(activity.unread.has(unreadTab), false);
+});
+
 void test("status snapshots are retained only for observed sessions while unread stays bounded to open tabs", () => {
   let activity = recordSessionStatus(emptySessionActivity, "observed", "running", null);
   activity = recordSessionStatus(activity, "observed", "idle", null);

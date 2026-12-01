@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
@@ -66,6 +67,76 @@ public sealed class LiveTreeInterruptionTests {
       releaseStart.TrySetResult();
       await separateCancellation.CancelAsync();
       await ShutdownAsync(manager, providers);
+    }
+  }
+
+  [Fact]
+  public async Task DescendantDrainFaultRevokesPrimaryPauseWhileSiblingIsStillJoining() {
+    const string failure = "fixture child cancel failed";
+    using var database = new TemporaryDatabase();
+    var failingEntered = Signal();
+    var heldEntered = Signal();
+    var heldJoining = Signal();
+    var releaseSibling = Signal();
+    var releaseProvider = Signal();
+    Guid primaryId, run;
+    using var client = new ScriptedChatClient((request, token) => PrepassOr(request, () =>
+        request.LastUserText switch {
+          "faulting branch" => FaultOnCancellation(token),
+          "held branch" => Paused(heldEntered, releaseProvider, token, heldJoining, releaseSibling),
+          _ => ToolBatch(token, Delegate("faulting", "faulting branch"), Delegate("held", "held branch"))
+        }, token));
+    using (var store = UrdStore.Open(database.Path)) {
+      using var providers = await CreateProvidersAsync(store);
+      ProviderConnection connection = Assert.Single(await providers.ListAsync());
+      var manager = new SessionManager(store, _ => client, [], Path.GetDirectoryName(database.Path)!,
+          new ModelSelector(providers));
+      var root = await manager.CreatePrimaryAsync();
+      primaryId = root.Id;
+      run = await StartAsync(root, connection);
+      try {
+        await Task.WhenAll(failingEntered.Task, heldEntered.Task).WaitAsync(TestTimeout);
+        var published = Signal();
+        using var observer = await root.SubscribeAsync(change => {
+          if (change.Status == "needs-attention" && change.Pauses is null)
+            published.TrySetResult();
+        }, watched: false);
+        StopReceipt interrupt = await root.RequestStopAsync(run, StopAction.Interrupt);
+        Assert.Equal(StopAction.Interrupt, interrupt.Action);
+        await heldJoining.Task.WaitAsync(TestTimeout);
+        await published.Task.WaitAsync(TestTimeout);
+        Assert.Equal(StopStatus.Unavailable, (await root.RequestStopAsync(run, StopAction.Interrupt)).Status);
+        SessionSnapshot fenced = await root.ReadSnapshotAsync();
+        Assert.True(fenced.RequiresRecovery);
+        Assert.True(fenced.StopRequested);
+        Assert.Null(fenced.Pauses);
+        Assert.Null(fenced.LastSettlement);
+        Assert.False(fenced.CanContinue);
+        Assert.Equal(run, fenced.UnsettledExecutionId);
+      } finally {
+        releaseSibling.TrySetResult();
+        releaseProvider.TrySetResult();
+        Exception shutdown = await Assert.ThrowsAnyAsync<Exception>(() => ShutdownAsync(manager, providers));
+        Assert.Contains(failure, shutdown.ToString(), StringComparison.Ordinal);
+      }
+    }
+
+    using var reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    await using var restarted = new SessionManager(reopened, _ => client);
+    PrimarySession recovered = await restarted.GetPrimaryAsync(primaryId);
+    SessionSnapshot snapshot = await recovered.ReadSnapshotAsync();
+    Assert.Null(snapshot.Pauses);
+    Assert.Null(snapshot.UnsettledExecutionId);
+    Assert.Equal(new SessionExecutionResult(run, ExecutionOutcome.Failed, snapshot.LastSettlement?.Error), snapshot.LastSettlement);
+    Assert.Null(await recovered.ContinueAsync(new(Guid.NewGuid(), snapshot.HistoryRevision, run,
+        TestLlmSelection.Default, ResumePaused: true)));
+
+    async IAsyncEnumerable<ChatResponseUpdate> FaultOnCancellation([EnumeratorCancellation] CancellationToken token) {
+      token.Register(() => throw new InvalidOperationException(failure));
+      yield return Text("working");
+      failingEntered.TrySetResult();
+      await Task.Delay(Timeout.InfiniteTimeSpan, token);
     }
   }
 

@@ -173,7 +173,13 @@ export const notSentPage = {
   inputs: [{ submissionId, executionId, preview: "not-sent preview" }],
   nextCursor: null,
 };
-export const stopReceipt = { executionId, status: "requested", outcome: null };
+export const stopReceipt = {
+  executionId,
+  status: "requested",
+  outcome: null,
+  action: "interrupt",
+  interruptId: executionId,
+};
 export const compactionSubmission: ManualCompactionRequest = {
   operationId,
   expectedHistoryRevision: 7,

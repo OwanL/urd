@@ -1,7 +1,8 @@
 # Provider resilience and pause/resume
 
-Steps 1–5 have shipped in the backend; the remaining steps describe future behavior. The current contracts are
-in [providers](../features/providers.md), [execution](execution.md#send-attempt-and-result-recording)
+Steps 1–5 have shipped in the backend and step 6 is implemented in the browser. This document also
+records the current Stop admission, acknowledgement and recovery-reporting behavior. The current
+contracts are in [providers](../features/providers.md), [execution](execution.md#send-attempt-and-result-recording)
 and [sessions](sessions.md#stop-recovery-and-shutdown). The design is for one server process on
 one machine, not distributed coordination.
 
@@ -16,7 +17,10 @@ one machine, not distributed coordination.
   [`SubagentRuns`](../../source/backend/harness/sessions/agents/SubagentRuns.cs) and
   [`SubagentTool`](../../source/backend/harness/tools/runtime/SubagentTool.cs). Stop interrupts an
   active primary's tree or ends a paused tree; settled cancellation projects as idle in
-  [`SessionStatus.cs`](../../source/backend/harness/sessions/state/SessionStatus.cs).
+  [`SessionStatus.cs`](../../source/backend/harness/sessions/state/SessionStatus.cs). The browser
+  submits the action it observed (`interrupt` or `endPaused`); a conflicting state change is stale,
+  not permission to perform the other action. An accepted interrupt has a durable ID that correlates
+  its receipt with the matching paused checkpoint and later snapshot.
 - Startup recovery in [`UrdStore.cs`](../../source/backend/harness/storage/UrdStore.cs) leaves
   saved trees paused and fails other unfinished work. It records uncertain results for started
   tools rather than replaying them.
@@ -93,26 +97,40 @@ one machine, not distributed coordination.
 
 ## Interrupt, persistence and resume
 
+- Stop addresses the observed action as well as the execution ID. The browser sends `expectedAction`
+  (`interrupt` for an active unpaused run, `endPaused` for a paused run); if the state no longer matches,
+  the server returns `Stale`/409 instead of stopping the newly observed state. A requested interrupt
+  receipt carries its `interruptId`; repeated Stop during its drain acknowledges that same ID. The
+  primary snapshot exposes that ID with the interrupted pause. The browser only clears the matching
+  acknowledgement on drain from a snapshot read begun after acknowledgement, so an older in-flight
+  read or a later interrupt cannot impersonate the drain. A fresh read may also show that the command
+  no longer applies, for example if another window already resumed the checkpoint. Settled receipts
+  identify the settled execution; a paused-tree terminal Stop has no interrupt ID.
 - Stop on an active, unpaused primary interrupts the whole tree. It saves pause intent before
-  signalling cancellation; acknowledgement does not mean work has drained. Repeating Stop while
-  that interruption drains acknowledges the same intent. Once drained, an interrupted in-flight
-  tool is recorded as failed: **interrupted; may or may not have run**. Do not replay it: even
-  cancellation does not prove it had no effect. Preserve committed results and call/result pairing.
+  signalling cancellation; acknowledgement does not mean work has drained. Once drained, an
+  interrupted in-flight tool is recorded as failed: **interrupted; may or may not have run**. Do not
+  replay it: even cancellation does not prove it had no effect. Preserve committed results and
+  call/result pairing. A fault while draining any owned descendant revokes the primary's interrupt
+  checkpoint, fences the tree for recovery and publishes needs-attention to the primary; it is not
+  reported as a successfully drained pause. The snapshot keeps the unsettled run and stop fence but
+  has no interrupted pause; the browser clears the pending Stop acknowledgement on recovery state.
 - Stop on a paused tree is terminal, including a live provider pause or an interrupted tree after
   its drain. It retires pending inputs without rewriting their receipts, and can cancel a saved
   tree directly after restart without starting a driver. A provider pause by itself parks only
-  the affected requests; healthy work can continue until Stop or shutdown.
+  the affected requests; healthy work can continue until Stop or shutdown. Provider health and queue
+  waits remain live independently of the pause: the chat can show outstanding retry/queue rows for
+  other agents/providers alongside the pause notice, while the global provider warning continues to
+  reflect current health.
 - A newly accepted prompt on the primary preserves the old input and adds steering to the same
   execution (during manual compaction it queues behind it), then resumes the tree. A Continue
   explicitly targets either the unsettled run (resume without adding input) or settled history
-  (start a new run). A stale resume cannot start a new run after terminal Stop. Send must match
-  the saved selection, including the connection, model and reasoning effort; Continue keeps it
-  regardless of the validated selection. Neither rechecking nor replaying a receipt resumes a later
-  pause. Neither admits fresh work
-  while the interruption is draining. Children cannot resume independently. Their reports return
-  through the original pending calls with the normal output limit and spill behavior. Recovered
-  child admission and start are fenced against Stop and shutdown; a recovery or result-save fault
-  cancels and joins siblings.
+  (start a new run). A stale resume cannot start a new run after terminal Stop. Send must exactly
+  match the saved selection, including connection, model and reasoning effort; Continue keeps the
+  saved selection regardless of the validated local picker value. Neither rechecking nor replaying a
+  receipt resumes a later pause. Neither admits fresh work while the interruption is draining.
+  Children cannot resume independently. Their reports return through the original pending calls with
+  the normal output limit and spill behavior. Recovered child admission and start are fenced against
+  Stop and shutdown; a recovery or result-save fault cancels and joins siblings.
 - Shutdown fences new work, interrupts and drains live trees, and leaves them paused, without
   reviving already terminal or faulted work. Startup keeps saved pauses paused and does not start
   work. Schema 54 adds durable interruption notices without a provider identity; SQLite owns
@@ -132,11 +150,16 @@ one machine, not distributed coordination.
   overloaded. Retrying (attempt 5, next in 40s). Will pause at 10:51 if it doesn’t recover.”
   Work assigned to another provider by same-bucket fallback is not counted against the down
   provider unless it actually waits there.
-- A paused tab and its transcript identify the pause independently of current provider health.
-  The transcript distinguishes outage, quota or billing limits, and interruption. Send or
+- A paused tab and its transcript identify the pause independently of current provider health and
+  can show live provider retry/queue rows at the same time. A tab outside the observation limit
+  keeps its last-known paused status without counting as running or generating unread completion.
+  The transcript distinguishes outage, quota or billing limits, and interruption. It offers
+  “Send a message or Continue to resume” only when the saved provider and current settings allow
+  resume. A disconnected or recovery-required run does not promise a resume. When available, Send or
   **Continue** resumes the same run on its saved model and reasoning settings. A different local
-  model choice does not replace the saved selection. Use **Stop paused run** to end the run
-  before choosing another model; there is no separate Resume button.
+  model choice does not replace the saved selection. Use **Stop paused run** to end the run before
+  choosing another model; there is no separate Resume button. Provider warning, retry/deadline and
+  prepass clock labels use the same local `HH:mm` formatter.
 
 ## Backend surface
 
@@ -146,9 +169,14 @@ one machine, not distributed coordination.
 - `unsettledExecutionId` identifies the existing run; `canContinue` allows a primary to resume it
   through Continue. The existing endpoint uses `resumePaused` to bind admission to the intended
   state and returns the paused execution ID for a resume, or the operation ID for a new run.
-- The addressed Stop command also requests interruption; its tree-wide `Interrupted` notice
-  has no provider identity. A drained interrupted snapshot has `stopRequested: false` and the
-  same unsettled execution ID; the browser uses it to clear the interrupt acknowledgement.
+- The addressed Stop command requires `expectedAction` and returns a `StopReceipt` with the
+  addressed execution ID, status, optional outcome, action and optional `interruptId`. `Requested`
+  and `Settled` return 200; `NotFound` returns 404; `Unavailable` and `Stale` return 409. The
+  tree-wide `Interrupted` notice has no provider identity. An accepted interrupt ID is persisted on
+  the primary pause and exposed as `interruptId` in its snapshot. After drain, the interrupted
+  snapshot has `stopRequested: false`, that same ID and the same unsettled execution ID; the browser
+  correlates a fresh snapshot with the receipt before clearing its acknowledgement. Faulted drain
+  instead removes the pause, marks recovery required and publishes that primary change.
 - `GET /api/providers/health` reads in-memory inference health and attributes waiting agents to
   their owning chats. It neither tests provider connections nor refreshes credentials or catalogs.
   The response is display-only; it is not an admission decision or an account connectivity check.
@@ -165,5 +193,6 @@ one machine, not distributed coordination.
    child reports.
 5. **Shipped — Subagent start fallback:** avoid down providers within the requested bucket and
    provider scope. With no eligible alternative, use normal admission on the original connection.
-6. **Implemented — UI:** show the global provider warning, transcript retry and pause rows,
-   and the saved-model resume and terminal Stop controls.
+6. **Implemented — UI:** show the global provider warning, live transcript retry/queue rows (including
+   while another request is paused), pause notices, and the saved-model resume and terminal Stop
+   controls.

@@ -5,7 +5,11 @@ export interface StopReceipt {
   readonly executionId: string;
   readonly status: StopStatus;
   readonly outcome: ExecutionOutcome | null;
+  readonly action: StopAction | null;
+  readonly interruptId: string | null;
 }
 
-// Unavailable is retained in the HTTP 409 error body; missing executions return 404.
-export type StopStatus = "requested" | "settled" | "notFound" | "unavailable";
+export type StopAction = "interrupt" | "endPaused";
+
+// Conflicts retain their receipt in the HTTP 409 error body.
+export type StopStatus = "requested" | "settled" | "notFound" | "unavailable" | "stale";

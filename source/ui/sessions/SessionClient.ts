@@ -30,7 +30,7 @@ import type { SessionIdPage } from "./SessionIdPage.ts";
 import type { LiveSubagent, SubagentCall } from "./SubagentCall.ts";
 import type { SessionSnapshot, SubagentViewSnapshot } from "./SessionSnapshot.ts";
 import type { UserQuestion } from "./inputs/UserQuestion.ts";
-import type { StopReceipt } from "./inputs/Stop.ts";
+import type { StopAction, StopReceipt } from "./inputs/Stop.ts";
 import type { UserMessageReceipt, UserMessageSubmission } from "./inputs/UserMessageSubmission.ts";
 
 // Typed bounded HTTP reads and commands. Page events and receipt reconciliation stay with callers.
@@ -407,9 +407,13 @@ export class SessionClient {
     );
   }
 
-  stopExecution(sessionId: string, executionId: string): Promise<StopReceipt> {
+  stopExecution(
+    sessionId: string,
+    executionId: string,
+    expectedAction: StopAction,
+  ): Promise<StopReceipt> {
     const path = `/${encodeURIComponent(sessionId)}/executions/${encodeURIComponent(executionId)}/stop`;
-    return requestJson(this.url(path), "POST", {});
+    return requestJson(this.url(path), "POST", { expectedAction });
   }
 
   startCompaction(

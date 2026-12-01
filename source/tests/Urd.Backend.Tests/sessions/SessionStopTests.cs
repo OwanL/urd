@@ -47,11 +47,15 @@ public sealed class SessionStopTests {
     Task<SessionExecutionResult> settlement = fixture.Session.WaitForExecutionFinishAsync(executionId);
     try {
       await entered.Task.WaitAsync(TestTimeout);
-      Assert.Equal(new StopReceipt(executionId, StopStatus.Requested),
-          await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout));
+      StopReceipt interrupt = await fixture.Session.RequestStopAsync(executionId, StopAction.Interrupt)
+          .WaitAsync(TestTimeout);
+      Assert.Equal(executionId, interrupt.ExecutionId);
+      Assert.Equal(StopStatus.Requested, interrupt.Status);
+      Assert.Equal(StopAction.Interrupt, interrupt.Action);
+      Assert.NotNull(interrupt.InterruptId);
       await Task.WhenAll(callbackEntered.Task, cleanupEntered.Task).WaitAsync(TestTimeout);
-      Assert.Equal(new StopReceipt(executionId, StopStatus.Requested),
-          await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout));
+      Assert.Equal(interrupt, await fixture.Session.RequestStopAsync(executionId, StopAction.Interrupt)
+          .WaitAsync(TestTimeout));
       Assert.Equal(1, Volatile.Read(ref callbacks));
       Assert.False(settlement.IsCompleted);
       Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1),
@@ -60,6 +64,7 @@ public sealed class SessionStopTests {
       SessionSnapshot snapshot = await fixture.Session.ReadSnapshotAsync();
       Assert.True(snapshot.StopRequested);
       Assert.Equal(executionId, snapshot.UnsettledExecutionId);
+      Assert.Equal(interrupt.InterruptId, snapshot.InterruptId);
       Assert.Null(snapshot.LastSettlement);
       UserMessageReceipt refused = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "too soon", TestLlmSelection.Default));
       Assert.Equal(MessageRefusalReason.Stopping, refused.RefusalReason);
@@ -115,8 +120,8 @@ public sealed class SessionStopTests {
       Assert.Equal(executionId, accepted.ExecutionId);
       SessionSnapshot pendingSnapshot = await fixture.Session.ReadSnapshotAsync();
       Assert.Contains(pendingSnapshot.PendingInputs, input => input.SubmissionId == submission.SubmissionId);
-      Assert.Equal(new StopReceipt(executionId, StopStatus.Requested),
-          await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout));
+      Assert.Equal(StopStatus.Requested,
+          (await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout)).Status);
       await cancellationObserved.Task.WaitAsync(TestTimeout);
       SessionSnapshot snapshot = await fixture.Session.ReadSnapshotAsync();
       Assert.True(snapshot.StopRequested);
@@ -220,14 +225,22 @@ public sealed class SessionStopTests {
     Guid run = Assert.IsType<Guid>(original.ExecutionId);
     await firstRequest.Task.WaitAsync(TestTimeout);
     Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
-    await WaitForPauseAsync(session, run);
+    SessionSnapshot firstPause = await WaitForPauseAsync(session, run);
+    Assert.Equal(StopStatus.Stale, (await session.RequestStopAsync(run, StopAction.Interrupt)).Status);
 
     var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default, ResumePaused: true);
     ContinuationReceipt continued = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
     Assert.Equal(run, continued.ExecutionId);
     await secondRequest.Task.WaitAsync(TestTimeout);
-    Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
-    await WaitForPauseAsync(session, run);
+    // Delayed Stop paused run from the first pause must not interrupt the resumed run.
+    Assert.Equal(StopStatus.Stale, (await session.RequestStopAsync(run, StopAction.EndPaused)).Status);
+    Assert.False((await session.ReadSnapshotAsync()).StopRequested);
+    StopReceipt secondStop = await session.RequestStopAsync(run, StopAction.Interrupt);
+    Assert.Equal(StopAction.Interrupt, secondStop.Action);
+    SessionSnapshot secondPause = await WaitForPauseAsync(session, run);
+    Assert.NotNull(secondStop.InterruptId);
+    Assert.Equal(secondStop.InterruptId, secondPause.InterruptId);
+    Assert.NotEqual(firstPause.InterruptId, secondPause.InterruptId);
 
     Assert.Equal(original, await session.SubmitUserMessageAsync(send));
     Assert.Equal(continued, await session.ContinueAsync(resume));
@@ -355,8 +368,8 @@ public sealed class SessionStopTests {
     Assert.Equal(original, originalRecorder.Identity.ExecutionId);
     Assert.Equal(0L, originalRecorder.Identity.HistoryRevision);
 
-    Assert.Equal(new StopReceipt(original, StopStatus.Requested),
-        await fixture.Session.RequestStopAsync(original).WaitAsync(TestTimeout));
+    Assert.Equal(StopStatus.Requested,
+        (await fixture.Session.RequestStopAsync(original).WaitAsync(TestTimeout)).Status);
     await EndInterruptedExecutionAsync(fixture.Session, original);
 
     Guid replacement = await fixture.StartExecutionAsync("replacement");
@@ -430,8 +443,8 @@ public sealed class SessionStopTests {
       Assert.False(independentSettlement.IsCompleted);
       Assert.False(replacementSettlement.IsCompleted);
 
-      Assert.Equal(new StopReceipt(replacement, StopStatus.Requested),
-          await target.RequestStopAsync(replacement).WaitAsync(TestTimeout));
+      Assert.Equal(StopStatus.Requested,
+          (await target.RequestStopAsync(replacement).WaitAsync(TestTimeout)).Status);
       await WaitForPauseAsync(target, replacement, replacementSettlement);
       Assert.False(independentToken.IsCancellationRequested);
       Assert.False(independentSettlement.IsCompleted);

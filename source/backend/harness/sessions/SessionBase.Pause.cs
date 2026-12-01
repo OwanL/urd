@@ -1,5 +1,4 @@
 using Urd.Core.Concurrency;
-using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Storage;
 
@@ -60,21 +59,65 @@ public abstract partial class SessionBase {
   internal ValueTask<AsyncLock.Lease> LockAsync() => sessionLock.AcquireAsync();
 
   // The root and all live descendants are guarded for the decision and cancellation signals.
-  internal StopReceipt StopTree(Guid executionId, SessionBase[] tree) {
+  internal StopReceipt StopTree(Guid executionId, SessionBase[] tree, StopAction? expectedAction) {
     ThrowIfClosed();
     if (CurrentExecution is not { } current || current.ExecutionId != executionId)
-      return activeExecution.RequestTerminalStop(executionId);
-    if (current.InterruptDrainFailed)
+      return StopSavedExecution(executionId, expectedAction);
+
+    if (current.HasInterruptIntent) {
+      Guid? interruptId = store.Pauses.ReadInterruptId(current.Identity);
+      if (interruptId is null || tree.Any(session => session.CurrentExecution?.InterruptDrainFailed == true)) {
+        PublishInterruptRecovery();
+        return new(executionId, StopStatus.Unavailable);
+      }
+      return expectedAction == StopAction.EndPaused ? new(executionId, StopStatus.Stale)
+          : new(executionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: interruptId);
+    }
+
+    if (IsPrimary && !current.IsStopping && !needsAttention && !messageEditing.IsEditing) {
+      bool paused = store.Pauses.ReadNotices(Id).Length != 0;
+      StopAction action = paused ? StopAction.EndPaused : StopAction.Interrupt;
+      if (expectedAction is not null && expectedAction != action)
+        return new(executionId, StopStatus.Stale);
+      if (!paused && InterruptTree(current, tree, shuttingDown: false) is { } interruptId)
+        return new(executionId, StopStatus.Requested, Action: action, InterruptId: interruptId);
+      if (!paused && expectedAction is not null)
+        return new(executionId, StopStatus.Stale);
+    } else if (expectedAction is not null) {
       return new(executionId, StopStatus.Unavailable);
-    if (current.IsDrainingInterrupt || (Kind == SessionKind.Primary && !current.IsStopping && !needsAttention
-        && !messageEditing.IsEditing && InterruptTree(current, tree, shuttingDown: false)))
-      return new(executionId, StopStatus.Requested);
+    }
 
     try {
-      return activeExecution.RequestTerminalStop(executionId);
+      StopReceipt receipt = activeExecution.RequestTerminalStop(executionId);
+      return expectedAction == StopAction.EndPaused && receipt.Status == StopStatus.Requested
+          ? receipt with { Action = StopAction.EndPaused } : receipt;
     } finally {
       SignalTreeStop(tree.Skip(1));
     }
+  }
+
+  private StopReceipt StopSavedExecution(Guid executionId, StopAction? expectedAction) {
+    StopReceipt receipt = activeExecution.RequestTerminalStop(executionId,
+        allowUnownedCancellation: expectedAction != StopAction.Interrupt);
+    return receipt.Status == StopStatus.Requested ? receipt with { Action = StopAction.EndPaused } : receipt;
+  }
+
+  private void PublishInterruptRecovery() {
+    if (needsAttention) {
+      RefreshPauses();
+      return;
+    }
+    pauses = store.Pauses.ReadNotices(Id);
+    MarkNeedsAttention();
+  }
+
+  internal Task PublishPrimaryInterruptRecoveryAsync(ExecutionIdentity primary) =>
+      manager?.PublishInterruptRecoveryAsync(primary) ?? Task.CompletedTask;
+
+  internal async Task PublishInterruptRecoveryAsync(ExecutionIdentity primary) {
+    using var _ = await sessionLock.AcquireAsync();
+    if (!closed && CurrentExecution is { } current && current.Identity == primary)
+      PublishInterruptRecovery();
   }
 
   internal void InterruptTreeForShutdown(SessionBase[] tree) {
@@ -89,17 +132,18 @@ public abstract partial class SessionBase {
     }
   }
 
-  private bool InterruptTree(SessionExecutionDriver current, SessionBase[] tree, bool shuttingDown) {
+  private Guid? InterruptTree(SessionExecutionDriver current, SessionBase[] tree, bool shuttingDown) {
+    var interruptId = Guid.NewGuid();
     HashSet<Guid>? preserved;
     try {
-      preserved = WriteToStore(() => store.Executions.RequestInterrupt(current.Identity, shuttingDown));
+      preserved = WriteToStore(() => store.Executions.RequestInterrupt(current.Identity, shuttingDown, interruptId));
     } catch {
       // As with terminal Stop, a failed intent write must not prevent local cancellation.
       SignalTreeStop(tree);
       throw;
     }
     if (preserved is null)
-      return false;
+      return null;
 
     foreach (SessionBase session in tree) {
       if (session.CurrentExecution is { } owned && preserved.Contains(owned.ExecutionId)) {
@@ -109,7 +153,7 @@ public abstract partial class SessionBase {
     }
     foreach (SessionBase session in tree)
       session.RefreshPauses();
-    return true;
+    return interruptId;
   }
 
   // Cancellation has drained, including pending subagent calls. Only now can Send or Continue
@@ -126,7 +170,7 @@ public abstract partial class SessionBase {
     PublishChange(transcriptRemoved: removed);
   }
 
-  private bool CanResume(SessionSnapshot snapshot) => Kind == SessionKind.Primary && CanStartWork
+  private bool CanResume(SessionSnapshot snapshot) => IsPrimary && CanStartWork
       && pauses.Length != 0 && !snapshot.AdmissionFenced && !snapshot.StopRequested && snapshot.UnsettledExecutionId is not null;
 
   // Caller holds the session lock and a user command has committed resume for the tree.

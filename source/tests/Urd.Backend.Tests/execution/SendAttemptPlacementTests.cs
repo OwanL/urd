@@ -138,8 +138,8 @@ public sealed class SendAttemptPlacementTests {
       Assert.Empty((await ReadHistoryAsync(session)).Entries);
       Assert.Equal(receipt, await session.SubmitUserMessageAsync(submission));
 
-      Assert.Equal(new StopReceipt(executionId.Value, StopStatus.Requested),
-          await session.RequestStopAsync(executionId.Value).WaitAsync(TestTimeout));
+      Assert.Equal(StopStatus.Requested,
+          (await session.RequestStopAsync(executionId.Value).WaitAsync(TestTimeout)).Status);
       factoryRelease.TrySetResult();
       await EndInterruptedExecutionAsync(session, executionId.Value);
 

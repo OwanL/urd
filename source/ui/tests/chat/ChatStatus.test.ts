@@ -237,6 +237,7 @@ void test("a locked picker shows the journaled selection even if a snapshot show
     operationId: "60000000-0000-0000-0000-000000000006",
     expectedHistoryRevision: changed.historyRevision,
     expectedLastExecutionId: executionId,
+    resumePaused: false,
     llmSelection: selection,
   };
   const started = {
@@ -278,6 +279,7 @@ void test("Continue eligibility requires the core capability, idle session and n
     operationId: "60000000-0000-0000-0000-000000000006",
     expectedHistoryRevision: 7,
     expectedLastExecutionId: executionId,
+    resumePaused: false,
     llmSelection: selection,
   };
   const uncertain = deriveChatStatus(

@@ -83,7 +83,7 @@ public sealed class DatabaseSchemaTests {
     using var database = new TemporaryDatabase();
     Guid session = Guid.NewGuid(), run = Guid.NewGuid(), provider = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
-    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default);
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default, ResumePaused: true);
     var receipt = new ContinuationReceipt(session, resume.OperationId, run);
     using (UrdStore store = UrdStore.Open(database.Path)) {
       store.Sessions.CreatePrimary(session);

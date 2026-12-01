@@ -263,7 +263,7 @@ void test("workspace writes validate and propagate storage failures", () => {
   const storage = new MemoryStorage();
   const saved = persistence(storage);
   const invalid = emptyWorkspace();
-  invalid.version = 2 as 8;
+  invalid.version = 2 as 9;
   assert.throws(() => saved.save(invalid), /Invalid workspace/);
 
   storage.setItem = () => {

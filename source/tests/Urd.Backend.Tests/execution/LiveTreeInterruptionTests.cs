@@ -114,7 +114,7 @@ public sealed class LiveTreeInterruptionTests {
       await WaitForPauseAsync(root, run);
       Assert.Equal(AgentQuestions.RecipientFinished, (await oldAsk.WaitAsync(TestTimeout)).Error);
 
-      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Create(connection));
+      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Create(connection), ResumePaused: true);
       Assert.Equal(run, Assert.IsType<ContinuationReceipt>(await root.ContinueAsync(resume)).ExecutionId);
       await resumed.Task.WaitAsync(TestTimeout);
       Assert.NotSame(original, await manager.Registry.FindOpenAsync(childId));

@@ -159,8 +159,7 @@ export function applyContinuationReceipt(
   if (
     pending === null ||
     pending.original.operationId !== receipt.operationId ||
-    (receipt.executionId !== receipt.operationId &&
-      receipt.executionId !== pending.original.expectedLastExecutionId)
+    receipt.executionId !== continuationExecutionId(pending.original)
   )
     throw new TypeError("Receipt does not match the original continuation.");
   return {
@@ -267,12 +266,17 @@ export function isSelection(value: unknown): value is LlmSelection | null {
   );
 }
 
+function continuationExecutionId(original: ContinuationSubmission): string {
+  return original.resumePaused ? original.expectedLastExecutionId : original.operationId;
+}
+
 function isContinuationSubmission(value: unknown): value is ContinuationSubmission {
   return (
     isRecord(value) &&
     isId(value.operationId) &&
     isRevision(value.expectedHistoryRevision) &&
     isId(value.expectedLastExecutionId) &&
+    typeof value.resumePaused === "boolean" &&
     isSelection(value.llmSelection) &&
     value.llmSelection !== null
   );
@@ -425,9 +429,13 @@ export function isChat(value: unknown): value is ChatState {
       (isRecord(value.pendingContinuation) &&
         isContinuationSubmission(value.pendingContinuation.original) &&
         (value.pendingContinuation.status === "sending" ||
-          value.pendingContinuation.status === "uncertain"))) &&
-    (value.pendingContinuation === null ||
-      (pending === null && value.messageEdit === undefined && value.knownExecutionId === null)) &&
+          value.pendingContinuation.status === "uncertain") &&
+        pending === null &&
+        value.messageEdit === undefined &&
+        (value.knownExecutionId === null ||
+          (value.pendingContinuation.original.resumePaused &&
+            value.knownExecutionId ===
+              value.pendingContinuation.original.expectedLastExecutionId)))) &&
     typeof value.title === "string" &&
     (value.titleProvenance === "placeholder" || value.titleProvenance === "generated") &&
     isNullableString(value.error) &&

@@ -106,7 +106,7 @@ public sealed class SessionStopTests {
     Guid executionId = await fixture.StartExecutionAsync("start");
     Task<SessionExecutionResult> settlement = fixture.Session.WaitForExecutionFinishAsync(executionId);
     var submission = new UserMessageSubmission(Guid.NewGuid(), 0, "pending steering", TestLlmSelection.Default);
-    var continuation = new ContinuationSubmission(Guid.NewGuid(), 0, executionId, TestLlmSelection.Default);
+    var continuation = new ContinuationSubmission(Guid.NewGuid(), 0, executionId, TestLlmSelection.Default, ResumePaused: true);
     UserMessageReceipt? accepted = null;
     try {
       await entered.Task.WaitAsync(TestTimeout);
@@ -173,6 +173,39 @@ public sealed class SessionStopTests {
   }
 
   [Fact]
+  public async Task ADelayedResumeCannotContinueSettledHistoryAfterTerminalStop() {
+    var entered = Signal();
+    var release = Signal();
+    int calls = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 1
+        ? Paused(entered, release, token) : Complete(token));
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
+    Guid run = await fixture.StartExecutionAsync("interrupted prompt");
+    await entered.Task.WaitAsync(TestTimeout);
+    Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
+    SessionSnapshot paused = await WaitForPauseAsync(session, run);
+    Assert.True(paused.CanContinue);
+    var delayed = new ContinuationSubmission(Guid.NewGuid(), paused.HistoryRevision, run,
+        TestLlmSelection.Default, ResumePaused: true);
+    Assert.Null(await session.ContinueAsync(delayed with { ResumePaused = false }));
+    Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
+    SessionSnapshot settled = await session.ReadSnapshotAsync();
+    Assert.True(settled.CanContinue); // Same tail and revision, but it's no longer resumable.
+    Assert.Equal(paused.HistoryRevision, settled.HistoryRevision);
+    Assert.Equal(run, settled.LastSettlement?.ExecutionId);
+
+    Assert.Null(await session.ContinueAsync(delayed));
+    Assert.Null(await session.ReadContinuationReceiptAsync(delayed.OperationId));
+    Assert.Equal(1, client.Calls);
+
+    var fresh = delayed with { OperationId = Guid.NewGuid(), ResumePaused = false };
+    Assert.Equal(fresh.OperationId, Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(fresh)).ExecutionId);
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await session.WaitForExecutionFinishAsync(fresh.OperationId).WaitAsync(TestTimeout)).Outcome);
+  }
+
+  [Fact]
   public async Task RetainedSendAndContinueReceiptsDoNotResumeASecondPause() {
     var firstRequest = Signal();
     var secondRequest = Signal();
@@ -189,7 +222,7 @@ public sealed class SessionStopTests {
     Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
     await WaitForPauseAsync(session, run);
 
-    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default);
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default, ResumePaused: true);
     ContinuationReceipt continued = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
     Assert.Equal(run, continued.ExecutionId);
     await secondRequest.Task.WaitAsync(TestTimeout);
@@ -198,6 +231,7 @@ public sealed class SessionStopTests {
 
     Assert.Equal(original, await session.SubmitUserMessageAsync(send));
     Assert.Equal(continued, await session.ContinueAsync(resume));
+    await Assert.ThrowsAsync<UserMessageConflictException>(() => session.ContinueAsync(resume with { ResumePaused = false }));
     Assert.Equal(original, await session.ReadUserMessageReceiptAsync(send.SubmissionId));
     Assert.Equal(continued, await session.ReadContinuationReceiptAsync(resume.OperationId));
     SessionSnapshot stillPaused = await session.ReadSnapshotAsync();

@@ -6,7 +6,7 @@ using Urd.Core.Sessions;
 
 namespace Urd.Core.Storage;
 
-// Starts an input-less execution against the exact settled history tail it continues.
+// Resumes an exact paused execution or starts an input-less execution against settled history.
 internal sealed class ContinuationStorage(Database database, ToolResultCodec toolResults, CompactionStorage compactions) {
   internal (ContinuationReceipt Receipt, bool New)? Start(Guid sessionId, long historyRevision,
       ContinuationSubmission submission, bool accepting) => database.Write(transaction =>
@@ -21,7 +21,8 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
       return (retained, false);
 
     Validate(sessionId, submission);
-    if (!accepting || submission.ExpectedHistoryRevision != historyRevision)
+    if (!accepting || submission.ExpectedHistoryRevision != historyRevision
+        || submission.ResumePaused != pausedExecution.HasValue)
       return null;
 
     if (pausedExecution is { } paused) {
@@ -87,10 +88,10 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
       ContinuationSubmission? submission) {
     return database.QuerySingleOrDefault<ContinuationReceipt?>(transaction, """
       SELECT session_id, kind, run_id, continuation_expected_history_revision,
-          continuation_expected_last_execution_id, llm_selection_json
+          continuation_expected_last_execution_id, llm_selection_json, 0 AS resume_paused
       FROM execution_runs WHERE run_id = $operation
       UNION ALL
-      SELECT r.session_id, $continuation, r.run_id, receipt.history_revision, r.run_id, receipt.llm_selection_json
+      SELECT r.session_id, $continuation, r.run_id, receipt.history_revision, r.run_id, receipt.llm_selection_json, 1
       FROM execution_resume_receipts receipt JOIN execution_runs r ON r.run_id = receipt.run_id
       WHERE receipt.operation_id = $operation;
       """, row => {
@@ -102,6 +103,7 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
 
         if (submission is not null && (row.NullableLong("continuation_expected_history_revision") != submission.ExpectedHistoryRevision
             || row.NullableGuid("continuation_expected_last_execution_id") != submission.ExpectedLastExecutionId
+            || row.Bool("resume_paused") != submission.ResumePaused
             || LlmSelectionJson.Read(row.NullableString("llm_selection_json")) != submission.LlmSelection))
           throw new UserMessageConflictException(operationId);
 

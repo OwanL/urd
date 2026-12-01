@@ -151,12 +151,13 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient, UsageStorage? usag
     while (await stream.MoveNextAsync().ConfigureAwait(false)) {
       StreamingChatCompletionUpdate update = stream.Current;
       progress.RecordUpdate();
-      ObserveUsage(observation, update, string.Concat(update.ContentUpdate.Select(part => part.Text)), update.Model);
+      ObserveUsage(observation, update, string.Concat(update.ContentUpdate.Select(part => part.Text)), update.Model,
+          afterChatFinish: completed != 0);
       foreach (var part in update.ContentUpdate) AppendPreview(text, part.Text, ref truncated);
       if (update.FinishReason is { } finish) {
-        if (finish == ChatFinishReason.Length && observation is not null && update.Usage is null &&
+        if (finish == ChatFinishReason.Length && observation is not null &&
             await ChatUsageTrailer.ReadAsync(stream, static update => update, readStop, ct).ConfigureAwait(false) is { } trailer)
-          ObserveUsage(observation, stream.Current, null, stream.Current.Model, trailer);
+          ObserveUsage(observation, stream.Current, null, stream.Current.Model, trailer, afterChatFinish: true);
         if (finish != ChatFinishReason.Stop) {
           ct.ThrowIfCancellationRequested();
           throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
@@ -172,7 +173,7 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient, UsageStorage? usag
   }
 
   private static void ObserveUsage(UsageObservation? observation, object update, string? text, string? model,
-      UsageDetails? trailer = null) {
+      UsageDetails? trailer = null, bool afterChatFinish = false) {
     if (observation is null) return;
     model ??= update switch {
       StreamingResponseIncompleteUpdate incomplete => incomplete.Response?.Model,
@@ -183,8 +184,10 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient, UsageStorage? usag
     if (update is StreamingResponseCompletedUpdate or StreamingChatCompletionUpdate { FinishReason: ChatFinishReason.Stop })
       observed.FinishReason = Microsoft.Extensions.AI.ChatFinishReason.Stop;
     if (!string.IsNullOrEmpty(text)) observed.Contents.Add(new Microsoft.Extensions.AI.TextContent(text));
-    if ((trailer ?? ProviderTokenUsage.Read(update)) is { } usage)
+    if ((trailer ?? ProviderTokenUsage.Read(update)) is { } usage) {
       observed.Contents.Add(new Microsoft.Extensions.AI.UsageContent(usage));
+      UsageReport.Snapshot(observed, ProviderTokenUsage.IsFinal(update, afterChatFinish));
+    }
     observation.Append(observed);
   }
 

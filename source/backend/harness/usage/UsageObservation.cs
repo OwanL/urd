@@ -22,6 +22,7 @@ internal sealed class UsageObservation {
   private string? reportedModel;
   private bool finished, responseObserved, terminalObserved, modelChanged;
   private int usageReports;
+  private bool? finalReport;
 
   internal UsageObservation(UsageStorage storage, ProviderConnection connection, string model,
       UsageContext context, IReadOnlyList<ChatMessage> messages, ChatOptions options, ModelPriceCatalog? prices,
@@ -36,7 +37,7 @@ internal sealed class UsageObservation {
     requestedRemoteModel = this.catalog?.OllamaRemoteModelFor(model);
     ArgumentNullException.ThrowIfNull(context);
     ArgumentException.ThrowIfNullOrWhiteSpace(context.Purpose);
-    counter = new(model);
+    counter = new(model, approximateVisibleOutput: connection.Api == LlmApi.AnthropicMessages);
     estimatedInput = counter.CountInput(messages, options);
     DateTimeOffset now = DateTimeOffset.UtcNow;
     request = new(Guid.NewGuid(), context.SessionId, connection.Name, model, context.Purpose, now, null,
@@ -58,12 +59,17 @@ internal sealed class UsageObservation {
     responseObserved |= terminalObserved
         || update.Contents.Any(content => content is TextContent or TextReasoningContent or FunctionCallContent);
     counter.Append(update);
-    foreach (UsageContent usage in update.Contents.OfType<UsageContent>()) {
+    UsageReport? report = UsageReport.Read(update);
+    bool checkpointReport = false;
+    foreach (UsageDetails details in update.Contents.OfType<UsageContent>().Select(usage => usage.Details)) {
+      checkpointReport |= usageReports == 0 || report?.IsFinal == true;
       usageReports++;
-      (reported ??= new()).Add(usage.Details);
+      finalReport = report?.IsFinal;
+      if (reported is null || report?.IsSnapshot == true) reported = new();
+      reported.Add(details);
     }
-    // No per-token writes or prefix tokenization. Final observations always bypass this throttle.
-    if (checkpoint.ElapsedMilliseconds >= 250 || update.Contents.Any(content => content is UsageContent)) {
+    // A provider may attach cumulative usage to every token. Only the first and final reports bypass the throttle.
+    if (checkpoint.ElapsedMilliseconds >= 250 || checkpointReport) {
       request = Snapshot(final: false);
       storage.Update(request);
       checkpoint.Restart();
@@ -74,6 +80,7 @@ internal sealed class UsageObservation {
     if (finished) return;
     if (request.Rates is null && prices is not null)
       request = request with { Rates = FindRates(request.Model, allowRefresh: false) };
+    finalReport ??= streamEnded && terminalObserved;
     request = Snapshot(final: true) with { FinishedAt = DateTimeOffset.UtcNow };
     storage.Update(request);
     finished = true;
@@ -105,12 +112,21 @@ internal sealed class UsageObservation {
         write30 < 0 || write12 < 0 || write5m < 0 || write1h < 0 ||
         (decimal)(write30 ?? 0) + (write12 ?? 0) + (write5m ?? 0) + (write1h ?? 0) +
         (invalidCached ? 0 : cached ?? 0) > reportedInput;
-    var tokens = new UsageTokens(reportedInput ?? estimatedInput,
-        reported?.OutputTokenCount ?? counter.OutputTokens, invalidCached ? null : cached,
+    long? reportedOutput = reported?.OutputTokenCount;
+    long? output = reportedOutput;
+    if ((output is null || finalReport != true) && counter.OutputTokens is long visible && (output is null || visible > output))
+      output = visible;
+    long? total = reported?.TotalTokenCount;
+    long? reasoning = reported?.ReasoningTokenCount;
+    bool invalidTotal = total < 0 || (total is long sum && reportedInput is long input && reportedOutput is long completion &&
+        (decimal)input + completion != sum);
+    bool invalidReasoning = reasoning < 0 || reasoning > reportedOutput;
+    bool invalidUsage = invalidTotal || invalidReasoning || reportedInput < 0 || reportedOutput < 0;
+    var tokens = new UsageTokens(reportedInput ?? estimatedInput, output, invalidCached ? null : cached,
         invalidWrites ? null : write30, invalidWrites ? null : write12,
-        reported?.ReasoningTokenCount, reported?.TotalTokenCount,
+        invalidReasoning ? null : reasoning, invalidTotal || output != reportedOutput ? null : total,
         CacheWrite5mTokens: invalidWrites ? null : write5m, CacheWrite1hTokens: invalidWrites ? null : write1h);
-    bool hasCompleteReportedUsage = reportedInput is not null && reported?.OutputTokenCount is not null &&
+    bool hasCompleteReportedUsage = finalReport == true && !invalidUsage && reportedInput is not null && reportedOutput is not null &&
         tokens.CachedInputTokens is >= 0 && tokens.CacheWrite30mTokens is >= 0 && tokens.CacheWrite12hTokens is >= 0 &&
         tokens.CacheWrite5mTokens is >= 0 && tokens.CacheWrite1hTokens is >= 0;
     // Quote missing cache decisions provisionally, but never persist an unknown quantity as zero.
@@ -123,7 +139,7 @@ internal sealed class UsageObservation {
     };
     bool hasUnsupportedPricingTokens = Additional("unsupported_pricing_tokens") is > 0;
     bool noEvidence = final && reported is null && !responseObserved;
-    long? nanoDollars = hasUnsupportedPricingTokens || invalidCached || invalidWrites || noEvidence
+    long? nanoDollars = hasUnsupportedPricingTokens || invalidCached || invalidWrites || invalidUsage || noEvidence
         ? null : UsagePricing.NanoDollars(request.Rates, quote);
     string? problem = ExplainProblem(final, hasCompleteReportedUsage, hasUnsupportedPricingTokens, nanoDollars);
     return request with {

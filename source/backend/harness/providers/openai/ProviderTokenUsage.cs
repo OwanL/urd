@@ -20,6 +20,12 @@ internal static class ProviderTokenUsage {
     _ => null
   };
 
+  internal static bool IsFinal(object? nativeUpdate, bool afterChatFinish) => nativeUpdate switch {
+    StreamingResponseCompletedUpdate or StreamingResponseIncompleteUpdate or StreamingResponseFailedUpdate => true,
+    StreamingChatCompletionUpdate chat => chat.FinishReason is not null || afterChatFinish && ChatUsageTrailer.IsUsageOnly(chat),
+    _ => false
+  };
+
   internal static UsageDetails? Response(ResponseTokenUsage? usage) => usage is null ? null :
       Create(usage.Patch, "$.input_tokens"u8, "$.output_tokens"u8,
           usage.InputTokenDetails?.Patch, usage.OutputTokenDetails?.Patch);

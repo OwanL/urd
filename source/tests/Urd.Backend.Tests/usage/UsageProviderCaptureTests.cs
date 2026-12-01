@@ -44,6 +44,53 @@ public sealed class UsageProviderCaptureTests {
     }
   }
 
+  [Theory]
+  [InlineData("stop", true, false)]
+  [InlineData("length", true, false)]
+  [InlineData("stop", false, true)]
+  [InlineData("length", false, true)]
+  [InlineData("content_filter", false, true)]
+  [InlineData("stop", false, false)]
+  [InlineData(null, false, false)]
+  public async Task ChatAndDiagnosticUseLatestWireCounts(string? finish, bool trailer, bool terminalUsage) {
+    using var database = new TemporaryDatabase("urd-chat-snapshots");
+    using UrdStore store = UrdStore.Open(database.Path);
+    using var handler = new ScriptedOpenAIHandler(ChatUsageChunks(finish, trailer, terminalUsage));
+    var manager = Manager(store, handler);
+    try {
+      ProviderConnection connection = await manager.AddCustomAsync(Settings(LlmApi.OpenAIChatCompletions));
+      using var client = manager.CreateChatClient(connection);
+      var options = new ChatOptions { ModelId = "fixture-model" };
+      ChatMessage[] input = [new(ChatRole.User, "hello")];
+      bool final = trailer || terminalUsage;
+      long expectedInput = final ? 18 : 10;
+      long expectedOutput = final ? 2 : 1;
+      if (finish == "stop") {
+        ChatResponse response = await client.GetResponseAsync(input, options);
+        Assert.Equal("hello!", response.Text);
+        Assert.Equal(expectedInput, response.Usage?.InputTokenCount);
+        Assert.Equal(expectedOutput, response.Usage?.OutputTokenCount);
+        ProviderModelTestResult result = await manager.TestModelAsync(connection.Id, options.ModelId);
+        Assert.Equal(expectedInput, result.Usage?.InputTokens);
+        Assert.Equal(expectedOutput, result.Usage?.OutputTokens);
+      } else {
+        // A normal streaming consumer does not retract partial text and retry the interrupted exchange.
+        await Assert.ThrowsAsync<ProviderOperationException>(() => client.GetStreamingResponseAsync(input, options).ToListAsync().AsTask());
+        await Assert.ThrowsAsync<ProviderOperationException>(() => manager.TestModelAsync(connection.Id, options.ModelId));
+      }
+
+      var attempts = Recent(store);
+      Assert.Equal(2, attempts.Count);
+      Assert.All(attempts, row => {
+        Assert.Equal(expectedInput, row.Tokens!.InputTokens);
+        Assert.Equal(expectedOutput, row.Tokens.OutputTokens);
+        Assert.Equal(!final, row.IsEstimate);
+      });
+    } finally {
+      await CloseAsync(manager);
+    }
+  }
+
   [Fact]
   public async Task FactoryAccountsDirectAndExplicitPurposesWithoutSessionAttribution() {
     using var database = new TemporaryDatabase("urd-provider-usage-context");
@@ -221,6 +268,26 @@ public sealed class UsageProviderCaptureTests {
 
   private static IReadOnlyList<UsageRequest> Recent(UrdStore store) => store.ReadUsage(null,
       DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(1)).Recent;
+
+  private static string ChatUsageChunks(string? finish, bool trailer, bool terminalUsage = false) {
+    object usage = new { prompt_tokens = 18, completion_tokens = 2, total_tokens = 20,
+      prompt_tokens_details = new { cached_tokens = 5 } };
+    string Chunk(object[] choices, object? counts) => "data: " + JsonSerializer.Serialize(new {
+      id = "chatcmpl_fixture", @object = "chat.completion.chunk", created = 1700000000,
+      model = "fixture-model", choices, usage = counts
+    }) + "\n\n";
+    object partial = new { prompt_tokens = 10, completion_tokens = 1, total_tokens = 11,
+      prompt_tokens_details = new { cached_tokens = 0 } };
+    string wire = Chunk([new { index = 0, delta = new { role = "assistant", content = "hello" }, finish_reason = (string?)null }], partial);
+    wire += Chunk([new { index = 0, delta = new { content = "!" }, finish_reason = (string?)null }], partial);
+    wire += Chunk([], partial); // A usage-only chunk before the finish is not the final trailer.
+    if (finish is not null) {
+      object? counts = finish == "length" && trailer ? partial : null;
+      wire += Chunk([new { index = 0, delta = new { }, finish_reason = finish }], terminalUsage ? usage : counts);
+    }
+    if (trailer) wire += Chunk([], usage);
+    return wire + "data: [DONE]\n\n";
+  }
 
   private static string IncompleteStream(LlmApi api) {
     if (api == LlmApi.OpenAIChatCompletions) return ChatStream("length", new {

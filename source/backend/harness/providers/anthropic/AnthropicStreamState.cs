@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Urd.Core.Execution;
+using Urd.Core.Usage;
 using static Urd.Core.Providers.AnthropicJson;
 
 namespace Urd.Core.Providers;
@@ -21,7 +22,7 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
   private AnthropicContentBlock? active;
   private int remainingBytes = LlmProviderContext.MaximumBytes;
   private string? messageId, model, stopReason;
-  private bool stopped, hasMessageDelta;
+  private bool stopped, hasMessageDelta, finalOutputReported;
 
   internal bool UsefulProgress { get; private set; }
 
@@ -128,8 +129,11 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
     return null;
   }
 
-  private ChatResponseUpdate? UsageUpdate(JsonElement envelope) => Display(usage.Append(envelope) is { } details
-      ? new UsageContent(details) : null);
+  private ChatResponseUpdate? UsageUpdate(JsonElement envelope) {
+    if (usage.Append(envelope, stopReason is not null) is not { } details) return null;
+    finalOutputReported |= stopReason is not null && details.OutputTokenCount is not null;
+    return UsageReport.Delta(Update([new UsageContent(details)]), finalOutputReported);
+  }
 
   private ChatResponseUpdate? Display(AIContent? content) => content is null ? null : Update([content]);
 

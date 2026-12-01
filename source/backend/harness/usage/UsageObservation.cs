@@ -20,7 +20,7 @@ internal sealed class UsageObservation {
   private UsageRequest request;
   private UsageDetails? reported;
   private string? reportedModel;
-  private bool finished, responseObserved, terminalObserved, modelChanged;
+  private bool finished, responseObserved, terminalObserved, modelChanged, usesRequestedModelRate;
   private int usageReports;
   private bool? finalReport;
 
@@ -43,7 +43,7 @@ internal sealed class UsageObservation {
     request = new(Guid.NewGuid(), context.SessionId, connection.Name, model, context.Purpose, now, null,
         null, true, "Live usage is provisional.", null, FindRates(model),
         connection.Id, context.ExecutionId);
-    request = Snapshot(final: false);
+    request = Snapshot(final: false, out _);
     storage.Begin(request);
   }
 
@@ -70,7 +70,7 @@ internal sealed class UsageObservation {
     }
     // A provider may attach cumulative usage to every token. Only the first and final reports bypass the throttle.
     if (checkpoint.ElapsedMilliseconds >= 250 || checkpointReport) {
-      request = Snapshot(final: false);
+      request = Snapshot(final: false, out _);
       storage.Update(request);
       checkpoint.Restart();
     }
@@ -78,15 +78,13 @@ internal sealed class UsageObservation {
 
   internal void Finish(bool streamEnded = false) {
     if (finished) return;
-    if (request.Rates is null && prices is not null)
-      request = request with { Rates = FindRates(request.Model, allowRefresh: false) };
     finalReport ??= streamEnded && terminalObserved;
-    request = Snapshot(final: true) with { FinishedAt = DateTimeOffset.UtcNow };
+    request = Snapshot(final: true, out bool completeReportedUsage) with { FinishedAt = DateTimeOffset.UtcNow };
     storage.Update(request);
     finished = true;
     // The full-replay routes report one terminal usage snapshot, not deltas to sum for eligibility.
     promptCache?.Complete(reported?.InputTokenCount, request.Tokens?.CachedInputTokens,
-        successful: streamEnded && terminalObserved && usageReports == 1 && !request.IsEstimate && !modelChanged,
+        successful: streamEnded && terminalObserved && usageReports == 1 && completeReportedUsage && !modelChanged,
         reportedModel);
   }
 
@@ -94,12 +92,14 @@ internal sealed class UsageObservation {
     // The stream may report the cloud target instead of the requested Ollama alias.
     string? remote = model == requestedModel || model == requestedRemoteModel
         ? requestedRemoteModel : catalog?.OllamaRemoteModelFor(model);
-    return prices is null
-        ? ModelPriceCatalog.Bundled.FindRates(connection, model, remoteModel: remote)
-        : prices.FindRates(connection, model, allowRefresh, remoteModel: remote);
+    return prices?.FindRates(connection, model, out usesRequestedModelRate, allowRefresh, remoteModel: remote,
+        requestedModel: requestedModel);
   }
 
-  private UsageRequest Snapshot(bool final) {
+  private UsageRequest Snapshot(bool final, out bool hasCompleteReportedUsage) {
+    // A catalog may have arrived since the attempt began. Never wait or replace a pinned quote.
+    if (request.Rates is null && prices is not null && FindRates(request.Model, allowRefresh: false) is { } rates)
+      request = request with { Rates = rates };
     long? cached = reported?.CachedInputTokenCount;
     long? write30 = Additional("cache_write_30m_tokens");
     long? write12 = Additional("cache_write_12h_tokens");
@@ -126,7 +126,7 @@ internal sealed class UsageObservation {
         invalidWrites ? null : write30, invalidWrites ? null : write12,
         invalidReasoning ? null : reasoning, invalidTotal || output != reportedOutput ? null : total,
         CacheWrite5mTokens: invalidWrites ? null : write5m, CacheWrite1hTokens: invalidWrites ? null : write1h);
-    bool hasCompleteReportedUsage = finalReport == true && !invalidUsage && reportedInput is not null && reportedOutput is not null &&
+    hasCompleteReportedUsage = finalReport == true && !invalidUsage && reportedInput is not null && reportedOutput is not null &&
         tokens.CachedInputTokens is >= 0 && tokens.CacheWrite30mTokens is >= 0 && tokens.CacheWrite12hTokens is >= 0 &&
         tokens.CacheWrite5mTokens is >= 0 && tokens.CacheWrite1hTokens is >= 0;
     // Quote missing cache decisions provisionally, but never persist an unknown quantity as zero.
@@ -145,16 +145,19 @@ internal sealed class UsageObservation {
     return request with {
       Tokens = tokens,
       CostUsd = nanoDollars / 1_000_000_000m,
-      IsEstimate = !final || !hasCompleteReportedUsage,
+      IsEstimate = !final || !hasCompleteReportedUsage || usesRequestedModelRate,
       HasMeasuredCacheInput = final && reportedInput > 0 && tokens.CachedInputTokens is >= 0,
       Problem = problem
     };
   }
 
   private string? ExplainProblem(bool final, bool hasCompleteReportedUsage, bool hasUnsupportedPricingTokens, long? nanoDollars) {
-    if (request.Rates is null) return "No verified API-equivalent rate for this model.";
+    if (request.Rates is null) return "No catalog rate for this model.";
     if (hasUnsupportedPricingTokens) return "Usage includes unsupported pricing dimensions.";
     if (nanoDollars is null) return "Usage quantities or applicable rates are incomplete or invalid.";
+    if (usesRequestedModelRate && final) return hasCompleteReportedUsage
+        ? $"Estimated using the requested model's rate ({requestedModel})."
+        : $"Estimated using the requested model's rate ({requestedModel}) and incomplete provider usage.";
     if (hasCompleteReportedUsage) return null;
     return final ? "Provider did not report complete final usage."
         : "Live estimate; cache, framing and hidden output usage are not yet confirmed.";

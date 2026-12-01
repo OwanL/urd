@@ -14,8 +14,7 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
     return Import(document.RootElement, clock.GetUtcNow(), cancellationToken: cancellationToken);
   }
 
-  internal static ModelPriceSnapshot Import(JsonElement document, DateTimeOffset capturedAt, IReadOnlyList<UsageRates>? corrections = null,
-      CancellationToken cancellationToken = default) {
+  internal static ModelPriceSnapshot Import(JsonElement document, DateTimeOffset capturedAt, CancellationToken cancellationToken = default) {
     if (document.ValueKind != JsonValueKind.Object || !RequiredProviders.All(provider =>
         Get(Get(document, provider), "models").ValueKind == JsonValueKind.Object))
       throw new InvalidDataException("Models.dev did not return the expected provider catalog.");
@@ -53,7 +52,7 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
       throw new InvalidDataException("Models.dev returned no usable rates for an expected provider catalog.");
     return new(new(ModelPriceData.CurrentVersion, capturedAt, [.. rates.OrderBy(rate => rate.Model, StringComparer.Ordinal)],
         [.. aliases.Distinct().OrderBy(alias => alias.Scope, StringComparer.Ordinal)
-            .ThenBy(alias => alias.Label, StringComparer.Ordinal).ThenBy(alias => alias.Model, StringComparer.Ordinal)]), corrections);
+            .ThenBy(alias => alias.Label, StringComparer.Ordinal).ThenBy(alias => alias.Model, StringComparer.Ordinal)]));
   }
 
   private static readonly string[] RequiredProviders = ["openai", "github-copilot", "ollama-cloud"];

@@ -16,12 +16,38 @@ internal sealed class ModelsDevFeed(Func<int, CancellationToken, Task<string>> r
     return new(HttpStatusCode.OK) { Content = new StringContent(body) };
   }
 
+  internal static string WithDatedSnapshot => ChatCatalog.Replace(
+      "\"openai\":{\"models\":{",
+      """
+      "openai":{"models":{"gpt-5.4-2026-03-05":{"id":"gpt-5.4-2026-03-05","canonical_id":"openai/gpt-5.4-2026-03-05","type":"chat","name":"Fixture Dated","cost":{"text":{"input":{"price":4},"output":{"price":20}}}},
+      """, StringComparison.Ordinal);
+
+  internal static async Task<ModelPriceCatalog> CreatePriceCatalogAsync(string databasePath) {
+    var catalog = new ModelPriceCatalog(Path.ChangeExtension(databasePath, ".prices.json"),
+        new ModelsDevFeed((_, _) => Task.FromResult(ChatCatalog)), TimeProvider.System);
+    try {
+      await catalog.RefreshAsync().WaitAsync(TestAsync.TestTimeout);
+      return catalog;
+    } catch {
+      await catalog.DisposeAsync();
+      throw;
+    }
+  }
+
   internal const string ChatCatalog = """
     {
       "openai":{"models":{
+        "gpt-5.4":{"id":"gpt-5.4","canonical_id":"openai/gpt-5.4","type":"chat","name":"Fixture Base",
+          "cost":{"text":{"input":{"price":2,"cache":{"read":0.1}},"output":{"price":10}}}},
+        "gpt-4o-mini":{"id":"gpt-4o-mini","canonical_id":"openai/gpt-4o-mini","type":"chat","name":"GPT 4o Mini",
+          "cost":{"text":{"input":{"price":2,"cache":{"read":1}},"output":{"price":4}}}},
         "gpt-6.2-sol":{"id":"gpt-6.2-sol","canonical_id":"openai/gpt-6.2-sol","type":"chat","name":"GPT-6.2 Sol",
           "cost":{"text":{"input":{"price":7},"output":{"price":14}},
             "multipliers":[{"when":{"batch":{"equals":true}},"factor":{"text":0.5}}]}}
+      }},
+      "anthropic":{"models":{
+        "fixture-anthropic":{"id":"fixture-anthropic","canonical_id":"anthropic/fixture-anthropic","type":"chat","name":"Fixture Anthropic",
+          "cost":{"text":{"input":{"price":0.4,"cache":{"read":0.04,"write":{"5m":0.5,"1h":0.8}}},"output":{"price":1}}}}
       }},
       "github-copilot":{"models":{
         "gpt-6.2-sol":{"id":"gpt-6.2-sol","canonical_id":"openai/gpt-6.2-sol","type":"chat","name":"GPT-6.2 Sol",

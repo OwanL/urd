@@ -21,10 +21,22 @@ public sealed class UsagePricingFlowTests {
   };
 
   [Theory]
-  [InlineData(272_000, 544_481)]
-  [InlineData(272_001, 1_088_766)]
-  public async Task SessionAndDiagnosticQuoteTheSameReportedUsageAtTheStandardRate(int input, int expectedMicroDollars) {
+  [InlineData(200_000, 600_678)]
+  [InlineData(200_001, 1_201_062)]
+  public async Task SessionAndDiagnosticQuoteTheSameUsageAcrossTheFetchedContextBreakpoint(int input, int expectedMicroDollars) {
     using var profile = new TemporaryDatabase("urd-usage-pricing-flow");
+    ServerOptions options = RunningServer.OptionsForIsolatedWorkspace(profile);
+    string path = Path.Combine(options.DataRoot, "model-prices.json");
+    string feedBody = ModelsDevFeed.ChatCatalog
+        .Replace("\"input\":{\"price\":7},\"output\":{\"price\":14}", """
+          "input":{"price":3,"cache":{"read":0.3,"write":{"30m":3.75,"12h":6}},
+            "overrides":[{"when":{"context":{"gt":200000}},"price":6,
+              "cache":{"read":0.6,"write":{"30m":7.5,"12h":12}}}]},
+          "output":{"price":15,"overrides":[{"when":{"context":{"gt":200000}},"price":22.5}]}
+          """);
+    using var feed = new ModelsDevFeed((_, _) => Task.FromResult(feedBody));
+    await using var prices = new ModelPriceCatalog(path, feed, TimeProvider.System);
+    await prices.RefreshAsync().WaitAsync(TestTimeout);
     var inputDetails = new { cached_tokens = 10, cache_write_tokens = 50,
       cache_write_tokens_details = new { ttl_30m_tokens = 20, ttl_12h_tokens = 30 } };
     var outputDetails = new { reasoning_tokens = 8 }; // Part of the 40 output tokens, not an extra charge.
@@ -32,25 +44,26 @@ public sealed class UsagePricingFlowTests {
       input_tokens = input, input_tokens_details = inputDetails,
       output_tokens = 40, output_tokens_details = outputDetails, total_tokens = input + 40
     });
-    string chat = ProviderModelStreams.ChatText("hello", model: "6.2sol", usage: new {
+    string chat = ProviderModelStreams.ChatText("hello", model: "gpt-6.2-sol", usage: new {
       prompt_tokens = input, prompt_tokens_details = inputDetails,
       completion_tokens = 40, completion_tokens_details = outputDetails, total_tokens = input + 40
     });
-    await using var server = Start(RunningServer.OptionsForIsolatedWorkspace(profile), responses, chat);
+    await using var server = Start(options, responses, chat, prices);
     await server.WaitForReadyAsync();
     ProviderConnection openAI = await AddAsync(server, "OpenAI fixture", "https://api.openai.com/v1/", LlmApi.OpenAIResponses);
     ProviderConnection copilot = await AddAsync(server, "Copilot fixture", "https://api.githubcopilot.com/", LlmApi.OpenAIChatCompletions);
     Guid session = await RunSessionAsync(server, openAI, "gpt-5.4");
-    await DiagnoseAsync(server, copilot, "6.2-sol");
+    await DiagnoseAsync(server, copilot, "gpt-6.2-sol");
 
     UsageSummary sessionUsage = await ReadAsync<UsageSummary>(server, $"/api/usage?sessionId={session}");
     UsageRequest request = Assert.Single(sessionUsage.Recent);
     UsageSummary global = await GlobalAsync(server);
     UsageRequest test = Assert.Single(global.Recent, quote => quote.Purpose == "provider test");
     Assert.Equal("GPT-6.2-Sol", request.Model);
-    Assert.Equal("6.2sol", test.Model);
+    Assert.Equal("gpt-6.2-sol", test.Model);
     Assert.Equal("openai/gpt-6.2-sol", request.Rates?.Model);
     Assert.Equal(request.Rates, test.Rates);
+    Assert.Equal(200_000L, request.Rates?.LongContextThreshold);
     Assert.Equal(new UsageTokens(input, 40, 10, 20, 30, 8, input + 40,
         CacheWrite5mTokens: 0, CacheWrite1hTokens: 0), request.Tokens);
     Assert.Equal(request.Tokens, test.Tokens);
@@ -63,24 +76,37 @@ public sealed class UsagePricingFlowTests {
     Assert.Equal(2, global.Totals.Requests);
     Assert.Equal(0, global.Totals.UnknownRequests);
     Assert.Equal(2 * usd, global.Totals.CostUsd);
+    Assert.Equal(1, feed.Calls);
   }
 
-  [Fact]
-  public async Task DatedOpenAIResponseIsPricedUsingItsVerifiedModel() {
+  [Theory]
+  [InlineData(false, "openai/gpt-5.4", 0.30)]
+  [InlineData(true, "openai/gpt-5.4-2026-03-05", 0.60)]
+  public async Task DatedOpenAIResponseUsesRequestedBaseUnlessFeedHasExactSnapshot(
+      bool exact, string expectedModel, double expectedCost) {
     using var profile = new TemporaryDatabase("urd-usage-pricing-dated");
+    ServerOptions options = RunningServer.OptionsForIsolatedWorkspace(profile);
+    string path = Path.Combine(options.DataRoot, "model-prices.json");
     string wire = ProviderModelStreams.Responses(model: "gpt-5.4-2026-03-05", usage: new {
       input_tokens = 100_000, output_tokens = 10_000, total_tokens = 110_000,
       input_tokens_details = new { cached_tokens = 0 }
     });
-    await using var server = Start(RunningServer.OptionsForIsolatedWorkspace(profile), wire);
+    using var feed = new ModelsDevFeed((_, _) => Task.FromResult(exact ? ModelsDevFeed.WithDatedSnapshot : ModelsDevFeed.ChatCatalog));
+    await using var prices = new ModelPriceCatalog(path, feed, TimeProvider.System);
+    await prices.RefreshAsync().WaitAsync(TestTimeout);
+    await using var server = Start(options, wire, prices: prices);
     await server.WaitForReadyAsync();
     ProviderConnection openAI = await AddAsync(server, "OpenAI fixture", "https://api.openai.com/v1/", LlmApi.OpenAIResponses);
     Guid session = await RunSessionAsync(server, openAI, "gpt-5.4");
 
     var request = Assert.Single((await ReadAsync<UsageSummary>(server, $"/api/usage?sessionId={session}")).Recent);
     Assert.Equal("gpt-5.4-2026-03-05", request.Model);
-    Assert.Equal("openai/gpt-5.4", request.Rates?.Model);
-    Assert.Equal(.40m, request.CostUsd);
+    Assert.Equal(expectedModel, request.Rates?.Model);
+    Assert.Equal((decimal)expectedCost, request.CostUsd);
+    Assert.Equal(!exact, request.IsEstimate);
+    if (exact) Assert.Null(request.Problem);
+    else Assert.Contains("gpt-5.4", request.Problem);
+    Assert.Contains(exact ? "#openai/gpt-5.4-2026-03-05" : "#openai/gpt-5.4", request.Rates?.Source);
   }
 
   [Fact]
@@ -104,8 +130,8 @@ public sealed class UsagePricingFlowTests {
     await using (var server = Start(options, wire, prices: prices)) {
       await server.WaitForReadyAsync();
       connection = await AddAsync(server, "Ollama fixture", "https://ollama.com/v1/", LlmApi.OpenAIResponses);
-      await DiagnoseAsync(server, connection, "fixture-chat");
       await requested.Task.WaitAsync(TestTimeout);
+      await DiagnoseAsync(server, connection, "fixture-chat");
       UsageRequest cold = Assert.Single((await GlobalAsync(server)).Recent);
       Assert.NotNull(cold.FinishedAt);
       Assert.Null(cold.CostUsd);

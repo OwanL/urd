@@ -9,7 +9,6 @@ public sealed class ModelPriceCatalog : IAsyncDisposable {
   private const int MaximumCacheBytes = 8 * 1024 * 1024;
   private static readonly TimeSpan FreshFor = TimeSpan.FromDays(1);
   private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(15);
-  private static readonly Lazy<ModelPriceSnapshot> Seed = new(ReadBundled);
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) {
     RespectRequiredConstructorParameters = true
   };
@@ -20,7 +19,7 @@ public sealed class ModelPriceCatalog : IAsyncDisposable {
   private readonly TimeProvider clock;
   private readonly ModelsDevPriceSource source;
   private readonly CancellationTokenSource stop = new();
-  private ModelPriceSnapshot current;
+  private ModelPriceSnapshot? current;
   private DateTimeOffset mayRefreshAt;
   private Task? refresh;
   private Task? shutdown;
@@ -33,18 +32,23 @@ public sealed class ModelPriceCatalog : IAsyncDisposable {
     this.clock = clock;
     DateTimeOffset now = clock.GetUtcNow();
     ModelPriceSnapshot? disk = ReadCache(cachePath, now);
-    current = disk ?? Bundled;
+    current = disk;
     mayRefreshAt = disk?.Data.CapturedAt.Add(RetryAfter) ?? now;
     client = new(handler) { Timeout = TimeSpan.FromSeconds(20), MaxResponseContentBufferSize = ModelsDevPriceSource.MaximumFeedBytes };
     source = new(client);
+    if (disk is null || now - disk.Data.CapturedAt >= FreshFor)
+      _ = RefreshAsync();
   }
 
-  internal static ModelPriceSnapshot Bundled => Seed.Value;
+  internal UsageRates? FindRates(ProviderConnection connection, string model, bool allowRefresh = true, string? remoteModel = null) =>
+      FindRates(connection, model, out _, allowRefresh, remoteModel);
 
-  internal UsageRates? FindRates(ProviderConnection connection, string model, bool allowRefresh = true, string? remoteModel = null) {
-    ModelPriceSnapshot snapshot = Volatile.Read(ref current);
-    UsageRates? rate = snapshot.FindRates(connection, model, remoteModel);
-    if (allowRefresh && (rate is null || clock.GetUtcNow() - snapshot.Data.CapturedAt >= FreshFor))
+  internal UsageRates? FindRates(ProviderConnection connection, string model, out bool usesRequestedModelRate,
+      bool allowRefresh = true, string? remoteModel = null, string? requestedModel = null) {
+    usesRequestedModelRate = false;
+    ModelPriceSnapshot? snapshot = Volatile.Read(ref current);
+    UsageRates? rate = snapshot?.FindRates(connection, model, out usesRequestedModelRate, remoteModel, requestedModel);
+    if (allowRefresh && (snapshot is null || rate is null || clock.GetUtcNow() - snapshot.Data.CapturedAt >= FreshFor))
       _ = RefreshAsync();
     return rate;
   }
@@ -103,22 +107,10 @@ public sealed class ModelPriceCatalog : IAsyncDisposable {
       using FileStream file = File.OpenRead(path);
       if (file.Length > MaximumCacheBytes) return null;
       ModelPriceData? data = JsonSerializer.Deserialize<ModelPriceData>(file, JsonOptions);
-      return data is not null && data.CapturedAt <= now && data.CapturedAt >= Bundled.Data.CapturedAt
-          ? new(data, Bundled.Corrections) : null;
+      return data is not null && data.CapturedAt <= now ? new(data) : null;
     } catch (Exception failure) when (IsCacheFailure(failure)) {
       return null;
     }
-  }
-
-  private static ModelPriceSnapshot ReadBundled() {
-    using Stream stream = typeof(ModelPriceCatalog).Assembly.GetManifestResourceStream("Urd.ModelPriceSeed.json")
-        ?? throw new InvalidOperationException("The bundled model price seed is missing.");
-    using var document = JsonDocument.Parse(stream);
-    JsonElement root = document.RootElement;
-    UsageRates[] corrections = root.GetProperty("rateCorrections").Deserialize<UsageRates[]>(JsonOptions)
-        ?? throw new InvalidDataException("Invalid bundled model rate corrections.");
-    return ModelsDevPriceSource.Import(root.GetProperty("providers"), root.GetProperty("capturedAt").GetDateTimeOffset(),
-        corrections: corrections);
   }
 
   private static bool IsCacheFailure(Exception failure) => failure is IOException or InvalidDataException or JsonException or UnauthorizedAccessException;

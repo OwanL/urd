@@ -137,11 +137,12 @@ public sealed class UsageProviderCaptureTests {
   [InlineData(LlmApi.OpenAIResponses)]
   [InlineData(LlmApi.OpenAIChatCompletions)]
   public async Task ModelDiagnosticCapturesTerminalNativeUsage(LlmApi api) {
-    string wire = IncompleteStream(api).Replace("fixture-model", "GPT-6.2-Sol", StringComparison.Ordinal);
+    string wire = IncompleteStream(api).Replace("fixture-model", "gpt-4o-mini", StringComparison.Ordinal);
     using var database = new TemporaryDatabase("urd-provider-test-usage");
+    await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
     using UrdStore store = UrdStore.Open(database.Path);
     using var handler = new ScriptedOpenAIHandler(wire);
-    var manager = Manager(store, handler);
+    var manager = Manager(store, handler, prices);
     try {
       ProviderConnection connection = await manager.AddCustomAsync(Settings(api));
       var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => manager.TestModelAsync(connection.Id, "requested-model"));
@@ -153,9 +154,9 @@ public sealed class UsageProviderCaptureTests {
 
       UsageRequest captured = Assert.Single(Recent(store));
       Assert.Equal("provider test", captured.Purpose);
-      Assert.Equal("GPT-6.2-Sol", captured.Model);
-      Assert.Equal("openai/gpt-6.2-sol", captured.Rates?.Model);
-      Assert.Equal(0.0000465m, captured.CostUsd);
+      Assert.Equal("gpt-4o-mini", captured.Model);
+      Assert.Equal("openai/gpt-4o-mini", captured.Rates?.Model);
+      Assert.Equal(0.000039m, captured.CostUsd);
       Assert.Equal<long?>(18, captured.Tokens!.InputTokens);
       Assert.Equal<long?>(2, captured.Tokens.OutputTokens);
       Assert.Equal<long?>(5, captured.Tokens.CachedInputTokens);
@@ -166,8 +167,8 @@ public sealed class UsageProviderCaptureTests {
   }
 
   [Theory]
-  [InlineData("{}", null, true, 0.000056)]
-  [InlineData("{\"cached_tokens\":0}", 0, false, 0.000056)]
+  [InlineData("{}", null, true, 0.000044)]
+  [InlineData("{\"cached_tokens\":0}", 0, false, 0.000044)]
   [InlineData("{\"cached_tokens\":-1}", null, true, null)]
   [InlineData("{\"cached_tokens\":19}", null, true, null)]
   [InlineData("{\"cached_tokens\":0,\"cache_write_tokens\":\"zero\"}", 0, true, null)]
@@ -176,15 +177,16 @@ public sealed class UsageProviderCaptureTests {
   public async Task CacheCountsDistinguishAbsentZeroAndInvalid(string cache, int? cached, bool estimated, double? cost) {
     var details = JsonSerializer.Deserialize<JsonElement>(cache);
     string wire = ChatStream(usage: new { prompt_tokens = 18, completion_tokens = 2, total_tokens = 20, prompt_tokens_details = details })
-        .Replace("fixture-model", "GPT-6.2-Sol", StringComparison.Ordinal);
+        .Replace("fixture-model", "gpt-4o-mini", StringComparison.Ordinal);
     using var database = new TemporaryDatabase("urd-provider-usage-cache-counts");
+    await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
     using UrdStore store = UrdStore.Open(database.Path);
     using var handler = new ScriptedOpenAIHandler(wire);
-    var manager = Manager(store, handler);
+    var manager = Manager(store, handler, prices);
     try {
       ProviderConnection connection = await manager.AddCustomAsync(Settings(LlmApi.OpenAIChatCompletions));
       using var client = manager.CreateChatClient(connection);
-      await client.GetResponseAsync([new(ChatRole.User, "hello")], new ChatOptions { ModelId = "GPT-6.2-Sol" });
+      await client.GetResponseAsync([new(ChatRole.User, "hello")], new ChatOptions { ModelId = "gpt-4o-mini" });
 
       var captured = Assert.Single(Recent(store));
       Assert.Equal((decimal?)cost, captured.CostUsd);
@@ -300,8 +302,8 @@ public sealed class UsageProviderCaptureTests {
         StringComparison.Ordinal);
   }
 
-  private static ProviderManager Manager(UrdStore store, HttpMessageHandler handler) =>
-      new(store, () => new Uri("http://localhost:54321/api/providers/callback"), handler);
+  private static ProviderManager Manager(UrdStore store, HttpMessageHandler handler, ModelPriceCatalog? prices = null) =>
+      new(store, () => new Uri("http://localhost:54321/api/providers/callback"), handler, prices: prices);
 
   private static CustomProviderSettings Settings(LlmApi api = LlmApi.OpenAIResponses) =>
       new("Fixture", api, new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None);

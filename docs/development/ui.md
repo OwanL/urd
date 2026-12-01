@@ -43,21 +43,27 @@ word-sized gap and no chevrons, but retain independent menus, hover and keyboard
 The model is 12px; reasoning is lowercase, 11px and light-weight. Their existing 30px desktop
 and 38px coarse-pointer targets remain; non-composer selector triggers are unchanged.
 The model picker is a flat list with model names, persistent provider labels and one selection check.
-Reference API input/output prices, their source and image support are available through on-demand
-row details rather than table columns. Search matches model names, identifiers and providers.
+Reference API input/output prices, their source and image support appear on whole-row hover or
+keyboard navigation, without a separate info icon. The detail popout sits beside the row, flips to
+the other side when needed, and falls back above or below on narrow screens. Moving into the
+popout keeps it open; revealing details does not select a model or steal search focus.
+Search matches model names, identifiers and providers.
 Ordering is stable: highest reference output-token price first, with newer recognized generations
 required to precede older versions of the same model family without grouping families into blocks.
 Provider and model identity break ties. Unknown prices sort behind priced eligible models; generation
 precedence still applies. Version numbers are not compared across families, and unrecognized names
 keep price ordering rather than guessing their generation.
-Right-click a model, or press Shift+F10 / Context Menu on the highlighted option, to hide that
-provider/model entry. Hidden models are excluded from the normal list and can be restored from a
-collapsed Hidden models section. A search automatically reveals matching hidden entries below the
-visible results under Hidden models; their names are dimmed, providers remain readable, and Restore
-makes them available without selecting them. Hidden-only matches do not produce a misleading empty
-result. Clearing search returns the hidden section to its collapsed state.
+Right-click a model, or press Shift+F10 / Context Menu on the highlighted or focused row, for its
+actions. Touch users can long-press a row for the same menu and deliberate access to details.
+Hidden models are excluded from the normal list and recoverable from a collapsed Hidden models
+section. A search automatically reveals matching hidden entries below the visible results; their
+names are dimmed and providers remain readable. Hidden rows have no inline action button and are
+not selectable. Their context menu offers Unhide, which makes the model available without selecting
+it. Hidden-only matches do not produce a misleading empty result. Clearing search returns the
+hidden section to its collapsed state.
 Hiding does not alter saved chat or bucket selections. Hidden choices are versioned browser-local
-preferences shared by pickers and browser tabs, not server preferences. Existing server favorites are retained but do not affect picker ordering.
+preferences shared by pickers and browser tabs, not server preferences. Existing server favorites
+are retained but do not affect picker ordering.
 The model picker loads cached catalogs immediately. Discovery runs automatically at startup
 and when a provider becomes usable. It does not poll or offer a routine refresh action; a failure
 offers **Retry**. With no providers,

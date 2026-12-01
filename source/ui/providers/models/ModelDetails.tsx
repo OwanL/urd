@@ -1,4 +1,3 @@
-import { HoverPopover } from "../../controls/HoverPopover.tsx";
 import type { ModelPickerOption } from "./ModelPicker.tsx";
 
 const priceFormat = new Intl.NumberFormat("en-US", {
@@ -13,45 +12,7 @@ function formatPrice(price: number | null): string {
   return priceFormat.format(price);
 }
 
-export function ModelDetails({
-  model,
-  tabIndex,
-  enabled,
-}: {
-  model: ModelPickerOption;
-  tabIndex: number;
-  enabled: boolean;
-}) {
-  return (
-    <HoverPopover
-      label={`Details for ${model.modelLabel}, ${model.providerLabel}`}
-      surfaceLabel={`${model.modelLabel} details`}
-      class="model-picker-info"
-      surfaceClass="model-picker-details"
-      tabIndex={tabIndex}
-      enabled={enabled}
-      content={<DetailsContent model={model} />}
-    >
-      <svg
-        class="icon"
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.65"
-        stroke-linecap="round"
-        aria-hidden="true"
-        focusable="false"
-      >
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 11v5m0-8h.01" />
-      </svg>
-    </HoverPopover>
-  );
-}
-
-function DetailsContent({ model }: { model: ModelPickerOption }) {
+export function ModelDetails({ model }: { model: ModelPickerOption }) {
   return (
     <>
       <div class="model-picker-details-name">{model.modelLabel}</div>

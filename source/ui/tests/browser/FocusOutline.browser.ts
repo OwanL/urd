@@ -77,7 +77,6 @@ void test("keyboard focus is visible without layout shift, including forced colo
     await checkOutline(page.getByRole("textbox", { name: "Test input" }), forcedColors);
     await checkOutline(page.getByRole("link", { name: "Test link" }), forcedColors);
     await page.getByRole("button", { name: "Model: Choose model" }).click();
-    await page.keyboard.press("Tab");
     await checkOutline(page.getByRole("combobox", { name: "Search models" }), forcedColors);
   }
 });

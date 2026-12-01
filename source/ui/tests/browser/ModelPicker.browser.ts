@@ -53,7 +53,7 @@ void test("keeps providers in compact, bounded rows on a narrow screen", async (
   await trigger().tap();
   const options = page.getByRole("option");
   assert.equal(await options.count(), 20);
-  assert.match((await options.first().textContent()) ?? "", /^Model CProvider Two$/);
+  assert.match((await options.first().textContent()) ?? "", /Model C.*Provider Two/);
   const provider = model(/Model A, Provider One/).getByText("Provider One");
   assert.equal(await provider.isVisible(), true);
   assert.equal(await page.getByRole("button", { name: /^Sort by/ }).count(), 0);
@@ -67,11 +67,9 @@ void test("keeps providers in compact, bounded rows on a narrow screen", async (
       .evaluate((element) => element.scrollHeight > element.clientHeight),
     true,
   );
-  const info = page.getByRole("button", { name: "Details for Model C, Provider Two" });
-  assert.equal(await info.evaluate((element) => getComputedStyle(element).opacity), "1");
-  await info.tap();
-  await page.getByRole("dialog", { name: "Model C details" }).waitFor();
-  assert.equal(await selection().textContent(), "");
+  assert.equal(await page.getByRole("button", { name: /^Details for / }).count(), 0);
+  await model(/Model C/).tap();
+  assert.equal(await selection().textContent(), "two/model-c");
 });
 
 void test("searches model label, raw ID and provider without unintended selection", async () => {
@@ -93,40 +91,27 @@ void test("searches model label, raw ID and provider without unintended selectio
   assert.equal(await page.getByRole("option", { selected: true }).count(), 1);
 });
 
-void test("reveals reference details on demand, with hover, click and keyboard dismissal", async () => {
+void test("reveals row details on hover and keyboard without inline controls", async () => {
   await page.goto(url());
   await trigger().click();
   await search().fill("Provider One");
-  const info = page.getByRole("button", { name: "Details for Model A, Provider One" });
+  const row = model(/Model A, Provider One/);
   const details = page.getByRole("dialog", { name: "Model A details" });
-  await info.hover();
+  assert.equal(await page.getByRole("button", { name: /^Details for / }).count(), 0);
+  await row.hover();
   await details.waitFor();
   await details.hover();
   assert.match(
     (await details.textContent()) ?? "",
     /Reference API prices.*Input\$1\.00Output\$5\.00.*Fixture rates.*Image inputSupported/,
   );
-  assert.equal(
-    await details
-      .getByText(/Fixture rates/)
-      .evaluate((element) =>
-        element.dispatchEvent(
-          new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true }),
-        ),
-      ),
-    true,
-  );
-  assert.equal(await hide().count(), 0);
-  await info.click();
   assert.equal(await selection().textContent(), "");
   await page.keyboard.press("Escape");
   await details.waitFor({ state: "hidden" });
-  assert.equal(await focused(info), true);
   assert.equal(await search().isVisible(), true);
 
   await search().fill("Provider Two");
   await search().press("End");
-  await search().press("Tab");
   await details.waitFor();
   assert.match(
     (await details.textContent()) ?? "",
@@ -135,6 +120,61 @@ void test("reveals reference details on demand, with hover, click and keyboard d
   await page.keyboard.press("Escape");
   await details.waitFor({ state: "hidden" });
   assert.equal(await search().isVisible(), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await search().count(), 0);
+});
+
+void test("opens details and hide actions from the row context menu", async () => {
+  await page.goto(url());
+  await trigger().click();
+  await model(/Model A, Provider One/).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Details" }).click();
+  const details = page.getByRole("dialog", { name: "Model A details" });
+  await details.waitFor();
+  assert.equal(await selection().textContent(), "");
+  await page.keyboard.press("Escape");
+  await details.waitFor({ state: "hidden" });
+  await search().press("Shift+F10");
+  assert.equal(await hide().isVisible(), true);
+  assert.equal(await selection().textContent(), "");
+});
+
+void test("long press opens row actions on touch without selecting", async () => {
+  await context.close();
+  context = await browser.newContext({ viewport: { width: 320, height: 450 }, hasTouch: true });
+  context.setDefaultTimeout(4000);
+  page = await context.newPage();
+  await page.goto(url());
+  await trigger().tap();
+  const bounds = await model(/Model A, Provider One/).boundingBox();
+  assert.ok(bounds);
+  const touch = await context.newCDPSession(page);
+  const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+  await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  await page.getByRole("menuitem", { name: "Details" }).waitFor();
+  await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  assert.equal(await selection().textContent(), "");
+  assert.equal(await hide().isVisible(), true);
+  await page.getByRole("menuitem", { name: "Details" }).tap();
+  const details = page.getByRole("dialog", { name: "Model A details" });
+  const detailBounds = await details.boundingBox();
+  assert.ok(detailBounds && detailBounds.x >= 8 && detailBounds.x + detailBounds.width <= 312);
+  await page.keyboard.press("Escape");
+  await model(/Model A, Provider One/).click({ button: "right" });
+  await hide().tap();
+  await hidden().tap();
+  const hiddenRow = page.locator(".model-picker-hidden-row");
+  const hiddenBounds = await hiddenRow.boundingBox();
+  assert.ok(hiddenBounds && hiddenBounds.height >= 38);
+  await touch.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: hiddenBounds.x + 20, y: hiddenBounds.y + 20 }],
+  });
+  await page.getByRole("menuitem", { name: "Unhide", exact: true }).waitFor();
+  await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+  await page.getByRole("menuitem", { name: "Unhide", exact: true }).tap();
+  await model(/Model A, Provider One/).click();
+  assert.equal(await selection().textContent(), "one/model-a");
 });
 
 void test("hides one connection's model, synchronizes tabs and restores after reload", async () => {
@@ -148,8 +188,8 @@ void test("hides one connection's model, synchronizes tabs and restores after re
   await otherTab.getByRole("button", { name: "Model: Choose model" }).click();
 
   await model(/Model A, Provider One/).click({ button: "right" });
-  assert.equal(await focused(hide()), true);
-  await hide().press("Escape");
+  assert.equal(await focused(page.getByRole("menuitem", { name: "Details" })), true);
+  await page.keyboard.press("Escape");
   assert.equal(await focused(search()), true);
   assert.equal(await hide().count(), 0);
   await search().press("ContextMenu");
@@ -174,14 +214,17 @@ void test("hides one connection's model, synchronizes tabs and restores after re
   await page.getByRole("button", { name: "Toggle Provider One" }).click();
   await trigger().click();
   assert.equal(await hidden().textContent(), "Hidden models (1)");
-  await search().press("Tab");
-  await page.keyboard.press("Tab");
-  assert.equal(await focused(hidden()), true);
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Tab");
-  const restore = page.getByRole("button", { name: "Restore Model A, Provider One" });
-  assert.equal(await focused(restore), true);
-  await page.keyboard.press("Enter");
+  await hidden().click();
+  const hiddenRow = page
+    .getByRole("list", { name: "Hidden models" })
+    .getByRole("listitem")
+    .locator("[tabindex]");
+  await hiddenRow.click();
+  assert.equal(await selection().textContent(), "");
+  await hiddenRow.focus();
+  assert.equal(await focused(hiddenRow), true);
+  await hiddenRow.press("ContextMenu");
+  await page.getByRole("menuitem", { name: "Unhide", exact: true }).press("Enter");
   assert.equal(await focused(search()), true);
   assert.equal(await selection().textContent(), "");
   await model(/Model A, Provider One/, otherTab).waitFor();
@@ -236,10 +279,9 @@ void test("searches hidden models by label, provider and raw ID and restores in 
   );
   await search().press("Enter");
   assert.equal(await selection().textContent(), "");
-  const restoreClaude = page.getByRole("button", {
-    name: "Restore Claude Haiku 4.5, Provider One",
-  });
-  await restoreClaude.click();
+  assert.equal(await hiddenList.getByRole("button").count(), 0);
+  await hiddenList.getByRole("listitem").locator("[tabindex]").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Unhide", exact: true }).click();
   assert.equal(await selection().textContent(), "");
   assert.equal(await focused(search()), true);
   assert.equal(await model(/Claude Haiku/).count(), 1);
@@ -255,22 +297,20 @@ void test("searches hidden models by label, provider and raw ID and restores in 
   const hiddenLabel = await hiddenList.locator(".model-picker-label").boundingBox();
   const hiddenRow = await hiddenList.getByRole("listitem").boundingBox();
   const heading = await page.locator(".model-picker-hidden-heading").boundingBox();
-  const restoreBounds = await hiddenList.getByRole("button").boundingBox();
-  assert.ok(visibleLabel && hiddenLabel && hiddenRow && heading && restoreBounds);
+  assert.ok(visibleLabel && hiddenLabel && hiddenRow && heading);
   assert.equal(hiddenLabel.x, visibleLabel.x, "hidden names align with visible model names");
   assert.equal(heading.x + 31, hiddenLabel.x, "heading text shares the name inset");
   assert.equal(heading.height, 24, "search heading stays compact");
   assert.equal(hiddenRow.height, 31, "hidden rows keep the normal row height");
-  assert.ok(restoreBounds.height >= 26, "Restore keeps its click target");
   await search().fill("Provider One");
   assert.equal(await page.getByRole("option").count(), 1);
-  const restoreModelA = page.getByRole("button", { name: "Restore Model A, Provider One" });
-  assert.equal(await restoreModelA.isVisible(), true);
+
   assert.equal(
     await page.getByRole("list", { name: "Hidden models" }).getByRole("listitem").count(),
     1,
   );
-  await restoreModelA.click();
+  await hiddenList.getByRole("listitem").locator("[tabindex]").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Unhide", exact: true }).click();
   assert.equal(await selection().textContent(), "");
   assert.equal(await focused(search()), true);
   assert.equal(await page.getByRole("button", { name: /Restore Model A/ }).count(), 0);
@@ -289,7 +329,12 @@ void test("keeps Hidden models accessible when the only model is hidden or missi
     await page.getByRole("list", { name: "Hidden models" }).getByRole("listitem").count(),
     1,
   );
-  await page.getByRole("button", { name: "Restore Model C, Provider Two" }).click();
+  await page
+    .getByRole("list", { name: "Hidden models" })
+    .getByRole("listitem")
+    .locator("[tabindex]")
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Unhide", exact: true }).click();
   assert.equal(await model(/Model C/).isVisible(), true);
   assert.equal(await selection().textContent(), "");
 });

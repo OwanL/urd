@@ -8,6 +8,7 @@ let browser: Browser;
 let page: Page;
 const action = () => page.locator(".composer-action");
 const input = () => page.getByRole("textbox", { name: "Message" });
+const alwaysAnimate = () => page.getByRole("checkbox", { name: "Always animate" });
 
 before(async () => {
   server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
@@ -259,8 +260,40 @@ void test("text selectors fit narrow layouts, retain touch targets and stay lock
   }
 });
 
+void test("always animate overrides reduced motion and persists across reloads", async () => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(() => document.documentElement.hasAttribute("data-reduced-motion"));
+  assert.equal(await alwaysAnimate().isChecked(), false);
+  const transitionDuration = () =>
+    page
+      .locator(".composer-action-shape")
+      .evaluate((shape) => getComputedStyle(shape).transitionDuration);
+  assert.equal(await transitionDuration(), "0s");
+
+  await alwaysAnimate().check();
+  await page.waitForFunction(() =>
+    getComputedStyle(document.querySelector(".composer-action-shape")!)
+      .transitionDuration.split(",")
+      .some((duration) => parseFloat(duration) > 0),
+  );
+
+  await page.reload();
+  await page.waitForSelector(".composer-action");
+  assert.equal(await alwaysAnimate().isChecked(), true);
+  assert.notEqual(await transitionDuration(), "0s");
+
+  await alwaysAnimate().uncheck();
+  await page.waitForFunction(
+    () =>
+      getComputedStyle(document.querySelector(".composer-action-shape")!).transitionDuration ===
+      "0s",
+  );
+  assert.equal(await alwaysAnimate().isChecked(), false);
+});
+
 void test("reduced motion removes action transitions", async () => {
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(() => document.documentElement.hasAttribute("data-reduced-motion"));
   await page.evaluate(() => window.composerFixture.update({ text: "draft", working: true }));
   const durations = await action().evaluate((button) =>
     [button, ...button.querySelectorAll("*")].map(

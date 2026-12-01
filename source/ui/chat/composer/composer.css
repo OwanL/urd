@@ -332,7 +332,7 @@
   fill: transparent;
   stroke-width: 1.8;
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-reduced-motion]) {
   .composer-action-shape {
     transition: none;
   }

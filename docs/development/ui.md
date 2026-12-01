@@ -83,8 +83,10 @@ stays empty. An explicit chat choice or the chat's own execution model takes pre
 If that idle chat's provider is no longer available, Send and Continue wait for an explicit model
 selection or reconnection. The stored selection, draft and history are preserved; another
 connection with the same provider and model labels is not selected automatically.
-Setup and Settings → General set the default working directory through a folder browser. General also
-lets you turn LAN hosting on or off and copy its addresses. LAN hosting is off by default and remembers
+Setup and Settings → General set the default working directory through a folder browser. General's
+**Always animate** checkbox overrides the system's reduced-motion setting for this browser. It is off
+by default and applies immediately without changing system settings. General also lets you turn LAN
+hosting on or off and copy its addresses. LAN hosting is off by default and remembers
 your choice across restarts. Only enable it on a trusted network: connected devices can use Urd
 without signing in. The tray and browser change the same setting. The General compaction slider
 saves when an adjustment is committed. Moving it to 150,000 tokens restores the default.

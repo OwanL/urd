@@ -78,14 +78,14 @@
   color: var(--text-primary);
   font-size: 13px;
 }
-.attention-sounds-setting {
+.general-settings-checkbox {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 34px;
   cursor: pointer;
 }
-.attention-sounds-setting input {
+.general-settings-checkbox input {
   margin: 0;
   accent-color: var(--accent);
 }

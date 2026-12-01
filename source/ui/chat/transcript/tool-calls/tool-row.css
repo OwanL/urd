@@ -119,25 +119,22 @@
 
 .tool-row.is-drafting .tool-row-status {
   color: var(--text-secondary);
-  background: linear-gradient(110deg, transparent 35%, #c6c6c6 50%, transparent 65%) 100% 0 / 250%
-    100%;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-color: var(--text-secondary);
-  animation: tool-drafting-shimmer 1.6s linear infinite;
+}
+
+@media (forced-colors: none) {
+  :where(:root:not([data-reduced-motion])) .tool-row.is-drafting .tool-row-status {
+    background: linear-gradient(110deg, transparent 35%, #c6c6c6 50%, transparent 65%) 100% 0 / 250%
+      100%;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-color: var(--text-secondary);
+    animation: tool-drafting-shimmer 1.6s linear infinite;
+  }
 }
 
 @keyframes tool-drafting-shimmer {
   to {
     background-position: -100% 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce), (forced-colors: active) {
-  .tool-row.is-drafting .tool-row-status {
-    animation: none;
-    background: none;
-    -webkit-text-fill-color: currentColor;
   }
 }
 
@@ -175,7 +172,7 @@
   content: "";
 }
 
-@media (prefers-reduced-motion: no-preference) {
+:where(:root:not([data-reduced-motion])) {
   .tool-row.is-batched[data-rail-draw="true"]:not(
       [data-batched-with-previous="true"][data-batched-with-next="true"]
     )::before {
@@ -231,10 +228,8 @@
     transition:
       height 140ms ease-out,
       opacity 180ms ease-out;
-  }
 
-  @starting-style {
-    .tool-call-motion[data-tool-motion="true"] > .tool-row-draft-preview[data-open="true"] {
+    @starting-style {
       height: 0;
       opacity: 0;
     }

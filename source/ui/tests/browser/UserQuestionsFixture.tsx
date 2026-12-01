@@ -1,5 +1,6 @@
 import { render } from "preact";
 import { UserQuestions } from "../../chat/ask-user/UserQuestions.tsx";
+import { startMotionPreference } from "../../preferences/MotionPreference.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
 
@@ -45,5 +46,6 @@ function show(next: UserQuestion[]) {
     root,
   );
 }
+startMotionPreference();
 show([]);
 Object.assign(window, { showQuestions: show });

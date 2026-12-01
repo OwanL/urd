@@ -1,5 +1,6 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { prefersReducedMotion } from "../../../preferences/MotionPreference.ts";
 import type { DraftPreview } from "./ToolDraftPresentation.ts";
 
 export function ToolCallMotion({
@@ -15,9 +16,7 @@ export function ToolCallMotion({
   preview?: DraftPreview | null;
   continueBatch?: boolean;
 }) {
-  const [entering, setEntering] = useState(
-    () => enter && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
+  const [entering, setEntering] = useState(() => enter && !prefersReducedMotion());
   const lastPreview = useRef<DraftPreview | null>(null);
   const [, refresh] = useState(0);
   const panel = useRef<HTMLDivElement>(null);
@@ -28,10 +27,7 @@ export function ToolCallMotion({
   }, [motion]);
 
   const outgoing =
-    !preview &&
-    lastPreview.current &&
-    motion &&
-    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    !preview && lastPreview.current && motion && !prefersReducedMotion()
       ? lastPreview.current
       : null;
   useLayoutEffect(() => {

@@ -7,7 +7,7 @@ internal static class AnthropicErrors {
   private const int MaximumErrorBytes = 16 * 1024;
 
   internal static async ValueTask<ProviderOperationException> FromHttpAsync(HttpResponseMessage response,
-      ProviderCredentials? credentials, CancellationToken cancellationToken) {
+      ProviderCredentials? credentials, CancellationToken cancellationToken, TimeProvider? clock = null) {
     JsonElement root = default;
     if (response.Content.Headers.ContentLength is not > MaximumErrorBytes) {
       Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
@@ -25,7 +25,7 @@ internal static class AnthropicErrors {
     string? requestId = response.Headers.TryGetValues("request-id", out var ids) ||
         response.Headers.TryGetValues("x-request-id", out ids) ? ids.FirstOrDefault() : ReadString(root, "request_id");
     var retry = response.Headers.RetryAfter;
-    TimeSpan? retryAfter = retry?.Delta ?? (retry?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
+    TimeSpan? retryAfter = retry?.Delta ?? (retry?.Date is { } date ? date - (clock ?? TimeProvider.System).GetUtcNow() : null);
     if (retryAfter < TimeSpan.Zero) retryAfter = TimeSpan.Zero;
     if (retryAfter is null && response.Headers.TryGetValues("retry-after", out var retryValues) &&
         retryValues.FirstOrDefault()?.Trim() is { Length: > 0 } rawDelay && rawDelay.All(char.IsAsciiDigit))

@@ -37,7 +37,7 @@ public sealed class ProviderOperationException : Exception {
 
   internal static ProviderOperationException FromProviderError(Exception error,
       bool discovery = false, bool contextWindow = false, ProviderCredentials? credentials = null,
-      bool socketTransport = false, int? preStreamHttpStatus = null) {
+      bool socketTransport = false, int? preStreamHttpStatus = null, TimeProvider? clock = null) {
     ProviderErrorDetails? details = error is ClientResultException clientError ? ReadErrorDetails(clientError) : null;
     ProviderFailure failure = error switch {
       ClientResultException { Status: 401 } => ProviderFailure.AuthenticationRequired,
@@ -84,7 +84,7 @@ public sealed class ProviderOperationException : Exception {
         IsPreStreamServiceUnavailable = serviceUnavailable,
         ModelUnavailableBeforeOutput = rejectedBeforeStream && status is 401 or 403,
         RetryAfter = ClassifyStatus(status, details.Type, details.Code) == ProviderFailureKind.Transient
-            ? ReadRetryAfter(((ClientResultException)error).GetRawResponse()?.Headers) : null
+            ? ReadRetryAfter(((ClientResultException)error).GetRawResponse()?.Headers, clock) : null
       };
     }
 
@@ -167,7 +167,7 @@ public sealed class ProviderOperationException : Exception {
   private static bool IsQuotaError(string? code) => code is
       "insufficient_quota" or "quota_exceeded" or "billing_hard_limit_reached" or "billing_not_active" or "usage_limit_reached";
 
-  private static TimeSpan? ReadRetryAfter(System.ClientModel.Primitives.PipelineResponseHeaders? headers) {
+  private static TimeSpan? ReadRetryAfter(System.ClientModel.Primitives.PipelineResponseHeaders? headers, TimeProvider? clock) {
     if (headers is null || !headers.TryGetValue("retry-after", out string? header) || header is null) return null;
     string value = header.Trim();
     if (long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out long seconds))
@@ -177,7 +177,7 @@ public sealed class ProviderOperationException : Exception {
     if (!DateTimeOffset.TryParseExact(value, httpDateFormats, CultureInfo.InvariantCulture,
         DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces, out var date))
       return null;
-    TimeSpan delay = date - DateTimeOffset.UtcNow;
+    TimeSpan delay = date - (clock ?? TimeProvider.System).GetUtcNow();
     return delay > TimeSpan.Zero ? delay : TimeSpan.Zero;
   }
 

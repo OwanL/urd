@@ -178,8 +178,9 @@ a tool.
   revision. A no-op, failed, cancelled or stale attempt does not advance the boundary. Compaction
   completion does not itself start pruning. A manual request while busy can queue one in-memory
   compaction, starting after execution cleanup and any waking question run; no replay on reopen.
-  Fencing or a revision change invalidates it. Stop addresses the active execution, not a separately
-  queued compaction.
+  Its ID is reserved across sessions while the in-memory receipt is readable. Fencing or a
+  revision change invalidates the work. Interrupt preserves a separately queued compaction;
+  terminal Stop on a saved tree without a driver invalidates it.
 - **Concurrent input:** Send during automatic compaction uses ordinary steering. During manual
   compaction, the first accepted prompt reserves one conversation execution with the active model;
   later prompts join up to eight pending deliveries. Receipts and queue commit together, and

@@ -7,6 +7,10 @@ namespace Urd.Core.Storage;
 
 // Successful summaries and their transcript markers commit together; failures leave no boundary.
 internal sealed class CompactionStorage(Database database, ToolResultCodec toolResults) {
+  // Queue receipts are process-local. Use the database gate so a Continue or a compaction
+  // on any session cannot claim the same ID while a queued or discarded receipt is readable.
+  private readonly HashSet<Guid> reservedQueueIds = [];
+
   internal ModelHistory ReadContext(Guid sessionId, long revision, Guid? runId = null, Guid? requestId = null) =>
       database.Read(transaction => new LlmContextReader(database, toolResults)
           .ReadContext(transaction, sessionId, revision, runId, requestId));
@@ -92,9 +96,35 @@ internal sealed class CompactionStorage(Database database, ToolResultCodec toolR
     });
   }
 
+  internal void ReserveQueuedOperation(Guid operationId) => database.RunLocked(() => {
+    if (reservedQueueIds.Contains(operationId) || database.Scalar<bool>(null, """
+        SELECT EXISTS (SELECT 1 FROM execution_runs WHERE run_id = $operation
+            UNION ALL SELECT 1 FROM execution_resume_receipts WHERE operation_id = $operation);
+        """, ("$operation", operationId)))
+      throw new UserMessageConflictException(operationId);
+    return reservedQueueIds.Add(operationId);
+  });
+
+  internal bool HasQueuedOperationReservation(Guid operationId) => database.RunLocked(() => reservedQueueIds.Contains(operationId));
+
+  internal void ReleaseQueuedOperation(Guid operationId) => database.RunLocked(() => reservedQueueIds.Remove(operationId));
+
+  internal (CompactionReceipt Receipt, bool New)? StartQueued(Guid sessionId, ManualCompactionRequest submission) =>
+      database.RunLocked(() => {
+        var admission = Start(sessionId, submission, accepting: true, fromQueue: true);
+        if (admission is not null)
+          reservedQueueIds.Remove(submission.OperationId);
+        return admission;
+      });
+
   // Null means busy/fenced. A retained operation is never started a second time.
-  internal (CompactionReceipt Receipt, bool New)? Start(Guid sessionId, ManualCompactionRequest submission, bool accepting) {
+  internal (CompactionReceipt Receipt, bool New)? Start(Guid sessionId, ManualCompactionRequest submission, bool accepting) =>
+      Start(sessionId, submission, accepting, fromQueue: false);
+
+  private (CompactionReceipt Receipt, bool New)? Start(Guid sessionId, ManualCompactionRequest submission, bool accepting, bool fromQueue) {
     return database.Write<(CompactionReceipt, bool)?>(transaction => {
+      if (!fromQueue && reservedQueueIds.Contains(submission.OperationId))
+        throw new UserMessageConflictException(submission.OperationId);
       CompactionReceipt? retained = database.QuerySingleOrDefault(transaction, """
         SELECT session_id, history_revision, kind, llm_selection_json, compaction_focus, outcome, error
         FROM execution_runs WHERE run_id = $run;

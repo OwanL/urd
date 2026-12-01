@@ -228,6 +228,46 @@ public sealed class ManualCompactionTests {
   }
 
   [Fact]
+  public async Task QueuedCompactionReservesItsIdBeforeContinueCanResumeAnInterruptedRun() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var entered = Signal();
+    var release = Signal();
+    int calls = 0;
+    using var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 3
+        ? Paused(entered, release, token) : Complete(token), _ => Task.FromResult(SummaryResponse()));
+    PrimarySession session = CreateSession(store, client);
+    await SubmitTurnAsync(session, "old turn: " + new string('x', 100_000));
+    await SubmitTurnAsync(session, "most recent complete turn");
+    Guid run = Assert.IsType<Guid>((await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "busy", Selection))).ExecutionId);
+    try {
+      await entered.Task.WaitAsync(TestTimeout);
+      var compaction = new ManualCompactionRequest(Guid.NewGuid(), 0, Selection);
+      CompactionReceipt queued = Assert.IsType<CompactionReceipt>(await session.CompactAsync(compaction));
+      Assert.True(queued.Queued);
+      Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
+      await WaitForPauseAsync(session, run);
+
+      var continuation = new ContinuationSubmission(compaction.OperationId, 0, run, Selection);
+      await Assert.ThrowsAsync<UserMessageConflictException>(() => session.ContinueAsync(continuation));
+      Assert.Null(await session.ReadContinuationReceiptAsync(compaction.OperationId));
+      Assert.Equal(queued, await session.ReadCompactionReceiptAsync(compaction.OperationId));
+      Assert.True((await session.ReadSnapshotAsync()).CanContinue);
+
+      Assert.Equal(run, (await session.ContinueAsync(continuation with { OperationId = Guid.NewGuid() }))?.ExecutionId);
+      Assert.Equal(ExecutionOutcome.Completed,
+          (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+      Assert.Equal(ExecutionOutcome.Completed,
+          (await session.WaitForExecutionFinishAsync(compaction.OperationId).WaitAsync(TestTimeout)).Outcome);
+      Assert.Equal(new CompactionReceipt(compaction.OperationId, ExecutionOutcome.Completed),
+          await session.ReadCompactionReceiptAsync(compaction.OperationId));
+    } finally {
+      release.TrySetResult();
+      await session.StopExecutionAsync().WaitAsync(TestTimeout);
+    }
+  }
+
+  [Fact]
   public void RecoveryRetiresQueuedPromptWithoutReplayingIt() {
     using var database = new TemporaryDatabase();
     Guid sessionId = Guid.NewGuid();

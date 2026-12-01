@@ -38,6 +38,7 @@ internal sealed class ManualCompaction(SessionBase session, UrdStore store, Asyn
           || session.CompactionUnavailableReason() is not null)
         return null;
       if (session.CurrentExecution is not null) {
+        session.WriteToStore(() => store.Compactions.ReserveQueuedOperation(submission.OperationId));
         queued = submission;
         session.PublishChange();
         return new(submission.OperationId, null, Queued: true);
@@ -81,9 +82,20 @@ internal sealed class ManualCompaction(SessionBase session, UrdStore store, Asyn
   internal void Invalidate(string reason, bool cancelledByUser = false) {
     if (queued is not { } request)
       return;
-    // Keep the latest invalidation readable even though it never acquired a durable run.
+    // Keep the latest invalidation and its reservation until the receipt is no longer readable.
+    if (discarded is { } prior)
+      store.Compactions.ReleaseQueuedOperation(prior.Request.OperationId);
     discarded = (request, new(request.OperationId, ExecutionOutcome.Cancelled, reason), cancelledByUser);
     queued = null;
+  }
+
+  internal void ClearQueueReceipts() {
+    if (queued is { } pending)
+      store.Compactions.ReleaseQueuedOperation(pending.OperationId);
+    if (discarded is { } prior)
+      store.Compactions.ReleaseQueuedOperation(prior.Request.OperationId);
+    queued = null;
+    discarded = null;
   }
 
   private static void ValidateRetry(ManualCompactionRequest original, ManualCompactionRequest retry) {
@@ -103,14 +115,7 @@ internal sealed class ManualCompaction(SessionBase session, UrdStore store, Asyn
       return null;
     }
     string? skipReason = session.CompactionHistoryReason(session.ReadCurrentSnapshot());
-    (CompactionReceipt Receipt, bool New)? admission;
-    try {
-      admission = session.WriteToStore(() => store.Compactions.Start(session.Id, request, true));
-    } catch (UserMessageConflictException) {
-      Invalidate("Queued compaction could not start because its operation ID was already used.");
-      session.PublishChange();
-      return null;
-    }
+    var admission = session.WriteToStore(() => store.Compactions.StartQueued(session.Id, request));
     if (admission is null)
       return null;
     queued = null;

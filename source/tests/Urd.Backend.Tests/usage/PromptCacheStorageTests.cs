@@ -72,7 +72,7 @@ public sealed class PromptCacheStorageTests {
     FinishTurn(store, session, first);
     Guid continuation = Guid.NewGuid();
     Assert.NotNull(store.Continuations.Start(session, 0,
-        new(continuation, 0, first, TestLlmSelection.Default), accepting: true));
+        new(continuation, 0, first, TestLlmSelection.Default, ResumePaused: false), accepting: true));
     FinishTurn(store, session, continuation);
     Guid failed = StartTurn(store, session);
     Assert.Equal(ExecutionOutcome.Failed, store.Executions.TryFinish(session, failed, ExecutionOutcome.Failed)?.Outcome);

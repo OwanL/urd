@@ -58,7 +58,7 @@ public sealed class SessionCloseTests {
       await Assert.ThrowsAsync<KeyNotFoundException>(() => session.ReadSnapshotAsync());
       await Assert.ThrowsAsync<KeyNotFoundException>(() => session.SubmitUserMessageAsync(input));
       await Assert.ThrowsAsync<KeyNotFoundException>(() => session.ContinueAsync(new(Guid.NewGuid(), 0, executionId,
-          TestLlmSelection.Default)));
+          TestLlmSelection.Default, ResumePaused: false)));
       await Assert.ThrowsAsync<KeyNotFoundException>(() => session.EditUserMessageAsync(new(Guid.NewGuid(), message,
           "must not replace", TestLlmSelection.Default)));
       await Assert.ThrowsAsync<KeyNotFoundException>(() => session.RequestStopAsync(executionId));

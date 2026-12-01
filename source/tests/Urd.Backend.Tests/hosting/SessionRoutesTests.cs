@@ -335,7 +335,7 @@ public sealed class SessionRoutesTests {
     Assert.True(completed.CanContinue);
 
     var continuation = new ContinuationSubmission(Guid.NewGuid(), completed.HistoryRevision,
-        completed.LastSettlement!.ExecutionId, TestLlmSelection.Default);
+        completed.LastSettlement!.ExecutionId, TestLlmSelection.Default, ResumePaused: false);
     using HttpResponseMessage continued = await RequestAsync(server.Client, HttpMethod.Post,
         $"/api/sessions/{sessionId}/continuations", JsonContent.Create(continuation, options: json));
     Assert.Equal(HttpStatusCode.OK, continued.StatusCode);

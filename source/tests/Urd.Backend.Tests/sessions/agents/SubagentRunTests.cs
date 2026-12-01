@@ -1312,7 +1312,8 @@ public sealed class SubagentRunTests {
       Assert.Equal(execution, saved.UnsettledExecutionId);
       Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 2), Assert.Single(saved.Pauses!));
       Assert.True(saved.CanContinue);
-      var continuation = new ContinuationSubmission(Guid.NewGuid(), saved.HistoryRevision, execution, TestLlmSelection.Default);
+      var continuation = new ContinuationSubmission(Guid.NewGuid(), saved.HistoryRevision, execution,
+          TestLlmSelection.Default, ResumePaused: true);
       Assert.Equal(execution, Assert.IsType<ContinuationReceipt>(await resumed.ContinueAsync(continuation)).ExecutionId);
       Assert.Equal(ExecutionOutcome.Completed,
           (await resumed.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);

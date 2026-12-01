@@ -142,14 +142,8 @@ internal sealed class SessionEventPage : IDisposable {
               entryId = draft.EntryId, name = draft.Name, order = draft.Order, state = draft.State,
               argumentBytes = draft.ArgumentBytes, head = draft.Head, tail = draft.Tail, field = draft.Field
             }, key));
-      } else if (change.ToolProgress is { } progress && registration.Watched) {
-        string key = $"{progress.ExecutionId:N}/{progress.RequestId:N}/{progress.CallId}";
-        queue.Enqueue(new SessionSseEvent("tool-progress", change.SessionId,
-            new {
-              session = change.SessionId, boot, version = change.Version,
-              executionId = progress.ExecutionId, requestId = progress.RequestId,
-              callId = progress.CallId, text = progress.Text
-            }, key));
+      } else if (change.ToolProgress is not null) {
+        return;
       } else if (change.Status is { } status) {
         var message = new SessionSseEvent("status", change.SessionId,
             new {

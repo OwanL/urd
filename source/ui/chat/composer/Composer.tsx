@@ -20,6 +20,7 @@ interface ComposerProps {
   hasImages: boolean;
   imagePreviews: ComponentChildren;
   onTextChange: (text: string) => void;
+  readOnly?: boolean;
   models: readonly ModelPickerOption[];
   modelKey: string | null;
   modelLabel: string;
@@ -63,6 +64,7 @@ export function Composer({
   hasImages,
   imagePreviews,
   onTextChange,
+  readOnly = false,
   models,
   modelKey,
   modelLabel,
@@ -177,6 +179,7 @@ export function Composer({
         placeholder="Ask Urd"
         rows={1}
         value={text}
+        readOnly={readOnly}
         onInput={(event) => onTextChange(event.currentTarget.value)}
         onKeyDown={send}
         onCompositionStart={() => {

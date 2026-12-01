@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { IconButton } from "../controls/IconButton.tsx";
 import { Settings } from "../settings/Settings.tsx";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
@@ -6,7 +6,7 @@ import { noProviderHealth, providerWarningVisible } from "../providers/ProviderH
 import { ProviderHealthWarning } from "../providers/ProviderHealthWarning.tsx";
 import { useProviderHealth } from "../providers/useProviderHealth.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
-import { preferenceSaveBlocks, usePreferences } from "../preferences/usePreferences.ts";
+import { usePreferences } from "../preferences/usePreferences.ts";
 import type { SettingsTab } from "../settings/Settings.tsx";
 import { SessionClient } from "../sessions/SessionClient.ts";
 import { MessageEditing } from "../chat/message-editing/MessageEditing.ts";
@@ -28,6 +28,8 @@ import { usePersistedWorkspace } from "./usePersistedWorkspace.ts";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
 import { defaultModelSelection } from "./DefaultModelSelection.ts";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation.ts";
+import { useNewChatDraft } from "./useNewChatDraft.ts";
+import { WorkspaceNewChat } from "./WorkspaceNewChat.tsx";
 import { orderedWorkspaceTabs } from "./WorkspaceTabs.ts";
 import { WorkspaceTabsClient } from "./WorkspaceTabsClient.ts";
 import { WorkspaceTabSync, type WorkspaceTabView } from "./WorkspaceTabSync.ts";
@@ -55,7 +57,7 @@ export interface WorkspaceProps {
   providerClient: ProviderClient;
   transcript?: TranscriptDisplay;
   transcriptError?: string | null;
-  // The first chat waits for setup so it starts with the chosen defaults.
+  // The first Send waits for setup so it starts with the chosen defaults.
   setup?: SetupState;
 }
 
@@ -73,8 +75,7 @@ export function Workspace({
   const setupComplete = setup === "complete";
   const models = useModelOptions(providers, setupComplete);
   const preferences = usePreferences(preferencesClient);
-  const creatingPreferencePending = preferenceSaveBlocks(preferences.pendingFor, "create");
-  const [commandError, setCommandError] = useState<string | null>(null);
+  const newChat = useNewChatDraft(sessions, workspace.access);
   const [commandState, setCommandState] = useState<WorkspaceCommandState>(
     emptyWorkspaceCommandState,
   );
@@ -86,7 +87,6 @@ export function Workspace({
         sessions,
         workspace.access,
         setCommandState,
-        setCommandError,
         refreshSnapshot,
         preferences.saveBlocks,
       ),
@@ -94,7 +94,6 @@ export function Workspace({
   const [messageEditing] = useState(
     () => new MessageEditing(sessions, workspace.access, refreshSnapshot),
   );
-  const create = useCallback(() => commands.create(isClosed), [commands, isClosed]);
   const snoozed = useSnoozedChats(snoozeClient, setupComplete);
   const { chats: snoozedChats, isSnoozed, refresh: refreshSnoozed } = snoozed;
   const requestSnoozeRefresh = useCallback(() => void refreshSnoozed(), [refreshSnoozed]);
@@ -111,7 +110,12 @@ export function Workspace({
   useEffect(() => {
     if (loaded) tabSync.refresh();
   }, [loaded, tabSync]);
-  const navigation = useWorkspaceNavigation(sessions, { ...workspace, loaded }, create, isSnoozed);
+  const navigation = useWorkspaceNavigation(
+    sessions,
+    { ...workspace, loaded },
+    isSnoozed,
+    newChat.draft.hidesSession,
+  );
   const access = workspace.access;
   useEffect(() => {
     if (!navigation.ready) return;
@@ -195,6 +199,7 @@ export function Workspace({
     requestSnoozeRefresh,
     sounds.play,
     tabSync.refresh,
+    newChat.draft.hidesSession,
   );
   const [inspection, setInspection] = useState<{
     rootId: string;
@@ -229,6 +234,23 @@ export function Workspace({
   }, [tabs, isClosed]);
   const canPersist = workspace.access.canPersist();
   const connected = tabsReady && events.connected;
+  const canCheckFirstSend = connected && canPersist && newChat.view.storageIssue === null;
+  const localDraft = newChat.draft;
+  useEffect(() => {
+    if (canCheckFirstSend) void localDraft.check();
+  }, [canCheckFirstSend, localDraft]);
+  const showingNewChat =
+    setupComplete && activeId === null && (workspace.state.activeId === null || tabsReady);
+  const newChatFocusRequested = useRef(false);
+  useLayoutEffect(() => {
+    if (!showingNewChat || !newChatFocusRequested.current) return;
+    newChatFocusRequested.current = false;
+    if (
+      document.activeElement === newChatButton.current ||
+      document.activeElement === document.body
+    )
+      newChat.input.current?.focus({ preventScroll: true });
+  }, [showingNewChat, newChat.input]);
   const providerHealth = useProviderHealth(providers, connected);
   const disconnected = navigation.error !== null || events.connectionState === "disconnected";
   const closeError = commandState.closeError;
@@ -241,12 +263,12 @@ export function Workspace({
         (tab) => commands.status.closing.has(tab) || isSnoozed(tab),
       );
       if (next) navigation.open(next);
+      else navigation.openNewChat();
     }
     return request;
   }
   const error =
     (closeError && chats[closeError.sessionId] ? closeError.message : null) ||
-    commandError ||
     navigation.error ||
     (events.connected ? events.error : null) ||
     transcriptError;
@@ -293,20 +315,13 @@ export function Workspace({
           icon="plus"
           class="new-chat"
           label="New chat"
-          hint={
-            commandState.creating
-              ? "Creating chat…"
-              : creatingPreferencePending
-                ? "Saving default subagent providers…"
-                : connected
-                  ? "New chat"
-                  : "New chat unavailable while disconnected"
-          }
           placement="below"
-          disabled={commandState.creating || creatingPreferencePending || !connected || !canPersist}
-          aria-busy={commandState.creating}
+          disabled={!setupComplete}
           onClick={() => {
-            if (connected) void create();
+            navigation.openNewChat();
+            setInspection(null);
+            if (showingNewChat) newChat.input.current?.focus({ preventScroll: true });
+            else if (access.read().activeId === null) newChatFocusRequested.current = true;
           }}
         />
         <IconButton
@@ -398,6 +413,27 @@ export function Workspace({
           </button>
         </div>
       )}
+      {newChat.view.storageIssue && (
+        <div class="workspace-error" role="alert">
+          {newChat.view.storageIssue}{" "}
+          <button type="button" onClick={() => newChat.draft.retryStorage()}>
+            Retry New chat storage
+          </button>
+        </div>
+      )}
+      {showingNewChat && (
+        <WorkspaceNewChat
+          local={newChat}
+          access={access}
+          defaultSelection={defaultSelection}
+          models={models}
+          preferences={preferences}
+          connected={connected}
+          pasteEnabled={!settingsOpen}
+          refresh={refresh}
+          onSetUpProvider={() => openSettings("providers")}
+        />
+      )}
       {inspected && (
         <SubagentView
           key={inspected.path.at(-1)!.id}
@@ -427,6 +463,7 @@ export function Workspace({
               chat={chats[id]!}
               defaultSelection={defaultSelection}
               active={id === activeId && !inspected}
+              onComposerMount={newChat.focusPromotedComposer}
               pasteEnabled={!settingsOpen}
               onUploadsPendingChange={onUploadsPendingChange}
               transcript={transcript}
@@ -479,7 +516,7 @@ export function Workspace({
               }}
             />
           ))
-        ) : (
+        ) : showingNewChat ? null : (
           <div class="empty-workspace" />
         )}
       </SubagentNavigationContext.Provider>

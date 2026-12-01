@@ -116,7 +116,6 @@ export function commands(
   access: WorkspaceCommandAccess,
   client: Pick<
     SessionClient,
-    | "create"
     | "closeSession"
     | "submitMessage"
     | "getMessageReceipt"
@@ -132,13 +131,7 @@ export function commands(
   >,
   onState: (state: WorkspaceCommandState) => void = () => {},
 ): WorkspaceCommands {
-  return new WorkspaceCommands(
-    client,
-    access,
-    onState,
-    () => {},
-    () => {},
-  );
+  return new WorkspaceCommands(client, access, onState, () => {});
 }
 
 export function continuableSnapshot(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot {
@@ -187,7 +180,6 @@ export function emptyClient(
   }),
 ): Pick<
   SessionClient,
-  | "create"
   | "closeSession"
   | "submitMessage"
   | "getMessageReceipt"
@@ -202,7 +194,6 @@ export function emptyClient(
   | "stopExecution"
 > {
   return {
-    create: async () => sessionId,
     closeSession: async () => {
       throw new Error("Unexpected close");
     },

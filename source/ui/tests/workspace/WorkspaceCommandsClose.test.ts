@@ -19,7 +19,6 @@ function setup(client = emptyClient()) {
     client,
     saved.access,
     (state) => states.push(state),
-    () => {},
     () => refreshes++,
   );
   const forget = (id: string) =>

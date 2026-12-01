@@ -21,7 +21,7 @@ import type {
   SubagentProviders,
 } from "../providers/subagents/SubagentProviderSelection.ts";
 import type { ContinuationReceipt } from "../sessions/inputs/Continuation.ts";
-import { executionSettled, idleChatSelection, isRecord, newChat } from "../chat/ChatState.ts";
+import { executionSettled, idleChatSelection, isRecord } from "../chat/ChatState.ts";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 
 import type { WorkspaceState } from "./WorkspaceState.ts";
@@ -40,7 +40,6 @@ export type WorkspaceStopState = ChatStopState & {
 type WorkspaceCompactionState = ChatCompactionState;
 
 export interface WorkspaceCommandState {
-  readonly creating: boolean;
   readonly closing: ReadonlySet<string>;
   readonly unconfirmedCloses: ReadonlySet<string>;
   readonly closeError: { readonly sessionId: string; readonly message: string } | null;
@@ -69,7 +68,6 @@ export interface WorkspaceCommandAccess extends MessageEditingAccess {
 }
 
 export const emptyWorkspaceCommandState: WorkspaceCommandState = {
-  creating: false,
   closing: new Set(),
   unconfirmedCloses: new Set(),
   closeError: null,
@@ -84,7 +82,6 @@ export const emptyWorkspaceCommandState: WorkspaceCommandState = {
 
 type WorkspaceCommandClient = Pick<
   SessionClient,
-  | "create"
   | "closeSession"
   | "submitMessage"
   | "getMessageReceipt"
@@ -107,11 +104,9 @@ export class WorkspaceCommands {
   private readonly client: WorkspaceCommandClient;
   private readonly access: WorkspaceCommandAccess;
   private readonly changed: (state: WorkspaceCommandState) => void;
-  private readonly reportError: (message: string | null) => void;
   private readonly refreshSnapshot: () => void;
-  private readonly preferenceSaveBlocks: (command: "create" | "execute") => boolean;
+  private readonly preferenceSaveBlocks: (command: "execute") => boolean;
   private state = emptyWorkspaceCommandState;
-  private createPending = false;
   private readonly checks = new Set<string>();
   private readonly receiptReads = new Map<string, AbortController>();
   private readonly continuationChecks = new Set<string>();
@@ -122,14 +117,12 @@ export class WorkspaceCommands {
     client: WorkspaceCommandClient,
     access: WorkspaceCommandAccess,
     changed: (state: WorkspaceCommandState) => void,
-    reportError: (message: string | null) => void,
     refreshSnapshot: () => void,
-    preferenceSaveBlocks: (command: "create" | "execute") => boolean = () => false,
+    preferenceSaveBlocks: (command: "execute") => boolean = () => false,
   ) {
     this.client = client;
     this.access = access;
     this.changed = changed;
-    this.reportError = reportError;
     this.refreshSnapshot = refreshSnapshot;
     this.preferenceSaveBlocks = preferenceSaveBlocks;
     this.removals = new PendingInputRemovalCommands(client, {
@@ -230,32 +223,6 @@ export class WorkspaceCommands {
 
   private executionSettingsSaving(id: string): boolean {
     return this.state.savingSubagentProviders.has(id) || this.preferenceSaveBlocks("execute");
-  }
-
-  async create(isClosed: (id: string) => boolean = () => false): Promise<void> {
-    if (!this.access.canPersist() || this.createPending || this.preferenceSaveBlocks("create"))
-      return;
-    if (!this.access.save(this.access.read())) return;
-
-    this.createPending = true;
-    this.publish({ creating: true });
-    this.reportError(null);
-    try {
-      const id = await this.client.create();
-      if (isClosed(id)) return;
-      const state = this.access.read();
-      this.access.save({
-        ...state,
-        activeId: id,
-        tabs: state.tabs.includes(id) ? state.tabs : [...state.tabs, id],
-        chats: { ...state.chats, [id]: state.chats[id] ?? newChat(null) },
-      });
-    } catch (cause) {
-      this.reportError(`Chat creation is uncertain: ${errorMessage(cause)}`);
-    } finally {
-      this.createPending = false;
-      this.publish({ creating: false });
-    }
   }
 
   canClose(id: string, status: string | undefined): boolean {

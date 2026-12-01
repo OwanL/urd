@@ -9,6 +9,7 @@ export interface ModelOptionsState {
   options: ModelOption[];
   hasProviders: boolean | null;
   availableProviderIds: ReadonlySet<string> | null;
+  availableConnections: readonly ProviderConnection[] | null;
   loading: boolean;
   refreshing: boolean;
   error: string | null;
@@ -98,6 +99,7 @@ export function useModelOptions(client: ProviderClient, enabled = true): ModelOp
     options,
     hasProviders: providers === null ? null : providers.length > 0,
     availableProviderIds,
+    availableConnections: providers,
     loading,
     refreshing: states.some((state) => state?.phase === "refreshing"),
     error:

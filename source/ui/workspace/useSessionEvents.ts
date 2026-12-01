@@ -18,6 +18,7 @@ import {
 } from "./SessionActivity.ts";
 
 const maxObservedSessions = 128;
+const noHiddenSessions = () => false;
 
 type SessionConnectionState = "connecting" | "connected" | "disconnected" | "paused";
 
@@ -33,6 +34,7 @@ export function useSessionEvents(
   refreshSnoozed: () => void,
   playAttention: (kind: AttentionKind) => void,
   refreshWorkspaceTabs?: () => void,
+  hidesSession: (id: string) => boolean = noHiddenSessions,
 ) {
   const [notices, setNotices] = useState<Record<string, SessionChangeDetails & { notice: string }>>(
     {},
@@ -71,7 +73,7 @@ export function useSessionEvents(
       const state = access.read();
       const next = mergeWorkspaceSessions(
         state,
-        [...sessions].filter((id) => !isClosed(id)),
+        [...sessions].filter((id) => !isClosed(id) && !hidesSession(id)),
       );
       if (next !== state) access.save(next);
     }
@@ -87,7 +89,7 @@ export function useSessionEvents(
         addSessions(listed);
         // Only absence from a complete read is authoritative. A chat added while paging
         // may not be in this read, so compare only records that predate the read.
-        forget(savedIds.filter((id) => !listed.has(id)));
+        forget(savedIds.filter((id) => !listed.has(id) && !hidesSession(id)));
       } catch (cause) {
         if (!signal.aborted && !disposed)
           setError(cause instanceof Error ? cause.message : "Session discovery failed.");
@@ -244,6 +246,7 @@ export function useSessionEvents(
     access,
     forget,
     isClosed,
+    hidesSession,
     ready,
     refreshSnoozed,
     draftStore,

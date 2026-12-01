@@ -619,6 +619,7 @@ export function Chat({
           !snapshot.isCompacting &&
           !snapshot.requiresRecovery
         }
+        backgroundTools={ready ? (snapshot?.backgroundTools ?? null) : null}
         onSend={() => {
           if (
             !workingDirectoryGate.current &&

@@ -32,12 +32,14 @@ internal sealed class SessionStatus(long historyRevision, SessionKind kind) {
     bool fenced = !acceptingUserMessages || stored.HistoryRevision != historyRevision
         || (stored.UnsettledExecutionId is not null && !ownsExecution && stored.Pauses is not { Count: > 0 });
     bool stopping = stored.StopRequested || (ownsExecution && execution!.IsStopping);
+    bool waitingForBackgroundTools = ownsExecution && execution!.IsWaitingForBackgroundTools;
     return stored with {
       AdmissionFenced = fenced,
       StopRequested = stopping,
       WorkingTime = ReadWorkingTime(stored.WorkingTime, ownsExecution ? execution : null),
       RateLimitRetryAt = ownsExecution && !fenced && !stopping ? execution!.RateLimitRetryAt : null,
-      IsWaitingForBackgroundTools = ownsExecution && execution!.IsWaitingForBackgroundTools
+      IsWaitingForBackgroundTools = waitingForBackgroundTools,
+      BackgroundTools = waitingForBackgroundTools && !stopping ? execution!.ReadBackgroundTools() : null
     };
   }
 

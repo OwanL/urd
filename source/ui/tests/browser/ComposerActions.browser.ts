@@ -169,6 +169,37 @@ void test("button dimensions and filled versus outlined stop affordances", async
   assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop"]);
 });
 
+void test("background Stop lists running calls on focus and hover without changing activation", async () => {
+  await page.evaluate(() =>
+    window.composerFixture.update({
+      working: true,
+      backgroundWork: true,
+      backgroundTools: { names: ["bash", "web_read", "bash"], additionalCount: 2 },
+    }),
+  );
+  const tooltip = page.getByRole("tooltip");
+  const names = tooltip.getByRole("listitem");
+  await input().focus();
+  await page.keyboard.press("Tab");
+  await names.first().waitFor({ timeout: 3_000 });
+  assert.deepEqual(await names.allTextContents(), ["bash", "web_read", "bash", "2 more"]);
+  await page.keyboard.press("Escape");
+  await tooltip.waitFor({ state: "hidden" });
+  await input().focus();
+  await action().hover();
+  await names.first().waitFor({ timeout: 3_000 });
+  await tooltip.hover();
+  await page.evaluate(() =>
+    window.composerFixture.update({ backgroundTools: { names: ["web_read"], additionalCount: 0 } }),
+  );
+  assert.deepEqual(await names.allTextContents(), ["web_read"]);
+  await page.evaluate(() => window.composerFixture.update({ backgroundWork: false }));
+  assert.equal(await names.count(), 0);
+  await page.evaluate(() => window.composerFixture.update({ backgroundWork: true }));
+  await action().click();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop"]);
+});
+
 void test("the action remains inside the composer at narrow widths", async () => {
   await page.setViewportSize({ width: 320, height: 600 });
   const bounds = await page.evaluate(() => ({

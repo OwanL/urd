@@ -4,6 +4,7 @@ import { Composer } from "../../chat/composer/Composer.tsx";
 import { setAlwaysAnimate, startMotionPreference } from "../../preferences/MotionPreference.ts";
 import { AlwaysAnimateSetting } from "../../settings/AlwaysAnimateSetting.tsx";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
+import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
 import "../../base.css";
 import "../../chat/composer/composer.css";
 
@@ -20,6 +21,7 @@ interface State {
   stopping: boolean;
   starting: boolean;
   backgroundWork: boolean;
+  backgroundTools: BackgroundTools | null;
 }
 
 const models = ["gpt-6-astra", "A longer model name for narrow composer layouts"].map((name) => ({
@@ -48,6 +50,7 @@ const initial: State = {
   stopping: false,
   starting: false,
   backgroundWork: false,
+  backgroundTools: null,
 };
 
 startMotionPreference();
@@ -93,6 +96,7 @@ function update(changes: Partial<State>) {
       stopping={state.stopping}
       starting={state.starting}
       backgroundWork={state.backgroundWork}
+      backgroundTools={state.backgroundTools}
       onSend={() => calls.push("send")}
       onContinue={() => calls.push("continue")}
       onStop={() => calls.push("stop")}

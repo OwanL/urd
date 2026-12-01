@@ -1,7 +1,9 @@
 import type { ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
 import { Tooltip } from "../../controls/Tooltip.tsx";
+import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
 import "../../controls/icon-button.css";
+import "./background-tools.css";
 
 export type ComposerActionState = "idle" | "starting" | "working" | "background" | "stopping";
 
@@ -11,7 +13,19 @@ interface ComposerActionProps {
   executionId: string | null;
   label: string;
   hint: ComponentChildren;
+  backgroundTools: BackgroundTools | null;
   onActivate(): void;
+}
+
+function BackgroundToolsList({ names, additionalCount }: BackgroundTools) {
+  return (
+    <ul class="composer-background-tools">
+      {names.map((name, index) => (
+        <li key={index}>{name}</li>
+      ))}
+      {additionalCount > 0 && <li>{additionalCount} more</li>}
+    </ul>
+  );
 }
 
 export function ComposerAction({
@@ -20,6 +34,7 @@ export function ComposerAction({
   executionId,
   label,
   hint,
+  backgroundTools,
   onActivate,
 }: ComposerActionProps) {
   const actionIdentity = action === "stop" ? `stop:${executionId}` : action;
@@ -27,8 +42,19 @@ export function ComposerAction({
   const shape =
     state === "idle" ? "M6 4 L20 12 L6 20 L6 12 Z" : "M4.5 4.5 L19.5 4.5 L19.5 19.5 L4.5 19.5 Z";
 
+  const tools = state === "background" ? backgroundTools : null;
+  const content =
+    tools && (tools.names.length > 0 || tools.additionalCount > 0) ? (
+      <>
+        {hint}
+        <BackgroundToolsList {...tools} />
+      </>
+    ) : (
+      hint
+    );
+
   return (
-    <Tooltip content={hint}>
+    <Tooltip content={content}>
       <button
         type="button"
         class="icon-button composer-action"

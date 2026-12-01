@@ -82,6 +82,7 @@ internal sealed class SessionExecution : IDisposable {
   internal void RetireContextEstimate() => Volatile.Write(ref contextEstimate, null);
   internal Task RejoinSubagentsAsync() => toolExecution.RejoinSubagentsAsync();
   internal bool HasPendingTools => toolExecution.HasRunningBackgroundTools;
+  internal BackgroundToolActivity? ReadBackgroundTools() => pending.ReadActivity(ExecutionId);
   internal bool HasPendingAuxiliary => titleWork is not null && Volatile.Read(ref titleFinished) == 0;
   internal Task JoinOwnedWorkAsync() => Task.WhenAll(toolExecution.JoinAsync(),
       titleWork ?? Task.CompletedTask, recorder.JoinImageImportsAsync());

@@ -37,6 +37,32 @@ internal sealed class PendingToolCalls {
         .Select(entry => entry.Call with { CancellationRequested = entry.CancellationTask is not null }).ToArray();
   }
 
+  internal BackgroundToolActivity? ReadActivity(Guid executionId) {
+    const int maxNames = 16;
+    lock (stateLock) {
+      if (!executions.TryGetValue(executionId, out Execution? execution))
+        return null;
+
+      var names = new List<string>();
+      int additionalCount = 0;
+      foreach (Entry entry in execution.Entries) {
+        if (entry.InvocationFinished || entry.Ended)
+          continue;
+        if (names.Count < maxNames)
+          names.Add(entry.Call.Name);
+        else
+          additionalCount++;
+      }
+      return names.Count == 0 ? null : new(names.AsReadOnly(), additionalCount);
+    }
+  }
+
+  // Invocation and result recording are done; the completion task still owns notification and cleanup.
+  internal void MarkInvocationFinished(Guid requestId, string callId) {
+    lock (stateLock)
+      calls[(requestId, callId)].InvocationFinished = true;
+  }
+
   public int RequestCancelOthers(Guid callerRequestId, string callerCallId) => RequestCancel(entry =>
     entry.Call.RequestId != callerRequestId || entry.Call.CallId != callerCallId);
 
@@ -165,6 +191,7 @@ internal sealed class PendingToolCalls {
     public TaskCompletionSource CleanupFinished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource<Exception?>? CancellationTask { get; set; }
     public TaskCompletionSource<Exception?>? FailureNotification { get; set; }
+    public bool InvocationFinished { get; set; }
     public bool Ended { get; set; }
   }
 

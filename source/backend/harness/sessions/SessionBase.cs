@@ -475,8 +475,11 @@ public abstract partial class SessionBase {
     using var _ = await sessionLock.AcquireAsync();
     Interlocked.Exchange(ref workingTimeHintQueued, 0);
     if (!closed && CurrentExecution?.WorkingTime is not null)
-      notifications.PublishSnapshotHint();
+      PublishSnapshotHint();
   }
+
+  // Caller holds the session lock.
+  internal void PublishSnapshotHint() => notifications.PublishSnapshotHint();
 
   // Caller holds the session lock.
   internal void PublishChange(string? publishedTitle = null, bool questionsChanged = false,

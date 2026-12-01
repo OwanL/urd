@@ -403,10 +403,11 @@ void test(
       sourceTitle: null,
       background: true,
     });
-    await f.poll(
-      async () => f.first.calls.length,
-      (count) => count >= 2,
+    const waiting = await f.poll(
+      () => f.snapshot(id),
+      (snapshot) => snapshot.isWaitingForBackgroundTools === true,
     );
+    assert.deepEqual(waiting.backgroundTools, { names: ["ask_user"], additionalCount: 0 });
     await f.submit(id, f.firstConnection, "Steering before the answer.");
     await f.poll(
       async () => f.first.calls.length,
@@ -421,6 +422,7 @@ void test(
     const answer = "Background answer";
     assert.deepEqual(await f.answer(id, question.id, answer), { answer });
     await f.settle(id, execution);
+    assert.equal((await f.snapshot(id)).backgroundTools, undefined);
     assert.ok(
       f.first.calls
         .slice(3)

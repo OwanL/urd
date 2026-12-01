@@ -77,24 +77,33 @@ function correctedGeometryPoints(
 }
 
 export function basePrefixHeight(geometry: TranscriptViewportGeometry, rank: number): number {
-  const points = baseGeometryPoints(geometry);
-  for (let index = 1; index < points.length; index++) {
-    const upper = points[index]!;
-    if (upper.rank < rank) continue;
-    const lower = points[index - 1]!;
-    const span = upper.rank - lower.rank;
-    if (span <= 0) return upper.height;
-    const ratio = (rank - lower.rank) / span;
-    return lower.height + ratio * (upper.height - lower.height);
+  const { weightedPositions, entryCount, estimatedTotalHeight } = geometry;
+  if (rank === 0) return 0;
+  if (rank === entryCount) return estimatedTotalHeight;
+
+  // Samples are validated in rank order. Find the enclosing interval without
+  // rebuilding the whole window for every row considered during layout.
+  let start = 0;
+  let end = weightedPositions.length;
+  while (start < end) {
+    const mid = Math.floor((start + end) / 2);
+    if (weightedPositions[mid]!.rank < rank) start = mid + 1;
+    else end = mid;
   }
-  return geometry.estimatedTotalHeight;
+  const upper = weightedPositions[start];
+  if (upper?.rank === rank) return upper.estimatedTop;
+  const lower = weightedPositions[start - 1];
+  const lowerRank = lower?.rank ?? 0;
+  const lowerTop = lower?.estimatedTop ?? 0;
+  const ratio = (rank - lowerRank) / ((upper?.rank ?? entryCount) - lowerRank);
+  return lowerTop + ratio * ((upper?.estimatedTop ?? estimatedTotalHeight) - lowerTop);
 }
 
 function baseGeometryPoints(geometry: TranscriptViewportGeometry): GeometryPoint[] {
   const { entryCount, estimatedTotalHeight, weightedPositions } = geometry;
   if (entryCount === 0) return [{ rank: 0, height: 0, position: null }];
 
-  const points: GeometryPoint[] = [
+  return [
     { rank: 0, height: 0, position: null },
     ...weightedPositions.map((position) => ({
       rank: position.rank,
@@ -103,8 +112,6 @@ function baseGeometryPoints(geometry: TranscriptViewportGeometry): GeometryPoint
     })),
     { rank: entryCount, height: estimatedTotalHeight, position: null },
   ];
-  points.sort((left, right) => left.rank - right.rank);
-  return points;
 }
 
 export function copyAndValidateGeometry(

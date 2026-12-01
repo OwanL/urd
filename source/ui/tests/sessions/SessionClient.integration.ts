@@ -292,6 +292,7 @@ void test(
       operationId: randomUUID(),
       expectedHistoryRevision: edited.historyRevision,
       expectedLastExecutionId: saved.executionId,
+      resumePaused: false,
       llmSelection: edit.llmSelection,
     };
     const continued = await request(client.continueSession(id, continuation));

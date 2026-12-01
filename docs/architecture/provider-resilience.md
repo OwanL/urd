@@ -104,8 +104,11 @@ one machine, not distributed coordination.
   the affected requests; healthy work can continue until Stop or shutdown.
 - A newly accepted prompt on the primary preserves the old input and adds steering to the same
   execution (during manual compaction it queues behind it), then resumes the tree. A Continue
-  targeting the paused execution resumes without adding input. Send must match the saved model;
-  Continue keeps it regardless of the validated selection. Neither rechecking nor replaying a receipt resumes a later pause. Neither admits fresh work
+  explicitly targets either the unsettled run (resume without adding input) or settled history
+  (start a new run). A stale resume cannot start a new run after terminal Stop. Send must match
+  the saved selection, including the connection, model and reasoning effort; Continue keeps it
+  regardless of the validated selection. Neither rechecking nor replaying a receipt resumes a later
+  pause. Neither admits fresh work
   while the interruption is draining. Children cannot resume independently. Their reports return
   through the original pending calls with the normal output limit and spill behavior. Recovered
   child admission and start are fenced against Stop and shutdown; a recovery or result-save fault
@@ -141,8 +144,8 @@ one machine, not distributed coordination.
   omitted if empty. Primary notices aggregate the tree, so `paused` does not imply that every
   agent stopped. Session status SSE events carry the same notices (null clears them).
 - `unsettledExecutionId` identifies the existing run; `canContinue` allows a primary to resume it
-  through Continue. The submitted selection is validated but the run keeps its own selection.
-  No new endpoint is required and no UI changes ship in step 3.
+  through Continue. The existing endpoint uses `resumePaused` to bind admission to the intended
+  state and returns the paused execution ID for a resume, or the operation ID for a new run.
 - The addressed Stop command also requests interruption; its tree-wide `Interrupted` notice
   has no provider identity. A drained interrupted snapshot has `stopRequested: false` and the
   same unsettled execution ID; the browser uses it to clear the interrupt acknowledgement.

@@ -141,7 +141,7 @@ public sealed class SessionShutdownTests {
     await session.RequestStopAsync(run);
     await WaitForPauseAsync(session, run);
 
-    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default);
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default, ResumePaused: true);
     ContinuationReceipt receipt = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
     await second.Task.WaitAsync(TestTimeout);
     await session.RequestStopAsync(run);

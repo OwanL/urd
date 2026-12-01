@@ -87,6 +87,7 @@ export const continuationSubmission: ContinuationSubmission = {
   operationId,
   expectedHistoryRevision: 7,
   expectedLastExecutionId: executionId,
+  resumePaused: false,
   llmSelection: selection,
 };
 export const continuationReceipt: ContinuationReceipt = {

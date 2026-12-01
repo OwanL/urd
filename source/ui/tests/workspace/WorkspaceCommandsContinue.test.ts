@@ -55,6 +55,7 @@ void test("Continue journals before dispatch, checks after reload, and retries t
     operationId: firstSubmission.operationId,
     expectedHistoryRevision: 14,
     expectedLastExecutionId: firstExecutionId,
+    resumePaused: false,
     llmSelection: selection,
   });
   assert.equal(workspace.read().chats[sessionId]?.pendingContinuation?.status, "uncertain");
@@ -154,7 +155,7 @@ void test("paused Continue uses the saved execution selection and rejects a mism
     ...emptyClient(),
     continueSession: async (_id, original) => {
       submissions.push(original);
-      return { ...continuationReceipt(original), executionId: "wrong-execution" };
+      return { ...continuationReceipt(original), executionId: original.operationId };
     },
     getContinuationReceipt: async (_id, operationId) => ({
       sessionId,
@@ -166,6 +167,7 @@ void test("paused Continue uses the saved execution selection and rejects a mism
   await coordinator.continueSession(sessionId, paused, true, selection);
 
   assert.equal(submissions[0]?.expectedLastExecutionId, firstExecutionId);
+  assert.equal(submissions[0]?.resumePaused, true);
   assert.deepEqual(submissions[0]?.llmSelection, savedSelection);
   assert.equal(workspace.read().lastSelection?.modelId, selection.modelId);
   assert.equal(workspace.read().chats[sessionId]?.pendingContinuation?.status, "uncertain");
@@ -173,4 +175,41 @@ void test("paused Continue uses the saved execution selection and rejects a mism
   await withVisibleDocument(() => coordinator.checkContinuationReceipt(sessionId));
   assert.equal(workspace.read().chats[sessionId]?.pendingContinuation, null);
   assert.equal(workspace.read().chats[sessionId]?.knownExecutionId, firstExecutionId);
+});
+
+void test("a quota pause on this browser's own execution can journal Continue", async () => {
+  const workspace = fixture();
+  workspace.access.updateChat(sessionId, (chat) => ({
+    ...chat,
+    knownExecutionId: firstExecutionId,
+  }));
+  const paused = continuableSnapshot({
+    unsettledExecutionId: firstExecutionId,
+    lastSettlement: null,
+    pauses: [
+      {
+        reason: "quota",
+        providerId: selection.connection.id,
+        providerName: "Provider",
+        agentCount: 1,
+      },
+    ],
+  });
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    continueSession: async (_id, original) => {
+      assert.deepEqual(
+        workspace.durable().chats[sessionId]?.pendingContinuation?.original,
+        original,
+      );
+      assert.equal(workspace.durable().chats[sessionId]?.knownExecutionId, firstExecutionId);
+      return { ...continuationReceipt(original), executionId: firstExecutionId };
+    },
+  });
+
+  await coordinator.continueSession(sessionId, paused, true, selection);
+
+  assert.equal(workspace.read().chats[sessionId]?.pendingContinuation, null);
+  assert.equal(workspace.reload().chats[sessionId]?.knownExecutionId, firstExecutionId);
+  assert.equal(workspace.read().chats[sessionId]?.draft, "submitted text");
 });

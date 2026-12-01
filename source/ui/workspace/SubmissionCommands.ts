@@ -158,6 +158,7 @@ export class SubmissionCommands {
       operationId: newUuid(),
       expectedHistoryRevision: snapshot.historyRevision,
       expectedLastExecutionId,
+      resumePaused: pausedId !== null,
       llmSelection: structuredClone(selection),
     };
     if (

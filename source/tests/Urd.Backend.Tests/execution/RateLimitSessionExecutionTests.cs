@@ -108,7 +108,7 @@ public sealed class RateLimitSessionExecutionTests {
     Guid run = Assert.IsType<Guid>(input.ExecutionId);
     await WaitUntilAsync(async () => (await fixture.Session.ReadSnapshotAsync()).CanContinue);
 
-    var operation = new ContinuationSubmission(Guid.NewGuid(), 0, run, input.Submission.LlmSelection);
+    var operation = new ContinuationSubmission(Guid.NewGuid(), 0, run, input.Submission.LlmSelection, ResumePaused: true);
     await Assert.ThrowsAsync<UserMessageConflictException>(() =>
         fixture.Session.ContinueAsync(operation with { OperationId = run }));
     var receipt = Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(operation));
@@ -513,7 +513,7 @@ public sealed class RateLimitSessionExecutionTests {
     }
 
     async Task ResumeAsync(PrimarySession primary, LlmSelection selection, UrdStore store) {
-      var submission = new ContinuationSubmission(Guid.NewGuid(), 0, run, selection);
+      var submission = new ContinuationSubmission(Guid.NewGuid(), 0, run, selection, ResumePaused: true);
       ContinuationReceipt accepted = Assert.IsType<ContinuationReceipt>(await primary.ContinueAsync(submission));
       Assert.Equal(run, accepted.ExecutionId);
       Assert.Equal(accepted, await primary.ContinueAsync(submission));

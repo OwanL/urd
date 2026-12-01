@@ -101,6 +101,7 @@ const continuation: ContinuationSubmission = {
   operationId: "60000000-0000-0000-0000-000000000006",
   expectedHistoryRevision: 7,
   expectedLastExecutionId: executionId,
+  resumePaused: false,
   llmSelection: selection,
 };
 const continuationReceipt: ContinuationReceipt = {
@@ -115,7 +116,7 @@ function sending(submission = original) {
 
 function workspace(): WorkspaceState {
   return {
-    version: 8,
+    version: 9,
     tabs: [sessionId],
     activeId: sessionId,
     chats: { [sessionId]: sending() },
@@ -125,7 +126,7 @@ function workspace(): WorkspaceState {
 
 void test("new state is independent, empty and does not invent a selection", () => {
   assert.deepEqual(emptyWorkspace(), {
-    version: 8,
+    version: 9,
     tabs: [],
     activeId: null,
     chats: {},
@@ -451,8 +452,8 @@ void test("reload retains later edits while reconciling an uncertain submission"
   assert.equal(resolved.pending, null);
 });
 
-void test("version 6 saved workspaces are discarded, not migrated", () => {
-  const saved = { ...workspace(), version: 6 };
+void test("version 8 saved workspaces are discarded, not migrated", () => {
+  const saved = { ...workspace(), version: 8 };
   assert.throws(() => decodeWorkspace(JSON.stringify(saved)), TypeError);
 });
 
@@ -468,7 +469,7 @@ void test("corrupt saved structure throws instead of resetting or discarding dra
     { ...workspace(), version: 5 },
     { ...workspace(), version: 6 },
     { ...workspace(), version: 7 },
-    { ...workspace(), version: 9 },
+    { ...workspace(), version: 8 },
     { ...workspace(), tabs: [sessionId, sessionId] },
     { ...workspace(), tabs: ["missing"] },
     { ...workspace(), tabs: [1] },

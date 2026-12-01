@@ -3,7 +3,7 @@ import { isChat, isId, isRecord, isSelection, newChat } from "../chat/ChatState.
 import type { ChatState } from "../chat/ChatState.ts";
 
 export interface WorkspaceState {
-  version: 8;
+  version: 9;
   tabs: string[];
   activeId: string | null;
   chats: Record<string, ChatState>;
@@ -11,7 +11,7 @@ export interface WorkspaceState {
 }
 
 export function emptyWorkspace(): WorkspaceState {
-  return { version: 8, tabs: [], activeId: null, chats: {}, lastSelection: null };
+  return { version: 9, tabs: [], activeId: null, chats: {}, lastSelection: null };
 }
 
 export function mergeWorkspaceSessions(
@@ -111,7 +111,7 @@ export function encodeWorkspace(state: WorkspaceState): string {
 function isWorkspace(value: unknown): value is WorkspaceState {
   if (
     !isRecord(value) ||
-    value.version !== 8 ||
+    value.version !== 9 ||
     !Array.isArray(value.tabs) ||
     !value.tabs.every(isId) ||
     !isRecord(value.chats) ||

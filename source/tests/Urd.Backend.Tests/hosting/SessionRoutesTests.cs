@@ -20,6 +20,37 @@ public sealed class SessionRoutesTests {
   };
 
   [Fact]
+  public async Task WorkingTimeSnapshotUsesCamelCaseCategories() {
+    using var database = new TemporaryDatabase();
+    Guid session, run = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+      store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, run);
+      var checkpoint = new WorkingTimeCheckpoint(30, [
+        new(SessionWorkingTimeCategory.Model, "generation", null, 10),
+        new(SessionWorkingTimeCategory.BackgroundWait, null, true, 20)
+      ]);
+      Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
+          canStartQueuedInput: false, checkpoint).Result);
+    }
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
+    await server.WaitForReadyAsync();
+
+    using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, $"/api/sessions/{session}/snapshot");
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    JsonElement time = body.RootElement.GetProperty("workingTime");
+    Assert.Equal(30, time.GetProperty("completedMilliseconds").GetInt64());
+    JsonElement breakdown = time.GetProperty("breakdown");
+    Assert.Equal(JsonValueKind.Null, breakdown.GetProperty("active").ValueKind);
+    JsonElement[] completed = breakdown.GetProperty("completed").EnumerateArray().ToArray();
+    JsonElement model = Assert.Single(completed, item => item.GetProperty("category").GetString() == "model");
+    Assert.Equal("generation", model.GetProperty("kind").GetString());
+    JsonElement background = Assert.Single(completed, item => item.GetProperty("category").GetString() == "backgroundWait");
+    Assert.True(background.GetProperty("overlap").GetBoolean());
+  }
+
+  [Fact]
   public async Task SessionProviderChoicesAreIndependentOfLaterDefaultsAndOtherSessions() {
     using var database = new TemporaryDatabase();
     await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));

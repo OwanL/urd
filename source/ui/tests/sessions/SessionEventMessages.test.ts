@@ -338,6 +338,7 @@ void test("keeps structural and question watermarks when text extents coalesce",
   send("change", {
     version: 7,
     structureVersion: 2,
+    snapshotVersion: 5,
     questionsVersion: 2,
     transcriptRemovalVersion: 0,
     tailExtent: tail,
@@ -359,23 +360,54 @@ void test("keeps structural and question watermarks when text extents coalesce",
     questionsVersion: 2,
     tailExtent: { ...tail, weight: -1 },
   });
-  await waitFor(() => seen.length === 3);
+  send("change", {
+    version: 10,
+    structureVersion: 7,
+    snapshotVersion: 6,
+    questionsVersion: 2,
+    transcriptRemovalVersion: 8,
+  });
+  send("change", {
+    version: 11,
+    structureVersion: 7,
+    snapshotVersion: 12,
+    questionsVersion: 2,
+    transcriptRemovalVersion: 8,
+  });
+  await waitFor(() => seen.length === 5);
   assert.deepEqual(seen, [
     {
       structureNotice: "1:b:2:1",
+      snapshotNotice: "1:b:5:1",
       questionsNotice: "1:b:2:1",
       transcriptRemoval: { boot: "b", version: 0 },
       tailExtent: tail,
     },
     {
       structureNotice: "1:b:7:1",
+      snapshotNotice: "1:b:7:1",
       questionsNotice: "1:b:2:1",
       transcriptRemoval: { boot: "b", version: 7 },
       tailExtent: { ...tail, weight: 520 },
     },
     {
       structureNotice: "1:b:9:1",
+      snapshotNotice: "1:b:9:1",
       questionsNotice: "1:b:9:1",
+      transcriptRemoval: { boot: "b", version: 8 },
+      tailExtent: null,
+    },
+    {
+      structureNotice: "1:b:7:1",
+      snapshotNotice: "1:b:10:1",
+      questionsNotice: "1:b:2:1",
+      transcriptRemoval: { boot: "b", version: 8 },
+      tailExtent: null,
+    },
+    {
+      structureNotice: "1:b:7:1",
+      snapshotNotice: "1:b:11:1",
+      questionsNotice: "1:b:2:1",
       transcriptRemoval: { boot: "b", version: 8 },
       tailExtent: null,
     },

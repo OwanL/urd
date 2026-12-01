@@ -4,7 +4,14 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 55;
+  private const int SchemaVersion = 56;
+
+  private const string WorkingTimeBucketsTable = """
+      CREATE TABLE session_working_time_buckets (
+          session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+          buckets_json TEXT NOT NULL
+      ) STRICT;
+      """;
 
   private const string AuxiliaryPreviewCheckpointTable = """
       CREATE TABLE auxiliary_preview_checkpoints (
@@ -319,7 +326,8 @@ internal static class DatabaseSchema {
       """,
       PauseIndexes
     ],
-    [54] = [AuxiliaryPreviewCheckpointTable]
+    [54] = [AuxiliaryPreviewCheckpointTable],
+    [55] = [WorkingTimeBucketsTable]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -395,6 +403,7 @@ internal static class DatabaseSchema {
                   AND owning_call_id IS NOT NULL AND length(owning_call_id) > 0))
       ) STRICT;
       {{SessionTreeIndex}}
+      {{WorkingTimeBucketsTable}}
       {{WorkspaceTabsSchema}}
       {{SnoozedSessionsIndex}}
       {{UserImagesTable}}

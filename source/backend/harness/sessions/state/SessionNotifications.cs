@@ -15,8 +15,10 @@ internal sealed class SessionNotifications(Guid sessionId) {
   internal Lock ToolDraftGate { get; } = new();
   private long version;
   private long structureVersion;
+  private long snapshotVersion;
   private long transcriptRemovalVersion;
   private long questionsVersion;
+  private TranscriptTailExtent? latestTailExtent;
   private long nextObserverId;
   private string? currentStatus;
   private string? currentTitle;
@@ -128,8 +130,11 @@ internal sealed class SessionNotifications(Guid sessionId) {
       questionsVersion = version;
     if (transcriptRemoved)
       transcriptRemovalVersion = version;
-    if (tailExtent is null || metadataChanged || questionsChanged)
+    if (tailExtent is null || metadataChanged || questionsChanged) {
       structureVersion = version;
+      snapshotVersion = version;
+    }
+    latestTailExtent = tailExtent;
     if (observers.IsEmpty)
       return;
     currentStatus = status;
@@ -145,9 +150,21 @@ internal sealed class SessionNotifications(Guid sessionId) {
     }
   }
 
-  // Every notice carries the watermarks: coalescing across a structural, removal or question change
+  // Caller holds the session gate. Phase changes refresh the snapshot, not the transcript.
+  // Keep the last absolute extent in case this hint coalesces over an unread append.
+  internal void PublishSnapshotHint() {
+    version = checked(version + 1);
+    snapshotVersion = version;
+    SessionChange? change = null;
+    foreach (SessionObserver observer in observers.Values) {
+      if (observer.Watched)
+        observer.Notify(change ??= ReadChange(latestTailExtent));
+    }
+  }
+
+  // Every notice carries the watermarks: coalescing across a snapshot, structural, removal or question change
   // must not erase the need to reconcile that state before consuming a later text extent.
   private SessionChange ReadChange(TranscriptTailExtent? tailExtent = null) => new(sessionId, version,
       StructureVersion: structureVersion, QuestionsVersion: questionsVersion, TailExtent: tailExtent,
-      TranscriptRemovalVersion: transcriptRemovalVersion);
+      TranscriptRemovalVersion: transcriptRemovalVersion, SnapshotVersion: snapshotVersion);
 }

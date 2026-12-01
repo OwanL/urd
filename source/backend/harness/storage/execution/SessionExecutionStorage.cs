@@ -217,15 +217,17 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       TryFinish(sessionId, executionId, driverOutcome, canStartQueuedInput: false).Result;
 
   internal (SessionExecutionResult? Result, QueuedInputStart? Next) TryFinish(Guid sessionId, Guid executionId,
-      ExecutionOutcome driverOutcome, bool canStartQueuedInput) {
+      ExecutionOutcome driverOutcome, bool canStartQueuedInput, WorkingTimeCheckpoint? checkpoint = null) {
     if (!Enum.IsDefined(driverOutcome))
       throw new ArgumentOutOfRangeException(nameof(driverOutcome));
 
-    return database.Write(transaction => Finish(transaction, sessionId, executionId, driverOutcome, canStartQueuedInput));
+    return database.Write(transaction => Finish(transaction, sessionId, executionId, driverOutcome, canStartQueuedInput,
+        checkpoint: checkpoint));
   }
 
   private (SessionExecutionResult?, QueuedInputStart?) Finish(SqliteTransaction transaction, Guid sessionId, Guid executionId,
-      ExecutionOutcome driverOutcome, bool canStartQueuedInput, bool cancelSavedChildren = true, bool checkpointed = false) {
+      ExecutionOutcome driverOutcome, bool canStartQueuedInput, bool cancelSavedChildren = true, bool checkpointed = false,
+      WorkingTimeCheckpoint? checkpoint = null) {
     RunFinishState? state = database.QuerySingleOrDefault(transaction, $"""
       SELECT r.outcome, r.stopping,
           (SELECT q.outcome FROM execution_requests q WHERE q.run_id = r.run_id
@@ -270,8 +272,12 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     TimeSpan elapsed = settlement.StartedAt is { } startedAt
         ? DateTimeOffset.UtcNow - startedAt : TimeSpan.Zero;
     // A paused run's closed interval was already accounted for, including any known gaps.
-    bool unknownDuration = (!checkpointed && settlement.StartedAt is null) || elapsed < TimeSpan.Zero;
+    bool unknownDuration = (!checkpointed && settlement.StartedAt is null) || (checkpoint is null && elapsed < TimeSpan.Zero);
     long elapsedMilliseconds = elapsed > TimeSpan.Zero ? (long)elapsed.TotalMilliseconds : 0L;
+    if (checkpoint is not null && settlement.StartedAt is not null) {
+      WorkingTimeBuckets.Add(database, transaction, sessionId, checkpoint);
+      elapsedMilliseconds = checkpoint.Milliseconds;
+    }
     int updatedSessionCount = database.Execute(transaction, """
       UPDATE sessions SET completed_working_ms = completed_working_ms + $elapsed,
           working_time_incomplete = CASE WHEN $unknown = 1 THEN 1 ELSE working_time_incomplete END
@@ -357,13 +363,13 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     return tree.Select(run => run.ExecutionId).ToHashSet();
   });
 
-  internal bool FinishInterrupt(ExecutionIdentity run) => database.Write(transaction => {
+  internal bool FinishInterrupt(ExecutionIdentity run, WorkingTimeCheckpoint? checkpoint = null) => database.Write(transaction => {
     if (!database.Scalar<bool>(transaction, """
         SELECT EXISTS (SELECT 1 FROM execution_pauses
             WHERE run_id = $run AND reason = $reason);
         """, ("$run", run.ExecutionId), ("$reason", (int)PauseReason.Interrupted)))
       throw new InvalidOperationException("The execution's interrupt checkpoint was revoked.");
-    return CheckpointPausedExecution(transaction, run, interrupted: true, restarting: false);
+    return CheckpointPausedExecution(transaction, run, interrupted: true, restarting: false, checkpoint);
   });
 
   // Revoke the checkpoint without settling anything: cleanup may still be running or have
@@ -484,7 +490,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
   private static ExecutionIdentity ReadIdentity(SqliteDataReader row) =>
       new(row.Guid("session_id"), row.Guid("run_id"), row.Long("history_revision"));
 
-  private bool CheckpointPausedExecution(SqliteTransaction transaction, ExecutionIdentity run, bool interrupted, bool restarting) {
+  private bool CheckpointPausedExecution(SqliteTransaction transaction, ExecutionIdentity run, bool interrupted, bool restarting,
+      WorkingTimeCheckpoint? checkpoint = null) {
     bool removed = false;
     if (ReadOpenRequest(transaction, run.ExecutionId) is { } request) {
       var retraction = responses.DiscardProvisionalResponse(transaction, run, request);
@@ -501,6 +508,11 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         "SELECT working_started_at FROM execution_runs WHERE run_id = $run;",
         row => row.NullableTimestamp("working_started_at"), ("$run", run.ExecutionId));
     TimeSpan elapsed = !restarting && started is { } start ? DateTimeOffset.UtcNow - start : TimeSpan.Zero;
+    long elapsedMilliseconds = Math.Max(0L, (long)elapsed.TotalMilliseconds);
+    if (!restarting && started is not null && checkpoint is not null) {
+      WorkingTimeBuckets.Add(database, transaction, run.SessionId, checkpoint);
+      elapsedMilliseconds = checkpoint.Milliseconds;
+    }
     database.Execute(transaction, $$"""
       UPDATE execution_tools SET outcome = $failed, interrupted = 1,
           error = CASE WHEN started = 0 THEN $unstarted WHEN name = 'ask_agent' AND $explicit = 0 THEN $ask ELSE $unknown END,
@@ -515,8 +527,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
           working_time_incomplete = max(working_time_incomplete, $unknownDuration) WHERE session_id = $session;
       UPDATE execution_runs SET working_started_at = NULL WHERE run_id = $run;
       """, ExecutionSql.Parameters(run, ("$failed", (int)ExecutionOutcome.Failed), ("$ended", StorageText.UtcTimestamp()),
-        ("$explicit", interrupted), ("$elapsed", Math.Max(0L, (long)elapsed.TotalMilliseconds)),
-        ("$unknownDuration", (restarting && started is not null) || elapsed < TimeSpan.Zero),
+        ("$explicit", interrupted), ("$elapsed", elapsedMilliseconds),
+        ("$unknownDuration", (restarting && started is not null) || (checkpoint is null && elapsed < TimeSpan.Zero)),
         ("$unstarted", unstarted), ("$unstartedResult", toolResults.Error(unstarted)),
         ("$unknown", unknown), ("$unknownResult", toolResults.Error(unknown)),
         ("$ask", AskInterrupted), ("$askResult", toolResults.Error(AskInterrupted))));

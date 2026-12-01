@@ -60,7 +60,9 @@ internal sealed class SessionExecution : IDisposable {
     this.remoteMcpTools = remoteMcpTools;
     maxRemoteToolCount = Math.Max(0, 128 - tools.Count);
     pending = pendingToolCalls ?? new PendingToolCalls();
-    toolExecution = new SessionToolExecution(session, recorder, tools, pending, selection.SupportsImages, stop.Token);
+    WorkingTime = session.Kind == SessionKind.Primary ? new(TimeProvider.System, session.HintWorkingTimeChanged) : null;
+    toolExecution = new SessionToolExecution(session, recorder, tools, pending, selection.SupportsImages,
+        toolCatalog, WorkingTime, stop.Token);
     if (tools.OfType<AnswerAgentTool>().SingleOrDefault() is { } answerTool)
       answerAgentDeclaration = AgentToolDeclaration.Create(answerTool);
     auxiliary = new(recorder, createChatClient, toolCatalog.Tools, session.WorkingDirectory);
@@ -69,6 +71,7 @@ internal sealed class SessionExecution : IDisposable {
     IsCompacting = compaction is not null;
   }
 
+  internal SessionWorkingTimer? WorkingTime { get; }
   internal ExecutionIdentity Identity => recorder.Identity;
   internal SessionExecutionRecorder Recorder => recorder;
   internal Guid ExecutionId => Identity.ExecutionId;
@@ -220,7 +223,10 @@ internal sealed class SessionExecution : IDisposable {
     try {
       IReadOnlyList<LlmSelection> candidates = await session.ListCompactionModelsAsync(selection, stop.Token);
       ProviderOperationException? unavailable = null;
-      var usage = new UsageContext(session.Id, ExecutionId, "compaction") { WaitForResume = recorder.WaitForResumeAsync };
+      var usage = new UsageContext(session.Id, ExecutionId, "compaction") {
+        WaitForResume = recorder.WaitForResumeAsync,
+        ObserveProviderWait = WorkingTime is { } timing ? timing.SetProviderWait : null
+      };
       foreach (LlmSelection candidate in candidates) {
         stop.Token.ThrowIfCancellationRequested();
         if (session.ReadSubagentProviders()?.Contains(candidate.Connection.Id) == false)
@@ -229,7 +235,7 @@ internal sealed class SessionExecution : IDisposable {
           IChatClient client = candidate == selection
               ? chatClient ??= createChatClient(selection.Connection, selection.ModelApi)
               : createChatClient(candidate.Connection, candidate.ModelApi);
-          return await HistoryCompactor.GenerateSummaryAsync(client, candidate, plan, stop.Token, usage);
+          return await HistoryCompactor.GenerateSummaryAsync(client, candidate, plan, stop.Token, usage, WorkingTime);
         } catch (ProviderOperationException failure) when (failure.ModelUnavailableBeforeOutput) {
           unavailable = failure;
         }
@@ -446,6 +452,7 @@ internal sealed class SessionExecution : IDisposable {
       options.AdditionalProperties = new() {
         [UsageContext.PropertyName] = new UsageContext(session.Id, ExecutionId, "conversation") {
           WaitForResume = recorder.WaitForResumeAsync,
+          ObserveProviderWait = WorkingTime is { } timing ? timing.SetProviderWait : null,
           PromptCache = request.Stamp is { } sentStamp ? (session.PromptCache, sentStamp) : null
         },
         [OpenAIInferenceClient.SessionIdProperty] = session.Id,
@@ -480,7 +487,7 @@ internal sealed class SessionExecution : IDisposable {
         (callId, name) => RecordToolCallAsync(request.RequestId, callId, name, drafts),
         () => RequireSavedAsync(recorder.RetractResponseAsync(request.RequestId, drafts),
             static failure => new OutputSaveException(failure)),
-        stop.Token, contextEstimate: estimate);
+        stop.Token, contextEstimate: estimate, timing: WorkingTime);
     LlmRequestResult result = CreateRequestResult(request.RequestId, response.Failure);
     if (result.Outcome != ExecutionOutcome.Completed)
       session.PromptCache.Reset();
@@ -518,9 +525,11 @@ internal sealed class SessionExecution : IDisposable {
   private ToolDraftBuffer? CreateDrafts(Guid requestId) {
     lock (session.ToolDraftGate) {
       return activeDrafts = session.Kind == SessionKind.Primary && !IsStopping
-          ? recorder.CreateToolDraftBuffer(requestId) : null;
+          ? recorder.CreateToolDraftBuffer(requestId, ObserveDraft) : null;
     }
   }
+
+  private void ObserveDraft() => WorkingTime?.ObserveModelPhase(ModelWorkingPhase.Unclassified);
 
   private void RetireDrafts() {
     lock (session.ToolDraftGate) {

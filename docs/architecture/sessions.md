@@ -18,11 +18,15 @@ not selected.
   closed chat.
 - **Presentation:** selection, drafts and bounded page/detail caches are not authority for
   execution. Client disconnect cancels observation, not work. Reopening loads history, not an agent
-  run. Working time combines settled intervals and the active interval from admission (including
-  waits, tools and compaction); host downtime is not counted. An interruption can leave unknown
-  duration, and a history edit does not reset the total. Saved-primary discovery is ID-only,
-  newest-created first in pages of up to 60, including empty and unsettled chats but not children.
-  The opaque ordinal cursor survives deletion of its boundary; later pages are not a frozen
+  run. [Primary working time](execution.md#working-time-attribution) combines measured work across
+  executions and never includes host downtime. Settlement and drained interruption atomically
+  add the elapsed interval and its bounded category totals once (schema 56). Known legacy elapsed
+  time without buckets is unattributed, not inferred. Crash recovery preserves prior committed
+  totals and marks an uncheckpointed interval unknown without estimating it. A cold resume starts
+  measuring anew; ending a cold pause adds no time. A history edit preserves the totals, and closing
+  the chat removes the breakdown. Saved-primary discovery is ID-only, newest-created first in
+  pages of up to 60, including empty and unsettled chats but not children. The opaque ordinal
+  cursor survives deletion of its boundary; later pages are not a frozen
   multi-page snapshot. Discovery hydrates no handles and cannot reconcile a lost create
   acknowledgement. See the [HTTP and event contracts](../development/server.md) and
   [transcript reads](../features/transcript.md).

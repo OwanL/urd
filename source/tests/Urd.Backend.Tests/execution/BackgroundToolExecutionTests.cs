@@ -49,11 +49,16 @@ public sealed class BackgroundToolExecutionTests {
       Assert.False(snapshot.AdmissionFenced);
       Assert.False(snapshot.StopRequested);
       Assert.True(snapshot.IsWaitingForBackgroundTools);
+      SessionWorkingTime parked = Assert.IsType<SessionWorkingTime>(snapshot.WorkingTime);
+      Assert.Equal(new SessionWorkingTimeActive(SessionWorkingTimeCategory.BackgroundWait, "other", null, parked.StartedAt!.Value),
+          parked.Breakdown?.Active);
       UserMessageReceipt steering = await fixture.Session.SubmitUserMessageAsync(
           new(Guid.NewGuid(), 0, "steer", TestLlmSelection.Default));
       Assert.Equal(execution, steering.ExecutionId);
       await providerEntered.Task.WaitAsync(TestTimeout);
-      Assert.False((await fixture.Session.ReadSnapshotAsync()).IsWaitingForBackgroundTools);
+      SessionSnapshot running = await fixture.Session.ReadSnapshotAsync();
+      Assert.False(running.IsWaitingForBackgroundTools);
+      Assert.Equal("generation", running.WorkingTime?.Breakdown?.Active?.Kind);
       Assert.Single(client.LastRequest, message => message.Role == ChatRole.User && message.Text == "steer");
       IEnumerable<ChatMessage> inFlight = client.LastRequestSource;
       string[] frozen = inFlight.Select(message => message.Text).ToArray();
@@ -66,7 +71,11 @@ public sealed class BackgroundToolExecutionTests {
       releaseProvider.TrySetResult();
       Assert.Equal(ExecutionOutcome.Completed,
           (await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
-      Assert.False((await fixture.Session.ReadSnapshotAsync()).IsWaitingForBackgroundTools);
+      SessionSnapshot settled = await fixture.Session.ReadSnapshotAsync();
+      Assert.False(settled.IsWaitingForBackgroundTools);
+      SessionWorkingTime measured = Assert.IsType<SessionWorkingTime>(settled.WorkingTime);
+      Assert.Null(measured.StartedAt);
+      Assert.Equal(measured.CompletedMilliseconds, measured.Breakdown!.Completed.Sum(bucket => bucket.Milliseconds));
       Assert.Equal(4, client.Calls);
       Assert.Equal(frozen, inFlight.Select(message => message.Text));
       string placeholder = Assert.IsType<string>(Assert.Single(client.Requests[1].SelectMany(message => message.Contents)

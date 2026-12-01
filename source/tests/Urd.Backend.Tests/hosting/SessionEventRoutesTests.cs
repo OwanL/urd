@@ -106,6 +106,7 @@ public sealed class SessionEventRoutesTests {
     JsonElement data = JsonSerializer.SerializeToElement(change.Data, json);
     Assert.Equal(4, data.GetProperty("version").GetInt64());
     Assert.Equal(2, data.GetProperty("structureVersion").GetInt64());
+    Assert.Equal(2, data.GetProperty("snapshotVersion").GetInt64());
     Assert.Equal(1, data.GetProperty("questionsVersion").GetInt64());
     Assert.Equal(2, data.GetProperty("transcriptRemovalVersion").GetInt64());
     Assert.Equal(3, data.GetProperty("tailExtent").GetProperty("throughSegment").GetInt64());
@@ -118,6 +119,7 @@ public sealed class SessionEventRoutesTests {
     var replay = Assert.IsType<SessionSseEvent>((await reconnected.ReadNextAsync(deadline.Token)).Event);
     JsonElement replayData = JsonSerializer.SerializeToElement(replay.Data, json);
     Assert.Equal(2, replayData.GetProperty("transcriptRemovalVersion").GetInt64());
+    Assert.Equal(2, replayData.GetProperty("snapshotVersion").GetInt64());
   }
 
   [Fact]

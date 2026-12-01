@@ -44,6 +44,8 @@ public sealed class SessionWorkingTimeStorageTests {
     Assert.Equal(completed, restored.CompletedMilliseconds);
     Assert.Null(restored.StartedAt);
     Assert.False(restored.HasUnknownDuration);
+    Assert.Equal(new SessionWorkingTimeBucket(SessionWorkingTimeCategory.Unattributed, null, null, completed),
+        Assert.Single(restored.Breakdown!.Completed));
   }
 
   [Fact]
@@ -70,15 +72,14 @@ public sealed class SessionWorkingTimeStorageTests {
   public void RecoveryPreservesCompletedTimeAndMarksInterruptedDurationUnknown() {
     using var database = new TemporaryDatabase();
     Guid session;
-    long completedBeforeInterruption;
+    var committed = new WorkingTimeCheckpoint(80, [new(SessionWorkingTimeCategory.Model, "generation", null, 80)]);
     using (UrdStore store = UrdStore.Open(database.Path)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       Guid firstRun = store.UserMessages.Submit(session, 0,
           new(Guid.NewGuid(), 0, "completed", TestLlmSelection.Default), true, Guid.NewGuid()).Receipt.ExecutionId!.Value;
-      SetWorkingStart(database, firstRun, new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero));
-      StopAndSettle(store, session, firstRun);
-      completedBeforeInterruption = store.Snapshots.ReadPersisted(session).WorkingTime!.CompletedMilliseconds;
-      Assert.True(completedBeforeInterruption > 0);
+      store.Executions.RequestStop(session, firstRun, ownsExecution: true);
+      Assert.NotNull(store.Executions.TryFinish(session, firstRun, ExecutionOutcome.Cancelled,
+          canStartQueuedInput: false, committed).Result);
 
       store.UserMessages.Submit(session, 0,
           new(Guid.NewGuid(), 0, "interrupted", TestLlmSelection.Default), true, Guid.NewGuid());
@@ -88,11 +89,16 @@ public sealed class SessionWorkingTimeStorageTests {
     Assert.NotNull(reopened.Snapshots.ReadPersisted(session).WorkingTime!.StartedAt);
     reopened.RecoverInterruptedExecutions();
     SessionWorkingTime recovered = reopened.Snapshots.ReadPersisted(session).WorkingTime!;
-    Assert.Equal(completedBeforeInterruption, recovered.CompletedMilliseconds);
-    Assert.Null(recovered.StartedAt);
-    Assert.True(recovered.HasUnknownDuration);
+    AssertRecovered(recovered);
     reopened.RecoverInterruptedExecutions();
-    Assert.Equal(recovered, reopened.Snapshots.ReadPersisted(session).WorkingTime!);
+    AssertRecovered(reopened.Snapshots.ReadPersisted(session).WorkingTime!);
+
+    void AssertRecovered(SessionWorkingTime time) {
+      Assert.Equal(committed.Milliseconds, time.CompletedMilliseconds);
+      Assert.Null(time.StartedAt);
+      Assert.True(time.HasUnknownDuration);
+      Assert.Equal(committed.Buckets, time.Breakdown!.Completed);
+    }
   }
 
   private static void SetWorkingStart(TemporaryDatabase database, Guid execution, DateTimeOffset startedAt) =>

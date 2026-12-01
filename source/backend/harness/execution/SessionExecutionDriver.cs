@@ -14,6 +14,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
 
   internal ExecutionIdentity Identity => execution.Identity;
   internal SessionExecutionRecorder Recorder => execution.Recorder;
+  internal SessionWorkingTimer? WorkingTime => execution.WorkingTime;
   internal Guid ExecutionId => Identity.ExecutionId;
   internal bool IsDrainingInterrupt => HasInterruptIntent && !InterruptDrainFailed;
   internal bool HasInterruptIntent { get; private set; }
@@ -52,6 +53,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   internal void Wake() {
     if (executionWake is null)
       return;
+    WorkingTime?.Wake();
     session.Questions.UnparkBackgroundWait(ExecutionId);
     executionWake.TrySetResult();
     executionWake = null;
@@ -67,6 +69,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   internal async Task RunAsync(Task lockReleased, LlmRequest? firstRequest, bool recovering) {
     try {
       await lockReleased;
+      WorkingTime?.Start();
       if (recovering)
         await execution.RejoinSubagentsAsync();
       if (execution.IsManualCompaction) {
@@ -129,6 +132,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
         failure = new AggregateException(failure, cleanupFailure);
       }
       using (await sessionLock.AcquireAsync()) {
+        _ = WorkingTime?.Finish();
         CanCloseAfterFailure = safeToClose;
         settlement.TrySetException(failure);
         _ = settlement.Task.Exception; // Observed even if nobody is waiting yet.
@@ -163,6 +167,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
             // Install the wait under the same lock as all input/completion/Stop signals.
             executionWake = new(TaskCreationOptions.RunContinuationsAsynchronously);
             wake = executionWake.Task;
+            WorkingTime?.Park(hasPendingTools);
             if (hasPendingTools)
               session.Questions.ParkBackgroundWait(ExecutionId);
             if (hasPendingTools && !IsWaitingForBackgroundTools) {
@@ -198,7 +203,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
             // Only a failure after successfully joining this run can permit explicit close.
             savingSettlement = true;
             var (saved, nextInput) = session.SaveSettlement(ExecutionId, outcome == ExecutionOutcome.Completed && IsStopping
-                ? ExecutionOutcome.Cancelled : outcome);
+                ? ExecutionOutcome.Cancelled : outcome, WorkingTime?.Finish());
             savingSettlement = false;
             wakeStart = session.FinishExecution(this, saved, nextInput, out notifyCompletion);
             settlement.TrySetResult(saved);

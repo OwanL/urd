@@ -48,6 +48,37 @@ error nor cancellation proves no effect. Result encoding, durable-save or cleanu
 fences continuation. Recovery preserves actual saved results, distinguishes never-started calls from
 unknown effects and never automatically invokes historical tools.
 
+## Working-time attribution
+
+Each live primary driver uses a monotonic timer and one exclusive interval at a time. An interval
+can be model, foreground tools, a driver parked for background tools, provider admission retry
+wait, other work that gates the primary, or excluded. Other includes preparing context and
+recording and cleaning up responses. The ordinary title-only tail is excluded. Subagents retain
+their existing elapsed aggregate; they do not contribute separate durations to the primary.
+
+- A main exchange starts at the streaming client as waiting for a response. That interval can
+  include client-internal request preparation; it is not a provider-side time-to-first-token metric.
+  Only observable, nonterminal reasoning or text deltas change it to reasoning or generation.
+  Drafted tool arguments and compaction model calls are unclassified. Usage trailers are not evidence
+  of a new phase; the terminal frame ends the model interval. These intervals do not measure hidden
+  provider compute.
+- A foreground tool counts from invocation through result recording, including a rejoined
+  delegation. A pending direct `ask_user`, foreground or background, contributes nothing from
+  publication through answer or cancellation; siblings still count. A delegation still counts in its owner's caller even
+  if the child is awaiting human input or a provider. Tool kinds use bounded canonical
+  capabilities; remote and unknown tools are grouped together. Two or more simultaneous eligible
+  calls use one overlap bucket without a kind, even if every call has the same kind.
+- Background tools do not count alongside model or foreground work. When the driver parks for
+  background results, its wait uses the remaining calls' kind or overlap until a call ends or
+  the driver wakes. Only a real provider admission queue contributes retry wait. Its reason
+  follows the actual blocker: delay, in-flight probe, or recovery capacity. A manual provider
+  pause excludes only that request's wait; a tree pause notice does not stop the primary clock.
+
+The snapshot's optional breakdown partitions known completed milliseconds, including closed
+intervals of the active primary driver, and mirrors the total's active start anchor. Phase
+changes coalesce into watched-state hints, not durable writes or elapsed-time ticks. See
+[sessions](sessions.md#ownership-and-retention) for persistence and unknown time.
+
 ## Tool dispatch
 
 - **Authority:** tools run as the backend user; the working directory resolves relative paths, not

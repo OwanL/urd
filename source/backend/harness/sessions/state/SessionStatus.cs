@@ -1,9 +1,10 @@
+using Urd.Core.Context;
 using Urd.Core.Execution;
 
 namespace Urd.Core.Sessions;
 
 // Projects guarded session state without owning admission or execution decisions.
-internal sealed class SessionStatus(long historyRevision) {
+internal sealed class SessionStatus(long historyRevision, SessionKind kind) {
   private bool hasUnownedExecution;
   private bool historyRevisionChanged;
   private SessionExecutionResult? lastSettlement;
@@ -34,9 +35,17 @@ internal sealed class SessionStatus(long historyRevision) {
     return stored with {
       AdmissionFenced = fenced,
       StopRequested = stopping,
+      WorkingTime = ReadWorkingTime(stored.WorkingTime, ownsExecution ? execution : null),
       RateLimitRetryAt = ownsExecution && !fenced && !stopping ? execution!.RateLimitRetryAt : null,
       IsWaitingForBackgroundTools = ownsExecution && execution!.IsWaitingForBackgroundTools
     };
+  }
+
+  private SessionWorkingTime? ReadWorkingTime(SessionWorkingTime? stored, SessionExecutionDriver? owner) {
+    if (owner?.WorkingTime is { } timing)
+      return timing.Overlay(stored);
+    // The durable lifecycle anchor is not evidence of a live primary interval.
+    return kind == SessionKind.Primary && stored is { StartedAt: not null } ? stored with { StartedAt = null } : stored;
   }
 
   internal string CurrentStatus(SessionSnapshot stored, bool acceptingUserMessages, bool needsAttention, SessionExecutionDriver? execution) {

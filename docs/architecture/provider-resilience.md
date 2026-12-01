@@ -62,7 +62,11 @@ one machine, not distributed coordination.
   a later stage. The tracker reserves only the available slots for queued requests. It settles
   elapsed ramp transitions before classifying completion; display reads never advance the ramp.
   A transient failure during recovery goes back down. Waiting requests stay owned by their
-  execution and are cancellable.
+  execution and are cancellable. An optional internal usage observer sees the actual admission
+  blocker: retry delay, an in-flight probe, or recovery capacity. Changes and queue removal are
+  reported synchronously under the health gate; the observer must not throw or acquire a lock that
+  calls back into provider health. Immediate admissions produce no queue event. Provider pause is
+  separately reported as manual pause until resume or cancellation; it is not an admission wait.
 - `ProviderManager.ReadHealth(connectionId)` reports state, down-since (retained through recovery),
   last useful wire progress or completed reply, a scheduled future probe time or `ProbeEligible`, classified
   reason and optional HTTP status, total waiting requests and counts by attributed agent/session ID.

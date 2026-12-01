@@ -10,7 +10,8 @@ public sealed record SessionChange([property: JsonPropertyName("session")] Guid 
     [property: JsonPropertyName("toolProgress")] ToolProgressUpdate? ToolProgress = null,
     [property: JsonPropertyName("toolDraft")] ToolDraftUpdate? ToolDraft = null,
     bool HasPendingUserQuestion = false, long StructureVersion = 0, long QuestionsVersion = 0,
-    TranscriptTailExtent? TailExtent = null, long TranscriptRemovalVersion = 0, IReadOnlyList<SessionPause>? Pauses = null);
+    TranscriptTailExtent? TailExtent = null, long TranscriptRemovalVersion = 0, IReadOnlyList<SessionPause>? Pauses = null,
+    long SnapshotVersion = 0);
 
 // Transient output for one running tool call. A null Text clears its displayed progress.
 public sealed record ToolProgressUpdate(Guid ExecutionId, Guid RequestId, string CallId, string? Text);
@@ -36,9 +37,6 @@ public sealed record StartingResourcePruningStatus(
 public sealed record SessionContextUsage(long UsedTokens, SessionContextUsageSource Source);
 
 public enum SessionContextUsageSource { Measured, Estimated, LastMeasured }
-
-public sealed record SessionWorkingTime(
-    long CompletedMilliseconds, DateTimeOffset? StartedAt, bool HasUnknownDuration = false);
 
 // A bounded preview of an accepted input whose containing request has not started sending.
 // Claimed inputs are assigned to a request, but are not yet recorded as attempted.

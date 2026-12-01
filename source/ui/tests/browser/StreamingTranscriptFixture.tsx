@@ -24,6 +24,7 @@ let stream: ReadableStreamDefaultController<Uint8Array>;
 let streamNumber = 0;
 let version = 1;
 let structureVersion = 1;
+let snapshotVersion = 1;
 let questionsVersion = 0;
 let pending: UserQuestion[] = [];
 let queued = false;
@@ -31,6 +32,7 @@ let closed = false;
 let failPosition = false;
 let holdPosition: (() => void) | null = null;
 let releasePosition: (() => void) | null = null;
+let workingMilliseconds = 61_000;
 
 function send(event: string, data: object) {
   stream.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
@@ -41,6 +43,7 @@ function notice(tailExtent: object | null = null) {
     boot: "boot",
     version,
     structureVersion,
+    snapshotVersion,
     questionsVersion,
     tailExtent,
   });
@@ -123,6 +126,11 @@ window.fetch = async (input, init) => {
       snapshot({
         historyRevision: source.historyRevision,
         canChangeWorkingDirectory: false,
+        workingTime: {
+          completedMilliseconds: workingMilliseconds,
+          startedAt: null,
+          hasUnknownDuration: false,
+        },
         unsettledExecutionId: closed ? null : firstExecutionId,
         pendingInputs: queued
           ? [
@@ -161,6 +169,11 @@ window.fetch = async (input, init) => {
 
 const streaming = {
   reads,
+  updateWorkingTime(milliseconds: number) {
+    workingMilliseconds = milliseconds;
+    snapshotVersion = ++version;
+    notice();
+  },
   extend(throughSegment: number, weight: number, unexpectedIdentity = false) {
     source.positionVersion += throughSegment - source.throughSegment;
     source.throughSegment = throughSegment;
@@ -176,7 +189,7 @@ const streaming = {
   },
   queue() {
     queued = true;
-    structureVersion = ++version;
+    snapshotVersion = structureVersion = ++version;
     notice();
   },
   ask(ids: string[]) {
@@ -189,7 +202,7 @@ const streaming = {
       sourceTitle: null,
       background: true,
     }));
-    questionsVersion = structureVersion = ++version;
+    questionsVersion = snapshotVersion = structureVersion = ++version;
     notice();
   },
   settleAndEdit() {
@@ -198,7 +211,7 @@ const streaming = {
     source.throughSegment = 1;
     source.historyRevision++;
     source.positionVersion++;
-    structureVersion = ++version;
+    snapshotVersion = structureVersion = ++version;
     notice();
   },
   reconnect() {

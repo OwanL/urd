@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Urd.Core.Context;
+using Urd.Core.Execution;
 using Urd.Core.Providers;
 using Urd.Core.Usage;
 
@@ -30,7 +31,8 @@ internal static class HistoryCompactor {
   }
 
   internal static async Task<GeneratedCompactionSummary> GenerateSummaryAsync(IChatClient client, LlmSelection selection,
-      HistoryCompactionPlan plan, CancellationToken cancellationToken, UsageContext? usageContext = null) {
+      HistoryCompactionPlan plan, CancellationToken cancellationToken, UsageContext? usageContext = null,
+      SessionWorkingTimer? timing = null) {
     ArgumentNullException.ThrowIfNull(client);
     ArgumentNullException.ThrowIfNull(selection);
     ArgumentNullException.ThrowIfNull(plan);
@@ -44,8 +46,14 @@ internal static class HistoryCompactor {
     options.Tools = [];
     if (usageContext is not null)
       options.AdditionalProperties = new() { [UsageContext.PropertyName] = usageContext };
-    ChatResponse response = await client.GetResponseAsync(
-        [new ChatMessage(ChatRole.User, CompactionPrompt.Build(plan))], options, cancellationToken).ConfigureAwait(false);
+    var prompt = new ChatMessage(ChatRole.User, CompactionPrompt.Build(plan));
+    ChatResponse response;
+    timing?.SetModelPhase(ModelWorkingPhase.Unclassified);
+    try {
+      response = await client.GetResponseAsync([prompt], options, cancellationToken).ConfigureAwait(false);
+    } finally {
+      timing?.SetModelPhase(null);
+    }
     cancellationToken.ThrowIfCancellationRequested();
 
     string summary = ReadCompletedSummary(response);

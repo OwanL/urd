@@ -9,7 +9,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 55;
+  private const long CurrentSchemaVersion = 56;
 
   [Fact]
   public void FreshDatabaseCreatesAndReopensCurrentSchema() {
@@ -138,6 +138,31 @@ public sealed class DatabaseSchemaTests {
     Assert.Equal(new SessionPause(PauseReason.Quota, provider, "fixture", 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
     Assert.NotNull(reopened.Executions.RequestInterrupt(identity, shuttingDown: true));
     Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
+  }
+
+  [Fact]
+  public void Schema55WorkingTimeMigrationPreservesDataOnFailureAndRetry() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path))
+      store.Sessions.CreatePrimary(session);
+    database.Execute($"""
+      UPDATE sessions SET completed_working_ms = 1234, working_time_incomplete = 1 WHERE session_id = '{session:D}';
+      DROP TABLE session_working_time_buckets;
+      CREATE VIEW session_working_time_buckets AS SELECT 1;
+      PRAGMA user_version = 55;
+      """);
+
+    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Equal(55L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade retains source version
+    Assert.Equal(1234L, database.Scalar("SELECT completed_working_ms FROM sessions;")); // raw-sql: elapsed data survives rollback
+    database.Execute("DROP VIEW session_working_time_buckets;");
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances schema
+    SessionWorkingTime time = reopened.Snapshots.ReadPersisted(session).WorkingTime!;
+    Assert.True(time.HasUnknownDuration);
+    Assert.Equal(new SessionWorkingTimeBucket(SessionWorkingTimeCategory.Unattributed, null, null, 1234),
+        Assert.Single(time.Breakdown!.Completed));
   }
 
   [Fact]
@@ -894,7 +919,7 @@ public sealed class DatabaseSchemaTests {
   // Reverse newer schemas to exercise older shapes with normal seeded data.
   // These fixtures start from the current table layout and remove later additions.
   private static void RecreateLegacySchema(TemporaryDatabase database, string changes) =>
-      database.Execute("DROP TABLE IF EXISTS auxiliary_preview_checkpoints; " + changes);
+      database.Execute("DROP TABLE IF EXISTS session_working_time_buckets; DROP TABLE IF EXISTS auxiliary_preview_checkpoints; " + changes);
 
   private static void RecreateSchema37(TemporaryDatabase database) {
     RecreateSchema38(database);

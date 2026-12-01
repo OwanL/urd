@@ -41,6 +41,36 @@ public sealed class LlmResponseReasoningTests {
   }
 
   [Fact]
+  public async Task WorkingTimeUsesObservableDeltasRatherThanUsageOrCompletionFrames() {
+    var clock = new ManualProviderClock();
+    var timer = new SessionWorkingTimer(clock);
+    using var client = new ScriptedChatClient(Stream);
+    timer.Start();
+    LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client,
+        [new(ChatRole.User, "go")], new ChatOptions(), Guid.NewGuid(), _ => Task.CompletedTask,
+        (_, _) => Task.CompletedTask, () => Task.CompletedTask, CancellationToken.None, timing: timer).WaitAsync(TestTimeout);
+    Assert.Null(response.Failure);
+    WorkingTimeCheckpoint measured = timer.Finish();
+    Assert.Equal(50, measured.Milliseconds);
+    Assert.Equal<(string?, long)>([("waitingForResponse", 10L), ("reasoning", 20L), ("generation", 10L), (null, 10L)],
+        measured.Buckets.Select(bucket => (bucket.Kind, bucket.Milliseconds)));
+
+    async IAsyncEnumerable<ChatResponseUpdate> Stream([EnumeratorCancellation] CancellationToken token) {
+      await Task.CompletedTask;
+      token.ThrowIfCancellationRequested();
+      clock.Advance(TimeSpan.FromMilliseconds(10));
+      yield return new() { Contents = [new TextReasoningContent("thought")] };
+      clock.Advance(TimeSpan.FromMilliseconds(10));
+      yield return new() { Contents = [new UsageContent()] };
+      clock.Advance(TimeSpan.FromMilliseconds(10));
+      yield return new() { Contents = [new TextContent("answer")] };
+      clock.Advance(TimeSpan.FromMilliseconds(10));
+      yield return Finish();
+      clock.Advance(TimeSpan.FromMilliseconds(10));
+    }
+  }
+
+  [Fact]
   public async Task IdleProviderFlushesBothWritersBeforeTheNextUpdate() {
     var waiting = Signal();
     var release = Signal();

@@ -150,8 +150,8 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
         imageImports.CloseResponse();
       });
 
-  internal ToolDraftBuffer CreateToolDraftBuffer(Guid requestId) =>
-      new(Identity.ExecutionId, requestId, session.ToolDraftGate, session.PublishToolDraft);
+  internal ToolDraftBuffer CreateToolDraftBuffer(Guid requestId, Action? observeDraft = null) =>
+      new(Identity.ExecutionId, requestId, session.ToolDraftGate, session.PublishToolDraft, observeDraft);
 
   internal async Task PublishContextEstimateAsync(RequestContextEstimate estimate, CancellationToken cancellation) {
     using var _ = await sessionLock.AcquireAsync(cancellation);

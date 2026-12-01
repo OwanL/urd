@@ -154,26 +154,28 @@ void test("positions details diagonally with a connected pointer on either side"
     const rowEdge = side === "right" ? rowBounds.x + rowBounds.width : rowBounds.x;
     assert.ok(Math.abs(panelEdge - rowEdge) < 1, `${side} edges align`);
     assert.equal(await details.getAttribute("data-diagonal-side"), side);
-    const line = await details.locator(".model-picker-details-hover").evaluate((element) => {
-      const style = getComputedStyle(element, "::after");
-      return { width: style.width, height: style.height, transform: style.transform };
-    });
-    assert.equal(line.width, "30px");
-    assert.equal(line.height, "1px");
-    assert.notEqual(line.transform, "none");
+    const tail = details.locator(".model-picker-details-tail");
+    const tailBounds = await tail.boundingBox();
+    assert.ok(tailBounds);
+    assert.equal(tailBounds.width, 32);
+    assert.equal(tailBounds.height, 19);
+    assert.ok(Math.abs(tailBounds.y + tailBounds.height - rowBounds.y) < 1);
+    const direction = side === "right" ? 1 : -1;
+    const tip = side === "right" ? tailBounds.x : tailBounds.x + tailBounds.width;
+    assert.ok(Math.abs(tip - (rowEdge - direction * 8)) < 1);
+    assert.notEqual(await tail.evaluate((element) => getComputedStyle(element).clipPath), "none");
     assert.ok(panel.x >= 8 && panel.x + panel.width <= 992);
 
     // Move slowly through the connector, longer than the normal close grace.
-    const direction = side === "right" ? 1 : -1;
-    await page.mouse.move(rowEdge - direction * 12, rowBounds.y + 2);
+    await page.mouse.move(rowEdge - direction * 8, rowBounds.y + 2);
     for (let step = 0; step <= 12; step++) {
       await page.mouse.move(
-        rowEdge - direction * 12 + direction * step * 2,
+        rowEdge - direction * 8 + direction * step * 2,
         rowBounds.y - step * 1.5,
       );
       await page.waitForTimeout(30);
     }
-    await page.mouse.move(rowEdge + direction * 12, panel.y + panel.height - 2);
+    await page.mouse.move(rowEdge + direction * 16, panel.y + panel.height - 2);
     await page.waitForTimeout(300);
     assert.equal(await details.isVisible(), true);
     assert.equal(await selection().textContent(), "");

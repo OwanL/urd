@@ -210,11 +210,26 @@ invalid requests and content-policy rejections fail without retry. Context-lengt
 the existing compaction path. Unrecognized provider errors are not assumed transient, and an
 attempt whose stream cannot be cleaned up is not retried.
 
-Retries use jittered exponential backoff with no queue and wait at least as long as `Retry-After`.
-Urd does not start a retry at or beyond five minutes from the first transient failure; this does
-not interrupt an active attempt. Stop, credential or binding replacement, disconnect and shutdown
-cancel a retry wait. The existing active-chat countdown is for ordinary rate limits only and is
-neither saved nor resumed. There is no provider-wide health or pause state yet.
+Retries use a shared per-connection cooldown, even before the provider is marked down; this
+cooldown delays retries, not new calls. Healthy cooldown jitter is 0.5–1 second. Three transient
+inference failures in a rolling 30-second window mark the provider down; a success does not erase
+failures still in that window. A 429 with a positive `Retry-After` marks it down immediately.
+
+While down, live inference requests queue by connection ID and only one newly admitted probe may
+run at a time. Diagnostics and model discovery bypass this queue and health tracking. Outage probe
+backoff starts with 0.5–1 second jitter, grows exponentially to a 30–60 second cap, and respects
+positive `Retry-After` as a minimum. After a successful probe, admission ramps from concurrency 1:
+one completed success and 10 seconds in each lane are required before doubling to 2, 4, 8, and
+then removing the limit after one more such success-and-time stage. Only a transient failure
+returns the provider to down state; queued work is not released all at once.
+
+A logical request has a five-minute admission window from its first transient failure or first
+shared-queue wait, whichever comes first. It cannot start a retry or leave the queue at or beyond
+that deadline, but an in-flight attempt is not aborted. Queue waits are cancellable by Stop,
+credential or binding replacement, disconnect and shutdown. There is no provider pause or outage
+deadline. The existing active-chat countdown still describes timed retries after an ordinary
+rate limit, not every queued request. For the internal health read model, see
+[provider resilience](../architecture/provider-resilience.md#provider-requests-and-health).
 
 Each retry reuses the logical request and exact input, including saved tool results. Urd retracts
 provisional text, reasoning previews and tool drafts from the failed attempt before sending again.

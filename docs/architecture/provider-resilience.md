@@ -1,6 +1,6 @@
 # Provider resilience and pause/resume
 
-Step 1 is shipped; the remaining steps describe agreed future behavior. The current contracts are
+Steps 1–2 are shipped; the remaining steps describe agreed future behavior. The current contracts are
 in [providers](../features/providers.md), [execution](execution.md#send-attempt-and-result-recording)
 and [sessions](sessions.md#stop-recovery-and-shutdown). The design is for one server process on
 one machine, not distributed coordination.
@@ -10,8 +10,9 @@ one machine, not distributed coordination.
 - [`ProviderOperationException.cs`](../../source/backend/harness/providers/ProviderOperationException.cs)
   classifies inference failures. [`ProviderRequests.cs`](../../source/backend/harness/providers/ProviderRequests.cs)
   retries transient failures on the same model, including dropped streams. A retry retracts the
-  failed attempt's provisional response before sending again. The wait window is five minutes
-  per logical request from the first transient failure; quota and billing still fail without retry.
+  failed attempt's provisional response before sending again. The admission window is five minutes
+  per logical request from its first transient failure or first shared-queue wait; quota and billing
+  still fail without retry.
 - A child failure becomes tool error text through
   [`SubagentRuns`](../../source/backend/harness/sessions/agents/SubagentRuns.cs) and
   [`SubagentTool`](../../source/backend/harness/tools/runtime/SubagentTool.cs). Stop cancels the
@@ -34,12 +35,30 @@ one machine, not distributed coordination.
   retrying; do not execute its tool calls. Only a positively completed response can authorize
   tools. Retrying inference may duplicate provider work or charges, but never replays tool effects.
   Honor `Retry-After`.
-- Track health once per provider for the server process. Repeated failures move a provider from
-  healthy to down. While down, queue requests instead of failing them; allow only one probe request
-  at a time, with exponential backoff and jitter. A successful probe starts a gradual concurrency
-  ramp (1, 2, 4, …), not a release of the entire queue. A renewed failure returns to the down
-  behavior. A waiting child remains running from its parent's perspective; provider failures do
-  not become child tool errors for the parent.
+- The server's `ProviderManager` owns one health tracker per saved connection, shared by primary
+  and child sessions, including their prepasses and compaction. Diagnostic tests, discovery and
+  credentials do not use the queue. A binding or grant replacement clears that connection's health.
+- Three transient failures in a rolling 30-second window (not necessarily consecutive), or an
+  ordinary 429 with a positive `Retry-After`, mark the connection down. Before tripping, all
+  ordinary retries share a 0.5–1 second jittered cooldown; this does not throttle fresh healthy
+  requests. The existing immediate WebSocket-to-HTTPS fallback still goes through admission,
+  bypassing only a healthy connection's ordinary retry cooldown.
+- While down, existing attempts may finish, but only one new request may enter as a probe.
+  Probe backoff starts at 0.5–1 second and doubles to a 30–60 second jittered cap, with
+  `Retry-After` as a minimum (including when it exceeds the cap). A cancelled probe or permanent
+  or quota failure releases its slot without changing health. The tracker sends no synthetic probes.
+- A successful probe starts recovery at concurrency 1. Each stage needs 10 seconds and a
+  successful completion (the probe counts at 1) before moving to 2, 4, 8 or, after 8, unbounded.
+  A transient failure during recovery goes back down. Waiting requests stay owned by their
+  execution and are cancellable. The five-minute request bound still applies to admission, not
+  active streams; exhausting it still fails the request, not pauses it.
+- `ProviderManager.ReadHealth(connectionId)` reports state, down-since (retained through recovery),
+  last useful wire progress or completed reply, earliest next probe when scheduled, classified
+  reason and optional HTTP status, total waiting requests and counts by attributed agent/session ID.
+  Health contains no provider error text, is not persisted and is not yet exposed over HTTP.
+
+### Future provider pause and fallback
+
 - Use one ten-minute clock per provider, measured from its last useful reply or stream progress,
   not a separate clock per agent. When it expires during an outage, pause all sessions and agents
   waiting on that provider rather than failing them. Work on healthy providers continues. Quota or
@@ -76,7 +95,6 @@ one machine, not distributed coordination.
 
 ## Open questions
 
-- What failure threshold marks a provider down, and what timing governs the concurrency ramp?
 - How is resume triggered through normal chat flow, including when healthy agents are still working?
 - How is a partially or wholly paused tree represented in `SessionStatus` and to multiple clients?
 - What happens to children interrupted or paused mid-compaction, including their saved context?
@@ -88,8 +106,8 @@ one machine, not distributed coordination.
 
 1. **Shipped — Classification and mid-stream retry:** distinguish transient, permanent and quota
    failures; retract failed attempts and retry without executing their tools.
-2. **Provider health:** add the shared tracker, queue, single probe and gradual ramp. Builds on
-   classification and retry in step 1.
+2. **Shipped — Provider health:** shared tracker, cancellable queue, single probe and gradual ramp.
+   The five-minute request admission bound remains until step 3.
 3. **Provider pause:** add the ten-minute provider deadline and immediate quota pause as a
    recoverable paused state. Builds on steps 1–2.
 4. **Interrupt and resume:** pause the whole tree on interrupt, resume it only via the main

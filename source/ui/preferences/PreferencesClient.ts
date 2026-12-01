@@ -19,10 +19,12 @@ export interface ModelChoice {
   readonly modelId: string | null;
 }
 
-export interface ModelFavorite {
+export interface ModelIdentity {
   readonly connectionId: string;
   readonly modelId: string;
 }
+
+export type ModelFavorite = ModelIdentity;
 
 export interface AuxiliaryModelPreferences {
   readonly tools: ModelChoice;
@@ -58,10 +60,11 @@ export interface Preferences {
   readonly protectedResources: ProtectedResourcePreferences;
   readonly subagentProviderConnectionIds: SubagentProviderConnectionIds;
   readonly modelFavorites: readonly ModelFavorite[];
+  readonly hiddenModels: readonly ModelIdentity[];
   readonly maxSubagentDepth: number;
 }
 
-// Typed access to browser preferences; construction performs no I/O.
+// Typed access to profile preferences; construction performs no I/O.
 export class PreferencesClient {
   private readonly origin: string;
 
@@ -117,6 +120,13 @@ export class PreferencesClient {
   setModelFavorites(favorites: readonly ModelFavorite[]): Promise<Preferences> {
     return requestJson(new URL("/api/preferences/model-favorites", this.origin), "POST", {
       favorites,
+    });
+  }
+
+  setHiddenModels(models: readonly ModelIdentity[], hidden: boolean): Promise<Preferences> {
+    return requestJson(new URL("/api/preferences/hidden-models", this.origin), "POST", {
+      models: models.map(({ connectionId, modelId }) => ({ connectionId, modelId })),
+      hidden,
     });
   }
 

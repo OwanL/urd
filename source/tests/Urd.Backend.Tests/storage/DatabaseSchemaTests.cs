@@ -9,7 +9,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 57;
+  private const long CurrentSchemaVersion = 58;
   private const string RemoveSessionPreparations = """
       DROP TRIGGER IF EXISTS session_preparation_closed;
       DROP TRIGGER IF EXISTS session_preparation_id_reserved;
@@ -151,6 +151,7 @@ public sealed class DatabaseSchemaTests {
     Guid legacy = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(legacy);
+    RemoveHiddenModelPreferences(database);
     database.Execute(RemoveSessionPreparations + "\n" + """
       PRAGMA user_version = 56;
       CREATE TRIGGER session_preparation_id_reserved BEFORE INSERT ON sessions BEGIN SELECT 1; END;
@@ -175,6 +176,7 @@ public sealed class DatabaseSchemaTests {
     Guid session = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
+    RemoveHiddenModelPreferences(database);
     database.Execute(RemoveSessionPreparations + "\n" + $"""
       UPDATE sessions SET completed_working_ms = 1234, working_time_incomplete = 1 WHERE session_id = '{session:D}';
       DROP TABLE session_working_time_buckets;
@@ -947,9 +949,16 @@ public sealed class DatabaseSchemaTests {
 
   // Reverse newer schemas to exercise older shapes with normal seeded data.
   // These fixtures start from the current table layout and remove later additions.
-  private static void RecreateLegacySchema(TemporaryDatabase database, string changes) =>
-      database.Execute(RemoveSessionPreparations + "\n" +
-          "DROP TABLE IF EXISTS session_working_time_buckets; DROP TABLE IF EXISTS auxiliary_preview_checkpoints; " + changes);
+  private static void RecreateLegacySchema(TemporaryDatabase database, string changes) {
+    RemoveHiddenModelPreferences(database);
+    database.Execute(RemoveSessionPreparations + "\n" +
+        "DROP TABLE IF EXISTS session_working_time_buckets; DROP TABLE IF EXISTS auxiliary_preview_checkpoints; " + changes);
+  }
+
+  private static void RemoveHiddenModelPreferences(TemporaryDatabase database) {
+    if (database.Scalar("SELECT 1 FROM pragma_table_info('preferences') WHERE name = 'hidden_models_json';") is not null) // raw-sql: fixtures can be reused after rolling back a newer schema
+      database.Execute("ALTER TABLE preferences DROP COLUMN hidden_models_json;");
+  }
 
   private static void RecreateSchema37(TemporaryDatabase database) {
     RecreateSchema38(database);

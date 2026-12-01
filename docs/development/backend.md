@@ -6,6 +6,9 @@ Core is an ASP.NET-free .NET library. The [server](server.md) composes it with S
 
 `UrdStore` owns the shared SQLite database. `DatabaseSchema` defines the current schema; schema 36 is the durable-data baseline, including development builds. Fresh/version-0 databases create current tables and indexes transactionally and start setup incomplete. Schema 36 profiles upgrade with setup complete. Every later durable schema change must bump the version and register a migration from the previous supported version. `DatabaseMigrations` applies required steps and the version change together in one startup transaction before using data. Steps must not manage transactions, change the version themselves or modify sidecar files. Failed upgrades must leave prior data recoverable; unsupported or newer versions are refused, never reset or downgraded. Verify upgrades and failure recovery with owned test profiles, not live data.
 
+Schema 58 adds the profile's hidden model choices to `preferences`; an existing profile starts
+with an empty list until models are hidden or legacy browser choices are imported.
+
 Schema 57 adds `session_preparations`. A live claim holds a normalized request fingerprint;
 closure scrubs it and retains only the reserved session ID. Legacy sessions still get
 `session_creation` at create; prepared primaries get it in the transaction admitting their first

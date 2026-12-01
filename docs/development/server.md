@@ -68,6 +68,12 @@ See [history compaction](../architecture/context.md#history-compaction).
 `GET /api/preferences` includes `maxSubagentDepth`, a nonnegative integer defaulting to 4.
 A depth of 0 disables delegation.
 
+`GET /api/preferences` includes `hiddenModels`, the profile's list of `{ connectionId, modelId }`
+identities hidden from model pickers. `POST /api/preferences/hidden-models` takes
+`{ models: [{ connectionId, modelId }], hidden: true | false }`, adds or removes those identities
+without replacing other choices, and returns the updated preference snapshot. Hiding only changes
+picker visibility; it does not change existing selections or provider availability.
+
 Settings → Model buckets sets the models for each tier. Settings → General → Subagents sets
 the subagent and compaction provider defaults for **new** chats. `POST /api/preferences/model-bucket` replaces one tier's array using
 `{ "bucket": "small", "models": [{ "connectionId": "…", "modelId": "…" }] }`.

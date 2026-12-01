@@ -1,12 +1,15 @@
+import { createContext } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { RequestError } from "../http/RequestError.ts";
 import type { SubagentProviderConnectionIds } from "../providers/subagents/SubagentProviderSelection.ts";
+import { readLegacyHiddenModels } from "./LegacyHiddenModels.ts";
 import type {
   AuxiliaryModelPurpose,
   ConfiguredModel,
   ModelBucket,
   ModelChoice,
   ModelFavorite,
+  ModelIdentity,
   Preferences,
   PreferencesClient,
   ProtectedResourceCategory,
@@ -18,6 +21,7 @@ export type PreferenceKey =
   | "compactionTriggerTokenCount"
   | "subagentProviderConnectionIds"
   | "modelFavorites"
+  | "hiddenModels"
   | "maxSubagentDepth"
   | `modelChoice:${AuxiliaryModelPurpose}`
   | `modelBucket:${ModelBucket}`
@@ -40,6 +44,7 @@ export interface PreferencesState {
   saveBucketModels(bucket: ModelBucket, models: readonly ConfiguredModel[]): Promise<boolean>;
   saveSubagentProviders(connectionIds: SubagentProviderConnectionIds): Promise<boolean>;
   saveModelFavorites(favorites: readonly ModelFavorite[]): Promise<boolean>;
+  saveHiddenModels(models: readonly ModelIdentity[], hidden: boolean): Promise<boolean>;
   saveMaxSubagentDepth(value: number): Promise<boolean>;
   saveBlocks(command: "prepare" | "execute"): boolean;
   saveProtectedItems(
@@ -48,7 +53,9 @@ export interface PreferencesState {
   ): Promise<boolean>;
 }
 
-// Reads once on mount and on refresh. A save invalidates earlier reads, and reads wait
+export const PreferencesContext = createContext<PreferencesState | null>(null);
+
+// Reads on mount and on refresh. A save invalidates earlier reads, and reads wait
 // out a pending save so its response stays authoritative.
 export function usePreferences(client: PreferencesClient): PreferencesState {
   const [preferences, setPreferences] = useState<Preferences | null>(null);
@@ -61,6 +68,8 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
   const version = useRef(0);
   const saving = useRef<PreferenceKey | null>(null);
   const refreshAfterSave = useRef(false);
+  const sync = useRef<BroadcastChannel | null>(null);
+  const legacyImportAttempted = useRef(false);
   const saveBlocks = useCallback(
     (command: "prepare" | "execute") => preferenceSaveBlocks(saving.current, command),
     [],
@@ -91,6 +100,16 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
 
   useEffect(() => {
     void refresh();
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel("urd.preferences");
+    sync.current = channel;
+    channel.onmessage = (event) => {
+      if (event.data === "hidden-models-changed") void refresh();
+    };
+    return () => {
+      sync.current = null;
+      channel.close();
+    };
   }, [refresh]);
 
   const save = useCallback(
@@ -184,6 +203,33 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
       ),
     [client, save],
   );
+  const saveHiddenModels = useCallback(
+    async (models: readonly ModelIdentity[], hidden: boolean) => {
+      const saved = await save(
+        "hiddenModels",
+        () => client.setHiddenModels(models, hidden),
+        "Hidden models could not be saved.",
+      );
+      if (saved) sync.current?.postMessage("hidden-models-changed");
+      return saved;
+    },
+    [client, save],
+  );
+  const loaded = preferences !== null;
+  useEffect(() => {
+    if (!loaded || pendingFor !== null || legacyImportAttempted.current) return;
+    legacyImportAttempted.current = true;
+    const legacy = readLegacyHiddenModels();
+    if (!legacy) return;
+    if (legacy.models.length === 0) {
+      legacy.clear();
+      return;
+    }
+    void saveHiddenModels(legacy.models, true).then((saved) => {
+      if (saved) legacy.clear();
+    });
+  }, [loaded, pendingFor, saveHiddenModels]);
+
   const saveMaxSubagentDepth = useCallback(
     (value: number) =>
       save(
@@ -209,7 +255,7 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
 
   return {
     preferences,
-    loaded: preferences !== null,
+    loaded,
     loading,
     pending: pendingFor !== null,
     pendingFor,
@@ -226,6 +272,7 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
     saveBucketModels,
     saveSubagentProviders,
     saveModelFavorites,
+    saveHiddenModels,
     saveMaxSubagentDepth,
     saveBlocks,
     saveProtectedItems,

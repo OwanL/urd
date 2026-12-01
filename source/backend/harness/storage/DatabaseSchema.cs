@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 57;
+  private const int SchemaVersion = 58;
 
   private const string SessionPreparationsSchema = """
       CREATE TABLE session_preparations (
@@ -341,7 +341,8 @@ internal static class DatabaseSchema {
     ],
     [54] = [AuxiliaryPreviewCheckpointTable],
     [55] = [WorkingTimeBucketsTable],
-    [56] = [SessionPreparationsSchema]
+    [56] = [SessionPreparationsSchema],
+    [57] = ["ALTER TABLE preferences ADD COLUMN hidden_models_json TEXT;"]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -837,7 +838,8 @@ internal static class DatabaseSchema {
           source_ignores_json TEXT,
           max_subagent_depth INTEGER NOT NULL DEFAULT 4
               CHECK (max_subagent_depth >= 0 AND max_subagent_depth <= 2147483647),
-          model_favorites_json TEXT
+          model_favorites_json TEXT,
+          hidden_models_json TEXT
       ) STRICT;
       CREATE INDEX execution_runs_history_order ON execution_runs(session_id, history_revision, ordinal DESC);
       CREATE INDEX continuation_omitted_requests ON execution_runs(session_id, history_revision, continuation_omitted_request_id)

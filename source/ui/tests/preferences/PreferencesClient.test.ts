@@ -22,6 +22,7 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
     },
     subagentProviderConnectionIds: ["connection-2"],
     modelFavorites: [{ connectionId: "connection-1", modelId: "small-model" }],
+    hiddenModels: [{ connectionId: "connection-2", modelId: "hidden-model" }],
     maxSubagentDepth: 4,
     protectedResources: {
       tools: ["bash", "read"],
@@ -73,6 +74,8 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
     assert.deepEqual(await client.setSubagentProviders(ids), saved);
   }
   assert.deepEqual(await client.setModelFavorites(saved.modelFavorites), saved);
+  assert.deepEqual(await client.setHiddenModels(saved.hiddenModels, true), saved);
+  assert.deepEqual(await client.setHiddenModels(saved.hiddenModels, false), saved);
   assert.deepEqual(await client.setMaxSubagentDepth(0), saved);
   assert.deepEqual(
     await client.setProtectedItems("skills", ["C:\\work\\project\\skills\\safe\\SKILL.md"]),
@@ -143,6 +146,16 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
         method: "POST",
         url: "/api/preferences/model-favorites",
         body: '{"favorites":[{"connectionId":"connection-1","modelId":"small-model"}]}',
+      },
+      {
+        method: "POST",
+        url: "/api/preferences/hidden-models",
+        body: JSON.stringify({ models: saved.hiddenModels, hidden: true }),
+      },
+      {
+        method: "POST",
+        url: "/api/preferences/hidden-models",
+        body: JSON.stringify({ models: saved.hiddenModels, hidden: false }),
       },
       {
         method: "POST",

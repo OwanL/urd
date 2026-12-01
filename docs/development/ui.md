@@ -70,9 +70,11 @@ names are dimmed and providers remain readable. Hidden rows have no inline actio
 not selectable. Their context menu offers Unhide, which makes the model available without selecting
 it. Hidden-only matches do not produce a misleading empty result. Clearing search returns the
 hidden section to its collapsed state.
-Hiding does not alter saved chat or bucket selections. Hidden choices are versioned browser-local
-preferences shared by pickers and browser tabs, not server preferences. Existing server favorites
-are retained but do not affect picker ordering.
+Hiding does not alter saved chat or bucket selections. Hidden choices belong to the Urd profile
+and are shared by pickers and clients using that profile. Each choice identifies a provider
+connection and model. On upgrade, legacy browser hides are added to the profile and removed
+from that browser only after the server saves them. Existing server favorites are retained but
+do not affect picker ordering.
 The model picker loads cached catalogs immediately. Discovery runs automatically at startup
 and when a provider becomes usable. It does not poll or offer a routine refresh action; a failure
 offers **Retry**. With no providers,

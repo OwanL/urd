@@ -21,6 +21,7 @@ internal static class PreferencesRoutes {
     routes.MapPost("/model-choice", (Delegate)((HttpContext http) => SetModelChoiceAsync(http, preferences)));
     routes.MapPost("/model-bucket", (Delegate)((HttpContext http) => SetBucketModelsAsync(http, preferences)));
     routes.MapPost("/model-favorites", (Delegate)((HttpContext http) => SetModelFavoritesAsync(http, preferences)));
+    routes.MapPost("/hidden-models", (Delegate)((HttpContext http) => SetHiddenModelsAsync(http, preferences)));
     routes.MapPost("/subagent-depth", (Delegate)((HttpContext http) => SetMaxSubagentDepthAsync(http, preferences)));
     routes.MapPost("/subagent-providers", (Delegate)((HttpContext http) => SetSubagentProvidersAsync(http, preferences)));
     routes.MapPost("/protected-resources", (Delegate)((HttpContext http) => SetProtectedItemsAsync(http, preferences)));
@@ -72,6 +73,15 @@ internal static class PreferencesRoutes {
       return Results.BadRequest();
 
     preferences.SetModelFavorites(body.Favorites);
+    return Results.Ok(preferences.Read());
+  }
+
+  private static async Task<IResult> SetHiddenModelsAsync(HttpContext http, PreferenceManager preferences) {
+    HiddenModelsRequest? body = await http.Request.ReadFromJsonAsync<HiddenModelsRequest>(http.RequestAborted);
+    if (body?.Models is null)
+      return Results.BadRequest();
+
+    preferences.SetHiddenModels(body.Models, body.Hidden);
     return Results.Ok(preferences.Read());
   }
 
@@ -136,6 +146,8 @@ internal static class PreferencesRoutes {
   private sealed record ModelBucketRequest(ModelBucket Bucket,
       [property: JsonRequired] ConfiguredModel[] Models);
   private sealed record ModelFavoritesRequest([property: JsonRequired] ModelFavorite[] Favorites);
+  private sealed record HiddenModelsRequest(
+      [property: JsonRequired] ModelIdentity[]? Models, [property: JsonRequired] bool Hidden);
   private sealed record SubagentDepthRequest(
       [property: JsonRequired, JsonNumberHandling(JsonNumberHandling.Strict)] int MaxSubagentDepth);
   private sealed record SubagentProvidersRequest([property: JsonRequired] Guid[]? ConnectionIds);

@@ -6,7 +6,7 @@ import { noProviderHealth, providerWarningVisible } from "../providers/ProviderH
 import { ProviderHealthWarning } from "../providers/ProviderHealthWarning.tsx";
 import { useProviderHealth } from "../providers/useProviderHealth.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
-import { usePreferences } from "../preferences/usePreferences.ts";
+import { PreferencesContext, usePreferences } from "../preferences/usePreferences.ts";
 import type { SettingsTab } from "../settings/Settings.tsx";
 import { SessionClient } from "../sessions/SessionClient.ts";
 import { MessageEditing } from "../chat/message-editing/MessageEditing.ts";
@@ -277,7 +277,7 @@ export function Workspace({
     (events.connected ? events.error : null) ||
     transcriptError;
 
-  return (
+  const view = (
     <main class="workspace">
       <header class="top-strip">
         <ChatTabs
@@ -526,4 +526,5 @@ export function Workspace({
       </SubagentNavigationContext.Provider>
     </main>
   );
+  return <PreferencesContext.Provider value={preferences}>{view}</PreferencesContext.Provider>;
 }

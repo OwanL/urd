@@ -10,7 +10,7 @@ import {
 } from "preact/hooks";
 import { requestJson } from "../http/Requests.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
-import { usePreferences } from "../preferences/usePreferences.ts";
+import { PreferencesContext, usePreferences } from "../preferences/usePreferences.ts";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
 import { ProviderSettings } from "../providers/settings/ProviderSettings.tsx";
@@ -283,15 +283,17 @@ function Setup({
           </button>
         )}
         {step === "models" && (
-          <SetupModels
-            client={providerClient}
-            state={preferences}
-            catalogLoading={models.loading || models.refreshing}
-            editing={editModels}
-            onEdit={() => setEditModels(true)}
-            onSaved={next}
-            onBusyChange={setSuggestionsBusy}
-          />
+          <PreferencesContext.Provider value={preferences}>
+            <SetupModels
+              client={providerClient}
+              state={preferences}
+              catalogLoading={models.loading || models.refreshing}
+              editing={editModels}
+              onEdit={() => setEditModels(true)}
+              onSaved={next}
+              onBusyChange={setSuggestionsBusy}
+            />
+          </PreferencesContext.Provider>
         )}
         {step === "directory" && (
           <div class="general-settings">

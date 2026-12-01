@@ -2,6 +2,8 @@ import { render } from "preact";
 import { useState } from "preact/hooks";
 import "../../base.css";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
+import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
+import { PreferencesContext, usePreferences } from "../../preferences/usePreferences.ts";
 
 const models = [
   {
@@ -123,4 +125,15 @@ function Fixture() {
   );
 }
 
-render(<Fixture />, document.body);
+const client = new PreferencesClient(new URL(window.location.origin));
+
+function App() {
+  const preferences = usePreferences(client);
+  return (
+    <PreferencesContext.Provider value={preferences}>
+      <Fixture />
+    </PreferencesContext.Provider>
+  );
+}
+
+render(<App />, document.body);

@@ -18,6 +18,7 @@ namespace Urd.Backend.Tests.Execution;
 public sealed class PausedExecutionRecoveryTests {
   private const string ChildTask = "recover the first branch";
   private const string OtherTask = "recover the second branch";
+  private const string NestedTask = "recover a nested branch";
   private const string SaveFailure = "recovered report save rejected by fixture";
 
   [Fact]
@@ -71,11 +72,16 @@ public sealed class PausedExecutionRecoveryTests {
       try {
         Guid child = await registered.Task.WaitAsync(TestTimeout);
         Assert.True(await tree.Manager.IsSubagentLiveAsync(child));
+        var owner = new ExecutionIdentity(tree.Primary.Id, tree.RunId, 0);
         if (shutdown) {
+          // Hold the session guard so shutdown can close registry admission but cannot signal
+          // execution cancellation or set the owner's stopping flag before this probe.
+          using var held = await tree.Primary.LockAsync();
           shuttingDown = tree.Manager.ShutdownSessionsAsync();
-          await WaitUntilAsync(async () => (await tree.Primary.ReadSnapshotAsync()).AdmissionFenced);
+          Assert.Null(await ProbeAdmissionAsync(tree.Manager, owner));
         } else {
           Assert.Equal(StopStatus.Requested, (await tree.Primary.RequestStopAsync(tree.RunId)).Status);
+          Assert.Null(await ProbeAdmissionAsync(tree.Manager, owner));
         }
       } finally {
         release.TrySetResult();
@@ -98,7 +104,51 @@ public sealed class PausedExecutionRecoveryTests {
   }
 
   [Fact]
-  public async Task ARecoveredReportSaveFaultCancelsAndJoinsAStillPausedForegroundSibling() {
+  public Task RecoveredChildAdmissionChecksANestedAncestorBeforeCancellationReachesTheParent() {
+    var grandchildRegistered = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = Signal();
+    int registrations = 0;
+    return WithPausedTreeAsync(async tree => {
+      try {
+        await tree.ResumeAsync();
+        Guid grandchildId = await grandchildRegistered.Task.WaitAsync(TestTimeout);
+        var registry = tree.Manager.Registry;
+        var grandchild = Assert.IsType<SubagentSession>(await registry.FindOpenAsync(grandchildId));
+        var parent = Assert.IsType<SubagentSession>(await registry.FindOpenAsync(grandchild.ParentSessionId));
+        ExecutionIdentity owner;
+        using (await parent.LockAsync())
+          owner = parent.Recorder.Identity;
+        Assert.Same(grandchild, await registry.AdmitRecoveredChildAsync(owner,
+            () => Task.FromResult<SubagentSession?>(grandchild), CancellationToken.None).WaitAsync(TestTimeout));
+
+        // Mark only the root as suspending, before signalling anyone's cancellation. The
+        // immediate owner is still eligible in isolation, so checking only that owner fails.
+        using (await tree.Primary.LockAsync())
+          tree.Primary.CurrentExecution!.PrepareSuspend();
+        Assert.Null(await ProbeAdmissionAsync(tree.Manager, owner));
+      } finally {
+        Task shutdown = tree.Manager.ShutdownSessionsAsync();
+        release.TrySetResult();
+        await shutdown.WaitAsync(TestTimeout);
+      }
+      Assert.Equal(0, tree.ProviderSends());
+    }, nested: true, beforeStart: child => {
+      if (Interlocked.Increment(ref registrations) != 2)
+        return Task.CompletedTask;
+      grandchildRegistered.TrySetResult(child);
+      return release.Task.WaitAsync(TestTimeout);
+    });
+  }
+
+  private static Task<SubagentSession?> ProbeAdmissionAsync(SessionManager manager, ExecutionIdentity owner) =>
+      manager.Registry.AdmitRecoveredChildAsync(owner,
+          () => throw new InvalidOperationException("The admission fence allowed the child to start."),
+          CancellationToken.None).WaitAsync(TestTimeout);
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task ARecoveredReportSaveFaultCancelsAndJoinsAStillPausedSibling(bool background) {
     var reportStreaming = Signal();
     var finishReport = Signal();
     await WithPausedTreeAsync(async tree => {
@@ -111,6 +161,9 @@ public sealed class PausedExecutionRecoveryTests {
         await tree.ResumeAsync();
         await reportStreaming.Task.WaitAsync(TestTimeout);
         await WaitUntilAsync(async () => (await tree.Primary.ReadSnapshotAsync()).Pauses is { Count: 1 });
+        StoredTool sibling = Assert.Single(StoredTools.Read(tree.Database), tool => tool.CallId == "first-child");
+        Assert.Equal(background, sibling.Background);
+        Assert.Null(sibling.Outcome);
         finishReport.TrySetResult();
 
         Exception fault = await Assert.ThrowsAnyAsync<Exception>(() => tree.FinishAsync());
@@ -125,7 +178,7 @@ public sealed class PausedExecutionRecoveryTests {
       } finally {
         finishReport.TrySetResult();
       }
-    }, twoChildren: true, recoveredReport: token => Paused(reportStreaming, finishReport, token),
+    }, twoChildren: true, firstChildBackground: background, recoveredReport: token => Paused(reportStreaming, finishReport, token),
         expectedShutdownError: SaveFailure);
   }
 
@@ -199,7 +252,7 @@ public sealed class PausedExecutionRecoveryTests {
 
   private static async Task WithPausedTreeAsync(Func<PausedTree, Task> verify, bool twoChildren = false,
       Func<Guid, Task>? beforeStart = null, Func<CancellationToken, IAsyncEnumerable<ChatResponseUpdate>>? recoveredReport = null,
-      string? expectedShutdownError = null) {
+      string? expectedShutdownError = null, bool nested = false, bool firstChildBackground = false) {
     const string model = "fixture-model";
     using var database = new TemporaryDatabase();
     string directory = Path.GetDirectoryName(database.Path)!;
@@ -291,7 +344,9 @@ public sealed class PausedExecutionRecoveryTests {
       if (request.Purpose == "title") return TextUpdates(["Paused tree"], token);
       if (request.Purpose?.StartsWith("pruning.", StringComparison.Ordinal) == true)
         return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-      if (request.LastUserText is ChildTask or OtherTask) {
+      if (nested && request.LastUserText == ChildTask)
+        return ToolBatch(token, Delegate("nested-child", NestedTask));
+      if (request.LastUserText is ChildTask or OtherTask or NestedTask) {
         if (restarted && recoveredReport is not null && request.LastUserText == (twoChildren ? OtherTask : ChildTask))
           return recoveredReport(token);
         return providerClient!.GetStreamingResponseAsync(request.Messages, request.Options, token);
@@ -299,15 +354,16 @@ public sealed class PausedExecutionRecoveryTests {
       if (request.Messages.Any(message => message.Role == ChatRole.Tool))
         return Complete(token);
       FunctionCallContent completed = new("effect", "lookup", new Dictionary<string, object?>());
-      FunctionCallContent firstChild = Delegate("first-child", ChildTask);
+      FunctionCallContent firstChild = Delegate("first-child", ChildTask, firstChildBackground);
       FunctionCallContent[] calls = twoChildren ? [completed, firstChild, Delegate("second-child", OtherTask)] : [completed, firstChild];
       return ToolBatch(token, calls);
     }
   }
 
-  private static FunctionCallContent Delegate(string id, string task) => new(id, "subagent", new Dictionary<string, object?> {
-    ["bucket"] = "small", ["includeUserInput"] = false, ["task"] = task
-  });
+  private static FunctionCallContent Delegate(string id, string task, bool background = false) =>
+      new(id, "subagent", new Dictionary<string, object?> {
+        ["bucket"] = "small", ["includeUserInput"] = false, ["task"] = task, ["background"] = background
+      });
 
   private static async Task WaitUntilAsync(Func<Task<bool>> condition) {
     using var timeout = new CancellationTokenSource(TestTimeout);

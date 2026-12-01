@@ -3,9 +3,9 @@
   min-width: 0;
   position: relative;
   margin: 0 12px 12px;
-  padding: 4px 7px 7px;
-  border: 1px solid transparent;
-  border-radius: 12px;
+  padding: 4px 6px 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 70%, var(--surface-input));
+  border-radius: 14px;
   background: var(--surface-input);
   color: var(--text-primary);
 }
@@ -29,10 +29,10 @@
 .composer-input {
   display: block;
   width: 100%;
-  min-height: 45px;
+  min-height: 40px;
   max-height: min(35dvh, 14rem);
   margin: 0;
-  padding: 10px 6px 8px;
+  padding: 9px 4px 6px;
   border: 0;
   outline: none;
   background: transparent;
@@ -44,6 +44,9 @@
 }
 .composer-input:focus-visible {
   outline: none;
+}
+.composer:has(> .composer-input:focus-visible) {
+  border-color: color-mix(in srgb, var(--text-secondary) 65%, var(--border-subtle));
 }
 .composer-input::placeholder {
   color: var(--text-secondary);
@@ -59,16 +62,11 @@
 .composer-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
-}
-.composer-controls {
-  justify-content: space-between;
-  gap: 8px;
 }
 .composer-selections {
   flex: 1;
   min-width: 0;
-  gap: 0;
+  padding-inline-end: 8px;
 }
 .composer-selections > :is(.model-picker, .reasoning-picker) {
   align-self: baseline;
@@ -84,18 +82,16 @@
 }
 .composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) {
   min-width: 24px;
-  padding-inline: 2px;
+  padding-inline: 4px;
   border: 0;
 }
 .composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) > .icon {
   display: none;
 }
 .composer-selections .model-picker-trigger {
-  padding-inline-start: 5px;
   color: #bcbcbc;
 }
 .composer-selections .reasoning-picker-trigger {
-  padding-inline-end: 5px;
   font-size: 11px;
   font-weight: 300;
 }
@@ -111,11 +107,9 @@
   background: transparent;
   color: var(--text-primary);
 }
-.composer-selections > .composer-subagent-providers {
-  margin-inline-start: 4px;
-}
 .composer-actions {
   flex: none;
+  gap: 4px;
 }
 .composer-accounting {
   display: inline-flex;
@@ -124,15 +118,14 @@
   gap: 4px;
   width: max-content;
 }
-.composer-accounting .session-indicators {
-  margin-left: 0;
+.composer-accounting .session-usage-control {
+  padding-inline: 5px;
+  min-height: 30px;
 }
 .session-indicators {
   display: flex;
   align-items: center;
   flex: none;
-  gap: 4px;
-  margin-left: auto;
 }
 .session-indicator-item {
   display: contents;
@@ -160,43 +153,6 @@
 }
 .session-indicator.is-critical {
   color: var(--danger);
-}
-.session-context-indicator {
-  display: inline-grid;
-  place-items: center;
-}
-.session-context-value,
-.session-context-action,
-.session-context-cancel {
-  grid-area: 1 / 1;
-}
-.session-context-action,
-.session-context-cancel {
-  visibility: hidden;
-}
-.session-context-indicator.has-compaction-action:hover .session-context-value,
-.session-context-indicator.has-compaction-action:focus-visible .session-context-value,
-.session-context-indicator.has-compaction-status .session-context-value {
-  visibility: hidden;
-}
-.session-context-indicator.has-compaction-action:hover .session-context-action,
-.session-context-indicator.has-compaction-action:focus-visible .session-context-action,
-.session-context-indicator.has-compaction-status .session-context-action {
-  visibility: visible;
-}
-.session-context-indicator.can-cancel-compaction:hover .session-context-action,
-.session-context-indicator.can-cancel-compaction:focus-visible .session-context-action {
-  visibility: hidden;
-}
-.session-context-indicator.can-cancel-compaction:hover .session-context-cancel,
-.session-context-indicator.can-cancel-compaction:focus-visible .session-context-cancel {
-  visibility: visible;
-}
-.session-context-indicator[aria-disabled="true"] {
-  cursor: default;
-}
-.session-context-indicator[aria-disabled="true"] .session-context-action {
-  opacity: 0.6;
 }
 .session-context-details {
   display: flex;
@@ -310,13 +266,13 @@
 .composer-overflow-popover .composer-accounting .usage-control {
   font-size: 12px;
 }
-.composer-action {
-  margin-left: 6px;
+.composer .composer-action {
   border-radius: 7px;
-}
-.composer-action:focus-visible {
-  background: var(--surface-hover);
+  background: color-mix(in srgb, var(--surface-hover), var(--border-subtle));
   color: var(--text-primary);
+}
+.composer .composer-action:is(:hover, :focus-visible):not([aria-disabled="true"]) {
+  background: #353535;
 }
 .composer-action[aria-disabled="true"] {
   opacity: 0.45;
@@ -374,11 +330,8 @@
   .composer {
     margin: 0 8px 8px;
   }
-  .composer-controls {
-    gap: 4px;
-  }
-  .composer-selections > .composer-subagent-providers {
-    margin-inline-start: 0;
+  .composer-selections {
+    padding-inline-end: 4px;
   }
 }
 @media (forced-colors: active) {

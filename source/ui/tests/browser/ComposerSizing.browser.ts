@@ -13,8 +13,8 @@ let browser: Browser;
 let page: Page;
 
 const input = () => page.locator('textarea[aria-label="Message"]');
-// min-height 45px from the style sheet; max-height min(35dvh, 14rem) = 210px at a 600px viewport.
-const blankHeight = 45;
+// max-height min(35dvh, 14rem) = 210px at a 600px viewport.
+const blankHeight = 40;
 const capped = 210;
 
 async function height() {

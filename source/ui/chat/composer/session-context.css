@@ -1,0 +1,28 @@
+.popover.session-context-popover {
+  padding: 10px 12px;
+}
+
+.session-context-indicator[aria-expanded="true"] {
+  background: var(--surface-hover);
+}
+
+.session-context-compaction {
+  align-self: flex-start;
+  min-height: 28px;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.session-context-compaction:hover {
+  background: var(--surface-hover);
+}
+
+.session-context-status {
+  margin-inline-start: 5px;
+  color: var(--text-secondary);
+}

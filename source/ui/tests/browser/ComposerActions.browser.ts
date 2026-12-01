@@ -131,7 +131,7 @@ void test("button dimensions and filled versus outlined stop affordances", async
     return {
       button: button.getBoundingClientRect().toJSON(),
       svg: svg.getBoundingClientRect().toJSON(),
-      margin: getComputedStyle(button).marginLeft,
+      composer: button.closest(".composer")!.getBoundingClientRect().toJSON(),
       background: getComputedStyle(button).backgroundColor,
     };
   });
@@ -139,8 +139,8 @@ void test("button dimensions and filled versus outlined stop affordances", async
   assert.equal(idle.button.height, 32);
   assert.equal(idle.svg.width, 16);
   assert.equal(idle.svg.height, 16);
-  assert.equal(idle.margin, "6px");
-  assert.equal(idle.background, "rgba(0, 0, 0, 0)");
+  assert.equal(idle.composer.right - idle.button.right, idle.composer.bottom - idle.button.bottom);
+  assert.notEqual(idle.background, "rgba(0, 0, 0, 0)");
   await page.evaluate(() => window.composerFixture.update({ working: true }));
   const shapeStyle = () =>
     action()
@@ -238,7 +238,7 @@ void test("text selectors read as one phrase but keep separate menus and keyboar
       casing: getComputedStyle(buttons[1]!.querySelector("span")!).textTransform,
     };
   });
-  assert.deepEqual(appearance.gaps, [2, 2]);
+  assert.deepEqual(appearance.gaps, [4, 4]);
   assert.deepEqual(appearance.controls, [
     { size: "12px", weight: "400", color: "rgb(188, 188, 188)", height: 30, icon: "none" },
     { size: "11px", weight: "300", color: "rgb(160, 160, 160)", height: 30, icon: "none" },

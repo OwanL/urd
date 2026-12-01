@@ -7,12 +7,26 @@ import "../../base.css";
 function Fixture() {
   const [refresh, setRefresh] = useState(0);
   const [compactions, setCompactions] = useState(0);
+  const [mode, setMode] = useState<"compact" | "check" | "queued" | "running" | "unavailable">(
+    "compact",
+  );
   const sessionId = "00000000-0000-4000-8000-000000000001";
   const promptCache = usePromptCache(sessionId, true, refresh);
   return (
     <>
       <button onClick={() => setRefresh((n) => n + 1)}>Refresh</button>
       <output>Compactions: {compactions}</output>
+      <select
+        aria-label="Compaction state"
+        value={mode}
+        onChange={(event) => setMode(event.currentTarget.value as typeof mode)}
+      >
+        <option value="compact">Compact</option>
+        <option value="check">Check</option>
+        <option value="queued">Queued</option>
+        <option value="running">Running</option>
+        <option value="unavailable">Unavailable</option>
+      </select>
       <SessionIndicators
         contextUsage={{ usedTokens: 1000, source: "measured" }}
         contextWindow={128000}
@@ -25,12 +39,12 @@ function Fixture() {
         usageRefresh={refresh}
         promptCache={promptCache}
         compaction={{
-          canCompact: true,
-          status: null,
+          canCompact: mode === "compact",
+          status: mode === "queued" || mode === "running" ? mode : null,
           message: null,
-          unavailableReason: null,
-          onCheck: undefined,
-          onCancel: undefined,
+          unavailableReason: mode === "unavailable" ? "No history to compact" : null,
+          onCheck: mode === "check" ? () => setCompactions((n) => n + 1) : undefined,
+          onCancel: mode === "queued" ? () => setCompactions((n) => n + 1) : undefined,
           onCompact: () => setCompactions((n) => n + 1),
         }}
       />

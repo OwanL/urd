@@ -125,6 +125,25 @@ public sealed class ProviderErrorDetailsTests {
   }
 
   [Theory]
+  [InlineData("17", 17)]
+  [InlineData("Tue, 01 Jan 2030 00:02:00 GMT", 120)]
+  [InlineData("Mon, 31 Dec 2029 23:59:00 GMT", 0)]
+  public async Task RetryAfterUsesInjectedClockForBothProviders(string header, int seconds) {
+    var clock = new FixedClock();
+    var openAI = await RequestFailureAsync("{}", "application/json", HttpStatusCode.TooManyRequests, header, clock);
+    using var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("{}") };
+    response.Headers.TryAddWithoutValidation("Retry-After", header);
+    var anthropic = await AnthropicErrors.FromHttpAsync(response, null, default, clock);
+
+    Assert.Equal(TimeSpan.FromSeconds(seconds), openAI.RetryAfter);
+    Assert.Equal(TimeSpan.FromSeconds(seconds), anthropic.RetryAfter);
+  }
+
+  private sealed class FixedClock : TimeProvider {
+    public override DateTimeOffset GetUtcNow() => new(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+  }
+
+  [Theory]
   [InlineData("response.failed")]
   [InlineData("error")]
   public async Task StreamRateLimitIsTypedButNotSafeToReplay(string terminal) {
@@ -143,12 +162,12 @@ public sealed class ProviderErrorDetailsTests {
   }
 
   private static async Task<ProviderOperationException> RequestFailureAsync(string body, string contentType, HttpStatusCode status,
-      string? retryAfter = null) {
+      string? retryAfter = null, TimeProvider? clock = null) {
     using var handler = new ErrorHandler(body, contentType, status, retryAfter);
     using var http = new HttpClient(handler);
     return await Assert.ThrowsAsync<ProviderOperationException>(async () => {
       await foreach (var _ in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
-          State(), [new ChatMessage(ChatRole.User, "hello")], new ChatOptions { ModelId = "fixture-model" }, default)) {
+          State(), [new ChatMessage(ChatRole.User, "hello")], new ChatOptions { ModelId = "fixture-model" }, default, clock: clock)) {
         Assert.Fail("HTTP rejection must not yield updates.");
       }
     });

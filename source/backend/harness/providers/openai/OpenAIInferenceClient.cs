@@ -25,7 +25,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
 
   internal async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(ProviderState state,
       IEnumerable<ChatMessage> messages, ChatOptions options,
-      [EnumeratorCancellation] CancellationToken cancellationToken, PromptCacheCapture? promptCache = null) {
+      [EnumeratorCancellation] CancellationToken cancellationToken, PromptCacheCapture? promptCache = null, TimeProvider? clock = null) {
     using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, cancellationToken);
     bool canRetract = TakeRetractionSupport(ref options);
     Guid? sessionId = TakeSessionId(ref options);
@@ -33,7 +33,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
     var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout,
         state.Connection.Route == ProviderRoute.ChatGpt ? sessionId : null) { Transport = state.Connection.Endpoint.Scheme };
     await using var stream = ReadExchangeAsync(state, messages, options, readStop, progress, sessionId, socketRun,
-        promptCache, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        promptCache, clock, cancellationToken).GetAsyncEnumerator(cancellationToken);
     while (true) {
       try {
         if (!await stream.MoveNextAsync().ConfigureAwait(false))
@@ -84,7 +84,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
   private async IAsyncEnumerable<ChatResponseUpdate> ReadExchangeAsync(ProviderState state,
       IEnumerable<ChatMessage> messages, ChatOptions options, ProviderCancellation readStop,
       InferenceStreamProgress progress, Guid? sessionId, ChatGptSocketRun? socketRun, PromptCacheCapture? promptCache,
-      [EnumeratorCancellation] CancellationToken cancellationToken) {
+      TimeProvider? clock, [EnumeratorCancellation] CancellationToken cancellationToken) {
     HttpClient? turnClient = null;
     bool accepted = false;
     try {
@@ -137,11 +137,11 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         } catch (Exception error) when (CanClassify(error, cancellationToken)) {
           cancellationToken.ThrowIfCancellationRequested();
           throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials,
-              socketTransport: progress.Transport == "websocket", preStreamHttpStatus: progress.PreStreamHttpStatus);
+              socketTransport: progress.Transport == "websocket", preStreamHttpStatus: progress.PreStreamHttpStatus, clock: clock);
         }
         ProviderOperationException? terminalFailure = null;
         try {
-          while (await MoveNextAsync(stream, progress, state.Credentials, cancellationToken).ConfigureAwait(false)) {
+          while (await MoveNextAsync(stream, progress, state.Credentials, clock, cancellationToken).ConfigureAwait(false)) {
             ChatResponseUpdate nativeUpdate = stream.Current;
             if (terminalFailure is not null)
               throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse, "response update after terminal");
@@ -318,7 +318,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
   }
 
   private static async ValueTask<bool> MoveNextAsync(IAsyncEnumerator<ChatResponseUpdate> stream,
-      InferenceStreamProgress progress, ProviderCredentials? credentials, CancellationToken ct) {
+      InferenceStreamProgress progress, ProviderCredentials? credentials, TimeProvider? clock, CancellationToken ct) {
     progress.BeginRead();
     try {
       bool next;
@@ -335,7 +335,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       if (progress.Token.IsCancellationRequested)
         throw progress.TimeoutFailure();
       throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: credentials,
-          socketTransport: progress.Transport == "websocket", preStreamHttpStatus: progress.PreStreamHttpStatus);
+          socketTransport: progress.Transport == "websocket", preStreamHttpStatus: progress.PreStreamHttpStatus, clock: clock);
     }
   }
 

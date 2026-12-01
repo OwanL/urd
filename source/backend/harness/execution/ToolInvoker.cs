@@ -9,9 +9,9 @@ namespace Urd.Core.Execution;
 
 // Invokes one call using only the capabilities and model definitions supplied by its owner.
 internal static class ToolInvoker {
-  internal static async Task<LlmToolResult> InvokeAsync(Guid requestId, LlmToolCall call,
+  internal static async Task<LlmToolResult?> InvokeAsync(Guid requestId, LlmToolCall call,
       IReadOnlyList<AgentTool> allowedTools, IReadOnlyList<AIFunctionDeclaration> offeredDefinitions,
-      string? workingDirectory, bool supportsImages, bool background, CancellationToken cancellation,
+      string? workingDirectory, bool supportsImages, bool background, Func<bool> isInterrupted, CancellationToken cancellation,
       ContextStamp? contextStamp = null, Func<string, bool, HarnessToolContext>? createHarnessContext = null,
       Action<ToolOutput>? reportProgress = null) {
     ToolOutput output;
@@ -45,14 +45,20 @@ internal static class ToolInvoker {
       failure = ExecutionOutcome.Failed;
     }
 
+    // A live interrupt checkpoints unresolved calls. Other stops still record an outcome.
+    bool ownerStopping = cancellation.IsCancellationRequested;
+    if (isInterrupted())
+      return null;
+
+    ExecutionOutcome outcome = failure ?? (output.IsError ? ExecutionOutcome.Failed : ExecutionOutcome.Completed);
+    if (ownerStopping)
+      outcome = ExecutionOutcome.Cancelled;
+
     // Spill before pruning so the saved text is complete, including errors and mixed image results.
     // A spill failure is a recording fault, not a second tool error that hides the original result.
     ToolOutput limited = await ToolOutputLimit.ApplyAsync(output);
-    if (ReferenceEquals(limited, output) && !cancellation.IsCancellationRequested)
+    if (ReferenceEquals(limited, output) && !ownerStopping)
       limited = ToolResultPruner.Prune(call.Name, call.Arguments, limited);
-    ExecutionOutcome outcome = failure ?? (limited.IsError ? ExecutionOutcome.Failed : ExecutionOutcome.Completed);
-    if (cancellation.IsCancellationRequested)
-      outcome = ExecutionOutcome.Cancelled;
     return new(call.CallId, outcome, limited);
   }
 

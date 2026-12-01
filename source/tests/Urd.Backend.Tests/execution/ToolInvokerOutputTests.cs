@@ -59,8 +59,8 @@ public sealed class ToolInvokerOutputTests {
   private static async Task<LlmToolResult> InvokeAsync(ToolOutput output) {
     var tool = new TestAgentTool("test_output", (_, _, _) => Task.FromResult(output));
     var call = new LlmToolCall("call", tool.Name, JsonSerializer.SerializeToElement(new { }));
-    return await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, [tool], [AgentToolDeclaration.Create(tool)],
-        Path.GetTempPath(), supportsImages: true, background: false, CancellationToken.None);
+    return Assert.IsType<LlmToolResult>(await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, [tool], [AgentToolDeclaration.Create(tool)],
+        Path.GetTempPath(), supportsImages: true, background: false, static () => false, CancellationToken.None));
   }
 
   private static string FindReferencedTempFile(string text) {

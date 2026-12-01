@@ -130,7 +130,7 @@ internal sealed class SessionToolExecution {
 
   private async Task RejoinAsync(RecoveredDelegation call, ModelBucket bucket, CancellationToken cancellation) {
     SubagentRunResult? report = await recorder.RejoinSubagentAsync(call, bucket, cancellation);
-    if (report is null)
+    if (report is null || recorder.IsInterrupted())
       return;
     ToolOutput output = await ToolOutputLimit.ApplyAsync(SubagentTool.FormatReport(report));
     ExecutionOutcome outcome = output.IsError ? ExecutionOutcome.Failed : ExecutionOutcome.Completed;
@@ -219,11 +219,11 @@ internal sealed class SessionToolExecution {
         recorder.ReportToolProgress(requestId, call.CallId, output);
       };
       try {
-        LlmToolResult result = await ToolInvoker.InvokeAsync(requestId, call, tools, offeredDefinitions,
-            session.WorkingDirectory, supportsImages, runInBackground, cancellation, contextStamp,
+        LlmToolResult? result = await ToolInvoker.InvokeAsync(requestId, call, tools, offeredDefinitions,
+            session.WorkingDirectory, supportsImages, runInBackground, recorder.IsInterrupted, cancellation, contextStamp,
             recorder.CreateHarnessToolContext, reportProgress);
         // A rejected or failed save leaves effects uncertain, never an ordinary tool error.
-        if (!await recorder.CompleteToolAsync(requestId, result))
+        if (result is not null && !await recorder.CompleteToolAsync(requestId, result))
           throw new InvalidOperationException("The tool result could not be saved.");
       } finally {
         if (Volatile.Read(ref reportedProgress) != 0)

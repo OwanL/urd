@@ -18,9 +18,9 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   internal SessionWorkingTimer? WorkingTime => execution.WorkingTime;
   internal Guid ExecutionId => Identity.ExecutionId;
   internal bool IsDrainingInterrupt => HasInterruptIntent && !InterruptDrainFailed;
-  internal bool HasInterruptIntent { get; private set; }
+  internal bool HasInterruptIntent => Recorder.IsInterrupted();
   internal bool InterruptDrainFailed { get; private set; }
-  internal void BeginInterruptDrain() => HasInterruptIntent = true;
+  internal void BeginInterruptDrain() => Recorder.BeginInterruptDrain();
   internal bool IsStopping => execution.IsStopping;
   internal bool IsCompacting => execution.IsCompacting;
   internal bool IsManualCompaction => execution.IsManualCompaction;

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.AI;
@@ -16,6 +17,10 @@ internal sealed class ProviderRequests(
   internal const string RetractPartialResponseProperty = "urd.retract_partial_response";
   private static readonly ChatResponseUpdate responseRetraction = new();
   private readonly List<ProviderRequest> requests = [];
+  private readonly ConcurrentDictionary<Guid, ProviderHealth> healthByConnection = new();
+
+  internal ProviderHealthSnapshot ReadHealth(Guid connectionId) =>
+      healthByConnection.TryGetValue(connectionId, out ProviderHealth? health) ? health.Read() : ProviderHealthSnapshot.Empty;
 
   internal static bool IsResponseRetraction(ChatResponseUpdate update) => ReferenceEquals(update, responseRetraction);
 
@@ -55,50 +60,56 @@ internal sealed class ProviderRequests(
           && input.Any(message => message.Contents.Any(ContainsImage)) ? modelId : null;
       bool canRetract = prepared.AdditionalProperties?.TryGetValue(RetractPartialResponseProperty, out object? retract) == true
           && retract is true;
-      ProviderRetryPolicy? retry = null;
-      while (true) {
+      ProviderHealth health = request.Health!;
+      var retry = new ProviderRetryPolicy(retryClock);
+      ProviderOperationException? previousFailure = null;
+      while (completedState is null) {
+        using var attempt = await health.EnterAsync(context.SessionId, retry, previousFailure is not null,
+            previousFailure?.RetrySocketOnHttps == true,
+            previousFailure?.Failure == ProviderFailure.RateLimited ? publishRetry : null, token);
         var (state, transport, wireOptions) = await PrepareInferenceAsync(expectedBinding.Id, generation, prepared,
             modelApi, imageModel, retry, token);
-        ProviderOperationException? rejected = null;
+        ProviderOperationException? rejected;
         bool observed = false;
         await using (var stream = ObserveInference(transport, input, wireOptions, context).GetAsyncEnumerator(token)) {
-          while (true) {
-            var (hasUpdate, failure) = await ReadUpdateAsync(stream, state, imageModel, observed && !canRetract, token);
-            if (!hasUpdate) {
-              rejected = failure;
-              if (rejected?.RetrySocketOnHttps == true)
-                socketRecovery = rejected.SocketRecovery;
-              break;
-            }
+          var read = await ReadUpdateAsync(stream, state, imageModel, token);
+          while (read.HasUpdate) {
             ChatResponseUpdate update = stream.Current;
-            observed |= HasOutput(update);
             if (completion is not null)
               throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse);
+            if (HasOutput(update)) {
+              observed = true;
+              attempt.RecordProgress();
+            }
             if (update.FinishReason is not null)
               completion = update;
             else
               yield return update;
+            read = await ReadUpdateAsync(stream, state, imageModel, token);
           }
+          rejected = read.Rejected;
+          if (rejected?.RetrySocketOnHttps == true)
+            socketRecovery = rejected.SocketRecovery;
         }
         token.ThrowIfCancellationRequested();
-        if (rejected is null) {
-          if (completion is null)
-            throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
+        if (rejected is null && completion is not null) {
+          attempt.Succeed();
           completedState = state;
-          break;
+          continue;
         }
-        // Confirm there is time for another attempt before discarding the visible response.
-        TimeSpan? delay = rejected.RetrySocketOnHttps ? null : (retry ??= new(retryClock)).PlanRetry(rejected);
+        rejected ??= ProviderOperationException.StreamInterrupted();
+        attempt.Fail(rejected);
+        if (observed && !canRetract)
+          throw rejected;
+        retry.RecordFailure(rejected);
+        health.CheckRetry(retry, rejected.RetrySocketOnHttps);
+        previousFailure = rejected;
         // Native tool drafts and estimates can change even when no update was yielded.
         // Retraction runs on the consumer's enumeration loop, never concurrently with its flush.
         if (canRetract) {
           completion = null;
           yield return responseRetraction;
         }
-        // An immediate socket fallback uses HTTPS; usage tracks the lost attempt separately.
-        // Keep the original reservation through any backoff so Stop and binding changes cancel it.
-        if (delay is { } backoff)
-          await retry!.WaitAsync(backoff, rejected.Failure == ProviderFailure.RateLimited ? publishRetry : null, token);
       }
     } finally {
       if (socketRecovery is null) {
@@ -108,16 +119,16 @@ internal sealed class ProviderRequests(
       }
     }
     // No executable calls or native-context completion escape before the manager accepts the result.
-    yield return completion;
+    yield return completion!;
   }
 
   private async Task<(ProviderState State, ProviderState Transport, ChatOptions Options)> PrepareInferenceAsync(
-      Guid id, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel, ProviderRetryPolicy? retry,
+      Guid id, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel, ProviderRetryPolicy retry,
       CancellationToken cancellationToken) {
     try {
       ProviderState state = await getCredentials(id, generation, cancellationToken);
       cancellationToken.ThrowIfCancellationRequested();
-      retry?.CheckDeadline();
+      retry.RequireTimeFor(TimeSpan.Zero);
       RequireImagesAllowed(state, imageModel);
       var (transport, wireOptions) = SelectInference(state, options, modelApi);
       return (state, transport, wireOptions);
@@ -207,12 +218,12 @@ internal sealed class ProviderRequests(
   }
 
   private async ValueTask<(bool HasUpdate, ProviderOperationException? Rejected)> ReadUpdateAsync(
-      IAsyncEnumerator<ChatResponseUpdate> stream, ProviderState state, string? imageModel, bool observed,
+      IAsyncEnumerator<ChatResponseUpdate> stream, ProviderState state, string? imageModel,
       CancellationToken cancellationToken) {
     try {
       return (await stream.MoveNextAsync(), null);
-    } catch (ProviderOperationException failure) when (!observed &&
-        (failure.RetrySocketOnHttps || failure.FailureKind == ProviderFailureKind.Transient)) {
+    } catch (ProviderOperationException failure) when (failure.RetrySocketOnHttps ||
+        failure.FailureKind == ProviderFailureKind.Transient) {
       return (false, failure);
     } catch (ProviderOperationException failure) when (imageModel is not null && failure.Failure == ProviderFailure.ImageInputUnsupported) {
       using var held = await gate.AcquireAsync(cancellationToken);
@@ -253,7 +264,9 @@ internal sealed class ProviderRequests(
     using var held = await gate.AcquireAsync(cancellationToken);
     throwIfStopping();
     ProviderState state = LoadRequestBinding(connectionId, expectedBinding);
-    var request = new ProviderRequest(connectionId, cancellationToken, timeout);
+    ProviderHealth? health = expectedBinding is null ? null : healthByConnection.GetOrAdd(connectionId,
+        _ => new(retryClock, Random.Shared.NextDouble));
+    var request = new ProviderRequest(connectionId, timeout, health, cancellationToken);
     requests.Add(request);
     return (request, state.Generation);
   }
@@ -301,7 +314,11 @@ internal sealed class ProviderRequests(
   }
 
   // Caller holds the shared guard; callbacks and joins do not execute synchronously under it.
-  internal Task Cancel(Guid? connectionId = null) => Task.WhenAll(requests
-      .Where(request => connectionId is null || request.ConnectionId == connectionId)
-      .Select(request => Task.WhenAll(request.Cancellation.CancelAsync(), request.Finished.Task)));
+  internal Task Cancel(Guid? connectionId = null) {
+    // Binding/grant replacement detaches old observations as well as cancelling old requests.
+    if (connectionId is { } id)
+      healthByConnection.TryRemove(id, out _);
+    return Task.WhenAll(requests.Where(request => connectionId is null || request.ConnectionId == connectionId)
+        .Select(request => Task.WhenAll(request.Cancellation.CancelAsync(), request.Finished.Task)));
+  }
 }

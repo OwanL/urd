@@ -76,26 +76,48 @@ public sealed class RateLimitSessionExecutionTests {
   }
 
   [Fact]
-  public async Task RepeatedThrottlingUsesOneWindowWithoutAnAttemptCap() {
+  public async Task RepeatedThrottlingUsesOneWindowAndHonorsRetryAfter() {
     var clock = new RetryClock();
-    var handler = new ControlledProviderHandler((request, _) => Task.FromResult(RateLimited(request, 26)));
+    var handler = new ControlledProviderHandler((request, _) => Task.FromResult(RateLimited(request, 60)));
     await using var fixture = await Fixture.OpenAsync(handler, () => { }, clock);
     Task<SessionExecutionResult> execution = fixture.SendAsync();
 
-    for (int i = 0; i < 11; i++) {
+    for (int i = 0; i < 4; i++) {
       RetryClock.Delay delay = await clock.NextDelayAsync();
-      Assert.Equal(TimeSpan.FromSeconds(26), delay.Due);
+      Assert.Equal(TimeSpan.FromSeconds(60), delay.Due);
       clock.Advance(delay);
     }
 
     SessionExecutionResult result = await execution;
     Assert.Equal(ExecutionOutcome.Failed, result.Outcome);
     Assert.Contains("five-minute retry window", result.Error, StringComparison.Ordinal);
-    Assert.Equal(12, handler.Requests.Count);
+    Assert.Equal(5, handler.Requests.Count);
     var usage = fixture.Store.ReadUsage(fixture.Session.Id, DateTimeOffset.UtcNow.AddMinutes(-1),
         DateTimeOffset.UtcNow.AddMinutes(1)).Recent;
-    Assert.Equal(12, usage.Count);
+    Assert.Equal(5, usage.Count);
     Assert.All(usage, attempt => Assert.NotNull(attempt.FinishedAt));
+  }
+
+  [Fact]
+  public async Task RepeatedThrottlingCanRecoverAfterManyAttempts() {
+    var clock = new RetryClock();
+    using var success = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    using var transport = new HttpMessageInvoker(success, false);
+    int attempts = 0;
+    var handler = new ControlledProviderHandler((request, cancellation) =>
+        Interlocked.Increment(ref attempts) <= 8 ? Task.FromResult(RateLimited(request, 1))
+            : transport.SendAsync(request, cancellation));
+    await using var fixture = await Fixture.OpenAsync(handler, () => { }, clock);
+    Task<SessionExecutionResult> execution = fixture.SendAsync();
+
+    for (int i = 0; i < 8; i++) {
+      RetryClock.Delay delay = await clock.NextDelayAsync();
+      Assert.InRange(delay.Due, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(60));
+      clock.Advance(delay);
+    }
+
+    Assert.Equal(ExecutionOutcome.Completed, (await execution).Outcome);
+    Assert.Equal(9, handler.Requests.Count);
   }
 
   [Theory]
@@ -135,12 +157,14 @@ public sealed class RateLimitSessionExecutionTests {
   }
 
   [Fact]
-  public async Task ParentReceivesTheRecoveredChildReportAlongsideTheExhaustedChildError() {
+  public async Task PrimaryAndChildShareTheConnectionWaitAndOnlyOneProbe() {
     const string healthyTask = "recover the carmine branch";
-    const string limitedTask = "recover the violet branch";
+    const string primaryTask = "independent primary";
     const string report = "carmine branch recovered";
     const string model = "fixture-model";
     var clock = new RetryClock();
+    var probeStarted = Signal();
+    var releaseProbe = Signal();
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
     using var success = new ScriptedOpenAIHandler(ProviderModelStreams.Responses(
@@ -151,6 +175,7 @@ public sealed class RateLimitSessionExecutionTests {
     using var providers = new ProviderManager(store, () => new Uri("http://127.0.0.1:1234/auth/callback"), handler,
         retryClock: clock);
     IChatClient? childClient = null;
+    IChatClient? primaryClient = null;
     FunctionResultContent[] reports = [];
     using var fixtureClient = new ScriptedChatClient(Route);
     var sessions = new SessionManager(store, _ => fixtureClient, [], Path.GetDirectoryName(database.Path)!,
@@ -160,22 +185,48 @@ public sealed class RateLimitSessionExecutionTests {
           new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
       await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
       childClient = providers.CreateChatClient(connection);
+      primaryClient = providers.CreateChatClient(connection);
       new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(connection.Id, model)]);
       PrimarySession parent = await sessions.CreatePrimaryAsync();
+      PrimarySession primary = await sessions.CreatePrimaryAsync();
       var selection = new LlmSelection(connection, model, null, ModelFamily.Other, false);
       UserMessageReceipt receipt = await parent.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "fan out", selection));
       Guid executionId = Assert.IsType<Guid>(receipt.ExecutionId);
-      clock.Advance(await clock.NextDelayAsync());
+      RetryClock.Delay retry = await clock.NextDelayAsync();
+      var down = providers.ReadHealth(connection.Id);
+      Assert.Equal(ProviderHealthState.Down, down.State);
+      Assert.Equal(ProviderFailure.RateLimited, down.Reason);
+      Assert.NotNull(down.DownSince);
+      Assert.NotNull(down.NextProbeAt);
 
+      UserMessageReceipt primaryReceipt = await primary.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, primaryTask, selection));
+      await WaitUntilAsync(() => providers.ReadHealth(connection.Id).WaitingCount == 2);
+      var waiting = providers.ReadHealth(connection.Id);
+      Assert.Equal(2, waiting.WaitingByAgent.Count);
+      Assert.Contains(primary.Id, waiting.WaitingByAgent.Keys);
+      Assert.All(waiting.WaitingByAgent.Values, count => Assert.Equal(1, count));
+      Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);
+
+      clock.Advance(retry);
+      await probeStarted.Task.WaitAsync(TestTimeout);
+      Assert.Equal(2, handler.Requests.Count(request => request.Method == HttpMethod.Post));
+      Assert.True(providers.ReadHealth(connection.Id).WaitingCount >= 1);
+      releaseProbe.TrySetResult();
       SessionExecutionResult result = await parent.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout);
+      SessionExecutionResult primaryResult = await primary.WaitForExecutionFinishAsync(Assert.IsType<Guid>(primaryReceipt.ExecutionId)).WaitAsync(TestTimeout);
       Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
+      Assert.Equal(ExecutionOutcome.Completed, primaryResult.Outcome);
       Assert.Equal(report, Assert.Single(reports, item => item.CallId == "healthy").Result);
-      object? error = Assert.Single(reports, item => item.CallId == "limited").Result;
-      Assert.Contains("five-minute retry window", Assert.IsType<string>(error), StringComparison.Ordinal);
       Assert.Equal(3, handler.Requests.Count(request => request.Method == HttpMethod.Post));
+      var recovered = providers.ReadHealth(connection.Id);
+      Assert.NotEqual(ProviderHealthState.Down, recovered.State);
+      Assert.NotNull(recovered.LastUsefulProgressAt);
+      Assert.Equal(0, recovered.WaitingCount);
     } finally {
+      releaseProbe.TrySetResult();
       await sessions.ShutdownSessionsAsync().WaitAsync(TestTimeout);
       childClient?.Dispose();
+      primaryClient?.Dispose();
       await providers.ShutdownAsync().WaitAsync(TestTimeout);
     }
 
@@ -183,10 +234,12 @@ public sealed class RateLimitSessionExecutionTests {
       if (request.Purpose == "title") return TextUpdates(["Fan-out fixture"], token);
       if (request.Purpose?.StartsWith("pruning.", StringComparison.Ordinal) == true)
         return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-      if (request.LastUserText is healthyTask or limitedTask)
+      if (request.LastUserText == healthyTask)
         return childClient!.GetStreamingResponseAsync(request.Messages, request.Options, token);
+      if (request.LastUserText == primaryTask)
+        return primaryClient!.GetStreamingResponseAsync(request.Messages, request.Options, token);
       reports = [.. request.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()];
-      return reports.Length == 0 ? ToolBatch(token, Delegate("healthy", healthyTask), Delegate("limited", limitedTask))
+      return reports.Length == 0 ? ToolBatch(token, Delegate("healthy", healthyTask))
           : TextUpdates(["Parent used the reports."], token);
     }
 
@@ -194,16 +247,24 @@ public sealed class RateLimitSessionExecutionTests {
       if (request.Method == HttpMethod.Get) return new(HttpStatusCode.OK) {
         Content = JsonContent.Create(new { @object = "list", data = new[] { new { id = model, @object = "model" } } })
       };
-      string body = await request.Content!.ReadAsStringAsync(cancellation);
-      if (body.Contains(limitedTask, StringComparison.Ordinal)) return RateLimited(request, 301);
-      Assert.Contains(healthyTask, body, StringComparison.Ordinal);
-      return Interlocked.Increment(ref healthyAttempts) == 1 ? RateLimited(request, 1)
-          : await successTransport.SendAsync(request, cancellation);
+      int attempt = Interlocked.Increment(ref healthyAttempts);
+      if (attempt == 1) return RateLimited(request, 60);
+      if (attempt == 2) {
+        probeStarted.TrySetResult();
+        await releaseProbe.Task.WaitAsync(cancellation);
+      }
+      return await successTransport.SendAsync(request, cancellation);
     }
 
     static FunctionCallContent Delegate(string id, string task) => new(id, "subagent", new Dictionary<string, object?> {
       ["bucket"] = "small", ["includeUserInput"] = false, ["task"] = task
     });
+  }
+
+  private static async Task WaitUntilAsync(Func<bool> condition) {
+    using var timeout = new CancellationTokenSource(TestTimeout);
+    while (!condition())
+      await Task.Delay(10, timeout.Token);
   }
 
   private static HttpResponseMessage RateLimited(HttpRequestMessage request, int seconds) =>

@@ -1,49 +1,25 @@
 namespace Urd.Core.Providers;
 
-// One logical inference request's retry budget, measured with a monotonic clock.
+// Bounds one logical request's admissions; the provider health tracker schedules retries.
 internal sealed class ProviderRetryPolicy(TimeProvider clock) {
   internal const string RateLimitStatusProperty = "urd.rate_limit_retry_status";
   private static readonly TimeSpan retryWindow = TimeSpan.FromMinutes(5);
-  private readonly long startedAt = clock.GetTimestamp();
-  private int backoffSeconds = 1;
+  private long? startedAt;
   private ProviderOperationException? lastFailure;
 
-  private TimeSpan Remaining => retryWindow - clock.GetElapsedTime(startedAt);
+  internal TimeSpan Remaining => startedAt is { } start ? retryWindow - clock.GetElapsedTime(start) : retryWindow;
 
-  internal void CheckDeadline() => RequireTimeFor(TimeSpan.Zero);
-
-  internal TimeSpan PlanRetry(ProviderOperationException failure) {
-    if (failure.FailureKind != ProviderFailureKind.Transient)
-      throw failure;
+  internal void RecordFailure(ProviderOperationException failure) {
+    startedAt ??= clock.GetTimestamp();
     lastFailure = failure;
-    TimeSpan delay = TimeSpan.FromSeconds(backoffSeconds * (0.5 + Random.Shared.NextDouble() * 0.5));
-    backoffSeconds = Math.Min(backoffSeconds * 2, 15);
-    if (failure.RetryAfter > delay)
-      delay = failure.RetryAfter.Value;
-    RequireTimeFor(delay);
-    return delay;
   }
 
-  internal async Task WaitAsync(TimeSpan delay, Func<DateTimeOffset?, Task>? publish,
-      CancellationToken cancellation) {
-    cancellation.ThrowIfCancellationRequested();
-    RequireTimeFor(delay);
-    long waitingSince = clock.GetTimestamp();
-    try {
-      if (publish is not null)
-        await publish(clock.GetUtcNow() + delay);
-      TimeSpan waitingLeft = delay - clock.GetElapsedTime(waitingSince);
-      if (waitingLeft > TimeSpan.Zero)
-        await Task.Delay(waitingLeft, clock, cancellation);
-    } finally {
-      if (publish is not null)
-        await publish(null);
-    }
-    cancellation.ThrowIfCancellationRequested();
-    CheckDeadline();
+  internal void StartWaiting(ProviderFailure reason) {
+    if (startedAt is not null) return;
+    RecordFailure(new(reason, "The provider did not become available within the five-minute retry window."));
   }
 
-  private void RequireTimeFor(TimeSpan delay) {
+  internal void RequireTimeFor(TimeSpan delay) {
     if (delay < Remaining || lastFailure is not { } failure) return;
     if (failure.Failure == ProviderFailure.RateLimited)
       throw new ProviderOperationException(ProviderFailure.RateLimited,

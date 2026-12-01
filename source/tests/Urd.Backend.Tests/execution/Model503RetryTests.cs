@@ -252,11 +252,16 @@ public sealed class Model503RetryTests {
 
   private sealed class RetryClock : TimeProvider {
     internal ConcurrentQueue<TimeSpan> Delays { get; } = new();
-    public override long GetTimestamp() => 0;
+    private long ticks;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override long GetTimestamp() => Interlocked.Read(ref ticks);
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
       Delays.Enqueue(dueTime);
-      return base.CreateTimer(callback, state, TimeSpan.Zero, period);
+      return base.CreateTimer(_ => {
+        Interlocked.Add(ref ticks, dueTime.Ticks);
+        callback(state);
+      }, null, TimeSpan.Zero, period);
     }
   }
 }

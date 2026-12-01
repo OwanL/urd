@@ -134,8 +134,10 @@ On Windows, launch Git Bash with Urd's supplied environment and `bash -c`, never
 Missing prerequisites must be clear; a persistent warm shell is deferred. Bound tool output and
 spill oversized shell output for inspection. Each chat owns a kill-on-close Windows job; each call
 has a nested job assigned before its suspended shell resumes. Normal completion waits for the shell
-handle, not pipe EOF. Cancellation/timeout waits for the call tree to drain. A nonzero exit does not
-show whether child processes are alive. Deliberately long-lived processes (e.g. dev servers started
+handle, not pipe EOF. Cancellation/timeout confirms the call job is empty, then joins its final
+output read before releasing the buffer. A slow output callback after confirmed termination does
+not fence the chat; failure to confirm termination still does. A nonzero exit does not show
+whether child processes are alive. Deliberately long-lived processes (e.g. dev servers started
 with shell backgrounding and redirected output) outlive the finished call under chat ownership, not
 a never-ending generic background call. Later Stop preserves prior survivors; final chat close,
 backend shutdown or Windows job-handle teardown kills them. Reclaim empty jobs. Do not infer

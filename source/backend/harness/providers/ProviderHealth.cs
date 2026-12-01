@@ -49,7 +49,8 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
   }
 
   internal Task<Attempt> EnterAsync(Guid? agentId, int? retryAttempt,
-      bool immediateFallback, Func<DateTimeOffset?, Task>? publishRetry, CancellationToken cancellationToken) {
+      bool immediateFallback, Func<DateTimeOffset?, Task>? publishRetry, CancellationToken cancellationToken,
+      Action<ProviderWaitReason?>? observeWait = null) {
     bool isRetry = retryAttempt is not null;
     Waiter waiter;
     lock (gate) {
@@ -67,8 +68,9 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       if (AdmissionDelay(now, isRetry, immediateFallback) == TimeSpan.Zero)
         return Task.FromResult(Admit());
 
-      waiter = new(agentId, retryAttempt, immediateFallback, publishRetry is not null, cancellationToken);
+      waiter = new(agentId, retryAttempt, immediateFallback, publishRetry is not null, observeWait, cancellationToken);
       waiter.Node = waiting.AddLast(waiter);
+      waiter.Observe(WaitReason());
       if (agentId is { } id) {
         waitingByAgent ??= [];
         waitingByAgent[id] = waitingByAgent.GetValueOrDefault(id) + 1;
@@ -153,6 +155,12 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     _ => TimeSpan.Zero
   };
 
+  private ProviderWaitReason WaitReason() => state switch {
+    ProviderHealthState.Down when probeInFlight => ProviderWaitReason.ProbeInFlight,
+    ProviderHealthState.Recovering => ProviderWaitReason.RecoveryCapacity,
+    _ => ProviderWaitReason.RetryDelay
+  };
+
   private DateTimeOffset? ScheduledRetryAt(long now) => state != ProviderHealthState.Recovering && !probeInFlight
       && RetryDelay(now) > TimeSpan.Zero ? retrySchedule.At : null;
 
@@ -179,6 +187,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     if (waiter.Node is not { } node) return false;
     waiting.Remove(node);
     waiter.Node = null;
+    waiter.Observe(null);
     if (waiting.Count == 0) {
       waitingByAgent = null;
     } else if (waiter.AgentId is { } id && waitingByAgent is { } counts) {
@@ -312,6 +321,11 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       Remove(waiter);
       waiter.Changed.TrySetResult();
     }
+    if (waiting.Count != 0) {
+      ProviderWaitReason reason = WaitReason();
+      foreach (Waiter waiter in waiting)
+        waiter.Observe(reason);
+    }
     DateTimeOffset? retryAt = ScheduledRetryAt(now);
     if (retryAt != publishedRetryAt) {
       publishedRetryAt = retryAt;
@@ -375,7 +389,8 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
 #pragma warning restore S3871
 
   private sealed class Waiter(Guid? agentId, int? retryAttempt, bool immediateFallback,
-      bool publishRetry, CancellationToken token) {
+      bool publishRetry, Action<ProviderWaitReason?>? observeWait, CancellationToken token) {
+    private ProviderWaitReason? observedWait;
     internal Guid? AgentId { get; } = agentId;
     internal int? RetryAttempt { get; } = retryAttempt;
     internal bool IsRetry => RetryAttempt is not null;
@@ -386,6 +401,12 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     internal Attempt? Admitted { get; set; }
     internal bool Expired { get; set; }
     internal TaskCompletionSource Changed { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal void Observe(ProviderWaitReason? reason) {
+      if (observeWait is null || observedWait == reason) return;
+      observedWait = reason;
+      observeWait(reason);
+    }
 
     internal void Notify() {
       Changed.TrySetResult();

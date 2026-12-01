@@ -71,7 +71,7 @@ public sealed class SessionSubscriptionTests {
     await session.StopAcceptingUserMessagesAsync();
     SessionChange[] fenced = changes.ToArray();
     Assert.Equal(new SessionChange(session.Id, 1, "fenced"), fenced[^2]);
-    Assert.Equal(new SessionChange(session.Id, 1, StructureVersion: 1), fenced[^1]);
+    Assert.Equal(new SessionChange(session.Id, 1, StructureVersion: 1, SnapshotVersion: 1), fenced[^1]);
   }
 
   [Fact]

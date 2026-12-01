@@ -448,6 +448,11 @@ export function Workspace({
                   ? ((transcript ? events.change?.structureNotice : events.change?.notice) ?? null)
                   : null
               }
+              snapshotNotice={
+                id === activeId
+                  ? ((transcript ? events.change?.snapshotNotice : events.change?.notice) ?? null)
+                  : null
+              }
               transcriptRemoval={
                 id === activeId ? (events.change?.transcriptRemoval ?? null) : null
               }

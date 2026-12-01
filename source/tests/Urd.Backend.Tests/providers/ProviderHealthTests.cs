@@ -324,6 +324,66 @@ public sealed class ProviderHealthTests {
     Assert.Null(snapshot.Reason);
   }
 
+  [Fact]
+  public async Task WaitObserverTracksActualBlockerUntilAdmission() {
+    var clock = new ManualProviderClock();
+    var health = new ProviderHealth(clock, () => 1);
+    using var earlier = await Enter(health);
+    (await Enter(health)).Fail(Failure(429, retryAfter: TimeSpan.FromSeconds(1)));
+    var events = new List<ProviderWaitReason?>();
+    Task<ProviderHealth.Attempt> probe = Enter(health);
+    Task<ProviderHealth.Attempt> waiting = health.EnterAsync(null, null, false, null, default, events.Add);
+    Assert.Equal([ProviderWaitReason.RetryDelay], events);
+
+    clock.Advance(TimeSpan.FromSeconds(1));
+    using var admittedProbe = await probe.WaitAsync(timeout);
+    Assert.Equal([ProviderWaitReason.RetryDelay, ProviderWaitReason.ProbeInFlight], events);
+    admittedProbe.Succeed();
+    Assert.Equal([ProviderWaitReason.RetryDelay, ProviderWaitReason.ProbeInFlight,
+        ProviderWaitReason.RecoveryCapacity], events);
+    earlier.Dispose();
+    using var admitted = await waiting.WaitAsync(timeout);
+    Assert.Equal([ProviderWaitReason.RetryDelay, ProviderWaitReason.ProbeInFlight,
+        ProviderWaitReason.RecoveryCapacity, null], events);
+  }
+
+  [Fact]
+  public async Task WaitObserverClearsOnCancellationInvalidationAndExpiry() {
+    foreach (string ending in new[] { "cancel", "invalidate", "expire" }) {
+      var clock = new ManualProviderClock();
+      var health = new ProviderHealth(clock, () => 1);
+      (await Enter(health)).Fail(Failure(429, retryAfter: TimeSpan.FromMinutes(30)));
+      using var cancellation = new CancellationTokenSource();
+      var events = new List<ProviderWaitReason?>();
+      Task<ProviderHealth.Attempt> waiting = health.EnterAsync(null, null, false, null, cancellation.Token, events.Add);
+      if (ending == "cancel") {
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(timeout));
+      } else if (ending == "invalidate") {
+        health.Invalidate();
+        await Assert.ThrowsAsync<ProviderHealth.InvalidatedException>(() => waiting.WaitAsync(timeout));
+      } else {
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await Assert.ThrowsAsync<ProviderHealth.OutageException>(() => waiting.WaitAsync(timeout));
+      }
+      Assert.Equal([ProviderWaitReason.RetryDelay, null], events);
+    }
+  }
+
+  [Fact]
+  public async Task HealthyRetryCooldownIsObservedButImmediateAdmissionIsNot() {
+    var clock = new ManualProviderClock();
+    var health = new ProviderHealth(clock, () => 1);
+    var events = new List<ProviderWaitReason?>();
+    (await health.EnterAsync(null, null, false, null, default, events.Add)).Fail(unavailable);
+    Assert.Empty(events);
+    Task<ProviderHealth.Attempt> retry = health.EnterAsync(null, 2, false, null, default, events.Add);
+    Assert.Equal([ProviderWaitReason.RetryDelay], events);
+    clock.Advance(TimeSpan.FromSeconds(1));
+    using var admitted = await retry.WaitAsync(timeout);
+    Assert.Equal([ProviderWaitReason.RetryDelay, null], events);
+  }
+
   private static ProviderOperationException Failure(int status, string? code = null, TimeSpan? retryAfter = null) =>
       ProviderOperationException.FromHttpError(status, null, code, null, null, retryAfter, null);
 

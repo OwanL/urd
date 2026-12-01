@@ -16,6 +16,49 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Sessions;
 
 public sealed class UserQuestionTests {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task DirectQuestionFreezesWorkingTimeUntilAnswered(bool background) {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var followUp = Signal();
+    var finish = Signal();
+    int requests = 0;
+    using var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) switch {
+      1 => ToolBatch(token, new FunctionCallContent("ask", "ask_user", new Dictionary<string, object?> {
+        ["question"] = "Which option?", ["choices"] = new[] { "A", "B" }, ["background"] = background
+      })),
+      2 when background => Complete(token),
+      _ => Paused(followUp, finish, token)
+    });
+    await using var manager = new SessionManager(store, _ => client);
+    PrimarySession primary = await manager.CreatePrimaryAsync();
+    var parked = Signal();
+    using IDisposable subscription = await primary.SubscribeAsync(change => {
+      if (change.Status == "waiting")
+        parked.TrySetResult();
+    }, watched: true);
+    UserMessageReceipt receipt = await primary.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "choose", TestLlmSelection.Default));
+    try {
+      PendingUserQuestion question = Assert.Single(await WaitForQuestionsAsync(primary, 1));
+      Assert.Equal(background, question.Background);
+      if (background)
+        await parked.Task.WaitAsync(TestTimeout);
+      SessionSnapshot waiting = await primary.ReadSnapshotAsync();
+      Assert.Equal(receipt.ExecutionId, waiting.UnsettledExecutionId);
+      Assert.Null(waiting.WorkingTime?.StartedAt);
+      Assert.NotNull(waiting.WorkingTime?.Breakdown);
+      Assert.Null(waiting.WorkingTime.Breakdown.Active);
+      Assert.True(await primary.AnswerUserQuestionAsync(question.Id, "A"));
+      await followUp.Task.WaitAsync(TestTimeout);
+      Assert.Equal("generation", (await primary.ReadSnapshotAsync()).WorkingTime?.Breakdown?.Active?.Kind);
+    } finally {
+      finish.TrySetResult();
+      await manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
+    }
+  }
+
   [Fact]
   public async Task PrimaryHasPendingQuestionsUntilEachSettles() {
     using var database = new TemporaryDatabase();

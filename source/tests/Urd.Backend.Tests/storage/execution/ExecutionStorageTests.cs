@@ -10,6 +10,52 @@ namespace Urd.Backend.Tests.Storage;
 
 public sealed class ExecutionStorageTests {
   [Fact]
+  public void WorkingTimeCheckpointSettlesAtomicallyAndSurvivesReopen() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid(), run = Guid.NewGuid();
+    var checkpoint = new WorkingTimeCheckpoint(120, [
+        new(SessionWorkingTimeCategory.Model, null, null, 70),
+        new(SessionWorkingTimeCategory.Tools, null, true, 50)]);
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(session);
+      store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, run);
+      database.Execute("""
+        CREATE TRIGGER reject_working_time BEFORE UPDATE OF completed_working_ms ON sessions
+        BEGIN SELECT RAISE(ABORT, 'test rollback'); END;
+        """);
+      Assert.Throws<SqliteException>(() => store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
+          canStartQueuedInput: false, checkpoint));
+      Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM session_working_time_buckets;")); // raw-sql: bucket insert rolls back with settlement
+      database.Execute("DROP TRIGGER reject_working_time;");
+      Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
+          canStartQueuedInput: false, checkpoint).Result);
+      Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
+          canStartQueuedInput: false, checkpoint).Result);
+    }
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    SessionWorkingTime time = reopened.Snapshots.ReadPersisted(session).WorkingTime!;
+    Assert.Equal(120, time.CompletedMilliseconds);
+    Assert.Equal(checkpoint.Buckets, time.Breakdown!.Completed);
+    Assert.False(time.HasUnknownDuration);
+  }
+
+  [Fact]
+  public void DrainedCheckpointIsNotCountedTwice() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid();
+    var identity = new ExecutionIdentity(session, run, 0);
+    store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, run);
+    Assert.NotNull(store.Executions.RequestInterrupt(identity, shuttingDown: false));
+    var checkpoint = new WorkingTimeCheckpoint(90, [new(SessionWorkingTimeCategory.Tools, "read", false, 90)]);
+    store.Executions.FinishInterrupt(identity, checkpoint);
+    store.Executions.FinishInterrupt(identity, checkpoint);
+    SessionWorkingTime time = store.Snapshots.ReadPersisted(session).WorkingTime!;
+    Assert.Equal(90, time.CompletedMilliseconds);
+    Assert.Equal(checkpoint.Buckets, time.Breakdown!.Completed);
+  }
+
+  [Fact]
   public void AdmissionRollsBackReceiptAndExecutionTogetherOnCommitFailure() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);

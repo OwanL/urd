@@ -298,11 +298,14 @@ initial state and live updates. Changes coalesce per session; if more arrive dur
 snapshot/history read, the client performs a trailing read rather than overlapping reads.
 Later `status` events update tabs when execution status, the published title, or the presence of
 pending user questions changes, even for unwatched tabs. Question text is not included.
-Each watched `change` carries cumulative `structureVersion`, `questionsVersion`, and
+Each watched `change` carries cumulative `structureVersion`, `snapshotVersion`, `questionsVersion`, and
 `transcriptRemovalVersion` watermarks, so coalescing cannot hide a change to the
-transcript/snapshot or question list, or a removal of transcript rows. The removal watermark
+transcript, snapshot or question list, or a removal of transcript rows. `snapshotVersion`
+advances for every structural change and for snapshot-only changes such as working-time phase
+transitions, but not for a pure tail append. These watermarks are scoped to the server boot and
+replayed on registration. The removal watermark
 advances only when provisional transcript entries are actually removed, not for appends or
-weight changes. It is scoped to the server boot and replayed on registration. Question
+weight changes. Question
 reads do not depend on the status boolean: adding or removing a question advances its watermark
 even if other questions remain pending. Registration replay forces a fresh read of both.
 

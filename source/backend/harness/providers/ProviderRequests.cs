@@ -73,7 +73,12 @@ internal sealed class ProviderRequests(
       cancellationToken.ThrowIfCancellationRequested();
       if (owner?.WaitForResume is not { } waitForResume)
         throw paused.Failure;
-      await waitForResume(paused.Cause, owner.Purpose, cancellationToken);
+      owner.ObserveProviderWait?.Invoke(ProviderWaitReason.ManualPause);
+      try {
+        await waitForResume(paused.Cause, owner.Purpose, cancellationToken);
+      } finally {
+        owner.ObserveProviderWait?.Invoke(null);
+      }
     }
   }
 
@@ -100,7 +105,8 @@ internal sealed class ProviderRequests(
         try {
           attempt = await health.EnterAsync(context.SessionId, previousFailure is not null ? attemptNumber + 1 : null,
               previousFailure?.RetrySocketOnHttps == true,
-              previousFailure?.Failure == ProviderFailure.RateLimited ? publishRetry : null, token);
+              previousFailure?.Failure == ProviderFailure.RateLimited ? publishRetry : null, token,
+              context.ObserveProviderWait);
         } catch (ProviderHealth.InvalidatedException) {
           continue;
         } catch (ProviderHealth.OutageException outage) {

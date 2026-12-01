@@ -83,7 +83,10 @@ public sealed class SessionStopTests {
     Assert.Null(workingTime.StartedAt);
     Assert.False(workingTime.HasUnknownDuration);
     Assert.Equal(StopStatus.Requested, (await fixture.Session.RequestStopAsync(executionId)).Status);
-    Assert.Equal(workingTime, (await fixture.Session.ReadSnapshotAsync()).WorkingTime);
+    var afterStop = Assert.IsType<SessionWorkingTime>((await fixture.Session.ReadSnapshotAsync()).WorkingTime);
+    Assert.Equal(workingTime with { Breakdown = null }, afterStop with { Breakdown = null });
+    Assert.Equal(workingTime.Breakdown?.Active, afterStop.Breakdown?.Active);
+    Assert.Equal<SessionWorkingTimeBucket>(workingTime.Breakdown?.Completed ?? [], afterStop.Breakdown?.Completed ?? []);
     Assert.Equal(new StopReceipt(executionId, StopStatus.Settled, ExecutionOutcome.Cancelled),
         await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout));
   }

@@ -159,7 +159,8 @@ public abstract partial class SessionBase {
   // Cancellation has drained, including pending subagent calls. Only now can Send or Continue
   // acquire a new driver for the same execution, or Stop durably end the saved tree.
   internal void FinishInterruptDrain(SessionExecutionDriver execution) {
-    bool removed = WriteToStore(() => store.Executions.FinishInterrupt(execution.Identity));
+    WorkingTimeCheckpoint? checkpoint = execution.WorkingTime?.Finish();
+    bool removed = WriteToStore(() => store.Executions.FinishInterrupt(execution.Identity, checkpoint));
     Questions.FinishExecution(failedConversation: false);
     execution.Release();
     activeExecution.ReleaseInterruptedDriver(execution.ExecutionId);

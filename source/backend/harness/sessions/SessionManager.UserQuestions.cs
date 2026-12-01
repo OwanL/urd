@@ -15,7 +15,7 @@ public sealed partial class SessionManager {
         ?? throw new InvalidOperationException("Only an open primary session can use ask_user. Subagents must use ask_agent."),
         cancellation);
     return await primary.AskUserAsync(question, context, answers, caller.Background, cancellation,
-        () => NotifyAttention(AttentionKind.Question));
+        () => NotifyAttention(AttentionKind.Question), caller);
   }
 
   // Caller holds the registry lock.

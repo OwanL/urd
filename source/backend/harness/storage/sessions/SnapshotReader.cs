@@ -151,7 +151,7 @@ internal sealed class SnapshotReader {
         var view = new SubagentView(child.Revision, live, child.Title, child.Parent,
             selection?.ModelId, selection is null ? null : PrepassDetailsReader.ReadReasoningEffort(selection),
             selection?.ContextWindow, ReadContextUsage(transaction, sessionId, child.Revision, latest, selection),
-            ReadWorkingTime(transaction, sessionId, startedAt), AdmissionFenced: true);
+            ReadWorkingTime(transaction, sessionId, startedAt, includeBreakdown: false), AdmissionFenced: true);
         return ((SubagentView?)view, unsettled, stopping);
       });
 
@@ -256,11 +256,24 @@ internal sealed class SnapshotReader {
     return default;
   }
 
-  private SessionWorkingTime ReadWorkingTime(SqliteTransaction transaction, Guid sessionId, DateTimeOffset? startedAt) =>
-      database.QuerySingleOrDefault(transaction, """
+  private SessionWorkingTime ReadWorkingTime(SqliteTransaction transaction, Guid sessionId, DateTimeOffset? startedAt,
+      bool includeBreakdown = true) {
+    SessionWorkingTime time = database.QuerySingleOrDefault(transaction, """
         SELECT completed_working_ms, working_time_incomplete FROM sessions WHERE session_id = $session;
         """, row => new SessionWorkingTime(row.Long("completed_working_ms"), startedAt, row.Bool("working_time_incomplete")),
           ("$session", sessionId)) ?? throw new KeyNotFoundException($"Session {sessionId} does not exist.");
+    if (!includeBreakdown || database.Scalar<int>(transaction,
+        "SELECT kind FROM sessions WHERE session_id = $session;", ("$session", sessionId)) != (int)SessionKind.Primary)
+      return time;
+
+    var buckets = WorkingTimeBuckets.Read(database, transaction, sessionId).ToList();
+    long unattributed = time.CompletedMilliseconds - buckets.Sum(bucket => bucket.Milliseconds);
+    if (unattributed < 0)
+      throw new InvalidDataException("Stored working-time buckets exceed the completed total.");
+    if (unattributed > 0)
+      buckets.Add(new(SessionWorkingTimeCategory.Unattributed, null, null, unattributed));
+    return buckets.Count == 0 ? time : time with { Breakdown = new(buckets, Active: null) };
+  }
 
   private SessionExecutionResult? ReadLastSettlement(SqliteTransaction transaction, Guid sessionId) =>
       database.QuerySingleOrDefault(transaction, SnapshotSettlementSql,

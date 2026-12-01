@@ -16,24 +16,28 @@ internal sealed class SessionToolExecution {
   private readonly PendingToolCalls pendingToolCalls; // Shared registry; only this execution's entries are managed here.
   private readonly CancellationToken stopToken; // Borrowed; SessionExecution owns cancellation and disposal.
   private readonly bool supportsImages;
+  private readonly ToolCatalog catalog;
+  private readonly SessionWorkingTimer? timing;
   private int runningBackgroundTools;
 
   internal SessionToolExecution(SessionBase session, SessionExecutionRecorder recorder,
       IReadOnlyList<AgentTool> tools, PendingToolCalls pendingToolCalls, bool supportsImages,
-      CancellationToken stopToken) {
+      ToolCatalog catalog, SessionWorkingTimer? timing, CancellationToken stopToken) {
     this.session = session;
     this.recorder = recorder;
     this.tools = tools;
     this.pendingToolCalls = pendingToolCalls;
     this.stopToken = stopToken;
     this.supportsImages = supportsImages;
+    this.catalog = catalog;
+    this.timing = timing;
   }
 
   internal void AddRemoteTools(IReadOnlyList<AgentTool> remote) => tools = [.. tools, .. remote];
 
   private Guid ExecutionId => recorder.Identity.ExecutionId;
   private bool IsStopping => stopToken.IsCancellationRequested;
-  internal bool HasRunningBackgroundTools => Volatile.Read(ref runningBackgroundTools) != 0;
+  internal bool HasRunningBackgroundTools => timing?.HasBackgroundTools ?? Volatile.Read(ref runningBackgroundTools) != 0;
   internal void CancelBackgroundTools() => pendingToolCalls.RequestCancelExecution(ExecutionId);
   internal Task JoinAsync() => pendingToolCalls.JoinExecutionAsync(ExecutionId);
 
@@ -112,12 +116,15 @@ internal sealed class SessionToolExecution {
   }
 
   private async Task RejoinForegroundAsync(RecoveredDelegation call, ModelBucket bucket) {
+    timing?.StartForeground(call.RequestId, call.CallId, SubagentTool.ToolName);
     try {
       await RejoinAsync(call, bucket, stopToken);
     } catch (Exception failure) {
       // A sibling may be paused indefinitely. Cancel the execution before joining all rejoins.
       await session.ReportToolOutcomeAsync(ExecutionId, failure);
       throw;
+    } finally {
+      timing?.FinishForeground(call.RequestId, call.CallId);
     }
   }
 
@@ -137,12 +144,15 @@ internal sealed class SessionToolExecution {
     // The registry is the only cancellation owner; linked-source callbacks would bypass its join.
     var cancellation = new CancellationTokenSource();
     var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    Interlocked.Increment(ref runningBackgroundTools);
+    if (timing is null)
+      Interlocked.Increment(ref runningBackgroundTools);
+    else
+      timing.StartBackground(requestId, call.CallId, ReadToolKind(call.Name));
     try {
       pendingToolCalls.Add(ExecutionId, requestId, call, completion.Task, cancellation,
           failure => session.ReportToolOutcomeAsync(ExecutionId, failure));
     } catch {
-      Interlocked.Decrement(ref runningBackgroundTools);
+      FinishBackgroundTool(requestId, call.CallId);
       cancellation.Dispose();
       throw;
     }
@@ -151,10 +161,11 @@ internal sealed class SessionToolExecution {
     if (IsStopping)
       CancelBackgroundTools();
     // Registration precedes invocation, including tools that finish synchronously.
-    _ = RunBackgroundToolAsync(run, completion, cancellation.Token);
+    _ = RunBackgroundToolAsync(requestId, call.CallId, run, completion, cancellation.Token);
   }
 
-  private async Task RunBackgroundToolAsync(Func<CancellationToken, Task> run, TaskCompletionSource completion,
+  private async Task RunBackgroundToolAsync(Guid requestId, string callId,
+      Func<CancellationToken, Task> run, TaskCompletionSource completion,
       CancellationToken cancellation) {
     Exception? failure = null;
     try {
@@ -164,7 +175,7 @@ internal sealed class SessionToolExecution {
     }
     // Update the wait predicate before signalling under the session gate. The registry
     // still owns this task and all callback cleanup, so settlement must join it outside the gate.
-    Interlocked.Decrement(ref runningBackgroundTools);
+    FinishBackgroundTool(requestId, callId);
     try {
       await session.ReportToolOutcomeAsync(ExecutionId, failure);
     } catch (Exception error) {
@@ -176,9 +187,28 @@ internal sealed class SessionToolExecution {
       completion.TrySetException(failure);
   }
 
+  private void FinishBackgroundTool(Guid requestId, string callId) {
+    if (timing is null)
+      Interlocked.Decrement(ref runningBackgroundTools);
+    else
+      timing.FinishBackground(requestId, callId);
+  }
+
+  private string ReadToolKind(string name) {
+    string capability = catalog.CapabilityName(name);
+    return capability switch {
+      "bash" or "read" or "write" or "edit" or "browser" or "web_read" or "web_search"
+          or "ask_user" or "ask_agent" or "answer_agent" or "list_agents" or SubagentTool.ToolName
+          or "list_pending_calls" or "cancel_pending_calls" => capability,
+      _ => "other"
+    };
+  }
+
   private async Task InvokeAndSaveToolAsync(Guid requestId, LlmToolCall call,
       IReadOnlyList<AIFunctionDeclaration> offeredDefinitions, bool runInBackground, ContextStamp? contextStamp,
       CancellationToken cancellation) {
+    if (!runInBackground)
+      timing?.StartForeground(requestId, call.CallId, ReadToolKind(call.Name));
     try {
       int reportedProgress = 0;
       Action<ToolOutput> reportProgress = output => {
@@ -197,6 +227,8 @@ internal sealed class SessionToolExecution {
       } finally {
         if (Volatile.Read(ref reportedProgress) != 0)
           recorder.ClearToolProgress(requestId, call.CallId);
+        if (!runInBackground)
+          timing?.FinishForeground(requestId, call.CallId);
       }
     } catch (Exception failure) {
       await session.ReportToolOutcomeAsync(ExecutionId, failure);

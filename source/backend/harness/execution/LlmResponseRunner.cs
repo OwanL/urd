@@ -18,7 +18,7 @@ internal static class LlmResponseRunner {
       Func<LlmResponseChunk, Task> saveChunkAsync,
       Func<string, string?, Task> recordToolCallAsync, Func<Task> retractPartialResponseAsync,
       CancellationToken cancellation, Func<LlmResponseChunk, Task>? saveReasoningAsync = null,
-      RequestContextEstimate? contextEstimate = null) {
+      RequestContextEstimate? contextEstimate = null, SessionWorkingTimer? timing = null) {
     using var requestStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     var writer = new LlmResponseWriter(requestId, saveChunkAsync, recordToolCallAsync);
     // Reasoning preview reuses the same bounded writer; its text runs are never tool-call
@@ -29,7 +29,7 @@ internal static class LlmResponseRunner {
     options.AdditionalProperties ??= new();
     options.AdditionalProperties[ProviderRequests.RetractPartialResponseProperty] = true;
     (Exception? failure, bool outputObserved) = await StreamAsync(
-        borrowedClient, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, cancellation);
+        borrowedClient, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, timing, cancellation);
     if (failure is ProviderOperationException && !cancellation.IsCancellationRequested) {
       try {
         await writer.FlushAsync();
@@ -44,13 +44,14 @@ internal static class LlmResponseRunner {
   private static async Task<(Exception? Failure, bool OutputObserved)> StreamAsync(IChatClient borrowedClient,
       IReadOnlyList<ChatMessage> messages, ChatOptions options, CancellationTokenSource requestStop,
       LlmResponseWriter writer, LlmResponseWriter? reasoningWriter, LlmResponseAccumulator response,
-      RequestContextEstimate? contextEstimate, CancellationToken cancellation) {
+      RequestContextEstimate? contextEstimate, SessionWorkingTimer? timing, CancellationToken cancellation) {
     IAsyncEnumerator<ChatResponseUpdate>? updates = null;
     Task<bool>? pendingRead = null;
     Exception? failure = null;
     bool outputObserved = false;
     try {
       cancellation.ThrowIfCancellationRequested();
+      timing?.SetModelPhase(ModelWorkingPhase.WaitingForResponse);
       updates = borrowedClient.GetStreamingResponseAsync(messages, options, requestStop.Token)
           .GetAsyncEnumerator(requestStop.Token);
 
@@ -60,13 +61,19 @@ internal static class LlmResponseRunner {
         cancellation.ThrowIfCancellationRequested();
         ChatResponseUpdate update = updates.Current;
         if (ProviderRequests.IsResponseRetraction(update)) {
-          // This loop alone reads or flushes response state. Reset before pulling another update.
+          // Retract the discarded attempt before beginning the replacement response wait.
+          timing?.SetModelPhase(null);
           await response.RetractAsync();
           if (contextEstimate is not null)
             await contextEstimate.ResetOutputAsync();
           outputObserved = false;
+          timing?.SetModelPhase(ModelWorkingPhase.WaitingForResponse);
           continue;
         }
+        if (update.FinishReason is not null)
+          timing?.SetModelPhase(null);
+        else if (timing is not null && ReadModelPhase(update) is { } phase)
+          timing.ObserveModelPhase(phase);
         outputObserved |= update.Contents.Any(content => content is not UsageContent);
         await response.AddUpdateAsync(update);
         if (contextEstimate is not null)
@@ -74,14 +81,31 @@ internal static class LlmResponseRunner {
       }
 
       pendingRead = null;
+      timing?.SetModelPhase(null);
       cancellation.ThrowIfCancellationRequested();
       await response.FinishAsync();
     } catch (Exception exception) {
+      timing?.SetModelPhase(null);
       failure = exception;
     }
 
     await CancelAndCloseResponseAsync(requestStop, pendingRead, updates, failure);
     return (failure, outputObserved);
+  }
+
+  private static ModelWorkingPhase? ReadModelPhase(ChatResponseUpdate update) {
+    for (int i = update.Contents.Count - 1; i >= 0; i--) {
+      switch (update.Contents[i]) {
+        case TextReasoningContent { Text.Length: > 0 }:
+          return ModelWorkingPhase.Reasoning;
+        case TextContent { Text.Length: > 0 }:
+          return ModelWorkingPhase.Generation;
+        case FunctionCallContent or DataContent:
+          return ModelWorkingPhase.Unclassified;
+      }
+    }
+    return update.AdditionalProperties?.ContainsKey(RequestContextEstimate.ToolArgumentDeltaProperty) == true
+        ? ModelWorkingPhase.Unclassified : null;
   }
 
   private static async Task<bool> WaitForUpdateAndFlushAsync(LlmResponseWriter writer,

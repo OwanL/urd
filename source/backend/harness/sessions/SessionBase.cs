@@ -34,6 +34,7 @@ public abstract partial class SessionBase {
   private TaskCompletionSource? closeCleanup;
   private bool needsAttention;
   private bool? hasAcceptedInput;
+  private int workingTimeHintQueued;
 
   private protected SessionBase(SessionRecord record, SessionKind kind, UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
       ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
@@ -43,7 +44,7 @@ public abstract partial class SessionBase {
     Kind = kind;
     SubagentDepth = subagentDepth;
     notifications = new SessionNotifications(Id);
-    status = new SessionStatus(record.HistoryRevision);
+    status = new SessionStatus(record.HistoryRevision, kind);
     pauses = store.Pauses.ReadNotices(Id);
     Transcript = new SessionTranscript(Id, store, sessionLock);
     HistoryRevision = record.HistoryRevision;
@@ -364,8 +365,9 @@ public abstract partial class SessionBase {
       activeExecution.Register(executionId, selection, compaction, firstRequest, compactionSkipReason, recovering);
 
   // Caller holds the session lock. Save before releasing resources or publishing settlement.
-  internal (SessionExecutionResult Saved, QueuedInputStart? Next) SaveSettlement(Guid executionId, ExecutionOutcome outcome) {
-    var (saved, next) = store.Executions.TryFinish(Id, executionId, outcome, canStartQueuedInput: CanStartWork);
+  internal (SessionExecutionResult Saved, QueuedInputStart? Next) SaveSettlement(Guid executionId,
+      ExecutionOutcome outcome, WorkingTimeCheckpoint? checkpoint) {
+    var (saved, next) = store.Executions.TryFinish(Id, executionId, outcome, canStartQueuedInput: CanStartWork, checkpoint);
     return (saved ?? throw new InvalidOperationException("The current execution could not be settled."), next);
   }
 
@@ -459,6 +461,21 @@ public abstract partial class SessionBase {
 
   // Read under the session lock alongside the rest of the tab metadata.
   protected virtual bool HasPendingUserQuestion => false;
+
+  // Timing transitions can occur under provider or tool gates. Queue one watched-state hint,
+  // shared by a burst of transitions; it owns neither execution work nor storage.
+  internal void HintWorkingTimeChanged() {
+    if (Interlocked.Exchange(ref workingTimeHintQueued, 1) == 0)
+      _ = PublishWorkingTimeHintAsync();
+  }
+
+  private async Task PublishWorkingTimeHintAsync() {
+    await Task.Delay(100);
+    using var _ = await sessionLock.AcquireAsync();
+    Interlocked.Exchange(ref workingTimeHintQueued, 0);
+    if (!closed && CurrentExecution?.WorkingTime is not null)
+      notifications.PublishSnapshotHint();
+  }
 
   // Caller holds the session lock.
   internal void PublishChange(string? publishedTitle = null, bool questionsChanged = false,

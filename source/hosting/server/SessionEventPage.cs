@@ -159,7 +159,8 @@ internal sealed class SessionEventPage : IDisposable {
         queue.Enqueue(new SessionSseEvent("change", change.SessionId,
             new {
               session = change.SessionId, boot, version = change.Version,
-              structureVersion = change.StructureVersion, questionsVersion = change.QuestionsVersion,
+              structureVersion = change.StructureVersion, snapshotVersion = change.SnapshotVersion,
+              questionsVersion = change.QuestionsVersion,
               transcriptRemovalVersion = change.TranscriptRemovalVersion, tailExtent = change.TailExtent
             }));
       }

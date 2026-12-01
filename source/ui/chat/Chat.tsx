@@ -76,6 +76,7 @@ interface ChatProps {
   refresh: number;
   browserRefresh: number;
   notice: string | null;
+  snapshotNotice?: string | null;
   transcriptRemoval: { readonly boot: string; readonly version: number } | null;
   questionsNotice: string | null;
   tailExtent: TranscriptTailExtent | null;
@@ -121,6 +122,7 @@ export function Chat({
   refresh,
   browserRefresh,
   notice,
+  snapshotNotice = notice,
   transcriptRemoval,
   questionsNotice,
   tailExtent,
@@ -161,7 +163,7 @@ export function Chat({
     chat.knownExecutionId,
     chat.pending?.status === "sending",
     observeSnapshot,
-    notice,
+    snapshotNotice,
     active && ready,
     transcript === undefined,
   );

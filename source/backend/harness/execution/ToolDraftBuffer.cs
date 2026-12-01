@@ -7,7 +7,7 @@ namespace Urd.Core.Execution;
 
 // Native updates supply previews only. The validated call path alone can reuse an entry ID.
 internal sealed class ToolDraftBuffer(Guid executionId, Guid requestId, Lock gate,
-    Action<ToolDraftUpdate, Func<ToolDraftUpdate>?> publish) : IDisposable {
+    Action<ToolDraftUpdate, Func<ToolDraftUpdate>?> publish, Action? observeDraft = null) : IDisposable {
   internal const string PropertyName = "urd.tool_draft_buffer";
   internal const int CallLimit = 16;
   // Oversized provider metadata is not retained by this display-only buffer.
@@ -50,6 +50,8 @@ internal sealed class ToolDraftBuffer(Guid executionId, Guid requestId, Lock gat
       }
       if (call.Promoted)
         return;
+      if (!complete)
+        observeDraft?.Invoke();
       if (IsDisplayIdentity(callId))
         call.Id ??= callId;
       if (IsDisplayIdentity(name))

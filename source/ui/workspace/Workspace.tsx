@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks"
 import { IconButton } from "../controls/IconButton.tsx";
 import { Settings } from "../settings/Settings.tsx";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
+import { noProviderHealth, providerWarningVisible } from "../providers/ProviderHealth.ts";
+import { ProviderHealthWarning } from "../providers/ProviderHealthWarning.tsx";
+import { useProviderHealth } from "../providers/useProviderHealth.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
 import { preferenceSaveBlocks, usePreferences } from "../preferences/usePreferences.ts";
 import type { SettingsTab } from "../settings/Settings.tsx";
@@ -226,6 +229,7 @@ export function Workspace({
   }, [tabs, isClosed]);
   const canPersist = workspace.access.canPersist();
   const connected = tabsReady && events.connected;
+  const providerHealth = useProviderHealth(providers, connected);
   const disconnected = navigation.error !== null || events.connectionState === "disconnected";
   const closeError = commandState.closeError;
   function closeTab(id: string) {
@@ -281,6 +285,9 @@ export function Workspace({
           }
           emptyFocusTarget={newChatButton}
         />
+        {providerWarningVisible(providerHealth) && (
+          <ProviderHealthWarning health={providerHealth} focusFallback={settingsAnchor} />
+        )}
         <IconButton
           buttonRef={newChatButton}
           icon="plus"
@@ -434,7 +441,7 @@ export function Workspace({
               connected={connected}
               unavailable={events.knownStatuses[id] === "unavailable"}
               closing={commandState.closing.has(id)}
-              sessionStatus={events.statuses[id]}
+              providerHealth={id === activeId && !inspected ? providerHealth : noProviderHealth}
               canPersist={canPersist}
               notice={
                 id === activeId

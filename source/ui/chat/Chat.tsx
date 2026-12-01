@@ -13,6 +13,8 @@ import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import { preferenceSaveBlocks } from "../preferences/usePreferences.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
+import type { ProviderHealth } from "../providers/ProviderHealth.ts";
+import { providerWaitRows } from "./ProviderWaitPresentation.ts";
 import { PendingInputQueue } from "./PendingInputQueue.tsx";
 import { deriveChatStatus, rateLimitRetryTime } from "./ChatStatus.ts";
 import { ChatStatusDisplay } from "./ChatStatusDisplay.tsx";
@@ -69,7 +71,7 @@ interface ChatProps {
   connected: boolean;
   unavailable: boolean;
   closing: boolean;
-  sessionStatus: string | undefined;
+  providerHealth: readonly ProviderHealth[];
   canPersist: boolean;
   refresh: number;
   browserRefresh: number;
@@ -114,6 +116,7 @@ export function Chat({
   connected,
   unavailable,
   closing,
+  providerHealth,
   canPersist,
   refresh,
   browserRefresh,
@@ -301,7 +304,23 @@ export function Chat({
   const imageBlocked = hasComposerImages && selection?.supportsImages === false;
   const tooManyImages = chat.draftImages.length > maxUserImages;
   const sendingBlocked = imageBlocked || tooManyImages || composerUploads.images.length > 0;
-  const composerSelection = state.selectedProviderUnavailable ? null : selection;
+  const paused = state.executionStatus === "paused";
+  const composerSelection = state.selectedProviderUnavailable && !paused ? null : selection;
+  const watching = active && visible && ready && notice !== null;
+  const retrying =
+    watching && (state.executionStatus === "running" || state.executionStatus === "compacting");
+  const providerWait = retrying ? providerWaitRows(providerHealth, sessionId, Date.now()) : [];
+  const canStop = ready && state.active && !snapshot?.requiresRecovery;
+  const stopRun = () => {
+    if (snapshot && canStop) void commands.stop(sessionId, snapshot, state.stopId);
+  };
+  const stopPaused =
+    paused && canStop && !chat.pending && !chat.pendingContinuation
+      ? () => {
+          composerInput.current?.focus({ preventScroll: true });
+          stopRun();
+        }
+      : undefined;
   const modelKey = composerSelection
     ? `${composerSelection.connection.id}/${composerSelection.modelId}`
     : null;
@@ -431,8 +450,11 @@ export function Chat({
             provisioning={provisioning}
             state={state}
             settlementError={snapshot?.lastSettlement?.error}
+            providerWait={providerWait}
+            pauses={paused ? (snapshot?.pauses ?? []) : []}
+            onStopPaused={stopPaused}
             rateLimitRetryTime={
-              active && visible && notice !== null
+              retrying
                 ? rateLimitRetryTime(state.executionStatus, snapshot?.rateLimitRetryAt)
                 : null
             }
@@ -572,12 +594,12 @@ export function Chat({
           !executionSettingsSaving
         }
         continuationAvailable={state.continuationAvailable}
-        working={Boolean(snapshot?.unsettledExecutionId)}
+        working={Boolean(snapshot?.unsettledExecutionId) && !paused}
         stopping={state.executionStatus === "stopping"}
-        canStop={ready && state.active && !snapshot?.requiresRecovery}
+        canStop={canStop}
         executionId={snapshot?.unsettledExecutionId ?? null}
         starting={
-          !snapshot?.unsettledExecutionId &&
+          (!snapshot?.unsettledExecutionId || paused) &&
           (state.executionStatus === "accepted" ||
             chat.pending?.status === "sending" ||
             chat.pendingContinuation?.status === "sending")
@@ -601,9 +623,7 @@ export function Chat({
           if (!workingDirectoryGate.current && !composerUploads.pending() && snapshot)
             void commands.continueSession(sessionId, snapshot, state.canContinue, defaultSelection);
         }}
-        onStop={() => {
-          if (snapshot && state.active) void commands.stop(sessionId, snapshot, state.stopId);
-        }}
+        onStop={stopRun}
         hasProviders={models.hasProviders}
         loadingModels={models.loading}
         refreshingModels={models.refreshing}

@@ -2,6 +2,7 @@ export type IconName =
   | "send"
   | "more"
   | "stop"
+  | "pause"
   | "plus"
   | "close"
   | "chevron"
@@ -31,6 +32,7 @@ const paths: Record<IconName, string> = {
   send: "m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   stop: "M6 6h12v12H6Z",
+  pause: "M9 5v14m6-14v14",
   plus: "M12 5v14M5 12h14",
   close: "m6 6 12 12M6 18 18 6",
   chevron: "m6 9 6 6 6-6",

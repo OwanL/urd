@@ -1,0 +1,55 @@
+.icon-button.provider-health-warning {
+  color: var(--warning);
+  background: #211e18;
+  border: 1px solid #40362a;
+}
+
+.icon-button.provider-health-warning:hover,
+.icon-button.provider-health-warning[aria-expanded="true"] {
+  background: #32291c;
+}
+
+.provider-health-warning .icon,
+.provider-health-title .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.provider-health-popover {
+  --popover-max-width: 23rem;
+  width: 23rem;
+  padding: 12px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.provider-health-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.provider-health-list,
+.provider-health-sessions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.provider-health-list > li {
+  padding-top: 8px;
+}
+
+.provider-health-list > li + li {
+  margin-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.provider-health-affected,
+.provider-health-available {
+  color: var(--text-secondary);
+}

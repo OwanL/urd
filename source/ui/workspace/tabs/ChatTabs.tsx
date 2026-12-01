@@ -18,6 +18,7 @@ const statusLabels: Record<string, string> = {
   running: "Running",
   waiting: "Waiting for tools",
   compacting: "Compacting",
+  paused: "Paused",
   idle: "Idle",
   failed: "Failed",
   fenced: "New messages blocked",
@@ -239,22 +240,26 @@ export function ChatTabs({
                 : null;
         const indicatorStatus =
           status === "updates-paused" &&
-          ["failed", "fenced", "needs-attention", "faulted-can-close"].includes(knownStatus ?? "")
+          ["paused", "failed", "fenced", "needs-attention", "faulted-can-close"].includes(
+            knownStatus ?? "",
+          )
             ? knownStatus
             : status;
         const indicator =
-          indicatorStatus === "failed" || indicatorStatus === "faulted-can-close"
-            ? "!"
-            : indicatorStatus === "fenced"
-              ? "⊘"
-              : indicatorStatus === "needs-attention"
-                ? "?"
-                : indicatorStatus &&
-                    !busy &&
-                    indicatorStatus !== "idle" &&
-                    indicatorStatus !== "updates-paused"
-                  ? "?"
-                  : null;
+          indicatorStatus === "paused" ? (
+            <Icon name="pause" />
+          ) : indicatorStatus === "failed" || indicatorStatus === "faulted-can-close" ? (
+            "!"
+          ) : indicatorStatus === "fenced" ? (
+            "⊘"
+          ) : indicatorStatus === "needs-attention" ? (
+            "?"
+          ) : indicatorStatus &&
+            !busy &&
+            indicatorStatus !== "idle" &&
+            indicatorStatus !== "updates-paused" ? (
+            "?"
+          ) : null;
         const tabLabel = [
           title,
           pinned ? "Pinned" : null,
@@ -353,7 +358,7 @@ export function ChatTabs({
           >
             {pinned ? (
               <Tooltip
-                content={title}
+                content={indicatorStatus === "paused" ? `${title} · ${statusLabel}` : title}
                 placement="below"
                 disabled={
                   dragging || (target?.rootId === id && target.explicit) || context?.id === id

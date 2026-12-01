@@ -97,6 +97,37 @@ void test("rate limit status follows execution precedence and remains truthful a
   );
 });
 
+void test("paused chat uses its saved selection until the run ends", () => {
+  const paused = snapshot({
+    unsettledExecutionId: executionId,
+    canContinue: true,
+    pauses: [{ reason: "interrupted", providerId: null, providerName: null, agentCount: 1 }],
+  });
+  const tracked = { ...chat, knownExecutionId: executionId };
+  const state = deriveChatStatus(tracked, paused, undefined, true, true);
+  assert.equal(state.executionStatus, "paused");
+  assert.equal(state.selection, latestSelection);
+  assert.equal(state.selectionLocked, true);
+  assert.equal(state.canContinue, true);
+  assert.equal(state.canSend, true);
+  assert.match(state.pausedModelMessage ?? "", /latest-model.*Stop it to change models/);
+
+  const disconnected = deriveChatStatus(
+    tracked,
+    paused,
+    undefined,
+    true,
+    true,
+    false,
+    null,
+    new Set(),
+  );
+  assert.equal(disconnected.selectedProviderUnavailable, true);
+  assert.equal(disconnected.canContinue, false);
+  assert.equal(disconnected.canSend, false);
+  assert.equal(deriveChatStatus(chat, snapshot(), undefined, true, true).selection, selection);
+});
+
 void test("an empty composer submits Continue only when explicitly eligible", () => {
   assert.deepEqual(composerSubmissionState("", false, true, true), {
     action: "continue",

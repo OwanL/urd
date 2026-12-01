@@ -10,6 +10,7 @@
   --focus-outline: 1px solid #858585;
   --focus-on-accent: var(--surface-input);
   --danger: #e4a099;
+  --warning: #d5b77d;
   font:
     13px/1.6 system-ui,
     sans-serif;

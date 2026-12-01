@@ -91,6 +91,16 @@
   color: var(--text-primary);
 }
 
+.tab-status.status-paused {
+  color: var(--warning);
+}
+
+.tab-status.status-paused > .icon {
+  width: 13px;
+  height: 13px;
+  vertical-align: middle;
+}
+
 .tab-end-slot {
   position: relative;
   flex: 0 0 27px;

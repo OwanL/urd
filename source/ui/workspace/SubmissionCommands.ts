@@ -12,7 +12,7 @@ import {
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import { submissionTextError } from "../sessions/inputs/UserMessageSubmission.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
-import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
+import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import type {
   ContinuationReceipt,
   ContinuationSubmission,
@@ -73,9 +73,10 @@ export class SubmissionCommands {
     )
       return;
     const latest = this.access.read().chats[id];
-    const selection = active
-      ? snapshot.latestLlmSelection
-      : idleChatSelection(latest, snapshot, defaultSelection);
+    const selection =
+      active || pausedExecutionId(snapshot)
+        ? snapshot.latestLlmSelection
+        : idleChatSelection(latest, snapshot, defaultSelection);
     if (
       !latest ||
       latest.pending ||
@@ -125,15 +126,18 @@ export class SubmissionCommands {
     defaultSelection: LlmSelection | null,
   ): Promise<void> {
     const latest = this.access.read().chats[id];
-    const selection = idleChatSelection(latest, snapshot, defaultSelection);
-    const expectedLastExecutionId = snapshot.lastSettlement?.executionId;
+    const pausedId = pausedExecutionId(snapshot);
+    const selection = pausedId
+      ? snapshot.latestLlmSelection
+      : idleChatSelection(latest, snapshot, defaultSelection);
+    const expectedLastExecutionId = pausedId ?? snapshot.lastSettlement?.executionId;
     if (
       !canContinue ||
       this.coordinator.executionSettingsSaving(id) ||
       !this.access.canPersist() ||
       snapshot.sessionId !== id ||
       snapshot.canContinue !== true ||
-      snapshot.unsettledExecutionId !== null ||
+      (snapshot.unsettledExecutionId !== null && !pausedId) ||
       snapshot.admissionFenced ||
       snapshot.stopRequested ||
       !expectedLastExecutionId ||
@@ -143,10 +147,10 @@ export class SubmissionCommands {
       latest.pendingContinuation ||
       latest.messageEdit ||
       latest.draftImages.length > 0 ||
-      latest.knownExecutionId ||
+      (latest.knownExecutionId && latest.knownExecutionId !== pausedId) ||
       this.coordinator.isStopping(id) ||
       this.coordinator.hasPendingInputRemoval(id) ||
-      this.coordinator.isCompacting(id)
+      (!pausedId && this.coordinator.isCompacting(id))
     )
       return;
 
@@ -157,7 +161,11 @@ export class SubmissionCommands {
       llmSelection: structuredClone(selection),
     };
     if (
-      !this.access.updateChat(id, (previous) => beginContinuation(previous, original), selection)
+      !this.access.updateChat(
+        id,
+        (previous) => beginContinuation(previous, original),
+        pausedId ? undefined : selection,
+      )
     ) {
       this.access.updateChat(id, (previous) =>
         previous.pendingContinuation

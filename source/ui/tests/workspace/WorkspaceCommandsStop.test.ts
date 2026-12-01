@@ -64,3 +64,27 @@ void test("a late Stop failure for an earlier execution cannot replace or block 
   third.resolve({ executionId: nextExecutionId, status: "requested", outcome: null });
   await retrySecond;
 });
+
+void test("interrupt Stop acknowledgement remains pending until the interrupted pause is observed", async () => {
+  const workspace = fixture();
+  const coordinator = commands(workspace.access, emptyClient());
+  const running = snapshot({ unsettledExecutionId: firstExecutionId });
+
+  await coordinator.stop(sessionId, running, undefined);
+  assert.deepEqual(coordinator.status.stopping[sessionId], {
+    executionId: firstExecutionId,
+    pending: true,
+    interrupting: true,
+    error: null,
+  });
+  coordinator.observeSnapshot({ ...running, stopRequested: true }, null);
+  assert.ok(coordinator.status.stopping[sessionId]);
+  coordinator.observeSnapshot(
+    {
+      ...running,
+      pauses: [{ reason: "interrupted", providerId: null, providerName: null, agentCount: 0 }],
+    },
+    null,
+  );
+  assert.equal(coordinator.status.stopping[sessionId], undefined);
+});

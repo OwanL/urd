@@ -73,7 +73,12 @@ public sealed class SessionStopTests {
       cleanupRelease.TrySetResult();
     }
 
-    await EndInterruptedExecutionAsync(fixture.Session, executionId, settlement);
+    SessionSnapshot paused = await WaitForPauseAsync(fixture.Session, executionId, settlement);
+    var workingTime = Assert.IsType<SessionWorkingTime>(paused.WorkingTime);
+    Assert.Null(workingTime.StartedAt);
+    Assert.False(workingTime.HasUnknownDuration);
+    Assert.Equal(StopStatus.Requested, (await fixture.Session.RequestStopAsync(executionId)).Status);
+    Assert.Equal(workingTime, (await fixture.Session.ReadSnapshotAsync()).WorkingTime);
     Assert.Equal(new StopReceipt(executionId, StopStatus.Settled, ExecutionOutcome.Cancelled),
         await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout));
   }
@@ -165,6 +170,41 @@ public sealed class SessionStopTests {
     Assert.Equal(new[] { "first", "second" }, results.Select(result => result.CallId));
     Assert.All(results, result => Assert.Contains("interrupted; may or may not have run", result.Result!.ToString(),
         StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task RetainedSendAndContinueReceiptsDoNotResumeASecondPause() {
+    var firstRequest = Signal();
+    var secondRequest = Signal();
+    var remainPending = Signal();
+    int calls = 0;
+    var client = new ScriptedChatClient(token => Paused(
+        Interlocked.Increment(ref calls) == 1 ? firstRequest : secondRequest, remainPending, token));
+    await using var fixture = new ExecutionFixture(client);
+    var session = fixture.Session;
+    var send = new UserMessageSubmission(Guid.NewGuid(), 0, "pause twice", TestLlmSelection.Default);
+    UserMessageReceipt original = await session.SubmitUserMessageAsync(send);
+    Guid run = Assert.IsType<Guid>(original.ExecutionId);
+    await firstRequest.Task.WaitAsync(TestTimeout);
+    Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
+    await WaitForPauseAsync(session, run);
+
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default);
+    ContinuationReceipt continued = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
+    Assert.Equal(run, continued.ExecutionId);
+    await secondRequest.Task.WaitAsync(TestTimeout);
+    Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
+    await WaitForPauseAsync(session, run);
+
+    Assert.Equal(original, await session.SubmitUserMessageAsync(send));
+    Assert.Equal(continued, await session.ContinueAsync(resume));
+    Assert.Equal(original, await session.ReadUserMessageReceiptAsync(send.SubmissionId));
+    Assert.Equal(continued, await session.ReadContinuationReceiptAsync(resume.OperationId));
+    SessionSnapshot stillPaused = await session.ReadSnapshotAsync();
+    Assert.True(stillPaused.CanContinue);
+    Assert.Equal(run, stillPaused.UnsettledExecutionId);
+    Assert.Equal(PauseReason.Interrupted, Assert.Single(stillPaused.Pauses!).Reason);
+    Assert.Equal(2, client.Calls);
   }
 
   [Theory]

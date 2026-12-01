@@ -86,8 +86,9 @@ bounded descendants. Fresh Send and Continue wait for the drain (they are refuse
 repeating Stop during the drain acknowledges the same intent. If the tree is already paused, Stop
 ends it and retires queued input without changing the original receipts. A cold paused tree can
 be cancelled without starting a driver; other unowned unresolved work is unavailable, not
-fictitiously settled. No late child admission or silent detachment. Failed intent persistence
-still triggers local cancellation but not a durable acknowledgement.
+fictitiously settled. Child registration and assignment start are fenced against the entire live
+owning lineage. Failed intent persistence still triggers local cancellation but not a durable
+acknowledgement.
 
 Interrupt preserves committed tool outcomes. It records started calls without results as failed
 with `interrupted; may or may not have run`, except for pending delegations with saved child runs.
@@ -95,19 +96,23 @@ Processes intentionally left by previously completed shell calls are chat-owned 
 part of Interrupt; [process ownership](execution.md#file-and-shell-tools) defines their cleanup.
 Quota/billing and expired provider waits park only affected work, preserving the execution and its
 owning calls while healthy work can continue. A newly accepted primary prompt adds steering and
-resumes the same execution; Continue resumes without new input. Neither changes the saved model,
-and receipt replay does not resume a later pause. Children cannot resume independently.
+resumes the same execution; Continue resumes without new input. Send must match the saved model
+selection, including its reasoning settings. Continue uses the saved selection. Receipt replay does
+not resume a later pause, and children cannot resume independently.
 
 Host startup explicitly recovers interrupted runs under the data-directory lease, before admitting
 later work. Opening the store alone does not recover it. Saved trees stay paused until an explicit
-resume or terminal Stop. Other unfinished runs follow failure recovery. Recovery keeps committed
-history, distinguishes unstarted calls from unknown effects, and does not replay tools. A new
+resume or terminal Stop. A known interrupt-drain fault fences the tree from resume; it does not
+claim cleanup finished. Such trees and other unfinished runs follow failure recovery. Recovery
+keeps committed history, restores the saved preview for a retracted auxiliary response, and
+distinguishes unstarted calls from unknown effects without replaying tools. A new
 instruction neither verifies nor retries an old effect. Exact uncertain-effect resolution UI is open.
 
 Shutdown fences new work, interrupts and drains live trees without settling them, then cleans chat-owned shell survivors before
 the host disposes shared dependencies. It does not close saved chats. Repeated shutdown calls join
 one retained outcome; cancelling a caller's wait does not cancel shutdown. Reads and retained
-receipts remain available while draining; new input is refused. See
+receipts remain available while draining; new input is refused even on handles obtained before
+the shutdown fence. See
 [backend development](../development/backend.md) for source entrypoints and
 [testing](../development/testing.md) for current coverage.
 

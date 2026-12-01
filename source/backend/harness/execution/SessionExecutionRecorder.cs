@@ -18,7 +18,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   private readonly MarkdownImageImports.Observer imageImports = store.MarkdownImageImports.ObserveExecution(identity, session.WorkingDirectory);
   internal ExecutionIdentity Identity { get; } = identity;
   // Used by terminal writes only while holding the session guard.
-  internal bool IsSuspending => session.CurrentExecution!.IsSuspending;
+  internal bool HasInterruptIntent => session.CurrentExecution!.HasInterruptIntent;
 
   internal Task WaitForResumeAsync(PauseCause cause, string purpose, CancellationToken cancellation) =>
       session.WaitForResumeAsync(Identity, cause, purpose, cancellation);
@@ -143,7 +143,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   }
 
   internal Task<bool> CompleteRequestAsync(LlmRequestResult outcome, ToolDraftBuffer? drafts = null) =>
-    RecordChangeAsync(() => IsSuspending || store.LlmResponses.CompleteRequest(Identity, outcome),
+    RecordChangeAsync(() => HasInterruptIntent || store.LlmResponses.CompleteRequest(Identity, outcome),
       allowStopping: outcome.Outcome != ExecutionOutcome.Completed, afterSave: () => {
         session.CurrentExecution!.RetireContextEstimate();
         drafts?.Retire();
@@ -165,7 +165,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     RecordChangeAsync(() => store.Tools.TryStart(Identity, requestId, callId, runInBackground));
 
   internal Task<bool> CompleteToolAsync(Guid requestId, LlmToolResult result) =>
-    RecordChangeAsync(() => IsSuspending || store.Tools.Complete(Identity, requestId, result), allowStopping: true);
+    RecordChangeAsync(() => HasInterruptIntent || store.Tools.Complete(Identity, requestId, result), allowStopping: true);
 
   internal void ReportToolProgress(Guid requestId, string callId, ToolOutput output) =>
       session.PublishToolProgress(new(Identity.ExecutionId, requestId, callId, output.Text));

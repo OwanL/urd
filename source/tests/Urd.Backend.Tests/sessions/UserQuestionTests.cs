@@ -184,11 +184,12 @@ public sealed class UserQuestionTests {
         new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
     await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
     new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(connection.Id, "user-question-fixture")]);
-    await using var manager = new SessionManager(store, _ => client, modelSelector: new ModelSelector(providers));
+    using var owner = new LiveDelegationOwner();
+    await using var manager = new SessionManager(store, binding => owner.SelectClient(binding, client), modelSelector: new ModelSelector(providers));
     PrimarySession primary = await manager.CreatePrimaryAsync();
     using var cancellation = new CancellationTokenSource();
     ISubagentRunner runner = manager;
-    Task<SubagentRunResult> run = runner.RunSubagentAsync(Caller(store, manager, primary.Id, "spawn"),
+    Task<SubagentRunResult> run = runner.RunSubagentAsync(await owner.StartAsync(store, manager, primary, "spawn"),
         new("small", false, "Ask the user"), cancellation.Token);
     try {
       SubagentRunResult result = await run.WaitAsync(TestTimeout);

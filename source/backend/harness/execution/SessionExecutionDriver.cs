@@ -15,8 +15,10 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   internal ExecutionIdentity Identity => execution.Identity;
   internal SessionExecutionRecorder Recorder => execution.Recorder;
   internal Guid ExecutionId => Identity.ExecutionId;
-  internal bool IsSuspending { get; private set; }
-  internal void PrepareSuspend() => IsSuspending = true;
+  internal bool IsDrainingInterrupt => HasInterruptIntent && !InterruptDrainFailed;
+  internal bool HasInterruptIntent { get; private set; }
+  internal bool InterruptDrainFailed { get; private set; }
+  internal void BeginInterruptDrain() => HasInterruptIntent = true;
   internal bool IsStopping => execution.IsStopping;
   internal bool IsCompacting => execution.IsCompacting;
   internal bool IsManualCompaction => execution.IsManualCompaction;
@@ -90,6 +92,14 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
       // A save/cleanup fault fences immediately, but still owns every task and callback.
       Task stopCallbacks;
       using (await sessionLock.AcquireAsync()) {
+        if (IsDrainingInterrupt) {
+          InterruptDrainFailed = true;
+          try {
+            FenceFaultedInterrupt();
+          } catch (Exception fenceFailure) {
+            failure = new AggregateException(failure, fenceFailure);
+          }
+        }
         session.MarkNeedsAttention();
         stopCallbacks = StopAsync();
       }
@@ -118,6 +128,12 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
           session.PublishChange();
       }
     }
+  }
+
+  // Caller holds the session lock. Shutdown can retry a failed fence write before joining.
+  internal void FenceFaultedInterrupt() {
+    session.WriteToStore(() => store.Executions.FenceFaultedInterrupt(Identity));
+    session.RefreshPauses();
   }
 
   private async Task<LlmRequest?> AdvanceAsync(ExecutionOutcome outcome) {
@@ -160,8 +176,8 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
           // A late Stop must join its newly installed callback task too.
           settled = execution.StopCallbacks.IsCompletedSuccessfully;
           if (settled) {
-            if (IsSuspending) {
-              session.FinishSuspension(this);
+            if (IsDrainingInterrupt) {
+              session.FinishInterruptDrain(this);
               settlement.TrySetCanceled();
               return null;
             }

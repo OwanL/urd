@@ -208,7 +208,7 @@ public sealed class SubagentRunTests {
     await using var fixture = await SubagentRunFixture.OpenAsync(client, [sleeper]);
 
     ISubagentRunner runner = fixture.Manager;
-    Task<SubagentRunResult> run = runner.RunSubagentAsync(Caller(fixture),
+    Task<SubagentRunResult> run = runner.RunSubagentAsync(await fixture.StartOwnerAsync(),
         new("small", false, AssignmentTask), CancellationToken.None).WaitAsync(TestTimeout);
     try {
       await toolEntered.Task.WaitAsync(TestTimeout);
@@ -253,7 +253,7 @@ public sealed class SubagentRunTests {
     using var cancellation = new CancellationTokenSource();
 
     ISubagentRunner runner = fixture.Manager;
-    Task<SubagentRunResult> run = runner.RunSubagentAsync(Caller(fixture),
+    Task<SubagentRunResult> run = runner.RunSubagentAsync(await fixture.StartOwnerAsync(),
         new("small", false, AssignmentTask), cancellation.Token).WaitAsync(TestTimeout);
     try {
       await requestWaiting.Task.WaitAsync(TestTimeout);
@@ -296,7 +296,7 @@ public sealed class SubagentRunTests {
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
 
     ISubagentRunner runner = fixture.Manager;
-    Task<SubagentRunResult> run = runner.RunSubagentAsync(Caller(fixture),
+    Task<SubagentRunResult> run = runner.RunSubagentAsync(await fixture.StartOwnerAsync(),
         new("small", false, AssignmentTask), CancellationToken.None).WaitAsync(TestTimeout);
     try {
       await requestWaiting.Task.WaitAsync(TestTimeout);
@@ -350,7 +350,7 @@ public sealed class SubagentRunTests {
     AgentQuestions questions = fixture.Manager.Questions;
     var runs = new SubagentRuns(fixture.Store, new PreferenceManager(fixture.Store), fixture.Selector,
         questions, registry, CreateChild, _ => Task.CompletedTask);
-    HarnessToolContext caller = Caller(fixture);
+    HarnessToolContext caller = await fixture.StartOwnerAsync();
 
     await Assert.ThrowsAsync<ToolCleanupException>(() => runs.RunSubagentAsync(
         caller, new("small", false, AssignmentTask), CancellationToken.None).WaitAsync(TestTimeout));
@@ -1379,13 +1379,9 @@ public sealed class SubagentRunTests {
 
   private static async Task<SubagentRunResult> RunTaskAsync(SubagentRunFixture fixture, string task) {
     ISubagentRunner runner = fixture.Manager;
-    return await runner.RunSubagentAsync(Caller(fixture), new("small", false, task),
+    return await runner.RunSubagentAsync(await fixture.StartOwnerAsync(), new("small", false, task),
         CancellationToken.None);
   }
-
-  private static HarnessToolContext Caller(SubagentRunFixture fixture) =>
-      new(fixture.ParentSessionId, Guid.NewGuid(), "spawn",
-          new ToolSessionServices(fixture.Store.Sessions, fixture.Manager)) { RequestId = Guid.NewGuid() };
 
   private static async Task AssertOwnedChild(SubagentRunFixture fixture, Guid parentSessionId, Guid childSessionId,
       string owningCallId) {
@@ -1413,6 +1409,7 @@ public sealed class SubagentRunTests {
     private readonly UrdStore store;
     private readonly ProviderManager providers;
     private readonly ScriptedChatClient Client;
+    private readonly LiveDelegationOwner owner = new();
 
     internal SessionManager Manager { get; }
     internal ModelSelector Selector { get; }
@@ -1429,8 +1426,8 @@ public sealed class SubagentRunTests {
       Client = client;
       Selector = new ModelSelector(providers);
       Manager = tools is null
-          ? new SessionManager(store, _ => client, modelSelector: Selector)
-          : new SessionManager(store, _ => client, tools, DatabaseDirectory, Selector);
+          ? new SessionManager(store, connection => owner.SelectClient(connection, client), modelSelector: Selector)
+          : new SessionManager(store, connection => owner.SelectClient(connection, client), tools, DatabaseDirectory, Selector);
       ParentSessionId = store.Sessions.CreatePrimary(Guid.NewGuid(), DatabaseDirectory).Id;
     }
 
@@ -1446,6 +1443,9 @@ public sealed class SubagentRunTests {
       preferences.SetBucketModels(ModelBucket.Medium, [new(connection.Id, "gpt-5.10-terra")]);
       return fixture;
     }
+
+    internal async Task<HarnessToolContext> StartOwnerAsync() =>
+        await owner.StartAsync(store, Manager, await Manager.GetPrimaryAsync(ParentSessionId), "spawn");
 
     internal async Task<Guid> AddProviderAsync() {
       ProviderConnection connection = await providers.AddCustomAsync(
@@ -1463,6 +1463,7 @@ public sealed class SubagentRunTests {
         providers.Dispose();
         store.Dispose();
         Client.Dispose();
+        owner.Dispose();
         database.Dispose();
       }
     }

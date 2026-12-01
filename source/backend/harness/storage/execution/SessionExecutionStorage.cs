@@ -190,7 +190,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         ExecutionIdentity[] tree = ReadOwnedTree(transaction, sessionId, executionId, requirePause: true);
         if (tree.Length == 0)
           return new StopReceipt(executionId, StopStatus.Unavailable);
-        CancelSavedTree(transaction, tree);
+        CancelSavedTree(transaction, tree, checkpointed: true);
         return receipt;
       }
 
@@ -223,7 +223,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
   }
 
   private (SessionExecutionResult?, QueuedInputStart?) Finish(SqliteTransaction transaction, Guid sessionId, Guid executionId,
-      ExecutionOutcome driverOutcome, bool canStartQueuedInput, bool cancelSavedChildren = true) {
+      ExecutionOutcome driverOutcome, bool canStartQueuedInput, bool cancelSavedChildren = true, bool checkpointed = false) {
     RunFinishState? state = database.QuerySingleOrDefault(transaction, $"""
       SELECT r.outcome, r.stopping,
           (SELECT q.outcome FROM execution_requests q WHERE q.run_id = r.run_id
@@ -267,7 +267,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     auxiliaryConversations.Retire(transaction, executionId, settlement.Outcome);
     TimeSpan elapsed = settlement.StartedAt is { } startedAt
         ? DateTimeOffset.UtcNow - startedAt : TimeSpan.Zero;
-    bool unknownDuration = settlement.StartedAt is null || elapsed < TimeSpan.Zero;
+    // A paused run's closed interval was already accounted for, including any known gaps.
+    bool unknownDuration = (!checkpointed && settlement.StartedAt is null) || elapsed < TimeSpan.Zero;
     long elapsedMilliseconds = elapsed > TimeSpan.Zero ? (long)elapsed.TotalMilliseconds : 0L;
     int updatedSessionCount = database.Execute(transaction, """
       UPDATE sessions SET completed_working_ms = completed_working_ms + $elapsed,
@@ -353,13 +354,43 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     return tree.Select(run => run.ExecutionId).ToHashSet();
   });
 
-  internal bool FinishInterrupt(ExecutionIdentity run) => database.Write(transaction =>
-      CheckpointPausedExecution(transaction, run, interrupted: true, restarting: false));
+  internal bool FinishInterrupt(ExecutionIdentity run) => database.Write(transaction => {
+    if (!database.Scalar<bool>(transaction, """
+        SELECT EXISTS (SELECT 1 FROM execution_pauses
+            WHERE run_id = $run AND reason = $reason);
+        """, ("$run", run.ExecutionId), ("$reason", (int)PauseReason.Interrupted)))
+      throw new InvalidOperationException("The execution's interrupt checkpoint was revoked.");
+    return CheckpointPausedExecution(transaction, run, interrupted: true, restarting: false);
+  });
 
-  private void CancelSavedTree(SqliteTransaction transaction, IEnumerable<ExecutionIdentity> tree) {
+  // Revoke the checkpoint without settling anything: cleanup may still be running or have
+  // failed. Startup will use ordinary unfinished-work recovery, not the paused ownership path.
+  internal void FenceFaultedInterrupt(ExecutionIdentity failed) => database.Write(transaction => {
+    ExecutionIdentity? primary = database.QuerySingleOrDefault<ExecutionIdentity?>(transaction, """
+      WITH RECURSIVE ancestors(session_id, parent_session_id) AS (
+          SELECT s.session_id, s.parent_session_id FROM sessions s JOIN execution_runs r ON r.session_id = s.session_id
+          WHERE s.session_id = $session AND r.run_id = $run AND r.history_revision = $revision AND r.outcome IS NULL
+          UNION ALL
+          SELECT s.session_id, s.parent_session_id FROM sessions s JOIN ancestors a ON a.parent_session_id = s.session_id
+      )
+      SELECT r.run_id, r.session_id, r.history_revision FROM ancestors a JOIN execution_runs r ON r.session_id = a.session_id
+      WHERE a.parent_session_id IS NULL AND r.outcome IS NULL AND r.queued_after_compaction IS NULL;
+      """, row => ReadIdentity(row), ExecutionSql.Parameters(failed));
+    if (primary is not { } root)
+      return false;
+
+    foreach (ExecutionIdentity owned in ReadOwnedTree(transaction, root.SessionId, root.ExecutionId))
+      database.Execute(transaction, """
+        UPDATE execution_runs SET stopping = 1, error = COALESCE(error, 'Interrupt drain failed.') WHERE run_id = $run;
+        """, ("$run", owned.ExecutionId));
+    database.Execute(transaction, "DELETE FROM execution_pauses WHERE primary_session_id = $primary;", ("$primary", root.SessionId));
+    return true;
+  });
+
+  private void CancelSavedTree(SqliteTransaction transaction, IEnumerable<ExecutionIdentity> tree, bool checkpointed = false) {
     foreach (ExecutionIdentity run in tree.Reverse()) {
       var (saved, _) = Finish(transaction, run.SessionId, run.ExecutionId, ExecutionOutcome.Cancelled,
-          canStartQueuedInput: false, cancelSavedChildren: false);
+          canStartQueuedInput: false, cancelSavedChildren: false, checkpointed: checkpointed);
       if (saved is not { Outcome: ExecutionOutcome.Cancelled })
         throw new InvalidOperationException("The saved execution could not be cancelled.");
     }

@@ -73,6 +73,9 @@ internal sealed class AgentQuestions {
       if (closed)
         return;
       delegations.Add(childId, owner);
+      // A rejoined child has the same ID, but its old mailbox and asks are finished.
+      if (mailboxes.TryGetValue(childId, out Mailbox? previous) && previous.Closed)
+        mailboxes.Remove(childId);
       if (IsBlocking(owner))
         BreakDelegationCycles(owner.SessionId, childId, rejected);
     }

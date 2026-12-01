@@ -48,14 +48,14 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     ContinuationReceipt? receipt;
     using (await sessionLock.AcquireAsync()) {
       session.ThrowIfClosed();
-      var (admission, _, resumed, recovery) = session.WriteToStore(() => store.Pauses.Admit(session.Id,
+      var (admission, _, resumed, recovery) = session.WriteToStore(() => session.DecideInputAdmission(open => store.Pauses.Admit(session.Id,
           session.CurrentExecution is not null, (transaction, cold, paused) => {
             SessionExecutionDriver? current = session.CurrentExecution;
             Guid? resumable = paused && current?.IsStopping != true ? current?.ExecutionId ?? cold?.Id : null;
             var decision = store.Continuations.Start(transaction, session.Id, session.HistoryRevision, submission,
-                session.CanStartWork && (current is null || resumable is not null), resumable);
+                open && session.CanStartWork && (current is null || resumable is not null), resumable);
             return (decision, decision?.New == true);
-          }));
+          })));
       if (admission is null)
         return null;
 
@@ -85,11 +85,11 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     UserMessageReceipt receipt;
     using (await sessionLock.AcquireAsync()) {
       session.ThrowIfClosed();
-      (receipt, bool newlyAccepted, bool resumed, var recovery) = session.WriteToStore(() => store.Pauses.Admit(session.Id,
+      (receipt, bool newlyAccepted, bool resumed, var recovery) = session.WriteToStore(() => session.DecideInputAdmission(open => store.Pauses.Admit(session.Id,
           session.CurrentExecution is not null, (transaction, cold, _) =>
               store.UserMessages.Submit(transaction, session.Id, session.HistoryRevision, submission,
-                  session.IsAcceptingWork && session.CurrentExecution?.IsSuspending != true,
-                  Guid.NewGuid(), session.CurrentExecution?.ExecutionId ?? cold?.Id)));
+                  open && session.IsAcceptingWork && session.CurrentExecution?.IsDrainingInterrupt != true,
+                  Guid.NewGuid(), session.CurrentExecution?.ExecutionId ?? cold?.Id))));
       if (receipt.Acceptance == MessageAcceptance.Accepted)
         session.MarkAcceptedInput();
 

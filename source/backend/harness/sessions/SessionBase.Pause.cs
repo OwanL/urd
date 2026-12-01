@@ -33,7 +33,7 @@ public abstract partial class SessionBase {
       await wait.Resume.Task.WaitAsync(cancellation);
     } finally {
       using (await sessionLock.AcquireAsync(CancellationToken.None)) {
-        WriteToStore(() => store.Pauses.Release(wait, CurrentExecution?.IsSuspending == true));
+        WriteToStore(() => store.Pauses.Release(wait, CurrentExecution?.IsDrainingInterrupt == true));
         RefreshPauses();
       }
       await PublishPrimaryPauseChangeAsync(wait.PrimaryId);
@@ -62,15 +62,32 @@ public abstract partial class SessionBase {
   // The root and all live descendants are guarded for the decision and cancellation signals.
   internal StopReceipt StopTree(Guid executionId, SessionBase[] tree) {
     ThrowIfClosed();
-    if (Kind == SessionKind.Primary && CurrentExecution is { } current && current.ExecutionId == executionId
-        && (current.IsSuspending || (!current.IsStopping && !needsAttention && !messageEditing.IsEditing
-            && InterruptTree(current, tree, shuttingDown: false))))
+    if (CurrentExecution is not { } current || current.ExecutionId != executionId)
+      return activeExecution.RequestTerminalStop(executionId);
+    if (current.InterruptDrainFailed)
+      return new(executionId, StopStatus.Unavailable);
+    if (current.IsDrainingInterrupt || (Kind == SessionKind.Primary && !current.IsStopping && !needsAttention
+        && !messageEditing.IsEditing && InterruptTree(current, tree, shuttingDown: false)))
       return new(executionId, StopStatus.Requested);
-    return activeExecution.RequestTerminalStop(executionId);
+
+    try {
+      return activeExecution.RequestTerminalStop(executionId);
+    } finally {
+      SignalTreeStop(tree.Skip(1));
+    }
   }
 
-  internal bool InterruptTreeForShutdown(SessionBase[] tree) => CurrentExecution is { IsStopping: false } current
-      && !needsAttention && !messageEditing.IsEditing && InterruptTree(current, tree, shuttingDown: true);
+  internal void InterruptTreeForShutdown(SessionBase[] tree) {
+    if (CurrentExecution is { IsStopping: false } current && !needsAttention && !messageEditing.IsEditing)
+      InterruptTree(current, tree, shuttingDown: true);
+  }
+
+  private static void SignalTreeStop(IEnumerable<SessionBase> tree) {
+    foreach (SessionBase session in tree) {
+      if (session.CurrentExecution is { } owned)
+        _ = owned.StopAsync();
+    }
+  }
 
   private bool InterruptTree(SessionExecutionDriver current, SessionBase[] tree, bool shuttingDown) {
     HashSet<Guid>? preserved;
@@ -78,7 +95,7 @@ public abstract partial class SessionBase {
       preserved = WriteToStore(() => store.Executions.RequestInterrupt(current.Identity, shuttingDown));
     } catch {
       // As with terminal Stop, a failed intent write must not prevent local cancellation.
-      _ = current.StopAsync();
+      SignalTreeStop(tree);
       throw;
     }
     if (preserved is null)
@@ -86,7 +103,7 @@ public abstract partial class SessionBase {
 
     foreach (SessionBase session in tree) {
       if (session.CurrentExecution is { } owned && preserved.Contains(owned.ExecutionId)) {
-        owned.PrepareSuspend();
+        owned.BeginInterruptDrain();
         _ = owned.StopAsync();
       }
     }
@@ -97,11 +114,11 @@ public abstract partial class SessionBase {
 
   // Cancellation has drained, including pending subagent calls. Only now can Send or Continue
   // acquire a new driver for the same execution, or Stop durably end the saved tree.
-  internal void FinishSuspension(SessionExecutionDriver execution) {
+  internal void FinishInterruptDrain(SessionExecutionDriver execution) {
     bool removed = WriteToStore(() => store.Executions.FinishInterrupt(execution.Identity));
     Questions.FinishExecution(failedConversation: false);
     execution.Release();
-    activeExecution.ClearSuspended(execution.ExecutionId);
+    activeExecution.ReleaseInterruptedDriver(execution.ExecutionId);
     notifications.ClearToolDrafts();
     completionPending = false;
     status.Update(store.Snapshots.ReadPersisted(Id), execution: null);
@@ -123,13 +140,13 @@ public abstract partial class SessionBase {
     RefreshPauses();
   }
 
-  internal async Task<SubagentSession?> WithRecoveredChildAdmissionAsync(ExecutionIdentity? owner,
-      Func<Task<SubagentSession?>> admit, CancellationToken cancellation) {
+  internal async Task<T?> WithChildOwnerAsync<T>(ExecutionIdentity? owner,
+      Func<Task<T?>> admit, CancellationToken cancellation) {
     using var _ = await sessionLock.AcquireAsync(cancellation);
-    if (CurrentExecution is { IsStopping: true } or { IsSuspending: true })
-      return null;
+    if (CurrentExecution is { IsStopping: true } or { IsDrainingInterrupt: true })
+      return default;
     if (!CanStartWork || CurrentExecution is not { } current || owner is { } expected && current.Identity != expected)
-      throw new InvalidOperationException("The owning execution cannot admit the recovered delegation.");
+      throw new InvalidOperationException("The owning execution cannot admit the delegation.");
     return await admit();
   }
 

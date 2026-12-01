@@ -36,11 +36,11 @@ public sealed class AgentRecipientsTests {
     });
     await using var fixture = await AgentFixture.OpenAsync(client, [echo]);
     ISubagentRunner runner = fixture.Manager;
-    Task<SubagentRunResult> run = runner.RunSubagentAsync(fixture.Caller(fixture.ParentSessionId, "spawn"),
+    Task<SubagentRunResult> run = runner.RunSubagentAsync(await fixture.StartOwnerAsync(),
         new("small", false, ChildTask), CancellationToken.None).WaitAsync(TestTimeout);
 
-    Guid childId = ChildId(fixture, "spawn");
     await childEntered.Task.WaitAsync(TestTimeout);
+    Guid childId = ChildId(fixture, "spawn");
     await fixture.WaitForFinalTitleAsync(childId);
     IAgentQuestions questions = fixture.Manager;
     HarnessToolContext caller = fixture.Caller(fixture.ParentSessionId, "ask-1");
@@ -96,11 +96,11 @@ public sealed class AgentRecipientsTests {
     });
     await using var fixture = await AgentFixture.OpenAsync(client, [echo]);
     ISubagentRunner runner = fixture.Manager;
-    Task<SubagentRunResult> run = runner.RunSubagentAsync(fixture.Caller(fixture.ParentSessionId, "spawn"),
+    Task<SubagentRunResult> run = runner.RunSubagentAsync(await fixture.StartOwnerAsync(),
         new("small", false, ChildTask), CancellationToken.None).WaitAsync(TestTimeout);
 
-    Guid childId = ChildId(fixture, "spawn");
     await childEntered.Task.WaitAsync(TestTimeout);
+    Guid childId = ChildId(fixture, "spawn");
     await fixture.WaitForFinalTitleAsync(childId);
     IAgentQuestions questions = fixture.Manager;
     Task<AgentQuestionResult> ask = questions.AskAgentAsync(fixture.Caller(fixture.ParentSessionId, "ask-1"),
@@ -217,6 +217,7 @@ public sealed class AgentRecipientsTests {
     private readonly TemporaryDatabase database = new();
     private readonly UrdStore store;
     private readonly ProviderManager providers;
+    private readonly LiveDelegationOwner owner = new();
 
     internal SessionManager Manager { get; }
     internal Guid ParentSessionId { get; }
@@ -230,8 +231,8 @@ public sealed class AgentRecipientsTests {
       providers = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"),
           new ScriptedOpenAIHandler(BucketCatalog, "application/json"));
       Manager = tools is null
-          ? new SessionManager(store, _ => client, modelSelector: new ModelSelector(providers))
-          : new SessionManager(store, _ => client, tools, DatabaseDirectory, new ModelSelector(providers));
+          ? new SessionManager(store, connection => owner.SelectClient(connection, client), modelSelector: new ModelSelector(providers))
+          : new SessionManager(store, connection => owner.SelectClient(connection, client), tools, DatabaseDirectory, new ModelSelector(providers));
       ParentSessionId = store.Sessions.CreatePrimary(Guid.NewGuid(), DatabaseDirectory).Id;
     }
 
@@ -246,6 +247,9 @@ public sealed class AgentRecipientsTests {
           [new(connection.Id, "recipients-fixture")]);
       return fixture;
     }
+
+    internal async Task<HarnessToolContext> StartOwnerAsync() =>
+        await owner.StartAsync(store, Manager, await Manager.GetPrimaryAsync(ParentSessionId), "spawn");
 
     internal HarnessToolContext Caller(Guid sessionId, string callId) =>
         new(sessionId, Guid.NewGuid(), callId, new ToolSessionServices(store.Sessions, Manager, Manager)) {
@@ -270,6 +274,7 @@ public sealed class AgentRecipientsTests {
       } finally {
         await providers.ShutdownAsync().WaitAsync(TestTimeout);
         providers.Dispose();
+        owner.Dispose();
         store.Dispose();
         database.Dispose();
       }

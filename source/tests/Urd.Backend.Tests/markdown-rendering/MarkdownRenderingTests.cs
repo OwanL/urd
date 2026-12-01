@@ -84,6 +84,19 @@ public sealed class MarkdownRenderingTests {
     Assert.Contains(values, v => v.Kind == MarkdownValueKind.Destination);
   }
 
+  [Theory]
+  [InlineData("é [**label**", "[", 4)]
+  [InlineData("é ![**label**", "![", 5)]
+  public void UnclosedLinkAndImageDelimitersRenderAsText(string source, string delimiter, int end) {
+    var index = MarkdownParser.Parse(source);
+    var pieces = Pieces(index);
+    Assert.Equal("é " + delimiter + "label", string.Concat(pieces.Select(p => p.Text)));
+    Assert.Contains(pieces, p => p.Text == delimiter && p.Kind == MarkdownTextKind.Text
+      && p.Mapping == MarkdownSourceMapping.Exact && p.Source == new MarkdownSourceRange(3, end));
+    Assert.Contains(Contexts(index), c => c.Kind == MarkdownElementKind.Strong);
+    Assert.DoesNotContain(Contexts(index), c => c.Kind is MarkdownElementKind.Link or MarkdownElementKind.Image);
+  }
+
   [Fact]
   public void LiteralHtmlCommentsAndDeferredImagesNeverBecomeResourceMetadata() {
     const string source = "<div>\n<script>bad()</script>\n<img src=x onerror=bad()>\n</div>\n\né😀<!-- comment --><b>x</b> ![**alt**](https://example.test/image)\n";

@@ -3,36 +3,45 @@ import type { ModelPickerOption } from "./ModelPicker.tsx";
 const priceFormat = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
+  minimumFractionDigits: 0,
   maximumFractionDigits: 6,
 });
 
-function formatPrice(price: number | null): string {
-  if (price === null || !Number.isFinite(price) || price < 0) return "Unknown";
-  if (price > 0 && price < 0.000001) return "< $0.000001";
-  return priceFormat.format(price);
+function Price({ value }: { value: number | null | undefined }) {
+  if (value == null || !Number.isFinite(value) || value < 0)
+    return (
+      <span role="img" aria-label="Unknown">
+        —
+      </span>
+    );
+  return <>{value > 0 && value < 0.000001 ? "< $0.000001" : priceFormat.format(value)}/M</>;
 }
 
 export function ModelDetails({ model }: { model: ModelPickerOption }) {
   return (
-    <>
-      <div class="model-picker-details-name">{model.modelLabel}</div>
-      <div class="model-picker-details-id">
-        {model.providerLabel} · {model.modelId}
-      </div>
-      <div class="model-picker-details-caption">Reference API prices / 1M tokens</div>
-      <dl>
+    <dl>
+      <div>
         <dt>Input</dt>
-        <dd>{formatPrice(model.inputPrice)}</dd>
-        <dt>Output</dt>
-        <dd>{formatPrice(model.outputPrice)}</dd>
-        <dt>Source</dt>
         <dd>
-          {model.priceSource || "Unknown"}
-          {model.priceSource && model.priceCapturedAt && ` (${model.priceCapturedAt.slice(0, 10)})`}
+          <Price value={model.inputPrice} />
         </dd>
-        <dt>Image input</dt>
-        <dd>{model.supportsImages ? "Supported" : "Not supported"}</dd>
-      </dl>
-    </>
+      </div>
+      <div>
+        <dt>Output</dt>
+        <dd>
+          <Price value={model.outputPrice} />
+        </dd>
+      </div>
+      <div>
+        <dt>Cache</dt>
+        <dd>
+          <Price value={model.cachePrice} />
+        </dd>
+      </div>
+      <div>
+        <dt>Images</dt>
+        <dd>{model.supportsImages ? "Yes" : "No"}</dd>
+      </div>
+    </dl>
   );
 }

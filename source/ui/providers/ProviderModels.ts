@@ -16,6 +16,7 @@ export interface ProviderModel {
 export interface ProviderModelPrice {
   readonly inputPerMillion: number | null;
   readonly outputPerMillion: number | null;
+  readonly cachedInputPerMillion?: number | null;
   readonly source: string;
   readonly capturedAt: string;
 }

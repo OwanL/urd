@@ -101,11 +101,17 @@ void test("reveals row details on hover and keyboard without inline controls", a
   await row.hover();
   await details.waitFor();
   await details.hover();
-  assert.match(
-    (await details.textContent()) ?? "",
-    /Reference API prices.*Input\$1\.00Output\$5\.00.*Fixture rates.*Image inputSupported/,
-  );
+  assert.equal(await details.textContent(), "Input$1/MOutput$5/MCache$0.1/MImagesYes");
   assert.equal(await selection().textContent(), "");
+
+  // Briefly enter a neighbor, then return to the current details before its 300ms reveal.
+  const neighbor = model(/Claude Haiku 4\.5, Provider One/);
+  await neighbor.hover();
+  await details.hover();
+  await page.waitForTimeout(350);
+  assert.equal(await details.getAttribute("aria-label"), "Model A details");
+  assert.equal(await details.textContent(), "Input$1/MOutput$5/MCache$0.1/MImagesYes");
+
   await page.keyboard.press("Escape");
   await details.waitFor({ state: "hidden" });
   assert.equal(await search().isVisible(), true);
@@ -113,15 +119,84 @@ void test("reveals row details on hover and keyboard without inline controls", a
   await search().fill("Provider Two");
   await search().press("End");
   await details.waitFor();
-  assert.match(
-    (await details.textContent()) ?? "",
-    /InputUnknownOutputUnknownSourceUnknownImage inputNot supported/,
-  );
+  assert.match((await details.textContent()) ?? "", /Input—Output—Cache—ImagesNo/);
   await page.keyboard.press("Escape");
   await details.waitFor({ state: "hidden" });
   assert.equal(await search().isVisible(), true);
   await page.keyboard.press("Escape");
   assert.equal(await search().count(), 0);
+});
+
+void test("keeps compact details connected to the row within narrow viewports", async () => {
+  await page.setViewportSize({ width: 320, height: 300 });
+  await page.goto(url());
+  await trigger().click();
+  const row = model(/Model A, Provider One/);
+  await row.hover();
+  const details = page.getByRole("dialog", { name: "Model A details" });
+  await details.waitFor();
+  await page.waitForTimeout(150);
+
+  const assertConnectedAndVisible = async () => {
+    const rowBounds = await row.boundingBox();
+    const detailsBounds = await details.boundingBox();
+    assert.ok(rowBounds && detailsBounds);
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    assert.ok(detailsBounds.x >= 0 && detailsBounds.x + detailsBounds.width <= viewport.width);
+    assert.ok(detailsBounds.y >= 0 && detailsBounds.y + detailsBounds.height <= viewport.height);
+    assert.ok(detailsBounds.height <= 90, "details remain compact");
+    const placement = await details.getAttribute("data-placement");
+    const panelGap =
+      placement === "below"
+        ? detailsBounds.y - (rowBounds.y + rowBounds.height)
+        : rowBounds.y - (detailsBounds.y + detailsBounds.height);
+    // The rotated 8px connector extends about 5.7px beyond the panel edge.
+    const rowGap = panelGap - 4 * Math.SQRT2;
+    assert.ok(
+      Math.abs(rowGap) <= 2,
+      `connector reaches the model row (gap ${rowGap}px, placement ${placement})`,
+    );
+    const arrowX = await details.locator(".model-picker-details-hover").evaluate((element) => {
+      const style = getComputedStyle(element, "::after");
+      return element.getBoundingClientRect().x + Number.parseFloat(style.left);
+    });
+    const rowCenter = rowBounds.x + rowBounds.width / 2;
+    assert.ok(
+      Math.abs(arrowX - rowCenter) <= 24,
+      `connector points at the model row (${arrowX} vs ${rowCenter})`,
+    );
+  };
+
+  await assertConnectedAndVisible();
+
+  // Crossing the small connector gap into the details panel must not close it.
+  const rowBounds = await row.boundingBox();
+  const detailsBounds = await details.boundingBox();
+  assert.ok(rowBounds && detailsBounds);
+  await page.mouse.move(rowBounds.x + rowBounds.width / 2, rowBounds.y + rowBounds.height / 2);
+  await page.mouse.move(
+    detailsBounds.x + detailsBounds.width / 2,
+    detailsBounds.y + detailsBounds.height / 2,
+  );
+  await page.waitForTimeout(300);
+  await details.waitFor({ state: "visible" });
+
+  await page.setViewportSize({ width: 360, height: 240 });
+  await assertConnectedAndVisible();
+
+  // A very short viewport constrains the surface without clipping its scrollable data.
+  await page.setViewportSize({ width: 360, height: 60 });
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const shortBounds = await details.boundingBox();
+  assert.ok(shortBounds && shortBounds.y >= 0 && shortBounds.y + shortBounds.height <= 60);
+  assert.equal(
+    await details
+      .locator(".model-picker-details-content")
+      .evaluate((element) => element.scrollHeight > element.clientHeight),
+    true,
+  );
 });
 
 void test("opens details and hide actions from the row context menu", async () => {

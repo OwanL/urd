@@ -106,7 +106,8 @@ public abstract partial class SessionBase {
   }
 
   private bool CanSnooze() {
-    if (!CanStartWork || CurrentExecution is not null || manualCompaction.QueuedId is not null || Questions.HasPending)
+    if (!CanStartWork || CurrentExecution is not null || manualCompaction.QueuedId is not null || Questions.HasPending
+        || store.Sessions.IsPendingPreparation(Id))
       return false;
 
     SessionSnapshot snapshot = ReadCurrentSnapshot();

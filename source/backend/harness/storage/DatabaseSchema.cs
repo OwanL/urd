@@ -4,7 +4,20 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 56;
+  private const int SchemaVersion = 57;
+
+  private const string SessionPreparationsSchema = """
+      CREATE TABLE session_preparations (
+          session_id TEXT PRIMARY KEY NOT NULL,
+          fingerprint BLOB CHECK (fingerprint IS NULL OR length(fingerprint) = 32)
+      ) STRICT;
+      -- A closed preparation retains its identity, not its settings or their fingerprint.
+      CREATE TRIGGER session_preparation_closed AFTER DELETE ON sessions
+      BEGIN UPDATE session_preparations SET fingerprint = NULL WHERE session_id = OLD.session_id; END;
+      CREATE TRIGGER session_preparation_id_reserved BEFORE INSERT ON sessions
+      WHEN EXISTS (SELECT 1 FROM session_preparations WHERE session_id = NEW.session_id)
+      BEGIN SELECT RAISE(ABORT, 'session ID reserved by preparation'); END;
+      """;
 
   private const string WorkingTimeBucketsTable = """
       CREATE TABLE session_working_time_buckets (
@@ -327,7 +340,8 @@ internal static class DatabaseSchema {
       PauseIndexes
     ],
     [54] = [AuxiliaryPreviewCheckpointTable],
-    [55] = [WorkingTimeBucketsTable]
+    [55] = [WorkingTimeBucketsTable],
+    [56] = [SessionPreparationsSchema]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -403,6 +417,7 @@ internal static class DatabaseSchema {
                   AND owning_call_id IS NOT NULL AND length(owning_call_id) > 0))
       ) STRICT;
       {{SessionTreeIndex}}
+      {{SessionPreparationsSchema}}
       {{WorkingTimeBucketsTable}}
       {{WorkspaceTabsSchema}}
       {{SnoozedSessionsIndex}}

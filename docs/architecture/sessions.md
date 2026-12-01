@@ -25,10 +25,10 @@ not selected.
   totals and marks an uncheckpointed interval unknown without estimating it. A cold resume starts
   measuring anew; ending a cold pause adds no time. A history edit preserves the totals, and closing
   the chat removes the breakdown. Saved-primary discovery is ID-only, newest-created first in
-  pages of up to 60, including empty and unsettled chats but not children. The opaque ordinal
-  cursor survives deletion of its boundary; later pages are not a frozen
-  multi-page snapshot. Discovery hydrates no handles and cannot reconcile a lost create
-  acknowledgement. See the [HTTP and event contracts](../development/server.md) and
+  pages of up to 60, including legacy empty and unsettled chats but excluding children and
+  unaccepted preparations. The opaque ordinal cursor survives deletion of its boundary; later
+  pages are not a frozen multi-page snapshot. Discovery hydrates no handles and cannot reconcile
+  a lost legacy create acknowledgement. See the [HTTP and event contracts](../development/server.md) and
   [transcript reads](../features/transcript.md).
 
 Conversation history is linear. Editing an earlier prompt replaces the suffix atomically under a
@@ -40,15 +40,28 @@ separate analytics recorder. Finished child transcripts are read-only, reachable
 call and retained with the containing chat unless removed by history replacement.
 
 Closing an idle chat is final: delete its conversation, tool and child history; clean up its owned
-processes and attachment references; retain only compact [usage summaries](../features/usage.md),
-not a readable or resumable archive. Keep still-referenced attachments/attribution as needed by
-other open chats. Closing a client or hiding a tab is not closing a chat. Idle-only **snooze**
+processes and attachment references; retain only compact [usage summaries](../features/usage.md)
+and, for a prepared chat, its closed identity. There is no readable or resumable archive. Keep
+still-referenced attachments/attribution as needed by other open chats. Closing a client or hiding a tab is not closing a chat. Idle-only **snooze**
 persists a deadline and preserves history; it releases session browser resources, and restore or
 expiry returns visibility without stealing focus or starting an AI turn. Pending questions, queued
 compaction, pending input or unsettled/fenced work make the chat ineligible. Failed browser cleanup
 must not silently strand the chat.
 
 ## Input and continuation
+
+New chat begins as a local untabbed draft; the host has no session until the first Send attempt
+prepares a primary under a client-chosen identity. Preparation freezes initial directory and
+provider scope, permits addressed settings and attachments, and starts no execution. It assigns
+no discovery ordinal. Its first Accepted human message atomically saves the input, run, receipt
+and discovery ordinal; only then do listing and the shared layout expose it to other clients.
+Refusal leaves it unlisted. Legacy create still produces a visible empty chat immediately.
+
+Lookup and an explicit retry of the original preparation can reconcile a lost acknowledgement,
+including after restart. A changed request under the same identity conflicts. Edits to the
+prepared session's settings are separate from the preparation identity. There is no automatic
+expiry; explicit closure deletes the prepared data and retains a GUID-only tombstone so a delayed
+retry cannot resurrect it.
 
 A Send has a submission ID, expected history revision, payload and model selection as applicable.
 Admission saves the decision and execution identity together, not an LLM result. Exact retries and

@@ -56,10 +56,11 @@ public sealed class ExecutionStorageTests {
   }
 
   [Fact]
-  public void AdmissionRollsBackReceiptAndExecutionTogetherOnCommitFailure() {
+  public void AdmissionRollsBackReceiptExecutionAndPreparationPromotionTogetherOnCommitFailure() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
-    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    Guid session = Guid.NewGuid();
+    Assert.Equal(SessionPreparationStatus.Prepared, store.Sessions.PreparePrimary(session, null, null, () => null));
     var submission = new UserMessageSubmission(Guid.NewGuid(), 0, "atomic input", TestLlmSelection.Default);
     Guid execution = Guid.NewGuid();
     database.Execute("""
@@ -73,10 +74,15 @@ public sealed class ExecutionStorageTests {
     Assert.Null(store.UserMessages.ReadReceipt(session, submission.SubmissionId));
     Assert.Empty(StoredSubmissions.Read(database));
     Assert.Empty(StoredExecutions.Read(database));
+    Assert.Equal(SessionPreparationStatus.Prepared, store.Sessions.ReadPreparation(session));
+    Assert.Empty(store.WorkspaceTabs.Read().Tabs);
 
     database.Execute("DROP TRIGGER fail_run;");
     var admitted = store.UserMessages.Submit(session, 0, submission, true, execution);
     Assert.True(admitted.NewlyAccepted);
+    Assert.True(admitted.Promoted);
+    Assert.Equal(SessionPreparationStatus.Visible, store.Sessions.ReadPreparation(session));
+    Assert.Equal(session, Assert.Single(store.WorkspaceTabs.Read().Tabs));
     Assert.Equal(execution, admitted.Receipt.ExecutionId);
     Assert.Equal(execution, Assert.Single(StoredExecutions.Read(database)).ExecutionId);
   }

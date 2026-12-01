@@ -10,7 +10,7 @@ using Urd.Core.Sessions;
 namespace Urd.Core.Storage;
 
 // Creates and reads durable session identities, creation order and history revisions.
-internal sealed class SessionStorage(Database database) {
+internal sealed partial class SessionStorage(Database database) {
   internal SessionRecord CreatePrimary(Guid sessionId, string? workingDirectory = null,
       IReadOnlyList<Guid>? subagentProviders = null) =>
       Create(sessionId, workingDirectory, SessionKind.Primary, null, null, null, subagentProviders);
@@ -30,18 +30,22 @@ internal sealed class SessionStorage(Database database) {
     if (sessionId == Guid.Empty)
       throw new ArgumentException("Session ID cannot be empty.", nameof(sessionId));
 
-    return database.Write(transaction => database.QuerySingleOrDefault(transaction, """
+    return database.Write(transaction => {
+      InsertSession(transaction, sessionId, workingDirectory, kind, parentSessionId, owningCallId, owningRequestId,
+          subagentProviders);
+      database.Execute(transaction, "INSERT INTO session_creation (session_id) VALUES ($id);", ("$id", sessionId));
+      return new SessionRecord(sessionId, 0, workingDirectory, kind, parentSessionId, owningCallId, owningRequestId, null);
+    });
+  }
+
+  private void InsertSession(SqliteTransaction transaction, Guid sessionId, string? workingDirectory, SessionKind kind,
+      Guid? parentSessionId, string? owningCallId, Guid? owningRequestId, IReadOnlyList<Guid>? subagentProviders) =>
+      database.Execute(transaction, """
         INSERT INTO sessions (session_id, history_revision, working_directory, kind, parent_session_id,
             owning_call_id, owning_request_id, subagent_providers_json)
         VALUES ($id, 0, $directory, $kind, $parent, $call, $request, $providers);
-        INSERT INTO session_creation (session_id) VALUES ($id);
-        SELECT session_id, history_revision, working_directory, kind, parent_session_id, owning_call_id,
-            owning_request_id, snoozed_until_ms
-        FROM sessions WHERE session_id = $id;
-        """, ReadRecord, ("$id", sessionId), ("$directory", workingDirectory), ("$kind", (int)kind),
-        ("$parent", parentSessionId), ("$call", owningCallId), ("$request", owningRequestId),
-        ("$providers", SerializeProviders(subagentProviders)))!);
-  }
+        """, ("$id", sessionId), ("$directory", workingDirectory), ("$kind", (int)kind), ("$parent", parentSessionId),
+        ("$call", owningCallId), ("$request", owningRequestId), ("$providers", SerializeProviders(subagentProviders)));
 
   internal SessionIdPage ListPrimaryIds(string? cursor) {
     long boundary = 0;

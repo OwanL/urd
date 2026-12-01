@@ -8,9 +8,9 @@ namespace Urd.Core.Storage;
 internal enum InputProvenance { Human, AgentQuestion, InheritedContext, AgentAssignment }
 
 // Retains idempotent message acceptances/refusals and submits each accepted message with its execution.
-internal sealed class UserMessageStorage(Database database) {
+internal sealed class UserMessageStorage(Database database, SessionStorage sessions) {
   private const int MaxImagesPerMessage = 8;
-  internal (UserMessageReceipt Receipt, bool NewlyAccepted) Submit(
+  internal (UserMessageReceipt Receipt, bool NewlyAccepted, bool Promoted) Submit(
       Guid sessionId, long historyRevision, UserMessageSubmission submission, bool accepting, Guid proposedExecutionId,
       Guid? activeExecutionId = null, InputProvenance provenance = InputProvenance.Human, Guid? senderSessionId = null) {
     ArgumentNullException.ThrowIfNull(submission);
@@ -18,13 +18,13 @@ internal sealed class UserMessageStorage(Database database) {
         accepting, proposedExecutionId, activeExecutionId, provenance, senderSessionId));
   }
 
-  internal (UserMessageReceipt Receipt, bool NewlyAccepted) Submit(SqliteTransaction transaction,
+  internal (UserMessageReceipt Receipt, bool NewlyAccepted, bool Promoted) Submit(SqliteTransaction transaction,
       Guid sessionId, long historyRevision, UserMessageSubmission submission, bool accepting, Guid proposedExecutionId,
       Guid? activeExecutionId = null, InputProvenance provenance = InputProvenance.Human, Guid? senderSessionId = null) {
     UserMessageReceipt? retained = ReadReceipt(sessionId, submission.SubmissionId, transaction);
     if (retained is not null) {
       EnsureSameSubmission(retained, submission);
-      return (retained, false);
+      return (retained, false, false);
     }
 
     Validate(sessionId, submission);
@@ -44,7 +44,7 @@ internal sealed class UserMessageStorage(Database database) {
     if (refusal is { } reason) {
       var refused = new UserMessageReceipt(sessionId, submission, MessageAcceptance.Refused, reason, null);
       InsertReceipt(transaction, refused);
-      return (refused, false);
+      return (refused, false, false);
     }
 
     Guid executionId = deliveryRun ?? proposedExecutionId;
@@ -72,7 +72,8 @@ internal sealed class UserMessageStorage(Database database) {
       """,
         ("$session", sessionId), ("$run", executionId), ("$input", submission.SubmissionId),
         ("$provenance", (int)provenance), ("$sender", senderSessionId));
-    return (accepted, true);
+    bool promoted = provenance == InputProvenance.Human && sessions.PromotePreparation(transaction, sessionId);
+    return (accepted, true, promoted);
   }
 
   // Writes one agent question into the request presenting it: an accepted decision on the run's own

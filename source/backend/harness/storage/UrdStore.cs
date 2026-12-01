@@ -31,7 +31,7 @@ public sealed class UrdStore : IDisposable {
     StartingContexts = new(database);
     Prepass = new(database);
     Compactions = new(database, toolResults);
-    UserMessages = new(database);
+    UserMessages = new(database, Sessions);
     Continuations = new(database, toolResults, Compactions);
     MessageEdits = new(database, UserMessages);
     LlmResponses = new(database);

@@ -399,6 +399,7 @@ public abstract partial class SessionBase {
   }
 
   internal void NotifyCompletion() => manager?.NotifyAttention(AttentionKind.Completion);
+  internal void NotifyDiscovery() => manager?.NotifyPrimaryPromoted(Id);
 
   private bool IsCurrentExecution(Guid executionId) => activeExecution.IsCurrent(executionId);
 

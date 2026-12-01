@@ -18,6 +18,8 @@ internal static class SessionRoutes {
             ? Results.Conflict() : null);
     routes.MapGet("", (Delegate)((HttpContext http) => ListAsync(http, sessions)));
     routes.MapPost("", (Delegate)((HttpContext http) => CreateAsync(http, sessions)));
+    routes.MapPut("/{sessionId}/preparation", (HttpContext http, Guid sessionId) => PrepareAsync(http, sessions, sessionId));
+    routes.MapGet("/{sessionId}/preparation", (HttpContext http, Guid sessionId) => ReadPreparationAsync(http, sessions, sessionId));
     routes.MapPost("/{sessionId}/close", (HttpContext http, Guid sessionId) => CloseAsync(http, sessions, sessionId));
     routes.MapPost("/{sessionId}/message-submissions", (HttpContext http, Guid sessionId) =>
         SubmitAsync(http, sessions, sessionId));
@@ -99,6 +101,33 @@ internal static class SessionRoutes {
 
     return Results.Created($"/api/sessions/{session.Id:D}/snapshot", new { sessionId = session.Id });
   }
+
+  private static async Task<IResult> PrepareAsync(HttpContext http, SessionManager sessions, Guid sessionId) {
+    if (sessionId == Guid.Empty)
+      return Results.BadRequest();
+    // The other session PUT uploads raw image bytes; JSON rules apply to this route only.
+    if (!HttpJson.TryPrepare(http.Request))
+      return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+    PreparationRequest? request = await http.Request.ReadFromJsonAsync<PreparationRequest>(http.RequestAborted);
+    if (request is null)
+      return Results.BadRequest();
+
+    // Disconnecting cannot undo a committed preparation; the same ID can be looked up or retried.
+    return PreparationResult(sessionId,
+        await sessions.PreparePrimaryAsync(sessionId, request.WorkingDirectory, request.ConnectionIds));
+  }
+
+  private static async Task<IResult> ReadPreparationAsync(HttpContext http, SessionManager sessions, Guid sessionId) =>
+      sessionId == Guid.Empty ? Results.BadRequest()
+          : PreparationResult(sessionId, await sessions.ReadPreparationAsync(sessionId, http.RequestAborted));
+
+  private static IResult PreparationResult(Guid sessionId, SessionPreparationStatus? status) => status switch {
+    SessionPreparationStatus.Prepared or SessionPreparationStatus.Visible => Results.Ok(new { sessionId, status }),
+    SessionPreparationStatus.Closed => Results.StatusCode(StatusCodes.Status410Gone),
+    SessionPreparationStatus.Conflict => Results.Conflict(),
+    null => Results.NotFound(),
+    _ => throw new InvalidOperationException("Unknown session preparation status.")
+  };
 
   private static async Task<IResult> CloseAsync(HttpContext http, SessionManager sessions, Guid sessionId) {
     if (sessionId == Guid.Empty)
@@ -242,6 +271,8 @@ internal static class SessionRoutes {
     return session is null ? Results.NotFound() : await operation(session);
   }
 
+  private sealed record PreparationRequest([property: JsonRequired] string? WorkingDirectory,
+      [property: JsonRequired] IReadOnlyList<Guid>? ConnectionIds);
   private sealed record StopRequest(StopAction? ExpectedAction);
   private sealed record WorkingDirectoryRequest(string? WorkingDirectory);
   private sealed record SubagentProvidersRequest([property: JsonRequired] IReadOnlyList<Guid>? ConnectionIds);

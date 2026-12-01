@@ -2,8 +2,7 @@ using Urd.Core.Sessions;
 
 namespace Urd.Server;
 
-// Owns the process-wide page limit, forwards session-creation hints and browser
-// provisioning notices to live pages.
+// Owns the process-wide page limit and forwards host-wide invalidations and notices to live pages.
 internal sealed class SessionEventHub : IDisposable {
   internal const int MaxPages = 128;
   private readonly object gate = new();
@@ -16,7 +15,7 @@ internal sealed class SessionEventHub : IDisposable {
     this.sessions = sessions;
     sessions.Attention += OnAttention;
     sessions.SessionCreated += OnSessionCreated;
-    sessions.SessionClosed += OnSessionClosed;
+    sessions.PrimarySessionClosed += OnPrimarySessionClosed;
     sessions.SessionSnoozeChanged += OnSessionSnoozeChanged;
     sessions.BrowserProvisioningChanged += OnBrowserProvisioningChanged;
     sessions.BrowserChanged += OnBrowserChanged;
@@ -65,10 +64,15 @@ internal sealed class SessionEventHub : IDisposable {
 
   private void OnSessionCreated(Guid sessionId) {
     Broadcast(new SessionSseEvent("session-created", sessionId, new { session = sessionId }));
-    WorkspaceTabsChanged();
+    InvalidateSessionList();
   }
 
-  private void OnSessionClosed(Guid _) => WorkspaceTabsChanged();
+  private void OnPrimarySessionClosed(Guid _) => InvalidateSessionList();
+
+  private void InvalidateSessionList() {
+    WorkspaceTabsChanged();
+    Broadcast(new SessionSseEvent("sessions-changed", null, new { }));
+  }
 
   internal void WorkspaceTabsChanged() => Broadcast(new SessionSseEvent("workspace-tabs-changed", null, new { }));
 
@@ -126,7 +130,7 @@ internal sealed class SessionEventHub : IDisposable {
 
     sessions.Attention -= OnAttention;
     sessions.SessionCreated -= OnSessionCreated;
-    sessions.SessionClosed -= OnSessionClosed;
+    sessions.PrimarySessionClosed -= OnPrimarySessionClosed;
     sessions.SessionSnoozeChanged -= OnSessionSnoozeChanged;
     sessions.BrowserProvisioningChanged -= OnBrowserProvisioningChanged;
     sessions.BrowserChanged -= OnBrowserChanged;

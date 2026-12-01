@@ -1,5 +1,4 @@
 import { render } from "preact";
-import { SessionClient } from "../../sessions/SessionClient.ts";
 import { useAttentionSounds } from "../../workspace/useAttentionSounds.ts";
 import { useSessionEvents } from "../../workspace/useSessionEvents.ts";
 import { emptyWorkspace } from "../../workspace/WorkspaceState.ts";
@@ -7,7 +6,6 @@ import type { WorkspaceCommandAccess } from "../../workspace/WorkspaceCommands.t
 
 const tab = "chat";
 const open = [tab];
-const client = new SessionClient(new URL(location.href));
 const access: WorkspaceCommandAccess = {
   read: emptyWorkspace,
   save: () => true,
@@ -55,17 +53,7 @@ window.fetch = async (input, init) => {
 
 function Fixture() {
   const sounds = useAttentionSounds();
-  const events = useSessionEvents(
-    client,
-    access,
-    noop,
-    isClosed,
-    true,
-    open,
-    tab,
-    noop,
-    sounds.play,
-  );
+  const events = useSessionEvents(access, noop, isClosed, true, open, tab, noop, sounds.play);
   return (
     <>
       <button type="button">Use Urd</button>

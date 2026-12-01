@@ -39,3 +39,18 @@ void test("session page enumeration discards a page completed after cancellation
 
   assert.deepEqual(await nextPage, { value: undefined, done: true });
 });
+
+void test("session page enumeration rejects a missing terminator instead of accepting a partial list", async () => {
+  const incomplete: SessionIdPage = { sessionIds: ["first"], nextCursor: null };
+  Reflect.deleteProperty(incomplete, "nextCursor");
+  const client = { list: () => Promise.resolve(incomplete) };
+  const pages = enumerateSessionPages(client, new AbortController().signal);
+  await assert.rejects(pages.next(), /invalid chat list page/);
+});
+
+void test("session page enumeration rejects a repeated continuation cursor", async () => {
+  const client = { list: () => Promise.resolve({ sessionIds: ["first"], nextCursor: "cursor" }) };
+  const pages = enumerateSessionPages(client, new AbortController().signal);
+  assert.equal((await pages.next()).done, false);
+  await assert.rejects(pages.next(), /invalid chat list page/);
+});

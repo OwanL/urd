@@ -356,18 +356,21 @@ drafts. The structural watermark survives coalescing with replacement output. A 
 removes the old rows and their content identities without changing the history revision. A
 missing position for a saved viewport anchor allows the browser to reopen at the latest row.
 
-`session-created` events are discovery hints, emitted at legacy creation or at a prepared chat's
-first Accepted Send, never for preparation alone. The host-wide `workspace-tabs-changed` event
-is a coalesced invalidation emitted after a committed layout change, discovery addition or closure. It carries
-`{}`; clients re-read the layout on invalidation and reconnect. Host-wide `attention` events carry only
+`session-created` hints are emitted at legacy creation or at a prepared chat's first Accepted
+Send, never for preparation alone. The host-wide `sessions-changed` event is a coalesced
+`{}` invalidation after a primary chat becomes visible or closes. It reaches every page,
+including those not registered for that chat. Clients reconcile membership from a complete
+saved-ID read. The separate host-wide `workspace-tabs-changed` event also carries `{}` and
+invalidates shared order and pins after a committed arrangement, discovery addition or closure.
+An arrangement alone does not invalidate membership. Host-wide `attention` events carry only
 `{kind: "question"}` when a primary question becomes pending or `{kind: "completion"}` when
 a primary conversation run completes successfully without more work starting immediately.
 They are live-only, not replayed on registration or reconnect, and pending events of the same kind
 may coalesce. A hidden page drops its session subscriptions but keeps the host-wide stream for
 chimes until the browser freezes or closes it. Heartbeats keep the stream active; an unacknowledged
 registration independently times out and reconnects with the latest open/watched set. Events are
-not durable history or message payloads. Reconnect performs saved-ID discovery again. The
-existing local API marker and gates apply.
+not durable history or message payloads. On reconnect, the browser rereads saved IDs and shared
+layout. The existing local API marker and gates apply.
 
 Current vocabulary: there are no legacy route/member aliases.
 A submission body is `{submissionId, expectedHistoryRevision, text, llmSelection}`.

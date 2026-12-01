@@ -189,17 +189,16 @@ export function Workspace({
   );
   const sounds = useAttentionSounds();
   const events = useSessionEvents(
-    sessions,
     workspace.access,
     navigation.forget,
     isClosed,
-    navigation.ready,
+    loaded !== null,
     tabs,
     activeId,
     requestSnoozeRefresh,
     sounds.play,
     tabSync.refresh,
-    newChat.draft.hidesSession,
+    navigation.membership,
   );
   const [inspection, setInspection] = useState<{
     rootId: string;
@@ -252,7 +251,12 @@ export function Workspace({
       newChat.input.current?.focus({ preventScroll: true });
   }, [showingNewChat, newChat.input]);
   const providerHealth = useProviderHealth(providers, connected);
-  const disconnected = navigation.error !== null || events.connectionState === "disconnected";
+  const disconnected = events.connectionState === "disconnected";
+  const connectionLabel = disconnected
+    ? "Disconnected from"
+    : events.connected
+      ? "Loading chats from"
+      : "Connecting to";
   const closeError = commandState.closeError;
   function closeTab(id: string) {
     const request = commands.close(id, connected ? events.statuses[id] : undefined, forgetClosed);
@@ -368,12 +372,12 @@ export function Workspace({
         }
       >
         <span>
-          {disconnected ? "Disconnected from" : "Connecting to"} {window.location.origin}.
+          {connectionLabel} {window.location.origin}.
           {disconnected && navigation.ready ? " Reconnecting…" : ""}
         </span>
-        {navigation.error && (
-          <button type="button" onClick={() => window.location.reload()}>
-            Retry connection
+        {!navigation.ready && navigation.error && (
+          <button type="button" onClick={navigation.membership.refresh}>
+            Retry loading chats
           </button>
         )}
         {!snoozed.ready && snoozed.error && (

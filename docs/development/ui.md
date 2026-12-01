@@ -240,8 +240,10 @@ gets a checkmark until opened; hovering or focusing a completed tab reveals Clos
 do not create false completion markers or add tab icons. Completion markers last for this page lifetime.
 A disconnected page shows its server address and reconnects automatically. Send waits for
 the live connection; New chat and unsent drafts remain available. Intentional background suspension is not
-reported as a connection failure. Initial discovery failure offers an explicit connection retry;
-uncertain commands are never replayed by reconnecting.
+reported as a connection failure. The chat list refreshes on host membership changes, focus and
+reconnect, independently of which chats receive live status. It retries temporary failures from
+startup onward and never removes a chat based on a partial read. Uncertain commands are never
+replayed by reconnecting.
 
 The close button and Delete request permanent closure without a dialog. If a run stopped but its
 final status could not be saved, closure is available only once the server confirms cleanup.
@@ -361,10 +363,11 @@ It does not implement storage recovery, navigation or catalog request lifecycles
 | Owner | Responsibility and lifetime |
 | --- | --- |
 | `usePersistedWorkspace` | Owns the current workspace and synchronous updates, draft/root persistence, storage failures and explicit recovery. Its stable command access reads the latest state; successful-load identity changes only on read recovery, not ordinary edits. |
-| `useWorkspaceNavigation` | Discovers the initial workspace after a successful read, applies deep links, opens tabs and synchronizes the URL. Null selection is the local New chat page. |
+| `useWorkspaceNavigation` | Applies complete chat-list reads without replacing local drafts or a surviving selection, resolves deep links, opens tabs and synchronizes the URL. Null selection is the local New chat page. |
+| `WorkspaceDiscovery` | Owns one paginated membership read at a time, coalesces invalidations and retries failed reads while visible. |
 | `WorkspaceTabSync` | Reads shared order and pins on startup and reconnect, previews and serializes local changes, and reconciles host invalidations and conflicts without writing client-local chat state. |
 | `useModelOptions` | Loads cached model options, starts automatic discovery at workspace startup and exposes recovery after a failure. `ModelOptions` orders option publication. |
-| `useSessionEvents` | Owns the page-lifetime event stream, saved-ID discovery, open/watched registrations and per-tab status/change notices. |
+| `useSessionEvents` | Owns the page-lifetime event stream, open/watched registrations and per-tab status/change notices. Routes membership invalidations and page lifecycle refreshes to discovery. |
 | `WorkspaceCommands` | Owns existing-chat Send/Continue journals and retries, receipt reconciliation, pending-input removal and Stop across conversation switches. |
 | `NewChatDraft` | Owns the browser-local draft and its first-Send journal, including preparation, upload, exact receipt reconciliation and promotion independent of navigation. |
 | `Chat` | Normal startup retains three recent chats, including the active chat; focused or selected views stay mounted beyond that limit, and other chats unmount. It composes snapshot observation, transcript, status and composer. Its snapshot hook owns cancellable reads, not command lifetime. |

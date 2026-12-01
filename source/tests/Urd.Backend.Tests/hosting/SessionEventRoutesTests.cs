@@ -44,11 +44,13 @@ public sealed class SessionEventRoutesTests {
     Assert.Equal(sessionId, announced.GetProperty("session").GetGuid());
     Assert.Single(announced.EnumerateObject());
     await ReadEventAsync(reader, "workspace-tabs-changed");
+    Assert.Empty((await ReadEventAsync(reader, "sessions-changed")).EnumerateObject());
     using HttpResponseMessage pinned = await RequestAsync(server.Client, HttpMethod.Post, "/api/workspace/tabs",
         JsonBody($"{{\"revision\":0,\"sessionId\":\"{sessionId:D}\",\"pinned\":true}}"));
     Assert.Equal(HttpStatusCode.OK, pinned.StatusCode);
     await ReadEventAsync(reader, "workspace-tabs-changed");
 
+    // The next frames must be registration state, not a session list invalidation for a pin.
     Guid missingId = Guid.NewGuid();
     using HttpResponseMessage registered = await UpdateAsync(server.Client, streamId,
         [missingId, sessionId], [missingId, sessionId]);
@@ -73,6 +75,19 @@ public sealed class SessionEventRoutesTests {
     Assert.Equal(HttpStatusCode.NoContent, unwatched.StatusCode);
     Assert.Equal(sessionId, (await ReadEventAsync(reader, "browser")).GetProperty("session").GetGuid());
     Assert.Equal("idle", (await ReadEventAsync(reader, "status")).GetProperty("status").GetString());
+
+    string closePath = $"/api/sessions/{sessionId}/close";
+    using HttpResponseMessage closed = await RequestAsync(server.Client, HttpMethod.Post, closePath, JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.NoContent, closed.StatusCode);
+    Assert.Equal("unavailable", (await ReadEventAsync(reader, "status")).GetProperty("status").GetString());
+    await ReadEventAsync(reader, "workspace-tabs-changed");
+    Assert.Empty((await ReadEventAsync(reader, "sessions-changed")).EnumerateObject());
+    using HttpResponseMessage listed = await RequestAsync(server.Client, HttpMethod.Get, "/api/sessions");
+    Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+    Assert.Empty((await listed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sessionIds").EnumerateArray());
+
+    using HttpResponseMessage alreadyClosed = await RequestAsync(server.Client, HttpMethod.Post, closePath, JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.NotFound, alreadyClosed.StatusCode);
     await AssertNoEventAsync(reader, TimeSpan.FromMilliseconds(200));
 
     stream.Dispose();

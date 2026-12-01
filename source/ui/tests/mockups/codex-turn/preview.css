@@ -1,0 +1,29 @@
+.codex-preview {
+  width: min(100%, 46rem);
+  margin-inline: auto;
+  border-inline: 1px solid var(--border-subtle);
+}
+
+.late-return-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.late-return-control select {
+  min-height: 28px;
+  padding-inline: 4px;
+  border: none;
+  border-radius: 4px;
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+@media (max-width: 40rem) {
+  .codex-preview {
+    border: 0;
+  }
+}

@@ -77,13 +77,18 @@ Paths below start with `/api/providers`:
 | GET `/sign-ins/{signInId}` | Attempt status |
 | POST `/sign-ins/{signInId}/cancel` | `{}` → final attempt status |
 | POST `/{id}/disconnect` | `{}` → `{connectionId, localCredentialsCleared, remoteRevocationConfirmed}` |
-| GET `/{id}/models` | Last successful catalog, including `refreshedAt`, or an empty unsampled catalog |
+| GET `/{id}/models` | Last successful catalog or an empty unsampled catalog, with `refreshedAt` and the `referenceCapturedAt` observed at the start of enrichment when known |
+| GET `/model-reference?since=…` | `{changed}` if the published Models.dev snapshot differs from the catalog read; omit `since` for a read without a reference snapshot |
 | POST `/{id}/models/refresh` | `{}` → fetched and saved catalog; 409 `catalogRefreshInProgress` if a refresh is already running for that connection. With `?waitForActive=true`, observe the active refresh for the current grant instead. |
 | GET `/{id}/bucket-suggestions` | `{connection, assignments:[{bucket,modelId}]}` from cached eligible catalog data |
 | POST `/{id}/bucket-suggestions` | Same exact payload → 204; 409 if stale, without mutation |
 | GET `/{id}/model-settings` | Saved per-model family/image-support records; no network request |
 | POST `/{id}/model-settings` | `{connectionId, modelId, family, supportsImages, contextWindow, familyExplicit}` → saved record |
 | POST `/{id}/model-tests` | `{modelId}` → response preview and available usage |
+
+The model-reference read observes an already-running Models.dev download if no newer snapshot
+is yet available. It returns after that attempt, never starts a download, and is independent of
+provider discovery. Clients can reread cached catalogs after publication without polling.
 
 A connection is `{id, name, route, api, endpoint, authentication}`. Custom `api` is
 `openAIResponses` or `openAIChatCompletions`; `authentication` is `apiKey` or `none`.

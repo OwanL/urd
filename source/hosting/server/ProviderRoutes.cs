@@ -21,6 +21,10 @@ internal static class ProviderRoutes {
         Results.Ok(await providers.ListAvailableAsync(http.RequestAborted))));
     routes.MapGet("/health", (Delegate)((HttpContext http) => ProviderHealthRead.ReadAsync(providers, store.Sessions,
         http.RequestAborted)));
+    routes.MapGet("/model-reference", async (HttpContext http, IHostApplicationLifetime lifetime, DateTimeOffset? since) => {
+      using var observation = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, lifetime.ApplicationStopping);
+      return Results.Ok(new { changed = await providers.ObserveModelReferenceAsync(since, observation.Token) });
+    });
     routes.MapPost("/openai", (Delegate)((HttpContext http) => AddAsync(http, providers.AddOpenAIAsync)));
     routes.MapPost("/chatgpt", (Delegate)((HttpContext http) => AddAsync(http, providers.AddChatGptAsync)));
     routes.MapPost("/github-copilot", (Delegate)((HttpContext http) => AddAsync(http, providers.AddGitHubCopilotAsync)));

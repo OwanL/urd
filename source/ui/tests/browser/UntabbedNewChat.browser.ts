@@ -51,6 +51,8 @@ void test("new chat stays local until an accepted first message, including while
     }
     if (path === "/api/sessions/snoozed")
       return route.fulfill({ json: { now: new Date().toISOString(), sessions: [] } });
+    if (path === "/api/providers/model-reference")
+      return route.fulfill({ json: { changed: false } });
     if (path === "/api/providers" || path === "/api/providers/available")
       return route.fulfill({ json: [connection] });
     if (path === `/api/providers/${connection.id}/model-settings`)

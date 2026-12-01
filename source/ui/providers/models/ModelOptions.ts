@@ -44,6 +44,7 @@ export interface ModelCatalogRead {
   options: ModelOption[] | null;
   providers: readonly ProviderConnection[] | null;
   successfulProviderIds: readonly string[];
+  referenceCapturedAt: string | null;
   error: unknown | null;
 }
 
@@ -71,17 +72,23 @@ export class ModelOptions {
             return { provider, catalog, options: mapModels(provider, catalog, settings) };
           } catch (error) {
             firstError ??= error;
-            return { provider, catalog: null, options: [] };
+            return null;
           }
         }),
       );
       if (signal.aborted) return canceledRead;
+      const successful = results.filter((result) => result !== null);
+      const stamp = successful[0]?.catalog.referenceCapturedAt ?? null;
       return {
-        options: results.flatMap(({ options }) => options),
+        options: successful.flatMap(({ options }) => options),
         providers,
-        successfulProviderIds: results
-          .filter(({ catalog }) => catalog !== null)
-          .map(({ provider }) => provider.id),
+        successfulProviderIds: successful.map(({ provider }) => provider.id),
+        // A mixed read may have missed a publication even if some catalogs saw it.
+        referenceCapturedAt: successful.every(
+          ({ catalog }) => catalog.referenceCapturedAt === stamp,
+        )
+          ? stamp
+          : null,
         error: firstError,
       };
     } catch (error) {
@@ -90,6 +97,7 @@ export class ModelOptions {
         options: null,
         providers,
         successfulProviderIds: [],
+        referenceCapturedAt: null,
         error,
       };
     }
@@ -100,6 +108,7 @@ const canceledRead: ModelCatalogRead = {
   options: null,
   providers: null,
   successfulProviderIds: [],
+  referenceCapturedAt: null,
   error: null,
 };
 

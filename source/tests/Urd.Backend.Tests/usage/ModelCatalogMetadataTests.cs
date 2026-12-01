@@ -89,6 +89,41 @@ public sealed class ModelCatalogMetadataTests {
     Assert.Equal(0, offline.Calls);
   }
 
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task ObservationWaitsForAnActiveAttemptOnlyAndCancellingAReaderDoesNotStopIt(bool publishes) {
+    using var profile = new TemporaryDatabase("urd-model-metadata-observe");
+    string path = Path.ChangeExtension(profile.Path, ".prices.json");
+    var entered = Signal();
+    var release = Signal();
+    using var feed = new ModelsDevFeed(async (_, token) => {
+      entered.TrySetResult();
+      await release.Task.WaitAsync(token);
+      if (!publishes) throw new HttpRequestException("offline");
+      return ChatCatalog;
+    });
+    var clock = new ManualProviderClock();
+    await using var catalog = new ModelPriceCatalog(path, feed, clock);
+    await entered.Task.WaitAsync(TestTimeout);
+
+    Task<bool> watching = catalog.ObserveMetadataAsync(null, CancellationToken.None);
+    Assert.False(watching.IsCompleted);
+    using var disconnected = new CancellationTokenSource();
+    Task<bool> abandoned = catalog.ObserveMetadataAsync(null, disconnected.Token);
+    await disconnected.CancelAsync();
+    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => abandoned);
+    Assert.False(watching.IsCompleted);
+    release.TrySetResult();
+    Assert.Equal(publishes, await watching.WaitAsync(TestTimeout));
+    Assert.Equal(publishes, await catalog.ObserveMetadataAsync(null, CancellationToken.None));
+    clock.Advance(TimeSpan.FromDays(2)); // The cache could now start another attempt if requested.
+    Task<bool> unchanged = catalog.ObserveMetadataAsync(catalog.MetadataCapturedAt, CancellationToken.None);
+    Assert.True(unchanged.IsCompletedSuccessfully);
+    Assert.False(await unchanged);
+    Assert.Equal(1, feed.Calls);
+  }
+
   private static ProviderConnection Connection(string endpoint, ProviderRoute route = ProviderRoute.Custom) =>
       new(Guid.NewGuid(), "fixture", route, LlmApi.OpenAIChatCompletions, new(endpoint), AuthenticationMethod.None);
 }

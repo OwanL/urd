@@ -72,6 +72,8 @@ for (const ending of ["continue", "stop"] as const) {
           return route.fulfill({ json: { sessionIds: [sessionId], nextCursor: null } });
         case "/api/sessions/snoozed":
           return route.fulfill({ json: { now: "2026-11-01T00:00:00Z", sessions: [] } });
+        case "/api/providers/model-reference":
+          return route.fulfill({ json: { changed: false } });
         case "/api/providers":
         case "/api/providers/available":
           return route.fulfill({ json: [selection.connection] });

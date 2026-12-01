@@ -94,6 +94,79 @@ void test("catalog reference pricing remains nullable in picker options", async 
   assert.equal(option?.priceCapturedAt, "2026-11-28T00:00:00Z");
 });
 
+void test("reference capture stamp requires exact unanimous successful catalog reads", async () => {
+  const providers = [firstConnection, secondConnection];
+  const scenarios: readonly {
+    name: string;
+    timestamps: readonly (string | null | undefined)[];
+    failedProviderId?: string;
+    failedSettingsProviderId?: string;
+    expected: string | null;
+  }[] = [
+    {
+      name: "identical non-null timestamp",
+      timestamps: ["2026-11-28T00:00:00Z", "2026-11-28T00:00:00Z"],
+      expected: "2026-11-28T00:00:00Z",
+    },
+    {
+      name: "mixed timestamps",
+      timestamps: ["2026-11-28T00:00:00Z", "2026-11-29T00:00:00Z"],
+      expected: null,
+    },
+    { name: "null timestamp", timestamps: [null, null], expected: null },
+    {
+      name: "a catalog read preceded the first metadata publication",
+      timestamps: [undefined, "2026-11-28T00:00:00Z"],
+      expected: null,
+    },
+    {
+      name: "failed provider is excluded from unanimity",
+      timestamps: ["2026-11-28T00:00:00Z", "2026-11-29T00:00:00Z"],
+      failedProviderId: secondConnection.id,
+      expected: "2026-11-28T00:00:00Z",
+    },
+    {
+      name: "settings read failure is excluded from successful catalogs",
+      timestamps: ["2026-11-28T00:00:00Z", "2026-11-29T00:00:00Z"],
+      failedSettingsProviderId: secondConnection.id,
+      expected: "2026-11-28T00:00:00Z",
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const result = await new ModelOptions({
+      listAvailable: async () => providers,
+      getModels: async (id) => {
+        if (id === scenario.failedProviderId) throw new Error("catalog unavailable");
+        const timestamp =
+          scenario.timestamps[providers.findIndex((provider) => provider.id === id)];
+        return {
+          connectionId: id,
+          refreshedAt: null,
+          ...(timestamp === undefined ? {} : { referenceCapturedAt: timestamp }),
+          models: [],
+        };
+      },
+      getModelSettings: async (id) => {
+        if (id === scenario.failedSettingsProviderId) throw new Error("settings unavailable");
+        return [];
+      },
+    }).readCached(new AbortController().signal);
+
+    assert.equal(result.referenceCapturedAt, scenario.expected, scenario.name);
+  }
+
+  const noSuccessfulProviders = await new ModelOptions({
+    listAvailable: async () => [firstConnection],
+    getModels: async () => {
+      throw new Error("catalog unavailable");
+    },
+    getModelSettings: async () => [],
+  }).readCached(new AbortController().signal);
+  assert.equal(noSuccessfulProviders.referenceCapturedAt, null);
+  assert.deepEqual(noSuccessfulProviders.successfulProviderIds, []);
+});
+
 void test("cached read failures preserve options loaded earlier for only the failed provider", async () => {
   const models = new ModelOptions({
     listAvailable: async () => [firstConnection, secondConnection],

@@ -60,6 +60,23 @@ public sealed class ModelPriceCatalog : IAsyncDisposable {
     return snapshot?.FindMetadata(connection, model, remoteModel);
   }
 
+  internal DateTimeOffset? MetadataCapturedAt => Volatile.Read(ref current)?.Data is { Metadata: not null } data
+      ? data.CapturedAt : null;
+
+  // Observe only work the cache already owns; a disconnected reader cannot cancel the download.
+  internal async Task<bool> ObserveMetadataAsync(DateTimeOffset? since, CancellationToken cancellationToken) {
+    Task? pending;
+    lock (gate) {
+      if (MetadataChangedSince(since)) return true;
+      pending = refresh;
+    }
+    if (pending is { IsCompleted: false })
+      await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
+    return MetadataChangedSince(since);
+  }
+
+  private bool MetadataChangedSince(DateTimeOffset? since) => MetadataCapturedAt is { } capturedAt && capturedAt != since;
+
   internal Task RefreshAsync() {
     lock (gate) {
       if (shutdown is not null) return Task.CompletedTask;

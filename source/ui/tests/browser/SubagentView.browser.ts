@@ -105,10 +105,10 @@ void test("a subagent view shows its own session details without allowing messag
   const context = page.getByRole("button", { name: "Context window: 8k/128k", exact: true });
   await context.waitFor({ timeout: 5_000 });
   const time = page.getByRole("button", { name: "Agent working time: 13h 57m, incomplete" });
-  assert.equal(await time.textContent({ timeout: 5_000 }), "13h 57m");
+  assert.equal(await time.textContent({ timeout: 5_000 }), "≥13h 57m");
   await time.hover();
   await page
-    .getByRole("tooltip")
+    .getByRole("dialog", { name: "Working time breakdown" })
     .getByText("Interrupted work has unknown duration.")
     .waitFor({ timeout: 5_000 });
   await cost.click();

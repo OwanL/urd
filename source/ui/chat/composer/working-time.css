@@ -1,0 +1,181 @@
+.working-time-control[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.popover.working-time-popover,
+.popover.working-time-detail {
+  padding: 10px 12px;
+  font-size: 11px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.working-time-popover {
+  width: 273px;
+}
+
+.working-time-detail {
+  width: var(--working-time-detail-width);
+}
+
+.working-time-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.working-time-heading h2 {
+  margin: 0;
+  font: inherit;
+}
+
+.working-time-heading > span {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+.working-time-strip {
+  display: flex;
+  gap: 2px;
+  height: 7px;
+  margin: 12px 0 8px;
+}
+
+.working-time-strip span {
+  flex-basis: 0;
+  min-width: 0;
+  border-radius: 1px;
+}
+
+.working-time-categories {
+  display: grid;
+  gap: 1px;
+  margin: 0 -6px -3px;
+  padding: 0;
+  list-style: none;
+}
+
+.working-time-categories:empty {
+  display: none;
+}
+
+.working-time-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 29px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  text-align: start;
+}
+
+span.working-time-row {
+  padding-inline-end: 23px;
+}
+
+button.working-time-row:hover,
+button.working-time-row[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.working-time-value {
+  margin-inline-start: auto;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.working-time-chevron {
+  width: 8px;
+  margin-inline-start: 3px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.working-time-swatch {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+}
+
+.working-time-parts {
+  display: grid;
+  gap: 9px;
+  margin: 10px 0 0;
+}
+
+.working-time-part {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.working-time-part dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.working-time-part dd {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.working-time-note {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.working-time-back {
+  display: none;
+  width: 28px;
+  height: 28px;
+  margin: -5px 0 -5px -5px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 16px;
+}
+
+.working-time-back:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.working-time-detail[data-placement="overlap"] .working-time-back {
+  display: inline-block;
+}
+
+/* Keep the summary's geometry for the return trip without leaving a second visible card. */
+.working-time-popover:has(.working-time-detail[data-placement="overlap"]) {
+  border-color: transparent;
+  background: transparent;
+  outline: none;
+}
+
+.working-time-popover:has(.working-time-detail[data-placement="overlap"]) .working-time-summary {
+  visibility: hidden;
+}
+
+@media (forced-colors: active) {
+  .working-time-strip span,
+  .working-time-swatch {
+    border: 1px solid CanvasText;
+  }
+}

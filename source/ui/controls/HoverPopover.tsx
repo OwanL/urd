@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { Popover } from "./Popover.tsx";
+import type { PopoverPlacement } from "./PopoverGeometry.ts";
 
 // Shared hover intent, deliberate activation and nested focus handling for interactive details.
 export function HoverPopover({
@@ -8,6 +9,7 @@ export function HoverPopover({
   surfaceLabel,
   class: className,
   surfaceClass = "hover-popover",
+  placement = "above",
   enabled = true,
   tabIndex,
   onReveal,
@@ -18,6 +20,7 @@ export function HoverPopover({
   surfaceLabel: string;
   class: string;
   surfaceClass?: string;
+  placement?: PopoverPlacement;
   enabled?: boolean;
   tabIndex?: number;
   onReveal?: () => void;
@@ -118,7 +121,7 @@ export function HoverPopover({
           id={id}
           class={surfaceClass}
           label={surfaceLabel}
-          placement="above"
+          placement={placement}
           autoFocus={pinned}
           onClose={close}
         >

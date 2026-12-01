@@ -1,0 +1,59 @@
+import { render } from "preact";
+import { useState } from "preact/hooks";
+import { WorkingTimeControl } from "../../chat/composer/WorkingTimeControl.tsx";
+import type { SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
+import "../../base.css";
+import "../../chat/composer/composer.css";
+
+const startedAt = new Date().toISOString();
+const live: SessionWorkingTime = {
+  completedMilliseconds: 753_000,
+  startedAt,
+  hasUnknownDuration: false,
+  breakdown: {
+    completed: [
+      { category: "model", kind: "waitingForResponse", milliseconds: 52_000 },
+      { category: "model", kind: "reasoning", milliseconds: 145_000 },
+      { category: "model", kind: "generation", milliseconds: 235_000 },
+      { category: "tools", kind: "bash", milliseconds: 112_000 },
+      { category: "tools", kind: "browser", milliseconds: 54_000 },
+      { category: "tools", kind: "read", milliseconds: 18_000 },
+      { category: "tools", kind: "edit", milliseconds: 12_000 },
+      { category: "tools", overlap: true, milliseconds: 12_000 },
+      { category: "backgroundWait", kind: "bash", milliseconds: 63_000 },
+      { category: "backgroundWait", kind: "browser", milliseconds: 32_000 },
+      { category: "retryWait", kind: "retryDelay", milliseconds: 18_000 },
+    ],
+    active: { category: "model", kind: "generation", startedAt },
+  },
+};
+
+function Fixture() {
+  const [mode, setMode] = useState("live");
+  const time =
+    mode === "legacy" || mode === "zero"
+      ? {
+          startedAt: null,
+          completedMilliseconds: mode === "legacy" ? 61_000 : 0,
+          hasUnknownDuration: true,
+        }
+      : live;
+  return (
+    <>
+      <label>
+        Snapshot{" "}
+        <select value={mode} onChange={(event) => setMode(event.currentTarget.value)}>
+          <option>live</option>
+          <option>fenced</option>
+          <option>legacy</option>
+          <option>zero</option>
+        </select>
+      </label>
+      <main style={{ position: "fixed", bottom: "24px", right: "24%" }}>
+        <WorkingTimeControl time={time} active visible fenced={mode === "fenced"} />
+      </main>
+    </>
+  );
+}
+
+render(<Fixture />, document.body);

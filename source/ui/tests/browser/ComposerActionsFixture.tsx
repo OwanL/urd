@@ -135,6 +135,7 @@ declare global {
 window.composerFixture = {
   update,
   reset: () => {
+    render(null, root);
     setAlwaysAnimate(false);
     state = { ...initial };
     calls = [];

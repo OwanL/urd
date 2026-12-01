@@ -2,6 +2,7 @@ import type { RefObject } from "preact";
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import { Composer } from "../../chat/composer/Composer.tsx";
+import { startMotionPreference } from "../../preferences/MotionPreference.ts";
 import "../../chat/composer/composer.css";
 
 const root = document.createElement("main");
@@ -11,9 +12,11 @@ document.head.insertAdjacentHTML(
   `<style>
     * { box-sizing: border-box; }
     body { margin: 0; font: 14px sans-serif; }
-    main { height: 600px; width: 100%; }
+    main { height: 100dvh; width: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
   </style>`,
 );
+
+startMotionPreference();
 
 const inputRef: RefObject<HTMLTextAreaElement | null> = { current: null };
 
@@ -41,13 +44,13 @@ function Fixture() {
       onReasoningChange={() => {}}
       selectionLocked={false}
       configurationPending={false}
-      canSend={false}
+      canSend={true}
       canContinue={false}
       continuationAvailable={false}
       working={false}
       stopping={false}
       canStop={false}
-      onSend={() => {}}
+      onSend={() => setText("")}
       onContinue={() => {}}
       onStop={() => {}}
     />

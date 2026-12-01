@@ -1,6 +1,6 @@
 import "../../controls/selector.css";
 import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useCallback, useRef } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import { ComposerAction, type ComposerActionState } from "./ComposerAction.tsx";
 import { composerSubmissionState } from "./ComposerSubmission.ts";
@@ -10,10 +10,7 @@ import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts
 import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
 import { ComposerControls } from "./ComposerControls.tsx";
 import { ReasoningPicker } from "./ReasoningPicker.tsx";
-
-// Native content sizing removes the per-keystroke measure-and-mutate cycle;
-// browsers without support keep the JS resize below.
-const fieldSizing = CSS.supports("field-sizing", "content");
+import { useComposerSizing } from "./useComposerSizing.ts";
 
 interface ComposerProps {
   input: RefObject<HTMLTextAreaElement | null>;
@@ -53,11 +50,6 @@ interface ComposerProps {
   browserLauncher?: ComponentChildren;
   subagentProviders?: ComponentChildren;
   indicators?: ComponentChildren;
-}
-
-function resizeInput(input: HTMLTextAreaElement) {
-  input.style.height = "0px";
-  input.style.height = `${input.scrollHeight}px`;
 }
 
 export function Composer({
@@ -132,24 +124,7 @@ export function Composer({
     else if (submission.action === "continue") onContinue();
   }
 
-  useLayoutEffect(() => {
-    const textarea = input.current;
-    if (!textarea || fieldSizing) return;
-    resizeInput(textarea);
-  }, [input, text]);
-
-  useEffect(() => {
-    const textarea = input.current;
-    if (!textarea || fieldSizing) return;
-    let width = textarea.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (textarea.clientWidth === width) return;
-      width = textarea.clientWidth;
-      resizeInput(textarea);
-    });
-    observer.observe(textarea);
-    return () => observer.disconnect();
-  }, [input]);
+  useComposerSizing(input, text);
 
   function send(event: TargetedKeyboardEvent<HTMLTextAreaElement>) {
     if (

@@ -22,8 +22,8 @@ void test("only an observed busy-to-idle transition marks an inactive session un
   // Idle registration snapshots, including reconnect handshakes, are not completions.
   activity = recordSessionStatus(emptySessionActivity, "idle-chat", "idle", null);
   assert.equal(activity.unread.has("idle-chat"), false);
-  activity = recordSessionStatus(activity, "idle-chat", "idle", null);
-  assert.equal(activity.unread.has("idle-chat"), false);
+  // A replay with nothing new should not trigger a workspace render on tab switch.
+  assert.equal(recordSessionStatus(activity, "idle-chat", "idle", null), activity);
 
   const disconnectedBusy = recordSessionStatus(
     emptySessionActivity,

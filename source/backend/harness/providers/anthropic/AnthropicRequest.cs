@@ -71,7 +71,7 @@ internal static class AnthropicRequest {
         options.MaxOutputTokens is <= 0 || options.Reasoning?.Effort is { } effort && !Enum.IsDefined(effort) ||
         options.AdditionalProperties?.Keys.Any(key => key is not (OpenAIInferenceClient.SessionIdProperty or
             ToolDraftBuffer.PropertyName or RequestContextEstimate.PropertyName or ChatGptSocketRun.PropertyName or
-            UsageContext.PropertyName or ProviderAdmissionBudget.RateLimitStatusProperty or
+            UsageContext.PropertyName or ProviderRequests.RateLimitStatusProperty or
             ProviderRequests.RetractPartialResponseProperty)) == true)
       throw Invalid("unsupported Anthropic chat options");
     if (options.Tools?.Any(tool => tool is not AIFunctionDeclaration function || string.IsNullOrWhiteSpace(function.Name) ||

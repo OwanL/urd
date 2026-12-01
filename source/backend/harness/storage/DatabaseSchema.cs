@@ -4,7 +4,34 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 52;
+  private const int SchemaVersion = 53;
+
+  private const string ExecutionPauseSchema = """
+      CREATE TABLE execution_pauses (
+          pause_id TEXT PRIMARY KEY NOT NULL,
+          primary_session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+          run_id TEXT NOT NULL REFERENCES execution_runs(run_id) ON DELETE CASCADE,
+          reason INTEGER NOT NULL CHECK (reason IN (1, 2)),
+          provider_id TEXT NOT NULL,
+          provider_name TEXT NOT NULL,
+          purpose TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX execution_pauses_primary ON execution_pauses(primary_session_id);
+      CREATE INDEX execution_pauses_run ON execution_pauses(run_id);
+      CREATE TABLE execution_resume_receipts (
+          operation_id TEXT PRIMARY KEY NOT NULL,
+          run_id TEXT NOT NULL REFERENCES execution_runs(run_id) ON DELETE CASCADE,
+          history_revision INTEGER NOT NULL,
+          llm_selection_json TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX execution_resume_receipts_run ON execution_resume_receipts(run_id);
+      CREATE TRIGGER execution_run_id_not_reserved BEFORE INSERT ON execution_runs
+      WHEN EXISTS (SELECT 1 FROM execution_resume_receipts WHERE operation_id = NEW.run_id)
+      BEGIN SELECT RAISE(ABORT, 'execution ID reserved by resume receipt'); END;
+      CREATE TRIGGER resume_operation_id_not_reserved BEFORE INSERT ON execution_resume_receipts
+      WHEN EXISTS (SELECT 1 FROM execution_runs WHERE run_id = NEW.operation_id)
+      BEGIN SELECT RAISE(ABORT, 'resume operation ID reserved by execution'); END;
+      """;
 
   private const string SnoozedSessionsIndex = """
       CREATE INDEX sessions_snoozed_until ON sessions(snoozed_until_ms) WHERE snoozed_until_ms IS NOT NULL;
@@ -248,7 +275,8 @@ internal static class DatabaseSchema {
         """],
     [49] = [RequestReferenceIndexes],
     [50] = [RunReferenceIndexes],
-    [51] = [WorkspaceTabsSchema]
+    [51] = [WorkspaceTabsSchema],
+    [52] = [ExecutionPauseSchema]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -447,6 +475,7 @@ internal static class DatabaseSchema {
                   AND continuation_expected_last_execution_id IS NOT NULL
                   AND continuation_expected_last_execution_id <> '00000000-0000-0000-0000-000000000000'))
       ) STRICT;
+      {{ExecutionPauseSchema}}
       CREATE TABLE execution_requests (
           request_id TEXT PRIMARY KEY NOT NULL,
           run_id TEXT NOT NULL REFERENCES execution_runs(run_id),

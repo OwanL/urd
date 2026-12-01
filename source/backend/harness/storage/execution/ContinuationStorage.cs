@@ -9,7 +9,11 @@ namespace Urd.Core.Storage;
 // Starts an input-less execution against the exact settled history tail it continues.
 internal sealed class ContinuationStorage(Database database, ToolResultCodec toolResults) {
   internal (ContinuationReceipt Receipt, bool New)? Start(Guid sessionId, long historyRevision,
-      ContinuationSubmission submission, bool accepting) => database.Write<(ContinuationReceipt Receipt, bool New)?>(transaction => {
+      ContinuationSubmission submission, bool accepting) => database.Write(transaction =>
+        Start(transaction, sessionId, historyRevision, submission, accepting));
+
+  internal (ContinuationReceipt Receipt, bool New)? Start(SqliteTransaction transaction, Guid sessionId,
+      long historyRevision, ContinuationSubmission submission, bool accepting, Guid? pausedExecution = null) {
     ContinuationReceipt? retained = ReadReceipt(transaction, sessionId, submission.OperationId, submission);
     if (retained is not null)
       return (retained, false);
@@ -17,6 +21,17 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
     Validate(sessionId, submission);
     if (!accepting || submission.ExpectedHistoryRevision != historyRevision)
       return null;
+
+    if (pausedExecution is { } paused) {
+      if (paused != submission.ExpectedLastExecutionId)
+        return null;
+      database.Execute(transaction, """
+        INSERT INTO execution_resume_receipts (operation_id, run_id, history_revision, llm_selection_json)
+        VALUES ($operation, $run, $revision, $selection);
+        """, ("$operation", submission.OperationId), ("$run", paused), ("$revision", historyRevision),
+        ("$selection", LlmSelectionJson.Write(submission.LlmSelection)));
+      return (new ContinuationReceipt(sessionId, submission.OperationId, paused), true);
+    }
 
     bool? canContinue = database.QuerySingleOrDefault<bool?>(transaction, """
       SELECT s.history_revision,
@@ -61,7 +76,7 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
         ("$expectedLast", submission.ExpectedLastExecutionId), ("$omitted", omittedRequestId),
         ("$started", StorageText.UtcTimestamp()));
     return (new ContinuationReceipt(sessionId, submission.OperationId, submission.OperationId), true);
-  });
+  }
 
   internal ContinuationReceipt? ReadReceipt(Guid sessionId, Guid operationId) => database.Read(transaction =>
       ReadReceipt(transaction, sessionId, operationId, submission: null));
@@ -69,9 +84,13 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
   private ContinuationReceipt? ReadReceipt(SqliteTransaction transaction, Guid sessionId, Guid operationId,
       ContinuationSubmission? submission) {
     return database.QuerySingleOrDefault<ContinuationReceipt?>(transaction, """
-      SELECT session_id, kind, continuation_expected_history_revision,
+      SELECT session_id, kind, run_id, continuation_expected_history_revision,
           continuation_expected_last_execution_id, llm_selection_json
-      FROM execution_runs WHERE run_id = $operation;
+      FROM execution_runs WHERE run_id = $operation
+      UNION ALL
+      SELECT r.session_id, $continuation, r.run_id, receipt.history_revision, r.run_id, receipt.llm_selection_json
+      FROM execution_resume_receipts receipt JOIN execution_runs r ON r.run_id = receipt.run_id
+      WHERE receipt.operation_id = $operation;
       """, row => {
         if (row.Guid("session_id") != sessionId || row.Int("kind") != (int)ExecutionRunKind.Continuation) {
           if (submission is not null)
@@ -84,8 +103,8 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
             || LlmSelectionJson.Read(row.NullableString("llm_selection_json")) != submission.LlmSelection))
           throw new UserMessageConflictException(operationId);
 
-        return new(sessionId, operationId, operationId);
-      }, ("$operation", operationId));
+        return new(sessionId, operationId, row.Guid("run_id"));
+      }, ("$operation", operationId), ("$continuation", (int)ExecutionRunKind.Continuation));
   }
 
   private Guid? ReadFinalFailedAssistant(SqliteTransaction transaction, Guid sessionId, long historyRevision) {

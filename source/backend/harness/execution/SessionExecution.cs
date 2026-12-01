@@ -77,6 +77,7 @@ internal sealed class SessionExecution : IDisposable {
   internal bool IsCompacting { get; set; }
   internal RequestContextEstimate? ContextEstimate => Volatile.Read(ref contextEstimate);
   internal void RetireContextEstimate() => Volatile.Write(ref contextEstimate, null);
+  internal Task RejoinSubagentsAsync() => toolExecution.RejoinSubagentsAsync();
   internal bool HasPendingTools => toolExecution.HasRunningBackgroundTools;
   internal bool HasPendingAuxiliary => titleWork is not null && Volatile.Read(ref titleFinished) == 0;
   internal Task JoinOwnedWorkAsync() => Task.WhenAll(toolExecution.JoinAsync(),
@@ -108,13 +109,13 @@ internal sealed class SessionExecution : IDisposable {
 
   // Called sequentially outside the session lock. Foreground calls join here;
   // registered background calls remain owned until the session drains them.
-  internal async Task<ExecutionOutcome> RunRequestAsync(LlmRequest request) {
+  internal async Task<ExecutionOutcome> RunRequestAsync(LlmRequest request, bool recovering = false) {
     ToolDraftBuffer? drafts = CreateDrafts(request.RequestId);
     LlmRequestResult result;
     IReadOnlyList<AIFunctionDeclaration> offeredTools;
     ContextStamp? stamp;
     try {
-      (result, offeredTools, stamp) = await SendLlmRequestAsync(request, drafts);
+      (result, offeredTools, stamp) = await SendLlmRequestAsync(request, drafts, recovering: recovering);
       if (result.Outcome != ExecutionOutcome.Completed)
         RetireDrafts();
 
@@ -130,7 +131,7 @@ internal sealed class SessionExecution : IDisposable {
             result = result with { Error = $"{NoCompactionCut} Shorten the input or use a larger-context model. ({result.Error})" };
           } else {
             drafts = CreateDrafts(request.RequestId);
-            (result, offeredTools, stamp) = await SendLlmRequestAsync(reducedRequest, drafts, allowAutomaticCompaction: false);
+            (result, offeredTools, stamp) = await SendLlmRequestAsync(reducedRequest, drafts, allowAutomaticCompaction: false, recovering: recovering);
           }
         } catch (Exception failure) {
           result = CreateRequestResult(request.RequestId, failure);
@@ -219,7 +220,7 @@ internal sealed class SessionExecution : IDisposable {
     try {
       IReadOnlyList<LlmSelection> candidates = await session.ListCompactionModelsAsync(selection, stop.Token);
       ProviderOperationException? unavailable = null;
-      var usage = new UsageContext(session.Id, ExecutionId, "compaction");
+      var usage = new UsageContext(session.Id, ExecutionId, "compaction") { WaitForResume = recorder.WaitForResumeAsync };
       foreach (LlmSelection candidate in candidates) {
         stop.Token.ThrowIfCancellationRequested();
         if (session.ReadSubagentProviders()?.Contains(candidate.Connection.Id) == false)
@@ -258,7 +259,7 @@ internal sealed class SessionExecution : IDisposable {
   private StartingContext? RestoreContext(StartingContext? saved) => saved is null ? null
       : saved with { Tools = toolCatalog.Restore(saved.Tools, selection.Family) };
 
-  private async Task PrepareStartingContextAsync(LlmRequest request) {
+  private async Task PrepareStartingContextAsync(LlmRequest request, bool recovering) {
     Guid boundary = request.Context?.PreviousCompaction?.Id ?? Guid.Empty;
     if (startingContext?.BoundaryId == boundary)
       return;
@@ -276,7 +277,7 @@ internal sealed class SessionExecution : IDisposable {
     if (boundary != Guid.Empty && automaticBoundary != boundary && newMessages.Length > 0)
       task += "\n\n" + string.Join("\n\n", newMessages);
 
-    if (boundary == Guid.Empty && newMessages.Length > 0 && titleWork is null) {
+    if (!recovering && boundary == Guid.Empty && newMessages.Length > 0 && titleWork is null) {
       bool claimed;
       try { claimed = await recorder.TryClaimTitleAsync(); }
       catch (Exception failure) { throw new AuxiliaryExecutionException("Saving the title attempt failed.", failure); }
@@ -284,7 +285,8 @@ internal sealed class SessionExecution : IDisposable {
         titleWork = GenerateTitleAsync(TitlePrompt(newMessages), captured);
     }
 
-    var pruner = new StartingResourcePruner(auxiliary,
+    // A cold resume reuses saved context, or falls back without replaying auxiliary tool effects.
+    StartingResourcePruner? pruner = recovering ? null : new(auxiliary,
         (purpose, cancellation) => ResolvePrepassModelAsync(purpose, captured, cancellation),
         (status, candidates, resultIds) => SavePruningProgressAsync(boundary, status, candidates, resultIds), task);
     HashSet<string> protectedTools = boundary == Guid.Empty ? []
@@ -412,7 +414,7 @@ internal sealed class SessionExecution : IDisposable {
   }
 
   private async Task<(LlmRequestResult Result, IReadOnlyList<AIFunctionDeclaration> OfferedTools, ContextStamp? Stamp)> SendLlmRequestAsync(
-      LlmRequest request, ToolDraftBuffer? drafts, bool allowAutomaticCompaction = true) {
+      LlmRequest request, ToolDraftBuffer? drafts, bool allowAutomaticCompaction = true, bool recovering = false) {
     IChatClient client;
     IReadOnlyList<ChatMessage> messages;
     IReadOnlyList<AIFunctionDeclaration> offeredTools;
@@ -423,7 +425,7 @@ internal sealed class SessionExecution : IDisposable {
       if (allowAutomaticCompaction)
         request = await CompactHistoryAsync(request.RequestId, CompactionReason.Threshold,
             currentHistory: request.Context, stamp: request.Stamp) ?? request;
-      await PrepareStartingContextAsync(request);
+      await PrepareStartingContextAsync(request, recovering);
       await PrepareRemoteMcpToolsAsync();
       client = chatClient ??= createChatClient(selection.Connection, selection.ModelApi);
       StartingContext context = startingContext!;
@@ -443,10 +445,11 @@ internal sealed class SessionExecution : IDisposable {
       options.Tools = [.. offeredTools];
       options.AdditionalProperties = new() {
         [UsageContext.PropertyName] = new UsageContext(session.Id, ExecutionId, "conversation") {
+          WaitForResume = recorder.WaitForResumeAsync,
           PromptCache = request.Stamp is { } sentStamp ? (session.PromptCache, sentStamp) : null
         },
         [OpenAIInferenceClient.SessionIdProperty] = session.Id,
-        [ProviderAdmissionBudget.RateLimitStatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync
+        [ProviderRequests.RateLimitStatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync
       };
       if (socketRun is not null)
         options.AdditionalProperties[ChatGptSocketRun.PropertyName] = socketRun;

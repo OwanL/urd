@@ -136,7 +136,9 @@ internal sealed class ConversationRunner(SessionExecutionRecorder parent,
     ChatOptions options = selection.CreateChatOptions();
     options.Tools = [.. offered];
     options.AdditionalProperties = new() {
-      [UsageContext.PropertyName] = new UsageContext(parent.Identity.SessionId, parent.Identity.ExecutionId, purpose)
+      [UsageContext.PropertyName] = new UsageContext(parent.Identity.SessionId, parent.Identity.ExecutionId, purpose) {
+        WaitForResume = parent.WaitForResumeAsync
+      }
     };
     IReadOnlyList<ChatMessage> adapted = LlmMessageProjection.AdaptForModel(messages, selection.SupportsImages);
     try {

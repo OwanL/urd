@@ -10,7 +10,8 @@ namespace Urd.Core.Sessions;
 // Runs bounded subagents and settles their resources.
 internal sealed class SubagentRuns(
     UrdStore store, PreferenceManager preferences, ModelSelector? modelSelector, AgentQuestions questions,
-    SessionRegistry registry, Func<SessionRecord, int, ModelBucket, SubagentSession> createChild, Func<Guid, Task> closeBrowserOwner) {
+    SessionRegistry registry, Func<SessionRecord, int, ModelBucket, SubagentSession> createChild, Func<Guid, Task> closeBrowserOwner,
+    Func<Guid, Task>? beforeRecoveredChildStart = null) {
   // Runs one bounded child to its final report. The child is registered under the shutdown fence
   // before any of its work runs, cancellation stops and joins it, and its processes and registry
   // entry are released only after the run finishes. Cross-session waits hold no manager locks.
@@ -28,6 +29,48 @@ internal sealed class SubagentRuns(
       if (child is not null) {
         await CleanupChildAsync(child);
       }
+    }
+  }
+
+  internal async Task<SubagentRunResult?> RejoinAsync(ExecutionIdentity parent, int depth, RecoveredDelegation call,
+      ModelBucket bucket, CancellationToken cancellation) {
+    if (call.Settlement is { } settled)
+      return ReadReport(call.ChildId, settled);
+
+    SubagentSession? child = null;
+    try {
+      child = await registry.AdmitRecoveredChildAsync(parent, () => {
+        cancellation.ThrowIfCancellationRequested();
+        SessionRecord record = store.Sessions.Read(call.ChildId)
+            ?? throw new InvalidOperationException("The recovered subagent is missing.");
+        SubagentSession reopened = createChild(record, depth, bucket);
+        questions.TrackDelegation(call.ChildId, new(parent.SessionId, parent.ExecutionId, call.Background));
+        registry.TrackChild(reopened);
+        return Task.FromResult<SubagentSession?>(reopened);
+      }, cancellation);
+      if (child is not null) {
+        if (beforeRecoveredChildStart is not null)
+          await beforeRecoveredChildStart(child.Id);
+        SubagentSession? started = await registry.AdmitRecoveredChildAsync(parent, async () => {
+          RecoveredExecution run = store.Pauses.ReadExecution(child.Id)
+              ?? throw new InvalidOperationException("The recovered subagent has no execution.");
+          if (run.Id != call.ExecutionId)
+            throw new InvalidOperationException("The recovered subagent execution changed.");
+          await child.RestoreChildExecutionAsync(run, cancellation);
+          return child;
+        }, cancellation);
+        if (started is not null)
+          return await WaitForChildAsync(child, call.ExecutionId, cancellation);
+      }
+      // An ancestor or shutdown fenced admission before cancellation reached this call.
+      // Keep the durable edge pending for the owner's cancellation or suspension decision.
+      await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
+      return null;
+    } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
+      return null;
+    } finally {
+      if (child is not null)
+        await CleanupChildAsync(child);
     }
   }
 
@@ -110,34 +153,31 @@ internal sealed class SubagentRuns(
 
   private async Task<SubagentRunResult> RunChildAsync(SubagentSession child, SubagentAssignment assignment,
       CancellationToken cancellation) {
-    bool owned = true;
+    Guid executionId;
     try {
-      Guid executionId;
-      try {
-        executionId = await child.StartAssignmentAsync(assignment.Task, assignment.ContextBlock, assignment.Selection);
-      } catch (Exception) when (cancellation.IsCancellationRequested) {
-        // Creation saw the cancellation after registration: stop the owned child before it runs.
-        owned = false;
-        await StopChildAsync(child);
+      executionId = await child.StartAssignmentAsync(assignment.Task, assignment.ContextBlock, assignment.Selection);
+    } catch (Exception) {
+      await StopChildAsync(child);
+      if (cancellation.IsCancellationRequested)
         return Error(child.Id, CancelledReport);
-      }
+      throw;
+    }
+    return await WaitForChildAsync(child, executionId, cancellation);
+  }
 
-      try {
-        SessionExecutionResult settled = await child.WaitForExecutionFinishAsync(executionId, CancellationToken.None)
-            .WaitAsync(cancellation);
-        SubagentRunResult result = ReadReport(child.Id, settled);
-        owned = false;
-        return result;
-      } catch (OperationCanceledException) {
-        // Cancellation stops the child and joins its settlement before the report is lost with it.
-        owned = false;
-        await StopChildAsync(child);
-        return Error(child.Id, CancelledReport);
-      }
+  private async Task<SubagentRunResult> WaitForChildAsync(SubagentSession child, Guid executionId,
+      CancellationToken cancellation) {
+    bool settled = false;
+    try {
+      SessionExecutionResult outcome = await child.WaitForExecutionFinishAsync(executionId, cancellation);
+      SubagentRunResult report = ReadReport(child.Id, outcome);
+      settled = true;
+      return report;
+    } catch (OperationCanceledException) {
+      return Error(child.Id, CancelledReport);
     } finally {
-      if (owned) {
+      if (!settled)
         await StopChildAsync(child);
-      }
     }
   }
 

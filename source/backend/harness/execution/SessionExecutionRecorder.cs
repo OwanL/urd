@@ -5,6 +5,7 @@ using Urd.Core.Concurrency;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
 using Urd.Core.Providers;
+using Urd.Core.Preferences;
 using Urd.Core.Storage;
 using Urd.Core.Tools;
 
@@ -16,6 +17,17 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   private readonly Dictionary<(string Purpose, string Channel), char> pendingPreviewSurrogates = [];
   private readonly MarkdownImageImports.Observer imageImports = store.MarkdownImageImports.ObserveExecution(identity, session.WorkingDirectory);
   internal ExecutionIdentity Identity { get; } = identity;
+
+  internal Task WaitForResumeAsync(PauseCause cause, string purpose, CancellationToken cancellation) =>
+      session.WaitForResumeAsync(Identity, cause, purpose, cancellation);
+
+  // Tool-specific saved arguments are not dispatched. The existing child and call are rejoined.
+  internal IReadOnlyList<RecoveredDelegation> ReadRecoveredDelegations() => store.Pauses.ReadDelegations(Identity);
+
+  internal Task<SubagentRunResult?> RejoinSubagentAsync(RecoveredDelegation call, ModelBucket bucket,
+      CancellationToken cancellation) => ((SessionManager)subagents!).RejoinSubagentAsync(Identity, session.SubagentDepth + 1,
+          call, bucket, cancellation);
+
 
   // One calling context per tool call. The manager owns both bounded child runs and the
   // question broker, so ask support derives from the same instance as subagent runs.
@@ -129,7 +141,8 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   }
 
   internal Task<bool> CompleteRequestAsync(LlmRequestResult outcome, ToolDraftBuffer? drafts = null) =>
-    RecordChangeAsync(() => store.LlmResponses.CompleteRequest(Identity, outcome),
+    RecordChangeAsync(() => session.CurrentExecution!.IsSuspending
+        || store.LlmResponses.CompleteRequest(Identity, outcome),
       allowStopping: outcome.Outcome != ExecutionOutcome.Completed, afterSave: () => {
         session.CurrentExecution!.RetireContextEstimate();
         drafts?.Retire();
@@ -150,8 +163,9 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   internal Task<bool> TryStartToolAsync(Guid requestId, string callId, bool runInBackground = false) =>
     RecordChangeAsync(() => store.Tools.TryStart(Identity, requestId, callId, runInBackground));
 
-  internal Task<bool> CompleteToolAsync(Guid requestId, LlmToolResult result) =>
-    RecordChangeAsync(() => store.Tools.Complete(Identity, requestId, result), allowStopping: true);
+  internal Task<bool> CompleteToolAsync(Guid requestId, LlmToolResult result, bool isDelegation = false) =>
+    RecordChangeAsync(() => session.CurrentExecution!.IsSuspending && isDelegation
+        || store.Tools.Complete(Identity, requestId, result), allowStopping: true);
 
   internal void ReportToolProgress(Guid requestId, string callId, ToolOutput output) =>
       session.PublishToolProgress(new(Identity.ExecutionId, requestId, callId, output.Text));

@@ -109,6 +109,10 @@ internal sealed class CompactionStorage(Database database, ToolResultCodec toolR
         }, ("$run", submission.OperationId));
       if (retained is not null)
         return (retained, false);
+      if (database.Scalar<bool>(transaction, """
+          SELECT EXISTS (SELECT 1 FROM execution_resume_receipts WHERE operation_id = $operation);
+          """, ("$operation", submission.OperationId)))
+        throw new UserMessageConflictException(submission.OperationId);
       int insertedCompactionRunCount = database.Execute(transaction, """
         INSERT INTO execution_runs (session_id, run_id, history_revision, kind, llm_selection_json,
             compaction_focus, working_started_at)

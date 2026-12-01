@@ -21,17 +21,19 @@ internal sealed class SessionNotifications(Guid sessionId) {
   private string? currentStatus;
   private string? currentTitle;
   private bool hasPendingUserQuestion;
+  private IReadOnlyList<SessionPause> currentPauses = [];
 
   internal IDisposable Subscribe(Action<SessionChange> observer, bool watched, string status, string? title,
-      bool pendingUserQuestion) {
+      bool pendingUserQuestion, IReadOnlyList<SessionPause> pauses) {
     currentStatus = status;
     currentTitle = title;
+    currentPauses = pauses;
     hasPendingUserQuestion = pendingUserQuestion;
     long observerId = Interlocked.Increment(ref nextObserverId);
     var subscription = new SessionObserver(observer, watched, () => observers.TryRemove(observerId, out _));
     lock (ToolDraftGate) {
       observers.TryAdd(observerId, subscription);
-      subscription.Notify(new SessionChange(sessionId, version, status, title, HasPendingUserQuestion: pendingUserQuestion));
+      subscription.Notify(new SessionChange(sessionId, version, status, title, HasPendingUserQuestion: pendingUserQuestion, Pauses: pauses.Count == 0 ? null : pauses));
       if (!watched)
         return subscription;
 
@@ -118,10 +120,10 @@ internal sealed class SessionNotifications(Guid sessionId) {
   }
 
   internal void Publish(string status, string? publishedTitle, bool pendingUserQuestion, bool questionsChanged,
-      TranscriptTailExtent? tailExtent, bool transcriptRemoved) {
+      TranscriptTailExtent? tailExtent, bool transcriptRemoved, IReadOnlyList<SessionPause> pauses) {
     version = checked(version + 1);
     bool metadataChanged = currentStatus != status || publishedTitle is not null
-        || hasPendingUserQuestion != pendingUserQuestion;
+        || hasPendingUserQuestion != pendingUserQuestion || !currentPauses.SequenceEqual(pauses);
     if (questionsChanged)
       questionsVersion = version;
     if (transcriptRemoved)
@@ -131,12 +133,13 @@ internal sealed class SessionNotifications(Guid sessionId) {
     if (observers.IsEmpty)
       return;
     currentStatus = status;
+    currentPauses = pauses;
     currentTitle = publishedTitle ?? currentTitle;
     hasPendingUserQuestion = pendingUserQuestion;
     SessionChange? change = null;
     foreach (SessionObserver observer in observers.Values) {
       if (metadataChanged)
-        observer.Notify(new SessionChange(sessionId, version, status, currentTitle, HasPendingUserQuestion: pendingUserQuestion));
+        observer.Notify(new SessionChange(sessionId, version, status, currentTitle, HasPendingUserQuestion: pendingUserQuestion, Pauses: pauses.Count == 0 ? null : pauses));
       if (observer.Watched)
         observer.Notify(change ??= ReadChange(tailExtent));
     }

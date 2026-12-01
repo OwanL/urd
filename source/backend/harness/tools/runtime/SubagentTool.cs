@@ -26,8 +26,10 @@ internal sealed class SubagentTool : HarnessTool {
     bool includeUserInput = ToolArguments.RequireBool(arguments, "includeUserInput");
     string task = ToolArguments.RequireString(arguments, "task");
     SubagentRunResult result = await context.Sessions.RunSubagentAsync(context, new(bucket, includeUserInput, task), cancellation);
-    return result.Error is { } error
-        ? new ToolOutput(error, [], IsError: true)
-        : new ToolOutput(result.Report ?? "The subagent task produced no report.", [], IsError: result.Report is null);
+    return FormatReport(result);
   }
+
+  internal static ToolOutput FormatReport(SubagentRunResult result) => result.Error is { } error
+      ? new(error, [], IsError: true)
+      : new(result.Report ?? "The subagent task produced no report.", [], IsError: result.Report is null);
 }

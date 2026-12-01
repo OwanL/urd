@@ -6,12 +6,13 @@ namespace Urd.Core.Providers;
 internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
   private const int TripThreshold = 3;
   private static readonly TimeSpan failureWindow = TimeSpan.FromSeconds(30);
+  private static readonly TimeSpan outageWindow = TimeSpan.FromMinutes(10);
   private static readonly TimeSpan rampInterval = TimeSpan.FromSeconds(10);
   private readonly Lock gate = new();
   private readonly Queue<long> recentFailures = new(TripThreshold);
   private readonly LinkedList<Waiter> waiting = [];
   private Dictionary<Guid, int>? waitingByAgent;
-  private Waiter? firstExpiring;
+  private long? lastProgress, firstFailure;
   private ProviderHealthState state;
   private (ProviderFailure Reason, int? HttpStatus)? lastFailure;
   private DateTimeOffset? downSince, lastUsefulProgressAt, publishedRetryAt;
@@ -23,50 +24,42 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
   private long rampStarted, recoveryStage;
 
   internal ProviderHealthSnapshot Read() {
-    lock (gate)
-      return new(state, downSince, lastUsefulProgressAt,
-          state == ProviderHealthState.Down && !probeInFlight ? retrySchedule.At : null,
-          downSince is null ? null : lastFailure?.Reason, downSince is null ? null : lastFailure?.HttpStatus,
-          waiting.Count, waitingByAgent?.ToImmutableDictionary() ?? ImmutableDictionary<Guid, int>.Empty);
-  }
-
-  // Check the known wait before the caller retracts a failed stream. Admission rechecks after retraction.
-  internal void CheckRetry(ProviderAdmissionBudget retry, bool immediateFallback) {
     lock (gate) {
-      // A replaced grant has no relevant schedule; the retry will check the new tracker.
-      if (invalidated) return;
-      long now = clock.GetTimestamp();
-      if (AdvanceRamp(now))
-        Dispatch(now);
-      retry.RequireTimeFor(AdmissionDelay(now, isRetry: true, immediateFallback) ?? TimeSpan.Zero);
+      bool probeAvailable = state == ProviderHealthState.Down && !probeInFlight;
+      bool probeEligible = probeAvailable && RetryDelay(clock.GetTimestamp()) == TimeSpan.Zero;
+      return new(state, downSince, lastUsefulProgressAt,
+          probeAvailable && !probeEligible ? retrySchedule.At : null,
+          downSince is null ? null : lastFailure?.Reason, downSince is null ? null : lastFailure?.HttpStatus,
+          waiting.Count, waitingByAgent?.ToImmutableDictionary() ?? ImmutableDictionary<Guid, int>.Empty, probeEligible);
     }
   }
 
-  internal Task<Attempt> EnterAsync(Guid? agentId, ProviderAdmissionBudget budget, bool isRetry,
+  internal Task<Attempt> EnterAsync(Guid? agentId, bool isRetry,
       bool immediateFallback, Func<DateTimeOffset?, Task>? publishRetry, CancellationToken cancellationToken) {
     Waiter waiter;
     lock (gate) {
       cancellationToken.ThrowIfCancellationRequested();
       ThrowIfInvalidated();
       long now = clock.GetTimestamp();
-      if (AdvanceRamp(now) || waiting.First is { Value: var first }
-          && AdmissionDelay(now, first.IsRetry, first.ImmediateFallback) == TimeSpan.Zero)
+      AdvanceRamp(now);
+      // Fresh work on an idle connection, once eligible after a cooldown, need not inherit
+      // an exhausted outage. A retry still owns its prior streak.
+      if (!isRetry && inFlight == 0 && waiting.Count == 0 && RetryDelay(now) == TimeSpan.Zero
+          && (state == ProviderHealthState.Healthy || OutageDelay(now) == TimeSpan.Zero))
+        firstFailure = null;
+      if (waiting.Count != 0)
         Dispatch(now);
-      TimeSpan? delay = AdmissionDelay(now, isRetry, immediateFallback);
-      if (delay == TimeSpan.Zero) {
-        budget.RequireTimeFor(TimeSpan.Zero);
+      if (AdmissionDelay(now, isRetry, immediateFallback) == TimeSpan.Zero)
         return Task.FromResult(Admit());
-      }
-      budget.StartWaiting(lastFailure?.Reason ?? ProviderFailure.ProviderUnavailable);
-      budget.RequireTimeFor(isRetry && state != ProviderHealthState.Recovering ? delay.GetValueOrDefault() : TimeSpan.Zero);
-      waiter = new(agentId, budget, isRetry, immediateFallback, publishRetry is not null, cancellationToken);
-      if (firstExpiring is null || budget.RemainingAt(now) < firstExpiring.Budget.RemainingAt(now))
-        firstExpiring = waiter;
+
+      waiter = new(agentId, isRetry, immediateFallback, publishRetry is not null, cancellationToken);
       waiter.Node = waiting.AddLast(waiter);
       if (agentId is { } id) {
         waitingByAgent ??= [];
         waitingByAgent[id] = waitingByAgent.GetValueOrDefault(id) + 1;
       }
+      if (OutageDelay(now) == TimeSpan.Zero)
+        ExpireWaiters();
       ScheduleWake(now);
     }
     return WaitForAdmissionAsync(waiter, publishRetry);
@@ -96,8 +89,8 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
           ThrowIfInvalidated();
           long now = clock.GetTimestamp();
           admitted = waiter.Admitted;
-          waiter.Budget.RequireTimeFor(admitted is null && waiter.IsRetry && state != ProviderHealthState.Recovering
-              ? AdmissionDelay(now, true, waiter.ImmediateFallback).GetValueOrDefault() : TimeSpan.Zero);
+          if (waiter.Expired)
+            throw new OutageException(lastFailure?.Reason ?? ProviderFailure.ProviderUnavailable);
           retryAt = admitted is null && waiter.PublishRetry ? ScheduledRetryAt(now) : null;
           signal = waiter.Changed.Task;
         }
@@ -150,6 +143,11 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
 
   private TimeSpan RetryDelay(long now) => RemainingDelay(retrySchedule.Start, retrySchedule.Delay, now);
 
+  private long? OutageStart => firstFailure is { } failure ? Math.Max(lastProgress ?? failure, failure) : null;
+
+  private TimeSpan? OutageDelay(long now) => OutageStart is { } start
+      ? RemainingDelay(start, outageWindow, now) : null;
+
   private TimeSpan RampDelay(long now) => RemainingDelay(rampStarted, rampInterval, now);
 
   private TimeSpan RemainingDelay(long start, TimeSpan delay, long now) {
@@ -166,8 +164,6 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     if (waiter.Node is not { } node) return false;
     waiting.Remove(node);
     waiter.Node = null;
-    if (firstExpiring == waiter)
-      firstExpiring = null;
     if (waiting.Count == 0) {
       waitingByAgent = null;
     } else if (waiter.AgentId is { } id && waitingByAgent is { } counts) {
@@ -182,9 +178,19 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
 
   private void RecordProgress() {
     lock (gate) {
-      if (!invalidated)
-        lastUsefulProgressAt = clock.GetUtcNow();
+      if (invalidated) return;
+      long now = clock.GetTimestamp();
+      RecordProgress(now);
+      if (waiting.Count != 0)
+        ScheduleWake(now);
     }
+  }
+
+  private void RecordProgress(long now) {
+    if (OutageDelay(now) == TimeSpan.Zero)
+      ExpireWaiters();
+    lastProgress = now;
+    lastUsefulProgressAt = clock.GetUtcNow();
   }
 
   private void FinishAttempt(bool probe, long? stage, bool succeeded, ProviderOperationException? failure) {
@@ -199,7 +205,9 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       if (failure?.FailureKind == ProviderFailureKind.Transient)
         RecordFailure(now, probe, failure);
       if (succeeded) {
-        lastUsefulProgressAt = clock.GetUtcNow();
+        RecordProgress(now);
+        if (state == ProviderHealthState.Healthy)
+          firstFailure = null;
         // An older in-flight request can extend Retry-After while a probe is running.
         if (probe && RetryDelay(now) == TimeSpan.Zero) {
           state = ProviderHealthState.Recovering;
@@ -217,6 +225,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
   }
 
   private void RecordFailure(long now, bool probe, ProviderOperationException failure) {
+    firstFailure ??= now;
     lastFailure = (failure.Failure, failure.DiagnosticCause?.HttpStatus);
     if (state == ProviderHealthState.Healthy) {
       while (recentFailures.TryPeek(out long first) && clock.GetElapsedTime(first, now) >= failureWindow)
@@ -248,8 +257,8 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       retrySchedule = (now, delay, AtUtc(delay));
   }
 
-  private bool AdvanceRamp(long now) {
-    if (state != ProviderHealthState.Recovering || !recoverySuccess || RampDelay(now) > TimeSpan.Zero) return false;
+  private void AdvanceRamp(long now) {
+    if (state != ProviderHealthState.Recovering || !recoverySuccess || RampDelay(now) > TimeSpan.Zero) return;
     if (recoveryLimit < 8) {
       recoveryLimit *= 2;
       recoveryStage++;
@@ -258,16 +267,16 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     } else {
       state = ProviderHealthState.Healthy;
       downSince = null;
+      firstFailure = null;
       lastFailure = null;
       backoffSeconds = 1;
       retrySchedule = default;
     }
-    return true;
   }
 
   private void Dispatch(long now) {
-    if (firstExpiring?.Budget.RemainingAt(now) <= TimeSpan.Zero)
-      ExpireWaiters(now);
+    if (OutageDelay(now) == TimeSpan.Zero)
+      ExpireWaiters();
     for (var node = waiting.First; node is not null;) {
       Waiter waiter = node.Value;
       node = node.Next;
@@ -276,7 +285,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
         continue;
       }
       // Reserve the slot before waking its owner; other waiters need not race for it.
-      if (!waiter.Token.IsCancellationRequested && waiter.Budget.RemainingAt(now) > TimeSpan.Zero)
+      if (!waiter.Token.IsCancellationRequested)
         waiter.Admitted = Admit();
       Remove(waiter);
       waiter.Changed.TrySetResult();
@@ -293,14 +302,11 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     ScheduleWake(now);
   }
 
-  private void ExpireWaiters(long now) {
-    for (var node = waiting.First; node is not null;) {
-      Waiter waiter = node.Value;
-      node = node.Next;
-      if (waiter.Budget.RemainingAt(now) <= TimeSpan.Zero) {
-        Remove(waiter);
-        waiter.Changed.TrySetResult();
-      }
+  private void ExpireWaiters() {
+    while (waiting.First is { Value: var waiter }) {
+      waiter.Expired = true;
+      Remove(waiter);
+      waiter.Changed.TrySetResult();
     }
   }
 
@@ -310,15 +316,11 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       deadline = (rampStarted, rampInterval);
     else if (waiting.Count != 0 && !probeInFlight && RetryDelay(now) > TimeSpan.Zero)
       deadline = (retrySchedule.Start, retrySchedule.Delay);
-    if (firstExpiring is null && waiting.Count != 0)
-      firstExpiring = FindFirstExpiring(now);
-    if (firstExpiring is { } earliest && (deadline is not { } due
-        || earliest.Budget.RemainingAt(now) < RemainingDelay(due.Start, due.Delay, now)))
-      deadline = earliest.Budget.Deadline;
+    if (waiting.Count != 0 && OutageStart is { } start
+        && (deadline is not { } due || OutageDelay(now) < RemainingDelay(due.Start, due.Delay, now)))
+      deadline = (start, outageWindow);
     SetWakeDeadline(deadline, now);
   }
-
-  private Waiter? FindFirstExpiring(long now) => waiting.MinBy(waiter => waiter.Budget.RemainingAt(now));
 
   private void SetWakeDeadline((long Start, TimeSpan Delay)? deadline, long now) {
     if (deadline == wakeDeadline) return;
@@ -345,18 +347,21 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
 
 #pragma warning disable S3871 // This signal is consumed by ProviderRequests and never crosses the provider API.
   internal sealed class InvalidatedException : Exception;
+  internal sealed class OutageException(ProviderFailure reason) : Exception {
+    internal ProviderFailure Reason { get; } = reason;
+  }
 #pragma warning restore S3871
 
-  private sealed class Waiter(Guid? agentId, ProviderAdmissionBudget budget, bool isRetry, bool immediateFallback,
+  private sealed class Waiter(Guid? agentId, bool isRetry, bool immediateFallback,
       bool publishRetry, CancellationToken token) {
     internal Guid? AgentId { get; } = agentId;
-    internal ProviderAdmissionBudget Budget { get; } = budget;
     internal bool IsRetry { get; } = isRetry;
     internal bool ImmediateFallback { get; } = immediateFallback;
     internal bool PublishRetry { get; } = publishRetry;
     internal CancellationToken Token { get; } = token;
     internal LinkedListNode<Waiter>? Node { get; set; }
     internal Attempt? Admitted { get; set; }
+    internal bool Expired { get; set; }
     internal TaskCompletionSource Changed { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     internal void Notify() {

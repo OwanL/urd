@@ -88,7 +88,10 @@ internal sealed class LlmResponseStorage(Database database) {
 
   // Remove only an unfinished request's provisional response, preserving its inputs and context.
   internal (bool Accepted, bool RemovedEntries) DiscardProvisionalResponse(ExecutionIdentity execution, Guid requestId) =>
-      database.Write(transaction => {
+      database.Write(transaction => DiscardProvisionalResponse(transaction, execution, requestId));
+
+  internal (bool Accepted, bool RemovedEntries) DiscardProvisionalResponse(SqliteTransaction transaction,
+      ExecutionIdentity execution, Guid requestId) {
     bool allowed = database.Scalar<bool>(transaction, $"""
       SELECT EXISTS (SELECT 1 FROM execution_requests q
           JOIN execution_runs r ON r.run_id = q.run_id JOIN sessions s ON s.session_id = r.session_id
@@ -138,7 +141,7 @@ internal sealed class LlmResponseStorage(Database database) {
       database.Execute(transaction, "UPDATE sessions SET position_version = position_version + 1 WHERE session_id = $session;",
           ("$session", execution.SessionId));
     return (true, removed > 0);
-  });
+  }
 
   // A provider-observed boundary closes the current text run and reserves a display entry,
   // but it does not authorize execution or persist any arguments.

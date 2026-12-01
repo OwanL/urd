@@ -83,12 +83,14 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
 
   // Focused execution tests supply Urd-owned tools without composing shell processes.
   internal SessionManager(UrdStore store, Func<ProviderConnection, IChatClient> createChatClient,
-      IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null)
-      : this(store, IgnoreModelApi(createChatClient), tools, workingDirectory, modelSelector) { }
+      IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null,
+      Func<Guid, Task>? beforeRecoveredChildStart = null)
+      : this(store, IgnoreModelApi(createChatClient), tools, workingDirectory, modelSelector, beforeRecoveredChildStart) { }
 
   internal SessionManager(UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
-      IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null)
-      : this(store, createChatClient, null, null, modelSelector, null, tools, Path.GetFullPath(workingDirectory)) { }
+      IReadOnlyList<AgentTool> tools, string workingDirectory, ModelSelector? modelSelector = null,
+      Func<Guid, Task>? beforeRecoveredChildStart = null)
+      : this(store, createChatClient, null, null, modelSelector, null, tools, Path.GetFullPath(workingDirectory), beforeRecoveredChildStart) { }
 
   private static Func<ProviderConnection, LlmApi?, IChatClient> IgnoreModelApi(Func<ProviderConnection, IChatClient> createChatClient) {
     ArgumentNullException.ThrowIfNull(createChatClient);
@@ -97,7 +99,8 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
 
   private SessionManager(UrdStore store, Func<ProviderConnection, LlmApi?, IChatClient> createChatClient,
       AgentToolSettings? toolSettings, PreferenceManager? preferences, ModelSelector? modelSelector,
-      IRemoteMcpTools? remoteMcpTools, IReadOnlyList<AgentTool> injectedTools, string? fallbackWorkingDirectory) {
+      IRemoteMcpTools? remoteMcpTools, IReadOnlyList<AgentTool> injectedTools, string? fallbackWorkingDirectory,
+      Func<Guid, Task>? beforeRecoveredChildStart = null) {
     ArgumentNullException.ThrowIfNull(store);
     ArgumentNullException.ThrowIfNull(createChatClient);
     this.store = store;
@@ -109,7 +112,8 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     RemoteMcpTools = remoteMcpTools;
     this.fallbackWorkingDirectory = fallbackWorkingDirectory;
     browserViewers = new BrowserViewerAncestry(store, registry);
-    subagentRuns = new SubagentRuns(store, this.preferences, modelSelector, agentQuestions, registry, CreateChild, CloseBrowserOwnerAsync);
+    subagentRuns = new SubagentRuns(store, this.preferences, modelSelector, agentQuestions, registry, CreateChild, CloseBrowserOwnerAsync,
+        beforeRecoveredChildStart);
     recipients = new AgentRecipients(store, agentQuestions, registry);
     toolCatalog = new SessionToolCatalog(toolSettings, browser, () => BrowserHost,
         Array.AsReadOnly(injectedTools.ToArray()), this);
@@ -208,6 +212,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     var failures = new List<Exception>();
     // Fence every handle before a Stop callback can submit a user message to another session.
     await JoinAsync(Task.WhenAll(sessions.Select(session => session.StopAcceptingUserMessagesAsync())));
+    await JoinAsync(PreparePausedShutdownAsync(sessions));
     await JoinAsync(Task.WhenAll(sessions.Select(session => session.StopExecutionAsync())));
     await JoinAsync(Task.WhenAll(sessions.Select(session => session.JoinSnoozeCleanupAsync())));
     await JoinAsync(Task.WhenAll(sessions.Select(session => session.JoinCloseCleanupAsync())));

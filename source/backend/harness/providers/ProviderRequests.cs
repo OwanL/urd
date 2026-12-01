@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.Extensions.AI;
 using Urd.Core.Concurrency;
 using Urd.Core.Storage;
+using Urd.Core.Sessions;
 using Urd.Core.Usage;
 
 namespace Urd.Core.Providers;
@@ -15,6 +16,7 @@ internal sealed class ProviderRequests(
     Action throwIfStopping, Action<ProviderState> ensureAvailable, Action<ProviderState> requireCurrentGrant,
     UsageStorage usage, ModelPriceCatalog? prices, TimeProvider retryClock, Action<ProviderDiagnostic>? diagnose) {
   internal const string RetractPartialResponseProperty = "urd.retract_partial_response";
+  internal const string RateLimitStatusProperty = "urd.rate_limit_retry_status";
   private static readonly ChatResponseUpdate responseRetraction = new();
   private readonly List<ProviderRequest> requests = [];
   private readonly ConcurrentDictionary<Guid, ProviderHealth> healthByConnection = new();
@@ -46,6 +48,34 @@ internal sealed class ProviderRequests(
   internal async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
       ProviderConnection expectedBinding, LlmApi? modelApi, IEnumerable<ChatMessage> messages, ChatOptions options,
       [EnumeratorCancellation] CancellationToken cancellationToken) {
+    IReadOnlyList<ChatMessage> input = messages as IReadOnlyList<ChatMessage> ?? messages.ToArray();
+    UsageContext? owner = UsageContext.Read(options);
+    while (true) {
+      ProviderPauseException? paused = null;
+      await using (var stream = SendAsync(expectedBinding, modelApi, input, options, cancellationToken)
+          .GetAsyncEnumerator(cancellationToken)) {
+        while (true) {
+          bool hasUpdate;
+          try {
+            hasUpdate = await stream.MoveNextAsync();
+          } catch (ProviderPauseException signal) {
+            paused = signal;
+            break;
+          }
+          if (!hasUpdate)
+            yield break;
+          yield return stream.Current;
+        }
+      }
+      cancellationToken.ThrowIfCancellationRequested();
+      if (owner?.WaitForResume is not { } waitForResume)
+        throw paused.Failure;
+      await waitForResume(paused.Cause, owner.Purpose, cancellationToken);
+    }
+  }
+
+  private async IAsyncEnumerable<ChatResponseUpdate> SendAsync(ProviderConnection expectedBinding, LlmApi? modelApi,
+      IReadOnlyList<ChatMessage> input, ChatOptions options, [EnumeratorCancellation] CancellationToken cancellationToken) {
     var (request, generation) = await BeginRequestAsync(expectedBinding.Id, cancellationToken,
         Timeout.InfiniteTimeSpan, expectedBinding);
     ChatResponseUpdate? completion = null;
@@ -53,33 +83,37 @@ internal sealed class ProviderRequests(
     ProviderDiagnostic? socketRecovery = null;
     try {
       CancellationToken token = request.Cancellation.Token;
-      IReadOnlyList<ChatMessage> input = messages as IReadOnlyList<ChatMessage> ?? messages.ToArray();
       ChatOptions prepared = UsageStream.PrepareOptions(options, out UsageContext context);
       Func<DateTimeOffset?, Task>? publishRetry = TakeRetryStatus(prepared);
       string? imageModel = options.ModelId is { Length: > 0 and <= 256 } modelId && !modelId.Any(char.IsControl)
           && input.Any(message => message.Contents.Any(ContainsImage)) ? modelId : null;
       bool canRetract = prepared.AdditionalProperties?.TryGetValue(RetractPartialResponseProperty, out object? retract) == true
           && retract is true;
-      var retry = new ProviderAdmissionBudget(retryClock);
       ProviderOperationException? previousFailure = null;
       while (completedState is null) {
         ProviderHealth health = await CurrentHealthAsync(expectedBinding.Id, token);
         ProviderHealth.Attempt attempt;
         try {
-          attempt = await health.EnterAsync(context.SessionId, retry, previousFailure is not null,
+          attempt = await health.EnterAsync(context.SessionId, previousFailure is not null,
               previousFailure?.RetrySocketOnHttps == true,
               previousFailure?.Failure == ProviderFailure.RateLimited ? publishRetry : null, token);
         } catch (ProviderHealth.InvalidatedException) {
           continue;
+        } catch (ProviderHealth.OutageException outage) {
+          if (!await IsCurrentHealthAsync(expectedBinding.Id, health, token))
+            continue;
+          throw new ProviderPauseException(CreatePause(PauseReason.Outage, storage.Get(expectedBinding.Id).Connection, health),
+              new(outage.Reason, "The provider did not make progress within ten minutes."));
         }
         using var admitted = attempt;
         var (state, transport, wireOptions) = await PrepareInferenceAsync(expectedBinding.Id, generation, prepared,
-            modelApi, imageModel, retry, token);
+            modelApi, imageModel, token);
         if (!await IsCurrentHealthAsync(expectedBinding.Id, health, token))
           continue;
         ProviderOperationException? rejected;
         bool observed = false;
-        await using (var stream = ObserveInference(transport, input, wireOptions, context, attempt.IsProbe).GetAsyncEnumerator(token)) {
+        bool hasNativeProgress = transport.Connection.Api == LlmApi.AnthropicMessages;
+        await using (var stream = ObserveInference(transport, input, wireOptions, context, attempt).GetAsyncEnumerator(token)) {
           var read = await ReadUpdateAsync(stream, state, imageModel, token);
           while (read.HasUpdate) {
             ChatResponseUpdate update = stream.Current;
@@ -87,7 +121,8 @@ internal sealed class ProviderRequests(
               throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse);
             if (HasOutput(update)) {
               observed = true;
-              attempt.RecordProgress();
+              if (!hasNativeProgress)
+                attempt.RecordProgress();
             }
             if (update.FinishReason is not null)
               completion = update;
@@ -109,14 +144,18 @@ internal sealed class ProviderRequests(
         attempt.Fail(rejected);
         if (observed && !canRetract)
           throw rejected;
-        retry.RecordFailure(rejected);
-        health.CheckRetry(retry, rejected.RetrySocketOnHttps);
         previousFailure = rejected;
         // Native tool drafts and estimates can change even when no update was yielded.
         // Retraction runs on the consumer's enumeration loop, never concurrently with its flush.
         if (canRetract) {
           completion = null;
           yield return responseRetraction;
+        }
+        if (rejected.FailureKind == ProviderFailureKind.Quota) {
+          using var held = await gate.AcquireAsync(token);
+          token.ThrowIfCancellationRequested();
+          requireCurrentGrant(state);
+          throw new ProviderPauseException(CreatePause(PauseReason.Quota, state.Connection, health), rejected);
         }
       }
     } finally {
@@ -130,13 +169,16 @@ internal sealed class ProviderRequests(
     yield return completion!;
   }
 
+  private PauseCause CreatePause(PauseReason reason, ProviderConnection connection, ProviderHealth health) =>
+      new(reason, connection.Id, connection.Name, () => healthByConnection.TryGetValue(connection.Id, out var current)
+          && ReferenceEquals(current, health));
+
   private async Task<(ProviderState State, ProviderState Transport, ChatOptions Options)> PrepareInferenceAsync(
-      Guid id, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel, ProviderAdmissionBudget retry,
+      Guid id, long generation, ChatOptions options, LlmApi? modelApi, string? imageModel,
       CancellationToken cancellationToken) {
     try {
       ProviderState state = await getCredentials(id, generation, cancellationToken);
       cancellationToken.ThrowIfCancellationRequested();
-      retry.RequireTimeFor(TimeSpan.Zero);
       RequireImagesAllowed(state, imageModel);
       var (transport, wireOptions) = SelectInference(state, options, modelApi);
       return (state, transport, wireOptions);
@@ -191,11 +233,12 @@ internal sealed class ProviderRequests(
   }
 
   private UsageStream ObserveInference(ProviderState state, IReadOnlyList<ChatMessage> input, ChatOptions options,
-      UsageContext context, bool isProbe = false) {
+      UsageContext context, ProviderHealth.Attempt? attempt = null) {
     PromptCacheCapture? cache = context.PromptCache is { } scope
         ? new(scope.Monitor, scope.Stamp, state, options.ModelId!) : null;
+    Action? recordProgress = attempt is null ? null : attempt.RecordProgress;
     return UsageStream.Observe(ct => (state.Connection.Api == LlmApi.AnthropicMessages
-        ? anthropic.GetStreamingResponseAsync(state, input, options, ct, isProbe, retryClock)
+        ? anthropic.GetStreamingResponseAsync(state, input, options, ct, attempt?.IsProbe == true, retryClock, recordProgress)
         : inference.GetStreamingResponseAsync(state, input, options, ct, cache, retryClock)).GetAsyncEnumerator(ct),
         usage, state.Connection, input, options, context, prices, cache, state.Catalog);
   }
@@ -231,7 +274,7 @@ internal sealed class ProviderRequests(
     try {
       return (await stream.MoveNextAsync(), null);
     } catch (ProviderOperationException failure) when (failure.RetrySocketOnHttps ||
-        failure.FailureKind == ProviderFailureKind.Transient) {
+        failure.FailureKind is ProviderFailureKind.Transient or ProviderFailureKind.Quota) {
       return (false, failure);
     } catch (ProviderOperationException failure) when (imageModel is not null && failure.Failure == ProviderFailure.ImageInputUnsupported) {
       using var held = await gate.AcquireAsync(cancellationToken);
@@ -250,9 +293,9 @@ internal sealed class ProviderRequests(
   }
 
   private static Func<DateTimeOffset?, Task>? TakeRetryStatus(ChatOptions options) {
-    if (options.AdditionalProperties is not { } properties || !properties.TryGetValue(ProviderAdmissionBudget.RateLimitStatusProperty, out object? value))
+    if (options.AdditionalProperties is not { } properties || !properties.TryGetValue(RateLimitStatusProperty, out object? value))
       return null;
-    properties.Remove(ProviderAdmissionBudget.RateLimitStatusProperty);
+    properties.Remove(RateLimitStatusProperty);
     return (Func<DateTimeOffset?, Task>)value!;
   }
 

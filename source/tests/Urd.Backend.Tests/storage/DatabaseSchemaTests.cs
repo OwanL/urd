@@ -8,7 +8,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 52;
+  private const long CurrentSchemaVersion = 53;
 
   [Fact]
   public void FreshDatabaseCreatesAndReopensCurrentSchema() {
@@ -48,6 +48,33 @@ public sealed class DatabaseSchemaTests {
       INSERT INTO sessions (session_id, history_revision, kind, parent_session_id, owning_call_id, owning_request_id)
       VALUES ('{Guid.NewGuid():D}', 0, 1, '{primary:D}', 'empty-call', '');
       """)); // raw-sql: current schema must reject an empty request identity
+  }
+
+  [Fact]
+  public void Schema52UpgradeAddsPauseTablesAtomicallyWithoutLosingExecutionData() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid(), run = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(session);
+      Assert.True(store.UserMessages.Submit(session, 0,
+          new(Guid.NewGuid(), 0, "retained prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
+    }
+    database.Execute("""
+      DROP TRIGGER execution_run_id_not_reserved;
+      DROP TABLE execution_resume_receipts;
+      DROP TABLE execution_pauses;
+      CREATE VIEW execution_resume_receipts AS SELECT 1;
+      PRAGMA user_version = 52;
+      """);
+    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Equal(52L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed migration retains its input schema
+    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name = 'execution_pauses';")); // raw-sql: first table creation rolled back
+    database.Execute("DROP VIEW execution_resume_receipts;");
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: upgrade now succeeds without reset
+    Assert.Equal(run, reopened.Snapshots.ReadPersisted(session).UnsettledExecutionId);
+    Assert.Empty(reopened.Pauses.ReadNotices(session));
   }
 
   [Theory]
@@ -792,6 +819,8 @@ public sealed class DatabaseSchemaTests {
 
   private static void RecreateSchema50(TemporaryDatabase database) => database.Execute("""
       DROP TABLE workspace_tabs; DROP TABLE workspace_tab_revision;
+      DROP TRIGGER execution_run_id_not_reserved;
+      DROP TABLE execution_resume_receipts; DROP TABLE execution_pauses;
       DROP INDEX execution_runs_queued_after_compaction;
       DROP INDEX execution_inputs_run;
       PRAGMA user_version = 50;

@@ -44,6 +44,7 @@ public abstract partial class SessionBase {
     SubagentDepth = subagentDepth;
     notifications = new SessionNotifications(Id);
     status = new SessionStatus(record.HistoryRevision);
+    pauses = store.Pauses.ReadNotices(Id);
     Transcript = new SessionTranscript(Id, store, sessionLock);
     HistoryRevision = record.HistoryRevision;
     snoozedUntil = record.SnoozedUntil;
@@ -244,7 +245,7 @@ public abstract partial class SessionBase {
           ? new(liveTokens, SessionContextUsageSource.Estimated) : snapshot.ContextUsage,
       WorkingDirectory = WorkingDirectory,
       CanChangeWorkingDirectory = CanChangeWorkingDirectory(snapshot),
-      CanContinue = snapshot.CanContinue && locallyIdle,
+      CanContinue = (snapshot.CanContinue && locallyIdle) || CanResume(snapshot),
       CanCompact = compactionReason is null,
       PendingInputs = snapshot.PendingInputs.Select(input => input with {
         CanRemove = input.CanRemove && canRemovePending
@@ -277,11 +278,11 @@ public abstract partial class SessionBase {
     using var _ = await sessionLock.AcquireAsync(cancellation);
     if (closed)
       return notifications.SubscribeClosed(observer);
-    SessionSnapshot stored = store.Snapshots.ReadPersisted(Id);
+    SessionSnapshot stored = store.Snapshots.ReadPersisted(Id) with { Pauses = PauseNotices };
     status.Update(stored, CurrentExecution);
     return notifications.Subscribe(observer, watched,
         status.CurrentStatus(stored, IsAcceptingWork, needsAttention, CurrentExecution), stored.Title,
-        HasPendingUserQuestion);
+        HasPendingUserQuestion, pauses);
   }
 
   private protected Task<ContinuationReceipt?> AdmitContinuationAsync(ContinuationSubmission submission) =>
@@ -315,7 +316,7 @@ public abstract partial class SessionBase {
 
   // Caller holds the session lock. Results may finish during Stop, but no new work may start.
   internal bool CanRecordExecution(Guid executionId, bool allowStopping = false) =>
-      IsCurrentExecution(executionId) && (allowStopping || !CurrentExecution!.IsStopping);
+      IsCurrentExecution(executionId) && (allowStopping || (!CurrentExecution!.IsStopping && !CurrentExecution.IsSuspending));
 
   // Captured identities can outlive a history edit; never authorize their writes in a new revision.
   internal bool CanRecordExecution(ExecutionIdentity identity, bool allowStopping = false) =>
@@ -338,8 +339,9 @@ public abstract partial class SessionBase {
 
   // Caller holds the session lock. The driver starts only after admission releases it.
   internal TaskCompletionSource StartExecutionAfterUnlock(Guid executionId, LlmSelection selection,
-      ManualCompactionRequest? compaction = null, LlmRequest? firstRequest = null, string? compactionSkipReason = null) =>
-      activeExecution.Register(executionId, selection, compaction, firstRequest, compactionSkipReason);
+      ManualCompactionRequest? compaction = null, LlmRequest? firstRequest = null, string? compactionSkipReason = null,
+      bool recovering = false) =>
+      activeExecution.Register(executionId, selection, compaction, firstRequest, compactionSkipReason, recovering);
 
   // Caller holds the session lock. Save before releasing resources or publishing settlement.
   internal (SessionExecutionResult Saved, QueuedInputStart? Next) SaveSettlement(Guid executionId, ExecutionOutcome outcome) {
@@ -355,6 +357,8 @@ public abstract partial class SessionBase {
     activeExecution.Clear();
     notifications.ClearToolDrafts();
     status.Settled(saved);
+    if (pauses.Length != 0)
+      pauses = store.Pauses.ReadNotices(Id);
     TaskCompletionSource? inputStart = next is null ? null : StartExecutionAfterUnlock(next.ExecutionId, next.Selection);
     PublishChange();
     TaskCompletionSource? wakeStart = inputStart is null && saved.Outcome == ExecutionOutcome.Completed
@@ -383,7 +387,7 @@ public abstract partial class SessionBase {
 
   // Caller holds the session lock.
   internal SessionSnapshot ReadCurrentSnapshot() =>
-      status.WithLiveState(store.Snapshots.ReadPersisted(Id), IsAcceptingWork, CurrentExecution);
+      status.WithLiveState(store.Snapshots.ReadPersisted(Id) with { Pauses = PauseNotices }, IsAcceptingWork, CurrentExecution);
 
   // Caller holds the session lock. Reuse the normal live fence and estimate without reading a full snapshot.
   internal SubagentView? ReadSubagentView() {
@@ -413,7 +417,7 @@ public abstract partial class SessionBase {
 
   internal string? CompactionUnavailableReason(SessionSnapshot? snapshot = null) {
     snapshot ??= ReadCurrentSnapshot();
-    if (!CanStartWork || snapshot.AdmissionFenced || snapshot.StopRequested || CurrentExecution?.IsStopping == true)
+    if (pauses.Length != 0 || !CanStartWork || snapshot.AdmissionFenced || snapshot.StopRequested || CurrentExecution?.IsStopping == true)
       return "The session cannot accept compaction now.";
     if (manualCompaction.QueuedId is not null || CurrentExecution?.IsManualCompaction == true)
       return "Manual compaction is already pending or running.";
@@ -439,8 +443,8 @@ public abstract partial class SessionBase {
   // Caller holds the session lock.
   internal void PublishChange(string? publishedTitle = null, bool questionsChanged = false,
       TranscriptTailExtent? tailExtent = null, bool transcriptRemoved = false) =>
-      notifications.Publish(status.ReadCurrent(IsAcceptingWork, needsAttention, CurrentExecution), publishedTitle,
-          HasPendingUserQuestion, questionsChanged, tailExtent, transcriptRemoved);
+      notifications.Publish(status.ReadCurrent(IsAcceptingWork, needsAttention, CurrentExecution, pauses), publishedTitle,
+          HasPendingUserQuestion, questionsChanged, tailExtent, transcriptRemoved, pauses);
 
   // Caller holds the session lock.
   internal void MarkNeedsAttention() {

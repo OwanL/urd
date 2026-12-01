@@ -1,4 +1,5 @@
 using Urd.Core.Concurrency;
+using Urd.Core.Execution;
 
 namespace Urd.Core.Sessions;
 
@@ -14,6 +15,31 @@ internal sealed class SessionRegistry {
     using var held = await sessionsLock.AcquireAsync(cancellation);
     ThrowIfShuttingDown();
     return work();
+  }
+
+  // Lock order is registry, then owning sessions from the primary down. Shutdown snapshots
+  // the registry under this gate; Stop changes each owner's state under its session lock.
+  internal async Task<SubagentSession?> AdmitRecoveredChildAsync(ExecutionIdentity parent,
+      Func<Task<SubagentSession?>> admit, CancellationToken cancellation) {
+    using var held = await sessionsLock.AcquireAsync(cancellation);
+    if (shutdown is not null)
+      return null;
+
+    var lineage = new List<SessionBase>();
+    Guid id = parent.SessionId;
+    while (FindChild(id) is { } child) {
+      lineage.Add(child);
+      id = child.ParentSessionId;
+    }
+    lineage.Add(FindPrimary(id) ?? throw new InvalidOperationException("The recovered child has no live owner."));
+    return await AdmitUnderAncestorAsync(lineage.Count - 1);
+
+    Task<SubagentSession?> AdmitUnderAncestorAsync(int index) {
+      if (index < 0)
+        return admit();
+      return lineage[index].WithRecoveredChildAdmissionAsync(index == 0 ? parent : null,
+          () => AdmitUnderAncestorAsync(index - 1), cancellation);
+    }
   }
 
   internal PrimarySession? FindPrimary(Guid id) => sessions.GetValueOrDefault(id);
@@ -48,6 +74,11 @@ internal sealed class SessionRegistry {
     // unless its snapshot already took ownership of this child.
     if (children.Remove(id, out SubagentSession? child) && retainForShutdown && shutdown is null)
       childrenPendingProcessCleanup.Add(child);
+  }
+
+  internal async Task<PrimarySession?> FindLivePrimaryAsync(Guid id) {
+    using var held = await sessionsLock.AcquireAsync();
+    return FindPrimary(id);
   }
 
   internal async Task<bool> IsChildAsync(Guid id) {

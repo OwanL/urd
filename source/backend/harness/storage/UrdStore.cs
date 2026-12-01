@@ -38,7 +38,8 @@ public sealed class UrdStore : IDisposable {
     MarkdownImageFiles = new(database, markdownImagesPath);
     MarkdownImageImports = new(MarkdownImageFiles);
     AuxiliaryConversations = new(database, toolResults);
-    Executions = new(database, toolResults, AuxiliaryConversations, UserMessages);
+    Pauses = new(database);
+    Executions = new(database, toolResults, AuxiliaryConversations, UserMessages, LlmResponses);
     Tools = new(database, toolResults);
     Content = new(database);
     Subagents = new(database);
@@ -69,6 +70,7 @@ public sealed class UrdStore : IDisposable {
   internal UserMessageStorage UserMessages { get; }
   internal ContinuationStorage Continuations { get; }
   internal MessageEditStorage MessageEdits { get; }
+  internal ExecutionPauseStorage Pauses { get; }
   internal SessionExecutionStorage Executions { get; }
   internal LlmResponseStorage LlmResponses { get; }
   internal MarkdownImageStorage MarkdownImageFiles { get; }

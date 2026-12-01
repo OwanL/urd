@@ -10,7 +10,7 @@ public sealed record SessionChange([property: JsonPropertyName("session")] Guid 
     [property: JsonPropertyName("toolProgress")] ToolProgressUpdate? ToolProgress = null,
     [property: JsonPropertyName("toolDraft")] ToolDraftUpdate? ToolDraft = null,
     bool HasPendingUserQuestion = false, long StructureVersion = 0, long QuestionsVersion = 0,
-    TranscriptTailExtent? TailExtent = null, long TranscriptRemovalVersion = 0);
+    TranscriptTailExtent? TailExtent = null, long TranscriptRemovalVersion = 0, IReadOnlyList<SessionPause>? Pauses = null);
 
 // Transient output for one running tool call. A null Text clears its displayed progress.
 public sealed record ToolProgressUpdate(Guid ExecutionId, Guid RequestId, string CallId, string? Text);
@@ -26,7 +26,8 @@ public sealed record SessionSnapshot(
     PendingResponse? PendingResponse = null, bool CanCompact = false, Guid? QueuedCompactionId = null,
     string? CompactionUnavailableReason = null, Guid? ManualCompactionId = null, bool RequiresRecovery = false,
     bool CanCloseAfterFailure = false, DateTimeOffset? RateLimitRetryAt = null, Guid? QueuedInputExecutionId = null,
-    bool IsWaitingForBackgroundTools = false);
+    bool IsWaitingForBackgroundTools = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SessionPause>? Pauses = null);
 
 public sealed record StartingResourcePruningStatus(
     string Category, string State, int Total, int Retained, string? Error = null);

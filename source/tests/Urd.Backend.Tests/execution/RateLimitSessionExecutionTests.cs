@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.Extensions.AI;
+using Urd.Core.Compaction;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Preferences;
@@ -50,28 +51,82 @@ public sealed class RateLimitSessionExecutionTests {
     Assert.Single(StoredTools.Read(fixture.Database));
   }
 
-  [Fact]
-  public async Task RateLimitBeyondWaitBudgetFailsWithoutRepeatingTheTool() {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task PauseAfterAToolPreservesItsResultUntilExplicitResume(bool quota) {
+    var clock = new ManualProviderClock();
     using var first = new ScriptedOpenAIHandler(ProviderModelStreams.Responses(
         [ProviderModelStreams.Message, ProviderModelStreams.Call]));
+    using var final = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
     using var firstTransport = new HttpMessageInvoker(first, false);
+    using var finalTransport = new HttpMessageInvoker(final, false);
     int attempts = 0, effects = 0;
     var handler = new ControlledProviderHandler((request, cancellation) => Interlocked.Increment(ref attempts) switch {
       1 => firstTransport.SendAsync(request, cancellation),
-      2 => Task.FromResult(RateLimited(request, 301)),
-      _ => throw new InvalidOperationException("The retry wait budget was exceeded.")
+      2 => Task.FromResult(quota ? QuotaRejected(request) : RateLimited(request, 601)),
+      _ => finalTransport.SendAsync(request, cancellation)
     });
-    await using var fixture = await Fixture.OpenAsync(handler, () => Interlocked.Increment(ref effects));
-
-    SessionExecutionResult result = await fixture.SendAsync();
-
-    Assert.Equal(ExecutionOutcome.Failed, result.Outcome);
-    Assert.NotNull(result.Error);
-    Assert.Equal(1, effects);
+    await using var fixture = await Fixture.OpenAsync(handler, () => Interlocked.Increment(ref effects), clock);
+    UserMessageReceipt receipt = await fixture.SubmitAsync("go");
+    Guid run = Assert.IsType<Guid>(receipt.ExecutionId);
+    if (!quota) {
+      Assert.Equal(TimeSpan.FromMinutes(10), await clock.NextDelayAsync());
+      clock.Advance(TimeSpan.FromMinutes(10));
+    }
+    await WaitUntilAsync(async () => (await fixture.Session.ReadSnapshotAsync()).Pauses is { Count: 1 });
+    var paused = await fixture.Session.ReadSnapshotAsync();
+    Assert.Equal(quota ? PauseReason.Quota : PauseReason.Outage, Assert.Single(paused.Pauses!).Reason);
+    Assert.Equal(run, paused.UnsettledExecutionId);
+    Assert.True(paused.CanContinue);
+    Assert.False(paused.AdmissionFenced);
+    Assert.Null(paused.LastSettlement);
     Assert.Equal(2, handler.Requests.Count);
-    Assert.Contains("function_call_output", handler.Requests[1].Body, StringComparison.Ordinal);
+    Assert.Equal(1, effects);
+
+    clock.Advance(TimeSpan.FromSeconds(1));
+    Assert.Equal(2, handler.Requests.Count);
+    UserMessageReceipt resume = await fixture.SubmitAsync("resume");
+    Assert.Equal(run, resume.ExecutionId);
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+    Assert.Null((await fixture.Session.ReadSnapshotAsync()).Pauses);
+    Assert.Equal(1, effects);
+    Assert.Contains("function_call_output", handler.Requests[2].Body, StringComparison.Ordinal);
     Assert.Single(StoredTools.Read(fixture.Database));
-    Assert.False((await fixture.Session.ReadSnapshotAsync()).AdmissionFenced);
+  }
+
+  [Fact]
+  public async Task RetryingAContinueReceiptDoesNotResumeALaterQuotaPause() {
+    using var success = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    using var transport = new HttpMessageInvoker(success, false);
+    int attempts = 0;
+    var handler = new ControlledProviderHandler((request, cancellation) => Interlocked.Increment(ref attempts) <= 2
+        ? Task.FromResult(QuotaRejected(request)) : transport.SendAsync(request, cancellation));
+    await using var fixture = await Fixture.OpenAsync(handler, () => { }, new ManualProviderClock());
+    UserMessageReceipt input = await fixture.SubmitAsync("go");
+    Guid run = Assert.IsType<Guid>(input.ExecutionId);
+    await WaitUntilAsync(async () => (await fixture.Session.ReadSnapshotAsync()).CanContinue);
+
+    var operation = new ContinuationSubmission(Guid.NewGuid(), 0, run, input.Submission.LlmSelection);
+    await Assert.ThrowsAsync<UserMessageConflictException>(() =>
+        fixture.Session.ContinueAsync(operation with { OperationId = run }));
+    var receipt = Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(operation));
+    Assert.Equal(run, receipt.ExecutionId);
+    await WaitUntilAsync(async () => Volatile.Read(ref attempts) == 2
+        && (await fixture.Session.ReadSnapshotAsync()).CanContinue);
+
+    Assert.Equal(receipt, await fixture.Session.ContinueAsync(operation));
+    Assert.Equal(2, Volatile.Read(ref attempts));
+    Assert.Equal(PauseReason.Quota, Assert.Single((await fixture.Session.ReadSnapshotAsync()).Pauses!).Reason);
+    Assert.NotNull(await fixture.Session.ContinueAsync(operation with { OperationId = Guid.NewGuid() }));
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+
+    var compaction = new ManualCompactionRequest(operation.OperationId, 0, input.Submission.LlmSelection!);
+    Assert.Throws<UserMessageConflictException>(() => fixture.Store.Compactions.Start(fixture.Session.Id, compaction, accepting: true));
+    Assert.Equal(receipt, await fixture.Session.ReadContinuationReceiptAsync(operation.OperationId));
+    Assert.Equal(receipt, await fixture.Session.ContinueAsync(operation));
   }
 
   [Theory]
@@ -86,22 +141,20 @@ public sealed class RateLimitSessionExecutionTests {
       return Task.FromResult(rejection);
     });
     await using var fixture = await Fixture.OpenAsync(handler, () => { }, clock);
-    Task<SessionExecutionResult> execution = fixture.SendAsync();
+    await fixture.SubmitAsync("go");
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 10; i++) {
       TimeSpan delay = await clock.NextDelayAsync();
       Assert.Equal(TimeSpan.FromSeconds(60), delay);
       clock.MoveWallTime(TimeSpan.FromHours(6));
       clock.Advance(delay);
     }
 
-    SessionExecutionResult result = await execution;
-    Assert.Equal(ExecutionOutcome.Failed, result.Outcome);
-    Assert.Contains("five-minute retry window", result.Error, StringComparison.Ordinal);
-    Assert.Equal(5, handler.Requests.Count);
+    await WaitUntilAsync(async () => (await fixture.Session.ReadSnapshotAsync()).Pauses is { Count: 1 });
+    Assert.Equal(10, handler.Requests.Count);
     var usage = fixture.Store.ReadUsage(fixture.Session.Id, DateTimeOffset.UtcNow.AddMinutes(-1),
         DateTimeOffset.UtcNow.AddMinutes(1)).Recent;
-    Assert.Equal(5, usage.Count);
+    Assert.Equal(10, usage.Count);
     Assert.All(usage, attempt => Assert.NotNull(attempt.FinishedAt));
   }
 
@@ -290,11 +343,128 @@ public sealed class RateLimitSessionExecutionTests {
     });
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task PrimaryResumesItsPausedChildWithoutReplacingThePendingCall(bool restart) {
+    const string childTask = "recover the carmine branch";
+    const string model = "fixture-model";
+    using var database = new TemporaryDatabase();
+    using var success = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    using var transport = new HttpMessageInvoker(success, false);
+    int inferenceAttempts = 0, assignments = 0;
+    Guid sessionId, run, childId, connectionId;
+    string directory = Path.GetDirectoryName(database.Path)!;
+    IChatClient? childClient = null;
+    using var primaryClient = new ScriptedChatClient(Route);
+    using (var store = UrdStore.Open(database.Path)) {
+      using var providers = OpenProviders(store);
+      try {
+        await using var sessions = OpenSessions(store, providers);
+        ProviderConnection connection = await providers.AddCustomAsync(new("child fixture", LlmApi.OpenAIResponses,
+            new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
+        connectionId = connection.Id;
+        await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+        using var liveChildClient = providers.CreateChatClient(connection);
+        childClient = liveChildClient;
+        new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(connection.Id, model)]);
+        PrimarySession primary = await sessions.CreatePrimaryAsync();
+        sessionId = primary.Id;
+        var selection = new LlmSelection(connection, model, null, ModelFamily.Other, false);
+        UserMessageReceipt sent = await primary.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "delegate", selection));
+        run = Assert.IsType<Guid>(sent.ExecutionId);
+        await WaitUntilAsync(async () => (await primary.ReadSnapshotAsync()).Pauses is { Count: 1 });
+        var notice = Assert.Single((await primary.ReadSnapshotAsync()).Pauses!);
+        Assert.Equal(new SessionPause(PauseReason.Quota, connectionId, "child fixture", 1), notice);
+        StoredTool pending = Assert.Single(StoredTools.Read(database));
+        Assert.Null(pending.ResultJson);
+        childId = store.Sessions.FindSubagentByCall(primary.Id, pending.RequestId, pending.CallId)!.Id;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sessions.GetPrimaryAsync(childId));
+        if (!restart) {
+          await ResumeAsync(primary, selection, store);
+          return;
+        }
+        await sessions.ShutdownSessionsAsync().WaitAsync(TestTimeout);
+      } finally {
+        await providers.ShutdownAsync().WaitAsync(TestTimeout);
+      }
+    }
+
+    using var reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    using var restartedProviders = OpenProviders(reopened);
+    try {
+      await using var restartedSessions = OpenSessions(reopened, restartedProviders);
+      ProviderConnection saved = await restartedProviders.GetAsync(connectionId);
+      using var reopenedChildClient = restartedProviders.CreateChatClient(saved);
+      childClient = reopenedChildClient;
+      PrimarySession recovered = await restartedSessions.GetPrimaryAsync(sessionId);
+      var snapshot = await recovered.ReadSnapshotAsync();
+      Assert.Equal(run, snapshot.UnsettledExecutionId);
+      Assert.Single(snapshot.Pauses!);
+      Assert.True(snapshot.CanContinue);
+      Assert.Equal(1, Volatile.Read(ref inferenceAttempts));
+      Assert.Null(Assert.Single(StoredTools.Read(database)).ResultJson);
+      Assert.False(await restartedSessions.IsSubagentLiveAsync(childId));
+      await ResumeAsync(recovered, new(saved, model, null, ModelFamily.Other, false), reopened);
+    } finally {
+      await restartedProviders.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+
+    async Task ResumeAsync(PrimarySession primary, LlmSelection selection, UrdStore store) {
+      var submission = new ContinuationSubmission(Guid.NewGuid(), 0, run, selection);
+      ContinuationReceipt accepted = Assert.IsType<ContinuationReceipt>(await primary.ContinueAsync(submission));
+      Assert.Equal(run, accepted.ExecutionId);
+      Assert.Equal(accepted, await primary.ContinueAsync(submission));
+      Assert.Equal(ExecutionOutcome.Completed,
+          (await primary.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+      Assert.Null((await primary.ReadSnapshotAsync()).Pauses);
+      Assert.Equal(2, Volatile.Read(ref inferenceAttempts));
+      Assert.Equal(1, Volatile.Read(ref assignments));
+      StoredTool report = Assert.Single(StoredTools.Read(database));
+      Assert.Equal("delegate-child", report.CallId);
+      Assert.Equal(ExecutionOutcome.Completed, report.Outcome);
+      Assert.Contains("hello", report.ResultJson, StringComparison.Ordinal);
+      Assert.Equal(childId, store.Sessions.FindSubagentByCall(primary.Id, report.RequestId, report.CallId)!.Id);
+    }
+
+    ProviderManager OpenProviders(UrdStore store) => new(store,
+        () => new Uri("http://127.0.0.1:1234/auth/callback"), new ControlledProviderHandler((request, cancellation) => {
+          if (request.Method == HttpMethod.Get) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+            Content = JsonContent.Create(new { @object = "list", data = new[] { new { id = model, @object = "model" } } })
+          });
+          return Interlocked.Increment(ref inferenceAttempts) == 1 ? Task.FromResult(QuotaRejected(request))
+              : transport.SendAsync(request, cancellation);
+        }));
+
+    SessionManager OpenSessions(UrdStore store, ProviderManager providers) =>
+        new(store, _ => primaryClient, [], directory, new ModelSelector(providers));
+
+    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
+      if (request.Purpose == "title") return TextUpdates(["Provider pause fixture"], token);
+      if (request.Purpose?.StartsWith("pruning.", StringComparison.Ordinal) == true)
+        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+      if (request.LastUserText == childTask)
+        return childClient!.GetStreamingResponseAsync(request.Messages, request.Options, token);
+      if (request.Messages.Any(message => message.Role == ChatRole.Tool))
+        return Complete(token);
+      Interlocked.Increment(ref assignments);
+      return ToolBatch(token, new FunctionCallContent("delegate-child", "subagent", new Dictionary<string, object?> {
+        ["bucket"] = "small", ["includeUserInput"] = false, ["task"] = childTask
+      }));
+    }
+  }
+
   private static async Task WaitUntilAsync(Func<Task<bool>> condition) {
     using var timeout = new CancellationTokenSource(TestTimeout);
     while (!await condition())
       await Task.Delay(10, timeout.Token);
   }
+
+  private static HttpResponseMessage QuotaRejected(HttpRequestMessage request) => new(HttpStatusCode.TooManyRequests) {
+    RequestMessage = request,
+    Content = new StringContent("""{"error":{"code":"insufficient_quota"}}""")
+  };
 
   private static HttpResponseMessage RateLimited(HttpRequestMessage request, int seconds) =>
       Rejected(request, HttpStatusCode.TooManyRequests, seconds);
@@ -347,10 +517,15 @@ public sealed class RateLimitSessionExecutionTests {
     internal Task<ProviderConnection> ChangeEndpointAsync() => manager.UpdateCustomAsync(connection.Id,
         new(connection.Name, connection.Api, new Uri("https://replacement.invalid/v1/"), connection.Authentication));
 
-    internal async Task<SessionExecutionResult> SendAsync() {
+    internal async Task<UserMessageReceipt> SubmitAsync(string text) {
       var selection = new LlmSelection(connection, "fixture-model", null, ModelFamily.Other, false);
-      UserMessageReceipt receipt = await Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
+      UserMessageReceipt receipt = await Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, text, selection));
       Assert.Equal(MessageAcceptance.Accepted, receipt.Acceptance);
+      return receipt;
+    }
+
+    internal async Task<SessionExecutionResult> SendAsync() {
+      UserMessageReceipt receipt = await SubmitAsync("go");
       return await Session.WaitForExecutionFinishAsync(Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(TestTimeout);
     }
 

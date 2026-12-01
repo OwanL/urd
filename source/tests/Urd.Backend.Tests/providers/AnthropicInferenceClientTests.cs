@@ -429,6 +429,65 @@ public sealed class AnthropicInferenceClientTests {
     Assert.Contains("[redacted]", error.Message, StringComparison.Ordinal);
   }
 
+  [Theory]
+  [InlineData(false, false)]
+  [InlineData(true, false)]
+  [InlineData(true, true)]
+  public async Task ProbeHeartbeatsDoNotExtendUsefulProgressDeadline(bool isProbe, bool failDisposal) {
+    string ping = Event("ping", "{}");
+    var stream = new PacedStream([messageStart, .. Enumerable.Repeat(ping, 10), textBlock + End()], failDisposal);
+    using var handler = new FakeHandler([() => new HttpResponseMessage(HttpStatusCode.OK) {
+      Content = new StreamContent(stream) { Headers = { ContentType = new MediaTypeHeaderValue("text/event-stream") } }
+    }]);
+    using var transport = new HttpClient(handler);
+    var updates = new List<ChatResponseUpdate>();
+    async Task Read() {
+      await foreach (var update in new AnthropicInferenceClient(transport, TimeSpan.FromMilliseconds(500))
+          .GetStreamingResponseAsync(State(), History(), Options(), default, isProbe)) updates.Add(update);
+    }
+    if (isProbe) {
+      var error = await Assert.ThrowsAsync<ProviderOperationException>(Read);
+      Assert.Equal(failDisposal ? ProviderFailureKind.Permanent : ProviderFailureKind.Transient, error.FailureKind);
+      Assert.DoesNotContain(updates, update => update.FinishReason is not null);
+    } else {
+      await Read();
+      Assert.Equal(ChatFinishReason.Stop, updates[^1].FinishReason);
+    }
+    Assert.True(stream.Disposed);
+  }
+
+  [Fact]
+  public async Task ProbeUsefulTextProgressExtendsDeadline() {
+    string start = messageStart + Event("content_block_start", """{"index":0,"content_block":{"type":"text","text":""}}""");
+    string delta = Event("content_block_delta", """{"index":0,"delta":{"type":"text_delta","text":"x"}}""");
+    var stream = new PacedStream([start, .. Enumerable.Repeat(delta, 10), BlockStop(0) + End()]);
+    using var handler = new FakeHandler([() => new HttpResponseMessage(HttpStatusCode.OK) {
+      Content = new StreamContent(stream) { Headers = { ContentType = new MediaTypeHeaderValue("text/event-stream") } }
+    }]);
+    using var transport = new HttpClient(handler);
+    var updates = new List<ChatResponseUpdate>();
+    await foreach (var update in new AnthropicInferenceClient(transport, TimeSpan.FromMilliseconds(500))
+        .GetStreamingResponseAsync(State(), History(), Options(), default, isProbe: true)) updates.Add(update);
+    Assert.Equal(10, updates.SelectMany(update => update.Contents).OfType<TextContent>().Count());
+    Assert.Equal(ChatFinishReason.Stop, updates[^1].FinishReason);
+    Assert.True(stream.Disposed);
+  }
+
+  [Fact]
+  public async Task ProbeToolArgumentProgressExtendsDeadlineWithoutDraftConsumer() {
+    string start = messageStart + Event("content_block_start", """{"index":0,"content_block":{"type":"tool_use","id":"call","name":"lookup","input":{}}}""");
+    var stream = new PacedStream([start, .. Enumerable.Repeat(ToolDelta(0, " "), 10), ToolDelta(0, "{}") + BlockStop(0) + End("tool_use")]);
+    using var handler = new FakeHandler([() => new HttpResponseMessage(HttpStatusCode.OK) {
+      Content = new StreamContent(stream) { Headers = { ContentType = new MediaTypeHeaderValue("text/event-stream") } }
+    }]);
+    using var transport = new HttpClient(handler);
+    var updates = new List<ChatResponseUpdate>();
+    await foreach (var update in new AnthropicInferenceClient(transport, TimeSpan.FromMilliseconds(500))
+        .GetStreamingResponseAsync(State(), History(), Options(), default, isProbe: true)) updates.Add(update);
+    Assert.Equal(ChatFinishReason.ToolCalls, updates[^1].FinishReason);
+    Assert.True(stream.Disposed);
+  }
+
   private static string WithoutBreakpoint(JsonElement block) {
     var copy = JsonNode.Parse(block.GetRawText())!.AsObject();
     Assert.True(copy.Remove("cache_control"));
@@ -508,6 +567,34 @@ public sealed class AnthropicInferenceClientTests {
       return replies.Dequeue()();
 
       string? Header(string key) => request.Headers.TryGetValues(key, out var values) ? values.Single() : null;
+    }
+  }
+
+  private sealed class PacedStream(IEnumerable<string> events, bool failDisposal = false) : MemoryStream {
+    private readonly Queue<byte[]> chunks = new(events.Select(Encoding.UTF8.GetBytes));
+    private byte[]? current;
+    private int offset;
+    internal bool Disposed { get; private set; }
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+      if (current is null) {
+        if (chunks.Count == 0) return 0;
+        await Task.Delay(100, cancellationToken);
+        current = chunks.Dequeue();
+        offset = 0;
+      }
+      int count = Math.Min(buffer.Length, current.Length - offset);
+      current.AsMemory(offset, count).CopyTo(buffer);
+      offset += count;
+      if (offset == current.Length) current = null;
+      return count;
+    }
+
+    protected override void Dispose(bool disposing) {
+      base.Dispose(disposing);
+      if (Disposed) return;
+      Disposed = true;
+      if (failDisposal) throw new IOException("test-only disposal detail");
     }
   }
 

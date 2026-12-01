@@ -23,12 +23,15 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
   private string? messageId, model, stopReason;
   private bool stopped, hasMessageDelta;
 
+  internal bool UsefulProgress { get; private set; }
+
   internal void AcceptDone() {
     if (!stopped)
       throw Invalid("Copilot done marker before message_stop");
   }
 
   internal ChatResponseUpdate? Accept(SseItem<JsonElement> item) {
+    UsefulProgress = false;
     JsonElement data = item.Data;
     string type = RequiredString(data, "type");
     if (item.EventType != type) throw Invalid("Anthropic SSE type does not match its payload");
@@ -68,12 +71,15 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
       if (singleCall && callIds.Count != 1) throw Invalid("multiple Anthropic tool calls are disabled");
       drafts?.Append(blocks.Count, active.Id, active.Name, default);
     }
-    return Display(active.InitialDisplay());
+    AIContent? display = active.InitialDisplay();
+    UsefulProgress = display is not null || active.Type is "tool_use" or "redacted_thinking";
+    return Display(display);
   }
 
   private ChatResponseUpdate? DeltaBlock(JsonElement data) {
     RequireBlockIndex(data, open: true);
     var (display, arguments) = active!.Append(data.GetProperty("delta"));
+    UsefulProgress = display is not null || arguments is { Length: > 0 };
     if (arguments is not { Length: > 0 } || drafts is null && !estimateContext) return Display(display);
     byte[] bytes = Encoding.UTF8.GetBytes(arguments);
     drafts?.Append(blocks.Count, null, null, bytes);

@@ -99,6 +99,32 @@ public sealed class ProviderHealthTests {
     Assert.False(first.Read().ProbeEligible);
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task HealthySuccessExtendsTheDeadlineForARetryStillInCooldown(bool queuedAtSuccess) {
+    var clock = new ManualProviderClock();
+    var health = new ProviderHealth(clock, () => 1);
+    using var concurrent = await Enter(health);
+    (await Enter(health)).Fail(Failure(503, retryAfter: TimeSpan.FromMinutes(30)));
+    Task<ProviderHealth.Attempt>? retry = queuedAtSuccess ? QueueRetry() : null;
+
+    clock.Advance(TimeSpan.FromMinutes(1));
+    concurrent.Succeed();
+    retry ??= QueueRetry();
+    Assert.Equal(ProviderHealthState.Healthy, health.Read().State);
+    Assert.Equal(1, health.Read().WaitingCount);
+
+    clock.Advance(TimeSpan.FromMinutes(9)); // Original failure deadline; useful progress renewed it.
+    Assert.False(retry.IsCompleted);
+    clock.Advance(TimeSpan.FromMinutes(1));
+    var outage = await Assert.ThrowsAsync<ProviderHealth.OutageException>(() => retry.WaitAsync(timeout));
+    Assert.Equal(ProviderFailure.ProviderUnavailable, outage.Reason);
+    Assert.Equal(0, health.Read().WaitingCount);
+
+    Task<ProviderHealth.Attempt> QueueRetry() => health.EnterAsync(null, true, false, null, default);
+  }
+
   [Fact]
   public async Task AHealthReadCannotExpireWaitersEvenWhenTheDeadlineHasPassed() {
     var clock = new ManualProviderClock();
@@ -181,6 +207,34 @@ public sealed class ProviderHealthTests {
     (await Enter(health)).Fail(unavailable);
     Assert.Equal(ProviderHealthState.Down, health.Read().State);
     Assert.Equal(clock.GetUtcNow().AddSeconds(2), health.Read().NextProbeAt);
+  }
+
+  [Fact]
+  public async Task LateFinalRampWakeExpiresWaitersBeforeClearingTheStreak() {
+    var clock = new ManualProviderClock();
+    var health = new ProviderHealth(clock, () => 1);
+    (await Enter(health)).Fail(Failure(429, retryAfter: TimeSpan.FromSeconds(1)));
+    clock.Advance(TimeSpan.FromSeconds(1));
+    (await Enter(health)).Succeed();
+    for (int stage = 0; stage < 3; stage++) {
+      clock.Advance(TimeSpan.FromSeconds(10));
+      (await Enter(health)).Succeed();
+    }
+
+    var admitted = new List<ProviderHealth.Attempt>();
+    try {
+      for (int slot = 0; slot < 8; slot++)
+        admitted.Add(await Enter(health).WaitAsync(timeout));
+      Task<ProviderHealth.Attempt> retry = health.EnterAsync(null, true, false, null, default);
+      Assert.Equal(1, health.Read().WaitingCount);
+      clock.Advance(TimeSpan.FromMinutes(10), fireTimers: false);
+      clock.Advance(TimeSpan.Zero);
+      await Assert.ThrowsAsync<ProviderHealth.OutageException>(() => retry.WaitAsync(timeout));
+      Assert.Equal(ProviderHealthState.Healthy, health.Read().State);
+    } finally {
+      foreach (var attempt in admitted)
+        attempt.Dispose();
+    }
   }
 
   [Fact]

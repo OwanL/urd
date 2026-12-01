@@ -9,6 +9,38 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class SessionEventHubTests {
   [Fact]
+  public async Task SessionListInvalidationCoalescesAcrossPrimaryCreationsAndClosureOnEveryPage() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => new FakeChatClient());
+    using var hub = new SessionEventHub(sessions);
+    Assert.True(hub.TryCreate(out SessionEventPage first));
+    using var firstPage = first;
+    Assert.True(hub.TryCreate(out SessionEventPage second));
+    using var secondPage = second;
+
+    PrimarySession closing = await sessions.CreatePrimaryAsync();
+    store.Sessions.CreateSubagent(Guid.NewGuid(), closing.Id, "child");
+    PrimarySession remaining = await sessions.CreatePrimaryAsync();
+    Assert.Equal(SessionCloseStatus.Closed, await sessions.ClosePrimaryAsync(closing.Id));
+
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    foreach (SessionEventPage page in new[] { firstPage, secondPage }) {
+      var messages = new SessionSseEvent[4];
+      for (int index = 0; index < messages.Length; index++)
+        messages[index] = Assert.IsType<SessionSseEvent>((await page.ReadNextAsync(deadline.Token)).Event);
+      Assert.Equal(new Guid?[] { closing.Id, remaining.Id },
+          messages.Where(message => message.Name == "session-created").Select(message => message.Session));
+      Assert.Single(messages, message => message.Name == "workspace-tabs-changed");
+      SessionSseEvent invalidation = Assert.Single(messages, message => message.Name == "sessions-changed");
+      Assert.Null(invalidation.Session);
+      Assert.Equal("{}", JsonSerializer.Serialize(invalidation.Data));
+      using var drained = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => page.ReadNextAsync(drained.Token));
+    }
+  }
+
+  [Fact]
   public async Task AttentionIsLiveOnlyAndCoalescesPerKind() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);

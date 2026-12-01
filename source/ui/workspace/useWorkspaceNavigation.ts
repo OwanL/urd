@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
 import { RequestError } from "../http/RequestError.ts";
 import { errorMessage } from "../http/ErrorMessages.ts";
 import { mergeWorkspaceSessions } from "./WorkspaceState.ts";
-import type { SessionIdPage } from "../sessions/SessionIdPage.ts";
 import type { PersistedWorkspace } from "./usePersistedWorkspace.ts";
-import { enumerateSessionPages } from "../sessions/SessionPages.ts";
+import { WorkspaceDiscovery } from "./WorkspaceDiscovery.ts";
 
 const idPattern = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
@@ -38,6 +37,15 @@ export function useWorkspaceNavigation(
   const [ready, setReady] = useState(false);
   const [lastUsedSelection, setLastUsedSelection] = useState<LlmSelection | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const initialized = useRef(false);
+  const discovery = useRef<WorkspaceDiscovery | null>(null);
+  const membership = useMemo(
+    () => ({
+      refresh: () => discovery.current?.refresh(),
+      pause: () => discovery.current?.pause(),
+    }),
+    [],
+  );
   const forget = useCallback(
     (ids: Iterable<string>) => {
       const removed = new Set([...ids].filter((id) => !isClosed(id)));
@@ -63,41 +71,41 @@ export function useWorkspaceNavigation(
   }, [access]);
 
   useEffect(() => {
-    // A successful load (including a retried read) is the initialization boundary.
     if (!loaded) return;
-    const controller = new AbortController();
-    async function discover() {
-      const savedIds = Object.keys(access.read().chats);
-      try {
-        const listed = new Set<string>();
-        let initialPage: SessionIdPage | undefined;
-        for await (const page of enumerateSessionPages(client, controller.signal)) {
-          initialPage ??= page;
-          for (const id of page.sessionIds) listed.add(id);
-        }
-        if (controller.signal.aborted || !initialPage) return;
-        setLastUsedSelection(initialPage.latestLlmSelection ?? null);
-        forget(savedIds.filter((id) => !listed.has(id) && !hidesSession(id)));
-
+    const sync = new WorkspaceDiscovery(client, {
+      knownIds: () => Object.keys(access.read().chats),
+      reconciled({ knownAtStart, listed, latestSelection }) {
+        // A local chat promoted during pagination might not appear in these pages yet.
+        forget(knownAtStart.filter((id) => !listed.has(id) && !hidesSession(id)));
         const previous = access.read();
         const workspace = mergeWorkspaceSessions(
           previous,
           [...listed].filter((id) => !isClosed(id) && !hidesSession(id)),
         );
-        const hash = hashSessionId();
+        const hash = initialized.current ? null : hashSessionId();
         const activeId =
           hash && listed.has(hash) && !isClosed(hash) && !isSnoozed(hash) && !hidesSession(hash)
             ? hash
             : workspace.activeId;
         if (workspace !== previous || activeId !== previous.activeId)
           access.save({ ...workspace, activeId });
-        if (!controller.signal.aborted) setReady(true);
-      } catch (cause) {
-        if (!controller.signal.aborted) setError(errorMessage(cause));
-      }
-    }
-    void discover();
-    return () => controller.abort();
+        if (!initialized.current) {
+          initialized.current = true;
+          setLastUsedSelection(latestSelection);
+          setReady(true);
+        }
+        setError(null);
+      },
+      failed(cause) {
+        setError(`Could not load chats: ${errorMessage(cause)}`);
+      },
+    });
+    discovery.current = sync;
+    if (!document.hidden) sync.refresh();
+    return () => {
+      sync.pause();
+      discovery.current = null;
+    };
   }, [client, loaded, access, forget, isClosed, isSnoozed, hidesSession]);
 
   useEffect(() => {
@@ -152,6 +160,7 @@ export function useWorkspaceNavigation(
   return {
     ready,
     error,
+    membership,
     open,
     openNewChat,
     forget,

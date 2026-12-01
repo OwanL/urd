@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { SessionClient } from "../sessions/SessionClient.ts";
 import {
   SessionEvents,
   type AttentionKind,
@@ -7,8 +6,7 @@ import {
 } from "../sessions/SessionEvents.ts";
 import { ToolDraftStore } from "../sessions/ToolDrafts.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
-import { applySessionTitle, mergeWorkspaceSessions } from "./WorkspaceState.ts";
-import { enumerateSessionPages } from "../sessions/SessionPages.ts";
+import { applySessionTitle } from "./WorkspaceState.ts";
 import {
   emptySessionActivity,
   pendingQuestionStatus,
@@ -18,13 +16,10 @@ import {
 } from "./SessionActivity.ts";
 
 const maxObservedSessions = 128;
-const noHiddenSessions = () => false;
-
 type SessionConnectionState = "connecting" | "connected" | "disconnected" | "paused";
 
 // Page lifetime owns the stream; mounted conversations only consume handshakes.
 export function useSessionEvents(
-  client: SessionClient,
   access: WorkspaceCommandAccess,
   forget: (ids: Iterable<string>) => void,
   isClosed: (id: string) => boolean,
@@ -34,7 +29,7 @@ export function useSessionEvents(
   refreshSnoozed: () => void,
   playAttention: (kind: AttentionKind) => void,
   refreshWorkspaceTabs?: () => void,
-  hidesSession: (id: string) => boolean = noHiddenSessions,
+  membership?: { refresh(): void; pause(): void },
 ) {
   const [notices, setNotices] = useState<Record<string, SessionChangeDetails & { notice: string }>>(
     {},
@@ -62,39 +57,11 @@ export function useSessionEvents(
 
   useEffect(() => {
     if (!ready) return;
-    let disposed = false;
     let streamStarted = false;
     let visible = false;
     let connectedStream: string | null = null;
     let viewedBefore = false;
-    let discovery: AbortController | null = null;
-    function addSessions(sessions: Iterable<string>) {
-      if (disposed) return;
-      const state = access.read();
-      const next = mergeWorkspaceSessions(
-        state,
-        [...sessions].filter((id) => !isClosed(id) && !hidesSession(id)),
-      );
-      if (next !== state) access.save(next);
-    }
-    async function discover(signal: AbortSignal) {
-      const savedIds = Object.keys(access.read().chats);
-      const listed = new Set<string>();
-      try {
-        for await (const page of enumerateSessionPages(client, signal)) {
-          if (signal.aborted || disposed) return;
-          for (const session of page.sessionIds) listed.add(session);
-        }
-        if (signal.aborted || disposed) return;
-        addSessions(listed);
-        // Only absence from a complete read is authoritative. A chat added while paging
-        // may not be in this read, so compare only records that predate the read.
-        forget(savedIds.filter((id) => !listed.has(id) && !hidesSession(id)));
-      } catch (cause) {
-        if (!signal.aborted && !disposed)
-          setError(cause instanceof Error ? cause.message : "Session discovery failed.");
-      }
-    }
+    let membershipPaused = false;
     function reconnectView() {
       if (!visible || connectedStream === null) return;
       setStreamId(connectedStream);
@@ -111,12 +78,9 @@ export function useSessionEvents(
           return next;
         });
       viewedBefore = true;
-      discovery?.abort();
-      discovery = new AbortController();
-      void discover(discovery.signal);
+      membership?.refresh();
     }
     function resetView() {
-      discovery?.abort();
       setStreamId(null);
       setActivity(resetSessionTransitionStatuses);
       setNotices({});
@@ -153,8 +117,8 @@ export function useSessionEvents(
         const titled = applySessionTitle(state, session, title);
         if (titled !== state) access.save(titled);
       },
-      created(session) {
-        if (visible) addSessions([session]);
+      sessionsChanged() {
+        if (visible) membership?.refresh();
       },
       browser(session) {
         if (!visible || isClosed(session)) return;
@@ -202,19 +166,33 @@ export function useSessionEvents(
         visible = nextVisible;
         updateRegistration();
         if (!visible) {
+          pauseMembership();
           resetView();
           draftStore.clear();
           setConnectionState("paused");
-        } else if (connectedStream === null) setConnectionState("connecting");
-        else reconnectView();
+        } else if (connectedStream === null) {
+          setConnectionState("connecting");
+          if (membershipPaused) membership?.refresh();
+        } else reconnectView();
+        if (visible) membershipPaused = false;
       }
       if (streamStarted) return;
       streamStarted = true;
       events.start();
     }
+    function pauseMembership() {
+      membership?.pause();
+      membershipPaused = true;
+    }
+    function recover() {
+      const wasVisible = visible;
+      activate();
+      if (wasVisible && visible) membership?.refresh();
+    }
     function suspend() {
       visible = false;
       streamStarted = false;
+      pauseMembership();
       events.stop();
       setConnectionState("paused");
     }
@@ -223,11 +201,10 @@ export function useSessionEvents(
     document.addEventListener("resume", activate);
     window.addEventListener("pagehide", suspend);
     window.addEventListener("pageshow", activate);
-    window.addEventListener("focus", activate);
+    window.addEventListener("focus", recover);
+    window.addEventListener("online", recover);
     activate();
     return () => {
-      disposed = true;
-      discovery?.abort();
       streamStarted = false;
       events.stop();
       draftStore.disconnect();
@@ -239,14 +216,14 @@ export function useSessionEvents(
       document.removeEventListener("resume", activate);
       window.removeEventListener("pagehide", suspend);
       window.removeEventListener("pageshow", activate);
-      window.removeEventListener("focus", activate);
+      window.removeEventListener("focus", recover);
+      window.removeEventListener("online", recover);
     };
   }, [
-    client,
     access,
     forget,
     isClosed,
-    hidesSession,
+    membership,
     ready,
     refreshSnoozed,
     draftStore,

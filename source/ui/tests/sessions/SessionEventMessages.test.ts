@@ -11,6 +11,7 @@ void test("parses chunked SSE events and sends the browser registration", async 
   const changes: Array<[string, string]> = [];
   const statuses: Array<[string, string, string | null, boolean]> = [];
   const created: string[] = [];
+  let membershipChanges = 0;
   const errors: string[] = [];
   let disconnected = 0;
 
@@ -31,6 +32,7 @@ void test("parses chunked SSE events and sends the browser registration", async 
               'event: status\ndata: {"session":"s2","boot":"boot-a","version":2,"status":"waiting","title":"Saved 雪","hasPendingUserQuestion":false}\n\n',
               'event: change\ndata: {"session":"s1","boot":"boot-a","version":3}\n\n',
               'event: session-created\ndata: {"session":"session-雪"}\n\n',
+              "event: sessions-changed\ndata: {}\n\n",
             ].join("");
             const bytes = encoder.encode(wire);
             const snow = bytes.indexOf(0xe9);
@@ -62,6 +64,9 @@ void test("parses chunked SSE events and sends the browser registration", async 
     created(session) {
       created.push(session);
     },
+    sessionsChanged() {
+      membershipChanges++;
+    },
     disconnected() {
       disconnected++;
     },
@@ -76,6 +81,7 @@ void test("parses chunked SSE events and sends the browser registration", async 
     () =>
       connected.length === 1 &&
       created.length === 1 &&
+      membershipChanges === 1 &&
       calls.some((call) => call.options?.method === "POST"),
   );
 

@@ -52,16 +52,18 @@ public sealed class SessionHttpLifetimeTests {
       Assert.Equal(MessageRefusalReason.StaleRevision, (await stale.Content.ReadFromJsonAsync<UserMessageReceipt>(json))!.RefusalReason);
       Assert.Equal(0, client.Calls);
 
-      // Legacy empty creation must still be visible, and is the first discovery event on the stream.
+      // Neither preparation nor refusal emits a discovery event. Legacy creation is still visible.
       Guid legacy = await CreateSessionAsync(server.Client);
       Assert.Equal(legacy, (await ReadEventAsync(reader, "session-created")).GetProperty("session").GetGuid());
       await ReadEventAsync(reader, "workspace-tabs-changed");
+      Assert.Empty((await ReadEventAsync(reader, "sessions-changed")).EnumerateObject());
       await AssertVisibleAsync(server.Client, [legacy], [legacy]);
 
       var submission = new UserMessageSubmission(Guid.NewGuid(), 0, "survives a disconnected sender", TestLlmSelection.Default);
       await SendWithoutReadingAcknowledgementAsync(origin, sessionId, submission, entered.Task);
       Assert.Equal(sessionId, (await ReadEventAsync(reader, "session-created")).GetProperty("session").GetGuid());
       await ReadEventAsync(reader, "workspace-tabs-changed");
+      Assert.Empty((await ReadEventAsync(reader, "sessions-changed")).EnumerateObject());
       Assert.Equal("visible", (await server.Client.GetFromJsonAsync<JsonElement>(preparation)).GetProperty("status").GetString());
       await AssertVisibleAsync(server.Client, [sessionId, legacy], [legacy, sessionId]);
 
@@ -76,6 +78,8 @@ public sealed class SessionHttpLifetimeTests {
       Assert.Equal(receipt, await retry.Content.ReadFromJsonAsync<UserMessageReceipt>(json));
       Assert.Equal(1, client.Calls);
       Assert.Null(Assert.Single(StoredExecutions.Read(database)).Outcome);
+      using (var quiet = new CancellationTokenSource(TimeSpan.FromMilliseconds(200)))
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await reader.ReadLineAsync(quiet.Token));
 
       finish.TrySetResult();
       SessionSnapshot settled = await WaitForSettlementAsync(server.Client, sessionId, receipt.ExecutionId!.Value);

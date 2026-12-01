@@ -43,7 +43,8 @@ export interface SessionEventCallbacks {
     title: string | null,
     hasPendingUserQuestion: boolean,
   ): void;
-  created(session: string): void;
+  created?(session: string): void;
+  sessionsChanged?(): void;
   attention?(kind: AttentionKind): void;
   browser?(session: string): void;
   toolDraft?(draft: ToolDraft): void;
@@ -275,10 +276,15 @@ export class SessionEvents {
       return;
     }
 
+    if (message.event === "sessions-changed") {
+      this.call(() => this.callbacks.sessionsChanged?.());
+      return;
+    }
+
     if (typeof event.session !== "string" || !event.session) return;
 
     if (message.event === "session-created") {
-      this.call(() => this.callbacks.created(event.session as string));
+      this.call(() => this.callbacks.created?.(event.session as string));
       return;
     }
 

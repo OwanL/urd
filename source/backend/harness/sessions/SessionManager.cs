@@ -62,7 +62,9 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   public Guid BootId { get; } = Guid.NewGuid();
 
   public event Action<Guid>? SessionCreated;
+  // SessionClosed reports each deleted identity for per-session resource cleanup.
   public event Action<Guid>? SessionClosed;
+  internal event Action<Guid>? PrimarySessionClosed;
   internal event Action<Guid>? BrowserChanged;
 
   // Notices are host-wide, ephemeral facts about the shared browser's first-use install.
@@ -149,6 +151,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     if (result == SessionCloseStatus.Closed) {
       foreach (Guid deletedSession in deletedSessions!)
         Notify(SessionClosed, deletedSession);
+      Notify(PrimarySessionClosed, sessionId);
       // Keep ownership until cleanup succeeds, so racing shutdown can join it too.
       try {
         await Task.WhenAll(session.KillProcessesAsync(), CloseBrowserOwnerAsync(sessionId));

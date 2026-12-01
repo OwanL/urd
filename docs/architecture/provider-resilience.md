@@ -120,14 +120,20 @@ one machine, not distributed coordination.
 
 ## Presentation
 
-- Future UI: show a global provider warning after 30 seconds continuously `Down`. A successful
-  probe entering `Recovering` ends that warning even though ramp limits and `DownSince` remain.
-  Distinguish a scheduled future probe from an eligible probe and from one already in flight; an
-  eligible probe has no countdown. Paused notices remain independent of provider health.
-- While retrying, show an in-chat status row, for example: “Waiting on Anthropic: overloaded.
-  Retrying (attempt 5, next in 40s). Will pause at 10:51 if it doesn't recover.” Show a paused
-  notice row with outage or quota wording when applicable. There is no separate Resume button;
-  resume uses the normal chat flow.
+- A global warning beside the workspace controls appears after a provider is continuously
+  `Down` for at least 30 seconds. Its popover shows provider status, failure, down time, retry or
+  probe state, and affected chats with agent counts. A connected workspace polls every two seconds.
+  A successful probe entering `Recovering` clears that provider's warning on the next read even
+  though ramp limits and `DownSince` remain. A probe eligible to run has no countdown.
+- Retry and queue feedback appears at the transcript tail, for example: “Waiting on Anthropic:
+  overloaded. Retrying (attempt 5, next in 40s). Will pause at 10:51 if it doesn’t recover.”
+  Work assigned to another provider by same-bucket fallback is not counted against the down
+  provider unless it actually waits there.
+- A paused tab and its transcript identify the pause independently of current provider health.
+  The transcript distinguishes outage, quota or billing limits, and interruption. Send or
+  **Continue** resumes the same run on its saved model and reasoning settings. A different local
+  model choice does not replace the saved selection. Use **Stop paused run** to end the run
+  before choosing another model; there is no separate Resume button.
 
 ## Backend surface
 
@@ -138,7 +144,11 @@ one machine, not distributed coordination.
   through Continue. The submitted selection is validated but the run keeps its own selection.
   No new endpoint is required and no UI changes ship in step 3.
 - The addressed Stop command also requests interruption; its tree-wide `Interrupted` notice
-  has no provider identity. No new endpoint or UI ships in steps 4 or 5.
+  has no provider identity. A drained interrupted snapshot has `stopRequested: false` and the
+  same unsettled execution ID; the browser uses it to clear the interrupt acknowledgement.
+- `GET /api/providers/health` reads in-memory inference health and attributes waiting agents to
+  their owning chats. It neither tests provider connections nor refreshes credentials or catalogs.
+  The response is display-only; it is not an admission decision or an account connectivity check.
 
 ## Delivery plan
 
@@ -152,5 +162,5 @@ one machine, not distributed coordination.
    child reports.
 5. **Shipped — Subagent start fallback:** avoid down providers within the requested bucket and
    provider scope. With no eligible alternative, use normal admission on the original connection.
-6. **UI:** add the global health indicator and chat retry/paused rows. Depends on health and pause
-   state from steps 2–4; reflect fallback behavior from step 5.
+6. **Implemented — UI:** show the global provider warning, transcript retry and pause rows,
+   and the saved-model resume and terminal Stop controls.

@@ -21,6 +21,7 @@ internal sealed class FakeOpenAIIdentity : HttpMessageHandler {
   private Dictionary<string, string> authorization = [];
 
   internal string Fault { get; set; } = "none";
+  internal string? RefreshScopes { get; set; }
   internal Uri CallbackUri { get; set; } = Callback;
   internal string ExpectedRevocationToken { get; set; } = "synthetic-refresh-1";
   internal int DiscoveryGets { get; private set; }
@@ -126,7 +127,7 @@ internal sealed class FakeOpenAIIdentity : HttpMessageHandler {
         ["access_token"] = "synthetic-access-2", ["refresh_token"] = "synthetic-refresh-2",
         ["expires_in"] = 1800, ["token_type"] = "Bearer"
       };
-      if (Fault != "omitted-scope") refreshed["scope"] = "openid resource.invoke";
+      if (Fault != "omitted-scope") refreshed["scope"] = RefreshScopes ?? "openid resource.invoke";
       if (Fault == "omitted-refresh") refreshed.Remove("refresh_token");
       if (Fault.StartsWith("refresh-id", StringComparison.Ordinal)) refreshed["id_token"] = CreateToken(refresh: true);
       return Json(refreshed);

@@ -60,18 +60,26 @@ internal sealed class ProviderRequests(
           && input.Any(message => message.Contents.Any(ContainsImage)) ? modelId : null;
       bool canRetract = prepared.AdditionalProperties?.TryGetValue(RetractPartialResponseProperty, out object? retract) == true
           && retract is true;
-      ProviderHealth health = request.Health!;
       var retry = new ProviderRetryPolicy(retryClock);
       ProviderOperationException? previousFailure = null;
       while (completedState is null) {
-        using var attempt = await health.EnterAsync(context.SessionId, retry, previousFailure is not null,
-            previousFailure?.RetrySocketOnHttps == true,
-            previousFailure?.Failure == ProviderFailure.RateLimited ? publishRetry : null, token);
+        ProviderHealth health = await CurrentHealthAsync(expectedBinding.Id, token);
+        ProviderHealth.Attempt attempt;
+        try {
+          attempt = await health.EnterAsync(context.SessionId, retry, previousFailure is not null,
+              previousFailure?.RetrySocketOnHttps == true,
+              previousFailure?.Failure == ProviderFailure.RateLimited ? publishRetry : null, token);
+        } catch (ProviderHealth.InvalidatedException) {
+          continue;
+        }
+        using var admitted = attempt;
         var (state, transport, wireOptions) = await PrepareInferenceAsync(expectedBinding.Id, generation, prepared,
             modelApi, imageModel, retry, token);
+        if (!await IsCurrentHealthAsync(expectedBinding.Id, health, token))
+          continue;
         ProviderOperationException? rejected;
         bool observed = false;
-        await using (var stream = ObserveInference(transport, input, wireOptions, context).GetAsyncEnumerator(token)) {
+        await using (var stream = ObserveInference(transport, input, wireOptions, context, attempt.IsProbe).GetAsyncEnumerator(token)) {
           var read = await ReadUpdateAsync(stream, state, imageModel, token);
           while (read.HasUpdate) {
             ChatResponseUpdate update = stream.Current;
@@ -102,7 +110,11 @@ internal sealed class ProviderRequests(
         if (observed && !canRetract)
           throw rejected;
         retry.RecordFailure(rejected);
-        health.CheckRetry(retry, rejected.RetrySocketOnHttps);
+        try {
+          health.CheckRetry(retry, rejected.RetrySocketOnHttps);
+        } catch (ProviderHealth.InvalidatedException) {
+          // The next admission uses the new grant's tracker.
+        }
         previousFailure = rejected;
         // Native tool drafts and estimates can change even when no update was yielded.
         // Retraction runs on the consumer's enumeration loop, never concurrently with its flush.
@@ -183,12 +195,12 @@ internal sealed class ProviderRequests(
   }
 
   private UsageStream ObserveInference(ProviderState state, IReadOnlyList<ChatMessage> input, ChatOptions options,
-      UsageContext context) {
+      UsageContext context, bool isProbe = false) {
     PromptCacheCapture? cache = context.PromptCache is { } scope
         ? new(scope.Monitor, scope.Stamp, state, options.ModelId!) : null;
     return UsageStream.Observe(ct => (state.Connection.Api == LlmApi.AnthropicMessages
-        ? anthropic.GetStreamingResponseAsync(state, input, options, ct)
-        : inference.GetStreamingResponseAsync(state, input, options, ct, cache)).GetAsyncEnumerator(ct),
+        ? anthropic.GetStreamingResponseAsync(state, input, options, ct, isProbe, retryClock)
+        : inference.GetStreamingResponseAsync(state, input, options, ct, cache, retryClock)).GetAsyncEnumerator(ct),
         usage, state.Connection, input, options, context, prices, cache, state.Catalog);
   }
 
@@ -313,11 +325,29 @@ internal sealed class ProviderRequests(
     }
   }
 
+  private async Task<ProviderHealth> CurrentHealthAsync(Guid connectionId, CancellationToken cancellationToken) {
+    using var held = await gate.AcquireAsync(cancellationToken);
+    cancellationToken.ThrowIfCancellationRequested();
+    return healthByConnection.GetOrAdd(connectionId, _ => new(retryClock, Random.Shared.NextDouble));
+  }
+
+  private async Task<bool> IsCurrentHealthAsync(Guid connectionId, ProviderHealth health, CancellationToken cancellationToken) {
+    using var held = await gate.AcquireAsync(cancellationToken);
+    cancellationToken.ThrowIfCancellationRequested();
+    return healthByConnection.TryGetValue(connectionId, out ProviderHealth? current) && ReferenceEquals(current, health);
+  }
+
+  // Caller holds the shared guard. Retired trackers wake their admissions and ignore late observations.
+  internal void InvalidateHealth(Guid connectionId) {
+    if (healthByConnection.TryRemove(connectionId, out ProviderHealth? health))
+      health.Invalidate();
+  }
+
   // Caller holds the shared guard; callbacks and joins do not execute synchronously under it.
   internal Task Cancel(Guid? connectionId = null) {
     // Binding/grant replacement detaches old observations as well as cancelling old requests.
     if (connectionId is { } id)
-      healthByConnection.TryRemove(id, out _);
+      InvalidateHealth(id);
     return Task.WhenAll(requests.Where(request => connectionId is null || request.ConnectionId == connectionId)
         .Select(request => Task.WhenAll(request.Cancellation.CancelAsync(), request.Finished.Task)));
   }

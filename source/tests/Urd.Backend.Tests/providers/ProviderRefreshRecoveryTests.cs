@@ -1,3 +1,4 @@
+using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Urd.Core.Storage;
@@ -57,6 +58,60 @@ public sealed class ProviderRefreshRecoveryTests {
       Assert.NotNull(reopened.Providers.Get(id).Registration);
     } finally {
       await CloseAsync(reopenedManager);
+    }
+  }
+
+  [Theory]
+  [InlineData("none", false)]
+  [InlineData("omitted-scope", true)]
+  public async Task RefreshResetsHealthOnlyWhenScopesChange(string fault, bool preservesHealth) {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var identity = new FakeOpenAIIdentity();
+    var manager = Manager(store, identity, Catalog(), new ScriptedOpenAIHandler(ProviderModelStreams.Responses()));
+    try {
+      ProviderConnection connection = await manager.AddChatGptAsync("Plan");
+      await SignInAsync(manager, identity, connection.Id);
+      using IChatClient client = manager.CreateChatClient(connection);
+      await ConsumeAsync(client);
+      Assert.NotNull(manager.ReadHealth(connection.Id).LastUsefulProgressAt);
+      Expire(store, connection.Id);
+      identity.Fault = fault;
+      if (preservesHealth)
+        await manager.RefreshModelCatalogAsync(connection.Id);
+      else
+        await AssertFailureAsync(ProviderFailure.PlanAccessDenied, () => manager.RefreshModelCatalogAsync(connection.Id));
+      Assert.Equal(preservesHealth, manager.ReadHealth(connection.Id).LastUsefulProgressAt is not null);
+    } finally {
+      await CloseAsync(manager);
+    }
+  }
+
+  [Fact]
+  public async Task InferenceRefreshingChangedScopesRecordsProgressOnNewHealth() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var identity = new FakeOpenAIIdentity { RefreshScopes = FakeOpenAIIdentity.GrantedScopes + " extra" };
+    var responses = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    var manager = Manager(store, identity, Catalog(), responses);
+    try {
+      ProviderConnection connection = await manager.AddChatGptAsync("Plan");
+      await SignInAsync(manager, identity, connection.Id);
+      using IChatClient client = manager.CreateChatClient(connection);
+      await ConsumeAsync(client);
+      Expire(store, connection.Id);
+      await ConsumeAsync(client);
+      Assert.NotNull(manager.ReadHealth(connection.Id).LastUsefulProgressAt);
+      Assert.Equal(2, responses.Requests.Count);
+    } finally {
+      await CloseAsync(manager);
+    }
+  }
+
+  private static async Task ConsumeAsync(IChatClient client) {
+    await foreach (var _ in client.GetStreamingResponseAsync(
+        [new ChatMessage(ChatRole.User, "hello")], new ChatOptions { ModelId = "fixture-model" })) {
+      // Drain the stream to observe accepted completion.
     }
   }
 

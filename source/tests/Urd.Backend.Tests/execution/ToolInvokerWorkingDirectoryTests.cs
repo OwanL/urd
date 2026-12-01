@@ -37,10 +37,10 @@ public sealed class ToolInvokerWorkingDirectoryTests {
     Assert.False(invoked);
   }
 
-  private static Task<LlmToolResult> InvokeAsync(AgentTool tool, string? workingDirectory) {
+  private static async Task<LlmToolResult> InvokeAsync(AgentTool tool, string? workingDirectory) {
     var call = new LlmToolCall("call", tool.Name, JsonSerializer.SerializeToElement(new { }));
-    return ToolInvoker.InvokeAsync(Guid.NewGuid(), call, [tool], [AgentToolDeclaration.Create(tool)],
-        workingDirectory, supportsImages: false, background: false, CancellationToken.None);
+    return Assert.IsType<LlmToolResult>(await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, [tool], [AgentToolDeclaration.Create(tool)],
+        workingDirectory, supportsImages: false, background: false, static () => false, CancellationToken.None));
   }
 
   private sealed class NoDirectoryTool(

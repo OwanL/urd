@@ -80,12 +80,12 @@ public sealed class AuxiliaryRecordingTests {
       LlmToolCall call = Assert.Single(response.ToolCalls);
       Assert.True(await recorder.TryStartToolAsync(request, call.CallId));
       Assert.False(await recorder.TryStartToolAsync(request, call.CallId));
-      LlmToolResult result = await ToolInvoker.InvokeAsync(request, call, [allowed], [definition],
-          fixture.Session.WorkingDirectory, false, background: false, CancellationToken.None);
+      LlmToolResult result = Assert.IsType<LlmToolResult>(await ToolInvoker.InvokeAsync(request, call, [allowed], [definition],
+          fixture.Session.WorkingDirectory, false, background: false, fixture.Session.Recorder.IsInterrupted, CancellationToken.None));
       Assert.True(await recorder.CompleteToolAsync(request, result));
       Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
-      LlmToolResult refused = await ToolInvoker.InvokeAsync(request, call with { Name = excluded.Name }, [allowed], [definition],
-          fixture.Session.WorkingDirectory, false, background: false, CancellationToken.None);
+      LlmToolResult refused = Assert.IsType<LlmToolResult>(await ToolInvoker.InvokeAsync(request, call with { Name = excluded.Name }, [allowed], [definition],
+          fixture.Session.WorkingDirectory, false, background: false, fixture.Session.Recorder.IsInterrupted, CancellationToken.None));
       Assert.Equal(ExecutionOutcome.Failed, refused.Outcome);
     }
 

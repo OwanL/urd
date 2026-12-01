@@ -145,12 +145,14 @@ public abstract partial class SessionBase {
     if (preserved is null)
       return null;
 
-    foreach (SessionBase session in tree) {
-      if (session.CurrentExecution is { } owned && preserved.Contains(owned.ExecutionId)) {
-        owned.BeginInterruptDrain();
-        _ = owned.StopAsync();
-      }
-    }
+    // One owner's cancellation can wake another owner's tool. Close result selection
+    // across the tree before signalling any of its callbacks.
+    SessionExecutionDriver[] owners = tree.Select(session => session.CurrentExecution)
+        .OfType<SessionExecutionDriver>().Where(owner => preserved.Contains(owner.ExecutionId)).ToArray();
+    foreach (SessionExecutionDriver owner in owners)
+      owner.BeginInterruptDrain();
+    foreach (SessionExecutionDriver owner in owners)
+      _ = owner.StopAsync();
     foreach (SessionBase session in tree)
       session.RefreshPauses();
     return interruptId;

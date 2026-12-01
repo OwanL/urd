@@ -166,7 +166,8 @@ internal sealed class ConversationRunner(SessionExecutionRecorder parent,
       AIFunctionDeclaration[] offered, LlmSelection selection, CancellationToken cancellation) {
     try {
       return await ToolInvoker.InvokeAsync(requestId, call, allowed, offered, workingDirectory,
-          selection.SupportsImages, background: false, cancellation);
+          selection.SupportsImages, background: false, parent.IsInterrupted, cancellation)
+          ?? throw new OperationCanceledException(cancellation);
     } catch (ToolCleanupException cleanup) {
       throw new AuxiliaryExecutionException("The auxiliary tool could not be cleaned up.", cleanup);
     }

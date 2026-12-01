@@ -143,6 +143,50 @@ public sealed class ToolExecutionTests {
     }
   }
 
+  [Fact]
+  public async Task InterruptDuringResultPruningDoesNotReplaceSelectedSuccess() {
+    using var images = new HeldImages();
+    var tool = new TestAgentTool("effect", (_, _, _) =>
+        Task.FromResult(new ToolOutput("ordinary success", images)));
+    var client = new ScriptedChatClient(token => ToolBatch(token, new FunctionCallContent("call", "effect", null)));
+    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    Guid execution = await fixture.StartExecutionAsync("go");
+    Task<SessionExecutionResult> draining = fixture.Session.WaitForExecutionFinishAsync(execution);
+    bool interrupted = false;
+    try {
+      await images.Entered.Task.WaitAsync(TestTimeout);
+      Assert.Equal(StopStatus.Requested, (await fixture.Session.RequestStopAsync(execution).WaitAsync(TestTimeout)).Status);
+      interrupted = true;
+    } finally {
+      images.Release();
+      if (interrupted)
+        await WaitForPauseAsync(fixture.Session, execution, draining);
+    }
+
+    StoredTool saved = Assert.Single(StoredTools.Read(fixture.Database));
+    Assert.Equal(ExecutionOutcome.Completed, saved.Outcome);
+    Assert.Contains("ordinary success", saved.ResultJson!, StringComparison.Ordinal);
+    Assert.Equal(1, client.Calls);
+  }
+
+  private sealed class HeldImages : IReadOnlyList<DataContent>, IDisposable {
+    private readonly ManualResetEventSlim release = new();
+    internal TaskCompletionSource Entered { get; } = Signal();
+    public int Count {
+      get {
+        Entered.TrySetResult();
+        if (!release.Wait(TestTimeout))
+          throw new TimeoutException("The test did not release result pruning.");
+        return 0;
+      }
+    }
+    public DataContent this[int index] => throw new ArgumentOutOfRangeException(nameof(index));
+    public IEnumerator<DataContent> GetEnumerator() => Enumerable.Empty<DataContent>().GetEnumerator();
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    internal void Release() => release.Set();
+    public void Dispose() => release.Dispose();
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]

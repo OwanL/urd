@@ -107,8 +107,10 @@ fictitiously settled. Child registration and assignment start are fenced against
 owning lineage. Failed intent persistence still triggers local cancellation but not a durable
 acknowledgement.
 
-Interrupt preserves committed tool outcomes. It records started calls without results as failed
-with `interrupted; may or may not have run`, except for pending delegations with saved child runs.
+During a live interrupt, a tool result received before its execution's interrupt is preserved,
+even if formatting or saving finishes during the drain. A result first received after the interrupt
+does not resolve the call. Started calls still without results are recorded as failed with
+`interrupted; may or may not have run`, except for pending delegations with saved child runs.
 Processes intentionally left by previously completed shell calls are chat-owned survivors, not
 part of Interrupt; [process ownership](execution.md#file-and-shell-tools) defines their cleanup.
 Quota/billing and expired provider waits park only affected work, preserving the execution and its

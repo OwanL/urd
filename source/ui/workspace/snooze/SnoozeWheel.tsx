@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 import { maximumSnoozeMinutes } from "./SnoozeDuration.ts";
 
 const rowHeight = 25;
@@ -105,10 +106,7 @@ export function SnoozeWheel({
   function select(element: HTMLDivElement, next: number, animate = false) {
     const target = Math.max(0, Math.min(maximum, next));
     const top = (target - start) * rowHeight;
-    moving.current =
-      animate &&
-      Math.abs(element.scrollTop - top) > 1 &&
-      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    moving.current = animate && Math.abs(element.scrollTop - top) > 1 && !prefersReducedMotion();
     if (moving.current) {
       element.scrollTo({ top, behavior: "smooth" });
       settleAfterMotion(element);

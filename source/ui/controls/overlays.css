@@ -77,7 +77,7 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-reduced-motion]) {
   .popover {
     animation: none;
   }

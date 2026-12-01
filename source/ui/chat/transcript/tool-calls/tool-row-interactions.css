@@ -125,7 +125,7 @@
   outline-offset: 0;
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-reduced-motion]) {
   .tool-inspection-popover,
   .tool-file-menu {
     animation: none;

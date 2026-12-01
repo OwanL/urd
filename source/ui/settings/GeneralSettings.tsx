@@ -3,6 +3,7 @@ import { useId } from "preact/hooks";
 import type { CompactionTrigger } from "../preferences/useCompactionTrigger.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 import type { ProviderSettingsState } from "../providers/settings/useProviderSettings.ts";
+import { AlwaysAnimateSetting } from "./AlwaysAnimateSetting.tsx";
 import { CompactionSetting } from "./CompactionSetting.tsx";
 import { DefaultSubagentProviders } from "./DefaultSubagentProviders.tsx";
 import { MaxSubagentDepth } from "./MaxSubagentDepth.tsx";
@@ -41,7 +42,7 @@ export function GeneralSettings({
     >
       <WorkingDirectorySetting state={state} buttonRef={buttonRef} />
       <CompactionSetting {...compactionTrigger} />
-      <label class="attention-sounds-setting">
+      <label class="general-settings-checkbox">
         <input
           type="checkbox"
           checked={attentionSounds}
@@ -65,6 +66,7 @@ export function GeneralSettings({
           <BitwardenSetting />
         </section>
       )}
+      <AlwaysAnimateSetting />
     </section>
   );
 }

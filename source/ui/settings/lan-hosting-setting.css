@@ -83,7 +83,7 @@
   transform: translateX(14px);
   background: var(--surface-input);
 }
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-reduced-motion]) {
   .lan-hosting-switch-track,
   .lan-hosting-switch-thumb {
     transition: none;

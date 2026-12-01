@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TranscriptToolFacts, ToolCallLabel } from "../../../sessions/transcript/Messages.ts";
 import type { ToolDraft } from "../../../sessions/SessionEvents.ts";
 import { Icon, type IconName } from "../../../controls/Icon.tsx";
+import { prefersReducedMotion } from "../../../preferences/MotionPreference.ts";
 import { useToolRowInteractions } from "./ToolRowInteractions.tsx";
 import type { presentToolDraft } from "./ToolDraftPresentation.ts";
 import {
@@ -97,7 +98,7 @@ export function ToolRow({
   useLayoutEffect(() => {
     const old = previous.current;
     previous.current = { status, next };
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (prefersReducedMotion()) return;
     if (motion && !old.next && next) setRail(true);
     if ((old.status === "drafted" || old.status === "pending") && status === "running")
       setTransition(true);

@@ -12,7 +12,7 @@
   margin-block: 4px 6px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
+:where(:root:not([data-reduced-motion])) {
   .user-question-tray {
     transition:
       height 160ms ease-out,

@@ -1,6 +1,8 @@
 import type { RefObject } from "preact";
 import { render } from "preact";
 import { Composer } from "../../chat/composer/Composer.tsx";
+import { setAlwaysAnimate, startMotionPreference } from "../../preferences/MotionPreference.ts";
+import { AlwaysAnimateSetting } from "../../settings/AlwaysAnimateSetting.tsx";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
 import "../../base.css";
 import "../../chat/composer/composer.css";
@@ -48,8 +50,13 @@ const initial: State = {
   backgroundWork: false,
 };
 
+startMotionPreference();
+
 const root = document.createElement("main");
 document.body.append(root);
+const settings = document.createElement("div");
+document.body.append(settings);
+render(<AlwaysAnimateSetting />, settings);
 const input: RefObject<HTMLTextAreaElement | null> = { current: null };
 let state = { ...initial };
 let calls: string[] = [];
@@ -108,6 +115,7 @@ declare global {
 window.composerFixture = {
   update,
   reset: () => {
+    setAlwaysAnimate(false);
     state = { ...initial };
     calls = [];
     update({});

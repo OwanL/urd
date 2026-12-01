@@ -110,7 +110,7 @@
   color: #b8b8b8;
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-reduced-motion]) {
   .response-status-toggle .icon {
     transition: none;
   }
@@ -230,7 +230,7 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-reduced-motion]) {
   .response-status-icon.is-running {
     animation: none;
   }

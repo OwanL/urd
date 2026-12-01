@@ -170,7 +170,7 @@ export async function startLocalModelServer(onShutdown?: () => void) {
     origin: server.origin,
     calls,
     enqueue(reply: FixtureReply, matches?: (request: ModelRequest) => boolean) {
-      replies.push({ reply, matches });
+      replies.push(matches ? { reply, matches } : { reply });
     },
     async install(urdOrigin: URL): Promise<ProviderConnection> {
       const connection = await requestJson<ProviderConnection>(

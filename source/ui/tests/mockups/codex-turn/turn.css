@@ -1,0 +1,103 @@
+.reference-turn {
+  min-width: 0;
+}
+
+.reference-turn + .reference-turn {
+  margin-top: 32px;
+}
+
+.reference-turn .message-user {
+  margin-bottom: 12px;
+}
+
+.reference-pending,
+.reference-work > summary {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.reference-pending {
+  margin: 4px 0 12px;
+}
+
+.reference-work > summary,
+.reference-tool > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.reference-work > summary::-webkit-details-marker,
+.reference-tool > summary::-webkit-details-marker {
+  display: none;
+}
+
+.reference-work > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  margin-bottom: 6px;
+  border-radius: 4px;
+}
+
+.reference-work > summary .icon,
+.reference-tool > summary > .icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transform: rotate(-90deg);
+}
+
+.reference-work[open] > summary .icon,
+.reference-tool[open] > summary > .icon {
+  transform: none;
+}
+
+.reference-work > summary:hover,
+.reference-tool > summary:hover {
+  color: var(--text-primary);
+  background: var(--surface-popover);
+}
+
+.reference-turn summary:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.reference-activity {
+  margin: 0 0 12px;
+}
+
+.reference-activity p {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.reference-tool > summary .tool-row-icon,
+.reference-tool-detail .tool-row-icon {
+  cursor: inherit;
+}
+
+.reference-tool-detail {
+  margin: 2px 0 6px 9px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.reference-return-time {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.reference-tool-detail pre {
+  margin: 0;
+  color: var(--text-secondary);
+  font:
+    12px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

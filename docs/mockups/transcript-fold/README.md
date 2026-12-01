@@ -1,5 +1,7 @@
 # Folded work in the transcript
 
+For a closer study of how the Codex VS Code extension changes a turn when its answer starts, see [A turn, live and finished](codex-turn.md).
+
 Two projections of the same simulated Urd conversation. **Fold all work** keeps each prompt and answer adjacent to one disclosure. **Keep updates** can also show a discovery in the conversation, with the surrounding work folded in chronological order.
 
 The preview starts just after the answer, with the cold-reopen check still running. Choose **Pass** or **Fail** to deliver its result. The disclosure updates in place. A success adds nothing below the answer; a contradictory result adds an assistant correction, not a raw tool return. Expand the disclosure to see when the check returned. Switch variants at any point to compare the same moment, or choose **Replay turn** to watch inspection, testing and the answer appear in sequence.

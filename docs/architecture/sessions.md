@@ -80,8 +80,9 @@ external-effect guarantee.
 ## Stop, recovery and shutdown
 
 Stop addresses one execution. A request acknowledgement is saved intent, not completed cleanup.
-Wrong or stale IDs cannot stop later work; unowned unresolved work is unavailable, not fictitiously
-settled. Stop retires queued input without changing its original receipt, rejects new work, and
+Wrong or stale IDs cannot stop later work. A saved provider-paused tree can be cancelled directly
+without starting a driver; other unowned unresolved work is unavailable, not fictitiously settled.
+Stop retires queued input without changing its original receipt, rejects new work, and
 cancels and joins the entire current work tree: provider calls, tools, title/pruning, bounded
 children and descendants. No late child admission or silent detachment. Keep admission fenced until
 callback/process cleanup and saved settlement; an in-process token or disposed handle does not prove
@@ -89,18 +90,22 @@ work has ended. Failed Stop persistence still triggers local cancellation but no
 acknowledgement. Actual tool outcomes can be saved during cleanup. Processes intentionally left by
 earlier completed shell calls are chat-owned survivors, not part of this Stop;
 [process ownership](execution.md#file-and-shell-tools) defines their cleanup. Provider retry is
-owned work in the same execution: Stop cancels shared provider queue waits as well as active reads. A retry neither
-admits new input nor repeats finished tools. Permanent and quota/billing errors, and transient
-failures that exhaust the retry window, still settle as failures; no pause state or automatic
-resume is involved.
+owned work in the same execution: Stop cancels shared provider queue waits, live provider pauses and
+active reads. A retry neither admits new input nor repeats finished tools. Permanent errors still
+settle as failures. Quota/billing and expired provider waits park only affected work, preserving the
+execution and any owning subagent call. The primary aggregates pause notices even while other work
+is active. A new prompt or Continue against the paused execution clears the tree's notices and
+resumes it; child sessions are not independently resumable.
 
 Host startup explicitly recovers interrupted runs under the data-directory lease, before admitting
 later work. Opening the store alone does not recover it. Keep committed history and results,
 distinguish unstarted calls from effects of unknown outcome, and do not replay historical work.
-Losing recent uncommitted progress is acceptable; fabricated completion or a stuck, incoherent
-conversation is not. The working recovery direction is to let a fresh instruction proceed once old
-work is gone, leaving uncertain effects marked unknown. A new instruction neither verifies nor
-retries an old effect. Exact uncertain-effect resolution UI is open.
+Already provider-paused trees stay paused across startup or normal shutdown until explicit resume
+or Stop; other interrupted runs follow the usual failure recovery. Losing recent uncommitted progress is
+acceptable; fabricated completion or a stuck, incoherent conversation is not. The working recovery
+direction is to let a fresh instruction proceed once old work is gone, leaving uncertain effects
+marked unknown. A new instruction neither verifies nor retries an old effect. Exact uncertain-effect
+resolution UI is open.
 
 Shutdown fences new work, drains and joins sessions, then cleans chat-owned shell survivors before
 the host disposes shared dependencies. It does not close saved chats. Repeated shutdown calls join

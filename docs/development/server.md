@@ -345,8 +345,13 @@ It never stops the run, changes the accepted receipt or creates a not-sent warni
 reply means removal did not win; reread the snapshot instead of assuming it was removed.
 
 `ContinuationSubmission` is `{operationId, expectedHistoryRevision, expectedLastExecutionId,
-llmSelection}`. Admission atomically checks the settled tail and idle eligibility reported by
-`canContinue`. The accepted execution ID equals the operation ID. Exact original retries return
+llmSelection}`. Admission atomically checks the target and eligibility reported by `canContinue`.
+For a settled tail, the accepted execution ID equals the operation ID. For a provider-paused tree,
+use `unsettledExecutionId` as `expectedLastExecutionId`; the receipt returns that existing run, which
+keeps its saved model selection. A newly accepted prompt to the primary can also resume the tree.
+A paused primary snapshot includes `pauses` with `reason` (`outage` or `quota`), `providerId`,
+`providerName` and `agentCount`; the `status` SSE event carries the same notices and reports `paused`
+while any affected agent is paused. This does not stop healthy agents. Exact original retries return
 the retained receipt, including after history edits or restart, without starting again; changed
 reuse conflicts. A null lookup alone does not establish rejection. Continue adds no user row or
 hidden user prompt. Failed/cancelled/dangling assistant-tail omission affects model context only,

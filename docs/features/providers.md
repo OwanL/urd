@@ -205,8 +205,8 @@ guarded streaming path, not a second unvalidated implementation.
 
 Conversations, prepasses and compaction retry transient inference failures on the same model:
 HTTP 5xx (including 529 overload), ordinary 429 rate limits, timeouts, connection resets and
-streams cut short before positive completion. Known quota and billing failures, authentication,
-invalid requests and content-policy rejections fail without retry. Context-length errors retain
+streams cut short before positive completion. Known quota and billing failures pause without
+retry. Authentication, invalid requests and content-policy rejections fail without retry. Context-length errors retain
 the existing compaction path. Unrecognized provider errors are not assumed transient, and an
 attempt whose stream cannot be cleaned up is not retried.
 
@@ -224,12 +224,15 @@ doubling to 2, 4, 8, and then removing the limit. The probe counts at 1. Older a
 capacity but cannot validate a later limit. Only a transient failure returns the provider to down
 state; queued work is admitted only into available slots.
 
-A logical request has a five-minute admission window from its first transient failure or first
-shared-queue wait, whichever comes first. It cannot start a retry or leave the queue at or beyond
-that deadline, but an in-flight attempt is not aborted. Queue waits are cancellable by Stop,
-credential or binding replacement, disconnect and shutdown. There is no provider pause or outage
-deadline. The existing active-chat countdown still describes timed retries after an ordinary
-rate limit, not every queued request. For the internal health read model, see
+A connection has one ten-minute wait deadline measured in monotonic time from the later of its
+last useful wire progress or reply and the first transient failure of the current streak. Time
+spent idle before the streak does not count. When the deadline expires, requests still waiting
+on that connection pause; attempts already admitted and
+work on other connections continue. Classified quota or billing errors pause the affected request
+immediately. Queue waits remain cancellable by Stop, credential or binding replacement, disconnect
+and shutdown. Provider recovery does not resume paused work. Only a new accepted prompt or Continue
+on the primary chat resumes it, on the same selected model. The existing countdown still describes
+timed retries after an ordinary rate limit, not every queued request. For the health read model, see
 [provider resilience](../architecture/provider-resilience.md#provider-requests-and-health).
 
 Each retry reuses the logical request and exact input, including saved tool results. Urd retracts

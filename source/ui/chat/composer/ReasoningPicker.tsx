@@ -10,6 +10,7 @@ interface ReasoningPickerProps {
   effort: string | null;
   options: readonly ReasoningEffort[];
   onChange: (effort: ReasoningEffort) => void;
+  showTooltip?: boolean;
   disabled: boolean;
 }
 
@@ -34,6 +35,7 @@ export function ReasoningPicker({
   effort: selectedEffort,
   options,
   onChange,
+  showTooltip = true,
   disabled,
 }: ReasoningPickerProps) {
   const effort = selectedEffort ?? "high";
@@ -99,7 +101,7 @@ export function ReasoningPicker({
 
   return (
     <div class="reasoning-picker">
-      <Tooltip content="Reasoning effort" disabled={expanded}>
+      <Tooltip content="Reasoning effort" disabled={expanded || !showTooltip}>
         <button
           ref={trigger}
           class="selector reasoning-picker-trigger"

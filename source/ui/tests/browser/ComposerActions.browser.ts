@@ -216,11 +216,15 @@ void test("the action remains inside the composer at narrow widths", async () =>
 void test("text selectors read as one phrase but keep separate menus and keyboard focus", async () => {
   const model = page.locator(".model-picker-trigger");
   const reasoning = page.locator(".reasoning-picker-trigger");
+  const separator = page.locator(".composer-selection-separator");
+  assert.equal(await separator.textContent(), "·");
+  assert.equal(await separator.getAttribute("aria-hidden"), "true");
   const appearance = await page.locator(".composer-selections").evaluate((group) => {
     const buttons = [...group.querySelectorAll<HTMLButtonElement>(".selector")];
     const labels = buttons.map((button) => button.querySelector("span")!.getBoundingClientRect());
+    const dot = group.querySelector(".composer-selection-separator")!.getBoundingClientRect();
     return {
-      gap: labels[1]!.left - labels[0]!.right,
+      gaps: [dot.left - labels[0]!.right, labels[1]!.left - dot.right],
       controls: buttons.map((button) => {
         const style = getComputedStyle(button);
         return {
@@ -234,13 +238,15 @@ void test("text selectors read as one phrase but keep separate menus and keyboar
       casing: getComputedStyle(buttons[1]!.querySelector("span")!).textTransform,
     };
   });
-  assert.ok(Math.abs(appearance.gap - 4) < 0.5, `text gap: ${appearance.gap}`);
+  assert.deepEqual(appearance.gaps, [2, 2]);
   assert.deepEqual(appearance.controls, [
     { size: "12px", weight: "400", color: "rgb(188, 188, 188)", height: 30, icon: "none" },
     { size: "11px", weight: "300", color: "rgb(160, 160, 160)", height: 30, icon: "none" },
   ]);
   assert.equal(appearance.casing, "lowercase");
-  await model.focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await model.evaluate((button) => document.activeElement === button), true);
+  assert.equal(await model.evaluate((button) => getComputedStyle(button).outlineStyle), "solid");
   await page.keyboard.press("ArrowDown");
   await page.getByRole("dialog", { name: "Choose model" }).waitFor();
   assert.equal(await reasoning.getAttribute("aria-expanded"), "false");
@@ -248,6 +254,10 @@ void test("text selectors read as one phrase but keep separate menus and keyboar
   assert.equal(await model.evaluate((button) => button === document.activeElement), true);
   await page.keyboard.press("Tab");
   assert.equal(await reasoning.evaluate((button) => button === document.activeElement), true);
+  assert.equal(
+    await reasoning.evaluate((button) => getComputedStyle(button).outlineStyle),
+    "solid",
+  );
   await page.keyboard.press("ArrowDown");
   const menu = page.getByRole("listbox", { name: "Reasoning effort" });
   await menu.getByRole("option", { name: "Low", exact: true }).click();
@@ -255,6 +265,31 @@ void test("text selectors read as one phrase but keep separate menus and keyboar
   assert.ok((await reasoning.boundingBox())!.width >= 24, "short labels retain a usable target");
   assert.equal(await model.getAttribute("aria-label"), "Model: gpt-6-astra");
   assert.equal(await reasoning.evaluate((button) => button === document.activeElement), true);
+});
+
+void test("text selector hover brightens only the pointed label without a box or tooltip", async () => {
+  const model = page.locator(".model-picker-trigger");
+  const reasoning = page.locator(".reasoning-picker-trigger");
+  const appearance = () =>
+    page.locator(".composer-selections .selector").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { color, backgroundColor } = getComputedStyle(button);
+        return { color, backgroundColor, bounds: button.getBoundingClientRect().toJSON() };
+      }),
+    );
+  const rest = await appearance();
+  for (const [index, button] of [model, reasoning].entries()) {
+    await button.hover();
+    assert.deepEqual(
+      await appearance(),
+      rest.map((style, buttonIndex) => ({
+        ...style,
+        color: buttonIndex === index ? "rgb(227, 227, 227)" : style.color,
+      })),
+    );
+    await page.waitForTimeout(450);
+    assert.equal(await page.getByRole("tooltip").count(), 0);
+  }
 });
 
 void test("text selectors fit narrow layouts, retain touch targets and stay locked during work", async () => {
@@ -274,6 +309,11 @@ void test("text selectors fit narrow layouts, retain touch targets and stay lock
   assert.ok(reasoningBox.x + reasoningBox.width <= actionBox.x);
   assert.ok(Math.abs(modelBox.y - reasoningBox.y) < 2);
   assert.ok(actionBox.x + actionBox.width <= 320);
+  await model.hover();
+  await page
+    .getByRole("tooltip", { name: "A longer model name for narrow composer layouts" })
+    .waitFor();
+  await page.mouse.move(0, 0);
   await page.evaluate(() => window.composerFixture.update({ working: true }));
   assert.equal(await model.isDisabled(), true);
   assert.equal(await reasoning.isDisabled(), true);

@@ -8,6 +8,7 @@ export interface TooltipProps {
   content: ComponentChildren;
   children: VNode;
   disabled?: boolean;
+  canOpen?: () => boolean;
   dismissOnClick?: boolean;
   placement?: PopoverPlacement;
 }
@@ -18,6 +19,7 @@ export function Tooltip({
   content,
   children,
   disabled = false,
+  canOpen,
   dismissOnClick = true,
   placement = "above",
 }: TooltipProps) {
@@ -76,7 +78,9 @@ export function Tooltip({
         clearTimeout(exitTimer.current);
         suppressed.current = false;
         clearTimeout(enterTimer.current);
-        enterTimer.current = setTimeout(() => setOpen(true), 350);
+        enterTimer.current = setTimeout(() => {
+          if (canOpen?.() !== false) setOpen(true);
+        }, 350);
       }}
       onPointerLeave={() => {
         clearTimers();
@@ -89,7 +93,7 @@ export function Tooltip({
         // A fresh keyboard interaction must work after Escape, clicks, or an earlier blur.
         if (event.target instanceof Element && event.target.matches(":focus-visible"))
           suppressed.current = false;
-        if (!disabled && !suppressed.current) setOpen(true);
+        if (!disabled && !suppressed.current && canOpen?.() !== false) setOpen(true);
       }}
       onFocusOut={() => {
         focused.current = false;

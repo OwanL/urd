@@ -64,7 +64,8 @@ public sealed class ContextStampExecutionTests {
     Assert.True(snapshot.CanContinue);
 
     ContinuationReceipt receipt = Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(
-        new(Guid.NewGuid(), snapshot.HistoryRevision, snapshot.LastSettlement!.ExecutionId, TestLlmSelection.Default)));
+        new(Guid.NewGuid(), snapshot.HistoryRevision, snapshot.LastSettlement!.ExecutionId,
+            TestLlmSelection.Default, ResumePaused: false)));
     Assert.Equal(ExecutionOutcome.Completed,
         (await fixture.Session.WaitForExecutionFinishAsync(receipt.ExecutionId).WaitAsync(TestTimeout)).Outcome);
 
@@ -97,13 +98,15 @@ public sealed class ContextStampExecutionTests {
 
     // The omitting continuation spawns no tool calls, so its omission generation is never observed.
     ContinuationReceipt omitted = Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(
-        new(Guid.NewGuid(), snapshot.HistoryRevision, snapshot.LastSettlement!.ExecutionId, TestLlmSelection.Default)));
+        new(Guid.NewGuid(), snapshot.HistoryRevision, snapshot.LastSettlement!.ExecutionId,
+            TestLlmSelection.Default, ResumePaused: false)));
     Assert.Equal(ExecutionOutcome.Completed,
         (await fixture.Session.WaitForExecutionFinishAsync(omitted.ExecutionId).WaitAsync(TestTimeout)).Outcome);
     Assert.Empty(tool.Stamps);
 
     ContinuationReceipt observed = Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(
-        new(Guid.NewGuid(), snapshot.HistoryRevision, omitted.ExecutionId, TestLlmSelection.Default)));
+        new(Guid.NewGuid(), snapshot.HistoryRevision, omitted.ExecutionId,
+            TestLlmSelection.Default, ResumePaused: false)));
     Assert.Equal(ExecutionOutcome.Completed,
         (await fixture.Session.WaitForExecutionFinishAsync(observed.ExecutionId).WaitAsync(TestTimeout)).Outcome);
 

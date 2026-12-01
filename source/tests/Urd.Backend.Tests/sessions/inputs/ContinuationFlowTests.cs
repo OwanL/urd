@@ -37,7 +37,7 @@ public sealed class ContinuationFlowTests {
     using (UrdStore otherStore = UrdStore.Open(fixture.Database.Path)) {
       Guid freshSession = otherStore.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       Assert.Null(otherStore.Continuations.Start(freshSession, 0,
-          new(Guid.NewGuid(), 0, firstExecution, TestLlmSelection.Default), accepting: true));
+          new(Guid.NewGuid(), 0, firstExecution, TestLlmSelection.Default, ResumePaused: false), accepting: true));
     }
 
     var failedInput = new UserMessageSubmission(Guid.NewGuid(), 0, "question that fails", TestLlmSelection.Default);
@@ -58,14 +58,14 @@ public sealed class ContinuationFlowTests {
     }
 
     LlmSelection selection = TestLlmSelection.Default with { ModelId = "continue-model" };
-    var staleTail = new ContinuationSubmission(Guid.NewGuid(), 0, firstExecution, selection);
+    var staleTail = new ContinuationSubmission(Guid.NewGuid(), 0, firstExecution, selection, ResumePaused: false);
     Assert.Null(await fixture.Session.ContinueAsync(staleTail));
     SessionSnapshot failedSnapshot = await fixture.Session.ReadSnapshotAsync();
     Assert.True(failedSnapshot.CanContinue);
     Assert.Equal(laterFailedReceipt.ExecutionId, failedSnapshot.LastSettlement!.ExecutionId);
 
     var submission = new ContinuationSubmission(Guid.NewGuid(), failedSnapshot.HistoryRevision,
-        failedSnapshot.LastSettlement.ExecutionId, selection);
+        failedSnapshot.LastSettlement.ExecutionId, selection, ResumePaused: false);
     ContinuationReceipt receipt = Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(submission));
     Assert.Equal(submission.OperationId, receipt.ExecutionId);
     Assert.Equal(1L, fixture.Database.Scalar($"""
@@ -166,7 +166,7 @@ public sealed class ContinuationFlowTests {
 
     Guid continuation = Guid.NewGuid();
     Assert.NotNull(store.Continuations.Start(session, 0,
-        new(continuation, 0, execution, TestLlmSelection.Default), accepting: true));
+        new(continuation, 0, execution, TestLlmSelection.Default, ResumePaused: false), accepting: true));
     Assert.Equal(1L, database.Scalar($"SELECT continuation_omitted_request_id IS NULL FROM execution_runs WHERE run_id = '{continuation:D}';")); // raw-sql: a tool-result tail must not record an assistant omission.
     var continuationIdentity = new ExecutionIdentity(session, continuation, 0);
     LlmRequest continued = store.Executions.CreateNextRequest(continuationIdentity)!;
@@ -209,7 +209,7 @@ public sealed class ContinuationFlowTests {
 
     Guid continuation = Guid.NewGuid();
     Assert.NotNull(store.Continuations.Start(session, 0,
-        new(continuation, 0, execution, TestLlmSelection.Default), accepting: true));
+        new(continuation, 0, execution, TestLlmSelection.Default, ResumePaused: false), accepting: true));
     var continuationIdentity = new ExecutionIdentity(session, continuation, 0);
     LlmRequest continued = store.Executions.CreateNextRequest(continuationIdentity)!;
     Assert.Equal("request", Assert.Single(continued.Messages, message => message.Role == ChatRole.User).Text);

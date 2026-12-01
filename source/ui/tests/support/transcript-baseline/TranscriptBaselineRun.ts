@@ -5,7 +5,7 @@ import { cpus, freemem, hostname, platform, release, tmpdir, totalmem } from "no
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { chromium } from "playwright";
-import { encodeWorkspace } from "../../../workspace/WorkspaceState.ts";
+import { emptyWorkspace, encodeWorkspace } from "../../../workspace/WorkspaceState.ts";
 import { newChat } from "../../../chat/ChatState.ts";
 import { SessionClient } from "../../../sessions/SessionClient.ts";
 import { startLocalModelServer } from "../LocalModelServer.ts";
@@ -141,11 +141,10 @@ export async function runTranscriptBaseline() {
     await installProbe(page);
     const streamId = ids[5]!;
     const workspace = encodeWorkspace({
-      version: 8,
+      ...emptyWorkspace(),
       tabs: ids,
       activeId: streamId,
       chats: Object.fromEntries(ids.map((id) => [id, newChat(null)])),
-      lastSelection: null,
     });
     await page.addInitScript((workspace) => {
       if (!sessionStorage.getItem("urd.workspace.v1"))

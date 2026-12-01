@@ -1,8 +1,10 @@
 import type { RefObject } from "preact";
 import { render } from "preact";
 import { Composer } from "../../chat/composer/Composer.tsx";
-import { setAlwaysAnimate, startMotionPreference } from "../../preferences/MotionPreference.ts";
-import { AlwaysAnimateSetting } from "../../settings/AlwaysAnimateSetting.tsx";
+import {
+  applyMotionPreference,
+  startMotionPreference,
+} from "../../preferences/MotionPreference.ts";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
 import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
 import "../../base.css";
@@ -59,7 +61,21 @@ const root = document.createElement("main");
 document.body.append(root);
 const settings = document.createElement("div");
 document.body.append(settings);
-render(<AlwaysAnimateSetting />, settings);
+function setAlwaysAnimate(enabled: boolean) {
+  applyMotionPreference(enabled);
+  render(
+    <label>
+      <input
+        type="checkbox"
+        checked={enabled}
+        onChange={(event) => setAlwaysAnimate(event.currentTarget.checked)}
+      />
+      Always animate
+    </label>,
+    settings,
+  );
+}
+setAlwaysAnimate(false);
 const input: RefObject<HTMLTextAreaElement | null> = { current: null };
 let state = { ...initial };
 let calls: string[] = [];

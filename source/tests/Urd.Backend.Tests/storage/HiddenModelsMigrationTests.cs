@@ -8,6 +8,26 @@ namespace Urd.Backend.Tests.Storage;
 
 public sealed class HiddenModelsMigrationTests {
   [Fact]
+  public void Schema57UpgradeRollsBackHiddenModelsWhenUiPreferencesMigrationFails() {
+    using var database = new TemporaryDatabase();
+    var favorite = new ModelFavorite(Guid.NewGuid(), "retained");
+    using (UrdStore store = UrdStore.Open(database.Path))
+      new PreferenceManager(store).SetModelFavorites([favorite]);
+
+    database.Execute("ALTER TABLE preferences DROP COLUMN hidden_models_json; PRAGMA user_version = 57;"); // raw-sql: leave the later column to obstruct the second migration
+    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Equal(57L, database.Scalar("PRAGMA user_version;")); // raw-sql: the entire migration chain rolls back
+    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM pragma_table_info('preferences') WHERE name = 'hidden_models_json';")); // raw-sql: the first column addition rolled back
+    database.Execute("ALTER TABLE preferences DROP COLUMN ui_preferences_json;");
+
+    using UrdStore upgraded = UrdStore.Open(database.Path);
+    Assert.Equal(59L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry applies both migrations
+    Assert.Equal(new[] { favorite }, new PreferenceManager(upgraded).Read().ModelFavorites);
+    Assert.Empty(new PreferenceManager(upgraded).Read().HiddenModels);
+    Assert.Equal(1L, database.Scalar("SELECT ui_preferences_json IS NULL FROM preferences;")); // raw-sql: existing row gets a null default
+  }
+
+  [Fact]
   public void Schema57UpgradePreservesPreferencesAndCanRecoverFromFailure() {
     using var database = new TemporaryDatabase();
     var favorite = new ModelFavorite(Guid.NewGuid(), "retained");
@@ -18,7 +38,7 @@ public sealed class HiddenModelsMigrationTests {
     }
 
     // Leave the new column in place to force the schema 57 migration to fail.
-    database.Execute("PRAGMA user_version = 57;");
+    database.Execute("ALTER TABLE preferences DROP COLUMN ui_preferences_json; PRAGMA user_version = 57;");
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
     Assert.Equal(57L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade must retain its input version
     Assert.Equal(4096L, database.Scalar("SELECT compaction_trigger_token_count FROM preferences WHERE singleton = 1;")); // raw-sql: failure must retain existing preferences
@@ -26,7 +46,7 @@ public sealed class HiddenModelsMigrationTests {
     database.Execute("ALTER TABLE preferences DROP COLUMN hidden_models_json;");
     using (UrdStore store = UrdStore.Open(database.Path)) {
       var preferences = new PreferenceManager(store);
-      Assert.Equal(58L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry must advance the original profile
+      Assert.Equal(59L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry must advance the original profile
       Assert.Empty(preferences.Read().HiddenModels);
       Assert.Equal(new[] { favorite }, preferences.Read().ModelFavorites);
       Assert.Equal(4096, preferences.Read().CompactionTriggerTokenCount);

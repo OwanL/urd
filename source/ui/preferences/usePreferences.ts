@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { RequestError } from "../http/RequestError.ts";
 import type { SubagentProviderConnectionIds } from "../providers/subagents/SubagentProviderSelection.ts";
 import { readLegacyHiddenModels } from "./LegacyHiddenModels.ts";
+import { readLegacyUiPreferences } from "./LegacyUiPreferences.ts";
 import type {
   AuxiliaryModelPurpose,
   ConfiguredModel,
@@ -14,6 +15,8 @@ import type {
   PreferencesClient,
   ProtectedResourceCategory,
   SelectableResources,
+  UiPreference,
+  UiPreferencePatch,
 } from "./PreferencesClient.ts";
 
 export type PreferenceKey =
@@ -23,12 +26,15 @@ export type PreferenceKey =
   | "modelFavorites"
   | "hiddenModels"
   | "maxSubagentDepth"
+  | "ui"
+  | `ui:${UiPreference}`
   | `modelChoice:${AuxiliaryModelPurpose}`
   | `modelBucket:${ModelBucket}`
   | `protectedResources:${ProtectedResourceCategory}`;
 
 export interface PreferencesState {
   preferences: Preferences | null;
+  ui: Readonly<Record<UiPreference, boolean>>;
   loaded: boolean;
   loading: boolean;
   pending: boolean;
@@ -46,6 +52,7 @@ export interface PreferencesState {
   saveModelFavorites(favorites: readonly ModelFavorite[]): Promise<boolean>;
   saveHiddenModels(models: readonly ModelIdentity[], hidden: boolean): Promise<boolean>;
   saveMaxSubagentDepth(value: number): Promise<boolean>;
+  saveUiPreference(preference: UiPreference, enabled: boolean): Promise<boolean>;
   saveBlocks(command: "prepare" | "execute"): boolean;
   saveProtectedItems(
     category: ProtectedResourceCategory,
@@ -69,7 +76,9 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
   const saving = useRef<PreferenceKey | null>(null);
   const refreshAfterSave = useRef(false);
   const sync = useRef<BroadcastChannel | null>(null);
-  const legacyImportAttempted = useRef(false);
+  const legacyHiddenModelsAttempted = useRef(false);
+  const legacyUiAttempted = useRef(false);
+  const [pendingUi, setPendingUi] = useState<UiPreferencePatch | null>(null);
   const saveBlocks = useCallback(
     (command: "prepare" | "execute") => preferenceSaveBlocks(saving.current, command),
     [],
@@ -104,7 +113,8 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
     const channel = new BroadcastChannel("urd.preferences");
     sync.current = channel;
     channel.onmessage = (event) => {
-      if (event.data === "hidden-models-changed") void refresh();
+      if (event.data === "hidden-models-changed" || event.data === "ui-preferences-changed")
+        void refresh();
     };
     return () => {
       sync.current = null;
@@ -113,12 +123,18 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
   }, [refresh]);
 
   const save = useCallback(
-    async (preference: PreferenceKey, request: () => Promise<Preferences>, fallback: string) => {
+    async (
+      preference: PreferenceKey,
+      request: () => Promise<Preferences>,
+      fallback: string,
+      optimisticUi?: UiPreferencePatch,
+    ) => {
       if (saving.current) return false;
       const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       saving.current = preference;
       version.current++;
       setPendingFor(preference);
+      if (optimisticUi) setPendingUi(optimisticUi);
       setLoading(false);
       setFailure(null);
       try {
@@ -130,6 +146,7 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
       } finally {
         saving.current = null;
         setPendingFor(null);
+        if (optimisticUi) setPendingUi(null);
         if (refreshAfterSave.current) {
           refreshAfterSave.current = false;
           void refresh();
@@ -215,10 +232,40 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
     },
     [client, save],
   );
+  const saveUiPreference = useCallback(
+    async (preference: UiPreference, enabled: boolean) => {
+      const patch = { [preference]: enabled };
+      const saved = await save(
+        `ui:${preference}`,
+        () => client.setUiPreferences(patch),
+        "Preference could not be saved.",
+        patch,
+      );
+      if (saved) sync.current?.postMessage("ui-preferences-changed");
+      return saved;
+    },
+    [client, save],
+  );
   const loaded = preferences !== null;
   useEffect(() => {
-    if (!loaded || pendingFor !== null || legacyImportAttempted.current) return;
-    legacyImportAttempted.current = true;
+    if (!loaded || pendingFor !== null || saving.current || legacyUiAttempted.current) return;
+    legacyUiAttempted.current = true;
+    const legacy = readLegacyUiPreferences();
+    if (!legacy) return;
+    void save(
+      "ui",
+      () => client.setUiPreferences(legacy.patch, true),
+      "Preferences could not be imported.",
+    ).then((saved) => {
+      if (!saved) return;
+      legacy.clear();
+      sync.current?.postMessage("ui-preferences-changed");
+    });
+  }, [client, loaded, pendingFor, save]);
+  useEffect(() => {
+    if (!loaded || pendingFor !== null || saving.current || legacyHiddenModelsAttempted.current)
+      return;
+    legacyHiddenModelsAttempted.current = true;
     const legacy = readLegacyHiddenModels();
     if (!legacy) return;
     if (legacy.models.length === 0) {
@@ -255,6 +302,10 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
 
   return {
     preferences,
+    ui: {
+      alwaysAnimate: pendingUi?.alwaysAnimate ?? preferences?.ui?.alwaysAnimate ?? false,
+      attentionSounds: pendingUi?.attentionSounds ?? preferences?.ui?.attentionSounds ?? true,
+    },
     loaded,
     loading,
     pending: pendingFor !== null,
@@ -274,6 +325,7 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
     saveModelFavorites,
     saveHiddenModels,
     saveMaxSubagentDepth,
+    saveUiPreference,
     saveBlocks,
     saveProtectedItems,
     clearError: () => {

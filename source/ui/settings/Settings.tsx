@@ -36,8 +36,6 @@ interface SettingsProps {
   onTabChange: (tab: SettingsTab) => void;
   onClose: (returnFocus: boolean) => void;
   onChanged: () => void;
-  attentionSounds: boolean;
-  onAttentionSoundsChange: (enabled: boolean) => void;
   onProviderReady?: (connectionId: string) => Promise<boolean>;
 }
 
@@ -51,8 +49,6 @@ export function Settings({
   onTabChange,
   onClose,
   onChanged,
-  attentionSounds,
-  onAttentionSoundsChange,
   onProviderReady,
 }: SettingsProps) {
   const mcp = useMcpSettings(open && tab === "mcp");
@@ -174,8 +170,6 @@ export function Settings({
           providers={state}
           active={tab === "general"}
           buttonRef={workingDirectoryButton}
-          attentionSounds={attentionSounds}
-          onAttentionSoundsChange={onAttentionSoundsChange}
           compactionTrigger={compactionTrigger}
           maxSubagentDepth={maxSubagentDepth}
         />

@@ -4,7 +4,11 @@
 
 Schema 36 is the durable-data baseline for Urd, including development builds. Every later durable database schema change must bump the version and include a migration from the previous supported version. Apply needed migrations automatically on startup before using the data. Keep the prior data recoverable if an upgrade fails; never fall back to a reset. Do not add migrations for schemas below 36 or attempt to downgrade a newer database. Verify upgrades and failure recovery with owned test profiles, not live data.
 
-Browser-persisted UI state is separate: version its shape and discard incompatible saved state rather than migrating it.
+Save profile-wide user settings through the existing preference manager and browser preferences
+client/hook. Do not create feature-specific browser persistence for settings. Browser-persisted UI
+state is separate: use it only for browser/tab-local state such as drafts and reading position,
+version its shape, and discard incompatible saved state rather than migrating it. See
+[UI development](docs/development/ui.md#where-to-save-state).
 
 # style guide
 

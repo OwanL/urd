@@ -6,6 +6,7 @@ import { noProviderHealth, providerWarningVisible } from "../providers/ProviderH
 import { ProviderHealthWarning } from "../providers/ProviderHealthWarning.tsx";
 import { useProviderHealth } from "../providers/useProviderHealth.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
+import { useMotionPreference } from "../preferences/MotionPreference.ts";
 import { PreferencesContext, usePreferences } from "../preferences/usePreferences.ts";
 import type { SettingsTab } from "../settings/Settings.tsx";
 import { SessionClient } from "../sessions/SessionClient.ts";
@@ -75,6 +76,7 @@ export function Workspace({
   const setupComplete = setup === "complete";
   const models = useModelOptions(providers, setupComplete);
   const preferences = usePreferences(preferencesClient);
+  useMotionPreference(preferences.ui.alwaysAnimate);
   const newChat = useNewChatDraft(sessions, workspace.access);
   const [commandState, setCommandState] = useState<WorkspaceCommandState>(
     emptyWorkspaceCommandState,
@@ -187,7 +189,7 @@ export function Workspace({
       navigation.ready,
     ],
   );
-  const sounds = useAttentionSounds();
+  const playAttentionSound = useAttentionSounds(preferences.ui.attentionSounds);
   const events = useSessionEvents(
     workspace.access,
     navigation.forget,
@@ -196,7 +198,7 @@ export function Workspace({
     tabs,
     activeId,
     requestSnoozeRefresh,
-    sounds.play,
+    playAttentionSound,
     tabSync.refresh,
     navigation.membership,
   );
@@ -360,8 +362,6 @@ export function Workspace({
         onTabChange={setSettingsTab}
         onClose={() => setSettingsOpen(false)}
         onChanged={models.providersChanged}
-        attentionSounds={sounds.enabled}
-        onAttentionSoundsChange={sounds.setEnabled}
         onProviderReady={models.providerReady}
       />
       <div

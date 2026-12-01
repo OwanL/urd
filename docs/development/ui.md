@@ -88,9 +88,11 @@ If that idle chat's provider is no longer available, Send and Continue wait for 
 selection or reconnection. The stored selection, draft and history are preserved; another
 connection with the same provider and model labels is not selected automatically.
 Setup and Settings → General set the default working directory through a folder browser. General's
-**Always animate** checkbox overrides the system's reduced-motion setting for this browser. It is off
-by default and applies immediately without changing system settings. General also lets you turn LAN
-hosting on or off and copy its addresses. LAN hosting is off by default and remembers
+**Always animate** checkbox overrides each client's system reduced-motion setting without changing it.
+It is off by default; question and completion sounds are on by default. Both are profile settings.
+Legacy overrides are imported only for unset choices and removed from browser storage after a
+successful save. General also lets you turn LAN hosting on or off and copy its addresses.
+LAN hosting is off by default and remembers
 your choice across restarts. Only enable it on a trusted network: connected devices can use Urd
 without signing in. The tray and browser change the same setting. The General compaction slider
 saves when an adjustment is committed. Moving it to 150,000 tokens restores the default.
@@ -360,6 +362,19 @@ renders editable messages and prepass rows inline.
 `tests/` mirrors this tree; shared fixtures and servers live in `tests/support/`.
 
 ## Workspace composition
+
+## Where to save state
+
+Use the existing profile preferences (`PreferencesClient` and `usePreferences`) for settings that
+should follow the user across browsers, devices and the VS Code sidebar. Put validation and durable
+writes in the profile backend, and use its snapshot rather than maintaining a second browser copy.
+Keep effective defaults in the shared preferences code, not individual controls. Reuse the owning
+subsystem for host or workspace settings that already have one.
+
+Browser storage is for intentionally browser- or tab-local state, such as an unsent draft or a
+reading position. Version the stored shape and discard incompatible records. Import prior browser
+settings only when moving them to the profile; preserve explicit profile choices and remove a
+legacy value only after the server accepts the import.
 
 `workspace/Workspace.tsx` connects the behavioral owners and renders the workspace shell.
 It does not implement storage recovery, navigation or catalog request lifecycles.

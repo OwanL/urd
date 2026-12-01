@@ -62,7 +62,7 @@ public sealed class StartingPrepassTests {
     Assert.NotNull(titlePrompt);
     Assert.DoesNotContain("Test tool", titlePrompt, StringComparison.Ordinal);
     Assert.NotNull(skillsPruning);
-    Assert.Contains("diagnose", skillsPruning.LastUserText, StringComparison.Ordinal);
+    Assert.Contains("fixture-skill", skillsPruning.LastUserText, StringComparison.Ordinal);
     Assert.DoesNotContain("lookup", skillsPruning.LastUserText, StringComparison.Ordinal);
     Assert.NotNull(toolsPruning);
     Assert.Contains("orbit compass mission", toolsPruning.LastUserText, StringComparison.Ordinal);
@@ -97,7 +97,7 @@ public sealed class StartingPrepassTests {
     Assert.Equal(["lookup"], ReadResultIds("tools"));
     Assert.Equal("completed", ReadDetailState("tools"));
     string skillIdentity = Assert.Single(ReadCandidateIds("skills"));
-    Assert.EndsWith(Path.Combine("diagnose", "SKILL.md"), skillIdentity, StringComparison.Ordinal);
+    Assert.Equal(Path.Combine(Path.GetDirectoryName(fixture.Database.Path)!, "fixture-skill", "SKILL.md"), skillIdentity);
     Assert.Equal([], ReadResultIds("skills"));
     Assert.Equal("fallback", ReadDetailState("skills"));
     Assert.Equal([], ReadCandidateIds("instructions"));
@@ -108,7 +108,7 @@ public sealed class StartingPrepassTests {
         $"SELECT used_session_model FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = '{category}';"))); // raw-sql: the configured auxiliary path never records the session-model stand-in
     StartingContext context = Assert.IsType<StartingContext>(fixture.Store.StartingContexts.Read(fixture.Session.Id));
     Assert.Equal(new[] { "read", "bash", "lookup", "vault" }, context.Tools.Select(tool => tool.Name));
-    Assert.DoesNotContain("diagnose", string.Join('\n', context.Instructions.Select(message => message.Text)), StringComparison.Ordinal);
+    Assert.DoesNotContain("fixture-skill", string.Join('\n', context.Instructions.Select(message => message.Text)), StringComparison.Ordinal);
 
     string[] ReadCandidateIds(string category) => ReadJsonArray(category, "candidates_json");
     string[] ReadResultIds(string category) => ReadJsonArray(category, "results_json");
@@ -172,6 +172,7 @@ public sealed class StartingPrepassTests {
     ProviderManager providers = null!;
     await using var fixture = new ExecutionFixture(client, [Tool("read"), Tool("lookup")],
         store => providers = CreateProviders(store));
+    await ConfigureSkillAsync(fixture);
     ProviderConnection connection = await providers.AddCustomAsync(new("prepass-catalog", LlmApi.OpenAIResponses,
         new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
     await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
@@ -666,7 +667,29 @@ public sealed class StartingPrepassTests {
       () => new Uri("http://localhost:54321/api/providers/callback"),
       new ScriptedOpenAIHandler(Catalog(AuxiliaryModel), "application/json"));
 
+  private static async Task ConfigureSkillAsync(ExecutionFixture fixture) {
+    string workingDirectory = Path.GetDirectoryName(fixture.Database.Path)!;
+    string skillDirectory = Path.Combine(workingDirectory, "fixture-skill");
+    Directory.CreateDirectory(skillDirectory);
+    string skill = Path.Combine(skillDirectory, "SKILL.md");
+    await File.WriteAllTextAsync(skill, "---\nname: fixture-skill\ndescription: A test skill.\n---\n");
+    var ignores = new SourceIgnoreRules { Skills = [InstructionResourceDiscovery.PackagedDirectory] };
+    new PreferenceManager(fixture.Store).SetSourceIgnores(ignores);
+
+    // A cold catalog can serve partial results; wait for this owned tree to settle before execution.
+    using var timeout = new CancellationTokenSource(TestTimeout);
+    DiscoveredInstructionResources resources;
+    do {
+      resources = await fixture.Store.InstructionDiscovery.FindAsync(workingDirectory, ignores, timeout.Token);
+      if (resources.Index.Phase != InstructionResourceIndexPhase.Complete)
+        await Task.Delay(10, timeout.Token);
+    } while (resources.Index.Phase != InstructionResourceIndexPhase.Complete);
+    Assert.Equal(skill, Assert.Single(resources.Skills).Path);
+    Assert.Empty(resources.Instructions);
+  }
+
   private static async Task ConfigureAuxiliaryModelAsync(ExecutionFixture fixture, ProviderManager providers) {
+    await ConfigureSkillAsync(fixture);
     ProviderConnection connection = await providers.AddCustomAsync(new("prepass-auxiliary", LlmApi.OpenAIResponses,
         new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
     await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);

@@ -9,7 +9,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 54;
+  private const long CurrentSchemaVersion = 55;
 
   [Fact]
   public void FreshDatabaseCreatesAndReopensCurrentSchema() {
@@ -60,7 +60,7 @@ public sealed class DatabaseSchemaTests {
       Assert.True(store.UserMessages.Submit(session, 0,
           new(Guid.NewGuid(), 0, "retained prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
     }
-    database.Execute("""
+    RecreateLegacySchema(database, """
       DROP TRIGGER execution_run_id_not_reserved;
       DROP TABLE execution_resume_receipts;
       DROP TABLE execution_pauses;
@@ -79,17 +79,27 @@ public sealed class DatabaseSchemaTests {
   }
 
   [Fact]
-  public void Schema53UpgradePreservesProviderPausesAndSupportsProviderlessInterruptions() {
+  public void Schema53UpgradeRollsBackAfterCopyAndPreservesPausesAndReceipts() {
     using var database = new TemporaryDatabase();
     Guid session = Guid.NewGuid(), run = Guid.NewGuid(), provider = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default);
+    var receipt = new ContinuationReceipt(session, resume.OperationId, run);
     using (UrdStore store = UrdStore.Open(database.Path)) {
       store.Sessions.CreatePrimary(session);
       Assert.True(store.UserMessages.Submit(session, 0,
           new(Guid.NewGuid(), 0, "paused prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
-      store.Pauses.Register(identity, new(PauseReason.Quota, provider, "fixture", () => true), "main");
+      var cause = new PauseCause(PauseReason.Quota, provider, "fixture", () => true);
+      store.Pauses.Register(identity, cause, "main");
+      var resumed = store.Pauses.Admit(session, ownExecution: true, (transaction, _, _) => {
+        var admission = store.Continuations.Start(transaction, session, 0, resume, accepting: true, pausedExecution: run);
+        return (admission?.Receipt, admission?.New == true);
+      });
+      Assert.Equal(receipt, resumed.Receipt);
+      Assert.True(resumed.Resumed);
+      store.Pauses.Register(identity, cause, "main");
     }
-    database.Execute("""
+    RecreateLegacySchema(database, """
       ALTER TABLE execution_pauses RENAME TO interrupt_pauses;
       CREATE TABLE execution_pauses (
           pause_id TEXT PRIMARY KEY NOT NULL,
@@ -103,12 +113,28 @@ public sealed class DatabaseSchemaTests {
       INSERT INTO execution_pauses SELECT * FROM interrupt_pauses;
       DROP TABLE interrupt_pauses;
       CREATE INDEX execution_pauses_primary ON execution_pauses(primary_session_id);
-      CREATE INDEX execution_pauses_run ON execution_pauses(run_id);
+      CREATE VIEW execution_pauses_run AS SELECT 1;
       PRAGMA user_version = 53;
       """);
 
+    string table = Assert.IsType<string>(database.Scalar("SELECT sql FROM sqlite_schema WHERE name = 'execution_pauses';")); // raw-sql: original provider pause schema
+    object? pauseId = database.Scalar("SELECT pause_id FROM execution_pauses;"); // raw-sql: identity of the row to be copied
+    object? selection = database.Scalar("SELECT llm_selection_json FROM execution_resume_receipts;"); // raw-sql: retained resume selection in the source schema
+    var failure = Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Contains("execution_pauses_run", failure.Message, StringComparison.Ordinal);
+    Assert.Equal(53L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed index creation retains its source version
+    Assert.Equal(table, database.Scalar("SELECT sql FROM sqlite_schema WHERE name = 'execution_pauses';")); // raw-sql: old table survives rename/copy/drop
+    Assert.Equal(1L, database.Scalar("SELECT count(*) FROM sqlite_schema WHERE name = 'execution_pauses_primary';")); // raw-sql: old index restored
+    Assert.Equal(0L, database.Scalar("SELECT count(*) FROM sqlite_schema WHERE name = 'provider_pauses';")); // raw-sql: temporary table name rolled back
+    Assert.Equal(pauseId, database.Scalar("SELECT pause_id FROM execution_pauses;")); // raw-sql: old pause row survived the rollback
+    Assert.Equal(provider.ToString("D"), database.Scalar("SELECT provider_id FROM execution_pauses;")); // raw-sql: provider identity survived the rollback
+    Assert.Equal(resume.OperationId.ToString("D"), database.Scalar("SELECT operation_id FROM execution_resume_receipts;")); // raw-sql: retained operation survived the rollback
+    Assert.Equal(selection, database.Scalar("SELECT llm_selection_json FROM execution_resume_receipts;")); // raw-sql: original receipt selection survived the rollback
+
+    database.Execute("DROP VIEW execution_pauses_run; CREATE INDEX execution_pauses_run ON execution_pauses(run_id);");
     using UrdStore reopened = UrdStore.Open(database.Path);
     Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: opens the upgraded provider pause schema
+    Assert.Equal(receipt, reopened.Continuations.ReadReceipt(session, resume.OperationId));
     Assert.Equal(new SessionPause(PauseReason.Quota, provider, "fixture", 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
     Assert.NotNull(reopened.Executions.RequestInterrupt(identity, shuttingDown: true));
     Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
@@ -203,7 +229,7 @@ public sealed class DatabaseSchemaTests {
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
     RecreateSchema37(database);
-    database.Execute("DROP TABLE setup_completion; PRAGMA user_version = 36;"); // raw-sql: recreate the schema 36 baseline
+    RecreateLegacySchema(database, "DROP TABLE setup_completion; PRAGMA user_version = 36;"); // raw-sql: recreate the schema 36 baseline
 
     using UrdStore upgraded = UrdStore.Open(database.Path);
     Assert.True(upgraded.IsSetupComplete());
@@ -219,7 +245,7 @@ public sealed class DatabaseSchemaTests {
       store.Sessions.CreatePrimary(session);
     RecreateSchema37(database);
     // Introduce a conflicting object into the otherwise populated v36 baseline.
-    database.Execute("DROP TABLE setup_completion; CREATE VIEW setup_completion AS SELECT 'preserved' AS value; PRAGMA user_version = 36;");
+    RecreateLegacySchema(database, "DROP TABLE setup_completion; CREATE VIEW setup_completion AS SELECT 'preserved' AS value; PRAGMA user_version = 36;");
 
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
     Assert.Equal(36L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade retains version
@@ -310,7 +336,7 @@ public sealed class DatabaseSchemaTests {
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
     RecreateSchema42(database);
-    database.Execute("ALTER TABLE input_decisions DROP COLUMN image_ids_json; DROP TABLE user_images; DROP TABLE mcp_servers; PRAGMA user_version = 40;");
+    RecreateLegacySchema(database, "ALTER TABLE input_decisions DROP COLUMN image_ids_json; DROP TABLE user_images; DROP TABLE mcp_servers; PRAGMA user_version = 40;");
     database.Execute("ALTER TABLE input_decisions ADD COLUMN image_ids_json TEXT;"); // raw-sql: fail after creating the image table
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
     Assert.Equal(40L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade retains its source version
@@ -329,7 +355,7 @@ public sealed class DatabaseSchemaTests {
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
     RecreateSchema42(database);
-    database.Execute("DROP TABLE mcp_servers; PRAGMA user_version = 41;"); // raw-sql: recreate the schema 41 baseline
+    RecreateLegacySchema(database, "DROP TABLE mcp_servers; PRAGMA user_version = 41;"); // raw-sql: recreate the schema 41 baseline
     database.Execute("CREATE VIEW mcp_servers AS SELECT 'preserved' AS value;"); // raw-sql: make the schema 41 migration fail
 
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
@@ -818,6 +844,10 @@ public sealed class DatabaseSchemaTests {
   }
 
   // Reverse newer schemas to exercise older shapes with normal seeded data.
+  // These fixtures start from the current table layout and remove later additions.
+  private static void RecreateLegacySchema(TemporaryDatabase database, string changes) =>
+      database.Execute("DROP TABLE IF EXISTS auxiliary_preview_checkpoints; " + changes);
+
   private static void RecreateSchema37(TemporaryDatabase database) {
     RecreateSchema38(database);
     string inputs = Assert.IsType<string>(database.Scalar("SELECT sql FROM sqlite_schema WHERE name = 'execution_inputs';")); // raw-sql: reconstruct the previous schema for the migration fixture
@@ -854,7 +884,7 @@ public sealed class DatabaseSchemaTests {
       """); // raw-sql: reconstruct the previous provider schema before seeding its data
   }
 
-  private static void RecreateSchema50(TemporaryDatabase database) => database.Execute("""
+  private static void RecreateSchema50(TemporaryDatabase database) => RecreateLegacySchema(database, """
       DROP TABLE workspace_tabs; DROP TABLE workspace_tab_revision;
       DROP TRIGGER execution_run_id_not_reserved;
       DROP TABLE execution_resume_receipts; DROP TABLE execution_pauses;
@@ -865,7 +895,7 @@ public sealed class DatabaseSchemaTests {
 
   private static void RecreateSchema49(TemporaryDatabase database) {
     RecreateSchema50(database);
-    database.Execute("""
+    RecreateLegacySchema(database, """
         DROP INDEX execution_tool_completions_claimed_request;
         DROP INDEX session_compactions_first_kept_request;
         PRAGMA user_version = 49;
@@ -874,17 +904,17 @@ public sealed class DatabaseSchemaTests {
 
   private static void RecreateSchema48(TemporaryDatabase database) {
     RecreateSchema49(database);
-    database.Execute("ALTER TABLE model_settings DROP COLUMN family_explicit; PRAGMA user_version = 48;"); // raw-sql: reconstruct schema 48
+    RecreateLegacySchema(database, "ALTER TABLE model_settings DROP COLUMN family_explicit; PRAGMA user_version = 48;"); // raw-sql: reconstruct schema 48
   }
 
   private static void RecreateSchema47(TemporaryDatabase database) {
     RecreateSchema48(database);
-    database.Execute("ALTER TABLE preferences DROP COLUMN model_favorites_json; PRAGMA user_version = 47;"); // raw-sql: reconstruct schema 47
+    RecreateLegacySchema(database, "ALTER TABLE preferences DROP COLUMN model_favorites_json; PRAGMA user_version = 47;"); // raw-sql: reconstruct schema 47
   }
 
   private static void RecreateSchema45(TemporaryDatabase database) {
     RecreateSchema47(database);
-    database.Execute("""
+    RecreateLegacySchema(database, """
         DROP INDEX one_active_execution;
         DROP INDEX one_queued_execution_per_compaction;
         ALTER TABLE execution_runs DROP COLUMN queued_after_compaction;
@@ -895,27 +925,27 @@ public sealed class DatabaseSchemaTests {
 
   private static void RecreateSchema44(TemporaryDatabase database) {
     RecreateSchema45(database);
-    database.Execute("ALTER TABLE preferences DROP COLUMN max_subagent_depth; PRAGMA user_version = 44;"); // raw-sql: reconstruct the schema 44 fixture
+    RecreateLegacySchema(database, "ALTER TABLE preferences DROP COLUMN max_subagent_depth; PRAGMA user_version = 44;"); // raw-sql: reconstruct the schema 44 fixture
   }
 
   private static void RecreateSchema43(TemporaryDatabase database) {
     RecreateSchema44(database);
-    database.Execute("DROP INDEX sessions_snoozed_until; ALTER TABLE sessions DROP COLUMN snoozed_until_ms; PRAGMA user_version = 43;"); // raw-sql: reconstruct the schema 43 fixture
+    RecreateLegacySchema(database, "DROP INDEX sessions_snoozed_until; ALTER TABLE sessions DROP COLUMN snoozed_until_ms; PRAGMA user_version = 43;"); // raw-sql: reconstruct the schema 43 fixture
   }
 
   private static void RecreateSchema42(TemporaryDatabase database) {
     RecreateSchema43(database);
-    database.Execute("ALTER TABLE preferences DROP COLUMN source_ignores_json; PRAGMA user_version = 42;"); // raw-sql: reconstruct the schema 42 fixture
+    RecreateLegacySchema(database, "ALTER TABLE preferences DROP COLUMN source_ignores_json; PRAGMA user_version = 42;"); // raw-sql: reconstruct the schema 42 fixture
   }
 
   private static void RecreateSchema39(TemporaryDatabase database) {
     RecreateSchema42(database);
-    database.Execute("ALTER TABLE input_decisions DROP COLUMN image_ids_json; DROP TABLE user_images; DROP TABLE mcp_servers; ALTER TABLE preferences DROP COLUMN lan_hosting_enabled; PRAGMA user_version = 39;"); // raw-sql: reconstruct the schema 39 fixture
+    RecreateLegacySchema(database, "ALTER TABLE input_decisions DROP COLUMN image_ids_json; DROP TABLE user_images; DROP TABLE mcp_servers; ALTER TABLE preferences DROP COLUMN lan_hosting_enabled; PRAGMA user_version = 39;"); // raw-sql: reconstruct the schema 39 fixture
   }
 
   private static void RecreateSchema38(TemporaryDatabase database) {
     RecreateSchema39(database);
-    database.Execute("DROP INDEX sessions_owning_request; DROP INDEX execution_tools_subagent_started; ALTER TABLE sessions DROP COLUMN owning_request_id; PRAGMA user_version = 38;"); // raw-sql: reconstruct the schema 38 fixture
+    RecreateLegacySchema(database, "DROP INDEX sessions_owning_request; DROP INDEX execution_tools_subagent_started; ALTER TABLE sessions DROP COLUMN owning_request_id; PRAGMA user_version = 38;"); // raw-sql: reconstruct the schema 38 fixture
   }
 
   private static SqliteConnection OpenConnection(TemporaryDatabase database) {

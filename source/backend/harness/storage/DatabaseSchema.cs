@@ -4,7 +4,19 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 54;
+  private const int SchemaVersion = 55;
+
+  private const string AuxiliaryPreviewCheckpointTable = """
+      CREATE TABLE auxiliary_preview_checkpoints (
+          request_id TEXT PRIMARY KEY NOT NULL REFERENCES auxiliary_requests(request_id) ON DELETE CASCADE,
+          boundary_id TEXT NOT NULL,
+          category TEXT NOT NULL,
+          output_text TEXT NOT NULL,
+          reasoning_text TEXT NOT NULL,
+          output_truncated INTEGER NOT NULL CHECK (output_truncated IN (0, 1)),
+          reasoning_truncated INTEGER NOT NULL CHECK (reasoning_truncated IN (0, 1))
+      ) STRICT;
+      """;
 
   private const string ProviderPauseTable = """
       CREATE TABLE execution_pauses (
@@ -306,7 +318,8 @@ internal static class DatabaseSchema {
       DROP TABLE provider_pauses;
       """,
       PauseIndexes
-    ]
+    ],
+    [54] = [AuxiliaryPreviewCheckpointTable]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -691,6 +704,7 @@ internal static class DatabaseSchema {
           CHECK ((outcome IS NULL AND completed_at IS NULL)
               OR (outcome IS NOT NULL AND completed_at IS NOT NULL))
       ) STRICT;
+      {{AuxiliaryPreviewCheckpointTable}}
       CREATE TABLE auxiliary_output (
           conversation_id TEXT NOT NULL,
           request_id TEXT NOT NULL,

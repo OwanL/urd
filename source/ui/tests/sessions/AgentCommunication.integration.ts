@@ -13,7 +13,7 @@ import { SessionEvents } from "../../sessions/SessionEvents.ts";
 import { ServerProcess } from "../support/ServerProcess.ts";
 import { startLocalModelServer, type ModelRequest } from "../support/LocalModelServer.ts";
 
-// Each conversation has its own provider queue; prepasses and titles use separate providers.
+// Primary prepasses use separate providers; a child shares its bucket provider with its prepasses.
 async function setup(t: TestContext) {
   const first = await startLocalModelServer();
   t.after(() => first.close());
@@ -438,12 +438,20 @@ void test("ask_user is offered only to the primary agent", { timeout: 90_000 }, 
     toolCall: { id: "call-child", name: "subagent", arguments: args },
   });
   f.first.enqueue({ text: "Child finished." });
-  f.second.enqueue({ text: report, usage: { inputTokens: 23, outputTokens: 7 } });
+  // Auxiliary requests expose only read/bash. Do not let a title or skill pass consume the report.
+  const isChildConversation = (request: ModelRequest) =>
+    request.tools?.some((tool) => tool.function?.name === "write") === true;
+  f.second.enqueue(
+    { text: report, usage: { inputTokens: 23, outputTokens: 7 } },
+    isChildConversation,
+  );
   const id = await f.create();
   const execution = await f.submit(id, f.firstConnection, "Delegate a task.");
   await f.settle(id, execution);
 
-  const childRequest = f.second.calls[0]!.request;
+  const childCalls = f.second.calls.filter(({ request }) => isChildConversation(request));
+  assert.equal(childCalls.length, 1);
+  const childRequest = childCalls[0]!.request;
   const childTools = (childRequest.tools ?? []).map((tool) => tool.function?.name);
   assert.ok(childTools.includes("ask_agent"));
   assert.ok(!childTools.includes("ask_user"));

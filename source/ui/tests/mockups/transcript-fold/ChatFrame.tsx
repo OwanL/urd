@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Composer } from "../../../chat/composer/Composer.tsx";
 import { IconButton } from "../../../controls/IconButton.tsx";
 import { ChatTabs } from "../../../workspace/tabs/ChatTabs.tsx";
@@ -20,6 +20,15 @@ export function ChatFrame({
   const input = useRef<HTMLTextAreaElement>(null);
   const newChat = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState("");
+  const transcript = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  useLayoutEffect(() => {
+    const node = transcript.current;
+    if (!node || !following.current || node.contains(document.activeElement)) return;
+    const selection = document.getSelection();
+    if (selection && !selection.isCollapsed && node.contains(selection.anchorNode)) return;
+    node.scrollTop = node.scrollHeight;
+  }, [children]);
 
   return (
     <main class="workspace transcript-fold-frame">
@@ -56,7 +65,16 @@ export function ChatFrame({
         aria-labelledby="tab-transcript-fold-preview"
       >
         <div class="transcript-area">
-          <div class="transcript" role="region" tabIndex={0} aria-label="Transcript">
+          <div
+            class="transcript"
+            role="region"
+            tabIndex={0}
+            aria-label="Transcript"
+            ref={transcript}
+            onScroll={({ currentTarget: node }) => {
+              following.current = node.scrollHeight - node.clientHeight - node.scrollTop < 8;
+            }}
+          >
             <div class="messages">{children}</div>
           </div>
         </div>

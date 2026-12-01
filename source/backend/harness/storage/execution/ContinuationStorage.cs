@@ -7,13 +7,15 @@ using Urd.Core.Sessions;
 namespace Urd.Core.Storage;
 
 // Starts an input-less execution against the exact settled history tail it continues.
-internal sealed class ContinuationStorage(Database database, ToolResultCodec toolResults) {
+internal sealed class ContinuationStorage(Database database, ToolResultCodec toolResults, CompactionStorage compactions) {
   internal (ContinuationReceipt Receipt, bool New)? Start(Guid sessionId, long historyRevision,
       ContinuationSubmission submission, bool accepting) => database.Write(transaction =>
         Start(transaction, sessionId, historyRevision, submission, accepting));
 
   internal (ContinuationReceipt Receipt, bool New)? Start(SqliteTransaction transaction, Guid sessionId,
       long historyRevision, ContinuationSubmission submission, bool accepting, Guid? pausedExecution = null) {
+    if (compactions.HasQueuedOperationReservation(submission.OperationId))
+      throw new UserMessageConflictException(submission.OperationId);
     ContinuationReceipt? retained = ReadReceipt(transaction, sessionId, submission.OperationId, submission);
     if (retained is not null)
       return (retained, false);

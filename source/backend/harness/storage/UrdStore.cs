@@ -32,7 +32,7 @@ public sealed class UrdStore : IDisposable {
     Prepass = new(database);
     Compactions = new(database, toolResults);
     UserMessages = new(database);
-    Continuations = new(database, toolResults);
+    Continuations = new(database, toolResults, Compactions);
     MessageEdits = new(database, UserMessages);
     LlmResponses = new(database);
     MarkdownImageFiles = new(database, markdownImagesPath);

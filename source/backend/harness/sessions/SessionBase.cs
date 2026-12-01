@@ -127,6 +127,7 @@ public abstract partial class SessionBase {
       return (SessionCloseStatus.NotFound, null);
 
     closed = true;
+    manualCompaction.ClearQueueReceipts();
     closeCleanup = new(TaskCreationOptions.RunContinuationsAsynchronously);
     Questions.ForgetRecipient();
     notifications.Close();

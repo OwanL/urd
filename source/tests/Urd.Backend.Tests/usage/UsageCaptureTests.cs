@@ -115,6 +115,7 @@ public sealed class UsageCaptureTests {
   [Fact]
   public async Task FinalUsageReplacesLiveEstimateAndMissingCacheStaysMarkedIncomplete() {
     using var database = new TemporaryDatabase("urd-usage-stream");
+    await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
     using UrdStore store = UrdStore.Open(database.Path);
     var liveWritten = Signal();
     var release = Signal();
@@ -140,7 +141,7 @@ public sealed class UsageCaptureTests {
         LlmApi.OpenAIResponses, new Uri("https://api.openai.com/v1/"), AuthenticationMethod.None);
     LlmSelection selection = TestLlmSelection.Create(connection, "gpt-4o-mini");
     Guid session = Guid.NewGuid();
-    using var wrapper = new UsageChatClient(inner, store.Usage, connection);
+    using var wrapper = new UsageChatClient(inner, store.Usage, connection, prices);
     var context = new UsageContext(session, Guid.NewGuid(), "conversation");
     Task? first = null;
     try {
@@ -189,6 +190,7 @@ public sealed class UsageCaptureTests {
   [InlineData(true)]
   public async Task MissingUsageNeedsResponseEvidenceBeforeQuotingACharge(bool completed) {
     using var database = new TemporaryDatabase("urd-usage-no-evidence");
+    await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
     using UrdStore store = UrdStore.Open(database.Path);
     static async IAsyncEnumerable<ChatResponseUpdate> EmptyResponse() {
       yield return new() { FinishReason = ChatFinishReason.Stop };
@@ -199,7 +201,7 @@ public sealed class UsageCaptureTests {
         LlmApi.OpenAIResponses, new Uri("https://api.openai.com/v1/"), AuthenticationMethod.None);
     var selection = TestLlmSelection.Create(connection, "gpt-4o-mini");
     Guid session = Guid.NewGuid();
-    using var wrapper = new UsageChatClient(inner, store.Usage, connection);
+    using var wrapper = new UsageChatClient(inner, store.Usage, connection, prices);
     var context = new UsageContext(session, null, "conversation");
     if (completed)
       await ConsumeAsync(wrapper, selection.ModelId, context);
@@ -213,14 +215,15 @@ public sealed class UsageCaptureTests {
   }
 
   [Fact]
-  public void LiveProviderSnapshotCanBeCorrectedDownWithoutKeepingStaleCountsOrCharges() {
+  public async Task LiveProviderSnapshotCanBeCorrectedDownWithoutKeepingStaleCountsOrCharges() {
     using var database = new TemporaryDatabase();
+    await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
     using var store = UrdStore.Open(database.Path);
     var connection = new ProviderConnection(Guid.NewGuid(), "OpenAI", ProviderRoute.OpenAI,
         LlmApi.OpenAIResponses, new Uri("https://api.openai.com/v1/"), AuthenticationMethod.None);
     var session = Guid.NewGuid();
     var observation = new UsageObservation(store.Usage, connection, "gpt-4o-mini", new(session, null, "model"),
-        [], new(), null);
+        [], new(), prices);
     observation.Append(UsageReport.Snapshot(new() { Contents = [new UsageContent(Details(100, 50))] }, final: false));
     UsageRequest live = Assert.Single(store.ReadUsage(session).Recent);
     Assert.True(live.IsEstimate);

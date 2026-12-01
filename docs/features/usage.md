@@ -64,10 +64,11 @@ Model IDs and aliases are matched locally. Verified OpenAI/ChatGPT, Copilot,
 Ollama Cloud and OpenRouter endpoints get their own ID namespace. A canonical ID
 or a unique full name can also resolve without a provider namespace. Case, spaces
 and ordinary hyphens are ignored for normalized matching; version separators and
-variant names are retained. Short forms such as `6.2sol` require an explicit scoped
-alias. A verified OpenAI snapshot ID can use its model's rate if the catalog has
-no match for that snapshot; arbitrary date suffixes are never stripped. Ollama IDs
-ending in `:cloud` or `-cloud` can also look up their base ID.
+variant names are retained. Urd does not maintain its own model aliases. If an official
+OpenAI response reports the exact requested feed ID followed by `-YYYY-MM-DD`, its
+own feed entry takes precedence. Only when that response ID is absent can the attempt
+use the requested model's rate, marked as an estimate. The date alone establishes no
+identity. Ollama IDs ending in `:cloud` or `-cloud` can also look up their base ID.
 On compatible Ollama endpoints, model refresh can read the daemon's `/api/tags`
 for the cloud target. A reported `ollama.com` target takes precedence for pricing;
 it does not change the selected or requested ID. The optional metadata read stays
@@ -80,15 +81,17 @@ single canonical model can resolve when normal matching fails. Other variant tag
 remain significant. Collisions and missing rate cards stay unknown; there is no
 nearest-name or model-prefix guessing.
 
-The embedded starter snapshot works offline. A miss or a snapshot at least 24 hours
-old can trigger one shared background GET of the public [Models.dev v2 chat feed][models-feed],
-limited to one attempt per 15 minutes after completion. No connection details,
-credentials or prompt data are sent. The v2 feed is experimental, but it exposes
-exact cache-write durations and context operators that the stable feed loses. An invalid
-feed, download or cache write leaves the last good snapshot in use. Recovery loads a
-validated `model-prices.json` from the profile or falls back to the embedded snapshot.
-The cache is replaceable and independent of the usage database. Host shutdown cancels
-and joins any refresh before releasing its profile lease.
+Urd fetches rates from the public [Models.dev v2 chat feed][models-feed]. It ships
+no starter prices or rate overrides. At startup it reads the profile's `model-prices.json`.
+If the cache is missing, invalid or at least 24 hours old, a shared download starts in
+the background without delaying requests. Lookups can also trigger a refresh on a miss
+or after 24 hours; retries are limited to one attempt per 15 minutes after completion.
+The GET sends no model IDs, connection details, credentials or prompt data.
+
+On a fresh offline install, costs are unknown. After the first successful download,
+the last valid fetched catalog works offline, even when stale. A failed download,
+import or cache write does not replace it. The cache is separate from the usage
+ledger. Shutdown cancels and joins any refresh before releasing the profile lease.
 
 Input, cached input, exclusive cache-write buckets and output are priced separately,
 including a supported long-context breakpoint. The supported write buckets are
@@ -98,16 +101,10 @@ write count goes in that bucket, while an explicit breakdown uses its reported
 lifetimes. Other cache TTLs, audio and unknown pricing dimensions are not silently
 priced as ordinary text.
 Invalid or missing quantities remain unknown. An attempt keeps its quote unless the
-provider reports a different model ID. If it is still unpriced at settlement, it
-checks the current catalog once without waiting for refresh. Settled quotes, including
-unknown ones, are not recomputed. A wider catalog does not imply support for new
-provider routes or new tokenizers.
-
-The build embeds the checked-in `source/backend/harness/usage/model-price-seed.json`;
-it does not generate the seed or fetch prices. The seed covers OpenAI, Copilot and Ollama
-Cloud plus their reference rows. Runtime refresh considers the wider feed and updates only
-the profile cache, not the bundled seed. An individually corrected bundled rate
-carries its own source and capture date; other rates keep theirs.
+provider reports a different model ID. While unpriced, it can pick up a newly
+fetched rate at a streaming checkpoint or at settlement, without waiting for a
+download. Settled quotes, including unknown ones, are not recomputed. A wider
+catalog does not imply support for new provider routes or new tokenizers.
 
 [models-feed]: https://models.dev/experimental/v2.0/api.json?type=chat
 

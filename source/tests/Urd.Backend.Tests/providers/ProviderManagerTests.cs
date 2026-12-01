@@ -5,6 +5,7 @@ using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Urd.Core.Storage;
+using Urd.Core.Usage;
 using Xunit;
 using static Urd.Backend.Tests.Support.TestAsync;
 
@@ -49,23 +50,24 @@ public sealed class ProviderManagerTests {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
     using var handler = new ScriptedOpenAIHandler("""
-        {"object":"list","data":[{"id":"gpt-6.2-sol","object":"model","created":1700000000,"owned_by":"openai"},
+        {"object":"list","data":[{"id":"gpt-5.4","object":"model","created":1700000000,"owned_by":"openai"},
         {"id":"unknown-fixture","object":"model","created":1700000000,"owned_by":"openai"}]}
         """);
-    var manager = Manager(store, handler);
+    await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
+    var manager = Manager(store, handler, prices);
     try {
       ProviderConnection connection = await manager.AddOpenAIAsync("OpenAI");
       await manager.SetApiKeyAsync(connection, "synthetic-key");
       ProviderModelCatalog refreshed = await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
-      ProviderModelPrice price = Assert.IsType<ProviderModelPrice>(refreshed.Models.Single(model => model.Id == "gpt-6.2-sol").Price);
+      ProviderModelPrice price = Assert.IsType<ProviderModelPrice>(refreshed.Models.Single(model => model.Id == "gpt-5.4").Price);
       Assert.Equal((2m, 10m, 0.1m), (price.InputPerMillion, price.OutputPerMillion, price.CachedInputPerMillion));
-      Assert.Contains("#openai/gpt-6.2-sol", price.Source);
+      Assert.Contains("#openai/gpt-5.4", price.Source);
       Assert.NotEqual(default, price.CapturedAt);
       Assert.Null(refreshed.Models.Single(model => model.Id == "unknown-fixture").Price);
       Assert.All(refreshed.Models, model => Assert.Equal(ModelFamily.OpenAI, model.Family));
 
       ProviderModelCatalog cached = await manager.GetModelCatalogAsync(connection.Id);
-      Assert.Equal(price, cached.Models.Single(model => model.Id == "gpt-6.2-sol").Price);
+      Assert.Equal(price, cached.Models.Single(model => model.Id == "gpt-5.4").Price);
       Assert.Null(cached.Models.Single(model => model.Id == "unknown-fixture").Price);
       Assert.All(store.Providers.Get(connection.Id).Catalog!.Models, model => {
         Assert.Null(model.Price);
@@ -82,7 +84,7 @@ public sealed class ProviderManagerTests {
   [InlineData("https://ollama.com.fixture.invalid", false, false)]
   public async Task OllamaUsesTrustedCloudTargetsForPricesButKeepsTheRequestedId(string remoteHost, bool trusted, bool reportsTarget) {
     const string alias = "fixture:cloud";
-    const string remote = "gemma4:31b";
+    const string remote = "fixture-chat:397b";
     string reported = reportsTarget ? remote : alias;
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
@@ -98,7 +100,8 @@ public sealed class ProviderManagerTests {
       },
       _ => throw new Xunit.Sdk.XunitException($"Unexpected provider request: {request.RequestUri.AbsolutePath}")
     }));
-    var manager = Manager(store, handler);
+    await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
+    var manager = Manager(store, handler, prices);
     try {
       ProviderConnection connection = await manager.AddCustomAsync(new("Fixture", LlmApi.OpenAIChatCompletions,
         new Uri("https://fixture.invalid/prefix/v1"), AuthenticationMethod.ApiKey));
@@ -106,7 +109,7 @@ public sealed class ProviderManagerTests {
       await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
       ProviderModel model = Assert.Single((await manager.GetModelCatalogAsync(connection.Id)).Models);
       Assert.Equal(alias, model.Id);
-      (decimal?, decimal?) expectedRates = trusted ? (0.2m, 0.4m) : (null, null);
+      (decimal?, decimal?) expectedRates = trusted ? (4m, 8m) : (null, null);
       Assert.Equal(expectedRates, (model.Price?.InputPerMillion, model.Price?.OutputPerMillion));
       Assert.Null(handler.Requests[1].Authorization);
 
@@ -337,8 +340,8 @@ public sealed class ProviderManagerTests {
     }
   }
 
-  private static ProviderManager Manager(UrdStore store, HttpMessageHandler handler) =>
-      new(store, () => new Uri("http://localhost:54321/api/providers/callback"), handler);
+  private static ProviderManager Manager(UrdStore store, HttpMessageHandler handler, ModelPriceCatalog? prices = null) =>
+      new(store, () => new Uri("http://localhost:54321/api/providers/callback"), handler, prices: prices);
 
   private static CustomProviderSettings Settings(AuthenticationMethod authentication) =>
       new("Fixture", LlmApi.OpenAIResponses, new Uri("https://fixture.invalid/prefix/v1"), authentication);

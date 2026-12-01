@@ -253,7 +253,7 @@ public sealed class GitHubCopilotProviderTests {
   [InlineData(100, true)]
   [InlineData(99, false)]
   public async Task AnthropicReportsCacheReadsEvenWhenWritesCannotBePriced(int writes5m, bool priceable) {
-    const string model = "claude-haiku-5.5";
+    const string model = "fixture-anthropic";
     string catalog = Catalog.Replace("fixture-messages", model, StringComparison.Ordinal);
     string stream = AnthropicStream.Replace("fixture-messages", model, StringComparison.Ordinal).Replace(
         "\"input_tokens\":3,\"output_tokens\":1,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0",
@@ -267,8 +267,9 @@ public sealed class GitHubCopilotProviderTests {
       "/v1/messages" => Reply(stream, "text/event-stream", request),
       _ => throw new InvalidOperationException($"Unexpected fixture request: {request.RequestUri}")
     }));
+    await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
     using var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
-        copilotClientId: ClientId);
+        prices: prices, copilotClientId: ClientId);
     try {
       ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
       store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
@@ -282,7 +283,7 @@ public sealed class GitHubCopilotProviderTests {
       await client.GetResponseAsync([new(ChatRole.User, "Say hello")], options).WaitAsync(TestTimeout);
 
       UsageRequest request = Assert.Single(store.ReadUsage(session).Recent);
-      Assert.Equal(priceable ? 0.0000224m : null, request.CostUsd);
+      Assert.Equal(priceable ? 0.0000876m : null, request.CostUsd);
       Assert.Equal(!priceable, request.IsEstimate);
       Assert.Equal(new PromptCacheTotals(864, 750, 1, 1), store.Usage.ReadPromptCache(session).Session);
     } finally {

@@ -383,9 +383,7 @@ public sealed class ProviderManager : IDisposable {
 
   private ProviderModelCatalog EnrichCatalog(ProviderConnection connection, ProviderModelCatalog catalog) =>
       catalog with { Models = catalog.Models.Select(model => {
-        UsageRates? rates = prices is null
-            ? ModelPriceCatalog.Bundled.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel)
-            : prices.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel);
+        UsageRates? rates = prices?.FindRates(connection, model.Id, remoteModel: model.OllamaRemoteModel);
         return model with {
           Price = rates is null ? null : new(rates.Input, rates.Output, rates.Source, rates.CapturedAt, rates.CachedInput),
           Family = ModelIdentity.Resolve(connection, model)

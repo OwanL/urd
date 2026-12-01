@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text;
 using Urd.Core.Providers;
 
@@ -12,7 +13,7 @@ internal sealed class ModelPriceSnapshot {
   private readonly FrozenDictionary<(string Scope, string Label), string?> exact;
   private readonly FrozenDictionary<(string Scope, string Label), string?> normalized;
 
-  internal ModelPriceSnapshot(ModelPriceData data, IReadOnlyList<UsageRates>? corrections = null) {
+  internal ModelPriceSnapshot(ModelPriceData data) {
     if (data.Version != ModelPriceData.CurrentVersion || data.CapturedAt == default ||
         data.Rates is not { Length: > 0 } || data.Aliases is not { Length: > 0 })
       throw new InvalidDataException("Invalid model price catalog.");
@@ -23,15 +24,6 @@ internal sealed class ModelPriceSnapshot {
           rate.CapturedAt != data.CapturedAt || !byModel.TryAdd(rate.Model, rate))
         throw new InvalidDataException("Invalid or duplicate model rate.");
     }
-    // Keep the feed capture intact. A verified correction supersedes only an older quote for the same model.
-    Corrections = corrections ?? [];
-    foreach (UsageRates correction in Corrections) {
-      if (correction is null || !ValidCanonicalId(correction.Model) || !UsagePricing.IsValid(correction))
-        throw new InvalidDataException("Invalid bundled model rate correction.");
-      if (correction.CapturedAt > data.CapturedAt && byModel.ContainsKey(correction.Model))
-        byModel[correction.Model] = correction;
-    }
-
     var exactMatches = new Dictionary<(string, string), string?>();
     var normalizedMatches = new Dictionary<(string, string), string?>();
     foreach (ModelPriceAlias alias in data.Aliases) {
@@ -48,15 +40,6 @@ internal sealed class ModelPriceSnapshot {
       if (key.Length > 0) Add(normalizedMatches, (alias.Scope, key), alias.Model);
     }
 
-    AddVerifiedAlias("openai", "gpt-6.2-sol", "openai/gpt-6.2-sol", "6.2sol");
-    AddVerifiedAlias("github-copilot", "gpt-6.2-sol", "openai/gpt-6.2-sol", "6.2sol");
-    // GitHub lists fast mode as a separate display choice, but it uses the same model.
-    AddVerifiedAlias("github-copilot", "claude-opus-4.8", "anthropic/claude-opus-4-8", "Claude Opus 4.8 (fast mode) (preview)");
-
-    void AddVerifiedAlias(string scope, string id, string canonical, string label) {
-      if (exactMatches.GetValueOrDefault((scope, id)) == canonical)
-        Add(normalizedMatches, (scope, Normalize(label)), canonical);
-    }
     Data = data;
     rates = byModel.ToFrozenDictionary(StringComparer.Ordinal);
     exact = exactMatches.ToFrozenDictionary();
@@ -64,9 +47,13 @@ internal sealed class ModelPriceSnapshot {
   }
 
   internal ModelPriceData Data { get; }
-  internal IReadOnlyList<UsageRates> Corrections { get; }
 
-  internal UsageRates? FindRates(ProviderConnection connection, string label, string? remoteModel = null) {
+  internal UsageRates? FindRates(ProviderConnection connection, string label, string? remoteModel = null, string? requestedModel = null) =>
+      FindRates(connection, label, out _, remoteModel, requestedModel);
+
+  internal UsageRates? FindRates(ProviderConnection connection, string label, out bool usesRequestedModelRate,
+      string? remoteModel = null, string? requestedModel = null) {
+    usesRequestedModelRate = false;
     if (!ValidLabel(label)) return null;
     if (remoteModel is not null) return ValidLabel(remoteModel) ? FindOllamaRates(remoteModel, verifiedRemote: true) : null;
     string? scope = ProviderScope(connection);
@@ -79,21 +66,24 @@ internal sealed class ModelPriceSnapshot {
       return RateFor(model);
     if (normalized.TryGetValue(("", key), out model)) return RateFor(model);
 
-    // OpenAI's model pages list these snapshots. Feed aliases, including ambiguous
-    // and unpriced ones, always take precedence.
-    string? verifiedId = label switch {
-      "gpt-5.4-2026-03-05" => "gpt-5.4", // https://developers.openai.com/api/docs/models/gpt-5.4
-      "gpt-4.1-2025-04-14" => "gpt-4.1", // https://developers.openai.com/api/docs/models/gpt-4.1
-      _ => null
-    };
-    if (scope == "openai" && verifiedId is not null &&
-        exact.GetValueOrDefault((scope, verifiedId)) == $"openai/{verifiedId}")
-      return RateFor($"openai/{verifiedId}");
+    // A dated response may be a snapshot of the model requested for this attempt.
+    // Only infer this when the requested ID itself is an unambiguous OpenAI feed ID.
+    if (scope == "openai" && ValidLabel(requestedModel) && IsDatedResponse(label, requestedModel) &&
+        exact.TryGetValue((scope, requestedModel), out model) && model is not null &&
+        normalized.GetValueOrDefault((scope, Normalize(requestedModel))) == model && RateFor(model) is UsageRates requestedRate) {
+      usesRequestedModelRate = true;
+      return requestedRate;
+    }
 
     if (OllamaModelMetadata.HasCloudSuffix(label) || scope == "ollama-cloud" || OllamaModelMetadata.UsesDefaultEndpoint(connection))
       return FindOllamaRates(label);
     return null;
   }
+
+  private static bool IsDatedResponse(string reported, string requested) =>
+      reported.Length == requested.Length + 11 && reported.StartsWith(requested, StringComparison.Ordinal) &&
+      reported[requested.Length] == '-' && DateOnly.TryParseExact(reported.AsSpan(requested.Length + 1),
+          "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 
   private UsageRates? FindOllamaRates(string label, bool verifiedRemote = false) {
     string cloudLabel = verifiedRemote ? label : StripCloudSuffix(label);

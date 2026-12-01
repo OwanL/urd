@@ -180,9 +180,11 @@ public sealed class ProviderHealthTests {
     var clock = new ManualProviderClock();
     var health = new ProviderHealth(clock, () => 1);
     (await Enter(health)).Fail(Failure(429, retryAfter: TimeSpan.FromSeconds(1)));
+    Assert.True(health.IsDown());
     clock.Advance(TimeSpan.FromSeconds(1));
     (await Enter(health)).Succeed();
     Assert.Equal(ProviderHealthState.Recovering, health.Read().State);
+    Assert.False(health.IsDown());
 
     foreach (int limit in new[] { 1, 2, 4, 8 }) {
       var held = new List<ProviderHealth.Attempt>();

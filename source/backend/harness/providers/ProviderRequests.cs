@@ -24,6 +24,9 @@ internal sealed class ProviderRequests(
   internal ProviderHealthSnapshot ReadHealth(Guid connectionId) =>
       healthByConnection.TryGetValue(connectionId, out ProviderHealth? health) ? health.Read() : ProviderHealthSnapshot.Empty;
 
+  internal bool IsInferenceDown(Guid connectionId) =>
+      healthByConnection.TryGetValue(connectionId, out ProviderHealth? health) && health.IsDown();
+
   internal static bool IsResponseRetraction(ChatResponseUpdate update) => ReferenceEquals(update, responseRetraction);
 
   internal async Task<T> RunRequestAsync<T>(Guid connectionId,

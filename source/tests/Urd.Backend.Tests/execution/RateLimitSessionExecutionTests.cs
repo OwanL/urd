@@ -216,6 +216,105 @@ public sealed class RateLimitSessionExecutionTests {
     Assert.Single(handler.Requests);
   }
 
+  [Theory]
+  [InlineData(false, false)]
+  [InlineData(true, true)]
+  [InlineData(true, false)]
+  public async Task NewChildRoutesWithinItsBucketOrWaitsOnTheOriginalProvider(bool down, bool sameBucketAlternative) {
+    const string originalModel = "original-model", alternateModel = "alternate-model";
+    const string childTask = "inspect the carmine branch";
+    var clock = new ManualProviderClock();
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    using var success = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    using var transport = new HttpMessageInvoker(success, false);
+    var handler = new ControlledProviderHandler((request, token) => {
+      bool onOriginal = request.RequestUri!.Host == "original.invalid";
+      if (request.Method == HttpMethod.Get) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+        Content = JsonContent.Create(new { @object = "list", data = new[] { new { id = onOriginal ? originalModel : alternateModel } } })
+      });
+      return onOriginal && down ? Task.FromResult(RateLimited(request, 601)) : transport.SendAsync(request, token);
+    });
+    using var providers = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler, retryClock: clock);
+    var selector = new ModelSelector(providers);
+    ProviderConnection original = await AddProviderAsync("original");
+    ProviderConnection alternate = await AddProviderAsync("alternate");
+    using var originalClient = providers.CreateChatClient(original);
+    using var alternateClient = providers.CreateChatClient(alternate);
+    using var fixtureClient = new ScriptedChatClient(Route);
+    var sessions = new SessionManager(store, _ => fixtureClient, [], Path.GetDirectoryName(database.Path)!, selector);
+    try {
+      var preferences = new PreferenceManager(store);
+      preferences.SetBucketModels(ModelBucket.Small, sameBucketAlternative
+          ? [new(original.Id, originalModel), new(alternate.Id, alternateModel)] : [new(original.Id, originalModel)]);
+      preferences.SetBucketModels(ModelBucket.Medium, [new(alternate.Id, alternateModel)]);
+      preferences.SetModelChoice(AuxiliaryModelPurpose.Title, ModelChoice.ForModel(original.Id, originalModel));
+      if (down) {
+        using var cancelSeed = new CancellationTokenSource();
+        Task<ChatResponse> seed = originalClient.GetResponseAsync([new(ChatRole.User, "seed outage")],
+            new() { ModelId = originalModel }, cancelSeed.Token);
+        Assert.Equal(TimeSpan.FromMinutes(10), await clock.NextDelayAsync());
+        await cancelSeed.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => seed.WaitAsync(TestTimeout));
+        Assert.Equal(ProviderHealthState.Down, providers.ReadHealth(original.Id).State);
+      }
+
+      LlmSelection exact = await selector.ResolveAsync(AuxiliaryModelPurpose.Title, preferences.Read()).WaitAsync(TestTimeout);
+      Assert.Equal(original.Id, exact.Connection.Id);
+      Assert.Equal(originalModel, exact.ModelId);
+      PrimarySession parent = await sessions.CreatePrimaryAsync();
+      UserMessageReceipt accepted = await parent.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "delegate", TestLlmSelection.Default));
+      Guid run = Assert.IsType<Guid>(accepted.ExecutionId);
+      if (down && !sameBucketAlternative) {
+        Assert.Equal(TimeSpan.FromMinutes(10), await clock.NextDelayAsync());
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await WaitUntilAsync(async () => (await parent.ReadSnapshotAsync()).Pauses is { Count: 1 });
+        Assert.Equal(new SessionPause(PauseReason.Outage, original.Id, original.Name, 1),
+            Assert.Single((await parent.ReadSnapshotAsync()).Pauses!));
+        Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post); // Only the seed reached the wire.
+      } else {
+        Assert.Equal(ExecutionOutcome.Completed,
+            (await parent.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+        Assert.Equal(sameBucketAlternative ? "alternate.invalid" : "original.invalid",
+            handler.Requests.Last(request => request.Method == HttpMethod.Post).Uri.Host);
+      }
+      StoredTool call = Assert.Single(StoredTools.Read(database));
+      if (down && !sameBucketAlternative)
+        Assert.Null(call.ResultJson);
+      else
+        Assert.Contains("hello", call.ResultJson, StringComparison.Ordinal);
+      Guid child = store.Sessions.FindSubagentByCall(parent.Id, call.RequestId, call.CallId)!.Id;
+      LlmSelection saved = Assert.IsType<LlmSelection>(store.Snapshots.ReadPersisted(child).LatestLlmSelection);
+      Assert.Equal(sameBucketAlternative ? alternate.Id : original.Id, saved.Connection.Id);
+      Assert.Equal(sameBucketAlternative ? alternateModel : originalModel, saved.ModelId);
+    } finally {
+      await sessions.ShutdownSessionsAsync().WaitAsync(TestTimeout);
+      await providers.ShutdownAsync().WaitAsync(TestTimeout);
+    }
+
+    async Task<ProviderConnection> AddProviderAsync(string name) {
+      ProviderConnection connection = await providers.AddCustomAsync(new(name, LlmApi.OpenAIResponses,
+          new Uri($"https://{name}.invalid/v1/"), AuthenticationMethod.None));
+      await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      return connection;
+    }
+
+    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
+      // Keep prepasses independent so the test observes only admission of the child's main model.
+      if (request.Purpose == "title") return TextUpdates(["Fallback fixture"], token);
+      if (request.Purpose?.StartsWith("pruning.", StringComparison.Ordinal) == true)
+        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+      if (request.LastUserText == childTask) {
+        IChatClient selected = request.Options!.ModelId == alternateModel ? alternateClient : originalClient;
+        return selected.GetStreamingResponseAsync(request.Messages, request.Options, token);
+      }
+      if (request.Messages.Any(message => message.Role == ChatRole.Tool)) return Complete(token);
+      return ToolBatch(token, new FunctionCallContent("start-child", "subagent", new Dictionary<string, object?> {
+        ["bucket"] = "small", ["includeUserInput"] = false, ["task"] = childTask
+      }));
+    }
+  }
+
   [Fact]
   public async Task CancellingAChildProbeHandsOffToOnePrimaryAfterTransportCleanup() {
     const string childTask = "recover the carmine branch";
@@ -380,6 +479,8 @@ public sealed class RateLimitSessionExecutionTests {
         Assert.Null(pending.ResultJson);
         childId = store.Sessions.FindSubagentByCall(primary.Id, pending.RequestId, pending.CallId)!.Id;
         await Assert.ThrowsAsync<InvalidOperationException>(() => sessions.GetPrimaryAsync(childId));
+        // A fresh child would now select the replacement, but paused work must use its saved model.
+        new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(connection.Id, "replacement-model")]);
         if (!restart) {
           await ResumeAsync(primary, selection, store);
           return;
@@ -421,6 +522,9 @@ public sealed class RateLimitSessionExecutionTests {
       Assert.Null((await primary.ReadSnapshotAsync()).Pauses);
       Assert.Equal(2, Volatile.Read(ref inferenceAttempts));
       Assert.Equal(1, Volatile.Read(ref assignments));
+      LlmSelection childSelection = Assert.IsType<LlmSelection>(store.Snapshots.ReadPersisted(childId).LatestLlmSelection);
+      Assert.Equal(selection.Connection.Id, childSelection.Connection.Id);
+      Assert.Equal(model, childSelection.ModelId);
       StoredTool report = Assert.Single(StoredTools.Read(database));
       Assert.Equal("delegate-child", report.CallId);
       Assert.Equal(ExecutionOutcome.Completed, report.Outcome);
@@ -431,7 +535,8 @@ public sealed class RateLimitSessionExecutionTests {
     ProviderManager OpenProviders(UrdStore store) => new(store,
         () => new Uri("http://127.0.0.1:1234/auth/callback"), new ControlledProviderHandler((request, cancellation) => {
           if (request.Method == HttpMethod.Get) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
-            Content = JsonContent.Create(new { @object = "list", data = new[] { new { id = model, @object = "model" } } })
+            Content = JsonContent.Create(new { @object = "list", data = new[] { model, "replacement-model" }
+                .Select(id => new { id, @object = "model" }) })
           });
           return Interlocked.Increment(ref inferenceAttempts) == 1 ? Task.FromResult(QuotaRejected(request))
               : transport.SendAsync(request, cancellation);

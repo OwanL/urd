@@ -34,6 +34,12 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     }
   }
 
+  // Recovering connections can take new work through the ramp's normal admission queue.
+  internal bool IsDown() {
+    lock (gate)
+      return !invalidated && state == ProviderHealthState.Down;
+  }
+
   internal Task<Attempt> EnterAsync(Guid? agentId, bool isRetry,
       bool immediateFallback, Func<DateTimeOffset?, Task>? publishRetry, CancellationToken cancellationToken) {
     Waiter waiter;

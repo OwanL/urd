@@ -14,19 +14,24 @@ export function DraftImagePreviews({
   modelError,
   paused = false,
   readOnly = false,
+  local = false,
 }: {
-  sessionId: string;
+  sessionId?: string;
   images: readonly UserImage[];
-  uploads: ImageUploads;
+  uploads: Pick<ImageUploads, "pasteError" | "remove"> &
+    Partial<Pick<ImageUploads, "clearPasteError" | "retry">> & {
+      images: readonly { id: string; url: string; error?: string }[];
+    };
   input: RefObject<HTMLTextAreaElement | null>;
   onRemove: (id: string) => void;
   modelError: string | null;
   paused?: boolean;
   readOnly?: boolean;
+  local?: boolean;
 }) {
   const restoreFocus = () => input.current?.focus({ preventScroll: true });
   const error = uploads.pasteError || uploads.images.find((image) => image.error)?.error;
-  const status = error || (uploads.images.length ? "Uploading images…" : null);
+  const status = error || (!local && uploads.images.length ? "Uploading images…" : null);
   const cards = [
     ...images.map((image) => ({ id: image.imageId, image, pending: undefined })),
     ...uploads.images.map((pending) => ({ id: pending.id, pending, image: undefined })),
@@ -38,8 +43,10 @@ export function DraftImagePreviews({
         <ul class="draft-image-list" aria-label="Pasted images">
           {cards.map(({ id, pending, image }, index) => (
             <li class="draft-image-card" key={id}>
-              {image && <StoredUserImage sessionId={sessionId} image={image} paused={paused} />}
-              {pending && <img src={pending.url} alt="Pasted image" />}
+              {image && sessionId && (
+                <StoredUserImage sessionId={sessionId} image={image} paused={paused} />
+              )}
+              {pending?.url && <img src={pending.url} alt="Pasted image" />}
               {!readOnly && (
                 <button
                   type="button"
@@ -50,21 +57,21 @@ export function DraftImagePreviews({
                     if (pending) uploads.remove(id);
                     else {
                       onRemove(id);
-                      uploads.clearPasteError();
+                      uploads.clearPasteError?.();
                     }
                   }}
                 >
                   <Icon name="close" />
                 </button>
               )}
-              {pending?.error && (
+              {pending?.error && uploads.retry && !readOnly && (
                 <button
                   type="button"
                   class="draft-image-retry"
                   aria-label={`Retry image ${index + 1}`}
                   onClick={() => {
                     restoreFocus();
-                    uploads.retry(id);
+                    uploads.retry?.(id);
                   }}
                 >
                   <Icon name="refresh" />

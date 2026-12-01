@@ -289,7 +289,7 @@ export function ChatTabs({
             aria-haspopup="menu"
             aria-expanded={context?.id === id}
             aria-keyshortcuts={shortcuts.join(" ")}
-            tabIndex={id === activeId ? 0 : -1}
+            tabIndex={id === (activeId ?? tabs[0]?.id) ? 0 : -1}
             onPointerDown={(event) => {
               if (event.button === 0) closeMenu();
               if (canArrange) drag.start(event, id);

@@ -41,7 +41,7 @@ export interface PreferencesState {
   saveSubagentProviders(connectionIds: SubagentProviderConnectionIds): Promise<boolean>;
   saveModelFavorites(favorites: readonly ModelFavorite[]): Promise<boolean>;
   saveMaxSubagentDepth(value: number): Promise<boolean>;
-  saveBlocks(command: "create" | "execute"): boolean;
+  saveBlocks(command: "prepare" | "execute"): boolean;
   saveProtectedItems(
     category: ProtectedResourceCategory,
     items: readonly string[],
@@ -62,7 +62,7 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
   const saving = useRef<PreferenceKey | null>(null);
   const refreshAfterSave = useRef(false);
   const saveBlocks = useCallback(
-    (command: "create" | "execute") => preferenceSaveBlocks(saving.current, command),
+    (command: "prepare" | "execute") => preferenceSaveBlocks(saving.current, command),
     [],
   );
 
@@ -237,9 +237,10 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
 
 export function preferenceSaveBlocks(
   pending: PreferenceKey | null,
-  command: "create" | "execute",
+  command: "prepare" | "execute",
 ): boolean {
-  if (command === "create") return pending === "subagentProviderConnectionIds";
+  if (command === "prepare")
+    return pending === "subagentProviderConnectionIds" || pending === "workingDirectory";
   return (
     pending?.startsWith("modelBucket:") === true || pending?.startsWith("modelChoice:") === true
   );

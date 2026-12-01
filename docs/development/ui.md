@@ -15,9 +15,10 @@ remains visible on dark surfaces, with a contrasting outline on filled primary b
 stronger system-color treatment in forced-colors mode. Hover, selection and status styling
 keep their own roles; the composer retains its outer focus border rather than an inner ring.
 
-For a new profile, a setup dialog opens over the inert workspace, which does not open or create
-chats until setup completes. Setup starts with the default working directory. Saving it starts indexing
-instructions and skills in the background while the user connects a provider and assigns models.
+For a new profile, a setup dialog opens over the inert workspace. The workspace does not open
+chats or enable the local composer until setup completes. Setup starts with the default working
+directory. Saving it starts indexing instructions and skills in the background while the user
+connects a provider and assigns models.
 ChatGPT sign-in opens a tab from the provider choice; the successful callback closes it. Model discovery
 runs automatically. Accepting suggestions for all three buckets advances straight to Instructions.
 Missing assignments and manual choices open the editor. Instructions and Skills update automatically
@@ -31,10 +32,14 @@ selectors, one contextual play/stop control and integrated [provider settings](.
 Tabs take the header's remaining width beside New chat, Settings and Snoozed chats. Each tab fits within
 its scroll strip; activation, title changes and strip resizing reveal the active tab without fighting
 a drag. Tabs have a preferred width of 180px and truncate long titles.
+**New chat** opens a single local composer page without a tab. A fresh workspace opens this page,
+and returning to it retains the draft, attachments and explicit choices. It remains navigable and
+editable while disconnected. Existing chats, including legacy empty chats, still use tabs.
 The fresh-chat screen shows working-directory controls first, then a
 subtle separator and labeled 24h and 7d API cost totals. These are rolling 24-hour and 168-hour windows,
 not calendar days.
-The composer keeps only session cost, context and working time. Its session-cost popover has Session,
+The composer keeps only session cost, context and working time in a real chat; the local page has
+no session metrics or browser launcher. Its session-cost popover has Session,
 24h and 7d tabs; switching scopes reads that scope on demand without changing the session-cost chip.
 When the row cannot fit the session indicators, they move into More without displacing model,
 reasoning or the play/stop control. There is no separate accounting footer. The conversation uses the
@@ -115,14 +120,13 @@ time, cost (unknown or estimated where applicable), and bounded provider-emitted
 output previews; reasoning is never inferred. Open tabs receive backend title metadata via
 session status, including inactive tabs, without reading their transcripts. Without a published
 title they keep the existing placeholder.
-Before the first accepted message, the empty transcript centers the default and current
-working-directory paths with explicit Edit actions. Edit opens a single directory editor
-with breadcrumbs and an editable address, with an explicit Select folder/Cancel decision;
-browsing never applies a change.
-An unset default resolves to the filesystem root. Changing the current
-path affects this chat only. Saving the default from the empty transcript also updates
-that chat's current directory; saving it in Settings applies to new chats only. Typing keeps the choice
-visible; the composer always uses “Ask Urd”. Acceptance locks the chat's directory,
+Before the first Send, New chat shows the current working directory with an explicit Edit action;
+Settings owns the default. An existing empty chat also shows its current directory. Edit opens a
+single directory editor with breadcrumbs and an editable address, with an explicit Select
+folder/Cancel decision; browsing never applies a change.
+An unset default resolves to the filesystem root. Changing the current path affects only the local
+draft or the selected empty chat; changes in Settings do not overwrite an explicit directory.
+Typing keeps the choice visible; the composer always uses “Ask Urd”. Acceptance locks the chat's directory,
 including when provider setup fails before visible history. Changing a chat's directory
 never changes the default.
 The shared folder browser uses Zag's Preact listbox for selection, keyboard navigation
@@ -231,8 +235,8 @@ legacy and subagent aggregates without it remain Unclassified rather than being 
 Busy tabs replace Close with a pulsing activity dot and ignore Delete. A background completion
 gets a checkmark until opened; hovering or focusing a completed tab reveals Close. Disconnected updates
 do not create false completion markers or add tab icons. Completion markers last for this page lifetime.
-A disconnected page shows its server address and reconnects automatically. New chat and Send
-wait for the live connection; drafts remain editable. Intentional background suspension is not
+A disconnected page shows its server address and reconnects automatically. Send waits for
+the live connection; New chat and unsent drafts remain available. Intentional background suspension is not
 reported as a connection failure. Initial discovery failure offers an explicit connection retry;
 uncertain commands are never replayed by reconnecting.
 
@@ -248,9 +252,20 @@ newer draft overlay is retained. Command journals synchronously save the complet
 workspace before dispatch. Failed reads/writes block commands and offer an explicit
 retry. If cleanup alone fails after a successful save, the saved state remains usable
 and cleanup can be retried. Storage access failures stay fail-closed until retry succeeds.
-Browser state is separate from the backend database: incompatible or malformed saved
-workspace/draft shapes are discarded, not migrated. The current shape in
-[`WorkspaceState.ts`](../../source/ui/workspace/WorkspaceState.ts) preserves explicit model metadata
+New chat keeps its own versioned `sessionStorage` record. Pasted images have local previews;
+IndexedDB holds their bytes across navigation and reload, and files are uploaded only on first Send.
+The first Send journals the prepared session ID, exact settings, text, image identities and model
+before sending commands. Preparation and upload do not open a tab. Only a matching Accepted
+receipt materializes the chat locally, in place if New chat is still selected or in the background
+otherwise. While a first Send is in progress or uncertain the draft is read-only. A refusal leaves
+it editable with the same content; after a lost acknowledgement reload checks without replaying.
+An explicit retry uses the original preparation and submission identities. If the prepared session
+was closed and its outcome cannot be checked, **Keep draft** retains the content and abandons the
+closed operation. Storage failures block dispatch until retry succeeds.
+
+Browser state is separate from the backend database: incompatible or malformed saved workspace
+shapes are discarded, not migrated. A malformed current New chat journal is not silently discarded.
+The current shape in [`WorkspaceState.ts`](../../source/ui/workspace/WorkspaceState.ts) preserves explicit model metadata
 alongside placeholder/generated title provenance, so a generated backend title is not
 mistaken for an unnamed tab. Incompatible earlier state is discarded.
 The palette uses neutral black/charcoal surfaces and grey controls; semantic error
@@ -343,11 +358,12 @@ It does not implement storage recovery, navigation or catalog request lifecycles
 | Owner | Responsibility and lifetime |
 | --- | --- |
 | `usePersistedWorkspace` | Owns the current workspace and synchronous updates, draft/root persistence, storage failures and explicit recovery. Its stable command access reads the latest state; successful-load identity changes only on read recovery, not ordinary edits. |
-| `useWorkspaceNavigation` | Discovers the initial workspace after a successful read, applies deep links, opens tabs and synchronizes the URL. It calls the Create command. |
+| `useWorkspaceNavigation` | Discovers the initial workspace after a successful read, applies deep links, opens tabs and synchronizes the URL. Null selection is the local New chat page. |
 | `WorkspaceTabSync` | Reads shared order and pins on startup and reconnect, previews and serializes local changes, and reconciles host invalidations and conflicts without writing client-local chat state. |
 | `useModelOptions` | Loads cached model options, starts automatic discovery at workspace startup and exposes recovery after a failure. `ModelOptions` orders option publication. |
 | `useSessionEvents` | Owns the page-lifetime event stream, saved-ID discovery, open/watched registrations and per-tab status/change notices. |
-| `WorkspaceCommands` | Owns Create, Send/Continue journals and retries, receipt reconciliation, pending-input removal and Stop across conversation switches. Create still journals before dispatch and opens the acknowledged session against current state. |
+| `WorkspaceCommands` | Owns existing-chat Send/Continue journals and retries, receipt reconciliation, pending-input removal and Stop across conversation switches. |
+| `NewChatDraft` | Owns the browser-local draft and its first-Send journal, including preparation, upload, exact receipt reconciliation and promotion independent of navigation. |
 | `Chat` | Normal startup retains three recent chats, including the active chat; focused or selected views stay mounted beyond that limit, and other chats unmount. It composes snapshot observation, transcript, status and composer. Its snapshot hook owns cancellable reads, not command lifetime. |
 | `ChatStatus` | Derives selection, Send eligibility and execution status from existing facts; it stores no additional state. |
 | `ChatTabs` | Owns tab interaction, focus restoration and active-tab scrolling. |
@@ -482,8 +498,8 @@ add native `title` hints or native select menus alongside these controls.
   use saved connections/catalogs. Startup refreshes usable providers in the background, and
   newly usable providers discover models automatically. Ordinary provider changes reread the
   saved catalog. Retry is available after failed discovery; no timer or picker-opening refresh runs.
-- Create/Stop/refresh send JSON `{}`; submission fields and opaque list cursors are
-  preserved. Selection includes the full secret-free expected connection binding,
+- Legacy Create, Stop and refresh send JSON `{}`; New chat uses the preparation route, then the
+  ordinary submission route. Submission fields and opaque list cursors are preserved. Selection includes the full secret-free expected connection binding,
   model ID and optional reasoning effort, not lookup by mutable connection ID.
 - Only reads accept cancellation. Commands never retry automatically, including
   missing receipts, malformed acknowledgements or disconnects. Tab changes cancel

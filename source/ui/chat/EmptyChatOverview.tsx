@@ -3,6 +3,7 @@ import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 import { UsageOverview } from "../usage/UsageOverview.tsx";
 import { SessionWorkingDirectory } from "./working-directory/SessionWorkingDirectory.tsx";
+import { WorkingDirectoryRow } from "./working-directory/WorkingDirectoryRow.tsx";
 
 interface EmptyChatOverviewProps {
   client: SessionClient;
@@ -16,6 +17,37 @@ interface EmptyChatOverviewProps {
   active: boolean;
   visible: boolean;
   refresh: number;
+}
+
+export function LocalEmptyChatOverview({
+  workingDirectory,
+  disabled,
+  connected,
+  refresh,
+  onChange,
+}: {
+  workingDirectory: string | null;
+  disabled: boolean;
+  connected: boolean;
+  refresh: number;
+  onChange(path: string): boolean;
+}) {
+  return (
+    <div class="empty-chat-overview">
+      <div class="chat-working-directory">
+        <WorkingDirectoryRow
+          label="Current working directory"
+          title="Current working directory"
+          directory={workingDirectory}
+          disabled={disabled}
+          busy={disabled}
+          onSave={async (path) => !disabled && onChange(path)}
+          onDraftChange={() => {}}
+        />
+      </div>
+      <UsageOverview active={connected} refreshKey={refresh} />
+    </div>
+  );
 }
 
 export function EmptyChatOverview({

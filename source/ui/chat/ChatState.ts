@@ -171,13 +171,11 @@ export function applyContinuationReceipt(
 }
 
 export function applyReceipt(chat: ChatState, sessionId: string, receipt: unknown): ChatState {
-  if (!isReceipt(receipt)) throw new TypeError("Invalid message receipt.");
-  if (receipt.sessionId !== sessionId) throw new TypeError("Receipt belongs to another session.");
   const pending = chat.pending;
-  if (pending === null || !sameSubmission(pending.original, receipt.submission))
-    throw new TypeError("Receipt does not match the original submission.");
+  if (pending === null) throw new TypeError("Receipt does not match the original submission.");
+  const confirmed = matchMessageReceipt(sessionId, pending.original, receipt);
 
-  const accepted = receipt.acceptance === "accepted";
+  const accepted = confirmed.acceptance === "accepted";
   const clearDraft =
     pending.preserveDraft !== true &&
     accepted &&
@@ -193,9 +191,25 @@ export function applyReceipt(chat: ChatState, sessionId: string, receipt: unknow
         ? []
         : chat.draftImages,
     pending: null,
-    knownExecutionId: receipt.executionId,
-    error: receipt.refusalReason === null ? null : refusalErrors[receipt.refusalReason],
+    knownExecutionId: confirmed.executionId,
+    error: messageRefusalError(confirmed),
   };
+}
+
+export function matchMessageReceipt(
+  sessionId: string,
+  original: UserMessageSubmission,
+  receipt: unknown,
+): UserMessageReceipt {
+  if (!isReceipt(receipt)) throw new TypeError("Invalid message receipt.");
+  if (receipt.sessionId !== sessionId) throw new TypeError("Receipt belongs to another session.");
+  if (!sameSubmission(original, receipt.submission))
+    throw new TypeError("Receipt does not match the original submission.");
+  return receipt;
+}
+
+export function messageRefusalError(receipt: UserMessageReceipt): string | null {
+  return receipt.refusalReason === null ? null : refusalErrors[receipt.refusalReason];
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -298,7 +312,7 @@ function copyContinuationSubmission(original: ContinuationSubmission): Continuat
   };
 }
 
-function isSubmission(value: unknown): value is UserMessageSubmission {
+export function isSubmission(value: unknown): value is UserMessageSubmission {
   return (
     isRecord(value) &&
     isId(value.submissionId) &&

@@ -55,6 +55,7 @@ interface ChatProps {
   providerClient: ProviderClient;
   sessionId: string;
   active?: boolean;
+  onComposerMount?(id: string, input: HTMLTextAreaElement | null): void;
   pasteEnabled: boolean;
   onUploadsPendingChange(id: string, pending: boolean): void;
   transcript?: TranscriptDisplay | undefined;
@@ -101,6 +102,7 @@ export function Chat({
   providerClient,
   sessionId,
   active = true,
+  onComposerMount,
   pasteEnabled,
   onUploadsPendingChange,
   transcript,
@@ -176,6 +178,9 @@ export function Chat({
   const [workingDirectoryNotice, setWorkingDirectoryNotice] = useState<string | null>(null);
   const workingDirectoryGate = useRef(false);
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (active) onComposerMount?.(sessionId, composerInput.current);
+  }, [active, onComposerMount, sessionId]);
   const questionPanel = useRef<HTMLElement>(null);
   const [hasQuestion, setHasQuestion] = useState(false);
   const panel = useRef<HTMLElement>(null);

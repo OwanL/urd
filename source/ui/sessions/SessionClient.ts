@@ -27,6 +27,7 @@ import type { PrepassDetails, PrepassDetailsQuery } from "./transcript/Prepass.t
 import type { ContinuationReceipt, ContinuationSubmission } from "./inputs/Continuation.ts";
 import type { MessageEditReceipt, MessageEditSubmission } from "./inputs/MessageEdit.ts";
 import type { SessionIdPage } from "./SessionIdPage.ts";
+import type { SessionPreparation, SessionPreparationReceipt } from "./SessionPreparation.ts";
 import type { LiveSubagent, SubagentCall } from "./SubagentCall.ts";
 import type { SessionSnapshot, SubagentViewSnapshot } from "./SessionSnapshot.ts";
 import type { UserQuestion } from "./inputs/UserQuestion.ts";
@@ -57,6 +58,36 @@ export class SessionClient {
     )
       throw new TypeError("Server returned an invalid session identity.");
     return id;
+  }
+
+  async prepareSession(
+    sessionId: string,
+    preparation: SessionPreparation,
+  ): Promise<SessionPreparationReceipt> {
+    const receipt = await requestJson<SessionPreparationReceipt>(
+      this.url(`/${encodeURIComponent(sessionId)}/preparation`),
+      "PUT",
+      preparation,
+    );
+    return checkPreparationReceipt(sessionId, receipt);
+  }
+
+  async getSessionPreparation(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<SessionPreparationReceipt | null> {
+    try {
+      const receipt = await requestJson<SessionPreparationReceipt>(
+        this.url(`/${encodeURIComponent(sessionId)}/preparation`),
+        "GET",
+        undefined,
+        signal,
+      );
+      return checkPreparationReceipt(sessionId, receipt);
+    } catch (cause) {
+      if (cause instanceof RequestError && cause.status === 404) return null;
+      throw cause;
+    }
   }
 
   closeSession(sessionId: string): Promise<void> {
@@ -478,4 +509,16 @@ export class SessionClient {
   private url(path: string): URL {
     return new URL(`/api/sessions${path}`, this.origin);
   }
+}
+
+function checkPreparationReceipt(
+  sessionId: string,
+  receipt: SessionPreparationReceipt,
+): SessionPreparationReceipt {
+  if (
+    receipt?.sessionId !== sessionId ||
+    (receipt.status !== "prepared" && receipt.status !== "visible")
+  )
+    throw new TypeError("Server returned an invalid chat preparation acknowledgement.");
+  return receipt;
 }

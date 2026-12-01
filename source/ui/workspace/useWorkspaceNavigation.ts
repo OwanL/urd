@@ -32,8 +32,8 @@ export function useWorkspaceNavigation(
     forgetSessions,
     isClosed,
   }: Pick<PersistedWorkspace, "state" | "loaded" | "access" | "forgetSessions" | "isClosed">,
-  create: () => Promise<void>,
   isSnoozed: (id: string) => boolean,
+  hidesSession: (id: string) => boolean,
 ) {
   const [ready, setReady] = useState(false);
   const [lastUsedSelection, setLastUsedSelection] = useState<LlmSelection | null>(null);
@@ -47,20 +47,27 @@ export function useWorkspaceNavigation(
   );
   const open = useCallback(
     (id: string) => {
-      if (isClosed(id) || isSnoozed(id)) return;
+      if (isClosed(id) || isSnoozed(id) || hidesSession(id)) return;
+      // Supersede any pending hash navigation, even when reselecting this tab.
+      syncHash(id);
       const workspace = access.read();
-      if (workspace.activeId === id) return;
-      access.save({ ...mergeWorkspaceSessions(workspace, [id]), activeId: id });
+      if (workspace.activeId !== id)
+        access.save({ ...mergeWorkspaceSessions(workspace, [id]), activeId: id });
     },
-    [access, isClosed, isSnoozed],
+    [access, isClosed, isSnoozed, hidesSession],
   );
+  const openNewChat = useCallback(() => {
+    const workspace = access.read();
+    if (workspace.activeId !== null) access.save({ ...workspace, activeId: null });
+    syncHash(null);
+  }, [access]);
 
   useEffect(() => {
     // A successful load (including a retried read) is the initialization boundary.
     if (!loaded) return;
-    const { first } = loaded;
     const controller = new AbortController();
     async function discover() {
+      const savedIds = Object.keys(access.read().chats);
       try {
         const listed = new Set<string>();
         let initialPage: SessionIdPage | undefined;
@@ -70,21 +77,20 @@ export function useWorkspaceNavigation(
         }
         if (controller.signal.aborted || !initialPage) return;
         setLastUsedSelection(initialPage.latestLlmSelection ?? null);
-        forget(Object.keys(access.read().chats).filter((id) => !listed.has(id)));
+        forget(savedIds.filter((id) => !listed.has(id) && !hidesSession(id)));
 
         const previous = access.read();
         const workspace = mergeWorkspaceSessions(
           previous,
-          [...listed].filter((id) => !isClosed(id)),
+          [...listed].filter((id) => !isClosed(id) && !hidesSession(id)),
         );
         const hash = hashSessionId();
         const activeId =
-          hash && listed.has(hash) && !isClosed(hash) && !isSnoozed(hash)
+          hash && listed.has(hash) && !isClosed(hash) && !isSnoozed(hash) && !hidesSession(hash)
             ? hash
-            : (workspace.activeId ?? workspace.tabs.find((id) => !isSnoozed(id)) ?? null);
+            : workspace.activeId;
         if (workspace !== previous || activeId !== previous.activeId)
           access.save({ ...workspace, activeId });
-        else if (first && !hash && !listed.size) await create();
         if (!controller.signal.aborted) setReady(true);
       } catch (cause) {
         if (!controller.signal.aborted) setError(errorMessage(cause));
@@ -92,7 +98,7 @@ export function useWorkspaceNavigation(
     }
     void discover();
     return () => controller.abort();
-  }, [client, loaded, access, forget, isClosed, isSnoozed, create]);
+  }, [client, loaded, access, forget, isClosed, isSnoozed, hidesSession]);
 
   useEffect(() => {
     if (ready) syncHash(state.activeId);
@@ -103,7 +109,11 @@ export function useWorkspaceNavigation(
     async function hashChanged() {
       checking?.abort();
       const id = hashSessionId();
-      if (!id || isClosed(id) || isSnoozed(id)) {
+      if (!window.location.hash) {
+        openNewChat();
+        return;
+      }
+      if (!id || isClosed(id) || isSnoozed(id) || hidesSession(id)) {
         syncHash(access.read().activeId);
         return;
       }
@@ -111,6 +121,15 @@ export function useWorkspaceNavigation(
       const controller = new AbortController();
       checking = controller;
       try {
+        const workspace = access.read();
+        if (!workspace.tabs.includes(id)) {
+          const prepared = await client.getSessionPreparation(id, controller.signal);
+          if (controller.signal.aborted || hashSessionId() !== id) return;
+          if (prepared?.status === "prepared") {
+            syncHash(access.read().activeId);
+            return;
+          }
+        }
         const snapshot = await client.getSnapshot(id, controller.signal);
         if (controller.signal.aborted || hashSessionId() !== id) return;
         if (snapshot.sessionId === id && !isClosed(id)) open(id);
@@ -128,12 +147,13 @@ export function useWorkspaceNavigation(
       checking?.abort();
       window.removeEventListener("hashchange", checkHash);
     };
-  }, [client, access, forget, isClosed, isSnoozed, open, ready]);
+  }, [client, access, forget, isClosed, isSnoozed, hidesSession, open, openNewChat, ready]);
 
   return {
     ready,
     error,
     open,
+    openNewChat,
     forget,
     lastUsedSelection,
   };

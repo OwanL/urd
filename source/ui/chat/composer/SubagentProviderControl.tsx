@@ -25,6 +25,61 @@ interface SubagentProviderData extends SubagentProviders {
   readonly connections: readonly ProviderConnection[];
 }
 
+export function LocalSubagentProviderControl({
+  connections,
+  selection,
+  disabled,
+  onChange,
+}: {
+  connections: readonly ProviderConnection[];
+  selection: SubagentProviderConnectionIds;
+  disabled: boolean;
+  onChange(ids: SubagentProviderConnectionIds): void;
+}) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  return (
+    <div class="composer-subagent-providers">
+      <Tooltip content="Subagent providers" disabled={open}>
+        <button
+          ref={anchor}
+          type="button"
+          class="icon-button composer-subagent-trigger"
+          aria-label="Subagent providers"
+          aria-disabled={disabled || undefined}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? id : undefined}
+          onClick={() => {
+            if (!disabled) setOpen((value) => !value);
+          }}
+        >
+          <Icon name="subagents" />
+        </button>
+      </Tooltip>
+      {open && (
+        <Popover
+          id={id}
+          anchor={anchor}
+          label="Session subagent providers"
+          class="composer-subagent-popover"
+          placement="above"
+          onClose={() => setOpen(false)}
+        >
+          <SubagentProviderFields
+            label="Subagent providers"
+            connections={connections}
+            selection={selection}
+            disabled={disabled}
+            onChange={onChange}
+          />
+        </Popover>
+      )}
+    </div>
+  );
+}
+
 export function SubagentProviderControl(props: SubagentProviderControlProps) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);

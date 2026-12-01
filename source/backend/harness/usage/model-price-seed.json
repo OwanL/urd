@@ -1,5 +1,8 @@
 {
   "capturedAt": "2026-11-19T00:00:00.000Z",
+  "rateCorrections": [
+    {"model":"openai/gpt-5.6-sol","source":"https://developers.openai.com/api/docs/models/gpt-5.6-sol","capturedAt":"2026-12-01T22:49:00Z","input":5,"output":30,"cachedInput":0.5,"cacheWrite30m":6.25,"cacheWrite12h":12.5,"longContextThreshold":272000,"longInput":10,"longOutput":45,"longCachedInput":1,"longCacheWrite30m":12.5,"longCacheWrite12h":25}
+  ],
   "providers": {
     "anthropic": {"models": {
       "claude-fable-5": {"id":"claude-fable-5","type":"chat","name":"Claude Fable 5","cost":{"text":{"input":{"price":10,"cache":{"read":1,"write":{"5m":12.5,"1h":20}}},"output":{"price":50}},"multipliers":[{"when":{"region":{"equals":"us"}},"factor":{"text":1.1}}]}},

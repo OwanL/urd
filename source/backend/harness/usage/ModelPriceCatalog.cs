@@ -103,7 +103,8 @@ public sealed class ModelPriceCatalog : IAsyncDisposable {
       using FileStream file = File.OpenRead(path);
       if (file.Length > MaximumCacheBytes) return null;
       ModelPriceData? data = JsonSerializer.Deserialize<ModelPriceData>(file, JsonOptions);
-      return data is not null && data.CapturedAt <= now && data.CapturedAt >= Bundled.Data.CapturedAt ? new(data) : null;
+      return data is not null && data.CapturedAt <= now && data.CapturedAt >= Bundled.Data.CapturedAt
+          ? new(data, Bundled.Corrections) : null;
     } catch (Exception failure) when (IsCacheFailure(failure)) {
       return null;
     }
@@ -114,7 +115,10 @@ public sealed class ModelPriceCatalog : IAsyncDisposable {
         ?? throw new InvalidOperationException("The bundled model price seed is missing.");
     using var document = JsonDocument.Parse(stream);
     JsonElement root = document.RootElement;
-    return ModelsDevPriceSource.Import(root.GetProperty("providers"), root.GetProperty("capturedAt").GetDateTimeOffset());
+    UsageRates[] corrections = root.GetProperty("rateCorrections").Deserialize<UsageRates[]>(JsonOptions)
+        ?? throw new InvalidDataException("Invalid bundled model rate corrections.");
+    return ModelsDevPriceSource.Import(root.GetProperty("providers"), root.GetProperty("capturedAt").GetDateTimeOffset(),
+        corrections: corrections);
   }
 
   private static bool IsCacheFailure(Exception failure) => failure is IOException or InvalidDataException or JsonException or UnauthorizedAccessException;

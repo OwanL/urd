@@ -58,6 +58,73 @@ public sealed class ModelPriceCatalogTests {
   }
 
   [Fact]
+  public void VerifiedOpenAISnapshotUsesBaseRateOnlyWhenNoExplicitAliasExists() {
+    const string dated = "gpt-5.4-2026-03-05";
+    ModelPriceSnapshot bundled = ModelPriceCatalog.Bundled;
+    var baseRate = Assert.IsType<UsageRates>(bundled.FindRates(OpenAI, "gpt-5.4"));
+    Assert.Equal(baseRate, bundled.FindRates(OpenAI, dated));
+    Assert.Null(bundled.FindRates(OpenAI, "gpt-5.4-2026-03-06"));
+    Assert.Null(bundled.FindRates(Other, dated));
+    var gpt41 = Assert.IsType<UsageRates>(bundled.FindRates(OpenAI, "gpt-4.1"));
+    Assert.Equal(gpt41, bundled.FindRates(OpenAI, "gpt-4.1-2025-04-14"));
+    Assert.Null(bundled.FindRates(Other, "gpt-4.1-2025-04-14"));
+    Assert.Null(bundled.FindRates(OpenAI, "gpt-4.1-2025-04-15"));
+
+    var explicitRate = baseRate with { Model = "openai/snapshot", Input = 9m };
+    var data = new ModelPriceData(ModelPriceData.CurrentVersion, baseRate.CapturedAt, [baseRate, explicitRate], [
+        new("openai", "gpt-5.4", baseRate.Model, true),
+        new("openai", dated, explicitRate.Model, true)
+    ]);
+    Assert.Equal(explicitRate, new ModelPriceSnapshot(data).FindRates(OpenAI, dated));
+    data = data with { Aliases = [.. data.Aliases, new("openai", dated, baseRate.Model, true)] };
+    Assert.Null(new ModelPriceSnapshot(data).FindRates(OpenAI, dated));
+    data = data with { Aliases = [new("openai", "gpt-5.4", baseRate.Model, true),
+        new("openai", dated, explicitRate.Model)] };
+    Assert.Equal(explicitRate, new ModelPriceSnapshot(data).FindRates(OpenAI, dated));
+  }
+
+  [Fact]
+  public void BundledSolUsesCurrentStandardAndLongContextRates() {
+    var rate = Assert.IsType<UsageRates>(ModelPriceCatalog.Bundled.FindRates(OpenAI, "gpt-5.6-sol"));
+    Assert.Equal((5m, 30m, .5m, 6.25m, 12.5m),
+        (rate.Input, rate.Output, rate.CachedInput, rate.CacheWrite30m, rate.CacheWrite12h));
+    Assert.Equal((272_000L, 10m, 45m, 1m, 12.5m, 25m),
+        (rate.LongContextThreshold, rate.LongInput, rate.LongOutput, rate.LongCachedInput, rate.LongCacheWrite30m, rate.LongCacheWrite12h));
+    Assert.Contains("developers.openai.com", rate.Source);
+    Assert.True(rate.CapturedAt > ModelPriceCatalog.Bundled.Data.CapturedAt);
+    Assert.Equal(ModelPriceCatalog.Bundled.Data.CapturedAt,
+        ModelPriceCatalog.Bundled.FindRates(OpenAI, "gpt-5.4")?.CapturedAt);
+  }
+
+  [Fact]
+  public async Task CorrectionSupersedesOlderCachedRateWithoutChangingCatalogCapture() {
+    using var profile = new TemporaryDatabase("urd-corrected-prices");
+    string path = Path.ChangeExtension(profile.Path, ".prices.json");
+    ModelPriceData seed = ModelPriceCatalog.Bundled.Data;
+    UsageRates current = Assert.IsType<UsageRates>(ModelPriceCatalog.Bundled.FindRates(OpenAI, "gpt-5.6-sol"));
+    DateTimeOffset oldCapture = seed.CapturedAt.AddDays(1);
+    UsageRates[] oldRates = seed.Rates.Select(rate => rate with { CapturedAt = oldCapture }).ToArray();
+    await File.WriteAllTextAsync(path, JsonSerializer.Serialize(seed with { CapturedAt = oldCapture, Rates = oldRates }, JsonSerializerOptions.Web));
+    using var offline = new ModelsDevFeed(static (_, _) => throw new InvalidOperationException("Unexpected catalog network call."));
+    var clock = new ManualClock { Now = current.CapturedAt.AddMinutes(1) };
+    await using var catalog = new ModelPriceCatalog(path, offline, clock);
+
+    Assert.Equal(current, catalog.FindRates(OpenAI, "gpt-5.6-sol", allowRefresh: false));
+    Assert.Equal(oldCapture, catalog.FindRates(OpenAI, "gpt-5.4", allowRefresh: false)?.CapturedAt);
+    Assert.Equal(0, offline.Calls);
+    await catalog.DisposeAsync();
+
+    DateTimeOffset newerCapture = current.CapturedAt.AddMinutes(2);
+    UsageRates[] newerRates = seed.Rates.Select(rate => rate with { CapturedAt = newerCapture }).ToArray();
+    newerRates = newerRates.Select(rate => rate.Model == current.Model ? rate with { Input = 7m } : rate).ToArray();
+    await File.WriteAllTextAsync(path, JsonSerializer.Serialize(seed with { CapturedAt = newerCapture, Rates = newerRates }, JsonSerializerOptions.Web));
+    clock.Now = newerCapture.AddMinutes(1);
+    using var newerOffline = new ModelsDevFeed(static (_, _) => throw new InvalidOperationException("Unexpected catalog network call."));
+    await using var newerCatalog = new ModelPriceCatalog(path, newerOffline, clock);
+    Assert.Equal(7m, newerCatalog.FindRates(OpenAI, "gpt-5.6-sol", allowRefresh: false)?.Input);
+  }
+
+  [Fact]
   public void OllamaAliasesRequireUnambiguousLinkedIdsAndKeepRemoteIdentity() {
     using var document = JsonDocument.Parse(ChatCatalog);
     ModelPriceSnapshot snapshot = ModelsDevPriceSource.Import(document.RootElement, DateTimeOffset.UtcNow);

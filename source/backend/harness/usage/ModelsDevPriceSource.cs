@@ -11,10 +11,11 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
     response.EnsureSuccessStatusCode();
     await using Stream content = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
     using var document = await JsonDocument.ParseAsync(content, cancellationToken: cancellationToken).ConfigureAwait(false);
-    return Import(document.RootElement, clock.GetUtcNow(), cancellationToken);
+    return Import(document.RootElement, clock.GetUtcNow(), cancellationToken: cancellationToken);
   }
 
-  internal static ModelPriceSnapshot Import(JsonElement document, DateTimeOffset capturedAt, CancellationToken cancellationToken = default) {
+  internal static ModelPriceSnapshot Import(JsonElement document, DateTimeOffset capturedAt, IReadOnlyList<UsageRates>? corrections = null,
+      CancellationToken cancellationToken = default) {
     if (document.ValueKind != JsonValueKind.Object || !RequiredProviders.All(provider =>
         Get(Get(document, provider), "models").ValueKind == JsonValueKind.Object))
       throw new InvalidDataException("Models.dev did not return the expected provider catalog.");
@@ -52,7 +53,7 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
       throw new InvalidDataException("Models.dev returned no usable rates for an expected provider catalog.");
     return new(new(ModelPriceData.CurrentVersion, capturedAt, [.. rates.OrderBy(rate => rate.Model, StringComparer.Ordinal)],
         [.. aliases.Distinct().OrderBy(alias => alias.Scope, StringComparer.Ordinal)
-            .ThenBy(alias => alias.Label, StringComparer.Ordinal).ThenBy(alias => alias.Model, StringComparer.Ordinal)]));
+            .ThenBy(alias => alias.Label, StringComparer.Ordinal).ThenBy(alias => alias.Model, StringComparer.Ordinal)]), corrections);
   }
 
   private static readonly string[] RequiredProviders = ["openai", "github-copilot", "ollama-cloud"];
@@ -162,9 +163,12 @@ internal sealed class ModelsDevPriceSource(HttpClient client) {
   private static bool StandardMultipliers(JsonElement multipliers) => multipliers.ValueKind == JsonValueKind.Undefined ||
       multipliers.ValueKind == JsonValueKind.Array && multipliers.EnumerateArray().All(multiplier => {
         JsonElement when = Get(multiplier, "when");
-        return IsAlternateServiceTier(when) || OnlyProperty(when, "region") || OnlyProperty(Get(when, "not"), "region") &&
+        return IsAlternateServiceTier(when) || IsBatchOnly(when) || OnlyProperty(when, "region") || OnlyProperty(Get(when, "not"), "region") &&
             OnlyProperty(when, "not");
       });
+
+  private static bool IsBatchOnly(JsonElement when) => OnlyProperty(when, "batch") &&
+      OnlyProperty(Get(when, "batch"), "equals") && Get(Get(when, "batch"), "equals").ValueKind == JsonValueKind.True;
 
   private static bool IsAlternateServiceTier(JsonElement when) => Text(Get(Get(when, "service_tier"), "equals")) is
       "priority" or "flex" or "fast" or "ultrafast" or "batch";

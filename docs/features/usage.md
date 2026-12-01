@@ -16,8 +16,9 @@ model tests use their separate native-stream observation path.
 Conversation exchanges, tool-loop follow-ups, overflow retries and compaction
 summaries have separate attempt IDs. Each provider retry also gets its own attempt ID,
 without creating a new conversation request. Waiting does not create a usage record.
-Streaming checkpoints replace their own amount; final provider usage replaces the estimate
-rather than adding another charge.
+Streaming checkpoints replace their own amount. Repeated OpenAI-compatible usage
+snapshots replace earlier counts, even if the correction is lower. Final provider
+usage replaces the estimate rather than adding another charge.
 SDK transport retries are disabled.
 Background tool operations do not themselves consume model tokens; model follow-ups
 use the ordinary execution path.
@@ -29,7 +30,9 @@ token quantities, rate source/capture date and quoted rates. Reasoning is retain
 as a subset of output, never charged again. Amounts use integer nanodollars.
 
 Provider usage is preserved before terminal response validation, including failed
-and incomplete responses. Stop and failure settle observations already received.
+and incomplete responses. Stop and failure settle the best available counts: a
+terminal usage report can be measured even when the request fails, but a partial
+report does not become final just because the stream ends.
 Host recovery marks unfinished records incomplete without replaying requests or
 inventing final usage. Checkpoints are throttled to 250 ms; a crash can lose progress
 since the last checkpoint. Provider-reported usage lost in a disconnected stream
@@ -55,14 +58,16 @@ one rate per serving provider. It prefers a maker's Standard listing, then a
 paid OpenRouter listing for the same base model, then a single Standard listing
 from Mistral, then a single unambiguous Standard listing from Copilot or Ollama Cloud. Free listings and rates that
 require peak/off-peak or unsupported text pricing rules are not used. Subscription,
-regional and optional service-tier adjustments are not applied.
+regional, batch and optional service-tier adjustments are not applied.
 
 Model IDs and aliases are matched locally. Verified OpenAI/ChatGPT, Copilot,
 Ollama Cloud and OpenRouter endpoints get their own ID namespace. A canonical ID
 or a unique full name can also resolve without a provider namespace. Case, spaces
 and ordinary hyphens are ignored for normalized matching; version separators and
 variant names are retained. Short forms such as `6.2sol` require an explicit scoped
-alias. Ollama IDs ending in `:cloud` or `-cloud` can also look up their base ID.
+alias. A verified OpenAI snapshot ID can use its model's rate if the catalog has
+no match for that snapshot; arbitrary date suffixes are never stripped. Ollama IDs
+ending in `:cloud` or `-cloud` can also look up their base ID.
 On compatible Ollama endpoints, model refresh can read the daemon's `/api/tags`
 for the cloud target. A reported `ollama.com` target takes precedence for pricing;
 it does not change the selected or requested ID. The optional metadata read stays
@@ -101,14 +106,20 @@ provider routes or new tokenizers.
 The build embeds the checked-in `source/backend/harness/usage/model-price-seed.json`;
 it does not generate the seed or fetch prices. The seed covers OpenAI, Copilot and Ollama
 Cloud plus their reference rows. Runtime refresh considers the wider feed and updates only
-the profile cache, not the bundled seed.
+the profile cache, not the bundled seed. An individually corrected bundled rate
+carries its own source and capture date; other rates keep theirs.
 
 [models-feed]: https://models.dev/experimental/v2.0/api.json?type=chat
 
 Live estimates use local o200k text BPE with approximate message/tool framing.
+On the Anthropic Messages route, the opening output count is provisional. Visible
+text can raise its estimate using o200k as a proxy, not as Claude's tokenizer.
+This does not estimate Claude input or hidden output. Final reported output wins,
+even when it is lower than the visible-text estimate.
 Missing cache decisions are provisionally quoted as uncached input, but their
-recorded quantities remain null. A malformed or contradictory cache count leaves the
-attempt unpriced instead. A Chat Completions output-limit failure can still report
+recorded quantities remain null. A malformed cache count, a total that disagrees
+with input plus output, or a reasoning count greater than output leaves the
+attempt unpriced. A Chat Completions output-limit failure can still report
 usage in the next usage-only chunk; reading that chunk does not complete the response
 or authorize a tool call. Images, unsupported content, hidden reasoning
 and unknown tokenizers are not fabricated from character ratios. Streamed output

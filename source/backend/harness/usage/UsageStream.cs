@@ -46,15 +46,41 @@ internal sealed class UsageStream(
 
   private sealed class Enumerator(IAsyncEnumerator<ChatResponseUpdate> updates, UsageObservation observation)
       : IAsyncEnumerator<ChatResponseUpdate> {
-    public ChatResponseUpdate Current => updates.Current;
+    private ChatResponseUpdate? snapshot, finish;
+
+    public ChatResponseUpdate Current { get; private set; } = null!;
 
     public async ValueTask<bool> MoveNextAsync() {
-      bool next = await updates.MoveNextAsync();
-      if (next)
-        observation.Append(updates.Current);
-      else
-        observation.Finish(streamEnded: true);
-      return next;
+      if (finish is not null) {
+        Current = finish;
+        finish = null;
+        return true;
+      }
+
+      while (await updates.MoveNextAsync()) {
+        ChatResponseUpdate update = updates.Current;
+        observation.Append(update);
+        // Only dedicated snapshot updates are replaceable. Keep progress, deltas and mixed
+        // updates visible immediately, and observe every original update before filtering.
+        if (UsageReport.Read(update) is { IsSnapshot: true } && update.FinishReason is null &&
+            update.Contents.Count > 0 && update.Contents.All(content => content is UsageContent)) {
+          snapshot = update;
+          continue;
+        }
+        if (update.FinishReason is not null && snapshot is not null) {
+          // The native adapter publishes its finish only after validating and cleaning up.
+          // MEAI consumers add usage updates, so expose just the latest cumulative report.
+          finish = update;
+          Current = snapshot;
+          snapshot = null;
+          return true;
+        }
+        Current = update;
+        return true;
+      }
+      // An interrupted or incomplete exchange must not publish a provisional snapshot.
+      observation.Finish(streamEnded: true);
+      return false;
     }
 
     public async ValueTask DisposeAsync() {

@@ -7,6 +7,7 @@ using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Urd.Core.Storage;
+using Urd.Core.Usage;
 using Xunit;
 using static Urd.Backend.Tests.Support.TestAsync;
 
@@ -296,6 +297,62 @@ public sealed class AnthropicInferenceClientTests {
     JsonElement lastBlock = Assert.Single(thirdMessages[4].GetProperty("content").EnumerateArray());
     Assert.Equal("text", lastBlock.GetProperty("type").GetString());
     AssertEphemeralBreakpoint(lastBlock);
+  }
+
+  [Theory]
+  [InlineData("complete", 25L, false)]
+  [InlineData("max-tokens", 25L, false)]
+  [InlineData("same-output", 1L, false)]
+  [InlineData("no-final-output", null, true)]
+  [InlineData("interrupted", null, true)]
+  [InlineData("cancelled", null, true)]
+  public async Task LedgerDistinguishesOpeningAndFinalOutputUsage(string variant, long? finalOutput, bool estimated) {
+    const string model = "claude-sonnet-4.6";
+    string start = messageStart.Replace("resolved-alias", model, StringComparison.Ordinal);
+    string text = Event("content_block_start", """{"index":0,"content_block":{"type":"text","text":""}}""") +
+        Event("content_block_delta", """{"index":0,"delta":{"type":"text_delta","text":"This is plainly more than one token of actual output, even before final usage is known."}}""") + BlockStop(0);
+    string ending = variant switch {
+      "complete" or "max-tokens" or "same-output" => Event("message_delta", JsonSerializer.Serialize(new {
+        delta = new { stop_reason = variant == "max-tokens" ? "max_tokens" : "end_turn" },
+        usage = new { output_tokens = finalOutput }
+      })) + messageStop,
+      "no-final-output" => Event("message_delta", """{"delta":{"stop_reason":"end_turn"},"usage":{}}""") + messageStop,
+      _ => ""
+    };
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    using var wire = new FixtureStream(start + text + ending, holdEof: variant == "cancelled");
+    using var handler = new FakeHandler(Replies(wire));
+    using var transport = new HttpClient(handler);
+    var adapter = new AnthropicInferenceClient(transport);
+    ProviderState state = State();
+    ChatMessage[] input = History();
+    ChatOptions options = new() { ModelId = model };
+    Guid session = Guid.NewGuid();
+    var stream = UsageStream.Observe(ct => adapter.GetStreamingResponseAsync(state, input, options, ct).GetAsyncEnumerator(ct),
+        store.Usage, state.Connection, input, options, new(session, null, "conversation"));
+    var observed = new List<ChatResponseUpdate>();
+    using var cancel = new CancellationTokenSource(TestTimeout);
+    async Task Drain() {
+      await foreach (var update in stream.WithCancellation(cancel.Token)) observed.Add(update);
+    }
+    if (variant == "cancelled") {
+      Task draining = Drain();
+      await wire.EofReadStarted.Task.WaitAsync(TestTimeout);
+      await cancel.CancelAsync();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => draining);
+    } else if (variant is "interrupted" or "max-tokens") {
+      await Assert.ThrowsAsync<ProviderOperationException>(Drain);
+    } else {
+      await Drain();
+    }
+
+    Assert.Contains(observed.SelectMany(update => update.Contents), content => content is TextContent);
+    Assert.Equal(finalOutput ?? 1L, AddUsage(observed).OutputTokenCount);
+    var row = Assert.Single(store.ReadUsage(session).Recent);
+    Assert.Equal(estimated, row.IsEstimate);
+    if (finalOutput is long measured) Assert.Equal(measured, row.Tokens!.OutputTokens);
+    else Assert.True(row.Tokens!.OutputTokens > 1);
   }
 
   [Theory]

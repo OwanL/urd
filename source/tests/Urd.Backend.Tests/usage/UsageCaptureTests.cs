@@ -212,6 +212,58 @@ public sealed class UsageCaptureTests {
     Assert.Equal(1, store.ReadUsage(session).Totals.UnknownRequests);
   }
 
+  [Fact]
+  public void LiveProviderSnapshotCanBeCorrectedDownWithoutKeepingStaleCountsOrCharges() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    var connection = new ProviderConnection(Guid.NewGuid(), "OpenAI", ProviderRoute.OpenAI,
+        LlmApi.OpenAIResponses, new Uri("https://api.openai.com/v1/"), AuthenticationMethod.None);
+    var session = Guid.NewGuid();
+    var observation = new UsageObservation(store.Usage, connection, "gpt-4o-mini", new(session, null, "model"),
+        [], new(), null);
+    observation.Append(UsageReport.Snapshot(new() { Contents = [new UsageContent(Details(100, 50))] }, final: false));
+    UsageRequest live = Assert.Single(store.ReadUsage(session).Recent);
+    Assert.True(live.IsEstimate);
+    Assert.True(live.CostUsd > 0);
+    Assert.Equal(50, live.Tokens!.OutputTokens);
+
+    var corrected = Details(90, 4);
+    corrected.ReasoningTokenCount = null;
+    observation.Append(UsageReport.Snapshot(new() { Contents = [new UsageContent(corrected)] }, final: true));
+    observation.Finish(); // Transport failure after the provider sent final usage.
+    var settled = store.ReadUsage(session);
+    var row = Assert.Single(settled.Recent);
+    Assert.Equal(live.Id, row.Id);
+    Assert.False(row.IsEstimate);
+    Assert.Null(row.Tokens!.ReasoningTokens);
+    Assert.Equal(94, row.Tokens.TotalTokens);
+    Assert.True(row.CostUsd < live.CostUsd);
+    Assert.Equal(row.CostUsd, settled.Totals.CostUsd);
+  }
+
+  [Theory]
+  [InlineData(999, 1)]
+  [InlineData(12, 3)]
+  public void ContradictoryTerminalCountsDoNotSettleAsMeasured(long total, long reasoning) {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    var connection = new ProviderConnection(Guid.NewGuid(), "OpenAI", ProviderRoute.OpenAI,
+        LlmApi.OpenAIResponses, new Uri("https://api.openai.com/v1/"), AuthenticationMethod.None);
+    var session = Guid.NewGuid();
+    var observation = new UsageObservation(store.Usage, connection, "gpt-4o-mini", new(session, null, "model"),
+        [], new(), null);
+    UsageDetails usage = Details(10, 2);
+    usage.TotalTokenCount = total;
+    usage.ReasoningTokenCount = reasoning;
+    observation.Append(UsageReport.Snapshot(new() { Contents = [new UsageContent(usage)] }, final: true));
+    observation.Finish();
+    UsageRequest row = Assert.Single(store.ReadUsage(session).Recent);
+    Assert.True(row.IsEstimate);
+    Assert.Null(row.CostUsd);
+    if (total != 12) Assert.Null(row.Tokens!.TotalTokens);
+    if (reasoning > 2) Assert.Null(row.Tokens!.ReasoningTokens);
+  }
+
   private static UsageDetails Details(long input, long output) => new() {
     InputTokenCount = input,
     OutputTokenCount = output,

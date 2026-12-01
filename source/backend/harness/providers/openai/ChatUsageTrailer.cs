@@ -33,7 +33,7 @@ internal static class ChatUsageTrailer {
     }
   }
 
-  private static bool IsUsageOnly(object? update) {
+  internal static bool IsUsageOnly(object? update) {
     if (update is not StreamingChatCompletionUpdate chat ||
         !chat.Patch.TryGetJson("$.choices"u8, out ReadOnlyMemory<byte> choices))
       return false;

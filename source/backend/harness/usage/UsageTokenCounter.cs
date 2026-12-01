@@ -17,6 +17,7 @@ public sealed class UsageTokenCounter {
     "gpt-6.2-sol"
   };
   private readonly TiktokenTokenizer? tokenizer;
+  private readonly bool canCountInput;
   private readonly object outputGate = new();
   private readonly StringBuilder output = new();
   private bool outputUnknown;
@@ -24,9 +25,12 @@ public sealed class UsageTokenCounter {
   private long outputVersion;
   private long? cachedOutputTokens = 0;
 
-  public UsageTokenCounter(string model) {
+  public UsageTokenCounter(string model) : this(model, approximateVisibleOutput: false) { }
+
+  internal UsageTokenCounter(string model, bool approximateVisibleOutput) {
     ArgumentNullException.ThrowIfNull(model);
-    if (UsesO200k(model)) tokenizer = O200kTokens.Instance;
+    canCountInput = UsesO200k(model);
+    if (canCountInput || approximateVisibleOutput) tokenizer = O200kTokens.Instance;
   }
 
   internal static bool UsesO200k(string model) => O200kModels.Contains(model);
@@ -37,7 +41,7 @@ public sealed class UsageTokenCounter {
   public long? CountInput(IReadOnlyList<ChatMessage> messages, ChatOptions options) {
     ArgumentNullException.ThrowIfNull(messages);
     ArgumentNullException.ThrowIfNull(options);
-    if (tokenizer is null) return null;
+    if (!canCountInput || tokenizer is null) return null;
 
     long total = 0;
     if (!string.IsNullOrEmpty(options.Instructions)) {
@@ -63,6 +67,7 @@ public sealed class UsageTokenCounter {
 
   public void Append(ChatResponseUpdate update) {
     ArgumentNullException.ThrowIfNull(update);
+    if (tokenizer is null) return;
     lock (outputGate) {
       if (update.RawRepresentation is not null) outputUnknown = true;
 

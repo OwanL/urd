@@ -10,12 +10,12 @@ internal sealed class AnthropicUsage {
   private long? input, total;
   private bool invalidWrites, writesTotalKnown;
 
-  internal UsageDetails? Append(JsonElement envelope) {
+  internal UsageDetails? Append(JsonElement envelope, bool stopping) {
     if (!envelope.TryGetProperty("usage", out var usage)) return null;
     if (usage.ValueKind != JsonValueKind.Object) throw Invalid("invalid Anthropic usage");
     long? cachedDelta = Read(usage, "cache_read_input_tokens", ref cacheReads);
     var counts = ReadWrites(usage);
-    long? outputDelta = Read(usage, "output_tokens", ref output);
+    long? outputDelta = Read(usage, "output_tokens", ref output, confirmUnchanged: stopping);
     Read(usage, "input_tokens", ref regularInput);
     long? nextInput = writesTotalKnown && regularInput is long count && cacheReads is long reads && cacheWrites is long writes
         ? Add(Add(count, reads), writes) : null;
@@ -92,10 +92,11 @@ internal sealed class AnthropicUsage {
   private static long? Count(JsonElement value) => value.ValueKind == JsonValueKind.Number &&
       value.TryGetInt64(out long count) && count >= 0 ? count : null;
 
-  private static long? Read(JsonElement usage, string key, ref long? previous) {
+  private static long? Read(JsonElement usage, string key, ref long? previous, bool confirmUnchanged = false) {
     if (!usage.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Null) return null;
     if (Count(value) is not long count) throw Invalid("invalid Anthropic token count");
-    return Advance(ref previous, count);
+    // A final count equal to the opening count still confirms usage; a missing count does not.
+    return confirmUnchanged && count == previous ? 0 : Advance(ref previous, count);
   }
 
   private static long? Advance(ref long? previous, long? next) {

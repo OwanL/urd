@@ -9,6 +9,7 @@ using OpenAI;
 using OpenAI.Chat;
 using OpenAI.Responses;
 using Urd.Core.Execution;
+using Urd.Core.Usage;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
 #pragma warning disable OPENAI001, MEAI001 // Pinned official native streaming adapters.
@@ -140,6 +141,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
               socketTransport: progress.Transport == "websocket", preStreamHttpStatus: progress.PreStreamHttpStatus, clock: clock);
         }
         ProviderOperationException? terminalFailure = null;
+        bool chatFinished = false;
         try {
           while (await MoveNextAsync(stream, progress, state.Credentials, clock, cancellationToken).ConfigureAwait(false)) {
             ChatResponseUpdate nativeUpdate = stream.Current;
@@ -157,10 +159,11 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
             }
             if (nativeUpdate.RawRepresentation is not null)
               progress.RecordUpdate();
+            chatFinished |= nativeUpdate.RawRepresentation is StreamingChatCompletionUpdate { FinishReason: not null };
             UsageDetails? usage = ProviderTokenUsage.Read(nativeUpdate.RawRepresentation);
             if (usage is not null) {
               nativeUpdate.Contents = nativeUpdate.Contents.Where(content => content is not UsageContent).ToList();
-              yield return UsageUpdate(nativeUpdate, usage);
+              yield return UsageUpdate(nativeUpdate, usage, chatFinished);
             }
 
             BinaryData? toolArgumentDelta = estimate is not null && nativeUpdate.RawRepresentation is StreamingResponseFunctionCallArgumentsDeltaUpdate arguments
@@ -177,9 +180,9 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
               throw ProviderOperationException.FromProviderError(error, contextWindow: true, credentials: state.Credentials);
             }
             if (guard.ChatHitOutputLimit) {
-              if (usage is null && await ChatUsageTrailer.ReadAsync(stream, static update => update.RawRepresentation,
+              if (await ChatUsageTrailer.ReadAsync(stream, static update => update.RawRepresentation,
                   readStop, cancellationToken, readTimeout).ConfigureAwait(false) is { } trailer)
-                yield return UsageUpdate(stream.Current, trailer);
+                yield return UsageUpdate(stream.Current, trailer, chatFinished);
               break;
             }
             if (toolArgumentDelta is not null) {
@@ -218,13 +221,13 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
     }
   }
 
-  private static ChatResponseUpdate UsageUpdate(ChatResponseUpdate update, UsageDetails usage) =>
-      new(update.Role, [new UsageContent(usage)]) {
+  private static ChatResponseUpdate UsageUpdate(ChatResponseUpdate update, UsageDetails usage, bool chatFinished) =>
+      UsageReport.Snapshot(new(update.Role, [new UsageContent(usage)]) {
         ResponseId = update.ResponseId,
         MessageId = update.MessageId,
         ModelId = update.ModelId,
         CreatedAt = update.CreatedAt
-      };
+      }, ProviderTokenUsage.IsFinal(update.RawRepresentation, chatFinished));
 
   private static bool TakeRetractionSupport(ref ChatOptions options) {
     if (options.AdditionalProperties?.TryGetValue(ProviderRequests.RetractPartialResponseProperty, out object? value) is not true)

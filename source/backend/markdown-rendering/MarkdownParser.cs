@@ -252,7 +252,9 @@ internal sealed class MarkdownParser {
       case LineBreakInline lineBreak:
         AddTextPieces("\n", parent, lineBreak.IsHard ? MarkdownTextKind.HardBreak : MarkdownTextKind.SoftBreak, range);
         break;
-      case DelimiterInline delimiter when inline.GetType() == typeof(DelimiterInline):
+      // An unresolved link or image opener is text, just like other unmatched delimiters.
+      case DelimiterInline delimiter when inline.GetType() == typeof(DelimiterInline)
+          || inline.GetType() == typeof(LinkDelimiterInline):
         AddTextPieces(delimiter.ToLiteral(), parent, MarkdownTextKind.Text, range);
         ParseInlines(delimiter, parent, depth);
         break;

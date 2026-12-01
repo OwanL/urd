@@ -14,7 +14,7 @@ import {
   prepassOutcome,
   prepassUsedSessionModel,
 } from "./PrepassPresentation.ts";
-import { formatClockTime } from "./PrepassFormatting.ts";
+import { formatClockTime } from "../../ClockTime.ts";
 import type { PrepassRowModel } from "./PrepassPresentation.ts";
 import "./response-status.css";
 

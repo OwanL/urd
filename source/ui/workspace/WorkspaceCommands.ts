@@ -16,24 +16,27 @@ import type {
 import type { MessageEditingAccess } from "../chat/message-editing/MessageEditingAccess.ts";
 import type { ChatState } from "../chat/ChatState.ts";
 export type { PendingInputRemovalState } from "../chat/ChatCommands.ts";
-export type { ChatStopState as WorkspaceStopState } from "../chat/ChatCommands.ts";
 import type {
   SubagentProviderConnectionIds,
   SubagentProviders,
 } from "../providers/subagents/SubagentProviderSelection.ts";
 import type { ContinuationReceipt } from "../sessions/inputs/Continuation.ts";
-import { executionSettled, idleChatSelection, newChat } from "../chat/ChatState.ts";
+import { executionSettled, idleChatSelection, isRecord, newChat } from "../chat/ChatState.ts";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 
 import type { WorkspaceState } from "./WorkspaceState.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
+import { nextSnapshotOrder } from "../sessions/SessionSnapshot.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import type {
   UserMessageReceipt,
   UserMessageSubmission,
 } from "../sessions/inputs/UserMessageSubmission.ts";
 
-type WorkspaceStopState = ChatStopState;
+export type WorkspaceStopState = ChatStopState & {
+  readonly observeAfter: number;
+  readonly interruptId?: string;
+};
 type WorkspaceCompactionState = ChatCompactionState;
 
 export interface WorkspaceCommandState {
@@ -450,30 +453,51 @@ export class WorkspaceCommands {
     const requestKey = `${id}/${executionId}`;
     if (this.stoppingRequests.has(requestKey)) return;
     this.stoppingRequests.add(requestKey);
-    const interrupting = !snapshot.pauses?.length;
-    this.setStopping(id, { executionId, pending: true, interrupting, error: null });
+    const expectedAction = snapshot.pauses?.length ? "endPaused" : "interrupt";
+    const pending = { executionId, pending: true, observeAfter: nextSnapshotOrder(), error: null };
+    this.setStopping(id, pending);
     try {
-      const receipt = await this.client.stopExecution(id, executionId);
+      const receipt = await this.client.stopExecution(id, executionId, expectedAction);
       if (
         receipt.executionId !== executionId ||
-        (receipt.status !== "requested" && receipt.status !== "settled")
+        (receipt.status !== "settled" &&
+          (receipt.status !== "requested" ||
+            receipt.action !== expectedAction ||
+            (receipt.action === "interrupt" && !receipt.interruptId)))
       )
         throw new Error("Stop was not acknowledged.");
-    } catch (cause) {
-      if (this.state.stopping[id]?.executionId === executionId)
+      if (this.state.stopping[id] === pending)
         this.setStopping(id, {
-          executionId,
-          pending: false,
-          interrupting,
-          error: `Stop acknowledgement uncertain: ${errorMessage(cause)}`,
+          ...pending,
+          observeAfter: nextSnapshotOrder(),
+          ...(receipt.interruptId ? { interruptId: receipt.interruptId } : {}),
         });
+    } catch (cause) {
+      if (this.state.stopping[id] === pending) {
+        const stale =
+          cause instanceof RequestError &&
+          cause.status === 409 &&
+          isRecord(cause.responseBody) &&
+          cause.responseBody.status === "stale";
+        this.setStopping(id, {
+          ...pending,
+          pending: false,
+          error: stale
+            ? "Stop was rejected because the run changed state."
+            : `Stop acknowledgement uncertain: ${errorMessage(cause)}`,
+        });
+      }
     } finally {
       this.stoppingRequests.delete(requestKey);
       this.refreshSnapshot();
     }
   }
 
-  observeSnapshot(snapshot: SessionSnapshot, knownWhenRead: string | null): void {
+  observeSnapshot(
+    snapshot: SessionSnapshot,
+    knownWhenRead: string | null,
+    readOrder?: number,
+  ): void {
     const compaction = this.state.compactions[snapshot.sessionId];
     const observedId = snapshot.manualCompactionId ?? snapshot.queuedCompactionId;
     if (
@@ -506,19 +530,26 @@ export class WorkspaceCommands {
       }));
 
     const stopping = this.state.stopping[snapshot.sessionId];
+    if (!stopping || readOrder === undefined || readOrder <= stopping.observeAfter) return;
+
     const interruptionDrained =
-      stopping?.interrupting &&
-      snapshot.unsettledExecutionId === stopping.executionId &&
+      stopping.interruptId &&
       !snapshot.stopRequested &&
+      snapshot.interruptId === stopping.interruptId &&
       snapshot.pauses?.some(({ reason }) => reason === "interrupted");
+    // A fresh read after acknowledgement may instead see a resume or a later interruption
+    // in another window. The acknowledged checkpoint is no longer current in either case.
+    const interruptionReplaced =
+      stopping.interruptId &&
+      !snapshot.stopRequested &&
+      snapshot.interruptId !== stopping.interruptId;
     if (
-      stopping &&
-      (interruptionDrained ||
-        !snapshot.unsettledExecutionId ||
-        snapshot.lastSettlement?.executionId === stopping.executionId)
-    ) {
+      snapshot.unsettledExecutionId !== stopping.executionId ||
+      snapshot.requiresRecovery ||
+      interruptionDrained ||
+      interruptionReplaced
+    )
       this.setStopping(snapshot.sessionId, null);
-    }
   }
 
   watchPendingReceipts(): () => void {

@@ -101,6 +101,63 @@ void test("provider wait rows show retry attempt, countdown and impending pause 
   );
 });
 
+void test("paused causes and provider waits stay independent across affected sessions", () => {
+  const pauses: SessionPause[] = [
+    {
+      reason: "outage",
+      providerId: "provider-1",
+      providerName: "Local model",
+      agentCount: 2,
+    },
+    {
+      reason: "quota",
+      providerId: "provider-2",
+      providerName: "Hosted model",
+      agentCount: 1,
+    },
+  ];
+  assert.deepEqual(pauses.map(pauseLabel), [
+    "Paused: Local model unavailable for 10 minutes. 2 agents paused.",
+    "Paused: Hosted model quota or billing limit reached. 1 agent paused.",
+  ]);
+
+  const affected = (id: string) => ({
+    id,
+    title: null,
+    agentCount: 1,
+    retrying: false,
+    retryAttempt: null,
+  });
+  const rows = providerWaitRows(
+    [
+      provider({
+        id: "provider-1",
+        name: "Local model",
+        affectedSessions: [affected(sessionId)],
+      }),
+      provider({
+        id: "provider-2",
+        name: "Hosted model",
+        affectedSessions: [affected("another-session")],
+      }),
+      provider({
+        id: "provider-3",
+        name: "Other model",
+        affectedSessions: [affected(sessionId)],
+      }),
+    ],
+    sessionId,
+    now,
+  );
+  assert.deepEqual(
+    rows.map(({ id, lead }) => ({ id, lead })),
+    [
+      { id: "provider-1", lead: "Waiting on Local model: unavailable." },
+      { id: "provider-3", lead: "Waiting on Other model: unavailable." },
+    ],
+  );
+});
+
 void test("retry wording reflects due and probe states without inventing a retry timer", () => {
   const affected = {
     id: sessionId,

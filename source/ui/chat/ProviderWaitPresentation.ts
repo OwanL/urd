@@ -5,7 +5,7 @@ import {
   type ProviderHealth,
 } from "../providers/ProviderHealth.ts";
 import type { SessionPause } from "../sessions/SessionSnapshot.ts";
-import { formatClockTime } from "./prepass/PrepassFormatting.ts";
+import { formatClockTime } from "../ClockTime.ts";
 
 export function pauseLabel(notice: SessionPause): string {
   const provider = notice.providerName || "Provider";

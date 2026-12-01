@@ -144,8 +144,8 @@ export function Chat({
     savingSubagentProviders || preferenceSaveBlocks(preferences.pendingFor, "execute");
   const subagentProviderError = commands.status.subagentProviderError;
   const observeSnapshot = useCallback(
-    (snapshot: SessionSnapshot, knownWhenRead: string | null) =>
-      commands.observeSnapshot(snapshot, knownWhenRead),
+    (snapshot: SessionSnapshot, knownWhenRead: string | null, readOrder?: number) =>
+      commands.observeSnapshot(snapshot, knownWhenRead, readOrder),
     [commands],
   );
   const {
@@ -309,7 +309,8 @@ export function Chat({
   const watching = active && visible && ready && notice !== null;
   const retrying =
     watching && (state.executionStatus === "running" || state.executionStatus === "compacting");
-  const providerWait = retrying ? providerWaitRows(providerHealth, sessionId, Date.now()) : [];
+  const providerWait =
+    retrying || (watching && paused) ? providerWaitRows(providerHealth, sessionId, Date.now()) : [];
   const canStop = ready && state.active && !snapshot?.requiresRecovery;
   const stopRun = () => {
     if (snapshot && canStop) void commands.stop(sessionId, snapshot, state.stopId);
@@ -452,6 +453,7 @@ export function Chat({
             settlementError={snapshot?.lastSettlement?.error}
             providerWait={providerWait}
             pauses={paused ? (snapshot?.pauses ?? []) : []}
+            canResume={state.canContinue && !workingDirectoryLocked && !executionSettingsSaving}
             onStopPaused={stopPaused}
             rateLimitRetryTime={
               retrying

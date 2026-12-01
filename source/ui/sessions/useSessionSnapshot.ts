@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "./SessionClient.ts";
 import { errorMessage } from "../http/ErrorMessages.ts";
 import type { TranscriptHistoryPage } from "./transcript/Messages.ts";
+import { nextSnapshotOrder } from "./SessionSnapshot.ts";
 import type { SessionSnapshot } from "./SessionSnapshot.ts";
 
 export function useSessionSnapshot(
@@ -10,7 +11,7 @@ export function useSessionSnapshot(
   refresh: number,
   knownExecutionId: string | null,
   sending: boolean,
-  onSnapshot: (snapshot: SessionSnapshot, knownWhenRead: string | null) => void,
+  onSnapshot: (snapshot: SessionSnapshot, knownWhenRead: string | null, readOrder?: number) => void,
   notice: string | null,
   enabled = true,
   includeHistory = true,
@@ -66,6 +67,7 @@ export function useSessionSnapshot(
       controller = request;
       const knownWhenRead = current.current.knownExecutionId;
       const versionWhenRead = snapshotVersion.current;
+      const readOrder = nextSnapshotOrder();
       try {
         const next = await client.getSnapshot(requestedSessionId, request.signal);
         if (request.signal.aborted || disposed) return;
@@ -95,7 +97,7 @@ export function useSessionSnapshot(
         setSnapshot(next);
         setHistory(nextHistory);
         setError(null);
-        current.current.onSnapshot(next, knownWhenRead);
+        current.current.onSnapshot(next, knownWhenRead, readOrder);
       } catch (cause) {
         if (!request.signal.aborted && !disposed && versionWhenRead === snapshotVersion.current)
           setError(errorMessage(cause, "Session read failed."));

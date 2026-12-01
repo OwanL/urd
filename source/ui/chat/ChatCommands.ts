@@ -11,7 +11,6 @@ import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 export interface ChatStopState {
   readonly executionId: string;
   readonly pending: boolean;
-  readonly interrupting?: boolean;
   readonly error: string | null;
 }
 
@@ -82,7 +81,11 @@ export interface ChatCommands {
     readonly compactions: Readonly<Record<string, ChatCompactionState>>;
     readonly pendingInputRemovals: Readonly<Record<string, PendingInputRemovalState>>;
   };
-  observeSnapshot(snapshot: SessionSnapshot, knownWhenRead: string | null): void;
+  observeSnapshot(
+    snapshot: SessionSnapshot,
+    knownWhenRead: string | null,
+    readOrder?: number,
+  ): void;
   hasPendingInputRemoval(sessionId: string): boolean;
   pendingInputRemoval(
     sessionId: string,

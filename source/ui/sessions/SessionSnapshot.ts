@@ -54,6 +54,12 @@ export function pausedExecutionId(snapshot: SessionSnapshot | null): string | nu
   return snapshot?.pauses?.length ? snapshot.unsettledExecutionId : null;
 }
 
+// Local ordering only: a read that started before a command acknowledgement cannot observe it.
+let snapshotOrder = 0;
+export function nextSnapshotOrder(): number {
+  return ++snapshotOrder;
+}
+
 export interface SessionSnapshot {
   readonly sessionId: string;
   readonly historyRevision: number;
@@ -74,6 +80,7 @@ export interface SessionSnapshot {
   readonly rateLimitRetryAt?: string | null;
   readonly pauses?: readonly SessionPause[] | null;
   readonly stopRequested: boolean;
+  readonly interruptId?: string | null;
   readonly lastSettlement: SessionExecutionResult | null;
   readonly latestLlmSelection: LlmSelection | null;
   readonly firstUserPreview: string | null;

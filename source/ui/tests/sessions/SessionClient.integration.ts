@@ -231,10 +231,12 @@ void test(
     assert.equal(output.finalOutputCommitted, true);
     assert.deepEqual(output.next, assistant.text.availableThrough);
 
-    assert.deepEqual(await request(client.stopExecution(id, executionId)), {
+    assert.deepEqual(await request(client.stopExecution(id, executionId, "interrupt")), {
       executionId,
       status: "settled",
       outcome: "completed",
+      action: null,
+      interruptId: null,
     });
     assert.equal(await request(client.getMessageReceipt(id, randomUUID(), signal)), null);
     // Reusing an accepted submission ID with changed text is an HTTP conflict, not a new receipt.

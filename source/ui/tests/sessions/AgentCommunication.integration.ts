@@ -504,7 +504,7 @@ void test(
     const id = await f.create();
     const execution = await f.submit(id, f.firstConnection, "Ask and wait.");
     const question = await f.pending(id);
-    await f.client.stopExecution(id, execution);
+    await f.client.stopExecution(id, execution, "interrupt");
     await f.poll(
       () => f.questions(id),
       (items) => items.length === 0,

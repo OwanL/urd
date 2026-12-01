@@ -194,7 +194,7 @@ provider calls.
 | GET `/api/sessions/{sessionId}/message-submissions/{submissionId}` | 200 receipt or literal JSON `null`; 409 if an edit removed the input |
 | POST `/api/sessions/{sessionId}/message-edits` | `MessageEditSubmission` → 200 `MessageEditReceipt` after Stop/settlement and committed replacement |
 | GET `/api/sessions/{sessionId}/message-edits/{operationId}` | 200 committed edit receipt or literal JSON `null` |
-| POST `/api/sessions/{sessionId}/executions/{executionId}/stop` | Empty JSON object `{}` → 200 `StopReceipt` for Requested or Settled |
+| POST `/api/sessions/{sessionId}/executions/{executionId}/stop` | `{expectedAction: "interrupt"}` or `{expectedAction: "endPaused"}` → 200 `StopReceipt` for Requested or Settled; 404 NotFound; 409 Unavailable or Stale |
 | POST `/api/sessions/{sessionId}/continuations` | `ContinuationSubmission` → 200 `{sessionId, operationId, executionId}`; 409 when stale or unavailable |
 | GET `/api/sessions/{sessionId}/continuations/{operationId}` | 200 retained receipt or literal JSON `null` |
 | POST `/api/sessions/{sessionId}/executions/{executionId}/pending-inputs/{submissionId}/remove` | Empty JSON object `{}` → 200 boolean; false if already claimed, retired or unavailable |
@@ -216,6 +216,16 @@ provider calls.
 | GET `/api/sessions/{sessionId}/positions/entries/{executionId}/{entryId}` | `expectedHistoryRevision`, `kind` → 200 positioned entry window |
 | GET `/api/sessions/{sessionId}/positions/prompts` | `expectedHistoryRevision`, optional `afterRank` and `limit` (1–60) → 200 `TranscriptPromptPage` |
 | GET `/api/sessions/{sessionId}/positions/prompts/{executionId}/{entryId}` | `expectedHistoryRevision` → 200 positioned user-prompt window |
+
+Stop requires the action observed by the caller: `interrupt` for an active unpaused run or
+`endPaused` for a paused run. A stale action/state pairing returns 409 and does not perform the
+other action. Requested interrupt receipts include an `interruptId`, which is persisted on the
+primary interrupted pause and exposed in its snapshot; the ID correlates acknowledgement to the
+specific interrupt and its later drain. Stop acknowledgement does not mean cleanup has drained.
+
+Continue requires `resumePaused`. When `true`, `expectedLastExecutionId` must name the paused
+execution and the receipt returns that same ID. When `false`, it must name the latest settled
+execution and the receipt returns the operation ID of the new run.
 
 Message submissions and edits can include up to eight ordered `imageIds` from their session.
 Omitting `imageIds` on an edit preserves the original attachments; `[]` removes them from the replacement.

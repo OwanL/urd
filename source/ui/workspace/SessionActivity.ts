@@ -70,7 +70,7 @@ export function retainOpenSessionActivity(
       Object.entries(previous.statuses).filter(
         ([session, status]) =>
           observedSessions.has(session) ||
-          (openSessions.has(session) && isBusySessionStatus(status)),
+          (openSessions.has(session) && (status === "paused" || isBusySessionStatus(status))),
       ),
     ),
     transitionStatuses: Object.fromEntries(

@@ -159,8 +159,8 @@ public sealed class SessionSubscriptionTests {
       Assert.True(watched.Last().Version > versionBeforePending);
       long versionBeforeStop = watched.Last().Version;
 
-      Assert.Equal(new StopReceipt(executionId, StopStatus.Requested),
-          await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout));
+      Assert.Equal(StopStatus.Requested,
+          (await fixture.Session.RequestStopAsync(executionId).WaitAsync(TestTimeout)).Status);
       SessionSnapshot stoppingSnapshot = await fixture.Session.ReadSnapshotAsync();
       Assert.True(stoppingSnapshot.StopRequested);
       Assert.Equal(executionId, stoppingSnapshot.UnsettledExecutionId);

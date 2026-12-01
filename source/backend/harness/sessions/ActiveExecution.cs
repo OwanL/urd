@@ -92,12 +92,13 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
   }
 
   // Caller holds the session lock. Cancellation starts even if saving Stop intent fails.
-  internal StopReceipt RequestTerminalStop(Guid executionId) {
+  internal StopReceipt RequestTerminalStop(Guid executionId, bool allowUnownedCancellation = true) {
     bool ownsExecution = IsCurrent(executionId);
     if (ownsExecution)
       _ = Current!.StopAsync();
 
-    StopReceipt receipt = session.WriteToStore(() => store.Executions.RequestStop(session.Id, executionId, ownsExecution));
+    StopReceipt receipt = session.WriteToStore(() => store.Executions.RequestStop(session.Id, executionId,
+        ownsExecution, allowUnownedCancellation));
     if (receipt.Status == StopStatus.Requested) {
       if (ownsExecution)
         session.PublishChange();

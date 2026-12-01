@@ -62,11 +62,11 @@ const mappings: MappingCase[] = [
     response: receipt,
   },
   {
-    name: "Stop sends an empty JSON object",
-    call: (client) => client.stopExecution(sessionId, executionId),
+    name: "Stop sends its expected action",
+    call: (client) => client.stopExecution(sessionId, executionId, "interrupt"),
     method: "POST",
     path: `/api/sessions/${sessionId}/executions/${executionId}/stop`,
-    body: {},
+    body: { expectedAction: "interrupt" },
     response: stopReceipt,
   },
   {
@@ -149,7 +149,7 @@ void test(
     t.after(() => server.close());
 
     await assert.rejects(
-      new SessionClient(server.origin).stopExecution(sessionId, executionId),
+      new SessionClient(server.origin).stopExecution(sessionId, executionId, "endPaused"),
       (error) => {
         assert.ok(error instanceof RequestError);
         assert.equal(error.status, 409);
@@ -158,7 +158,7 @@ void test(
       },
     );
     assert.equal(server.requests.length, 1);
-    assert.equal(server.requests[0]?.body, "{}");
+    assert.equal(server.requests[0]?.body, JSON.stringify({ expectedAction: "endPaused" }));
   },
 );
 

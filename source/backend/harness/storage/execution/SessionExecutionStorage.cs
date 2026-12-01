@@ -171,7 +171,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     });
   }
 
-  internal StopReceipt RequestStop(Guid sessionId, Guid executionId, bool ownsExecution) {
+  internal StopReceipt RequestStop(Guid sessionId, Guid executionId, bool ownsExecution, bool allowUnownedCancellation = true) {
     return database.Write(transaction => {
       StopReceipt? receipt = database.QuerySingleOrDefault(transaction,
           "SELECT outcome FROM execution_runs WHERE session_id = $session AND run_id = $run;",
@@ -186,6 +186,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         return receipt;
 
       if (!ownsExecution) {
+        if (!allowUnownedCancellation)
+          return new(executionId, StopStatus.Stale);
         // Only a primary's durable pause proves this unowned run is a resumable checkpoint.
         ExecutionIdentity[] tree = ReadOwnedTree(transaction, sessionId, executionId, requirePause: true);
         if (tree.Length == 0)
@@ -334,7 +336,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         ("$excludeStopping", excludeStopping)).ToArray();
 
   // Called with the live tree guarded. The saved intent survives a crash before callbacks drain.
-  internal HashSet<Guid>? RequestInterrupt(ExecutionIdentity primary, bool shuttingDown) => database.Write(transaction => {
+  internal HashSet<Guid>? RequestInterrupt(ExecutionIdentity primary, bool shuttingDown, Guid? interruptId = null) => database.Write(transaction => {
     if (!shuttingDown && database.Scalar<bool>(transaction, """
         SELECT EXISTS (SELECT 1 FROM execution_pauses WHERE primary_session_id = $primary);
         """, ("$primary", primary.SessionId)))
@@ -349,7 +351,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       database.Execute(transaction, """
         INSERT INTO execution_pauses (pause_id, primary_session_id, run_id, reason, purpose)
         VALUES ($pause, $primary, $run, $reason, 'execution');
-        """, ("$pause", Guid.NewGuid()), ("$primary", primary.SessionId), ("$run", run.ExecutionId),
+        """, ("$pause", run == primary ? interruptId ?? Guid.NewGuid() : Guid.NewGuid()),
+        ("$primary", primary.SessionId), ("$run", run.ExecutionId),
         ("$reason", (int)PauseReason.Interrupted));
     return tree.Select(run => run.ExecutionId).ToHashSet();
   });
@@ -365,7 +368,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
 
   // Revoke the checkpoint without settling anything: cleanup may still be running or have
   // failed. Startup will use ordinary unfinished-work recovery, not the paused ownership path.
-  internal void FenceFaultedInterrupt(ExecutionIdentity failed) => database.Write(transaction => {
+  internal ExecutionIdentity? FenceFaultedInterrupt(ExecutionIdentity failed) => database.Write<ExecutionIdentity?>(transaction => {
     ExecutionIdentity? primary = database.QuerySingleOrDefault<ExecutionIdentity?>(transaction, """
       WITH RECURSIVE ancestors(session_id, parent_session_id) AS (
           SELECT s.session_id, s.parent_session_id FROM sessions s JOIN execution_runs r ON r.session_id = s.session_id
@@ -377,14 +380,14 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       WHERE a.parent_session_id IS NULL AND r.outcome IS NULL AND r.queued_after_compaction IS NULL;
       """, row => ReadIdentity(row), ExecutionSql.Parameters(failed));
     if (primary is not { } root)
-      return false;
+      return null;
 
     foreach (ExecutionIdentity owned in ReadOwnedTree(transaction, root.SessionId, root.ExecutionId))
       database.Execute(transaction, """
         UPDATE execution_runs SET stopping = 1, error = COALESCE(error, 'Interrupt drain failed.') WHERE run_id = $run;
         """, ("$run", owned.ExecutionId));
     database.Execute(transaction, "DELETE FROM execution_pauses WHERE primary_session_id = $primary;", ("$primary", root.SessionId));
-    return true;
+    return root;
   });
 
   private void CancelSavedTree(SqliteTransaction transaction, IEnumerable<ExecutionIdentity> tree, bool checkpointed = false) {

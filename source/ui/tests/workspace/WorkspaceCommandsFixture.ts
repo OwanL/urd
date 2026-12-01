@@ -178,10 +178,12 @@ export function emptyClient(
   submitMessage: SessionClient["submitMessage"] = async () => {
     throw new Error("Unexpected Send");
   },
-  stopExecution: SessionClient["stopExecution"] = async (_id, executionId) => ({
+  stopExecution: SessionClient["stopExecution"] = async (_id, executionId, action) => ({
     executionId,
     status: "requested",
     outcome: null,
+    action,
+    interruptId: action === "interrupt" ? nextExecutionId : null,
   }),
 ): Pick<
   SessionClient,

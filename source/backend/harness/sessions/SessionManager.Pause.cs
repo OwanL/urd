@@ -11,8 +11,13 @@ public sealed partial class SessionManager {
       await primary.PublishSavedPauseAsync();
   }
 
-  internal Task<StopReceipt> StopTreeAsync(SessionBase primary, Guid executionId) =>
-      registry.WithTreeAsync(primary, tree => primary.StopTree(executionId, tree));
+  internal async Task PublishInterruptRecoveryAsync(ExecutionIdentity primary) {
+    if (await registry.FindLivePrimaryAsync(primary.SessionId) is { } session)
+      await session.PublishInterruptRecoveryAsync(primary);
+  }
+
+  internal Task<StopReceipt> StopTreeAsync(SessionBase primary, Guid executionId, StopAction? expectedAction) =>
+      registry.WithTreeAsync(primary, tree => primary.StopTree(executionId, tree, expectedAction));
 
   private Task InterruptRunningTreesAsync(SessionBase[] sessions) => Task.WhenAll(sessions
       .OfType<PrimarySession>()

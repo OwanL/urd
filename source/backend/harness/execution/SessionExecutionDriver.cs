@@ -91,17 +91,25 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     } catch (Exception failure) {
       // A save/cleanup fault fences immediately, but still owns every task and callback.
       Task stopCallbacks;
+      ExecutionIdentity? faultedPrimary = null;
       using (await sessionLock.AcquireAsync()) {
         if (IsDrainingInterrupt) {
           InterruptDrainFailed = true;
           try {
-            FenceFaultedInterrupt();
+            faultedPrimary = FenceFaultedInterrupt();
           } catch (Exception fenceFailure) {
             failure = new AggregateException(failure, fenceFailure);
           }
         }
         session.MarkNeedsAttention();
         stopCallbacks = StopAsync();
+      }
+      if (faultedPrimary is { } primary && primary.SessionId != session.Id) {
+        try {
+          await session.PublishPrimaryInterruptRecoveryAsync(primary);
+        } catch (Exception publishFailure) {
+          failure = new AggregateException(failure, publishFailure);
+        }
       }
       Task drained = Task.WhenAll(stopCallbacks, execution.JoinOwnedWorkAsync());
       bool safeToClose = savingSettlement;
@@ -131,9 +139,10 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   }
 
   // Caller holds the session lock. Shutdown can retry a failed fence write before joining.
-  internal void FenceFaultedInterrupt() {
-    session.WriteToStore(() => store.Executions.FenceFaultedInterrupt(Identity));
+  internal ExecutionIdentity? FenceFaultedInterrupt() {
+    ExecutionIdentity? primary = session.WriteToStore(() => store.Executions.FenceFaultedInterrupt(Identity));
     session.RefreshPauses();
+    return primary;
   }
 
   private async Task<LlmRequest?> AdvanceAsync(ExecutionOutcome outcome) {

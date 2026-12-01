@@ -80,6 +80,7 @@ public abstract partial class SessionBase {
   public string? WorkingDirectory { get; private set; }
 
   internal SessionKind Kind { get; }
+  private bool IsPrimary => Kind == SessionKind.Primary;
   internal int SubagentDepth { get; }
   internal bool IsClosed => closed;
   internal QuestionDelivery Questions { get; }
@@ -238,6 +239,9 @@ public abstract partial class SessionBase {
         && CurrentExecution is { IsStopping: false } && snapshot.UnsettledExecutionId == CurrentExecution.ExecutionId;
     string? compactionReason = CompactionUnavailableReason(snapshot);
     return snapshot with {
+      InterruptId = snapshot.Pauses?.Any(pause => pause.Reason == PauseReason.Interrupted) == true
+          && snapshot.UnsettledExecutionId is { } executionId
+          ? store.Pauses.ReadInterruptId(new(Id, executionId, snapshot.HistoryRevision)) : null,
       RequiresRecovery = needsAttention,
       CanCloseAfterFailure = CurrentExecution?.CanCloseAfterFailure == true,
       IsCompacting = CurrentExecution?.IsCompacting == true,
@@ -314,16 +318,18 @@ public abstract partial class SessionBase {
     await Task.WhenAll(activeExecution.StopAndDrainAsync(), MessageEditing.JoinPendingEditAsync(pendingEdit));
   }
 
-  public Task<StopReceipt> RequestStopAsync(Guid executionId) {
+  public Task<StopReceipt> RequestStopAsync(Guid executionId, StopAction? expectedAction = null) {
     if (executionId == Guid.Empty)
       throw new ArgumentException("An execution ID is required.", nameof(executionId));
-    return Kind == SessionKind.Primary && manager is not null
-        ? manager.StopTreeAsync(this, executionId) : StopLocalAsync(executionId);
+    if (expectedAction is { } action && !Enum.IsDefined(action))
+      throw new ArgumentOutOfRangeException(nameof(expectedAction));
+    return IsPrimary && manager is not null
+        ? manager.StopTreeAsync(this, executionId, expectedAction) : StopLocalAsync(executionId, expectedAction);
   }
 
-  private async Task<StopReceipt> StopLocalAsync(Guid executionId) {
+  private async Task<StopReceipt> StopLocalAsync(Guid executionId, StopAction? expectedAction) {
     using var _ = await sessionLock.AcquireAsync();
-    return StopTree(executionId, [this]);
+    return StopTree(executionId, [this], expectedAction);
   }
   internal Task<SessionExecutionResult> WaitForExecutionFinishAsync(Guid executionId, CancellationToken cancellation = default) =>
       activeExecution.WaitForFinishAsync(executionId, cancellation);
@@ -383,7 +389,7 @@ public abstract partial class SessionBase {
       completionPending = false;
     else if (!execution.IsManualCompaction)
       completionPending = true;
-    notifyCompletion = completionPending && Kind == SessionKind.Primary && nextStart is null
+    notifyCompletion = completionPending && IsPrimary && nextStart is null
         && !HasPendingUserQuestion && CanStartWork;
     if (notifyCompletion)
       completionPending = false;

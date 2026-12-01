@@ -1,11 +1,5 @@
 import { formatCostUsd } from "../../usage/UsagePresentation.ts";
 
-export function formatClockTime(startedAt: string | null | undefined): string | null {
-  const time = startedAt ? new Date(startedAt) : null;
-  if (!time || Number.isNaN(time.getTime())) return null;
-  return `${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`;
-}
-
 // Elapsed preparation time ticks from the server's published start until its published finish.
 export function formatPrepassElapsed(
   startedAt: string | null | undefined,

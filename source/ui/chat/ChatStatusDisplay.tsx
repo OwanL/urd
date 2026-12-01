@@ -56,6 +56,7 @@ interface ChatStatusDisplayProps {
   rateLimitRetryTime: number | null;
   providerWait: ReturnType<typeof providerWaitRows>;
   pauses: readonly SessionPause[];
+  canResume: boolean;
   onStopPaused: (() => void) | undefined;
   continuationStatus: "sending" | "uncertain" | null;
   editStatus: {
@@ -87,6 +88,7 @@ export function ChatStatusDisplay({
   rateLimitRetryTime,
   providerWait,
   pauses,
+  canResume,
   onStopPaused,
   continuationStatus,
   editStatus,
@@ -119,43 +121,42 @@ export function ChatStatusDisplay({
       )}
       {readError && <button onClick={onRefresh}>Refresh</button>}
       {provisioning && <span>{provisioning} </span>}
-      {pauses.length > 0 ? (
-        pauses.map((pause, index) => (
-          <ResponseWarningRow key={`${pause.reason}/${pause.providerId ?? ""}`}>
-            {pauseLabel(pause)}
-            {index === pauses.length - 1 && (
-              <>
-                {" "}
-                Send a message or Continue to resume.
-                {onStopPaused && (
-                  <button type="button" onClick={onStopPaused}>
-                    Stop paused run
-                  </button>
-                )}
-              </>
-            )}
-          </ResponseWarningRow>
-        ))
-      ) : providerWait.length > 0 ? (
-        providerWait.map((row) => (
-          <ResponseWarningRow key={row.id}>
-            {row.lead} <span class="chat-running-announcement">{row.announcement}</span>
-            <span aria-hidden="true">{row.timing}</span>
-            {row.pause ? ` ${row.pause}` : ""}
-          </ResponseWarningRow>
-        ))
-      ) : rateLimitRetryTime !== null ? (
-        <RateLimitStatus key={rateLimitRetryTime} retryAt={rateLimitRetryTime} />
-      ) : (
-        status &&
-        status !== "paused" && (
-          <span class={statusClass}>
-            {status === "failed"
-              ? settlementError || executionLabels.failed
-              : executionLabels[status]}{" "}
-          </span>
-        )
-      )}
+      {pauses.map((pause, index) => (
+        <ResponseWarningRow key={`${pause.reason}/${pause.providerId ?? ""}`}>
+          {pauseLabel(pause)}
+          {index === pauses.length - 1 && (
+            <>
+              {canResume && " Send a message or Continue to resume."}
+              {onStopPaused && (
+                <button type="button" onClick={onStopPaused}>
+                  Stop paused run
+                </button>
+              )}
+            </>
+          )}
+        </ResponseWarningRow>
+      ))}
+      {providerWait.map((row) => (
+        <ResponseWarningRow key={row.id}>
+          {row.lead} <span class="chat-running-announcement">{row.announcement}</span>
+          <span aria-hidden="true">{row.timing}</span>
+          {row.pause ? ` ${row.pause}` : ""}
+        </ResponseWarningRow>
+      ))}
+      {pauses.length === 0 &&
+        providerWait.length === 0 &&
+        (rateLimitRetryTime !== null ? (
+          <RateLimitStatus key={rateLimitRetryTime} retryAt={rateLimitRetryTime} />
+        ) : (
+          status &&
+          status !== "paused" && (
+            <span class={statusClass}>
+              {status === "failed"
+                ? settlementError || executionLabels.failed
+                : executionLabels[status]}{" "}
+            </span>
+          )
+        ))}
       {canCheckStatus && !readError && <button onClick={onRefresh}>Check status</button>}
       {state.pendingStatus && (
         <span>

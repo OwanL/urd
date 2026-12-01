@@ -103,20 +103,20 @@ public sealed class ToolHostCrashTests {
       if (crashRoot)
         await server.CrashRootAsync();
       else {
-        using HttpResponseMessage stop = await client.PostAsJsonAsync(
-            $"/api/sessions/{sessionId}/executions/{executionId}/stop", new { }, json);
+        string stopPath = $"/api/sessions/{sessionId}/executions/{executionId}/stop";
+        using HttpResponseMessage stop = await client.PostAsJsonAsync(stopPath, new { expectedAction = "interrupt" }, json);
         stop.EnsureSuccessStatusCode();
-        StopReceipt? stopReceipt = null;
+        StopReceipt receiptBody = (await stop.Content.ReadFromJsonAsync<StopReceipt>(json))!;
+        Assert.Equal(StopAction.Interrupt, receiptBody.Action);
+        Assert.NotNull(receiptBody.InterruptId);
         using var timeout = new CancellationTokenSource(TestTimeout);
-        while (stopReceipt?.Status != StopStatus.Settled) {
-          if (stopReceipt is not null)
-            await Task.Delay(10, timeout.Token);
-          using HttpResponseMessage poll = await client.PostAsJsonAsync(
-              $"/api/sessions/{sessionId}/executions/{executionId}/stop", new { }, json, timeout.Token);
-          poll.EnsureSuccessStatusCode();
-          stopReceipt = await poll.Content.ReadFromJsonAsync<StopReceipt>(json, timeout.Token);
-        }
-        Assert.Equal(ExecutionOutcome.Cancelled, stopReceipt.Outcome);
+        string snapshotPath = $"/api/sessions/{sessionId}/snapshot";
+        while (await client.GetFromJsonAsync<SessionSnapshot>(snapshotPath, json, timeout.Token) is not
+            { StopRequested: false, InterruptId: { } observed } || observed != receiptBody.InterruptId)
+          await Task.Delay(10, timeout.Token);
+        using HttpResponseMessage end = await client.PostAsJsonAsync(stopPath, new { expectedAction = "endPaused" }, json);
+        end.EnsureSuccessStatusCode();
+        Assert.Equal(StopAction.EndPaused, (await end.Content.ReadFromJsonAsync<StopReceipt>(json))!.Action);
       }
       await child.WaitForExitAsync().WaitAsync(TestTimeout);
       Assert.True(child.HasExited);

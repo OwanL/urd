@@ -108,6 +108,9 @@ public sealed class RateLimitSessionExecutionTests {
     Guid run = Assert.IsType<Guid>(input.ExecutionId);
     await WaitUntilAsync(async () => (await fixture.Session.ReadSnapshotAsync()).CanContinue);
 
+    // A Stop sent by a window still showing the running request must not end this quota pause.
+    Assert.Equal(StopStatus.Stale, (await fixture.Session.RequestStopAsync(run, StopAction.Interrupt)).Status);
+    Assert.True((await fixture.Session.ReadSnapshotAsync()).CanContinue);
     var operation = new ContinuationSubmission(Guid.NewGuid(), 0, run, input.Submission.LlmSelection, ResumePaused: true);
     await Assert.ThrowsAsync<UserMessageConflictException>(() =>
         fixture.Session.ContinueAsync(operation with { OperationId = run }));

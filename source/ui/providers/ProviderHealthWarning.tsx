@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { formatClockTime } from "../ClockTime.ts";
 import { Icon } from "../controls/Icon.tsx";
 import { IconButton } from "../controls/IconButton.tsx";
 import { Popover } from "../controls/Popover.tsx";
@@ -80,20 +81,15 @@ export function ProviderHealthWarning({
 }
 
 function ProviderOutage({ provider }: { provider: ProviderHealth }) {
+  const downAt = formatClockTime(provider.downSince);
   return (
     <li>
       <strong>{provider.name}</strong>: {providerFailureLabel(provider)}
       {provider.httpStatus && ` (${provider.httpStatus})`}
-      {provider.downSince && (
+      {downAt && provider.downSince && (
         <>
           {" "}
-          · down since{" "}
-          <time dateTime={provider.downSince}>
-            {new Date(provider.downSince).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </time>
+          · down since <time dateTime={provider.downSince}>{downAt}</time>
         </>
       )}
       {` · ${probeLabel(provider, Date.now())}`}

@@ -85,6 +85,7 @@ export function Popover({
       );
       element.style.maxHeight = `${Math.min(heightLimit, placed.maxHeight)}px`;
       element.dataset.placement = placed.placement;
+      element.dataset.diagonalSide = "diagonalSide" in placed ? placed.diagonalSide : "";
       element.style.visibility = "visible";
     };
     const schedule = () => {

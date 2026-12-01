@@ -38,27 +38,27 @@ export function placePopover(
     anchor.top <= viewport.height - margin &&
     size.height <= above
   ) {
-    const rightAnchorX = anchor.right - 12;
-    const leftAnchorX = anchor.left + 12;
-    const right = rightAnchorX - 12;
-    const left = leftAnchorX + 12 - width;
-    if (right >= margin && right + width <= viewport.width - margin)
+    const diagonalGap = 18;
+    const diagonalAbove = Math.min(viewportHeight, Math.max(0, anchor.top - diagonalGap - margin));
+    const right = anchor.right;
+    const left = anchor.left - width;
+    if (size.height <= diagonalAbove && right >= margin && right + width <= viewport.width - margin)
       return {
         placement: "above" as const,
+        diagonalSide: "right" as const,
         left: right,
-        top: anchor.top - gap - size.height,
+        top: anchor.top - diagonalGap - size.height,
         maxWidth,
-        maxHeight: above,
-        anchorX: rightAnchorX,
+        maxHeight: diagonalAbove,
       };
-    if (left >= margin && left + width <= viewport.width - margin)
+    if (size.height <= diagonalAbove && left >= margin && left + width <= viewport.width - margin)
       return {
         placement: "above" as const,
+        diagonalSide: "left" as const,
         left,
-        top: anchor.top - gap - size.height,
+        top: anchor.top - diagonalGap - size.height,
         maxWidth,
-        maxHeight: above,
-        anchorX: leftAnchorX,
+        maxHeight: diagonalAbove,
       };
   }
   const space = { above, below };

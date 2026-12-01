@@ -1,7 +1,7 @@
 namespace Urd.Core.Providers;
 
 // Bounds one logical request's admissions; the provider health tracker schedules retries.
-internal sealed class ProviderRetryPolicy(TimeProvider clock) {
+internal sealed class ProviderAdmissionBudget(TimeProvider clock) {
   internal const string RateLimitStatusProperty = "urd.rate_limit_retry_status";
   private static readonly TimeSpan retryWindow = TimeSpan.FromMinutes(5);
   private long? startedAt;

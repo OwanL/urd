@@ -219,9 +219,10 @@ While down, live inference requests queue by connection ID and only one newly ad
 run at a time. Diagnostics and model discovery bypass this queue and health tracking. Outage probe
 backoff starts with 0.5–1 second jitter, grows exponentially to a 30–60 second cap, and respects
 positive `Retry-After` as a minimum. After a successful probe, admission ramps from concurrency 1:
-one completed success and 10 seconds in each lane are required before doubling to 2, 4, 8, and
-then removing the limit after one more such success-and-time stage. Only a transient failure
-returns the provider to down state; queued work is not released all at once.
+10 seconds and a successful completion from an attempt admitted at that limit are required before
+doubling to 2, 4, 8, and then removing the limit. The probe counts at 1. Older attempts occupy
+capacity but cannot validate a later limit. Only a transient failure returns the provider to down
+state; queued work is admitted only into available slots.
 
 A logical request has a five-minute admission window from its first transient failure or first
 shared-queue wait, whichever comes first. It cannot start a retry or leave the queue at or beyond

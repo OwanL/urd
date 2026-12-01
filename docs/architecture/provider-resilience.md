@@ -1,6 +1,6 @@
 # Provider resilience and pause/resume
 
-Steps 1–2 are shipped; the remaining steps describe agreed future behavior. The current contracts are
+Steps 1–3 are implemented; the remaining steps describe future behavior. The current contracts are
 in [providers](../features/providers.md), [execution](execution.md#send-attempt-and-result-recording)
 and [sessions](sessions.md#stop-recovery-and-shutdown). The design is for one server process on
 one machine, not distributed coordination.
@@ -10,17 +10,16 @@ one machine, not distributed coordination.
 - [`ProviderOperationException.cs`](../../source/backend/harness/providers/ProviderOperationException.cs)
   classifies inference failures. [`ProviderRequests.cs`](../../source/backend/harness/providers/ProviderRequests.cs)
   retries transient failures on the same model, including dropped streams. A retry retracts the
-  failed attempt's provisional response before sending again. The
-  [`ProviderAdmissionBudget`](../../source/backend/harness/providers/ProviderAdmissionBudget.cs)
-  bounds admission to five minutes per logical request from its first transient failure or first
-  shared-queue wait; the shared tracker schedules retries. Quota and billing still fail without retry.
+  failed attempt's provisional response before sending again. The shared tracker owns the outage
+  deadline; classified quota or billing errors pause the affected request immediately.
 - A child failure becomes tool error text through
   [`SubagentRuns`](../../source/backend/harness/sessions/agents/SubagentRuns.cs) and
   [`SubagentTool`](../../source/backend/harness/tools/runtime/SubagentTool.cs). Stop cancels the
-  whole tree; settled cancellation projects as idle in
+  live tree or a saved provider-paused tree; settled cancellation projects as idle in
   [`SessionStatus.cs`](../../source/backend/harness/sessions/state/SessionStatus.cs).
-- Startup recovery in [`UrdStore.cs`](../../source/backend/harness/storage/UrdStore.cs) fails
-  unfinished work and records uncertain results for started tools rather than replaying them.
+- Startup recovery in [`UrdStore.cs`](../../source/backend/harness/storage/UrdStore.cs) leaves
+  provider-paused trees paused and fails other unfinished work. It records uncertain results for
+  started tools rather than replaying them.
   [`ModelSelector`](../../source/backend/harness/providers/ModelSelector.cs) chooses randomly
   within a bucket. `ProviderManager`, `ModelSelector` and `SessionManager` are shared by the
   server process in [`Program.cs`](../../source/hosting/server/Program.cs).
@@ -30,7 +29,7 @@ one machine, not distributed coordination.
 - Treat 5xx (including 529 overload), ordinary 429 rate limits, timeouts, connection resets and
   dropped streams as transient. Authentication, invalid requests and content-policy errors are
   permanent; context-length errors retain the existing compaction path. Quota and billing errors
-  do not retry as ordinary rate limits. Step 3 will make them pause instead of failing.
+  pause the affected request rather than retrying or tripping provider health.
 - Retry transient failures, including after stream output, as a whole request on the same model.
   Discard the failed turn's partial output from model history and the visible transcript before
   retrying; do not execute its tool calls. Only a positively completed response can authorize
@@ -59,73 +58,83 @@ one machine, not distributed coordination.
   a later stage. The tracker reserves only the available slots for queued requests. It settles
   elapsed ramp transitions before classifying completion; display reads never advance the ramp.
   A transient failure during recovery goes back down. Waiting requests stay owned by their
-  execution and are cancellable. The five-minute request bound still applies to admission, not
-  active streams; exhausting it still fails the request, not pauses it.
+  execution and are cancellable.
 - `ProviderManager.ReadHealth(connectionId)` reports state, down-since (retained through recovery),
-  last useful wire progress or completed reply, earliest next probe when scheduled, classified
+  last useful wire progress or completed reply, a scheduled future probe time or `ProbeEligible`, classified
   reason and optional HTTP status, total waiting requests and counts by attributed agent/session ID.
   Health contains no provider error text, is not persisted and is not yet exposed over HTTP.
 
-### Future provider pause and fallback
+### Provider pause and future fallback
 
-- Use one ten-minute clock per provider, measured from its last useful reply or stream progress,
-  not a separate clock per agent. When it expires during an outage, pause all sessions and agents
-  waiting on that provider rather than failing them. Work on healthy providers continues. Quota or
-  billing errors pause affected work immediately and visibly. Recovery of provider health does not
-  automatically resume paused work; the user can resume after waiting or fixing the issue.
-- Never change the model of a running session. At subagent start only, if the chosen provider is
+- One monotonic ten-minute wait deadline per connection starts at the later of the first
+  transient failure in the current streak and the latest useful wire progress or reply. Idle time
+  before the streak does not spend the window. Useful progress includes Anthropic tool-argument
+  deltas even when nothing is displayed; pings and usage-only updates do not count. Progress
+  moves the deadline for all current waiters. At expiry only still-queued waiters on the current
+  tracker are affected, not admitted requests or work on another connection. A new request can
+  still probe when eligible; after an idle, exhausted outage, its first transient failure starts
+  a fresh window. `ReadHealth` observes but never authorizes expiry.
+- Quota or billing pause comes from the classified inference failure, after retracting provisional
+  output and draining the attempt. Neither passage of time nor recovered provider health resumes a
+  paused request. Resuming uses the saved model and normal provider admission; it can pause again.
+- Never change the model of a running session. At subagent start only, a future step will change
+  selection: if the chosen provider is
   down, choose another available model within the enabled buckets. Down providers are avoided in
   this selection; this is not a model switch for an existing child.
 
 ## Interrupt, persistence and resume
 
-- Interrupt means pause, not kill: stop work immediately and mark the whole subagent tree paused.
+- Step 4's Interrupt will mean pause, not kill: stop work immediately and mark the whole subagent tree paused.
   There is no separate kill option; shutting down Urd covers it. Record an interrupted in-flight
   tool call as a failure: **interrupted; may or may not have run**. Never automatically run it
   again: even cancellation does not prove that a tool had no effect. The model decides how to
   recover from the recorded result. Preserve completed results and call/result pairing.
-- Paused work must be durable and resumable. On restart, leave interrupted trees paused rather than
-  failed; do not resume them automatically. The user resumes only the main session, through the
-  normal chat flow. Resuming it resumes the whole tree; children cannot be resumed independently.
-  Children continue from saved history and interruption results, and their reports return to the
-  parent's pending subagent call. A provider pause can affect only the agents waiting on that
-  provider while other agents keep working; it must still be possible to resume affected children
-  through their main session, without exposing a provider failure as a report to their parent.
+- Provider pause checkpoints survive restart; recovery does not start work. A new accepted prompt
+  or a Continue command targeting the paused execution on the primary resumes the tree. The
+  Continue receipt names the existing execution, and replaying a receipt does not resume a later
+  pause. Neither command changes the running model. Children cannot be resumed independently.
+  While live, only the affected provider requests park; healthy work can continue. Child reports
+  still return to the original pending subagent call and use the normal tool output limit and
+  spill behavior. Stop can cancel the saved tree and its queued inputs directly after restart,
+  without resuming it. Completed results stay intact and unresolved started calls are marked as
+  potentially having had effects. Recovered child admission and start are fenced against Stop
+  and shutdown; a recovery or result-save fault cancels and joins the other children.
+- Schema 53 persists checkpoints and input-less resume receipts. Startup keeps saved request
+  inputs and completed results, retracts unfinished responses, and records uncertainty for
+  interrupted tools outside the saved child ownership chain. On cold resume, committed starting
+  context is reused; if a prepass was interrupted before commit, use non-model context fallback
+  rather than replaying its tools. Live signals only wake requests; SQLite owns the checkpoint
+  and the transaction that accepts resume.
 
 ## Presentation
 
-- Show one app-wide provider-health warning icon beside the global controls at the top right only
-  after 30 seconds of continuous failure. Its popover lists each unhealthy provider, reason,
-  down-since time, next retry, and affected sessions with agent counts.
+- Future UI: show a global provider warning after 30 seconds continuously `Down`. A successful
+  probe entering `Recovering` ends that warning even though ramp limits and `DownSince` remain.
+  Distinguish a scheduled future probe from an eligible probe and from one already in flight; an
+  eligible probe has no countdown. Paused notices remain independent of provider health.
 - While retrying, show an in-chat status row, for example: “Waiting on Anthropic: overloaded.
   Retrying (attempt 5, next in 40s). Will pause at 10:51 if it doesn't recover.” Show a paused
   notice row with outage or quota wording when applicable. There is no separate Resume button;
   resume uses the normal chat flow.
 
-## Open questions
+## Backend surface
 
-- How is resume triggered through normal chat flow, including when healthy agents are still working?
-- How is a partially or wholly paused tree represented in `SessionStatus` and to multiple clients?
-- What happens to children interrupted or paused mid-compaction, including their saved context?
-- How should the provider clock be initialized before its first useful reply, and how should
-  concurrent progress and intermittent failures affect its deadline and the 30-second indicator?
-- What selection and waiting behavior applies when no enabled-bucket model has an available provider?
+- `SessionSnapshot.pauses` lists notices by provider and reason with affected agent counts; it is
+  omitted if empty. Primary notices aggregate the tree, so `paused` does not imply that every
+  agent stopped. Session status SSE events carry the same notices (null clears them).
+- `unsettledExecutionId` identifies the existing run; `canContinue` allows a primary to resume it
+  through Continue. The submitted selection is validated but the run keeps its own selection.
+  No new endpoint is required and no UI changes ship in step 3.
+- Step 4 still needs a command and reason for user-requested tree interruption. Step 5 still
+  needs a policy for when no enabled-bucket model has an available provider.
 
 ## Delivery plan
 
 1. **Shipped — Classification and mid-stream retry:** distinguish transient, permanent and quota
    failures; retract failed attempts and retry without executing their tools.
 2. **Shipped — Provider health:** shared tracker, cancellable queue, single probe and gradual ramp.
-   The five-minute request admission bound remains until step 3.
-3. **Provider pause:** add the ten-minute provider deadline and immediate quota pause as a
-   recoverable paused state. Builds on steps 1–2. Step 3 notes:
-   - `ReadHealth` is a display snapshot; it must not authorize a pause.
-   - Replace the five-minute outage-wait failure path with a monotonic, per-connection deadline.
-     Apply it only to waits still owned by the affected executions, not to work that has since left
-     the queue or changed provider bindings.
-   - Handle quota and billing at the classified request failure, not through health polling.
-   - For step 6, distinguish an eligible probe from a scheduled retry and define whether recovery
-     ends the 30-second warning.
+3. **Implemented — Provider pause:** the shared outage deadline and immediate quota/billing pause
+   preserve affected work for an explicit resume through the primary.
 4. **Interrupt and resume:** pause the whole tree on interrupt, resume it only via the main
    session, and recover paused trees on restart. Builds on the paused state from step 3 and must
    preserve uncertain tool results and pending child reports.

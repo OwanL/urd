@@ -127,62 +127,7 @@ void test("reveals row details on hover and keyboard without inline controls", a
   assert.equal(await search().count(), 0);
 });
 
-void test("positions details diagonally with a connected pointer on either side", async () => {
-  await page.setViewportSize({ width: 1000, height: 600 });
-  for (const side of ["right", "left"] as const) {
-    await page.goto(url());
-    await page
-      .locator(".model-picker")
-      .first()
-      .evaluate((element, side) => {
-        Object.assign((element as HTMLElement).style, {
-          position: "fixed",
-          top: "350px",
-          left: side === "right" ? "40px" : "620px",
-        });
-      }, side);
-    await trigger().click();
-    const row = model(/Model A, Provider One/);
-    await row.hover();
-    const details = page.getByRole("dialog", { name: "Model A details" });
-    await details.waitFor();
-    const rowBounds = await row.boundingBox();
-    const panel = await details.boundingBox();
-    assert.ok(rowBounds && panel);
-    assert.ok(Math.abs(rowBounds.y - (panel.y + panel.height) - 18) < 1);
-    const panelEdge = side === "right" ? panel.x : panel.x + panel.width;
-    const rowEdge = side === "right" ? rowBounds.x + rowBounds.width : rowBounds.x;
-    assert.ok(Math.abs(panelEdge - rowEdge) < 1, `${side} edges align`);
-    assert.equal(await details.getAttribute("data-diagonal-side"), side);
-    const tail = details.locator(".model-picker-details-tail");
-    const tailBounds = await tail.boundingBox();
-    assert.ok(tailBounds);
-    assert.equal(tailBounds.width, 32);
-    assert.equal(tailBounds.height, 19);
-    assert.ok(Math.abs(tailBounds.y + tailBounds.height - rowBounds.y) < 1);
-    const direction = side === "right" ? 1 : -1;
-    const tip = side === "right" ? tailBounds.x : tailBounds.x + tailBounds.width;
-    assert.ok(Math.abs(tip - (rowEdge - direction * 8)) < 1);
-    assert.notEqual(await tail.evaluate((element) => getComputedStyle(element).clipPath), "none");
-    assert.ok(panel.x >= 8 && panel.x + panel.width <= 992);
-
-    // Move slowly through the connector, longer than the normal close grace.
-    await page.mouse.move(rowEdge - direction * 8, rowBounds.y + 2);
-    for (let step = 0; step <= 12; step++) {
-      await page.mouse.move(
-        rowEdge - direction * 8 + direction * step * 2,
-        rowBounds.y - step * 1.5,
-      );
-      await page.waitForTimeout(30);
-    }
-    await page.mouse.move(rowEdge + direction * 16, panel.y + panel.height - 2);
-    await page.waitForTimeout(300);
-    assert.equal(await details.isVisible(), true);
-    assert.equal(await selection().textContent(), "");
-  }
-});
-
-void test("keeps compact details connected to the row within narrow viewports", async () => {
+void test("keeps compact details near the row within narrow viewports", async () => {
   await page.setViewportSize({ width: 320, height: 300 });
   await page.goto(url());
   await trigger().click();
@@ -205,26 +150,13 @@ void test("keeps compact details connected to the row within narrow viewports", 
       placement === "below"
         ? detailsBounds.y - (rowBounds.y + rowBounds.height)
         : rowBounds.y - (detailsBounds.y + detailsBounds.height);
-    // The rotated 8px connector extends about 5.7px beyond the panel edge.
-    const rowGap = panelGap - 4 * Math.SQRT2;
-    assert.ok(
-      Math.abs(rowGap) <= 2,
-      `connector reaches the model row (gap ${rowGap}px, placement ${placement})`,
-    );
-    const arrowX = await details.locator(".model-picker-details-hover").evaluate((element) => {
-      const style = getComputedStyle(element, "::after");
-      return element.getBoundingClientRect().x + Number.parseFloat(style.left);
-    });
-    const rowCenter = rowBounds.x + rowBounds.width / 2;
-    assert.ok(
-      Math.abs(arrowX - rowCenter) <= 24,
-      `connector points at the model row (${arrowX} vs ${rowCenter})`,
-    );
+    assert.ok(Math.abs(panelGap - 6) <= 1, `details stay near the row (gap ${panelGap}px)`);
+    assert.equal(await details.locator(".model-picker-details-tail").count(), 0);
   };
 
   await assertConnectedAndVisible();
 
-  // Crossing the small connector gap into the details panel must not close it.
+  // Crossing the small gap into the details panel must not close it.
   const rowBounds = await row.boundingBox();
   const detailsBounds = await details.boundingBox();
   assert.ok(rowBounds && detailsBounds);

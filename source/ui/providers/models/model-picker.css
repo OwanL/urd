@@ -160,82 +160,19 @@
   max-height: inherit;
 }
 
-.model-picker-details-hover::after {
+/* Bridge the placement gap so pointer travel does not dismiss the details. */
+.model-picker-details-hover::before {
   position: absolute;
-  left: clamp(7px, var(--popover-anchor-x), calc(100% - 7px));
-  bottom: -4px;
-  width: 8px;
-  height: 8px;
-  border-right: 1px solid var(--border-subtle);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface-popover);
+  right: 0;
+  bottom: -6px;
+  left: 0;
+  height: 6px;
   content: "";
-  transform: translateX(-50%) rotate(45deg);
 }
 
-.model-picker-details[data-placement="below"] .model-picker-details-hover::after {
-  top: -4px;
+.model-picker-details[data-placement="below"] .model-picker-details-hover::before {
+  top: -6px;
   bottom: auto;
-  border: 0;
-  border-top: 1px solid var(--border-subtle);
-  border-left: 1px solid var(--border-subtle);
-}
-
-/* Keep pointer travel across the connector without changing surface measurements. */
-.model-picker-details[data-diagonal-side="right"] .model-picker-details-hover::before,
-.model-picker-details[data-diagonal-side="left"] .model-picker-details-hover::before {
-  position: absolute;
-  bottom: -18px;
-  width: 32px;
-  height: 18px;
-  content: "";
-}
-
-.model-picker-details[data-diagonal-side="right"] .model-picker-details-hover::before {
-  left: -8px;
-}
-
-.model-picker-details[data-diagonal-side="left"] .model-picker-details-hover::before {
-  right: -8px;
-}
-
-.model-picker-details[data-diagonal-side="right"] .model-picker-details-hover::after,
-.model-picker-details[data-diagonal-side="left"] .model-picker-details-hover::after {
-  display: none;
-}
-
-/* The inset shape covers the surface border at the join, leaving only the tail's outline. */
-.model-picker-details-tail {
-  display: none;
-}
-
-.model-picker-details[data-diagonal-side="right"] .model-picker-details-tail,
-.model-picker-details[data-diagonal-side="left"] .model-picker-details-tail {
-  position: absolute;
-  bottom: -18px;
-  display: block;
-  width: 32px;
-  height: 19px;
-  background: var(--border-subtle);
-  clip-path: polygon(0 100%, 16px 0, 100% 0);
-  pointer-events: none;
-}
-
-.model-picker-details-tail::after {
-  position: absolute;
-  inset: 0;
-  background: var(--surface-popover);
-  clip-path: polygon(3px calc(100% - 2px), 17px 0, 30px 0);
-  content: "";
-}
-
-.model-picker-details[data-diagonal-side="right"] .model-picker-details-tail {
-  left: -8px;
-}
-
-.model-picker-details[data-diagonal-side="left"] .model-picker-details-tail {
-  right: -8px;
-  transform: scaleX(-1);
 }
 
 .model-picker-details-content {

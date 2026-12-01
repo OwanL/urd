@@ -7,7 +7,7 @@ namespace Urd.Backend.Tests.Support;
 internal sealed class ManualProviderClock : TimeProvider {
   private readonly Lock gate = new();
   private readonly List<Timer> timers = [];
-  private readonly Channel<Timer> scheduled = Channel.CreateUnbounded<Timer>();
+  private readonly Channel<(Timer Timer, long Deadline)> scheduled = Channel.CreateUnbounded<(Timer, long)>();
   private long ticks, wallOffset;
 
   public override long TimestampFrequency => TimeSpan.TicksPerSecond;
@@ -18,22 +18,18 @@ internal sealed class ManualProviderClock : TimeProvider {
   internal void MoveWallTime(TimeSpan offset) => Interlocked.Add(ref wallOffset, offset.Ticks);
 
   public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
-    Assert.Equal(Timeout.InfiniteTimeSpan, period);
-    lock (gate) {
-      var timer = new Timer(this, callback, state, ticks + dueTime.Ticks);
-      timers.Add(timer);
-      Assert.True(scheduled.Writer.TryWrite(timer));
-      return timer;
-    }
+    var timer = new Timer(this, callback, state);
+    timer.Change(dueTime, period);
+    return timer;
   }
 
   internal async Task<TimeSpan> NextDelayAsync(TimeSpan? atMost = null) {
     using var deadline = new CancellationTokenSource(TestTimeout);
     while (true) {
-      Timer timer = await scheduled.Reader.ReadAsync(deadline.Token);
+      var (timer, scheduledAt) = await scheduled.Reader.ReadAsync(deadline.Token);
       lock (gate) {
-        TimeSpan delay = TimeSpan.FromTicks(timer.Deadline - ticks);
-        if (timers.Contains(timer) && (atMost is null || delay <= atMost))
+        TimeSpan delay = TimeSpan.FromTicks(scheduledAt - ticks);
+        if (timer.Deadline == scheduledAt && timers.Contains(timer) && (atMost is null || delay <= atMost))
           return delay;
       }
     }
@@ -51,13 +47,26 @@ internal sealed class ManualProviderClock : TimeProvider {
       timer.Fire();
   }
 
-  private sealed class Timer(ManualProviderClock clock, TimerCallback callback, object? state, long deadline) : ITimer {
-    private TimerCallback? pending = callback;
-    internal long Deadline { get; } = deadline;
-    internal void Fire() => Interlocked.Exchange(ref pending, null)?.Invoke(state);
-    public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+  private sealed class Timer(ManualProviderClock clock, TimerCallback callback, object? state) : ITimer {
+    private TimerCallback? fire = callback;
+    internal long Deadline { get; private set; }
+    internal void Fire() => Volatile.Read(ref fire)?.Invoke(state);
+
+    public bool Change(TimeSpan dueTime, TimeSpan period) {
+      Assert.Equal(Timeout.InfiniteTimeSpan, period);
+      lock (clock.gate) {
+        if (fire is null) return false;
+        clock.timers.Remove(this);
+        if (dueTime != Timeout.InfiniteTimeSpan) {
+          Deadline = clock.ticks + dueTime.Ticks;
+          clock.timers.Add(this);
+          Assert.True(clock.scheduled.Writer.TryWrite((this, Deadline)));
+        }
+        return true;
+      }
+    }
     public void Dispose() {
-      Interlocked.Exchange(ref pending, null);
+      Interlocked.Exchange(ref fire, null);
       lock (clock.gate)
         clock.timers.Remove(this);
     }

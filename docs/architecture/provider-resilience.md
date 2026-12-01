@@ -1,6 +1,6 @@
 # Provider resilience and pause/resume
 
-Steps 1–3 are implemented; the remaining steps describe future behavior. The current contracts are
+Steps 1–4 have shipped in the backend; the remaining steps describe future behavior. The current contracts are
 in [providers](../features/providers.md), [execution](execution.md#send-attempt-and-result-recording)
 and [sessions](sessions.md#stop-recovery-and-shutdown). The design is for one server process on
 one machine, not distributed coordination.
@@ -14,12 +14,12 @@ one machine, not distributed coordination.
   deadline; classified quota or billing errors pause the affected request immediately.
 - A child failure becomes tool error text through
   [`SubagentRuns`](../../source/backend/harness/sessions/agents/SubagentRuns.cs) and
-  [`SubagentTool`](../../source/backend/harness/tools/runtime/SubagentTool.cs). Stop cancels the
-  live tree or a saved provider-paused tree; settled cancellation projects as idle in
+  [`SubagentTool`](../../source/backend/harness/tools/runtime/SubagentTool.cs). Stop interrupts an
+  active primary's tree or ends a paused tree; settled cancellation projects as idle in
   [`SessionStatus.cs`](../../source/backend/harness/sessions/state/SessionStatus.cs).
 - Startup recovery in [`UrdStore.cs`](../../source/backend/harness/storage/UrdStore.cs) leaves
-  provider-paused trees paused and fails other unfinished work. It records uncertain results for
-  started tools rather than replaying them.
+  saved trees paused and fails other unfinished work. It records uncertain results for started
+  tools rather than replaying them.
   [`ModelSelector`](../../source/backend/harness/providers/ModelSelector.cs) chooses randomly
   within a bucket. `ProviderManager`, `ModelSelector` and `SessionManager` are shared by the
   server process in [`Program.cs`](../../source/hosting/server/Program.cs).
@@ -84,27 +84,30 @@ one machine, not distributed coordination.
 
 ## Interrupt, persistence and resume
 
-- Step 4's Interrupt will mean pause, not kill: stop work immediately and mark the whole subagent tree paused.
-  There is no separate kill option; shutting down Urd covers it. Record an interrupted in-flight
-  tool call as a failure: **interrupted; may or may not have run**. Never automatically run it
-  again: even cancellation does not prove that a tool had no effect. The model decides how to
-  recover from the recorded result. Preserve completed results and call/result pairing.
-- Provider pause checkpoints survive restart; recovery does not start work. A new accepted prompt
-  or a Continue command targeting the paused execution on the primary resumes the tree. The
-  Continue receipt names the existing execution, and replaying a receipt does not resume a later
-  pause. Neither command changes the running model. Children cannot be resumed independently.
-  While live, only the affected provider requests park; healthy work can continue. Child reports
-  still return to the original pending subagent call and use the normal tool output limit and
-  spill behavior. Stop can cancel the saved tree and its queued inputs directly after restart,
-  without resuming it. Completed results stay intact and unresolved started calls are marked as
-  potentially having had effects. Recovered child admission and start are fenced against Stop
-  and shutdown; a recovery or result-save fault cancels and joins the other children.
-- Schema 53 persists checkpoints and input-less resume receipts. Startup keeps saved request
-  inputs and completed results, retracts unfinished responses, and records uncertainty for
-  interrupted tools outside the saved child ownership chain. On cold resume, committed starting
-  context is reused; if a prepass was interrupted before commit, use non-model context fallback
-  rather than replaying its tools. Live signals only wake requests; SQLite owns the checkpoint
-  and the transaction that accepts resume.
+- Stop on an active, unpaused primary interrupts the whole tree. It saves pause intent before
+  signalling cancellation; acknowledgement does not mean work has drained. Repeating Stop while
+  that interruption drains acknowledges the same intent. Once drained, an interrupted in-flight
+  tool is recorded as failed: **interrupted; may or may not have run**. Do not replay it: even
+  cancellation does not prove it had no effect. Preserve committed results and call/result pairing.
+- Stop on a paused tree is terminal, including a live provider pause or an interrupted tree after
+  its drain. It retires pending inputs without rewriting their receipts, and can cancel a saved
+  tree directly after restart without starting a driver. A provider pause by itself parks only
+  the affected requests; healthy work can continue until Stop or shutdown.
+- A newly accepted prompt on the primary preserves the old input and adds steering to the same
+  execution (during manual compaction it queues behind it), then resumes the tree. A Continue
+  targeting the paused execution resumes without adding input. Send must match the saved model;
+  Continue keeps it regardless of the validated selection. Neither rechecking nor replaying a receipt resumes a later pause. Neither admits fresh work
+  while the interruption is draining. Children cannot resume independently. Their reports return
+  through the original pending calls with the normal output limit and spill behavior. Recovered
+  child admission and start are fenced against Stop and shutdown; a recovery or result-save fault
+  cancels and joins siblings.
+- Shutdown fences new work, interrupts and drains live trees, and leaves them paused, without
+  reviving already terminal or faulted work. Startup keeps saved pauses paused and does not start
+  work. Schema 54 adds durable interruption notices without a provider identity; SQLite owns
+  pause checkpoints and input-less resume receipts. Recovery retains saved request inputs and
+  committed results, retracts unfinished responses and records uncertain tools outside the saved
+  child ownership chain. Cold resume reuses committed starting context. An uncommitted prepass
+  falls back to non-model context instead of replaying its tools.
 
 ## Presentation
 
@@ -125,8 +128,9 @@ one machine, not distributed coordination.
 - `unsettledExecutionId` identifies the existing run; `canContinue` allows a primary to resume it
   through Continue. The submitted selection is validated but the run keeps its own selection.
   No new endpoint is required and no UI changes ship in step 3.
-- Step 4 still needs a command and reason for user-requested tree interruption. Step 5 still
-  needs a policy for when no enabled-bucket model has an available provider.
+- The addressed Stop command also requests interruption; its tree-wide `Interrupted` notice
+  has no provider identity. No new endpoint or UI ships in step 4. Step 5 still needs a policy
+  for when no enabled-bucket model has an available provider.
 
 ## Delivery plan
 
@@ -135,9 +139,9 @@ one machine, not distributed coordination.
 2. **Shipped — Provider health:** shared tracker, cancellable queue, single probe and gradual ramp.
 3. **Implemented — Provider pause:** the shared outage deadline and immediate quota/billing pause
    preserve affected work for an explicit resume through the primary.
-4. **Interrupt and resume:** pause the whole tree on interrupt, resume it only via the main
-   session, and recover paused trees on restart. Builds on the paused state from step 3 and must
-   preserve uncertain tool results and pending child reports.
+4. **Shipped — Interrupt and resume:** pause the whole tree on interrupt, resume it only via the main
+   session, and recover paused trees on restart, preserving uncertain tool results and pending
+   child reports.
 5. **Subagent start fallback:** select an available model from enabled buckets when the initially
    chosen provider is down. Depends on the health tracker in step 2; follows tree recovery in step 4.
 6. **UI:** add the global health indicator and chat retry/paused rows. Depends on health and pause

@@ -230,8 +230,8 @@ hints. An eligible active session can accept one queued manual compaction, expos
 rechecks admission in Core and returns 409 when unavailable. Exact retries return the queued or
 retained receipt, while reusing an operation ID with different input conflicts. A queued receipt
 has `queued: true` and its execution ID is the operation ID; it becomes a normal execution receipt
-when started. The queue is in memory and is lost on shutdown or revision replacement. Stopping the
-current execution does not cancel a separately queued compaction. A Send accepted during manual
+when started. The queue is in memory and is lost on shutdown, revision replacement, or terminal
+Stop on a saved tree without a driver. Interrupt alone does not cancel a separately queued compaction. A Send accepted during manual
 compaction returns the future conversation's execution ID. While compaction runs, the snapshot
 reports that ID as `queuedInputExecutionId` alongside its `pendingInputs`. Address input removal
 with that ID and Stop with the current `unsettledExecutionId`. The queue becomes active at
@@ -346,12 +346,13 @@ reply means removal did not win; reread the snapshot instead of assuming it was 
 
 `ContinuationSubmission` is `{operationId, expectedHistoryRevision, expectedLastExecutionId,
 llmSelection}`. Admission atomically checks the target and eligibility reported by `canContinue`.
-For a settled tail, the accepted execution ID equals the operation ID. For a provider-paused tree,
+For a settled tail, the accepted execution ID equals the operation ID. For a paused tree,
 use `unsettledExecutionId` as `expectedLastExecutionId`; the receipt returns that existing run, which
 keeps its saved model selection. A newly accepted prompt to the primary can also resume the tree.
-A paused primary snapshot includes `pauses` with `reason` (`outage` or `quota`), `providerId`,
-`providerName` and `agentCount`; the `status` SSE event carries the same notices and reports `paused`
-while any affected agent is paused. This does not stop healthy agents. Exact original retries return
+A paused primary snapshot includes `pauses` with `reason` (`outage`, `quota` or `interrupted`) and
+`agentCount`. Provider pauses include `providerId` and `providerName` and do not stop healthy work;
+`interrupted` covers the whole tree and has no provider identity. The `status` SSE event carries
+these same notices. Exact original retries return
 the retained receipt, including after history edits or restart, without starting again; changed
 reuse conflicts. A null lookup alone does not establish rejection. Continue adds no user row or
 hidden user prompt. Failed/cancelled/dangling assistant-tail omission affects model context only,
@@ -471,16 +472,16 @@ the model-facing image projection is fixed for this history revision. Copy can r
 complete preview only when that flag is true and the tool payload has finished.
 
 Stop addresses the observed execution ID, never a replacement: `Requested` acknowledges committed
-intent and pending-steering retirement, not finished cleanup; `Settled` includes the saved
-outcome. Retrying reports current status. Missing/wrong-session executions return 404; an unresolved
-unowned execution returns 409 with an `Unavailable` receipt, without mutation or fake settlement.
-Poll existing snapshots for stopping/fencing and saved settlement; no completion endpoint was added.
-Core initiates local cancellation even if the Stop write fails, fences admission and returns
-503 rather than a false durable acknowledgement. Local stopping also blocks late output,
-successful request completion and new LLM/tool work; snapshots include that local intent,
-not a promise it was saved. Actual tool-result evidence may still be persisted.
-The driver joins cancellation callbacks and LLM/tool cleanup, not the HTTP request.
-A held cleanup remains visibly stopping; callback faults leave fenced/unsettled work.
+intent, not finished cleanup. On active unpaused work it saves interruption and preserves pending
+steering; on a paused tree it saves terminal cancellation and retires pending steering. `Settled`
+includes the saved terminal outcome. A repeat during interruption cleanup acknowledges the same
+intent; a repeat after the drain can end the paused tree. Missing/wrong-session executions return
+404; an unresolved unowned execution returns 409 with an `Unavailable` receipt, without mutation or
+fake settlement. Poll snapshots for stopping, pause notices and saved settlement. Core signals
+local cancellation even if the Stop write fails, fences admission and returns 503 rather than a
+false durable acknowledgement. The driver, not the HTTP request, joins callbacks and LLM/tool
+cleanup. An interruption does not save late results over its checkpoint; started calls without a
+committed result are marked uncertain. Callback faults leave fenced/unsettled work.
 
 Snapshot `requiresRecovery` distinguishes a session fault from a temporary admission fence.
 It does not mean cleanup has finished or that the last execution is safe to replay. If a final
@@ -532,16 +533,15 @@ The stop token requests shutdown; it is not a deadline or permission to abandon 
 
 Normal reopen preserves saved history and does not replay work. Opening a store alone does
 **not** recover orphan executions. Host startup explicitly recovers them under the directory
-lease before creating sessions: close interrupted requests/runs, distinguish unstarted calls
-from uncertain effects and preserve committed results. Only a later user instruction starts
-new work; missing results are never repaired by rerunning tools.
-Stop retires pending steering without rewriting Accepted receipts or automatically carrying
-it into another execution. Separate independent worker chats continue; bounded-descendant ownership
-requirements remain in [architecture](../architecture/overview.md) and [session design](../architecture/sessions.md),
-not a new child runtime. Stop cannot undo effects or forcibly kill arbitrary in-process functions.
-The CLI configures real selected provider clients and application tools. Public
-Stop cancels provider/foreground/background calls and joins cleanup through the single driver;
-processes retained by completed shell calls survive Stop until chat/backend shutdown.
+lease before creating sessions: retain saved pauses, fail other unfinished runs, distinguish
+unstarted calls from uncertain effects, and preserve committed results. Missing results are never
+repaired by rerunning tools. Normal shutdown checkpoints active trees so they stay paused.
+The addressed Stop command interrupts an active unpaused tree and preserves its pending steering;
+on a paused tree it cancels durably and retires pending steering without rewriting Accepted
+receipts. Separate independent worker chats continue. A primary Send or Continue can resume the
+same paused execution once its interruption has drained. See [session design](../architecture/sessions.md#stop-recovery-and-shutdown).
+Stop cannot undo effects or forcibly kill arbitrary in-process functions. Processes retained by
+completed shell calls survive Stop until chat/backend shutdown.
 
 ## Verification and review
 

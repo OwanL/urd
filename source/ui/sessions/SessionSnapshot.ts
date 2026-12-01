@@ -43,6 +43,17 @@ export interface SubagentViewSnapshot {
   readonly admissionFenced: boolean;
 }
 
+export interface SessionPause {
+  readonly reason: "outage" | "quota" | "interrupted";
+  readonly providerId: string | null;
+  readonly providerName: string | null;
+  readonly agentCount: number;
+}
+
+export function pausedExecutionId(snapshot: SessionSnapshot | null): string | null {
+  return snapshot?.pauses?.length ? snapshot.unsettledExecutionId : null;
+}
+
 export interface SessionSnapshot {
   readonly sessionId: string;
   readonly historyRevision: number;
@@ -61,6 +72,7 @@ export interface SessionSnapshot {
   readonly isCompacting?: boolean;
   readonly isWaitingForBackgroundTools?: boolean;
   readonly rateLimitRetryAt?: string | null;
+  readonly pauses?: readonly SessionPause[] | null;
   readonly stopRequested: boolean;
   readonly lastSettlement: SessionExecutionResult | null;
   readonly latestLlmSelection: LlmSelection | null;

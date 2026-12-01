@@ -139,3 +139,38 @@ void test("a definite Continue conflict without a receipt clears uncertainty", a
   assert.equal(workspace.read().chats[sessionId]?.pendingContinuation, null);
   assert.match(workspace.read().chats[sessionId]?.error ?? "", /stale continuation/);
 });
+
+void test("paused Continue uses the saved execution selection and rejects a mismatched receipt", async () => {
+  const workspace = fixture();
+  const savedSelection = { ...selection, modelId: "paused-model" };
+  const paused = continuableSnapshot({
+    unsettledExecutionId: firstExecutionId,
+    lastSettlement: null,
+    latestLlmSelection: savedSelection,
+    pauses: [{ reason: "interrupted", providerId: null, providerName: null, agentCount: 0 }],
+  });
+  const submissions: ContinuationSubmission[] = [];
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    continueSession: async (_id, original) => {
+      submissions.push(original);
+      return { ...continuationReceipt(original), executionId: "wrong-execution" };
+    },
+    getContinuationReceipt: async (_id, operationId) => ({
+      sessionId,
+      operationId,
+      executionId: firstExecutionId,
+    }),
+  });
+
+  await coordinator.continueSession(sessionId, paused, true, selection);
+
+  assert.equal(submissions[0]?.expectedLastExecutionId, firstExecutionId);
+  assert.deepEqual(submissions[0]?.llmSelection, savedSelection);
+  assert.equal(workspace.read().lastSelection?.modelId, selection.modelId);
+  assert.equal(workspace.read().chats[sessionId]?.pendingContinuation?.status, "uncertain");
+  assert.match(workspace.read().chats[sessionId]?.error ?? "", /does not match/);
+  await withVisibleDocument(() => coordinator.checkContinuationReceipt(sessionId));
+  assert.equal(workspace.read().chats[sessionId]?.pendingContinuation, null);
+  assert.equal(workspace.read().chats[sessionId]?.knownExecutionId, firstExecutionId);
+});

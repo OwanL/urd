@@ -1,8 +1,11 @@
 import { useEffect, useState } from "preact/hooks";
 import { rateLimitLabel } from "./ChatStatus.ts";
 import type { ChatExecutionStatus, ChatStatus } from "./ChatStatus.ts";
+import type { SessionPause } from "../sessions/SessionSnapshot.ts";
+import { pauseLabel, type providerWaitRows } from "./ProviderWaitPresentation.ts";
+import { ResponseWarningRow } from "./prepass/ResponseWarningRow.tsx";
 
-const executionLabels: Record<Exclude<ChatExecutionStatus, null>, string> = {
+const executionLabels: Record<Exclude<ChatExecutionStatus, "paused" | null>, string> = {
   "recovery-required":
     "Urd couldn’t safely finish this chat’s last operation. New messages are blocked. Restart Urd once your other chats are idle.",
   "recovery-can-close":
@@ -43,10 +46,17 @@ interface ChatStatusDisplayProps {
   provisioning: string | null;
   state: Pick<
     ChatStatus,
-    "executionStatus" | "pendingStatus" | "selectedProviderUnavailable" | "textError"
+    | "executionStatus"
+    | "pendingStatus"
+    | "selectedProviderUnavailable"
+    | "pausedModelMessage"
+    | "textError"
   >;
   settlementError: string | null | undefined;
   rateLimitRetryTime: number | null;
+  providerWait: ReturnType<typeof providerWaitRows>;
+  pauses: readonly SessionPause[];
+  onStopPaused: (() => void) | undefined;
   continuationStatus: "sending" | "uncertain" | null;
   editStatus: {
     status: "loading" | "editing" | "saving" | "uncertain";
@@ -75,6 +85,9 @@ export function ChatStatusDisplay({
   state,
   settlementError,
   rateLimitRetryTime,
+  providerWait,
+  pauses,
+  onStopPaused,
   continuationStatus,
   editStatus,
   checking,
@@ -106,10 +119,36 @@ export function ChatStatusDisplay({
       )}
       {readError && <button onClick={onRefresh}>Refresh</button>}
       {provisioning && <span>{provisioning} </span>}
-      {rateLimitRetryTime !== null ? (
+      {pauses.length > 0 ? (
+        pauses.map((pause, index) => (
+          <ResponseWarningRow key={`${pause.reason}/${pause.providerId ?? ""}`}>
+            {pauseLabel(pause)}
+            {index === pauses.length - 1 && (
+              <>
+                {" "}
+                Send a message or Continue to resume.
+                {onStopPaused && (
+                  <button type="button" onClick={onStopPaused}>
+                    Stop paused run
+                  </button>
+                )}
+              </>
+            )}
+          </ResponseWarningRow>
+        ))
+      ) : providerWait.length > 0 ? (
+        providerWait.map((row) => (
+          <ResponseWarningRow key={row.id}>
+            {row.lead} <span class="chat-running-announcement">{row.announcement}</span>
+            <span aria-hidden="true">{row.timing}</span>
+            {row.pause ? ` ${row.pause}` : ""}
+          </ResponseWarningRow>
+        ))
+      ) : rateLimitRetryTime !== null ? (
         <RateLimitStatus key={rateLimitRetryTime} retryAt={rateLimitRetryTime} />
       ) : (
-        status && (
+        status &&
+        status !== "paused" && (
           <span class={statusClass}>
             {status === "failed"
               ? settlementError || executionLabels.failed
@@ -176,9 +215,12 @@ export function ChatStatusDisplay({
           )}
         </span>
       )}
+      {state.pausedModelMessage && status === "paused" && <div>{state.pausedModelMessage}</div>}
       {state.selectedProviderUnavailable && (
         <span class="inline-error">
-          Selected provider is unavailable. Select a model or reconnect the provider.{" "}
+          {status === "paused"
+            ? "Reconnect the saved provider before resuming."
+            : "Selected provider is unavailable. Select a model or reconnect the provider."}{" "}
         </span>
       )}
       {state.textError && <span class="inline-error">{state.textError}</span>}

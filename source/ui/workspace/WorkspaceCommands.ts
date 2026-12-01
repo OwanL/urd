@@ -450,7 +450,8 @@ export class WorkspaceCommands {
     const requestKey = `${id}/${executionId}`;
     if (this.stoppingRequests.has(requestKey)) return;
     this.stoppingRequests.add(requestKey);
-    this.setStopping(id, { executionId, pending: true, error: null });
+    const interrupting = !snapshot.pauses?.length;
+    this.setStopping(id, { executionId, pending: true, interrupting, error: null });
     try {
       const receipt = await this.client.stopExecution(id, executionId);
       if (
@@ -463,6 +464,7 @@ export class WorkspaceCommands {
         this.setStopping(id, {
           executionId,
           pending: false,
+          interrupting,
           error: `Stop acknowledgement uncertain: ${errorMessage(cause)}`,
         });
     } finally {
@@ -504,9 +506,15 @@ export class WorkspaceCommands {
       }));
 
     const stopping = this.state.stopping[snapshot.sessionId];
+    const interruptionDrained =
+      stopping?.interrupting &&
+      snapshot.unsettledExecutionId === stopping.executionId &&
+      !snapshot.stopRequested &&
+      snapshot.pauses?.some(({ reason }) => reason === "interrupted");
     if (
       stopping &&
-      (!snapshot.unsettledExecutionId ||
+      (interruptionDrained ||
+        !snapshot.unsettledExecutionId ||
         snapshot.lastSettlement?.executionId === stopping.executionId)
     ) {
       this.setStopping(snapshot.sessionId, null);

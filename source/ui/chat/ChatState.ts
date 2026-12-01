@@ -50,7 +50,7 @@ const refusalErrors: Record<MessageRefusalReason, string> = {
   staleRevision: "The conversation changed. Review it before sending again.",
   capacity: "The session cannot accept another message yet.",
   stopping: "The execution is stopping. Wait before sending again.",
-  selectionLocked: "The model selection is locked for this execution.",
+  selectionLocked: "This run only accepts messages on its saved model and reasoning settings.",
 };
 
 // A read begun after this receipt can prove settlement even after another client
@@ -156,7 +156,12 @@ export function applyContinuationReceipt(
   if (!isContinuationReceipt(receipt)) throw new TypeError("Invalid continuation receipt.");
   if (receipt.sessionId !== sessionId) throw new TypeError("Receipt belongs to another session.");
   const pending = chat.pendingContinuation;
-  if (pending === null || pending.original.operationId !== receipt.operationId)
+  if (
+    pending === null ||
+    pending.original.operationId !== receipt.operationId ||
+    (receipt.executionId !== receipt.operationId &&
+      receipt.executionId !== pending.original.expectedLastExecutionId)
+  )
     throw new TypeError("Receipt does not match the original continuation.");
   return {
     ...chat,
@@ -275,11 +280,7 @@ function isContinuationSubmission(value: unknown): value is ContinuationSubmissi
 
 function isContinuationReceipt(value: unknown): value is ContinuationReceipt {
   return (
-    isRecord(value) &&
-    isId(value.sessionId) &&
-    isId(value.operationId) &&
-    isId(value.executionId) &&
-    value.executionId === value.operationId
+    isRecord(value) && isId(value.sessionId) && isId(value.operationId) && isId(value.executionId)
   );
 }
 

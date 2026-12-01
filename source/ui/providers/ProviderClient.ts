@@ -2,6 +2,7 @@ import { requestEmpty, requestJson } from "../http/Requests.ts";
 import type { CustomProviderSettings, ProviderConnection } from "./ProviderConnection.ts";
 import type { ProviderCredentialStatus, ProviderDisconnectResult } from "./ProviderCredentials.ts";
 import type { ProviderSignIn } from "./ProviderSignIn.ts";
+import type { ProviderHealth } from "./ProviderHealth.ts";
 import type { ProviderModelCatalog } from "./ProviderModels.ts";
 import { ProviderCatalogDiscovery } from "./models/ProviderCatalogDiscovery.ts";
 import type { ModelSettings } from "./ModelSettings.ts";
@@ -25,6 +26,10 @@ export class ProviderClient {
 
   list(signal?: AbortSignal): Promise<readonly ProviderConnection[]> {
     return requestJson(this.url(""), "GET", undefined, signal);
+  }
+
+  getHealth(signal?: AbortSignal): Promise<readonly ProviderHealth[]> {
+    return requestJson(this.url("/health"), "GET", undefined, signal);
   }
 
   listAvailable(signal?: AbortSignal): Promise<readonly ProviderConnection[]> {

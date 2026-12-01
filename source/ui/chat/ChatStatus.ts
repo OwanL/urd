@@ -1,5 +1,6 @@
 import type { LlmSelection } from "../providers/LlmSelection.ts";
-import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
+import { sameContextModel } from "../providers/LlmSelection.ts";
+import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import { submissionTextError } from "../sessions/inputs/UserMessageSubmission.ts";
 import { idleChatSelection, type ChatState } from "./ChatState.ts";
 import type { ChatStopState } from "./ChatCommands.ts";
@@ -13,6 +14,7 @@ export type ChatExecutionStatus =
   | "running"
   | "accepted"
   | "compacting"
+  | "paused"
   | "failed"
   | "cancelled"
   | null;
@@ -23,6 +25,7 @@ export interface ChatStatus {
   selectionLocked: boolean;
   selection: LlmSelection | null;
   selectedProviderUnavailable: boolean;
+  pausedModelMessage: string | null;
   textError: string | null;
   canSend: boolean;
   canContinue: boolean;
@@ -43,6 +46,7 @@ export function deriveChatStatus(
   availableProviderIds: ReadonlySet<string> | null = null,
 ): ChatStatus {
   const active = Boolean(snapshot?.unsettledExecutionId && !snapshot.admissionFenced);
+  const pausedId = pausedExecutionId(snapshot);
   const stopId = stop?.pending ? stop.executionId : undefined;
   const selectionLocked = Boolean(
     active ||
@@ -65,7 +69,11 @@ export function deriveChatStatus(
   const providerUnavailable =
     selection !== null && availableProviderIds?.has(selection.connection.id) === false;
   // A running or journaled operation keeps its original binding.
-  const selectedProviderUnavailable = !selectionLocked && providerUnavailable;
+  const selectedProviderUnavailable =
+    (!selectionLocked || pausedId !== null) && providerUnavailable;
+  const pausedModelMessage = pausedId
+    ? savedModelMessage(chat.selection, snapshot?.latestLlmSelection)
+    : null;
   const textError = submissionTextError(chat.draft);
   const canResendNotSent = Boolean(
     snapshot &&
@@ -77,7 +85,7 @@ export function deriveChatStatus(
     !snapshot.admissionFenced &&
     !snapshot.stopRequested &&
     !stopId &&
-    (active || !providerUnavailable) &&
+    ((active && !pausedId) || !providerUnavailable) &&
     (!chat.knownExecutionId ||
       snapshot.unsettledExecutionId === chat.knownExecutionId ||
       snapshot.queuedInputExecutionId === chat.knownExecutionId ||
@@ -93,14 +101,14 @@ export function deriveChatStatus(
     canResendNotSent,
   );
   const continuationAvailable = Boolean(
-    snapshot?.canContinue === true && snapshot.lastSettlement?.executionId,
+    snapshot?.canContinue === true && (pausedId ?? snapshot.lastSettlement?.executionId),
   );
   const canContinue = Boolean(
     ready &&
     canPersist &&
     continuationAvailable &&
     snapshot !== null &&
-    snapshot.unsettledExecutionId === null &&
+    (!snapshot.unsettledExecutionId || pausedId !== null) &&
     !snapshot.admissionFenced &&
     !snapshot.stopRequested &&
     selection &&
@@ -108,7 +116,7 @@ export function deriveChatStatus(
     !chat.pending &&
     !chat.pendingContinuation &&
     !chat.messageEdit &&
-    !chat.knownExecutionId &&
+    (!chat.knownExecutionId || chat.knownExecutionId === pausedId) &&
     !stop &&
     !pendingCommand,
   );
@@ -119,6 +127,7 @@ export function deriveChatStatus(
     selectionLocked,
     selection,
     selectedProviderUnavailable,
+    pausedModelMessage,
     textError,
     canSend,
     canResendNotSent,
@@ -127,6 +136,20 @@ export function deriveChatStatus(
     canContinue,
     continuationAvailable,
   };
+}
+
+function savedModelMessage(
+  selected: LlmSelection | null,
+  saved: LlmSelection | null | undefined,
+): string | null {
+  if (
+    !selected ||
+    !saved ||
+    (sameContextModel(selected, saved) &&
+      (selected.reasoningEffort ?? "high") === (saved.reasoningEffort ?? "high"))
+  )
+    return null;
+  return `This run resumes on its saved model (${saved.modelId}) and reasoning settings. Stop it to change models.`;
 }
 
 export function rateLimitRetryTime(
@@ -152,6 +175,7 @@ function executionStatus(
     return snapshot.canCloseAfterFailure ? "recovery-can-close" : "recovery-required";
   if (snapshot?.admissionFenced) return snapshot.unsettledExecutionId ? "blocked-run" : "blocked";
   if (stopId || snapshot?.stopRequested) return "stopping";
+  if (pausedExecutionId(snapshot)) return "paused";
   if (snapshot?.unsettledExecutionId) return snapshot.isCompacting ? "compacting" : "running";
   const settlement = snapshot?.lastSettlement;
   if (knownExecutionId && knownExecutionId !== settlement?.executionId) return "accepted";

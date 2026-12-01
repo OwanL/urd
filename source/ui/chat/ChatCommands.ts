@@ -11,6 +11,7 @@ import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 export interface ChatStopState {
   readonly executionId: string;
   readonly pending: boolean;
+  readonly interrupting?: boolean;
   readonly error: string | null;
 }
 

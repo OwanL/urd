@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { pauseLabel, providerWaitRows } from "../../chat/ProviderWaitPresentation.ts";
+import type { ProviderHealth } from "../../providers/ProviderHealth.ts";
+import type { SessionPause } from "../../sessions/SessionSnapshot.ts";
+
+const sessionId = "10000000-0000-0000-0000-000000000001";
+const now = Date.parse("2026-11-27T04:00:00.000Z");
+
+function clock(timestamp: string): string {
+  const date = new Date(timestamp);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+function provider(overrides: Partial<ProviderHealth> = {}): ProviderHealth {
+  return {
+    id: "provider-1",
+    name: "Local model",
+    state: "down",
+    downSince: null,
+    downForMs: 0,
+    nextProbeAt: null,
+    probeEligible: false,
+    reason: null,
+    httpStatus: null,
+    waitingCount: 0,
+    queuedRetryAt: null,
+    outagePauseAt: null,
+    affectedSessions: [],
+    ...overrides,
+  };
+}
+
+void test("paused execution labels distinguish provider causes and preserve agent counts", () => {
+  const pause = (reason: SessionPause["reason"], overrides: Partial<SessionPause> = {}) =>
+    pauseLabel({
+      reason,
+      providerId: "provider-1",
+      providerName: "Local model",
+      agentCount: 1,
+      ...overrides,
+    });
+
+  assert.equal(pause("outage"), "Paused: Local model unavailable for 10 minutes. 1 agent paused.");
+  assert.equal(
+    pause("quota", { agentCount: 3 }),
+    "Paused: Local model quota or billing limit reached. 3 agents paused.",
+  );
+  assert.equal(
+    pause("interrupted", { providerName: null, agentCount: 0 }),
+    "Paused: Run interrupted. 0 agents paused.",
+  );
+  assert.equal(
+    pause("outage", { providerName: "", agentCount: 2 }),
+    "Paused: Provider unavailable for 10 minutes. 2 agents paused.",
+  );
+});
+
+void test("provider wait rows show retry attempt, countdown and impending pause only for affected session", () => {
+  const row = providerWaitRows(
+    [
+      provider({
+        queuedRetryAt: "2026-11-27T04:00:12.000Z",
+        outagePauseAt: "2026-11-27T04:10:00.000Z",
+        affectedSessions: [
+          { id: sessionId, title: "Current chat", agentCount: 2, retrying: true, retryAttempt: 3 },
+        ],
+      }),
+    ],
+    sessionId,
+    now,
+  );
+
+  assert.equal(row.length, 1);
+  assert.deepEqual(row[0], {
+    id: "provider-1",
+    lead: "Waiting on Local model: unavailable.",
+    timing: "Retrying (attempt 3, next in 12s).",
+    announcement: `Retrying (attempt 3, next retry at ${clock("2026-11-27T04:00:12.000Z")}).`,
+    pause: `Will pause at ${clock("2026-11-27T04:10:00.000Z")} if it doesn’t recover.`,
+  });
+  assert.deepEqual(
+    providerWaitRows(
+      [
+        provider({
+          affectedSessions: [
+            {
+              id: "another-session",
+              title: null,
+              agentCount: 1,
+              retrying: false,
+              retryAttempt: null,
+            },
+          ],
+        }),
+      ],
+      sessionId,
+      now,
+    ),
+    [],
+  );
+});
+
+void test("retry wording reflects due and probe states without inventing a retry timer", () => {
+  const affected = {
+    id: sessionId,
+    title: null,
+    agentCount: 1,
+    retrying: false,
+    retryAttempt: null,
+  };
+  assert.equal(
+    providerWaitRows(
+      [provider({ queuedRetryAt: "2026-11-27T03:59:59.000Z", affectedSessions: [affected] })],
+      sessionId,
+      now,
+    )[0]?.timing,
+    "Queued (retry due).",
+  );
+  assert.equal(
+    providerWaitRows(
+      [provider({ probeEligible: true, affectedSessions: [affected] })],
+      sessionId,
+      now,
+    )[0]?.timing,
+    "Queued (waiting to probe).",
+  );
+  assert.equal(
+    providerWaitRows(
+      [provider({ state: "recovering", probeEligible: false, affectedSessions: [affected] })],
+      sessionId,
+      now,
+    )[0]?.timing,
+    "Queued.",
+  );
+  assert.equal(
+    providerWaitRows(
+      [provider({ state: "recovering", affectedSessions: [affected] })],
+      sessionId,
+      now,
+    )[0]?.lead,
+    "Waiting on Local model: recovering.",
+  );
+});

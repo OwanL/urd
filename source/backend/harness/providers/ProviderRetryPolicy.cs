@@ -7,7 +7,11 @@ internal sealed class ProviderRetryPolicy(TimeProvider clock) {
   private long? startedAt;
   private ProviderOperationException? lastFailure;
 
-  internal TimeSpan Remaining => startedAt is { } start ? retryWindow - clock.GetElapsedTime(start) : retryWindow;
+  internal TimeSpan Remaining => RemainingAt(clock.GetTimestamp());
+  internal (long Start, TimeSpan Delay) Deadline => (startedAt!.Value, retryWindow);
+
+  internal TimeSpan RemainingAt(long now) =>
+      startedAt is { } start ? retryWindow - clock.GetElapsedTime(start, now) : retryWindow;
 
   internal void RecordFailure(ProviderOperationException failure) {
     startedAt ??= clock.GetTimestamp();

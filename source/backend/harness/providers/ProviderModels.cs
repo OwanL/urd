@@ -13,7 +13,7 @@ public sealed record ProviderModel(string Id, string Name, int? ContextWindow = 
 
 // Reference API rates per million tokens, not a statement of subscription billing.
 public sealed record ProviderModelPrice(decimal? InputPerMillion, decimal? OutputPerMillion,
-    string Source, DateTimeOffset CapturedAt);
+    string Source, DateTimeOffset CapturedAt, decimal? CachedInputPerMillion = null);
 
 // The last successfully fetched catalog; a null timestamp means it has never been fetched.
 public sealed record ProviderModelCatalog(

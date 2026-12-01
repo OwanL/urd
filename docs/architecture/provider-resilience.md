@@ -70,10 +70,13 @@ one machine, not distributed coordination.
   transient failure in the current streak and the latest useful wire progress or reply. Idle time
   before the streak does not spend the window. Useful progress includes Anthropic tool-argument
   deltas even when nothing is displayed; pings and usage-only updates do not count. Progress
-  moves the deadline for all current waiters. At expiry only still-queued waiters on the current
-  tracker are affected, not admitted requests or work on another connection. A new request can
-  still probe when eligible; after an idle, exhausted outage, its first transient failure starts
-  a fresh window. `ReadHealth` observes but never authorizes expiry.
+  moves the deadline for all current waiters. A success on a healthy connection counts as useful
+  progress but does not erase the streak while retries are queued or their cooldown is still in
+  effect, even if the failing request has not yet re-entered the queue. At expiry only still-queued
+  waiters on the current tracker are affected, not admitted requests or work on another
+  connection. A new request can still probe when eligible; after an idle, exhausted outage,
+  its first transient failure starts a fresh window. `ReadHealth` observes but never authorizes
+  expiry.
 - Quota or billing pause comes from the classified inference failure, after retracting provisional
   output and draining the attempt. Neither passage of time nor recovered provider health resumes a
   paused request. Resuming uses the saved model and normal provider admission; it can pause again.

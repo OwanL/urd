@@ -206,7 +206,9 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
         RecordFailure(now, probe, failure);
       if (succeeded) {
         RecordProgress(now);
-        if (state == ProviderHealthState.Healthy)
+        // A concurrent reply renews progress but cannot erase the deadline of a retry
+        // still in cooldown, including one about to enter the queue.
+        if (state == ProviderHealthState.Healthy && waiting.Count == 0 && RetryDelay(now) == TimeSpan.Zero)
           firstFailure = null;
         // An older in-flight request can extend Retry-After while a probe is running.
         if (probe && RetryDelay(now) == TimeSpan.Zero) {
@@ -265,6 +267,8 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       recoverySuccess = false;
       rampStarted = now;
     } else {
+      if (OutageDelay(now) == TimeSpan.Zero)
+        ExpireWaiters();
       state = ProviderHealthState.Healthy;
       downSince = null;
       firstFailure = null;

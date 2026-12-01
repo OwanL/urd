@@ -139,6 +139,9 @@ or the current location when no child is selected. Pending reads and uncommitted
 block selection; failed reads retain the last location and can be retried.
 Unknown directory saves block Send until an explicit snapshot read confirms the current
 directory; writes are never automatically repeated.
+The composer gives the caret its new line immediately as the top edge eases into place.
+Sending or deleting a multiline draft clears the text immediately, then returns the spare height
+without moving the toolbar. Reduced motion makes both size changes instant.
 Enter in the composer remains opportunistic steering while work is active; Shift+Enter inserts a newline. Unclaimed inputs form a quiet, compact queue at the
 transcript tail. Once a request claims an input, its preview moves to Preparing, including during
 startup and post-compaction pruning. It becomes a transcript message only when the send attempt

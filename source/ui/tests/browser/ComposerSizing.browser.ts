@@ -3,11 +3,6 @@ import { after, before, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { createServer, type ViteDevServer } from "vite";
 
-// The composer input is autosized by CSS field-sizing where available and by
-// a JS resize fallback elsewhere. These checks cover the size lifecycle only:
-// blank initial height, growth with content, the max-height cap, and the
-// return to blank height after clearing.
-
 let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
@@ -91,3 +86,78 @@ void test("composer rewraps and regrows when the width changes", async () => {
   assert.ok(Math.abs(restored - wide) < 1, "widening did not restore the height");
   await input().fill("");
 });
+
+async function resizeFrames(key: string, expected: string) {
+  const recording = await input().evaluateHandle((field: HTMLTextAreaElement, value: string) => {
+    const form = field.form!;
+    const toolbar = form.querySelector(".composer-controls")!;
+    const sample = () => ({
+      text: field.value,
+      caret: field.selectionEnd,
+      height: field.getBoundingClientRect().height,
+      textTop: field.getBoundingClientRect().top,
+      edge: form.getBoundingClientRect().top,
+      toolbar: toolbar.getBoundingClientRect().top,
+    });
+    const before = sample();
+    async function record() {
+      const frames = [];
+      let settled = 0;
+      for (let i = 0; i < 120; i++) {
+        await new Promise(requestAnimationFrame);
+        const frame = sample();
+        if (frame.text !== value) continue;
+        frames.push(frame);
+        settled = field.getAnimations().length ? 0 : settled + 1;
+        if (settled >= 3) return frames;
+      }
+      throw new Error("Composer resize did not settle");
+    }
+    return { before, frames: record() };
+  }, expected);
+  try {
+    await input().press(key);
+    return await recording.evaluate(async ({ before, frames }) => ({
+      before,
+      frames: await frames,
+    }));
+  } finally {
+    await recording.dispose();
+  }
+}
+
+for (const reduced of [false, true]) {
+  void test(`multiline composer keeps its toolbar anchored with ${reduced ? "reduced" : "normal"} motion`, async () => {
+    await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
+    for (const [draft, key, expected] of [
+      ["one", "Shift+Enter", "one\n"],
+      ["one\ntwo\nthree\nfour\nfive", "Enter", ""],
+      ["one\ntwo\nthree\nfour\nfive", "Delete", ""],
+    ] as const) {
+      await input().fill(draft);
+      if (key === "Delete") await input().press("ControlOrMeta+a");
+      const { before, frames } = await resizeFrames(key, expected);
+      const final = frames.at(-1)!;
+      assert.ok(Math.abs(final.edge - before.edge) > 10, `${key}: did not resize`);
+      assert.ok(
+        frames.every((f) => f.toolbar === before.toolbar),
+        `${key}: toolbar shifted`,
+      );
+      assert.ok(
+        frames.every((f) => f.height === final.height && f.caret === expected.length),
+        `${key}: input lagged`,
+      );
+      if (key === "Shift+Enter")
+        assert.ok(
+          frames.every((f) => Math.abs(f.textTop - final.textTop) < 1),
+          "caret line moved during growth",
+        );
+      const inBetween = frames.some(
+        (f) =>
+          f.edge > Math.min(before.edge, final.edge) + 0.5 &&
+          f.edge < Math.max(before.edge, final.edge) - 0.5,
+      );
+      assert.equal(inBetween, !reduced, `${key}: unexpected resize motion`);
+    }
+  });
+}

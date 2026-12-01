@@ -127,6 +127,54 @@ void test("reveals row details on hover and keyboard without inline controls", a
   assert.equal(await search().count(), 0);
 });
 
+void test("positions details diagonally with a connected pointer on either side", async () => {
+  await page.setViewportSize({ width: 1000, height: 600 });
+  for (const side of ["right", "left"] as const) {
+    await page.goto(url());
+    await page
+      .locator(".model-picker")
+      .first()
+      .evaluate((element, side) => {
+        Object.assign((element as HTMLElement).style, {
+          position: "fixed",
+          top: "350px",
+          left: side === "right" ? "40px" : "620px",
+        });
+      }, side);
+    await trigger().click();
+    const row = model(/Model A, Provider One/);
+    await row.hover();
+    const details = page.getByRole("dialog", { name: "Model A details" });
+    await details.waitFor();
+    const rowBounds = await row.boundingBox();
+    const panel = await details.boundingBox();
+    assert.ok(rowBounds && panel);
+    assert.ok(panel.y + panel.height < rowBounds.y);
+    const overlap =
+      side === "right"
+        ? rowBounds.x + rowBounds.width - panel.x
+        : panel.x + panel.width - rowBounds.x;
+    assert.ok(Math.abs(overlap - 24) < 1, `${side} overlap is ${overlap}px`);
+    const arrow = await details
+      .locator(".model-picker-details-hover")
+      .evaluate(
+        (element) =>
+          element.getBoundingClientRect().x +
+          Number.parseFloat(getComputedStyle(element, "::after").left),
+      );
+    const target = side === "right" ? rowBounds.x + rowBounds.width - 12 : rowBounds.x + 12;
+    assert.ok(Math.abs(arrow - target) < 1, `arrow ${arrow} points to ${target}`);
+    assert.ok(panel.x >= 8 && panel.x + panel.width <= 992);
+
+    // Travel through the connected corner, not across unrelated rows.
+    await page.mouse.move(target, rowBounds.y + 2);
+    await page.mouse.move(target, panel.y + panel.height - 2, { steps: 8 });
+    await page.waitForTimeout(300);
+    assert.equal(await details.isVisible(), true);
+    assert.equal(await selection().textContent(), "");
+  }
+});
+
 void test("keeps compact details connected to the row within narrow viewports", async () => {
   await page.setViewportSize({ width: 320, height: 300 });
   await page.goto(url());

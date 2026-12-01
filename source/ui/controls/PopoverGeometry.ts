@@ -1,7 +1,8 @@
-export type PopoverPlacement = "above" | "below" | "center";
+export type PopoverPlacement = "above" | "below" | "center" | "diagonal";
 
 interface AnchorBounds {
   left: number;
+  right?: number;
   top: number;
   bottom: number;
 }
@@ -30,12 +31,41 @@ export function placePopover(
     viewportHeight,
     Math.max(0, viewport.height - margin - anchor.bottom - gap),
   );
-  const space = { above, below };
-  const opposite = preferred === "above" ? "below" : "above";
-  const placement =
-    size.height > space[preferred] && space[opposite] > space[preferred] ? opposite : preferred;
-  const maxHeight = space[placement];
   const width = Math.min(size.width, maxWidth);
+  if (
+    preferred === "diagonal" &&
+    anchor.right !== undefined &&
+    anchor.top <= viewport.height - margin &&
+    size.height <= above
+  ) {
+    const rightAnchorX = anchor.right - 12;
+    const leftAnchorX = anchor.left + 12;
+    const right = rightAnchorX - 12;
+    const left = leftAnchorX + 12 - width;
+    if (right >= margin && right + width <= viewport.width - margin)
+      return {
+        placement: "above" as const,
+        left: right,
+        top: anchor.top - gap - size.height,
+        maxWidth,
+        maxHeight: above,
+        anchorX: rightAnchorX,
+      };
+    if (left >= margin && left + width <= viewport.width - margin)
+      return {
+        placement: "above" as const,
+        left,
+        top: anchor.top - gap - size.height,
+        maxWidth,
+        maxHeight: above,
+        anchorX: leftAnchorX,
+      };
+  }
+  const space = { above, below };
+  const side = preferred === "diagonal" ? "above" : preferred;
+  const opposite = side === "above" ? "below" : "above";
+  const placement = size.height > space[side] && space[opposite] > space[side] ? opposite : side;
+  const maxHeight = space[placement];
   const height = Math.min(size.height, maxHeight);
   const top = placement === "above" ? anchor.top - gap - height : anchor.bottom + gap;
   const leftEdge = Math.min(margin, viewport.width / 2);
@@ -46,5 +76,8 @@ export function placePopover(
     top: Math.max(topEdge, Math.min(top, viewport.height - margin - height)),
     maxWidth,
     maxHeight,
+    ...(preferred === "diagonal"
+      ? { anchorX: (anchor.left + (anchor.right ?? anchor.left)) / 2 }
+      : {}),
   };
 }

@@ -60,3 +60,47 @@ void test("handles offscreen anchors and tiny viewports without negative availab
   assert.equal(tiny.left, 5);
   assert.equal(tiny.top, 5);
 });
+
+void test("places diagonal popovers above and to the right, with a connector near the row edge", () => {
+  const anchor = { left: 100, right: 300, top: 300, bottom: 330 };
+  assert.deepEqual(placePopover(anchor, size, viewport, "diagonal"), {
+    placement: "above",
+    left: 276,
+    top: 174,
+    maxWidth: 784,
+    maxHeight: 286,
+    anchorX: 288,
+  });
+});
+
+void test("mirrors diagonal placement to the left when the right side does not fit", () => {
+  const anchor = { left: 560, right: 760, top: 300, bottom: 330 };
+  const result = placePopover(anchor, size, viewport, "diagonal");
+  assert.equal(result.placement, "above");
+  assert.equal(result.left, 384);
+  assert.equal(result.anchorX, 572);
+});
+
+void test("diagonal placement falls back to the usual above or below placement when needed", () => {
+  const wideAnchor = { left: 100, right: 700, top: 300, bottom: 330 };
+  const above = placePopover(wideAnchor, { width: 500, height: 120 }, viewport, "diagonal");
+  assert.equal(above.placement, "above");
+  assert.equal(above.left, 100);
+  assert.equal(above.anchorX, 400);
+  const below = placePopover(
+    { left: 100, right: 300, top: 50, bottom: 80 },
+    size,
+    viewport,
+    "diagonal",
+  );
+  assert.equal(below.placement, "below");
+  assert.equal(below.top, 86);
+  assert.equal(below.anchorX, 200);
+  const offscreen = placePopover(
+    { left: 100, right: 300, top: 900, bottom: 930 },
+    size,
+    viewport,
+    "diagonal",
+  );
+  assert.equal(offscreen.top, 472);
+});

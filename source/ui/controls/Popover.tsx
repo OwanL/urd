@@ -81,7 +81,7 @@ export function Popover({
       element.style.top = `${placed.top}px`;
       element.style.setProperty(
         "--popover-anchor-x",
-        `${(anchorBounds.left + anchorBounds.right) / 2 - placed.left}px`,
+        `${("anchorX" in placed ? placed.anchorX : (anchorBounds.left + anchorBounds.right) / 2) - placed.left}px`,
       );
       element.style.maxHeight = `${Math.min(heightLimit, placed.maxHeight)}px`;
       element.dataset.placement = placed.placement;

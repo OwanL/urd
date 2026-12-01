@@ -46,8 +46,9 @@ The model picker is a flat list with model names, persistent provider labels and
 A compact whole-row hover or keyboard popout shows only Input, Output, Cache and Images, without
 an info icon or repeated model/provider metadata. Prices are reference USD rates per million tokens;
 Cache is the cached-input/read rate, not a cache-write rate, and missing prices remain unknown.
-The popout opens above the row with a small connecting pointer, falling below only when needed
-and staying within the viewport. Moving into it keeps it open; revealing details does not select
+The popout opens diagonally above and to the right of the row, or to the left when the right
+side lacks room. When neither side fits it uses a viewport-contained above/below placement.
+A small pointer connects it to the row. Moving into it keeps it open; revealing details does not select
 a model or steal search focus.
 Search matches model names, identifiers and providers.
 Ordering is stable: highest reference output-token price first, with newer recognized generations

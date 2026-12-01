@@ -34,10 +34,18 @@ export function recordSessionStatus(
   active: string | null,
   hasPendingUserQuestion = false,
 ): SessionActivityState {
+  const clearUnread = session === active || isBusySessionStatus(status);
+  const lastStatus = previous.transitionStatuses[session];
+  if (
+    lastStatus === status &&
+    previous.pendingQuestions.has(session) === hasPendingUserQuestion &&
+    !(clearUnread && previous.unread.has(session))
+  )
+    return previous;
+
   const unread = new Set(previous.unread);
-  if (session === active || isBusySessionStatus(status)) unread.delete(session);
-  else if (status === "idle" && isBusySessionStatus(previous.transitionStatuses[session]))
-    unread.add(session);
+  if (clearUnread) unread.delete(session);
+  else if (status === "idle" && isBusySessionStatus(lastStatus)) unread.add(session);
 
   const pendingQuestions = new Set(previous.pendingQuestions);
   if (hasPendingUserQuestion) pendingQuestions.add(session);

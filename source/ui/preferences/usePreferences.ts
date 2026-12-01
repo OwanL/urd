@@ -2,8 +2,6 @@ import { createContext } from "preact";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { RequestError } from "../http/RequestError.ts";
 import type { SubagentProviderConnectionIds } from "../providers/subagents/SubagentProviderSelection.ts";
-import { readLegacyHiddenModels } from "./LegacyHiddenModels.ts";
-import { readLegacyUiPreferences } from "./LegacyUiPreferences.ts";
 import type {
   AuxiliaryModelPurpose,
   ConfiguredModel,
@@ -26,7 +24,6 @@ export type PreferenceKey =
   | "modelFavorites"
   | "hiddenModels"
   | "maxSubagentDepth"
-  | "ui"
   | `ui:${UiPreference}`
   | `modelChoice:${AuxiliaryModelPurpose}`
   | `modelBucket:${ModelBucket}`
@@ -76,8 +73,6 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
   const saving = useRef<PreferenceKey | null>(null);
   const refreshAfterSave = useRef(false);
   const sync = useRef<BroadcastChannel | null>(null);
-  const legacyHiddenModelsAttempted = useRef(false);
-  const legacyUiAttempted = useRef(false);
   const [pendingUi, setPendingUi] = useState<UiPreferencePatch | null>(null);
   const saveBlocks = useCallback(
     (command: "prepare" | "execute") => preferenceSaveBlocks(saving.current, command),
@@ -246,36 +241,6 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
     },
     [client, save],
   );
-  const loaded = preferences !== null;
-  useEffect(() => {
-    if (!loaded || pendingFor !== null || saving.current || legacyUiAttempted.current) return;
-    legacyUiAttempted.current = true;
-    const legacy = readLegacyUiPreferences();
-    if (!legacy) return;
-    void save(
-      "ui",
-      () => client.setUiPreferences(legacy.patch, true),
-      "Preferences could not be imported.",
-    ).then((saved) => {
-      if (!saved) return;
-      legacy.clear();
-      sync.current?.postMessage("ui-preferences-changed");
-    });
-  }, [client, loaded, pendingFor, save]);
-  useEffect(() => {
-    if (!loaded || pendingFor !== null || saving.current || legacyHiddenModelsAttempted.current)
-      return;
-    legacyHiddenModelsAttempted.current = true;
-    const legacy = readLegacyHiddenModels();
-    if (!legacy) return;
-    if (legacy.models.length === 0) {
-      legacy.clear();
-      return;
-    }
-    void saveHiddenModels(legacy.models, true).then((saved) => {
-      if (saved) legacy.clear();
-    });
-  }, [loaded, pendingFor, saveHiddenModels]);
 
   const saveMaxSubagentDepth = useCallback(
     (value: number) =>
@@ -306,7 +271,7 @@ export function usePreferences(client: PreferencesClient): PreferencesState {
       alwaysAnimate: pendingUi?.alwaysAnimate ?? preferences?.ui?.alwaysAnimate ?? false,
       attentionSounds: pendingUi?.attentionSounds ?? preferences?.ui?.attentionSounds ?? true,
     },
-    loaded,
+    loaded: preferences !== null,
     loading,
     pending: pendingFor !== null,
     pendingFor,

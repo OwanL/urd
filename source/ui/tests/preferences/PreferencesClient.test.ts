@@ -79,7 +79,7 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
   assert.deepEqual(await client.setHiddenModels(saved.hiddenModels, false), saved);
   assert.deepEqual(await client.setMaxSubagentDepth(0), saved);
   assert.deepEqual(await client.setUiPreferences({ alwaysAnimate: true }), saved);
-  assert.deepEqual(await client.setUiPreferences({ attentionSounds: false }, true), saved);
+  assert.deepEqual(await client.setUiPreferences({ attentionSounds: false }), saved);
   assert.deepEqual(
     await client.setProtectedItems("skills", ["C:\\work\\project\\skills\\safe\\SKILL.md"]),
     saved,
@@ -169,7 +169,7 @@ void test("preferences use the browser API contract", { timeout: 5_000 }, async 
       {
         method: "POST",
         url: "/api/preferences/ui",
-        body: '{"attentionSounds":false,"onlyIfUnset":true}',
+        body: '{"attentionSounds":false}',
       },
       {
         method: "POST",

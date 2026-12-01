@@ -139,12 +139,8 @@ export class PreferencesClient {
     });
   }
 
-  setUiPreferences(patch: UiPreferencePatch, onlyIfUnset = false): Promise<Preferences> {
-    return requestJson(
-      new URL("/api/preferences/ui", this.origin),
-      "POST",
-      onlyIfUnset ? { ...patch, onlyIfUnset } : patch,
-    );
+  setUiPreferences(patch: UiPreferencePatch): Promise<Preferences> {
+    return requestJson(new URL("/api/preferences/ui", this.origin), "POST", patch);
   }
 
   setMaxSubagentDepth(maxSubagentDepth: number): Promise<Preferences> {

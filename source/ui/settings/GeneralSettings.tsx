@@ -30,7 +30,6 @@ export function GeneralSettings({
   maxSubagentDepth,
 }: GeneralSettingsProps) {
   const id = useId();
-  const importError = state.loaded && state.errorFor("ui");
   return (
     <section
       class="general-settings"
@@ -61,11 +60,6 @@ export function GeneralSettings({
         </section>
       )}
       <UiPreferenceCheckbox state={state} preference="alwaysAnimate" label="Always animate" />
-      {importError && (
-        <div class="general-settings-feedback">
-          <p role="alert">{importError}</p>
-        </div>
-      )}
     </section>
   );
 }

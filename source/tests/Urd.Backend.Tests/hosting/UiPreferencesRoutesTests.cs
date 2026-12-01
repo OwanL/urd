@@ -27,12 +27,11 @@ public sealed class UiPreferencesRoutesTests {
       }
 
       using (HttpResponseMessage saved = await RequestAsync(server.Client, HttpMethod.Post, path,
-          JsonBody("{\"alwaysAnimate\":true,\"attentionSounds\":false,\"onlyIfUnset\":true}")))
+          JsonBody("{\"attentionSounds\":false}")))
         AssertUi(await saved.Content.ReadFromJsonAsync<JsonElement>(), false, false);
 
       foreach (string body in new[] { "{}", "null", "[]", "{", "{\"alwaysAnimate\":null}",
-          "{\"onlyIfUnset\":true}", "{\"alwaysAnimate\":\"true\"}",
-          "{\"attentionSounds\":1}", "{\"alwaysAnimate\":true,\"onlyIfUnset\":null}" }) {
+          "{\"alwaysAnimate\":\"true\"}", "{\"attentionSounds\":1}" }) {
         using HttpResponseMessage invalid = await RequestAsync(server.Client, HttpMethod.Post, path, JsonBody(body));
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         AssertPrivateResponse(invalid);
@@ -64,9 +63,9 @@ public sealed class UiPreferencesRoutesTests {
     await server.WaitForReadyAsync();
     const string path = "/api/preferences/ui";
     Task<HttpResponseMessage> first = RequestAsync(server.Client, HttpMethod.Post, path,
-        JsonBody("{\"alwaysAnimate\":true,\"onlyIfUnset\":true}"));
+        JsonBody("{\"alwaysAnimate\":true}"));
     Task<HttpResponseMessage> second = RequestAsync(server.Client, HttpMethod.Post, path,
-        JsonBody("{\"attentionSounds\":false,\"onlyIfUnset\":true}"));
+        JsonBody("{\"attentionSounds\":false}"));
     using HttpResponseMessage firstResponse = await first;
     using HttpResponseMessage secondResponse = await second;
     Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);

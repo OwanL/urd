@@ -7,6 +7,37 @@ let server: ViteDevServer;
 let browser: Browser;
 let context: BrowserContext;
 let page: Page;
+type ModelId = { connectionId: string; modelId: string };
+let hiddenModels: ModelId[] = [];
+let failSave = false;
+let saves: { models: ModelId[]; hidden: boolean }[] = [];
+const sameModel = (a: ModelId, b: ModelId) =>
+  a.connectionId === b.connectionId && a.modelId === b.modelId;
+const snapshot = () => ({
+  workingDirectory: null,
+  compactionTriggerTokenCount: null,
+  modelChoices: {
+    tools: { bucket: null, connectionId: null, modelId: null },
+    skills: { bucket: null, connectionId: null, modelId: null },
+    instructions: { bucket: null, connectionId: null, modelId: null },
+    title: { bucket: null, connectionId: null, modelId: null },
+    small: [],
+    medium: [],
+    large: [],
+  },
+  protectedResources: { tools: [], skills: [], instructions: [] },
+  subagentProviderConnectionIds: null,
+  modelFavorites: [],
+  maxSubagentDepth: 4,
+  hiddenModels,
+});
+const saveHidden = async (action: () => Promise<unknown>) => {
+  const response = page.waitForResponse(
+    (r) => r.url().endsWith("/api/preferences/hidden-models") && r.request().method() === "POST",
+  );
+  await action();
+  await response;
+};
 
 const url = (query = "") => `${server.resolvedUrls!.local[0]}model-picker-test${query}`;
 const trigger = () => page.getByRole("button", { name: "Model: Choose model" });
@@ -22,6 +53,33 @@ before(async () => {
   server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
   server.middlewares.use((request, response, next) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (path === "/api/preferences" && request.method === "GET") {
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify(snapshot()));
+      return;
+    }
+    if (path === "/api/preferences/hidden-models" && request.method === "POST") {
+      let body = "";
+      request.on("data", (chunk: Buffer) => {
+        body += chunk.toString();
+      });
+      request.on("end", () => {
+        const change = JSON.parse(body) as { models: ModelId[]; hidden: boolean };
+        saves.push(change);
+        response.setHeader("Content-Type", "application/json");
+        if (failSave) {
+          response.statusCode = 500;
+          response.end(JSON.stringify({ error: "save failed" }));
+          return;
+        }
+        for (const item of change.models) {
+          hiddenModels = hiddenModels.filter((existing) => !sameModel(existing, item));
+          if (change.hidden) hiddenModels.push(item);
+        }
+        response.end(JSON.stringify(snapshot()));
+      });
+      return;
+    }
     if (path !== "/model-picker-test") return next();
     response.setHeader("Content-Type", "text/html");
     response.end(
@@ -33,6 +91,9 @@ before(async () => {
 });
 
 beforeEach(async () => {
+  hiddenModels = [];
+  saves = [];
+  failSave = false;
   context = await browser.newContext({ viewport: { width: 900, height: 600 } });
   context.setDefaultTimeout(4000);
   page = await context.newPage();
@@ -266,7 +327,8 @@ void test("long press opens row actions on touch without selecting", async () =>
   assert.ok(detailBounds && detailBounds.x >= 8 && detailBounds.x + detailBounds.width <= 312);
   await page.keyboard.press("Escape");
   await model(/Model A, Provider One/).click({ button: "right" });
-  await hide().tap();
+  await saveHidden(() => hide().tap());
+  await model(/Model A, Provider One/).waitFor({ state: "detached" });
   await hidden().tap();
   const hiddenRow = page.locator(".model-picker-hidden-row");
   const hiddenBounds = await hiddenRow.boundingBox();
@@ -277,7 +339,8 @@ void test("long press opens row actions on touch without selecting", async () =>
   });
   await page.getByRole("menuitem", { name: "Unhide", exact: true }).waitFor();
   await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
-  await page.getByRole("menuitem", { name: "Unhide", exact: true }).tap();
+  await saveHidden(() => page.getByRole("menuitem", { name: "Unhide", exact: true }).tap());
+  await model(/Model A, Provider One/).waitFor();
   await model(/Model A, Provider One/).click();
   assert.equal(await selection().textContent(), "one/model-a");
 });
@@ -298,7 +361,7 @@ void test("hides one connection's model, synchronizes tabs and restores after re
   assert.equal(await focused(search()), true);
   assert.equal(await hide().count(), 0);
   await search().press("ContextMenu");
-  await hide().press("Enter");
+  await saveHidden(() => hide().press("Enter"));
   await model(/Model A, Provider One/, otherTab).waitFor({ state: "detached" });
   assert.equal(await selection().textContent(), "two/model-a");
   assert.equal(await model(/Model A, Provider Two/).getAttribute("aria-selected"), "true");
@@ -329,7 +392,10 @@ void test("hides one connection's model, synchronizes tabs and restores after re
   await hiddenRow.focus();
   assert.equal(await focused(hiddenRow), true);
   await hiddenRow.press("ContextMenu");
-  await page.getByRole("menuitem", { name: "Unhide", exact: true }).press("Enter");
+  await saveHidden(() =>
+    page.getByRole("menuitem", { name: "Unhide", exact: true }).press("Enter"),
+  );
+  await model(/Model A, Provider One/).waitFor();
   assert.equal(await focused(search()), true);
   assert.equal(await selection().textContent(), "");
   await model(/Model A, Provider One/, otherTab).waitFor();
@@ -347,6 +413,7 @@ void test("retains selected models and closes interactions when the picker locks
   await search().press("Shift+F10");
   assert.equal(await hide().getAttribute("aria-disabled"), "true");
   await hide().press("Enter");
+  assert.deepEqual(saves, []);
   assert.equal(await hidden().count(), 0);
   await page
     .getByRole("button", { name: "Toggle lock" })
@@ -362,9 +429,11 @@ void test("searches hidden models by label, provider and raw ID and restores in 
   await trigger().click();
 
   await model(/Model A, Provider One/).click({ button: "right" });
-  await hide().click();
+  await saveHidden(() => hide().click());
+  await model(/Model A, Provider One/).waitFor({ state: "detached" });
   await model(/Claude Haiku/).click({ button: "right" });
-  await hide().click();
+  await saveHidden(() => hide().click());
+  await model(/Claude Haiku/).waitFor({ state: "detached" });
 
   await hidden().click();
   await search().fill("no such model");
@@ -386,7 +455,8 @@ void test("searches hidden models by label, provider and raw ID and restores in 
   assert.equal(await selection().textContent(), "");
   assert.equal(await hiddenList.getByRole("button").count(), 0);
   await hiddenList.getByRole("listitem").locator("[tabindex]").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Unhide", exact: true }).click();
+  await saveHidden(() => page.getByRole("menuitem", { name: "Unhide", exact: true }).click());
+  await model(/Claude Haiku/).waitFor();
   assert.equal(await selection().textContent(), "");
   assert.equal(await focused(search()), true);
   assert.equal(await model(/Claude Haiku/).count(), 1);
@@ -415,7 +485,8 @@ void test("searches hidden models by label, provider and raw ID and restores in 
     1,
   );
   await hiddenList.getByRole("listitem").locator("[tabindex]").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Unhide", exact: true }).click();
+  await saveHidden(() => page.getByRole("menuitem", { name: "Unhide", exact: true }).click());
+  await model(/Model A, Provider One/).waitFor();
   assert.equal(await selection().textContent(), "");
   assert.equal(await focused(search()), true);
   assert.equal(await page.getByRole("button", { name: /Restore Model A/ }).count(), 0);
@@ -426,7 +497,8 @@ void test("keeps Hidden models accessible when the only model is hidden or missi
   await page.goto(url("?one-model"));
   await trigger().click();
   await model(/Model C/).click({ button: "right" });
-  await hide().click();
+  await saveHidden(() => hide().click());
+  await page.getByText("No visible models").waitFor();
   assert.equal(await page.getByText("No visible models").isVisible(), true);
   await search().fill("Model C");
   assert.equal(await page.getByText("No models match your search").count(), 0);
@@ -439,29 +511,106 @@ void test("keeps Hidden models accessible when the only model is hidden or missi
     .getByRole("listitem")
     .locator("[tabindex]")
     .click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Unhide", exact: true }).click();
+  await saveHidden(() => page.getByRole("menuitem", { name: "Unhide", exact: true }).click());
+  await model(/Model C/).waitFor();
   assert.equal(await model(/Model C/).isVisible(), true);
   assert.equal(await selection().textContent(), "");
 });
 
-void test("ignores incompatible preferences and does not hide when storage rejects a write", async () => {
+void test("persists hidden models in a fresh context without local storage", async () => {
+  await page.goto(url());
+  await trigger().click();
+  await model(/Model A, Provider One/).click({ button: "right" });
+  await saveHidden(() => hide().click());
+  await model(/Model A, Provider One/).waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => localStorage.getItem("urd.hidden-models")), null);
+  const fresh = await browser.newContext();
+  try {
+    const other = await fresh.newPage();
+    await other.goto(url());
+    assert.equal(await other.evaluate(() => localStorage.length), 0);
+    await other.getByRole("button", { name: "Model: Choose model" }).click();
+    await other.getByRole("button", { name: "Hidden models (1)" }).waitFor();
+    assert.equal(await model(/Model A, Provider One/, other).count(), 0);
+  } finally {
+    await fresh.close();
+  }
+});
+
+void test("migrates legacy hides without replacing profile hides and removes the key only on success", async () => {
+  hiddenModels = [{ connectionId: "two", modelId: "model-c" }];
   await page.addInitScript(() => {
-    localStorage.setItem(
-      "urd.hidden-models",
-      '{"version":0,"models":[{"connectionId":"two","modelId":"model-c"}]}',
-    );
-    Storage.prototype.setItem = () => {
-      throw new DOMException("Storage denied", "QuotaExceededError");
-    };
+    if (!sessionStorage.getItem("seeded")) {
+      localStorage.setItem(
+        "urd.hidden-models",
+        JSON.stringify({ version: 1, models: [{ connectionId: "one", modelId: "model-a" }] }),
+      );
+      sessionStorage.setItem("seeded", "yes");
+    }
   });
+  const response = page.waitForResponse(
+    (r) => r.url().endsWith("/api/preferences/hidden-models") && r.request().method() === "POST",
+  );
+  await page.goto(url());
+  await response;
+  await page.waitForFunction(() => localStorage.getItem("urd.hidden-models") === null);
+  assert.deepEqual(saves, [
+    { models: [{ connectionId: "one", modelId: "model-a" }], hidden: true },
+  ]);
+  assert.deepEqual(hiddenModels, [
+    { connectionId: "two", modelId: "model-c" },
+    { connectionId: "one", modelId: "model-a" },
+  ]);
+  await trigger().click();
+  await page.getByRole("button", { name: "Hidden models (2)" }).waitFor();
+  await page.reload();
+  await trigger().click();
+  await page.getByRole("button", { name: "Hidden models (2)" }).waitFor();
+  assert.equal(saves.length, 1);
+});
+
+void test("retains legacy hides on failed migration and keeps server membership", async () => {
+  hiddenModels = [{ connectionId: "two", modelId: "model-c" }];
+  failSave = true;
+  const legacy = JSON.stringify({
+    version: 1,
+    models: [{ connectionId: "one", modelId: "model-a" }],
+  });
+  await page.addInitScript((value) => localStorage.setItem("urd.hidden-models", value), legacy);
+  const response = page.waitForResponse(
+    (r) => r.url().endsWith("/api/preferences/hidden-models") && r.request().method() === "POST",
+  );
+  await page.goto(url());
+  await response;
+  await trigger().click();
+  await page.getByRole("button", { name: "Hidden models (1)" }).waitFor();
+  assert.equal(await model(/Model A, Provider One/).isVisible(), true);
+  assert.equal(await page.evaluate(() => localStorage.getItem("urd.hidden-models")), legacy);
+  assert.deepEqual(hiddenModels, [{ connectionId: "two", modelId: "model-c" }]);
+});
+
+void test("ignores incompatible legacy preferences", async () => {
+  const legacy = JSON.stringify({
+    version: 0,
+    models: [{ connectionId: "two", modelId: "model-c" }],
+  });
+  await page.addInitScript((value) => localStorage.setItem("urd.hidden-models", value), legacy);
+  await page.goto(url());
+  await trigger().click();
+  assert.equal(await model(/Model C/).isVisible(), true);
+  assert.deepEqual(saves, []);
+  assert.equal(await page.evaluate(() => localStorage.getItem("urd.hidden-models")), legacy);
+});
+
+void test("failed saves do not change hidden membership", async () => {
+  failSave = true;
   await page.goto(url());
   await trigger().click();
   await model(/Model C/).click({ button: "right" });
-  await hide().click();
+  await saveHidden(() => hide().click());
+  await page.getByText("Could not save hidden models.").waitFor();
   assert.equal(await model(/Model C/).isVisible(), true);
   assert.equal(await hidden().count(), 0);
-  assert.equal(
-    await page.getByText("Could not save hidden models in this browser.").isVisible(),
-    true,
-  );
+  assert.deepEqual(hiddenModels, []);
+  assert.equal(await page.evaluate(() => localStorage.getItem("urd.hidden-models")), null);
 });

@@ -1,9 +1,18 @@
 import type { JSX, TargetedKeyboardEvent } from "preact";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import { Popover, scrollOptionIntoView } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
-import { hiddenModelKey, setModelHidden, useHiddenModelKeys } from "./HiddenModels.ts";
+import { PreferencesContext } from "../../preferences/usePreferences.ts";
+import type { ModelIdentity } from "../../preferences/PreferencesClient.ts";
 import { ModelDetails } from "./ModelDetails.tsx";
 import { sortModelPickerOptions } from "./ModelPickerOrder.ts";
 import "../../controls/selector.css";
@@ -56,7 +65,12 @@ export function ModelPicker({
   disabled,
 }: ModelPickerProps) {
   const id = useId();
-  const hiddenKeys = useHiddenModelKeys();
+  const preferences = useContext(PreferencesContext);
+  const hiddenIdentities = preferences?.preferences?.hiddenModels;
+  const hiddenKeys = useMemo(
+    () => new Set(hiddenIdentities?.map(hiddenModelKey)),
+    [hiddenIdentities],
+  );
   const trigger = useRef<HTMLButtonElement>(null);
   const label = useRef<HTMLSpanElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -105,6 +119,9 @@ export function ModelPicker({
   const contextModel = context
     ? [...options, ...hiddenResults].find((model) => model.key === context.key)
     : undefined;
+  const contextModelHidden = contextModel ? hiddenKeys.has(hiddenModelKey(contextModel)) : false;
+  const contextModelSelected = !contextModelHidden && contextModel?.key === modelKey;
+  const canChangeVisibility = preferences?.loaded && !preferences.pending && !contextModelSelected;
   const detailsModel = details
     ? [...options, ...hiddenResults].find((model) => model.key === details.key)
     : undefined;
@@ -516,7 +533,7 @@ export function ModelPicker({
           )}
           {saveFailed && (
             <div class="model-picker-save-error" role="status">
-              Could not save hidden models in this browser.
+              Could not save hidden models.
             </div>
           )}
           {(modelsError || (refreshingModels && options.length > 0)) && (
@@ -597,22 +614,20 @@ export function ModelPicker({
                 class="model-picker-hide"
                 type="button"
                 role="menuitem"
-                aria-disabled={
-                  !hiddenKeys.has(hiddenModelKey(contextModel)) && contextModel.key === modelKey
-                }
-                aria-description={
-                  !hiddenKeys.has(hiddenModelKey(contextModel)) && contextModel.key === modelKey
-                    ? "Selected model"
-                    : undefined
-                }
+                aria-disabled={!canChangeVisibility}
+                aria-description={contextModelSelected ? "Selected model" : undefined}
                 onClick={() => {
-                  const hidden = hiddenKeys.has(hiddenModelKey(contextModel));
-                  if (!hidden && contextModel.key === modelKey) return;
-                  setSaveFailed(!setModelHidden(contextModel, !hidden));
+                  if (!canChangeVisibility || !preferences) return;
                   closeContext(true);
+                  setSaveFailed(false);
+                  void preferences
+                    .saveHiddenModels([contextModel], !contextModelHidden)
+                    .then((saved) => {
+                      if (!saved) setSaveFailed(true);
+                    });
                 }}
               >
-                {hiddenKeys.has(hiddenModelKey(contextModel)) ? "Unhide" : "Hide model"}
+                {contextModelHidden ? "Unhide" : "Hide model"}
               </button>
             </Popover>
           )}
@@ -620,4 +635,8 @@ export function ModelPicker({
       )}
     </div>
   );
+}
+
+function hiddenModelKey({ connectionId, modelId }: ModelIdentity): string {
+  return JSON.stringify([connectionId, modelId]);
 }

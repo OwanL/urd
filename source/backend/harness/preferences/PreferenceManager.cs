@@ -78,6 +78,23 @@ public sealed class PreferenceManager {
     store.Preferences.Update(preferences => preferences with { ModelFavorites = savedFavorites });
   }
 
+  public void SetHiddenModels(IReadOnlyList<ModelIdentity> models, bool hidden) {
+    ArgumentNullException.ThrowIfNull(models);
+    ModelIdentity[] savedModels = models.ToArray();
+    foreach (ModelIdentity model in savedModels) {
+      if (model is null || model.ConnectionId == Guid.Empty || !ModelChoice.IsValidModelId(model.ModelId))
+        throw new ArgumentException("Hidden models must have a valid connection ID and model ID.", nameof(models));
+    }
+
+    store.Preferences.Update(preferences => {
+      ModelIdentity[] result = hidden
+          ? preferences.HiddenModels.Union(savedModels).ToArray()
+          : preferences.HiddenModels.Except(savedModels).ToArray();
+      return result.Length == preferences.HiddenModels.Count
+          ? preferences : preferences with { HiddenModels = result };
+    });
+  }
+
   internal BucketAssignment[] SuggestBuckets(ProviderModelCatalog catalog) =>
       Suggestions(store.Preferences.Read().ModelChoices, catalog);
 

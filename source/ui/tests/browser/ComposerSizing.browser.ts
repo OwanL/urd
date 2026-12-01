@@ -13,9 +13,7 @@ let browser: Browser;
 let page: Page;
 
 const input = () => page.locator('textarea[aria-label="Message"]');
-// max-height min(35dvh, 14rem) = 210px at a 600px viewport.
 const blankHeight = 40;
-const capped = 210;
 
 async function height() {
   return (await input().evaluate((element) => element.getBoundingClientRect().height)) as number;
@@ -63,23 +61,21 @@ void test("composer grows with content and is managed without inline JS heights"
   else assert.match(inlineHeight, /^[\d.]+px$/, "JS fallback did not size the input");
 });
 
-void test("composer caps at max-height and becomes scrollable", async () => {
-  const lines = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
-  await input().fill(lines);
-  const size = await input().evaluate((element) => ({
-    height: element.getBoundingClientRect().height,
-    scrollHeight: element.scrollHeight,
-    clientHeight: element.clientHeight,
-    scrollTop: element.scrollTop,
-  }));
-  assert.ok(Math.abs(size.height - capped) < 1, `not capped at ${capped}`);
-  assert.ok(size.scrollHeight > size.clientHeight + 1, "content is not overflowing");
-  // Scrolling to the last line must be possible within the capped viewport.
+void test("long drafts scroll after five visible lines or a quarter of a short viewport", async () => {
+  await input().fill("one\ntwo\nthree\nfour\nfive");
+  const fiveLines = await height();
+  assert.ok(await input().evaluate((element) => element.scrollHeight <= element.clientHeight + 1));
+
+  await input().fill("A long wrapping paragraph. ".repeat(100));
+  assert.ok(Math.abs((await height()) - fiveLines) < 1, "wrapping exceeded five lines");
   await input().evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });
-  const scrolled = await input().evaluate((element) => element.scrollTop);
-  assert.ok(scrolled > 50, "input is not scrollable");
+  assert.ok(await input().evaluate((element) => element.scrollTop > 50), "input is not scrollable");
+
+  await page.setViewportSize({ width: 600, height: 320 });
+  assert.equal(await height(), 80);
+  await page.setViewportSize({ width: 600, height: 600 });
   await input().fill("");
 });
 

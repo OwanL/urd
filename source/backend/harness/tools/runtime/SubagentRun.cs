@@ -6,4 +6,4 @@ internal sealed record SubagentRunRequest(string Bucket, bool IncludeUserInput, 
 
 // The child's final report, or the reason the bounded run produced none. A result without a
 // report is final: the child was stopped, failed, or answered without usable output.
-internal sealed record SubagentRunResult(Guid ChildSessionId, string? Report, string? Error);
+internal sealed record SubagentRunResult(Guid ChildSessionId, string? Report, string? Error, bool Cancelled = false);

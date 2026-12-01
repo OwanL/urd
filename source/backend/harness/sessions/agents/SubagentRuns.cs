@@ -161,7 +161,7 @@ internal sealed class SubagentRuns(
     } catch (Exception) {
       await StopChildAsync(child);
       if (cancellation.IsCancellationRequested)
-        return Error(child.Id, CancelledReport);
+        return Cancelled(child.Id);
       throw;
     }
     return await WaitForChildAsync(child, executionId, cancellation);
@@ -176,7 +176,7 @@ internal sealed class SubagentRuns(
       settled = true;
       return report;
     } catch (OperationCanceledException) {
-      return Error(child.Id, CancelledReport);
+      return Cancelled(child.Id);
     } finally {
       if (!settled)
         await StopChildAsync(child);
@@ -199,7 +199,7 @@ internal sealed class SubagentRuns(
             ? Error(childSessionId, "The subagent task produced no report.")
             : new(childSessionId, report, Error: null);
       case ExecutionOutcome.Cancelled:
-        return Error(childSessionId, CancelledReport);
+        return Cancelled(childSessionId);
       default:
         return Error(childSessionId, settled.Error is { } failure
             ? $"The subagent task failed: {failure}" : "The subagent task failed.");
@@ -209,8 +209,8 @@ internal sealed class SubagentRuns(
   private static SubagentRunResult Error(Guid childSessionId, string message) =>
       new(childSessionId, Report: null, Error: message);
 
-  // Final result message for runs the parent cannot observe a report from.
-  private const string CancelledReport = "The subagent task was cancelled.";
+  private static SubagentRunResult Cancelled(Guid childSessionId) =>
+      new(childSessionId, Report: null, Error: "The subagent task was cancelled.", Cancelled: true);
 
   // One prepared bounded child: ownership, inherited directory and its whole assignment.
   private sealed record SubagentAssignment(Guid ParentSessionId, int Depth, Guid OwningRequestId, string OwningCallId,

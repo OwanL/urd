@@ -73,6 +73,15 @@
 .composer-selections > :is(.model-picker, .reasoning-picker) {
   align-self: baseline;
 }
+.composer-selections .model-picker > .tooltip-anchor {
+  max-width: 100%;
+}
+.composer-selection-separator {
+  flex: none;
+  color: var(--text-secondary);
+  opacity: 0.65;
+  pointer-events: none;
+}
 .composer-selections :is(.model-picker-trigger, .reasoning-picker-trigger) {
   min-width: 24px;
   padding-inline: 2px;
@@ -94,7 +103,12 @@
   text-transform: lowercase;
 }
 .composer-selections
-  .model-picker-trigger:is(:hover:not(:disabled), :focus-visible, [aria-expanded="true"]) {
+  :is(.model-picker-trigger, .reasoning-picker-trigger):is(
+    :hover:not(:disabled),
+    :focus-visible,
+    [aria-expanded="true"]
+  ) {
+  background: transparent;
   color: var(--text-primary);
 }
 .composer-selections > .composer-subagent-providers {

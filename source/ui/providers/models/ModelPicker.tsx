@@ -33,6 +33,7 @@ interface ModelPickerProps {
   refreshingModels?: boolean;
   modelsError?: string | null;
   onRetryModels?: (() => void) | undefined;
+  tooltipOnlyWhenTruncated?: boolean;
   disabled: boolean;
 }
 
@@ -51,11 +52,13 @@ export function ModelPicker({
   refreshingModels,
   modelsError,
   onRetryModels,
+  tooltipOnlyWhenTruncated = false,
   disabled,
 }: ModelPickerProps) {
   const id = useId();
   const hiddenKeys = useHiddenModelKeys();
   const trigger = useRef<HTMLButtonElement>(null);
+  const label = useRef<HTMLSpanElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const activeRow = useRef<HTMLDivElement>(null);
   const hiddenDisclosure = useRef<HTMLButtonElement>(null);
@@ -331,11 +334,16 @@ export function ModelPicker({
     <div class="model-picker">
       <Tooltip
         content={
-          selectedModel
-            ? `${selectedModel.providerLabel} · ${selectedModel.modelLabel}`
-            : modelLabel
+          tooltipOnlyWhenTruncated || !selectedModel
+            ? triggerLabel
+            : `${selectedModel.providerLabel} · ${selectedModel.modelLabel}`
         }
         disabled={expanded}
+        canOpen={() => {
+          if (!tooltipOnlyWhenTruncated) return true;
+          const element = label.current;
+          return element !== null && element.scrollWidth > element.clientWidth;
+        }}
       >
         <button
           class="selector model-picker-trigger"
@@ -354,7 +362,9 @@ export function ModelPicker({
             }
           }}
         >
-          <span class="model-picker-label">{triggerLabel}</span>
+          <span class="model-picker-label" ref={label}>
+            {triggerLabel}
+          </span>
           <Icon name="chevron" />
         </button>
       </Tooltip>

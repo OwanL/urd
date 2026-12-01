@@ -218,16 +218,23 @@ export function Composer({
                 refreshingModels={refreshingModels}
                 modelsError={modelsError}
                 onRetryModels={onRetryModels}
+                tooltipOnlyWhenTruncated
                 disabled={locked}
               />
             )}
             {hasProviders !== false && reasoningOptions.length > 0 && (
-              <ReasoningPicker
-                effort={reasoningEffort}
-                options={reasoningOptions}
-                onChange={onReasoningChange}
-                disabled={locked || !modelKey}
-              />
+              <>
+                <span class="composer-selection-separator" aria-hidden="true">
+                  ·
+                </span>
+                <ReasoningPicker
+                  effort={reasoningEffort}
+                  options={reasoningOptions}
+                  onChange={onReasoningChange}
+                  showTooltip={false}
+                  disabled={locked || !modelKey}
+                />
+              </>
             )}
             {subagentProviders}
           </>

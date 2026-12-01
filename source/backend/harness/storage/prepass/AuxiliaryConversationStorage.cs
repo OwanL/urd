@@ -9,8 +9,6 @@ namespace Urd.Core.Storage;
 
 // Retains isolated prepass requests and tool facts without placing them in model history.
 internal sealed class AuxiliaryConversationStorage(Database database, ToolResultCodec toolResults) {
-  private readonly Dictionary<Guid, PreviewCheckpoint> previewCheckpoints = [];
-
   internal bool Create(ExecutionIdentity parent, Guid conversationId, string purpose, LlmSelection selection,
       IReadOnlyList<ChatMessage> input, IReadOnlyList<AIFunctionDeclaration> tools) {
     if (conversationId == Guid.Empty)
@@ -39,10 +37,8 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
     if (conversationId == Guid.Empty || requestId == Guid.Empty)
       throw new ArgumentException("Auxiliary conversation and request identities are required.");
 
-    return database.RunLocked(() => {
-      PreviewCheckpoint? checkpoint = null;
-      bool insertedRequest = database.Write(transaction => {
-        int inserted = database.Execute(transaction, $"""
+    return database.Write(transaction => {
+      int inserted = database.Execute(transaction, $"""
         INSERT INTO auxiliary_requests (request_id, conversation_id, request_index, created_at)
         SELECT $request, c.conversation_id,
             COALESCE((SELECT MAX(previous.request_index) + 1 FROM auxiliary_requests previous
@@ -59,37 +55,31 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
             AND NOT EXISTS (SELECT 1 FROM auxiliary_requests WHERE request_id = $request);
         """, ExecutionSql.Parameters(parent, ("$conversation", conversationId), ("$request", requestId),
           ("$created", StorageText.UtcTimestamp())));
-        if (inserted == 0)
-          return false;
+      if (inserted == 0)
+        return false;
 
-        checkpoint = CapturePreview(transaction, parent, conversationId, requestId);
-        return true;
-      });
-      if (insertedRequest && checkpoint is not null)
-        previewCheckpoints[conversationId] = checkpoint;
-      return insertedRequest;
+      CapturePreview(transaction, parent, conversationId, requestId);
+      return true;
     });
   }
 
   // The aggregate preview includes earlier auxiliary turns. Checkpoint it before the request adds output.
-  private PreviewCheckpoint CapturePreview(SqliteTransaction transaction, ExecutionIdentity parent,
+  private void CapturePreview(SqliteTransaction transaction, ExecutionIdentity parent,
       Guid conversationId, Guid requestId) {
     string purpose = database.Scalar<string>(transaction,
         "SELECT purpose FROM auxiliary_conversations WHERE conversation_id = $conversation;", ("$conversation", conversationId));
     string? category = PrepassStorage.CategoryForPurpose(purpose);
-    if (category is not null) {
-      Guid boundary = category == "title" ? Guid.Empty : PrepassStorage.CurrentBoundary(database, transaction, parent);
-      PreviewCheckpoint? preview = database.QuerySingleOrDefault(transaction, """
-        SELECT output_text, reasoning_text, output_truncated, reasoning_truncated FROM session_prepass_details
-        WHERE session_id = $session AND run_id = $run AND state = 'running'
-            AND boundary_id = $boundary AND category = $category;
-        """, row => new PreviewCheckpoint(requestId, parent.ExecutionId, boundary, category,
-          row.String("output_text"), row.String("reasoning_text"), row.Int("output_truncated"), row.Int("reasoning_truncated")),
-        ExecutionSql.Parameters(parent, ("$boundary", boundary), ("$category", category)));
-      if (preview is not null)
-        return preview;
-    }
-    return new(requestId, parent.ExecutionId, null, null, null, null, null, null);
+    if (category is null)
+      return;
+
+    Guid boundary = category == "title" ? Guid.Empty : PrepassStorage.CurrentBoundary(database, transaction, parent);
+    database.Execute(transaction, """
+      INSERT INTO auxiliary_preview_checkpoints (request_id, boundary_id, category, output_text, reasoning_text,
+          output_truncated, reasoning_truncated)
+      SELECT $request, boundary_id, category, output_text, reasoning_text, output_truncated, reasoning_truncated
+      FROM session_prepass_details WHERE session_id = $session AND run_id = $run AND state = 'running'
+          AND boundary_id = $boundary AND category = $category;
+      """, ExecutionSql.Parameters(parent, ("$request", requestId), ("$boundary", boundary), ("$category", category)));
   }
 
   // Discard only the latest attempt, and never erase evidence of a tool that may have run.
@@ -97,12 +87,8 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
     if (conversationId == Guid.Empty || requestId == Guid.Empty)
       throw new ArgumentException("Auxiliary conversation and request identities are required.");
 
-    return database.RunLocked(() => {
-      if (!previewCheckpoints.TryGetValue(conversationId, out PreviewCheckpoint? checkpoint)
-          || checkpoint.RequestId != requestId)
-        return false;
-      return database.Write(transaction => {
-        int updated = database.Execute(transaction, $"""
+    return database.Write(transaction => {
+      int updated = database.Execute(transaction, $"""
           UPDATE auxiliary_requests SET next_chunk_index = 0, response_final = 0
           WHERE request_id = $request AND conversation_id = $conversation AND outcome IS NULL
               AND NOT EXISTS (SELECT 1 FROM auxiliary_tools t WHERE t.request_id = $request
@@ -115,23 +101,16 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
                   WHERE c.conversation_id = $conversation AND c.session_id = $session AND c.run_id = $run
                       AND c.history_revision = $revision AND c.retired_at IS NULL AND {ExecutionSql.CurrentRunCondition});
           """, ExecutionSql.Parameters(parent, ("$conversation", conversationId), ("$request", requestId)));
-        if (updated == 0)
-          return false;
+      if (updated == 0)
+        return false;
 
-        database.Execute(transaction, """
-          DELETE FROM auxiliary_output WHERE request_id = $request AND conversation_id = $conversation;
-          DELETE FROM auxiliary_observed_calls WHERE request_id = $request AND conversation_id = $conversation;
-          DELETE FROM auxiliary_tools WHERE request_id = $request AND conversation_id = $conversation;
-          UPDATE session_prepass_details SET output_text = $output, reasoning_text = $reasoning,
-              output_truncated = $output_truncated, reasoning_truncated = $reasoning_truncated
-          WHERE session_id = $session AND run_id = $run AND state = 'running'
-              AND boundary_id = $boundary AND category = $category;
-          """, ExecutionSql.Parameters(parent, ("$conversation", conversationId), ("$request", requestId),
-            ("$boundary", checkpoint.BoundaryId), ("$category", checkpoint.Category),
-            ("$output", checkpoint.Output), ("$reasoning", checkpoint.Reasoning),
-            ("$output_truncated", checkpoint.OutputTruncated), ("$reasoning_truncated", checkpoint.ReasoningTruncated)));
-        return true;
-      });
+      database.Execute(transaction, """
+        DELETE FROM auxiliary_output WHERE request_id = $request AND conversation_id = $conversation;
+        DELETE FROM auxiliary_observed_calls WHERE request_id = $request AND conversation_id = $conversation;
+        DELETE FROM auxiliary_tools WHERE request_id = $request AND conversation_id = $conversation;
+        """, ("$conversation", conversationId), ("$request", requestId));
+      RestorePreview(transaction, requestId);
+      return true;
     });
   }
 
@@ -198,12 +177,7 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
 
   internal bool CompleteRequest(ExecutionIdentity parent, Guid conversationId, LlmRequestResult completion) {
     ValidatedLlmRequestResult validated = LlmRequestResultValidator.Validate(completion);
-    return database.RunLocked(() => {
-      bool completed = database.Write(transaction => CompleteRequest(transaction, parent, conversationId, completion, validated));
-      if (completed)
-        previewCheckpoints.Remove(conversationId);
-      return completed;
-    });
+    return database.Write(transaction => CompleteRequest(transaction, parent, conversationId, completion, validated));
   }
 
   private bool CompleteRequest(SqliteTransaction transaction, ExecutionIdentity parent, Guid conversationId,
@@ -242,6 +216,8 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
       ("$usage", validated.UsageJson), ("$provider", validated.ProviderResponseJson),
       ("$completed", StorageText.UtcTimestamp()), ("$request", completion.RequestId), ("$conversation", conversationId));
 
+    database.Execute(transaction, "DELETE FROM auxiliary_preview_checkpoints WHERE request_id = $request;",
+        ("$request", completion.RequestId));
     for (int index = 0; index < validated.Calls.Length; index++) {
       var call = validated.Calls[index];
       database.Execute(transaction, """
@@ -332,9 +308,7 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
       bool keepParentUnsettled = false, bool interrupted = false) {
     if (interrupted)
       RetractInterruptedResponses(transaction, executionId);
-    foreach (Guid conversation in previewCheckpoints.Where(pair => pair.Value.RunId == executionId)
-        .Select(pair => pair.Key).ToArray())
-      previewCheckpoints.Remove(conversation);
+
     string ended = StorageText.UtcTimestamp();
     string notExecuted = "Tool was not executed.";
     string unknown = interrupted ? SessionExecutionStorage.InterruptedTool
@@ -349,6 +323,9 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
       requestError = "Execution interrupted.";
     }
     database.Execute(transaction, """
+      DELETE FROM auxiliary_preview_checkpoints WHERE request_id IN (
+          SELECT q.request_id FROM auxiliary_requests q JOIN auxiliary_conversations c ON c.conversation_id = q.conversation_id
+          WHERE c.run_id = $run);
       UPDATE auxiliary_tools SET outcome = $tool_outcome, interrupted = 1,
           error = CASE WHEN started = 0 THEN $not_executed ELSE $unknown END,
           result_json = CASE WHEN started = 0 THEN $not_executed_result ELSE $unknown_result END,
@@ -383,27 +360,29 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
 
   private void RetractInterruptedResponses(SqliteTransaction transaction, Guid executionId) {
     var open = database.Query(transaction, """
-      SELECT q.request_id, c.conversation_id, c.session_id, c.purpose
-      FROM auxiliary_requests q JOIN auxiliary_conversations c ON c.conversation_id = q.conversation_id
+      SELECT q.request_id FROM auxiliary_requests q JOIN auxiliary_conversations c ON c.conversation_id = q.conversation_id
       WHERE c.run_id = $run AND q.outcome IS NULL;
-      """, row => (Request: row.Guid("request_id"), Conversation: row.Guid("conversation_id"),
-        Session: row.Guid("session_id"), Purpose: row.String("purpose")), ("$run", executionId));
-    foreach (var response in open) {
-      previewCheckpoints.TryGetValue(response.Conversation, out PreviewCheckpoint? preview);
+      """, row => row.Guid("request_id"), ("$run", executionId));
+    foreach (Guid request in open) {
       database.Execute(transaction, """
         DELETE FROM auxiliary_output WHERE request_id = $request;
         DELETE FROM auxiliary_observed_calls WHERE request_id = $request;
         UPDATE auxiliary_requests SET next_chunk_index = 0, response_final = 0 WHERE request_id = $request;
-        UPDATE session_prepass_details SET output_text = $output, reasoning_text = $reasoning,
-            output_truncated = $output_truncated, reasoning_truncated = $reasoning_truncated
-        WHERE session_id = $session AND run_id = $run AND category = $category
-            AND ($boundary IS NULL OR boundary_id = $boundary);
-        """, ("$request", response.Request), ("$session", response.Session), ("$run", executionId),
-        ("$boundary", preview?.BoundaryId), ("$category", PrepassStorage.CategoryForPurpose(response.Purpose)),
-        ("$output", preview?.Output ?? ""), ("$reasoning", preview?.Reasoning ?? ""),
-        ("$output_truncated", preview?.OutputTruncated ?? 0), ("$reasoning_truncated", preview?.ReasoningTruncated ?? 0));
+        """, ("$request", request));
+      RestorePreview(transaction, request);
     }
   }
+
+  // Older schemas did not save a baseline. Leave those previews intact rather than erasing
+  // committed output (notably reasoning, which is not recoverable from auxiliary chunks).
+  private void RestorePreview(SqliteTransaction transaction, Guid requestId) => database.Execute(transaction, """
+      UPDATE session_prepass_details AS d SET output_text = p.output_text, reasoning_text = p.reasoning_text,
+          output_truncated = p.output_truncated, reasoning_truncated = p.reasoning_truncated
+      FROM auxiliary_preview_checkpoints p JOIN auxiliary_requests q ON q.request_id = p.request_id
+      JOIN auxiliary_conversations c ON c.conversation_id = q.conversation_id
+      WHERE p.request_id = $request AND d.session_id = c.session_id AND d.run_id = c.run_id
+          AND d.state = 'running' AND d.boundary_id = p.boundary_id AND d.category = p.category;
+      """, ("$request", requestId));
 
   private static string WriteInputSnapshot(IReadOnlyList<ChatMessage> input,
       IReadOnlyList<AIFunctionDeclaration> tools) {
@@ -429,9 +408,6 @@ internal sealed class AuxiliaryConversationStorage(Database database, ToolResult
 
     return JsonSerializer.Serialize(new { messages, tools = declarations });
   }
-
-  private sealed record PreviewCheckpoint(Guid RequestId, Guid RunId, Guid? BoundaryId, string? Category,
-      string? Output, string? Reasoning, int? OutputTruncated, int? ReasoningTruncated);
 
   private sealed record RequestState(ExecutionOutcome? Outcome, bool HasFinalOutput,
       bool Stopping, bool ParentSettled, bool Retired, bool HasLater);

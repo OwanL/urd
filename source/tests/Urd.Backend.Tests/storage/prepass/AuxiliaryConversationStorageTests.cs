@@ -13,6 +13,40 @@ namespace Urd.Backend.Tests.Storage;
 
 public sealed class AuxiliaryConversationStorageTests {
   [Fact]
+  public void CrashAfterInterruptIntentRestoresOnlyTheOpenPrepassTurnsPreview() {
+    using var database = new TemporaryDatabase();
+    Guid conversation = Guid.NewGuid(), committed = Guid.NewGuid(), partial = Guid.NewGuid();
+    ExecutionIdentity run;
+    using (var store = UrdStore.Open(database.Path)) {
+      run = BeginParent(store).Identity;
+      Assert.True(store.Prepass.WritePruningProgress(run, Guid.Empty, new("tools", "running", 2, 2), null, null));
+      var aux = store.AuxiliaryConversations;
+      Assert.True(aux.Create(run, conversation, "pruning.tools", TestLlmSelection.Default, [], []));
+      Assert.True(aux.StartRequest(run, conversation, committed));
+      Assert.True(aux.Append(run, conversation, new(committed, Guid.NewGuid(), 0, "committed output", true)));
+      Assert.True(store.Prepass.RecordPreview(run, "pruning.tools", "committed output", "committed reasoning").Accepted);
+      Assert.True(aux.CompleteRequest(run, conversation, new(committed, ExecutionOutcome.Completed)));
+      Assert.True(aux.StartRequest(run, conversation, partial));
+      Assert.True(aux.Append(run, conversation, new(partial, Guid.NewGuid(), 0, "provisional", false)));
+      Assert.True(store.Prepass.RecordPreview(run, "pruning.tools", "provisional", new string('p', 8193)).Accepted);
+      var streaming = store.PrepassDetails.Read(run.SessionId, run.HistoryRevision, Guid.Empty, "tools", 0, 0)!;
+      Assert.Equal("committed outputprovisional", streaming.Output);
+      Assert.True(streaming.ReasoningTruncated);
+      Assert.NotNull(store.Executions.RequestInterrupt(run, shuttingDown: false));
+      // Drop all process-local state before any drain, as if the host exited here.
+    }
+
+    using var reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    var detail = Assert.IsType<PrepassDetails>(reopened.PrepassDetails.Read(run.SessionId, run.HistoryRevision, Guid.Empty, "tools", 0, 0));
+    Assert.Equal("interrupted", detail.State);
+    Assert.Equal("committed output", detail.Output);
+    Assert.Equal("committed reasoning", detail.Reasoning);
+    Assert.False(detail.ReasoningTruncated);
+    Assert.Equal(PauseReason.Interrupted, Assert.Single(reopened.Pauses.ReadNotices(run.SessionId)).Reason);
+  }
+
+  [Fact]
   public void DiscardResetsOnlyUnstartedResponseAndFencesStartedTools() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);

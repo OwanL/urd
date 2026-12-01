@@ -106,3 +106,23 @@ void test("diagonal placement falls back to the usual above or below placement w
   );
   assert.equal(offscreen.top, 472);
 });
+
+void test("aligns above to the anchor's end and puts detail beside or in place of its summary", () => {
+  const anchor = { left: 240, right: 460, top: 300, bottom: 360 };
+  assert.equal(placePopover(anchor, size, viewport, "above-end").left, 260);
+  assert.equal(placePopover({ ...anchor, right: 900 }, size, viewport, "above-end").left, 592);
+  const beside = placePopover(anchor, size, viewport, "beside");
+  assert.equal(beside.placement, "right");
+  assert.equal(beside.left, 468);
+  assert.equal(beside.top, anchor.top);
+  assert.equal(placePopover(anchor, size, { width: 500, height: 600 }, "beside").left, 32);
+  const narrow = placePopover(
+    { ...anchor, left: 100, right: 320 },
+    size,
+    { width: 350, height: 400 },
+    "beside",
+  );
+  assert.equal(narrow.placement, "overlap");
+  assert.equal(narrow.left, 100);
+  assert.equal(narrow.top, 272);
+});

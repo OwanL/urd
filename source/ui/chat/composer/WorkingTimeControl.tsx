@@ -1,0 +1,59 @@
+import { useEffect, useState } from "preact/hooks";
+import { HoverPopover } from "../../controls/HoverPopover.tsx";
+import type { SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
+import { formatWorkingTime, workingMilliseconds } from "./SessionWorkingTime.ts";
+import { WorkingTimeDetails } from "./WorkingTimeDetails.tsx";
+import "./working-time.css";
+
+export function WorkingTimeControl({
+  time,
+  active,
+  fenced,
+  visible,
+}: {
+  time: SessionWorkingTime | null;
+  active: boolean;
+  fenced: boolean;
+  visible: boolean;
+}) {
+  const [now, setNow] = useState(Date.now);
+  const startedAt = time?.startedAt;
+  useEffect(() => {
+    if (!active || !startedAt || fenced) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [active, startedAt, fenced]);
+
+  const incomplete = Boolean(time?.hasUnknownDuration || (fenced && startedAt));
+  if (!time || (!startedAt && time.completedMilliseconds === 0 && !incomplete)) return null;
+  const total = fenced ? time.completedMilliseconds : workingMilliseconds(time, now);
+  const duration = formatWorkingTime(total);
+  const value = incomplete ? `≥${duration}` : duration;
+  return (
+    <div class="session-indicator-item">
+      <span class="session-indicator-name" aria-hidden="true">
+        Time
+      </span>
+      <HoverPopover
+        label={`Agent working time: ${duration}${incomplete ? ", incomplete" : ""}`}
+        surfaceLabel="Working time breakdown"
+        class="session-indicator working-time-control"
+        surfaceClass="working-time-popover"
+        placement="above-end"
+        enabled={visible}
+        content={
+          <WorkingTimeDetails
+            time={time}
+            value={value}
+            total={total}
+            fenced={fenced}
+            incomplete={incomplete}
+          />
+        }
+      >
+        {value}
+      </HoverPopover>
+    </div>
+  );
+}

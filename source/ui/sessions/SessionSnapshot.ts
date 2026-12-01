@@ -11,10 +11,28 @@ export interface PendingInputPreview {
   readonly canRemove?: boolean;
 }
 
+export type WorkingTimeCategory =
+  | "model"
+  | "tools"
+  | "backgroundWait"
+  | "retryWait"
+  | "other"
+  | "unattributed";
+
+interface WorkingTimePart {
+  readonly category: WorkingTimeCategory;
+  readonly kind?: string | null;
+  readonly overlap?: boolean;
+}
+
 export interface SessionWorkingTime {
   readonly completedMilliseconds: number;
   readonly startedAt: string | null;
   readonly hasUnknownDuration: boolean;
+  readonly breakdown?: {
+    readonly completed: readonly (WorkingTimePart & { readonly milliseconds: number })[];
+    readonly active: (WorkingTimePart & { readonly startedAt: string }) | null;
+  } | null;
 }
 
 export interface SessionContextUsage {

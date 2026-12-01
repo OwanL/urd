@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
+using Urd.Core.Tools;
 
 namespace Urd.Core.Sessions;
 
@@ -29,7 +30,8 @@ public sealed record SessionSnapshot(
     bool CanCloseAfterFailure = false, DateTimeOffset? RateLimitRetryAt = null, Guid? QueuedInputExecutionId = null,
     bool IsWaitingForBackgroundTools = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SessionPause>? Pauses = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? InterruptId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? InterruptId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BackgroundToolActivity? BackgroundTools = null);
 
 public sealed record StartingResourcePruningStatus(
     string Category, string State, int Total, int Retained, string? Error = null);

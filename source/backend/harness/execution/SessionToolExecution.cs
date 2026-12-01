@@ -173,8 +173,9 @@ internal sealed class SessionToolExecution {
     } catch (Exception error) {
       failure = error;
     }
-    // Update the wait predicate before signalling under the session gate. The registry
-    // still owns this task and all callback cleanup, so settlement must join it outside the gate.
+    // Update the live list and wait predicate before signalling under the session gate.
+    // The registry still owns this task and cleanup, which settlement joins outside the gate.
+    pendingToolCalls.MarkInvocationFinished(requestId, callId);
     FinishBackgroundTool(requestId, callId);
     try {
       await session.ReportToolOutcomeAsync(ExecutionId, failure);

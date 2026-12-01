@@ -1,6 +1,7 @@
 using Urd.Core.Sessions;
 using Urd.Core.Concurrency;
 using Urd.Core.Storage;
+using Urd.Core.Tools;
 
 namespace Urd.Core.Execution;
 
@@ -27,6 +28,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   internal void RetireContextEstimate() => execution.RetireContextEstimate();
   internal void SetCompacting(bool value) => execution.IsCompacting = value;
   internal bool IsWaitingForBackgroundTools { get; private set; }
+  internal BackgroundToolActivity? ReadBackgroundTools() => execution.ReadBackgroundTools();
   internal DateTimeOffset? RateLimitRetryAt { get; set; }
   internal Task<SessionExecutionResult> Settlement => settlement.Task;
   internal bool CanCloseAfterFailure { get; private set; }
@@ -46,6 +48,8 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
       _ = StopAsync();
     } else {
       Wake();
+      if (IsWaitingForBackgroundTools)
+        session.PublishSnapshotHint();
     }
   }
 

@@ -7,6 +7,7 @@ import { composerSubmissionState } from "./ComposerSubmission.ts";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
 import type { ModelPickerOption } from "../../providers/models/ModelPicker.tsx";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
+import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
 import { ComposerControls } from "./ComposerControls.tsx";
 import { ReasoningPicker } from "./ReasoningPicker.tsx";
 
@@ -45,6 +46,7 @@ interface ComposerProps {
   executionId?: string | null;
   starting?: boolean;
   backgroundWork?: boolean;
+  backgroundTools?: BackgroundTools | null;
   onSend: () => void;
   onContinue: () => void;
   onStop: () => void;
@@ -89,6 +91,7 @@ export function Composer({
   executionId = null,
   starting = false,
   backgroundWork = false,
+  backgroundTools = null,
   onSend,
   onContinue,
   onStop,
@@ -235,6 +238,7 @@ export function Composer({
             action={action}
             executionId={executionId}
             label={actionLabel}
+            backgroundTools={backgroundTools}
             hint={
               actionState !== "idle" ? (
                 actionLabel

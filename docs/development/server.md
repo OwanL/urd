@@ -277,6 +277,10 @@ with that ID and Stop with the current `unsettledExecutionId`. The queue becomes
 compaction settlement unless cancelled or fenced; recovery preserves receipts without replaying
 queued prompts.
 
+While an owned execution is parked waiting for background tools, its snapshot can include
+`backgroundTools`: up to 16 active call names (one per call) and `additionalCount` for those omitted.
+It does not include arguments, output, or calls inside delegated sessions.
+
 Only primary sessions can call `ask_user`. Pass `question`, optional `context`, and `choices`
 (up to six suggestions; an empty array allows a custom answer only). The tool returns exactly the submitted answer.
 By default the caller waits; the harness option `background: true` lets it continue and receive

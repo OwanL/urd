@@ -15,11 +15,16 @@ public sealed class PendingToolCallsTests {
     var secondDone = Signal();
     var firstSource = new CancellationTokenSource();
     var secondSource = new CancellationTokenSource();
-    pending.Add(first, Guid.NewGuid(), Call("first"), firstDone.Task, firstSource);
-    pending.Add(second, Guid.NewGuid(), Call("second"), secondDone.Task, secondSource);
-    pending.RequestCancelExecution(first);
+    Guid firstRequest = Guid.NewGuid();
+    pending.Add(first, firstRequest, Call("first", "work"), firstDone.Task, firstSource);
+    pending.Add(second, Guid.NewGuid(), Call("second", "other"), secondDone.Task, secondSource);
     Task join = pending.JoinExecutionAsync(first);
     try {
+      Assert.Equal("work", Assert.Single(pending.ReadActivity(first)!.Names));
+      pending.MarkInvocationFinished(firstRequest, "first");
+      Assert.Null(pending.ReadActivity(first));
+      Assert.Equal("other", Assert.Single(pending.ReadActivity(second)!.Names));
+      pending.RequestCancelExecution(first);
       Assert.True(firstSource.IsCancellationRequested);
       Assert.False(secondSource.IsCancellationRequested);
       Assert.False(join.IsCompleted);

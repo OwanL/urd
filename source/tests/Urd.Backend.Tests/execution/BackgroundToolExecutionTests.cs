@@ -49,6 +49,9 @@ public sealed class BackgroundToolExecutionTests {
       Assert.False(snapshot.AdmissionFenced);
       Assert.False(snapshot.StopRequested);
       Assert.True(snapshot.IsWaitingForBackgroundTools);
+      var activity = Assert.IsType<BackgroundToolActivity>(snapshot.BackgroundTools);
+      Assert.Equal("work", Assert.Single(activity.Names));
+      Assert.Equal(0, activity.AdditionalCount);
       SessionWorkingTime parked = Assert.IsType<SessionWorkingTime>(snapshot.WorkingTime);
       Assert.Equal(new SessionWorkingTimeActive(SessionWorkingTimeCategory.BackgroundWait, "other", null, parked.StartedAt!.Value),
           parked.Breakdown?.Active);
@@ -58,6 +61,7 @@ public sealed class BackgroundToolExecutionTests {
       await providerEntered.Task.WaitAsync(TestTimeout);
       SessionSnapshot running = await fixture.Session.ReadSnapshotAsync();
       Assert.False(running.IsWaitingForBackgroundTools);
+      Assert.Null(running.BackgroundTools);
       Assert.Equal("generation", running.WorkingTime?.Breakdown?.Active?.Kind);
       Assert.Single(client.LastRequest, message => message.Role == ChatRole.User && message.Text == "steer");
       IEnumerable<ChatMessage> inFlight = client.LastRequestSource;
@@ -73,6 +77,7 @@ public sealed class BackgroundToolExecutionTests {
           (await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
       SessionSnapshot settled = await fixture.Session.ReadSnapshotAsync();
       Assert.False(settled.IsWaitingForBackgroundTools);
+      Assert.Null(settled.BackgroundTools);
       SessionWorkingTime measured = Assert.IsType<SessionWorkingTime>(settled.WorkingTime);
       Assert.Null(measured.StartedAt);
       Assert.Equal(measured.CompletedMilliseconds, measured.Breakdown!.Completed.Sum(bucket => bucket.Milliseconds));

@@ -78,6 +78,11 @@ export function nextSnapshotOrder(): number {
   return ++snapshotOrder;
 }
 
+export interface BackgroundTools {
+  readonly names: readonly string[];
+  readonly additionalCount: number;
+}
+
 export interface SessionSnapshot {
   readonly sessionId: string;
   readonly historyRevision: number;
@@ -95,6 +100,7 @@ export interface SessionSnapshot {
   readonly queuedInputExecutionId?: string | null;
   readonly isCompacting?: boolean;
   readonly isWaitingForBackgroundTools?: boolean;
+  readonly backgroundTools?: BackgroundTools | null;
   readonly rateLimitRetryAt?: string | null;
   readonly pauses?: readonly SessionPause[] | null;
   readonly stopRequested: boolean;

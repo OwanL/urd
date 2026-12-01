@@ -140,6 +140,54 @@ public sealed class DatabaseSchemaTests {
     Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
   }
 
+  [Fact]
+  public void Schema54CheckpointTableCollisionPreservesPausedWorkAndAllowsRetry() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid(), run = Guid.NewGuid();
+    var identity = new ExecutionIdentity(session, run, 0);
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default, ResumePaused: true);
+    var receipt = new ContinuationReceipt(session, resume.OperationId, run);
+    Guid interrupt = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(session);
+      Assert.True(store.UserMessages.Submit(session, 0,
+          new(Guid.NewGuid(), 0, "paused prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
+      Assert.True(store.Prepass.WritePruningProgress(identity, Guid.Empty, new("tools", "running", 2, 2), null, null));
+      Assert.True(store.Prepass.RecordPreview(identity, "pruning.tools", "retained output", "retained reasoning").Accepted);
+      Assert.NotNull(store.Executions.RequestInterrupt(identity, shuttingDown: false));
+      var resumed = store.Pauses.Admit(session, ownExecution: true, (transaction, _, _) => {
+        var admission = store.Continuations.Start(transaction, session, 0, resume, accepting: true, pausedExecution: run);
+        return (admission?.Receipt, admission?.New == true);
+      });
+      Assert.Equal(receipt, resumed.Receipt);
+      Assert.True(resumed.Resumed);
+      Assert.NotNull(store.Executions.RequestInterrupt(identity, shuttingDown: false, interrupt));
+    }
+    RecreateLegacySchema(database, """
+      CREATE VIEW auxiliary_preview_checkpoints AS SELECT 1;
+      PRAGMA user_version = 54;
+      """);
+
+    var failure = Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Contains("auxiliary_preview_checkpoints", failure.Message, StringComparison.Ordinal);
+    Assert.Equal(54L, database.Scalar("PRAGMA user_version;")); // raw-sql: failure must preserve the owned source schema
+    Assert.Equal("view", database.Scalar("SELECT type FROM sqlite_schema WHERE name = 'auxiliary_preview_checkpoints';")); // raw-sql: the source name collision survives rollback
+    Assert.Equal(interrupt.ToString("D"), database.Scalar("SELECT pause_id FROM execution_pauses;")); // raw-sql: source pause identity survives failed open
+    Assert.Equal(resume.OperationId.ToString("D"), database.Scalar("SELECT operation_id FROM execution_resume_receipts;")); // raw-sql: the original resume receipt survives failed open
+    Assert.Equal("retained output", database.Scalar("SELECT output_text FROM session_prepass_details;")); // raw-sql: existing prepass data survives failed open
+
+    database.Execute("DROP VIEW auxiliary_preview_checkpoints;");
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry succeeds without resetting the profile
+    Assert.Equal("table", database.Scalar("SELECT type FROM sqlite_schema WHERE name = 'auxiliary_preview_checkpoints';")); // raw-sql: the 54→55 table is installed
+    Assert.Equal(receipt, reopened.Continuations.ReadReceipt(session, resume.OperationId));
+    Assert.Equal(interrupt, reopened.Pauses.ReadInterruptId(identity));
+    Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
+    var detail = Assert.IsType<PrepassDetails>(reopened.PrepassDetails.Read(session, 0, Guid.Empty, "tools", 0, 0));
+    Assert.Equal("retained output", detail.Output);
+    Assert.Equal("retained reasoning", detail.Reasoning);
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]

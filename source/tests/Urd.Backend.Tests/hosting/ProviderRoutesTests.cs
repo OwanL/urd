@@ -2,10 +2,13 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Urd.Core.Preferences;
 using Urd.Core.Sessions;
+using Urd.Core.Storage;
+using Urd.Core.Usage;
 using Xunit;
 using static Urd.Backend.Tests.Support.HttpTest;
 
@@ -107,8 +110,12 @@ public sealed class ProviderRoutesTests {
       return Task.FromResult(response);
     });
     ProviderManager? manager = null;
+    SessionStorage? sessions = null;
     await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database),
-        createProviders: (store, callbackUri) => manager = new ProviderManager(store, callbackUri, handler));
+        createProviders: (store, callbackUri) => {
+          sessions = store.Sessions;
+          return manager = new ProviderManager(store, callbackUri, handler);
+        });
     await server.WaitForReadyAsync();
     ProviderConnection connection = await PostAsync<ProviderConnection>(server.Client, "/api/providers/custom",
         new CustomProviderSettings("Health fixture", LlmApi.OpenAIResponses, new Uri("https://fixture.invalid/v1/"),
@@ -130,7 +137,10 @@ public sealed class ProviderRoutesTests {
 
     int requests = handler.Requests.Count;
     using HttpResponseMessage first = await SendAsync(server.Client, HttpMethod.Get, "/api/providers/health");
-    JsonElement health = Assert.Single((await first.Content.ReadFromJsonAsync<JsonElement>(json)).EnumerateArray());
+    string payload = await first.Content.ReadAsStringAsync();
+    Assert.DoesNotContain(Secret, payload, StringComparison.Ordinal);
+    using var document = JsonDocument.Parse(payload);
+    JsonElement health = Assert.Single(document.RootElement.EnumerateArray());
     Assert.Equal(connection.Id, health.GetProperty("id").GetGuid());
     Assert.Equal(connection.Name, health.GetProperty("name").GetString());
     Assert.Equal("down", health.GetProperty("state").GetString());
@@ -148,9 +158,35 @@ public sealed class ProviderRoutesTests {
     Assert.Equal(1, affected.GetProperty("agentCount").GetInt32());
     Assert.True(affected.GetProperty("retrying").GetBoolean());
     Assert.Equal(2, affected.GetProperty("retryAttempt").GetInt32());
-    using HttpResponseMessage second = await SendAsync(server.Client, HttpMethod.Get, "/api/providers/health");
-    Assert.Equal(requests, handler.Requests.Count);
-    Assert.Equal(1, manager.ReadHealth(connection.Id).WaitingCount);
+    Guid child = Guid.NewGuid(), grandchild = Guid.NewGuid(), other = Guid.NewGuid();
+    sessions!.CreateSubagent(child, sessionId, "child");
+    sessions.CreateSubagent(grandchild, child, "grandchild");
+    sessions.CreatePrimary(other);
+    using IChatClient nested = manager.CreateChatClient(connection);
+    using var cancellation = new CancellationTokenSource();
+    Task<ChatResponse>[] queued = [Queue(child), Queue(grandchild), Queue(grandchild), Queue(other)];
+    try {
+      while (manager.ReadHealth(connection.Id).WaitingCount < 5)
+        await Task.Delay(20, timeout.Token);
+      JsonElement grouped = Assert.Single(await GetAsync<JsonElement[]>(server.Client, "/api/providers/health"));
+      Assert.Equal(5, grouped.GetProperty("waitingCount").GetInt32());
+      var groups = grouped.GetProperty("affectedSessions").EnumerateArray().ToDictionary(item => item.GetProperty("id").GetGuid());
+      Assert.Equal(2, groups.Count);
+      Assert.Equal(3, groups[sessionId].GetProperty("agentCount").GetInt32());
+      Assert.True(groups[sessionId].GetProperty("retrying").GetBoolean());
+      Assert.Equal(JsonValueKind.Null, groups[sessionId].GetProperty("retryAttempt").ValueKind);
+      Assert.Equal(1, groups[other].GetProperty("agentCount").GetInt32());
+      Assert.False(groups[other].GetProperty("retrying").GetBoolean());
+      Assert.Equal(requests, handler.Requests.Count);
+    } finally {
+      await cancellation.CancelAsync();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Task.WhenAll(queued).WaitAsync(TestAsync.TestTimeout));
+    }
+
+    Task<ChatResponse> Queue(Guid agent) => nested.GetResponseAsync([new(ChatRole.User, "queued")], new ChatOptions {
+      ModelId = "fixture-model",
+      AdditionalProperties = new() { [UsageContext.PropertyName] = new UsageContext(agent, null, "conversation") }
+    }, cancellation.Token);
   }
 
   [Fact]

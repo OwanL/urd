@@ -5,14 +5,20 @@ internal sealed class ProviderCancellation : IDisposable {
   private readonly CancellationTokenSource source = new();
   private readonly object sync = new();
   private readonly CancellationTokenRegistration caller;
-  private readonly Timer deadline;
+  private readonly TimeProvider? clock;
+  private readonly ITimer deadline;
   private long? deadlineAt;
   private Task? cancellation;
 
-  internal ProviderCancellation(TimeSpan timeout, CancellationToken callerToken = default) {
+  internal ProviderCancellation(TimeSpan timeout, CancellationToken callerToken = default)
+      : this(timeout, clock: null, callerToken) { }
+
+  internal ProviderCancellation(TimeSpan timeout, TimeProvider? clock, CancellationToken callerToken) {
+    this.clock = clock;
     caller = callerToken.UnsafeRegister(static state => ((ProviderCancellation)state!).CancelAsync(), this);
-    deadline = new Timer(static state => ((ProviderCancellation)state!).CancelIfDue(), this,
-        Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+    TimerCallback elapsed = static state => ((ProviderCancellation)state!).CancelIfDue();
+    deadline = clock is null ? new Timer(elapsed, this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan)
+        : clock.CreateTimer(elapsed, this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     SetDeadline(timeout);
   }
 
@@ -22,7 +28,7 @@ internal sealed class ProviderCancellation : IDisposable {
   internal void SetDeadline(TimeSpan timeout) {
     lock (sync) {
       deadlineAt = timeout == Timeout.InfiniteTimeSpan
-          ? null : Environment.TickCount64 + (long)Math.Ceiling(timeout.TotalMilliseconds);
+          ? null : ReadMilliseconds() + (long)Math.Ceiling(timeout.TotalMilliseconds);
       deadline.Change(timeout, Timeout.InfiniteTimeSpan);
     }
   }
@@ -32,7 +38,7 @@ internal sealed class ProviderCancellation : IDisposable {
     lock (sync) {
       if (deadlineAt is not { } due)
         return;
-      long remaining = due - Environment.TickCount64;
+      long remaining = due - ReadMilliseconds();
       if (remaining > 0) {
         deadline.Change(TimeSpan.FromMilliseconds(remaining), Timeout.InfiniteTimeSpan);
         return;
@@ -40,6 +46,9 @@ internal sealed class ProviderCancellation : IDisposable {
       _ = CancelAsync();
     }
   }
+
+  private long ReadMilliseconds() => clock is null ? Environment.TickCount64
+      : clock.GetElapsedTime(0).Ticks / TimeSpan.TicksPerMillisecond;
 
   internal Task CancelAsync() {
     lock (sync)

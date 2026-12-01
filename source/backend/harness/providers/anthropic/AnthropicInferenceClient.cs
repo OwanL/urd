@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
@@ -10,7 +9,8 @@ using static Urd.Core.Providers.AnthropicJson;
 namespace Urd.Core.Providers;
 
 // The manager owns request authorization, credentials and the borrowed HTTP transport.
-internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? readTimeout = null) {
+internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? readTimeout = null,
+    TimeProvider? readClock = null) {
   private static readonly TimeSpan defaultReadTimeout = TimeSpan.FromMinutes(2);
 
   internal async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(ProviderState state,
@@ -41,9 +41,10 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
     RequestContextEstimate? estimate = ReadOption<RequestContextEstimate>(options, RequestContextEstimate.PropertyName);
     ToolDraftBuffer? drafts = ReadOption<ToolDraftBuffer>(options, ToolDraftBuffer.PropertyName);
     var guard = new AnthropicStreamState(scope, options, state.Credentials, drafts, estimate is not null);
-    using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, cancellationToken);
+    using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, readClock, cancellationToken);
     TimeSpan timeout = readTimeout ?? defaultReadTimeout;
-    long lastProgress = Stopwatch.GetTimestamp();
+    TimeProvider deadlineClock = readClock ?? TimeProvider.System;
+    long lastProgress = deadlineClock.GetTimestamp();
     try {
       using var request = AnthropicRequest.Create(state, original, history, options, cancellationToken);
       estimate?.Prepare(history, options, original);
@@ -87,7 +88,7 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
               if (done) throw Invalid("Anthropic event after Copilot done marker");
               ChatResponseUpdate? update = guard.Accept(stream.Current);
               if (guard.UsefulProgress) {
-                lastProgress = Stopwatch.GetTimestamp();
+                lastProgress = deadlineClock.GetTimestamp();
                 recordProgress?.Invoke();
               }
               if (update is not null) yield return update;
@@ -139,7 +140,7 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
     async ValueTask<T> ReadAsync<T>(Func<CancellationToken, ValueTask<T>> read, string stage) {
       CheckRead(stage);
       // A probe must produce useful output, not merely keep its connection alive with pings.
-      TimeSpan remaining = isProbe ? timeout - Stopwatch.GetElapsedTime(lastProgress) : timeout;
+      TimeSpan remaining = isProbe ? timeout - deadlineClock.GetElapsedTime(lastProgress) : timeout;
       if (remaining <= TimeSpan.Zero) throw ReadTimeout(stage);
       readStop.SetDeadline(remaining);
       try {
@@ -155,7 +156,7 @@ internal sealed class AnthropicInferenceClient(HttpClient httpClient, TimeSpan? 
 
     void CheckRead(string stage) {
       cancellationToken.ThrowIfCancellationRequested();
-      if (readStop.IsCancellationRequested || isProbe && Stopwatch.GetElapsedTime(lastProgress) >= timeout)
+      if (readStop.IsCancellationRequested || isProbe && deadlineClock.GetElapsedTime(lastProgress) >= timeout)
         throw ReadTimeout(stage);
     }
 

@@ -16,6 +16,7 @@ public sealed class AnthropicInferenceClientTests {
   private const string Model = "claude-fixture";
   private const string Bearer = "synthetic-copilot-bearer";
   private static readonly byte[] png = [1, 2, 3];
+  private static readonly TimeSpan probeTimeout = TimeSpan.FromMilliseconds(500);
   private static readonly string messageStart = Event("message_start", """
       {"message":{"type":"message","id":"msg_round","model":"resolved-alias","role":"assistant","content":[],"stop_reason":null,
         "usage":{"input_tokens":14,"cache_read_input_tokens":3,"cache_creation_input_tokens":0,"output_tokens":1}}}
@@ -398,7 +399,7 @@ public sealed class AnthropicInferenceClientTests {
     using var transport = new HttpClient(handler);
     var observed = new List<ChatResponseUpdate>();
     var client = new AnthropicInferenceClient(transport, cancel ? TestTimeout : TimeSpan.FromMilliseconds(200));
-    Task reading = CollectAsync(client, State(), History(), Options(), observed, caller.Token);
+    Task reading = CollectAsync(client, State(), History(), Options(), observed, cancellationToken: caller.Token);
     await stream.EofReadStarted.Task.WaitAsync(TestTimeout);
     if (cancel) {
       await caller.CancelAsync();
@@ -436,17 +437,13 @@ public sealed class AnthropicInferenceClientTests {
   [InlineData(true, false)]
   [InlineData(true, true)]
   public async Task ProbeHeartbeatsDoNotExtendUsefulProgressDeadline(bool isProbe, bool failDisposal) {
+    var clock = new ManualProviderClock();
     string ping = Event("ping", "{}");
-    var stream = new PacedStream([messageStart, .. Enumerable.Repeat(ping, 10), textBlock + End()], failDisposal);
-    using var handler = new FakeHandler([() => new HttpResponseMessage(HttpStatusCode.OK) {
-      Content = new StreamContent(stream) { Headers = { ContentType = new MediaTypeHeaderValue("text/event-stream") } }
-    }]);
+    var stream = new PacedStream(clock, [messageStart, .. Enumerable.Repeat(ping, 10), textBlock + End()], failDisposal);
+    using var handler = new FakeHandler(Replies(stream));
     using var transport = new HttpClient(handler);
     var updates = new List<ChatResponseUpdate>();
-    async Task Read() {
-      await foreach (var update in new AnthropicInferenceClient(transport, TimeSpan.FromMilliseconds(500))
-          .GetStreamingResponseAsync(State(), History(), Options(), default, isProbe)) updates.Add(update);
-    }
+    Task Read() => CollectAsync(new(transport, probeTimeout, clock), State(), History(), Options(), updates, isProbe: isProbe);
     if (isProbe) {
       var error = await Assert.ThrowsAsync<ProviderOperationException>(Read);
       Assert.Equal(failDisposal ? ProviderFailureKind.Permanent : ProviderFailureKind.Transient, error.FailureKind);
@@ -462,14 +459,11 @@ public sealed class AnthropicInferenceClientTests {
   public async Task ProbeUsefulTextProgressExtendsDeadline() {
     string start = messageStart + Event("content_block_start", """{"index":0,"content_block":{"type":"text","text":""}}""");
     string delta = Event("content_block_delta", """{"index":0,"delta":{"type":"text_delta","text":"x"}}""");
-    var stream = new PacedStream([start, .. Enumerable.Repeat(delta, 10), BlockStop(0) + End()]);
-    using var handler = new FakeHandler([() => new HttpResponseMessage(HttpStatusCode.OK) {
-      Content = new StreamContent(stream) { Headers = { ContentType = new MediaTypeHeaderValue("text/event-stream") } }
-    }]);
+    var clock = new ManualProviderClock();
+    var stream = new PacedStream(clock, [start, .. Enumerable.Repeat(delta, 10), BlockStop(0) + End()]);
+    using var handler = new FakeHandler(Replies(stream));
     using var transport = new HttpClient(handler);
-    var updates = new List<ChatResponseUpdate>();
-    await foreach (var update in new AnthropicInferenceClient(transport, TimeSpan.FromMilliseconds(500))
-        .GetStreamingResponseAsync(State(), History(), Options(), default, isProbe: true)) updates.Add(update);
+    var updates = await CollectAsync(new(transport, probeTimeout, clock), State(), History(), Options(), isProbe: true);
     Assert.Equal(10, updates.SelectMany(update => update.Contents).OfType<TextContent>().Count());
     Assert.Equal(ChatFinishReason.Stop, updates[^1].FinishReason);
     Assert.True(stream.Disposed);
@@ -478,14 +472,11 @@ public sealed class AnthropicInferenceClientTests {
   [Fact]
   public async Task ProbeToolArgumentProgressExtendsDeadlineWithoutDraftConsumer() {
     string start = messageStart + Event("content_block_start", """{"index":0,"content_block":{"type":"tool_use","id":"call","name":"lookup","input":{}}}""");
-    var stream = new PacedStream([start, .. Enumerable.Repeat(ToolDelta(0, " "), 10), ToolDelta(0, "{}") + BlockStop(0) + End("tool_use")]);
-    using var handler = new FakeHandler([() => new HttpResponseMessage(HttpStatusCode.OK) {
-      Content = new StreamContent(stream) { Headers = { ContentType = new MediaTypeHeaderValue("text/event-stream") } }
-    }]);
+    var clock = new ManualProviderClock();
+    var stream = new PacedStream(clock, [start, .. Enumerable.Repeat(ToolDelta(0, " "), 10), ToolDelta(0, "{}") + BlockStop(0) + End("tool_use")]);
+    using var handler = new FakeHandler(Replies(stream));
     using var transport = new HttpClient(handler);
-    var updates = new List<ChatResponseUpdate>();
-    await foreach (var update in new AnthropicInferenceClient(transport, TimeSpan.FromMilliseconds(500))
-        .GetStreamingResponseAsync(State(), History(), Options(), default, isProbe: true)) updates.Add(update);
+    var updates = await CollectAsync(new(transport, probeTimeout, clock), State(), History(), Options(), isProbe: true);
     Assert.Equal(ChatFinishReason.ToolCalls, updates[^1].FinishReason);
     Assert.True(stream.Disposed);
   }
@@ -564,11 +555,12 @@ public sealed class AnthropicInferenceClientTests {
   }
 
   private static async Task<List<ChatResponseUpdate>> CollectAsync(AnthropicInferenceClient client, ProviderState state,
-      ChatMessage[] history, ChatOptions options, List<ChatResponseUpdate>? updates = null, CancellationToken cancellationToken = default) {
+      ChatMessage[] history, ChatOptions options, List<ChatResponseUpdate>? updates = null,
+      bool isProbe = false, CancellationToken cancellationToken = default) {
     updates ??= [];
     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     timeout.CancelAfter(TestTimeout);
-    await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(state, history, options, timeout.Token))
+    await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(state, history, options, timeout.Token, isProbe))
       updates.Add(update);
     return updates;
   }
@@ -612,7 +604,7 @@ public sealed class AnthropicInferenceClientTests {
 
   private static string End(string reason = "end_turn") => Delta(reason) + messageStop;
 
-  private static IEnumerable<Func<HttpResponseMessage>> Replies(params FixtureStream[] streams) => streams.Select<FixtureStream, Func<HttpResponseMessage>>(stream => () =>
+  private static IEnumerable<Func<HttpResponseMessage>> Replies(params Stream[] streams) => streams.Select<Stream, Func<HttpResponseMessage>>(stream => () =>
       new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) {
         Headers = { ContentType = new MediaTypeHeaderValue("text/event-stream") }
       } });
@@ -633,24 +625,24 @@ public sealed class AnthropicInferenceClientTests {
     }
   }
 
-  private sealed class PacedStream(IEnumerable<string> events, bool failDisposal = false) : MemoryStream {
+  private sealed class PacedStream(ManualProviderClock clock, IEnumerable<string> events, bool failDisposal = false) : MemoryStream {
     private readonly Queue<byte[]> chunks = new(events.Select(Encoding.UTF8.GetBytes));
     private byte[]? current;
     private int offset;
     internal bool Disposed { get; private set; }
 
-    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
       if (current is null) {
-        if (chunks.Count == 0) return 0;
-        await Task.Delay(100, cancellationToken);
-        current = chunks.Dequeue();
+        if (!chunks.TryDequeue(out current)) return ValueTask.FromResult(0);
+        clock.Advance(TimeSpan.FromMilliseconds(100));
+        cancellationToken.ThrowIfCancellationRequested();
         offset = 0;
       }
       int count = Math.Min(buffer.Length, current.Length - offset);
       current.AsMemory(offset, count).CopyTo(buffer);
       offset += count;
       if (offset == current.Length) current = null;
-      return count;
+      return ValueTask.FromResult(count);
     }
 
     protected override void Dispose(bool disposing) {

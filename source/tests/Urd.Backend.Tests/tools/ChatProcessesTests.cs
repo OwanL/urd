@@ -48,6 +48,34 @@ public sealed class ChatProcessesTests {
     }
   }
 
+  [Fact]
+  public async Task CancellationJoinsSlowOutputAfterTheShellHasExited() {
+    if (!OperatingSystem.IsWindows())
+      return;
+    await using var chat = new ChatProcesses(new GitBash());
+    var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var releaseOutput = new ManualResetEventSlim();
+    Dictionary<string, string> environment = ShellEnvironment();
+    await using IShellProcess call = chat.StartBash("printf ready; sleep 60", Path.GetTempPath(), environment, _ => {
+      reading.TrySetResult();
+      releaseOutput.Wait(Deadline + Deadline);
+    });
+    try {
+      await reading.Task.WaitAsync(Deadline);
+      Task stopping = call.CancelAsync();
+      // Keep the real output callback in flight past the Windows job termination deadline.
+      Task slowOutput = Task.Delay(TimeSpan.FromSeconds(12));
+      Assert.Same(slowOutput, await Task.WhenAny(stopping, slowOutput));
+      releaseOutput.Set();
+      await stopping.WaitAsync(Deadline);
+    } finally {
+      releaseOutput.Set();
+    }
+
+    await using IShellProcess next = chat.StartBash("exit 0", Path.GetTempPath(), environment, _ => { });
+    Assert.Equal(0, await next.WaitForExitAsync().WaitAsync(Deadline));
+  }
+
   private static Dictionary<string, string> ShellEnvironment() => Environment.GetEnvironmentVariables()
       .Cast<DictionaryEntry>()
       .Where(entry => !((string)entry.Key).StartsWith('=') && (string)entry.Key is not "BASH_ENV" and not "ENV")

@@ -12,6 +12,7 @@ internal sealed class ShellProcess : IShellProcess {
   private Task? cancellation;
   private bool keepBackgroundProcesses;
   private bool reclaimed;
+  private volatile bool jobDrained;
 
   internal ShellProcess(SafeFileHandle job, SafeFileHandle process, SafeFileHandle output,
       Action<ReadOnlyMemory<byte>> receiveOutput) {
@@ -86,7 +87,14 @@ internal sealed class ShellProcess : IShellProcess {
     }
     bool jobEmpty = failures.Count == 0;
     try {
-      await completion.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+      if (jobEmpty) {
+        // Termination is confirmed. Join the final output callback before its owner disposes
+        // the buffer; a slow reader is not evidence of a surviving process.
+        jobDrained = true;
+        await completion.ConfigureAwait(false);
+      } else {
+        await completion.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+      }
     } catch (Exception failure) {
       failures.Add(failure);
     }
@@ -117,15 +125,15 @@ internal sealed class ShellProcess : IShellProcess {
       try {
         using var stream = new FileStream(output, FileAccess.Read, 1, isAsync: false);
         byte[] buffer = new byte[4096];
-        int? exitCode = null;
-        do {
-          exitCode = WindowsShell.ExitCode(process);
+        while (true) {
+          bool finalRead = jobDrained;
+          int? exitCode = WindowsShell.ExitCode(process);
           // Drain only this snapshot. A child continually writing cannot postpone shell completion.
           DrainAvailableOutput(stream, WindowsShell.AvailableOutput(output), buffer, receiveOutput);
-          if (exitCode is null)
-            await Task.Delay(10).ConfigureAwait(false);
-        } while (exitCode is null);
-        return exitCode;
+          if (exitCode is not null || finalRead)
+            return exitCode;
+          await Task.Delay(10).ConfigureAwait(false);
+        }
       } catch (Exception failure) {
         try {
           WindowsShell.Terminate(job);

@@ -4,6 +4,7 @@ import type { ProviderConnection } from "../ProviderConnection.ts";
 import { errorMessage } from "../../http/ErrorMessages.ts";
 import { ModelOptions } from "./ModelOptions.ts";
 import type { ModelOption } from "./ModelOptions.ts";
+import { sortModelPickerOptions } from "./ModelPickerOrder.ts";
 
 export interface ModelOptionsState {
   options: ModelOption[];
@@ -120,10 +121,13 @@ export function replaceProviderOptions(
   const successfulIds = new Set(successfulProviderIds);
   const currentByProvider = groupOptions(current);
   const replacementByProvider = groupOptions(replacements);
-  return providers.flatMap(({ id }) =>
-    successfulIds.has(id)
-      ? (replacementByProvider.get(id) ?? [])
-      : (currentByProvider.get(id) ?? []),
+  // The workspace uses the first published option only when no saved choice resolves.
+  return sortModelPickerOptions(
+    providers.flatMap(({ id }) =>
+      successfulIds.has(id)
+        ? (replacementByProvider.get(id) ?? [])
+        : (currentByProvider.get(id) ?? []),
+    ),
   );
 }
 

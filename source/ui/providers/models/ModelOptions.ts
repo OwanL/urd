@@ -10,7 +10,7 @@ import {
   type ReasoningEffort,
 } from "./ReasoningEfforts.ts";
 
-export interface ModelOption {
+export interface ModelPickerOption {
   key: string;
   connectionId: string;
   modelId: string;
@@ -21,7 +21,13 @@ export interface ModelOption {
   cachePrice?: number | null;
   priceSource: string | null;
   priceCapturedAt: string | null;
-  supportsImages: boolean;
+  supportsImages: boolean | null;
+  releaseDate?: string | null;
+  modelSeries?: string | null;
+  canonicalModelId?: string | null;
+}
+
+export interface ModelOption extends ModelPickerOption {
   selection: LlmSelection;
   // Undefined leaves the full picker available; an empty list means no supported effort.
   reasoningEfforts?: readonly ReasoningEffort[];
@@ -117,7 +123,7 @@ function mapModels(
       ? copilotReasoningEfforts(modelApi, model.reasoningEfforts)
       : undefined;
     const modelSettings = settingsByModel.get(model.id);
-    const supportsImages = modelSettings?.supportsImages ?? true;
+    const supportsImages = modelSettings?.supportsImages ?? model.supportsImages ?? null;
     options.push({
       key: `${connection.id}/${model.id}`,
       connectionId: connection.id,
@@ -130,6 +136,9 @@ function mapModels(
       priceSource: model.price?.source ?? null,
       priceCapturedAt: model.price?.capturedAt ?? null,
       supportsImages,
+      releaseDate: model.releaseDate ?? null,
+      modelSeries: model.modelSeries ?? null,
+      canonicalModelId: model.canonicalModelId ?? null,
       selection: {
         connection,
         modelId: model.id,
@@ -137,7 +146,7 @@ function mapModels(
           modelSettings && modelSettings.familyExplicit !== false
             ? modelSettings.family
             : (model.family ?? "other"),
-        supportsImages,
+        supportsImages: supportsImages ?? true,
         contextWindow: modelSettings?.contextWindow ?? model.contextWindow ?? null,
         reasoningEffort: preferredReasoningEffort(reasoningEfforts, null),
         ...(modelApi == null ? {} : { modelApi }),

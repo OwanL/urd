@@ -1,7 +1,7 @@
 import type { LlmApi } from "./ProviderConnection.ts";
 import type { ModelFamily } from "./ModelSettings.ts";
 
-// Provider-supplied catalog metadata with optional reference API pricing.
+// Provider catalog metadata with optional reference pricing and Models.dev enrichment.
 export interface ProviderModel {
   readonly id: string;
   readonly name: string;
@@ -10,6 +10,10 @@ export interface ProviderModel {
   readonly reasoningEfforts?: readonly string[] | null;
   readonly price?: ProviderModelPrice | null;
   readonly family?: ModelFamily | null;
+  readonly releaseDate?: string | null;
+  readonly modelSeries?: string | null;
+  readonly canonicalModelId?: string | null;
+  readonly supportsImages?: boolean | null;
 }
 
 // Reference API rates, not Copilot subscription billing.

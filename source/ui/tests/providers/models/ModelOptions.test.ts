@@ -182,12 +182,17 @@ void test("catalog identity defaults and explicit settings are matched without m
           name: "GPT configured",
           contextWindow: 32_768,
           family: "openAI" as const,
+          supportsImages: false,
+          releaseDate: "2026-09",
+          modelSeries: "gpt",
+          canonicalModelId: "openai/gpt-configured",
         }),
         Object.freeze({
           id: "claude-default",
           name: "Claude default",
           contextWindow: 64_000,
           family: "anthropic" as const,
+          supportsImages: true,
         }),
         Object.freeze({
           id: "gpt-unconfigured",
@@ -195,6 +200,8 @@ void test("catalog identity defaults and explicit settings are matched without m
           contextWindow: null,
           family: "openAI" as const,
         }),
+        { id: "text-only", name: "Text only", supportsImages: false },
+        { id: "vision", name: "Vision", supportsImages: true },
       ]),
     }),
     getModelSettings: async () => records,
@@ -202,17 +209,24 @@ void test("catalog identity defaults and explicit settings are matched without m
 
   const result = await models.readCached(new AbortController().signal);
   assert.deepEqual(
-    result.options?.map(({ selection }) => [
+    result.options?.map(({ supportsImages, selection }) => [
       selection.family,
+      supportsImages,
       selection.supportsImages,
       selection.contextWindow,
     ]),
     [
-      ["anthropic", true, 16_384],
-      ["anthropic", false, 64_000],
-      ["openAI", true, null],
+      ["anthropic", true, true, 16_384],
+      ["anthropic", false, false, 64_000],
+      ["openAI", null, true, null],
+      ["other", false, false, null],
+      ["other", true, true, null],
     ],
   );
+  const option = result.options?.[0];
+  assert.equal(option?.releaseDate, "2026-09");
+  assert.equal(option?.modelSeries, "gpt");
+  assert.equal(option?.canonicalModelId, "openai/gpt-configured");
   assert.equal(result.options?.[0]?.selection.connection, connection);
   assert.equal(Object.isFrozen(connection), true);
   assert.equal(Object.isFrozen(settings[0]), true);

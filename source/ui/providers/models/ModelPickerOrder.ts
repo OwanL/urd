@@ -1,87 +1,88 @@
-import type { ModelPickerOption } from "./ModelPicker.tsx";
-
-interface ModelGeneration {
-  readonly family: string;
-  readonly major: number;
-  readonly minor: number;
-  readonly patch: number;
-}
-
-interface RankedGeneration {
-  readonly rank: number;
-  readonly generation: ModelGeneration;
-}
+import type { ModelPickerOption } from "./ModelOptions.ts";
 
 const identityOrder = new Intl.Collator("en");
 
-export function sortModelPickerOptions(models: readonly ModelPickerOption[]): ModelPickerOption[] {
-  const baseline = [...models].sort(
-    (left, right) => outputPrice(right) - outputPrice(left) || compareIdentity(left, right),
-  );
-  const families = new Map<string, RankedGeneration[]>();
-  const independent: number[] = [];
-  for (const [rank, model] of baseline.entries()) {
-    const generation = modelGeneration(model);
-    if (!generation) {
-      independent.push(rank);
-      continue;
-    }
-    const family = families.get(generation.family);
-    if (family) family.push({ rank, generation });
-    else families.set(generation.family, [{ rank, generation }]);
-  }
-
-  // Each family is a chain, so every option at a newer generation must be emitted
-  // before any older one becomes eligible. Equal generations retain baseline order.
-  const nextRanks: number[] = [];
-  const eligible: number[] = [];
-  addChain(independent, nextRanks, eligible);
-  for (const family of families.values()) {
-    family.sort(
+export function sortModelPickerOptions<T extends ModelPickerOption>(models: readonly T[]): T[] {
+  return models
+    .map((model) => ({ model, date: releaseDay(model.releaseDate) ?? "" }))
+    .sort(
       (left, right) =>
-        compareGeneration(right.generation, left.generation) || left.rank - right.rank,
-    );
-    addChain(
-      family.map(({ rank }) => rank),
-      nextRanks,
-      eligible,
-    );
-  }
-
-  // The heap contains only chain heads. Always emit the best baseline rank that
-  // is eligible now; even an unpriced newer model can hold back a priced sibling.
-  eligible.sort((left, right) => left - right);
-  const ordered: ModelPickerOption[] = [];
-  while (eligible.length) {
-    const rank = eligible[0]!;
-    ordered.push(baseline[rank]!);
-    const next = nextRanks[rank];
-    if (next !== undefined) replaceHeapHead(eligible, next);
-    else if (eligible.length > 1) replaceHeapHead(eligible, eligible.pop()!);
-    else eligible.pop();
-  }
-  return ordered;
+        (left.date < right.date ? 1 : left.date > right.date ? -1 : 0) ||
+        outputPrice(right.model) - outputPrice(left.model) ||
+        compareIdentity(left.model, right.model),
+    )
+    .map(({ model }) => model);
 }
 
-function addChain(ranks: number[], nextRanks: number[], eligible: number[]) {
-  const head = ranks[0];
-  if (head === undefined) return;
-  eligible.push(head);
-  for (let index = 1; index < ranks.length; index++) {
-    nextRanks[ranks[index - 1]!] = ranks[index]!;
-  }
+interface LineageReleases {
+  newestDay: string;
+  endByVersion: Map<string, string>;
 }
 
-function replaceHeapHead(heap: number[], rank: number) {
-  let parent = 0;
-  for (let child = 1; child < heap.length; child = parent * 2 + 1) {
-    const sibling = child + 1;
-    if (sibling < heap.length && heap[sibling]! < heap[child]!) child = sibling;
-    if (rank <= heap[child]!) break;
-    heap[parent] = heap[child]!;
-    parent = child;
+// Only visible models can displace an older option; user-hidden rows are handled separately.
+export function olderModelKeys(
+  models: readonly ModelPickerOption[],
+  selectedKey: string | null,
+): Set<string> {
+  const lineages = new Map<string, LineageReleases>();
+  const candidates: { key: string; lineage: LineageReleases; version: string }[] = [];
+  for (const model of models) {
+    const identity = lineageIdentity(model);
+    const day = releaseDay(model.releaseDate);
+    if (!identity || !day) continue;
+    let lineage = lineages.get(identity.lineage);
+    if (!lineage) {
+      lineage = { newestDay: day, endByVersion: new Map() };
+      lineages.set(identity.lineage, lineage);
+    }
+    if (day > lineage.newestDay) lineage.newestDay = day;
+    // A release may have multiple provider rows or overlap another within the same month.
+    const end = model.releaseDate?.length === 7 ? `${model.releaseDate}-31` : day;
+    if (end > (lineage.endByVersion.get(identity.version) ?? ""))
+      lineage.endByVersion.set(identity.version, end);
+    candidates.push({ key: model.key, lineage, version: identity.version });
   }
-  heap[parent] = rank;
+  const older = new Set<string>();
+  for (const { key, lineage, version } of candidates) {
+    if (key !== selectedKey && lineage.newestDay > lineage.endByVersion.get(version)!)
+      older.add(key);
+  }
+  return older;
+}
+
+function lineageIdentity(model: ModelPickerOption) {
+  const id = model.canonicalModelId?.toLowerCase();
+  const series = model.modelSeries?.trim().toLowerCase();
+  if (!id || !series) return null;
+  const [maker, slug, extra] = id.split("/");
+  if (!maker || !slug || extra !== undefined) return null;
+
+  const normalize = (value: string) =>
+    maker === "anthropic"
+      ? value.replace(/^(claude(?:-[a-z]+)*-\d{1,2})-(\d{1,2})(?=-|$)/, "$1.$2")
+      : value;
+  const canonicalSlug = normalize(slug);
+  const rawId = model.modelId.toLowerCase();
+  const rowSlug = normalize(rawId.startsWith(`${maker}/`) ? rawId.slice(maker.length + 1) : rawId);
+  // Never strip a size, snapshot or variant. Ollama's cloud transport suffix is not a variant.
+  if (rowSlug !== canonicalSlug && rowSlug.replace(/[:-]cloud$/, "") !== canonicalSlug) return null;
+
+  const match = /^([a-z]+(?:-[a-z]+)*-?)([1-9]\d?(?:\.\d{1,2}){0,2})(-[a-z]+(?:-[a-z]+)*)?$/.exec(
+    canonicalSlug,
+  );
+  if (!match) return null;
+  const [, prefix, version, suffix = ""] = match;
+  return {
+    lineage: JSON.stringify([maker, series, prefix, suffix]),
+    version: version!.replace(/(?:\.0)+$/, ""),
+  };
+}
+
+function releaseDay(date: string | null | undefined): string | null {
+  if (!date || date.startsWith("0000-") || !/^\d{4}-\d{2}(?:-\d{2})?$/.test(date)) return null;
+  const day = date.length === 7 ? `${date}-01` : date;
+  const parsed = new Date(`${day}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(day) ? day : null;
 }
 
 function outputPrice(model: ModelPickerOption): number {
@@ -101,43 +102,4 @@ function compareIdentity(left: ModelPickerOption, right: ModelPickerOption): num
 function compareText(left: string, right: string): number {
   if (left === right) return 0;
   return identityOrder.compare(left, right) || (left < right ? -1 : 1);
-}
-
-function modelGeneration(model: ModelPickerOption): ModelGeneration | null {
-  const id = parseGeneration(model.modelId.replace(/^[\w-]+\//, ""));
-  const label = parseGeneration(model.modelLabel);
-  if (
-    id &&
-    label &&
-    ((!id.family.endsWith(` ${label.family}`) && id.family !== label.family) ||
-      compareGeneration(id, label) !== 0)
-  )
-    return null;
-  return id ?? label;
-}
-
-function parseGeneration(name: string): ModelGeneration | null {
-  const normalized = name
-    .trim()
-    .toLowerCase()
-    .replace(/[ -](?:20\d{6}|20\d{2}-\d{2}-\d{2})$/, "")
-    // Anthropic IDs also spell a dotted minor with a hyphen: claude-sonnet-4-6.
-    .replace(/^(claude(?:[ -]+[a-z]+)*[ -]*\d{1,2})-(\d{1,2})(?=[ -]|$)/, "$1.$2");
-  const match =
-    /^([a-z]+(?:[ -]+[a-z]+)*)[ -]*([1-9]\d?)(?:\.(\d{1,2}))?(?:\.(\d{1,2}))?(?:[ -]*([a-z]{2,}(?:[ -]+[a-z]+)*))?$/.exec(
-      normalized,
-    );
-  if (!match) return null;
-  const [, prefix, major, minor = "0", patch = "0", suffix = ""] = match;
-  const family = `${prefix} ${suffix}`.trim().replace(/[ -]+/g, " ");
-  return {
-    family,
-    major: Number(major),
-    minor: Number(minor),
-    patch: Number(patch),
-  };
-}
-
-function compareGeneration(left: ModelGeneration, right: ModelGeneration): number {
-  return left.major - right.major || left.minor - right.minor || left.patch - right.patch;
 }

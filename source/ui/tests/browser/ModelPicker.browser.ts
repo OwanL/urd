@@ -133,6 +133,47 @@ void test("keeps providers in compact, bounded rows on a narrow screen", async (
   assert.equal(await selection().textContent(), "two/model-c");
 });
 
+void test("orders latest model releases and reveals older versions for selection", async () => {
+  await page.goto(url("?model-history"));
+  await trigger().click();
+
+  const latest = model(/GPT-5\.2 Luna, OpenAI/);
+  const older = model(/GPT-5\.1 Luna, OpenAI/);
+  const olderDisclosure = page.getByRole("button", { name: "Older versions (1)" });
+  assert.equal(await page.getByRole("option").count(), 5);
+  assert.equal(
+    await page.getByRole("option").first().getAttribute("aria-label"),
+    await latest.getAttribute("aria-label"),
+  );
+  assert.equal(await older.count(), 0);
+  assert.equal(await olderDisclosure.getAttribute("aria-expanded"), "false");
+
+  await search().fill("gpt-5.1-luna");
+  assert.equal(await page.getByRole("option").count(), 1);
+  assert.equal(await older.isVisible(), true);
+  assert.equal(await olderDisclosure.count(), 0);
+  await search().fill("");
+  assert.equal(await older.count(), 0);
+
+  await search().press("Tab");
+  assert.equal(await focused(olderDisclosure), true);
+  await olderDisclosure.press("Enter");
+  assert.equal(await olderDisclosure.getAttribute("aria-expanded"), "true");
+  assert.equal(await focused(search()), true);
+  assert.equal(await older.getAttribute("aria-selected"), "false");
+  assert.equal(
+    await search().getAttribute("aria-activedescendant"),
+    await older.getAttribute("id"),
+  );
+  await search().press("Enter");
+  assert.equal(await selection().textContent(), "openai/gpt-5.1-luna");
+
+  await page.getByRole("button", { name: "Model: GPT-5.1 Luna" }).click();
+  assert.equal(await older.isVisible(), true);
+  assert.equal(await older.getAttribute("aria-selected"), "true");
+  assert.equal(await olderDisclosure.count(), 0);
+});
+
 void test("searches model label, raw ID and provider without unintended selection", async () => {
   await page.goto(url());
   await trigger().click();

@@ -1,11 +1,11 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import "../../base.css";
-import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
+import { ModelPicker, type ModelPickerOption } from "../../providers/models/ModelPicker.tsx";
 import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
 import { PreferencesContext, usePreferences } from "../../preferences/usePreferences.ts";
 
-const models = [
+const models: ModelPickerOption[] = [
   {
     key: "one/model-a",
     connectionId: "one",
@@ -58,6 +58,41 @@ const models = [
 ];
 
 const params = new URLSearchParams(window.location.search);
+
+if (params.has("model-history")) {
+  models.push(
+    {
+      key: "openai/gpt-5.1-luna",
+      connectionId: "openai",
+      modelId: "gpt-5.1-luna",
+      modelLabel: "GPT-5.1 Luna",
+      providerLabel: "OpenAI",
+      inputPrice: 1,
+      outputPrice: 5,
+      priceSource: "Fixture rates",
+      priceCapturedAt: "2026-11-28T00:00:00Z",
+      supportsImages: true,
+      releaseDate: "2026-10-01",
+      canonicalModelId: "openai/gpt-5.1-luna",
+      modelSeries: "openai/gpt-5-luna",
+    },
+    {
+      key: "openai/gpt-5.2-luna",
+      connectionId: "openai",
+      modelId: "gpt-5.2-luna",
+      modelLabel: "GPT-5.2 Luna",
+      providerLabel: "OpenAI",
+      inputPrice: 1,
+      outputPrice: 5,
+      priceSource: "Fixture rates",
+      priceCapturedAt: "2026-11-28T00:00:00Z",
+      supportsImages: true,
+      releaseDate: "2026-11-01",
+      canonicalModelId: "openai/gpt-5.2-luna",
+      modelSeries: "openai/gpt-5-luna",
+    },
+  );
+}
 
 if (params.has("many-models")) {
   models.push(

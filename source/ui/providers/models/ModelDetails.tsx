@@ -1,4 +1,4 @@
-import type { ModelPickerOption } from "./ModelPicker.tsx";
+import type { ModelPickerOption } from "./ModelOptions.ts";
 
 const priceFormat = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -40,7 +40,7 @@ export function ModelDetails({ model }: { model: ModelPickerOption }) {
       </div>
       <div>
         <dt>Images</dt>
-        <dd>{model.supportsImages ? "Yes" : "No"}</dd>
+        <dd>{model.supportsImages == null ? "Unknown" : model.supportsImages ? "Yes" : "No"}</dd>
       </div>
     </dl>
   );

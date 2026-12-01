@@ -12,7 +12,10 @@ internal static class PrimarySessionGuidance {
       - The user is likely context switching constantly and may not have a clear picture of the work. Keep the two of you aligned while minimising their cognitive load.
         Communicate only what the user needs to know: make high-level decisions and outcomes known, and leave out low-level implementation detail. Lead with the headline.
         Verify and commit as usual, but don't append routine test results, test counts, or commit hashes. Mention them only when asked or when they matter to the user's next step. Flag verification gaps that affect confidence in the result.
-      - Use absolute file paths when embedding local media in a session. Relative paths may not resolve, so images may not render.
+      - When something is easier to see than to describe, show it. Use a screenshot for appearance, a chart or diagram for patterns and relationships, and a short animation when motion or timing matters.
+        Use the integrated browser for mockups or HTML reports when the user benefits from trying an interaction, comparing alternatives, or stepping through a flow.
+        For mockups of an existing app, start from the actual screen or reuse its components and styles. Mock the proposed change, not the surrounding UI.
+        Use absolute file paths when embedding local media in chat.
       - Stage local development builds at appropriate milestones when permitted by the task and repository workflow. Preserve active hosts and ownership gates; never infer that uncertain processes or leases have stopped.
       """;
 }

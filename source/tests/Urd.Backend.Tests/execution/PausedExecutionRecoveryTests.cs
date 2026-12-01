@@ -130,6 +130,29 @@ public sealed class PausedExecutionRecoveryTests {
   }
 
   [Fact]
+  public async Task AChildCancelledDuringRejoinIsCancelledInTheParentsToolResult() {
+    var streaming = Signal();
+    var release = Signal();
+    try {
+      await WithPausedTreeAsync(async tree => {
+        await tree.ResumeAsync();
+        await streaming.Task.WaitAsync(TestTimeout);
+        StoredExecution run = Assert.Single(StoredExecutions.Read(tree.Database), run => run.SessionId != tree.Primary.Id);
+        SubagentSession child = Assert.IsType<SubagentSession>(await tree.Manager.Registry.FindOpenAsync(run.SessionId));
+        Assert.Equal(StopStatus.Requested, (await child.RequestStopAsync(run.ExecutionId)).Status);
+        Assert.Equal(ExecutionOutcome.Completed, (await tree.FinishAsync()).Outcome);
+        Assert.Equal(ExecutionOutcome.Cancelled,
+            Assert.Single(StoredExecutions.Read(tree.Database), saved => saved.ExecutionId == run.ExecutionId).Outcome);
+        StoredTool result = Assert.Single(StoredTools.Read(tree.Database), tool => tool.CallId == "first-child");
+        Assert.Equal(ExecutionOutcome.Cancelled, result.Outcome);
+        Assert.Contains("The subagent task was cancelled.", result.ResultJson, StringComparison.Ordinal);
+      }, recoveredReport: token => Paused(streaming, release, token));
+    } finally {
+      release.TrySetResult();
+    }
+  }
+
+  [Fact]
   public Task ARecoveredChildReportUsesTheSameOutputCapAndSpillAsALiveTool() {
     string oversized = new('r', ToolOutputLimits.MaxBytes + 4096);
     return WithPausedTreeAsync(async tree => {

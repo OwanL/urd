@@ -126,7 +126,8 @@ internal sealed class SessionToolExecution {
     if (report is null)
       return;
     ToolOutput output = await ToolOutputLimit.ApplyAsync(SubagentTool.FormatReport(report));
-    var result = new LlmToolResult(call.CallId, output.IsError ? ExecutionOutcome.Failed : ExecutionOutcome.Completed, output);
+    ExecutionOutcome outcome = output.IsError ? ExecutionOutcome.Failed : ExecutionOutcome.Completed;
+    var result = new LlmToolResult(call.CallId, report.Cancelled ? ExecutionOutcome.Cancelled : outcome, output);
     if (!await recorder.CompleteToolAsync(call.RequestId, result))
       throw new InvalidOperationException("The recovered subagent report could not be saved.");
   }

@@ -1,6 +1,6 @@
 # Folded work in the transcript
 
-For a closer study of how the Codex VS Code extension changes a turn when its answer starts, see [A turn, live and finished](codex-turn.md).
+Start with [Reviewing a turn in Urd](turn-review.md) for the refined, interactive proposal. For the Codex VS Code reference, see [A turn, live and finished](codex-turn.md).
 
 Two projections of the same simulated Urd conversation. **Fold all work** keeps each prompt and answer adjacent to one disclosure. **Keep updates** can also show a discovery in the conversation, with the surrounding work folded in chronological order.
 

@@ -22,8 +22,14 @@ request retry policies.
 
 ### Send-attempt and result recording
 
-Admission does not place input in the transcript or prove provider contact. Accepted input stays
-pending through model/client/context preparation. Just before
+Admission does not place input in the transcript or prove provider contact. The request claim
+captures its assigned input, eligible history and compaction boundary in one transaction. The
+owning driver builds model messages from that capture, including reading and verifying images,
+without holding the database or session lock. New input cannot change the captured request, and
+Stop can interrupt preparation without sending a partial request. Compaction uses the same
+capture when reading history; it rechecks the execution before using the result or saving a summary.
+
+Accepted input stays pending through model/client/context preparation. Just before
 `IChatClient.GetStreamingResponseAsync`, the guarded main-request transaction saves the local
 attempted marker, places assigned inputs and activates any new [context snapshot](context.md). If
 that commit fails, do not contact the provider; fence continuation. After a committed attempt, keep

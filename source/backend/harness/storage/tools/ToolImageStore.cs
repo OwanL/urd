@@ -6,10 +6,12 @@ namespace Urd.Core.Storage;
 // Immutable, content-addressed image bytes owned by one database.
 internal sealed class ToolImageStore {
   private readonly string directory;
+  private readonly Action<ToolImageReference>? beforeRead;
 
-  internal ToolImageStore(string directory) {
+  internal ToolImageStore(string directory, Action<ToolImageReference>? beforeRead = null) {
     ArgumentException.ThrowIfNullOrWhiteSpace(directory);
     this.directory = Path.GetFullPath(directory);
+    this.beforeRead = beforeRead;
   }
 
   internal ToolImageReference Save(DataContent image) {
@@ -55,6 +57,7 @@ internal sealed class ToolImageStore {
   internal DataContent Read(ToolImageReference reference) {
     ArgumentNullException.ThrowIfNull(reference);
     string path = GetPath(reference);
+    beforeRead?.Invoke(reference);
     EnsureRegularFile(path);
     if (new FileInfo(path).Length != reference.ByteLength)
       throw new InvalidDataException("Stored tool image length does not match its reference.");

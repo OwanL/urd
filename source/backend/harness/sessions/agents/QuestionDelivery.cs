@@ -58,7 +58,7 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
     }
 
     var run = new ExecutionIdentity(session.Id, Guid.NewGuid(), session.HistoryRevision);
-    LlmRequest firstRequest;
+    ClaimedLlmRequest firstRequest;
     try {
       firstRequest = session.WriteToStore(() => store.Executions.StartQuestionRun(run, requestId, question, selection));
     } catch {
@@ -72,15 +72,15 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
   }
 
   // Caller holds the session lock; the driver publishes after updating its waiting state.
-  internal LlmRequest? CreateNextRequest(ExecutionIdentity identity) {
+  internal ClaimedLlmRequest? ClaimNextRequest(ExecutionIdentity identity) {
     if (!session.CanRecordExecution(identity))
       return null;
 
     Guid requestId = Guid.NewGuid();
     QuestionPresentation? question = agentQuestions?.Present(session.Id, requestId);
-    LlmRequest? next = null;
+    ClaimedLlmRequest? next = null;
     try {
-      next = store.Executions.CreateNextRequest(identity, requestId, question);
+      next = store.Executions.ClaimNextRequest(identity, requestId, question);
       return next;
     } finally {
       if (next is null && question is not null)

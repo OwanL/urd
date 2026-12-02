@@ -22,7 +22,7 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
 
   // Caller holds the session lock; the start signal is released after admission unlocks.
   internal TaskCompletionSource Register(Guid executionId, LlmSelection selection,
-      ManualCompactionRequest? compaction = null, LlmRequest? firstRequest = null, string? compactionSkipReason = null,
+      ManualCompactionRequest? compaction = null, ClaimedLlmRequest? firstRequest = null, string? compactionSkipReason = null,
       bool recovering = false) {
     var executionStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var identity = new ExecutionIdentity(session.Id, executionId, session.HistoryRevision);

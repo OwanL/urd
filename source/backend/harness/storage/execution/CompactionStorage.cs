@@ -6,14 +6,18 @@ using Urd.Core.Sessions;
 namespace Urd.Core.Storage;
 
 // Successful summaries and their transcript markers commit together; failures leave no boundary.
-internal sealed class CompactionStorage(Database database, ToolResultCodec toolResults) {
+internal sealed class CompactionStorage(Database database, ToolResultCodec toolResults, UserImageStorage userImages) {
   // Queue receipts are process-local. Use the database gate so a Continue or a compaction
   // on any session cannot claim the same ID while a queued or discarded receipt is readable.
   private readonly HashSet<Guid> reservedQueueIds = [];
 
   internal ModelHistory ReadContext(Guid sessionId, long revision, Guid? runId = null, Guid? requestId = null) =>
-      database.Read(transaction => new LlmContextReader(database, toolResults)
-          .ReadContext(transaction, sessionId, revision, runId, requestId));
+      CaptureContext(sessionId, revision, runId, requestId)(CancellationToken.None);
+
+  internal Func<CancellationToken, ModelHistory> CaptureContext(Guid sessionId, long revision,
+      Guid? runId = null, Guid? requestId = null) => database.Read(transaction =>
+          new LlmContextReader(database, toolResults, userImages)
+              .Capture(transaction, sessionId, revision, runId, requestId).Prepare);
 
   // Keep inputs until their completion is summarized, including results not yet claimed.
   // Completions precede every safe cut within their receiving request; only later requests retain them.
@@ -145,8 +149,8 @@ internal sealed class CompactionStorage(Database database, ToolResultCodec toolR
         throw new UserMessageConflictException(submission.OperationId);
       int insertedCompactionRunCount = database.Execute(transaction, """
         INSERT INTO execution_runs (session_id, run_id, history_revision, kind, llm_selection_json,
-            compaction_focus, working_started_at)
-        SELECT s.session_id, $run, s.history_revision, $kind, $selection, $focus, $started FROM sessions s
+            compaction_focus, working_started_at, working_ms)
+        SELECT s.session_id, $run, s.history_revision, $kind, $selection, $focus, $started, 0 FROM sessions s
         WHERE s.session_id = $session AND s.history_revision = $revision AND $accepting = 1
             AND NOT EXISTS (SELECT 1 FROM execution_runs r
                 WHERE r.session_id = $session AND r.outcome IS NULL AND r.queued_after_compaction IS NULL);

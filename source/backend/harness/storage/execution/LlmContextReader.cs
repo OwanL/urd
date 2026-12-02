@@ -13,21 +13,32 @@ namespace Urd.Core.Storage;
 
 // Execution owns context eligibility: never-attempted history is excluded, while the
 // current claim is included to prepare its send. Only accepted continuations can omit a tail.
-internal sealed class LlmContextReader(Database database, ToolResultCodec toolResults) {
+internal sealed class LlmContextReader(Database database, ToolResultCodec toolResults, UserImageStorage? userImages = null) {
   internal ReadOnlyCollection<ChatMessage> Read(SqliteTransaction transaction, Guid sessionId,
       Guid executionId, long historyRevision, Guid requestId) =>
       ReadContext(transaction, sessionId, historyRevision, executionId, requestId).ReadMessages().ToList().AsReadOnly();
 
   internal ModelHistory ReadContext(SqliteTransaction transaction, Guid sessionId,
-      long historyRevision, Guid? executionId = null, Guid? requestId = null) {
+      long historyRevision, Guid? executionId = null, Guid? requestId = null) =>
+      Capture(transaction, sessionId, historyRevision, executionId, requestId).Prepare(CancellationToken.None);
+
+  // Copy the exact ordered rows, cut and image metadata in the caller's transaction. The loader
+  // owns no transaction, and does not requery mutable history when it builds model messages.
+  internal (Guid? CompactionId, Func<CancellationToken, ModelHistory> Prepare) Capture(SqliteTransaction transaction,
+      Guid sessionId, long historyRevision, Guid? executionId, Guid? requestId) {
     SavedHistoryCompaction? boundary = CompactionStorage.ReadLatest(database, transaction, sessionId, historyRevision);
-    return ReadContext(transaction, sessionId, historyRevision, executionId, requestId,
-        boundary?.FirstRetainedMessageLocation, boundary);
+    HistoryMessageLocation? firstRetained = boundary?.FirstRetainedMessageLocation;
+    List<ContextRow> rows = ReadRows(transaction, sessionId, historyRevision, executionId, requestId, firstRetained);
+    var (imageReferences, files) = CaptureUserImages(transaction, sessionId, rows, firstRetained);
+    UsageRow? usage = requestId is Guid current
+        ? ReadUsageRow(transaction, sessionId, historyRevision, current, boundary?.Id) : null;
+    ToolResultCodec results = toolResults;
+    return (boundary?.Id, cancellation => Prepare(rows, boundary, usage, imageReferences, files, results, cancellation));
   }
 
-  private ModelHistory ReadContext(SqliteTransaction transaction, Guid sessionId, long historyRevision,
-      Guid? executionId, Guid? requestId, HistoryMessageLocation? firstRetained, SavedHistoryCompaction? boundary) {
-    using SqliteCommand read = database.Command(transaction, $"""
+  private List<ContextRow> ReadRows(SqliteTransaction transaction, Guid sessionId, long historyRevision,
+      Guid? executionId, Guid? requestId, HistoryMessageLocation? firstRetained) =>
+      database.Query(transaction, $"""
       WITH requests AS (
           SELECT r.ordinal AS run_ordinal, q.request_index, q.request_id, q.usage_json, q.compaction_id,
               1 AS include_response,
@@ -89,16 +100,56 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
           q.usage_json, q.compaction_id, q.omit_assistant, c.image_ids_json
       FROM contents c JOIN requests q ON q.request_id = c.request_id
       ORDER BY c.run_ordinal, c.request_index, c.kind, c.content_index;
-      """,
+      """, reader => new ContextRow(reader.Guid("request_id"), (ContextRowKind)reader.Int("kind"),
+          reader.IsDBNull(reader.GetOrdinal("text_utf8")) ? null : (byte[])reader.GetValue(reader.GetOrdinal("text_utf8")),
+          reader.NullableString("call_id"), reader.NullableString("name"), reader.NullableString("json"),
+          reader.NullableInt("background") == 1, reader.NullableGuid("origin_request_id"),
+          (ExecutionOutcome?)reader.NullableInt("outcome"), (InputProvenance?)reader.NullableInt("input_provenance"),
+          reader.NullableGuid("question_id"), reader.Long("run_ordinal"), reader.Int("request_index"),
+          reader.NullableString("usage_json"), reader.NullableGuid("compaction_id"), reader.Bool("omit_assistant"),
+          reader.NullableString("image_ids_json")),
         ("$session", sessionId), ("$run", executionId), ("$revision", historyRevision), ("$request", requestId),
         ("$continuation", (int)ExecutionRunKind.Continuation),
         ("$cutRun", firstRetained?.ExecutionOrdinal ?? -1),
         ("$cutRequest", firstRetained?.RequestIndexInExecution ?? 0));
-    using SqliteDataReader reader = read.ExecuteReader();
+
+  private (Dictionary<Guid, ToolImageReference?> References, Func<ToolImageReference, DataContent>? Load) CaptureUserImages(
+      SqliteTransaction transaction, Guid sessionId, List<ContextRow> rows, HistoryMessageLocation? cut) {
+    var references = new Dictionary<Guid, ToolImageReference?>();
+    UserImageStorage? images = userImages;
+    Guid? request = null;
+    int indexInRequest = 0;
+    for (int index = 0; index < rows.Count; index++) {
+      ContextRow row = rows[index];
+      if (request != row.RequestId) {
+        request = row.RequestId;
+        indexInRequest = 0;
+      }
+      // Completions and inputs each add one message before the grouped assistant and tool result messages.
+      if (row.Kind is not (ContextRowKind.ToolCompletion or ContextRowKind.User))
+        continue;
+      bool retained = cut is null || row.RequestId != cut.RequestId || indexInRequest >= cut.MessageIndexInRequest;
+      indexInRequest++;
+      if (!retained || row.ImageIdsJson is null)
+        continue;
+      IReadOnlyList<Guid> ids = UserImageIds.Read(row.ImageIdsJson)!;
+      images ??= new(database, transaction.Connection!.DataSource + ".user-images");
+      foreach (Guid id in ids.Where(id => !references.ContainsKey(id)))
+        references.Add(id, images.ReadReference(transaction, sessionId, id));
+      rows[index] = row with { ImageIds = ids };
+    }
+    return (references, images is null ? null : images.LoadFile);
+  }
+
+  private static ModelHistory Prepare(List<ContextRow> rows, SavedHistoryCompaction? boundary, UsageRow? usageCheckpoint,
+      Dictionary<Guid, ToolImageReference?> imageReferences, Func<ToolImageReference, DataContent>? loadImage,
+      ToolResultCodec toolResults, CancellationToken cancellation) {
+    cancellation.ThrowIfCancellationRequested();
+    HistoryMessageLocation? firstRetained = boundary?.FirstRetainedMessageLocation;
     var messages = new List<ChatMessage>();
     var entries = new List<HistoryMessage>();
     var inputMessages = new Dictionary<ChatMessage, Guid?>();
-    var imageInputs = new Dictionary<ChatMessage, string>();
+    var imageInputs = new Dictionary<ChatMessage, IReadOnlyList<Guid>>();
     ContextRow? previous = null;
     long? observedTokens = null;
     int observedThrough = 0;
@@ -106,15 +157,9 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
     ChatMessage? providerMessage = null;
     var calls = new List<AIContent>();
     var results = new List<AIContent>();
-    while (reader.Read()) {
-      var row = new ContextRow(reader.Guid("request_id"), (ContextRowKind)reader.Int("kind"),
-          reader.IsDBNull(reader.GetOrdinal("text_utf8")) ? null
-              : StorageText.StrictUtf8.GetString((byte[])reader.GetValue(reader.GetOrdinal("text_utf8"))),
-          reader.NullableString("call_id"), reader.NullableString("name"), reader.NullableString("json"),
-          reader.NullableInt("background") == 1, reader.NullableGuid("origin_request_id"),
-          (ExecutionOutcome?)reader.NullableInt("outcome"), (InputProvenance?)reader.NullableInt("input_provenance"),
-          reader.NullableGuid("question_id"), reader.Long("run_ordinal"), reader.Int("request_index"),
-          reader.NullableString("usage_json"), reader.NullableGuid("compaction_id"), reader.Bool("omit_assistant"));
+    foreach (ContextRow row in rows) {
+      cancellation.ThrowIfCancellationRequested();
+      string? rowText = row.TextUtf8 is { } bytes ? StorageText.StrictUtf8.GetString(bytes) : null;
       if (previous?.RequestId != row.RequestId) {
         FinishGroup();
         messages.Clear();
@@ -128,30 +173,30 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
 
       switch (row.Kind) {
         case ContextRowKind.ToolCompletion:
-          messages.Add(ReadToolCompletion(row));
+          messages.Add(new(ChatRole.User, toolResults.ReadModelCompletion(row.CallId!, row.Name!, row.Outcome!.Value, row.Json!)));
           break;
         case ContextRowKind.User:
           // A presented question is agent-authored data labelled with its sender, never human input.
           // User rows carry the asking session's final title in the name column.
-          string? imageIds = reader.NullableString("image_ids_json");
           string? inputText = row.InputProvenance == InputProvenance.AgentQuestion
-              ? AgentQuestionContext.Describe(row.Name, row.Text!) : row.Text;
+              ? AgentQuestionContext.Describe(row.Name, rowText!) : rowText;
           var input = new ChatMessage(ChatRole.User,
-              imageIds is not null && string.IsNullOrWhiteSpace(inputText) ? null : inputText);
+              row.ImageIdsJson is not null && string.IsNullOrWhiteSpace(inputText) ? null : inputText);
           messages.Add(input);
-          if (imageIds is not null)
+          if (row.ImageIds is { } imageIds)
             imageInputs.Add(input, imageIds);
           inputMessages.Add(input, row.QuestionId);
           break;
         case ContextRowKind.Text:
-          (text ??= new()).Append(row.Text);
+          (text ??= new()).Append(rowText);
           break;
         case ContextRowKind.ToolCall:
           var arguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(row.Json!)!;
           calls.Add(new FunctionCallContent(row.CallId!, row.Name!, arguments));
           break;
         case ContextRowKind.ToolResult:
-          object result = ReadToolResult(row);
+          object result = row.Background ? ToolResultCodec.BackgroundStarted(row.OriginRequestId!.Value, row.CallId!)
+              : toolResults.ReadModelResult(row.Json!);
           results.Add(new FunctionResultContent(row.CallId!, result));
           break;
         case ContextRowKind.ProviderResponse:
@@ -161,29 +206,29 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
     }
 
     FinishGroup();
-    reader.Close();
     if (imageInputs.Count > 0) {
-      var images = new UserImageStorage(database, transaction.Connection!.DataSource + ".user-images");
       var loaded = new Dictionary<Guid, DataContent>();
       foreach (ChatMessage message in entries.Select(entry => entry.Message)) {
-        if (!imageInputs.TryGetValue(message, out string? json))
+        if (!imageInputs.TryGetValue(message, out IReadOnlyList<Guid>? ids))
           continue;
-        foreach (Guid id in UserImageIds.Read(json)!) {
+        foreach (Guid id in ids) {
+          cancellation.ThrowIfCancellationRequested();
           if (!loaded.TryGetValue(id, out DataContent? image)) {
-            image = images.Read(transaction, sessionId, id)
+            ToolImageReference reference = imageReferences[id]
                 ?? throw new InvalidDataException("A stored user image is missing.");
+            image = loadImage!(reference);
             loaded.Add(id, image);
           }
           message.Contents.Add(new DataContent(image.Data, image.MediaType));
         }
       }
     }
+    cancellation.ThrowIfCancellationRequested();
     if (observedTokens is { } known)
       observedTokens = ContextTokenBudget.AddSaturating(known,
           ContextTokenBudget.EstimateMessages(entries.Skip(observedThrough).Select(entry => entry.Message)));
     return new(entries.AsReadOnly(), boundary, observedTokens) {
-      UsageCheckpoint = requestId is Guid current
-          ? ReadUsageCheckpoint(transaction, sessionId, historyRevision, current, boundary?.Id, entries) : null
+      UsageCheckpoint = ReadUsageCheckpoint(usageCheckpoint, entries)
     };
 
     void FinishGroup() {
@@ -212,9 +257,8 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
     }
   }
 
-  private ContextUsageCheckpoint? ReadUsageCheckpoint(SqliteTransaction transaction, Guid sessionId, long revision,
-      Guid requestId, Guid? boundary, List<HistoryMessage> entries) {
-    var checkpoint = database.QuerySingleOrDefault(transaction, $"""
+  private UsageRow? ReadUsageRow(SqliteTransaction transaction, Guid sessionId, long revision,
+      Guid requestId, Guid? boundary) => database.QuerySingleOrDefault(transaction, $"""
       SELECT r.ordinal, q.request_index, q.usage_json, COALESCE(r.llm_selection_json, d.llm_selection_json) AS selection
       FROM execution_requests current JOIN execution_runs active ON active.run_id = current.run_id
       JOIN execution_runs r ON r.session_id = $session AND r.history_revision = $revision
@@ -228,11 +272,16 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
           AND q.attempt = 2 AND q.outcome = {(int)ExecutionOutcome.Completed}
           AND q.compaction_id IS $boundary AND q.usage_json IS NOT NULL
       ORDER BY r.ordinal DESC, q.request_index DESC LIMIT 1;
-      """, row => (Ordinal: row.Long("ordinal"), RequestIndex: row.Int("request_index"),
-          Tokens: StoredContextUsage.ReadTokens(row.String("usage_json")),
-          Selection: LlmSelectionJson.Read(row.NullableString("selection"))),
+      """, row => new UsageRow(row.Long("ordinal"), row.Int("request_index"),
+          row.String("usage_json"), row.NullableString("selection")),
       ("$session", sessionId), ("$revision", revision), ("$request", requestId), ("$boundary", boundary));
-    if (checkpoint.Tokens is not long tokens || checkpoint.Selection is not { } selection)
+
+  private static ContextUsageCheckpoint? ReadUsageCheckpoint(UsageRow? checkpoint, List<HistoryMessage> entries) {
+    if (checkpoint is null)
+      return null;
+    long? tokens = StoredContextUsage.ReadTokens(checkpoint.UsageJson);
+    LlmSelection? selection = LlmSelectionJson.Read(checkpoint.SelectionJson);
+    if (tokens is null || selection is null)
       return null;
 
     // The reported output includes the assistant's calls, not their results. Background
@@ -240,7 +289,7 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
     int covered = entries.Count;
     while (covered > 0 && IsAfterCheckpoint(entries[covered - 1]))
       covered--;
-    return new(selection, tokens, entries.Count - covered);
+    return new(selection, tokens.Value, entries.Count - covered);
 
     bool IsAfterCheckpoint(HistoryMessage entry) => entry.Location.ExecutionOrdinal > checkpoint.Ordinal
         || (entry.Location.ExecutionOrdinal == checkpoint.Ordinal
@@ -251,18 +300,15 @@ internal sealed class LlmContextReader(Database database, ToolResultCodec toolRe
   // Orders the unioned context shapes within each request.
   private enum ContextRowKind { ToolCompletion = -1, User = 0, Text = 1, ToolCall = 2, ToolResult = 3, ProviderResponse = 4 }
 
-  // One streamed context row, including the request metadata needed when its group ends.
-  private sealed record ContextRow(Guid RequestId, ContextRowKind Kind, string? Text, string? CallId,
+  // One owned context row, including the request metadata needed when its group ends.
+  private sealed record ContextRow(Guid RequestId, ContextRowKind Kind, byte[]? TextUtf8, string? CallId,
       string? Name, string? Json, bool Background, Guid? OriginRequestId, ExecutionOutcome? Outcome,
       InputProvenance? InputProvenance, Guid? QuestionId, long RunOrdinal, int RequestIndex, string? UsageJson,
-      Guid? CompactionId, bool OmitAssistant);
+      Guid? CompactionId, bool OmitAssistant, string? ImageIdsJson) {
+    internal IReadOnlyList<Guid>? ImageIds { get; init; }
+  }
 
-  private ChatMessage ReadToolCompletion(ContextRow row) =>
-      new(ChatRole.User, toolResults.ReadModelCompletion(row.CallId!, row.Name!, row.Outcome!.Value, row.Json!));
-
-  private object ReadToolResult(ContextRow row) => row.Background
-      ? ToolResultCodec.BackgroundStarted(row.OriginRequestId!.Value, row.CallId!)
-      : toolResults.ReadModelResult(row.Json!);
+  private sealed record UsageRow(long Ordinal, int RequestIndex, string UsageJson, string? SelectionJson);
 
   private static void AddResponse(List<ChatMessage> messages, StringBuilder? text,
       List<AIContent> calls, List<AIContent> results, ChatMessage? providerMessage, bool omitAssistant) {

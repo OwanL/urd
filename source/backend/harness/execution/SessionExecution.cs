@@ -76,6 +76,7 @@ internal sealed class SessionExecution : IDisposable {
   internal SessionExecutionRecorder Recorder => recorder;
   internal Guid ExecutionId => Identity.ExecutionId;
   internal bool IsStopping => stop.IsCancellationRequested;
+  internal CancellationToken StopToken => stop.Token;
   internal bool IsManualCompaction => manualCompactionRequest is not null;
   internal bool IsCompacting { get; set; }
   internal RequestContextEstimate? ContextEstimate => Volatile.Read(ref contextEstimate);
@@ -195,7 +196,7 @@ internal sealed class SessionExecution : IDisposable {
       if (!saved)
         throw new OperationCanceledException("The compaction boundary was rejected.");
       RetireSocket();
-      ModelHistory compactedHistory = await recorder.ReadModelHistoryAsync(requestId);
+      ModelHistory compactedHistory = await recorder.ReadModelHistoryAsync(requestId, stop.Token);
       if (reason != CompactionReason.Manual)
         automaticBoundary = compactedHistory.PreviousCompaction?.Id;
       // The claim survives compaction; only the effective boundary moves.
@@ -210,7 +211,7 @@ internal sealed class SessionExecution : IDisposable {
       string? focus, ModelHistory? currentHistory) {
     stop.Token.ThrowIfCancellationRequested();
     UserPreferences preferences = session.ReadPreferences();
-    ModelHistory history = currentHistory ?? await recorder.ReadModelHistoryAsync(requestId);
+    ModelHistory history = currentHistory ?? await recorder.ReadModelHistoryAsync(requestId, stop.Token);
     StartingContext currentContext = startingContext ?? RestoreContext(session.ReadStartingContext())
         ?? startingContextBuilder.Create(ContextInput(), stop.Token);
     HistoryCompactionPlan? plan = HistoryCompactor.CreatePlan(history, selection, currentContext, reason, focus,

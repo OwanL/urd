@@ -39,25 +39,35 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
       new(Identity.SessionId, Identity.ExecutionId, callId,
           new ToolSessionServices(store.Sessions, subagents, (IAgentQuestions?)subagents)) { Background = background };
 
-  internal async Task<ModelHistory> ReadModelHistoryAsync(Guid? requestId) {
-    using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity.ExecutionId))
-      throw new OperationCanceledException("The execution no longer accepts compaction.");
-    return store.Compactions.ReadContext(session.Id, session.HistoryRevision,
-        requestId is null ? null : Identity.ExecutionId, requestId);
+  internal async Task<ModelHistory> ReadModelHistoryAsync(Guid? requestId, CancellationToken cancellation) {
+    Func<CancellationToken, ModelHistory> prepare;
+    using (await sessionLock.AcquireAsync(cancellation)) {
+      if (!session.CanRecordExecution(Identity))
+        throw new OperationCanceledException("The execution no longer accepts compaction.");
+      prepare = store.Compactions.CaptureContext(session.Id, Identity.HistoryRevision,
+          requestId is null ? null : Identity.ExecutionId, requestId);
+    }
+
+    ModelHistory history = prepare(cancellation);
+    using (await sessionLock.AcquireAsync(cancellation)) {
+      cancellation.ThrowIfCancellationRequested();
+      if (!session.CanRecordExecution(Identity))
+        throw new OperationCanceledException("The execution no longer accepts compaction.");
+    }
+    return history;
   }
 
   internal async Task<IReadOnlyList<BackgroundToolCallInput>> ReadCompactionBackgroundCallsAsync(
       HistoryMessageLocation firstRetained) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity.ExecutionId))
+    if (!session.CanRecordExecution(Identity))
       throw new OperationCanceledException("The execution no longer accepts compaction.");
     return store.Compactions.ReadBackgroundToolCalls(session.Id, session.HistoryRevision, firstRetained);
   }
 
   internal async Task<bool> SaveCompactionAsync(HistoryCompactionPlan plan, GeneratedCompactionSummary result) {
     using var _ = await sessionLock.AcquireAsync();
-    if (!session.CanRecordExecution(Identity.ExecutionId))
+    if (!session.CanRecordExecution(Identity))
       return false;
     bool saved = session.WriteToStore(() => store.Compactions.Save(
         session.Id, Identity.ExecutionId, session.HistoryRevision, plan, result));

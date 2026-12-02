@@ -1,28 +1,47 @@
-.popover.session-context-popover {
-  padding: 10px 12px;
+.session-context-indicator {
+  display: inline-grid;
+  place-items: center;
 }
 
-.session-context-indicator[aria-expanded="true"] {
-  background: var(--surface-hover);
+.session-context-value,
+.session-context-action {
+  grid-area: 1 / 1;
 }
 
-.session-context-compaction {
-  align-self: flex-start;
-  min-height: 28px;
-  margin-top: 6px;
-  padding: 4px 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
+.session-context-action {
+  visibility: hidden;
 }
 
-.session-context-compaction:hover {
-  background: var(--surface-hover);
+.session-context-indicator[aria-disabled="true"] {
+  cursor: default;
 }
 
 .session-context-status {
   margin-inline-start: 5px;
   color: var(--text-secondary);
+}
+
+@media (hover: hover) {
+  .session-context-indicator.has-compaction-action:is(:hover, :focus-visible)
+    .session-context-value {
+    visibility: hidden;
+  }
+
+  .session-context-indicator.has-compaction-action:is(:hover, :focus-visible)
+    .session-context-action {
+    visibility: visible;
+  }
+}
+
+@media (hover: none) {
+  .session-context-indicator.has-compaction-action {
+    grid-auto-flow: column;
+    gap: 6px;
+  }
+
+  .session-context-indicator.has-compaction-action .session-context-value,
+  .session-context-indicator.has-compaction-action .session-context-action {
+    grid-area: auto;
+    visibility: visible;
+  }
 }

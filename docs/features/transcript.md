@@ -73,7 +73,10 @@ forwarded to the browser, and shell output is reported on completion. Completed 
 reflects the model-facing result, not raw process I/O. UI availability does not
 prove the model consumed it. The producer/pruner owns reduction, omission and recall;
 transcript display must not independently prune, invent notices or retain a second raw log.
-Load details on demand and release their resources when closed.
+Load details on demand and release their resources when closed. Tool inspection previews
+stop reading when they know there is more to show. A truncated field has no token estimate.
+Use **Show more** to load the full input and model-facing output, or **Copy** to copy it. See the
+[tool transcript API](../development/server.md#session-http-contract).
 
 Reasoning summaries are intended as durable, readable entries, with unknown or unsummarized
 reasoning inspectable rather than misclassified by model name. Opaque provider continuation

@@ -31,13 +31,8 @@ internal sealed class ToolResultCodec(ToolImageStore images) {
   internal object ReadModelResult(string value) => ProjectModelResult(value, loadImages: true).Content;
 
   internal string ReadModelResultText(
-      TextReader reader, int? characterLimit, bool supportsImages, out long length) {
-    if (characterLimit is { } limit)
-      return ToolTranscriptPreview.ReadResult(reader, limit, supportsImages, string.Empty, out length);
-    string text = ProjectModelResult(reader.ReadToEnd(), loadImages: false, supportsImages: supportsImages).Text;
-    length = text.Length;
-    return text;
-  }
+      TextReader reader, int? characterLimit, bool supportsImages, out bool truncated) =>
+      ReadProjectedText(reader, characterLimit, supportsImages, string.Empty, out truncated);
 
   internal static string BackgroundStarted(Guid requestId, string callId) =>
       "Background tool started: " + JsonSerializer.Serialize(new { request_id = requestId, call_id = callId })
@@ -53,13 +48,15 @@ internal sealed class ToolResultCodec(ToolImageStore images) {
   }
 
   internal string ReadModelCompletionText(string callId, string name, ExecutionOutcome outcome,
-      TextReader reader, int? characterLimit, bool supportsImages, out long length) {
-    string prefix = CompletionHeader(callId, name, outcome);
+      TextReader reader, int? characterLimit, bool supportsImages, out bool truncated) =>
+      ReadProjectedText(reader, characterLimit, supportsImages, CompletionHeader(callId, name, outcome), out truncated);
+
+  private string ReadProjectedText(
+      TextReader reader, int? characterLimit, bool supportsImages, string prefix, out bool truncated) {
     if (characterLimit is { } limit)
-      return ToolTranscriptPreview.ReadResult(reader, limit, supportsImages, prefix, out length);
-    string text = prefix + ProjectModelResult(reader.ReadToEnd(), loadImages: false, supportsImages: supportsImages).Text;
-    length = text.Length;
-    return text;
+      return ToolTranscriptPreview.ReadResult(reader, limit, supportsImages, prefix, out truncated);
+    truncated = false;
+    return prefix + ProjectModelResult(reader.ReadToEnd(), loadImages: false, supportsImages: supportsImages).Text;
   }
 
   internal string Error(string message) => Write(new ToolOutput(message, [], IsError: true));

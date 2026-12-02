@@ -529,10 +529,14 @@ Send instead queues input for the next conversation execution. The HTTP layer ad
 policy or steering-specific routes and does not turn a durable refusal into an HTTP error.
 History entries include tool names and execution status. Inspect arguments/results on demand
 at `/api/sessions/{sessionId}/tool-calls/{requestId}/{callId}` with explicit `returned` and
-`full` flags. Previews retain at most 65,536 characters per field at the storage read and only
-measure the remaining model-facing text, without loading inspection-only details, and report truncation. `projectionFinal` means
-the model-facing image projection is fixed for this history revision. Copy can reuse a
-complete preview only when that flag is true and the tool payload has finished.
+`full` flags. With `full=false`, reads retain at most 65,536 UTF-16 code units per field
+without splitting a surrogate pair. They stop once truncation is known, without measuring the
+remaining text or parsing inspection-only details. `truncated` means either field has more text.
+The nullable `inputTokens` and `outputTokens` estimate complete fields only; a truncated or
+unavailable field returns `null`. `full=true` returns the complete model-facing text and its
+estimates. `projectionFinal` means the model-facing image projection is fixed for this history
+revision. Copy can reuse a complete preview only when that flag is true and the tool payload
+has finished.
 
 Stop addresses the observed execution ID, never a replacement: `Requested` acknowledges committed
 intent, not finished cleanup. On active unpaused work it saves interruption and preserves pending

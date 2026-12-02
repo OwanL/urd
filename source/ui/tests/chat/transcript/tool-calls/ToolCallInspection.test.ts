@@ -33,6 +33,11 @@ void test("reuses only a complete preview for the active finished tool at the cu
   const preview = { ...target, transcript };
 
   assert.equal(reusableToolCallPreview(preview, target, 12), transcript);
+  const withoutEstimates = { ...transcript, inputTokens: null, outputTokens: null };
+  assert.equal(
+    reusableToolCallPreview({ ...preview, transcript: withoutEstimates }, target, 12),
+    withoutEstimates,
+  );
 });
 
 void test("requires a full read for incomplete, stale, unsettled or mismatched previews", () => {
@@ -64,7 +69,7 @@ void test("requires a full read for incomplete, stale, unsettled or mismatched p
   );
   assert.equal(
     reusableToolCallPreview(
-      { ...preview, transcript: { ...transcript, truncated: true } },
+      { ...preview, transcript: { ...transcript, truncated: true, outputTokens: null } },
       target,
       12,
     ),

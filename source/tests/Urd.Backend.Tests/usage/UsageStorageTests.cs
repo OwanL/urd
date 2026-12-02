@@ -151,6 +151,40 @@ public sealed class UsageStorageTests {
   }
 
   [Fact]
+  public void GlobalHistoryCountsEveryArchivedAttemptWhenChoosingBuckets() {
+    using var database = new TemporaryDatabase("urd-usage-tests");
+    using UrdStore store = UrdStore.Open(database.Path);
+    Guid archived = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    DateTimeOffset first = At(1), middle = first.AddMinutes(105), last = first.AddHours(6);
+    store.Usage.Begin(Request(archived, first, "shared") with { CostUsd = 0.000000001m, FinishedAt = first });
+    store.Usage.Begin(Request(archived, first, "shared") with { IsEstimate = true, FinishedAt = first });
+    Assert.True(store.DeletePrimarySession(archived));
+    UsageRequest middleRequest = Request(null, middle, "shared") with { CostUsd = 0.000000002m, FinishedAt = middle };
+    UsageRequest lastRequest = Request(null, last, "live") with { CostUsd = 0.000000004m };
+    store.Usage.Begin(middleRequest);
+    store.Usage.Begin(lastRequest);
+    store.Usage.Begin(Request(null, last.AddTicks(1)));
+
+    UsageSummary report = store.ReadUsage(null, first, last);
+    Assert.Equal(new UsageTotals(0.000000007m, 4, 1, 1, 1), report.Totals);
+    Assert.Equal(store.ReadUsage(null, first, last, detail: false).Totals, report.Totals);
+    Assert.Equal(new[] { "live", "shared" }, report.Breakdown.Select(group => group.Model));
+    Assert.Equal(new UsageTotals(0.000000003m, 3, 1, 1, 0), report.Breakdown[1].Totals);
+    // Counting the two archived attempts as one would put the middle request in the first bucket.
+    Assert.Equal(new[] { first, middle, last }, report.History.Select(point => point.At));
+    Assert.Equal(new UsageTotals(0.000000001m, 2, 1, 1, 0), report.History[0].Totals);
+    Assert.Equal(new UsageTotals(0.000000002m, 1, 0, 0, 0), report.History[1].Totals);
+    Assert.Equal(new UsageTotals(0.000000004m, 1, 0, 0, 1), report.History[2].Totals);
+    Assert.All(report.History, point =>
+        Assert.Equal(report.Breakdown.Select(group => group.Model), point.Breakdown.Select(group => group.Model)));
+    Assert.Equal(new[] { lastRequest.Id, middleRequest.Id }, report.Recent.Select(request => request.Id));
+    UsageSummary instant = store.ReadUsage(null, first, first);
+    Assert.Equal(report.History[0].Totals, instant.Totals);
+    Assert.Equal(first, Assert.Single(instant.History).At);
+    Assert.Empty(instant.Recent);
+  }
+
+  [Fact]
   public void DetailedReadsBoundBreakdownHistoryAndRecentRecords() {
     using var fixture = new Fixture();
     Guid session = Guid.NewGuid();
@@ -165,7 +199,10 @@ public sealed class UsageStorageTests {
     UsageSummary summary = fixture.Usage.Read(session, null, null);
     Assert.Equal(new UsageTotals(0.000000070m, 70, 0, 0, 0), summary.Totals);
     Assert.Equal(64, summary.Breakdown.Count);
+    Assert.Equal(Enumerable.Range(0, 63).Select(index => $"model-{index:D2}"),
+        summary.Breakdown.Take(63).Select(group => group.Model));
     UsageBreakdown other = Assert.Single(summary.Breakdown, group => group.IsOther);
+    Assert.Equal(summary.Breakdown[^1], other);
     Assert.Equal(("", "", ""), (other.Provider, other.Model, other.Purpose));
     Assert.Equal(new UsageTotals(0.000000007m, 7, 0, 0, 0), other.Totals);
     Assert.Equal(summary.Totals, SumBreakdown(summary.Breakdown));

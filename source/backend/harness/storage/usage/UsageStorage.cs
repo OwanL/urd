@@ -14,6 +14,9 @@ internal sealed class UsageStorage(Database database) {
   private const int MaximumBreakdown = 64;
   private const int MaximumHistory = 64;
   private const int MaximumRecent = 20;
+  private const int TotalsRow = -2;
+  private const int BreakdownRow = -1;
+  private static readonly UsageTotals EmptyTotals = new(0m, 0, 0, 0, 0);
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
   internal void Begin(UsageRequest request) {
@@ -102,15 +105,10 @@ internal sealed class UsageStorage(Database database) {
       if (sessionId is Guid id && ReadClosedTotals(transaction, id) is { } closed)
         return SummarizeClosed(closed, from, to);
 
-      string source = sessionId is null ? "global_usage_totals" : "open_usage_totals";
-      UsageTotals totals = ReadTotals(transaction, source, where, parameters);
-      if (!detail)
-        return new UsageSummary(totals, [], [], []);
-
-      IReadOnlyList<UsageBreakdown> breakdown = ReadBreakdown(transaction, source, where, parameters);
-      IReadOnlyList<UsagePoint> history = ReadHistory(transaction, source, where, parameters, breakdown);
-      IReadOnlyList<UsageRequest> recent = ReadRecent(transaction, where, parameters);
-      return new UsageSummary(totals, breakdown, history, recent);
+      bool global = sessionId is null;
+      return detail
+          ? ReadReport(transaction, global, where, parameters)
+          : new UsageSummary(ReadTotals(transaction, TotalsView(global), where, parameters), [], [], []);
     });
   }
 
@@ -284,6 +282,8 @@ internal sealed class UsageStorage(Database database) {
 
   private sealed record ClosedTotals(DateTimeOffset FirstStartedAt, DateTimeOffset LastStartedAt, UsageTotals Totals);
 
+  private static string TotalsView(bool global) => global ? "global_usage_totals" : "open_usage_totals";
+
   private UsageTotals ReadTotals(SqliteTransaction transaction, string source, string where,
       (string Name, object? Value)[] parameters) => database.QuerySingleOrDefault(transaction, $"""
       SELECT COALESCE(SUM(cost_nano_usd), 0) AS cost_nano_usd, COALESCE(SUM(requests), 0) AS requests,
@@ -296,126 +296,125 @@ internal sealed class UsageStorage(Database database) {
   private static UsageTotals ReadTotals(SqliteDataReader row) => new(ToDollars(row.Long("cost_nano_usd")),
       row.Long("requests"), row.Long("estimated_requests"), row.Long("unknown_requests"), row.Long("active_requests"));
 
-  private List<UsageBreakdown> ReadBreakdown(SqliteTransaction transaction, string source, string where,
-      (string Name, object? Value)[] parameters) => database.Query(transaction, $"""
-      WITH usage_groups AS (
-        SELECT provider, model, purpose, SUM(cost_nano_usd) AS cost_nano_usd, SUM(requests) AS requests,
+  private UsageSummary ReadReport(SqliteTransaction transaction, bool global, string where,
+      (string Name, object? Value)[] parameters) {
+    (long requests, DateTimeOffset? first, DateTimeOffset? last) = ReadReportBounds(transaction, global, where, parameters);
+    if (requests == 0)
+      return new UsageSummary(EmptyTotals, [], [], []);
+
+    (string Name, object? Value)[] reportParameters = [.. parameters,
+      ("$start", Timestamp(first!.Value)), ("$end", Timestamp(last!.Value)),
+      ("$bucketCount", Math.Min(MaximumHistory, requests)), ("$maximumBreakdown", MaximumBreakdown)];
+    // Roll the ledger up once per occupied bucket and group. Rank across the whole range so every
+    // history point uses the same group order and the same definition of Other as the breakdown.
+    using SqliteCommand read = database.Command(transaction, $"""
+      WITH bucket_groups AS MATERIALIZED (
+        SELECT CASE WHEN $bucketCount = 1 OR julianday($end) <= julianday($start) THEN 0
+            ELSE MIN($bucketCount - 1, CAST((julianday(started_at) - julianday($start)) * $bucketCount
+                / (julianday($end) - julianday($start)) AS INTEGER)) END AS bucket,
+            provider, model, purpose, MAX(started_at) AS latest_started_at,
+            SUM(cost_nano_usd) AS cost_nano_usd, SUM(requests) AS requests,
             SUM(estimated_requests) AS estimated_requests, SUM(unknown_requests) AS unknown_requests,
             SUM(active_requests) AS active_requests
-        FROM {source} {where}
-        GROUP BY provider, model, purpose
-      ), ranked AS (
-        SELECT *, ROW_NUMBER() OVER (ORDER BY cost_nano_usd DESC, requests DESC,
-            provider COLLATE BINARY, model COLLATE BINARY, purpose COLLATE BINARY) AS group_rank,
-            COUNT(*) OVER () AS group_count
-        FROM usage_groups
-      ), result AS (
-        SELECT provider, model, purpose, cost_nano_usd, requests, estimated_requests, unknown_requests,
-            active_requests, 0 AS is_other, group_rank AS sort_order
-        FROM ranked WHERE group_count <= $maximumBreakdown OR group_rank <= $retainedBreakdown
-        UNION ALL
-        SELECT '', '', '', SUM(cost_nano_usd), SUM(requests), SUM(estimated_requests), SUM(unknown_requests),
-            SUM(active_requests), 1, MAX(group_rank) + 1
-        FROM ranked WHERE group_count > $maximumBreakdown AND group_rank > $retainedBreakdown
-        HAVING COUNT(*) > 0
-      )
-      SELECT provider, model, purpose, cost_nano_usd, requests, estimated_requests, unknown_requests,
-          active_requests, is_other
-      FROM result ORDER BY sort_order;
-      """, row => new UsageBreakdown(row.String("provider"), row.String("model"), row.String("purpose"),
-          ReadTotals(row), row.Bool("is_other")), [.. parameters, ("$maximumBreakdown", MaximumBreakdown),
-          ("$retainedBreakdown", MaximumBreakdown - 1)]);
-
-  private List<UsagePoint> ReadHistory(SqliteTransaction transaction, string source, string where,
-      (string Name, object? Value)[] parameters, IReadOnlyList<UsageBreakdown> breakdown) {
-    (long count, DateTimeOffset? observedStart, DateTimeOffset? observedEnd) = database.QuerySingleOrDefault(transaction, $"""
-      SELECT COALESCE(SUM(requests), 0) AS requests, MIN(started_at) AS started_at, MAX(started_at) AS ended_at
-      FROM {source} {where};
-      """, row => (row.Long("requests"), row.NullableTimestamp("started_at"), row.NullableTimestamp("ended_at")), parameters);
-    if (count == 0)
-      return [];
-
-    DateTimeOffset start = observedStart!.Value;
-    DateTimeOffset end = observedEnd!.Value;
-    int bucketCount = (int)Math.Min(MaximumHistory, count);
-    string bucket = $"""
-      CASE WHEN $bucketCount = 1 OR julianday($end) <= julianday($start) THEN 0
-          ELSE MIN($bucketCount - 1, CAST((julianday(started_at) - julianday($start)) * $bucketCount
-              / (julianday($end) - julianday($start)) AS INTEGER)) END
-      """;
-    (string Name, object? Value)[] historyParameters = [.. parameters,
-      ("$start", Timestamp(start)), ("$end", Timestamp(end)), ("$bucketCount", bucketCount),
-      ("$maximumBreakdown", MaximumBreakdown), ("$retainedBreakdown", MaximumBreakdown - 1)];
-    Dictionary<(string Provider, string Model, string Purpose, bool IsOther), int> groupIndexes = breakdown
-        .Select((group, index) => (group, index))
-        .ToDictionary(item => (item.group.Provider, item.group.Model, item.group.Purpose, item.group.IsOther),
-            item => item.index);
-    UsageTotals emptyTotals = new(0m, 0, 0, 0, 0);
-    Dictionary<int, (DateTimeOffset At, UsageTotals[] Totals)> buckets = [];
-    using (SqliteCommand read = database.Command(transaction, $"""
-      WITH filtered AS (
-        SELECT provider, model, purpose, started_at, cost_nano_usd, requests, estimated_requests, unknown_requests,
-            active_requests, {bucket} AS bucket
-        FROM {source} {where}
-      ), bucket_times AS (
-        SELECT bucket, MAX(started_at) AS latest_started_at FROM filtered GROUP BY bucket
+        FROM {TotalsView(global)} {where}
+        GROUP BY bucket, provider, model, purpose
       ), usage_groups AS (
-        SELECT provider, model, purpose, SUM(cost_nano_usd) AS cost_nano_usd, SUM(requests) AS requests,
+        SELECT provider, model, purpose,
+            SUM(cost_nano_usd) AS cost_nano_usd, SUM(requests) AS requests,
             SUM(estimated_requests) AS estimated_requests, SUM(unknown_requests) AS unknown_requests,
             SUM(active_requests) AS active_requests
-        FROM filtered GROUP BY provider, model, purpose
+        FROM bucket_groups GROUP BY provider, model, purpose
       ), ranked AS (
         SELECT *, ROW_NUMBER() OVER (ORDER BY cost_nano_usd DESC, requests DESC,
             provider COLLATE BINARY, model COLLATE BINARY, purpose COLLATE BINARY) AS group_rank,
             COUNT(*) OVER () AS group_count
         FROM usage_groups
-      ), mapped AS (
-        SELECT provider AS source_provider, model AS source_model, purpose AS source_purpose,
-            CASE WHEN group_count > $maximumBreakdown AND group_rank > $retainedBreakdown THEN '' ELSE provider END
-                AS provider,
-            CASE WHEN group_count > $maximumBreakdown AND group_rank > $retainedBreakdown THEN '' ELSE model END AS model,
-            CASE WHEN group_count > $maximumBreakdown AND group_rank > $retainedBreakdown THEN '' ELSE purpose END
-                AS purpose,
-            CASE WHEN group_count > $maximumBreakdown AND group_rank > $retainedBreakdown THEN 1 ELSE 0 END AS is_other
+      ), display_groups AS MATERIALIZED (
+        SELECT *, group_count > $maximumBreakdown AND group_rank >= $maximumBreakdown AS is_other,
+            MIN(group_rank, $maximumBreakdown) AS display_rank
         FROM ranked
+      ), report_rows AS (
+        SELECT {TotalsRow} AS bucket, 0 AS display_rank, NULL AS latest_started_at, NULL AS provider,
+            NULL AS model, NULL AS purpose, 0 AS is_other,
+            SUM(cost_nano_usd) AS cost_nano_usd, SUM(requests) AS requests,
+            SUM(estimated_requests) AS estimated_requests, SUM(unknown_requests) AS unknown_requests,
+            SUM(active_requests) AS active_requests
+        FROM display_groups
+        UNION ALL
+        SELECT {BreakdownRow}, display_rank, NULL, CASE WHEN is_other THEN '' ELSE provider END,
+            CASE WHEN is_other THEN '' ELSE model END, CASE WHEN is_other THEN '' ELSE purpose END, is_other,
+            SUM(cost_nano_usd), SUM(requests), SUM(estimated_requests), SUM(unknown_requests), SUM(active_requests)
+        FROM display_groups GROUP BY display_rank
+        UNION ALL
+        SELECT bucket, display_rank, MAX(latest_started_at), NULL, NULL, NULL, 0,
+            SUM(bucket_groups.cost_nano_usd), SUM(bucket_groups.requests), SUM(bucket_groups.estimated_requests),
+            SUM(bucket_groups.unknown_requests), SUM(bucket_groups.active_requests)
+        FROM bucket_groups JOIN display_groups USING (provider, model, purpose)
+        GROUP BY bucket, display_rank
       )
-      SELECT filtered.bucket, bucket_times.latest_started_at, mapped.provider, mapped.model, mapped.purpose,
-          mapped.is_other, SUM(filtered.cost_nano_usd) AS cost_nano_usd, SUM(filtered.requests) AS requests,
-          SUM(filtered.estimated_requests) AS estimated_requests, SUM(filtered.unknown_requests) AS unknown_requests,
-          SUM(filtered.active_requests) AS active_requests
-      FROM filtered JOIN bucket_times USING (bucket) JOIN mapped
-          ON mapped.source_provider = filtered.provider AND mapped.source_model = filtered.model
-              AND mapped.source_purpose = filtered.purpose
-      GROUP BY filtered.bucket, bucket_times.latest_started_at, mapped.provider, mapped.model, mapped.purpose,
-          mapped.is_other
-      ORDER BY filtered.bucket, mapped.is_other, mapped.provider COLLATE BINARY,
-          mapped.model COLLATE BINARY, mapped.purpose COLLATE BINARY;
-      """, historyParameters))
+      SELECT *, MAX(latest_started_at) OVER (PARTITION BY bucket) AS bucket_at
+      FROM report_rows ORDER BY bucket, display_rank;
+      """, reportParameters);
+
+    UsageTotals? totals = null;
+    List<UsageBreakdown> breakdown = [];
+    List<UsagePoint> history = [];
+    int currentBucket = BreakdownRow;
+    UsageTotals[] bucketTotals = [];
+    DateTimeOffset bucketAt = default;
+    void FinishBucket() {
+      UsageBreakdown[] groups = breakdown.Select((group, index) => group with { Totals = bucketTotals[index] }).ToArray();
+      history.Add(new UsagePoint(bucketAt, SumTotals(groups), groups));
+    }
+
     using (SqliteDataReader reader = read.ExecuteReader()) {
       while (reader.Read()) {
-        int bucketIndex = reader.Int("bucket");
-        DateTimeOffset at = reader.Timestamp("latest_started_at");
-        if (!buckets.TryGetValue(bucketIndex, out var point)) {
-          UsageTotals[] totals = new UsageTotals[breakdown.Count];
-          Array.Fill(totals, emptyTotals);
-          point = (at, totals);
-          buckets.Add(bucketIndex, point);
+        int bucket = reader.Int("bucket");
+        UsageTotals value = ReadTotals(reader);
+        if (bucket == TotalsRow) {
+          totals = value;
+          continue;
         }
-        var group = (reader.String("provider"), reader.String("model"), reader.String("purpose"), reader.Bool("is_other"));
-        if (!groupIndexes.TryGetValue(group, out int groupIndex))
-          throw new InvalidDataException("Usage history contains an unselected provider/model/purpose group.");
-        point.Totals[groupIndex] = ReadTotals(reader);
+        if (bucket == BreakdownRow) {
+          breakdown.Add(new UsageBreakdown(reader.String("provider"), reader.String("model"), reader.String("purpose"),
+              value, reader.Bool("is_other")));
+          continue;
+        }
+        if (currentBucket != bucket) {
+          if (currentBucket >= 0)
+            FinishBucket();
+          currentBucket = bucket;
+          bucketAt = reader.Timestamp("bucket_at");
+          bucketTotals = new UsageTotals[breakdown.Count];
+          Array.Fill(bucketTotals, EmptyTotals);
+        }
+        bucketTotals[reader.Int("display_rank") - 1] = value;
       }
     }
+    if (currentBucket >= 0)
+      FinishBucket();
+    return new UsageSummary(totals ?? throw new InvalidDataException("Missing usage report totals."), breakdown, history,
+        ReadRecent(transaction, where, parameters));
+  }
 
-    List<UsagePoint> history = new(buckets.Count);
-    foreach (var bucketValue in buckets.OrderBy(item => item.Key).Select(item => item.Value)) {
-      (DateTimeOffset at, UsageTotals[] totals) = bucketValue;
-      UsageBreakdown[] pointBreakdown = breakdown.Select((group, index) =>
-          group with { Totals = totals[index] }).ToArray();
-      history.Add(new UsagePoint(at, SumTotals(pointBreakdown), pointBreakdown));
-    }
-    return history;
+  private (long Requests, DateTimeOffset? First, DateTimeOffset? Last) ReadReportBounds(SqliteTransaction transaction,
+      bool global, string where, (string Name, object? Value)[] parameters) {
+    // Open rows each represent one attempt; archived rows may represent several at the same start time.
+    string openBounds = $"""
+      SELECT COUNT(*) AS requests, MIN(started_at) AS first_started_at, MAX(started_at) AS last_started_at
+      FROM usage_requests {where}
+      """;
+    string sql = global ? $"""
+      SELECT SUM(requests) AS requests, MIN(first_started_at) AS first_started_at, MAX(last_started_at) AS last_started_at
+      FROM (
+        {openBounds}
+        UNION ALL
+        SELECT COALESCE(SUM(requests), 0), MIN(started_at), MAX(started_at)
+        FROM closed_usage_totals {where}
+      );
+      """ : openBounds;
+    return database.QuerySingleOrDefault(transaction, sql, row =>
+        (row.Long("requests"), row.NullableTimestamp("first_started_at"), row.NullableTimestamp("last_started_at")), parameters);
   }
 
   private static UsageTotals SumTotals(IEnumerable<UsageBreakdown> groups) {

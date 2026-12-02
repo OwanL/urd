@@ -14,7 +14,7 @@ cp "$scripts/capture-source.mjs" "$scripts/release-git-exclude" scripts/
 cp "$scripts/../.gitattributes" "$scripts/../.gitignore" .
 for file in README.md LICENSE AGENTS.md .editorconfig Build.sh Start.sh Package.sh \
   source/edited source/deleted docs/guide; do printf 'original\n' > "$file"; done
-for file in Build.cmd 'Run Staged Build.cmd' Package.cmd; do printf 'echo original\r\n' > "$file"; done
+for file in Build.cmd Package.cmd; do printf 'echo original\r\n' > "$file"; done
 mkdir -p source/vendor/fd/linux-x64
 echo fd > source/vendor/fd/linux-x64/fd
 chmod +x Build.sh Start.sh Package.sh source/vendor/fd/linux-x64/fd

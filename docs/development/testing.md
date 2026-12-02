@@ -85,6 +85,9 @@ build `source/tools/portable-archive/PortableArchive.csproj` in Release and run
 `scripts/release-repository.test.sh` via `sh`, with the built `ReleaseRepository.dll` path,
 for the editable Git baseline and cross-target executable modes. These fixture checks don't
 replace packaging from an actual clean commit and inspecting the resulting archives.
+On Windows, run `node --test scripts/windows-entrypoints.test.mjs scripts/windows-staged-replacement.test.mjs`
+for the command wrappers and staged promotion. The promotion fixture uses a temporary local NTFS tree
+and disposable processes; it never runs Build against the working copy or uses a Urd profile.
 
 ### Packaged Linux browser acceptance
 

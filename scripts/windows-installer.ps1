@@ -53,7 +53,7 @@ try {
   [IO.Compression.ZipFile]::ExtractToDirectory($zip.FullName, $payload)
   # Accept only a source-carrying portable package, never a running copy or profile.
   $expected = @('app', 'source', 'scripts', 'docs', '.git', 'Start.exe', 'README.md', 'LICENSE', 'AGENTS.md',
-    '.editorconfig', '.gitattributes', '.gitignore', 'Build.cmd', 'Run Staged Build.cmd', 'Package.cmd',
+    '.editorconfig', '.gitattributes', '.gitignore', 'Build.cmd', 'Package.cmd',
     'Build.sh', 'Start.sh', 'Package.sh')
   $actual = (Get-ChildItem -LiteralPath $payload -Force).Name
   if (Compare-Object $expected $actual) { throw 'Unexpected portable package contents.' }

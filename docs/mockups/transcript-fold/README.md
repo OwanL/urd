@@ -1,6 +1,10 @@
 # Folded work in the transcript
 
-Start with [Work disclosures at scale](turn-review.md) to compare an inline log, phase outline and inspector for the same large finished turn. For the Codex VS Code reference, see [A turn, live and finished](codex-turn.md).
+Start with the [work dropdown](../../../source/ui/tests/mockups/work-dropdown/). In the finished turn, click **Worked for …** above the answer to reveal the work in place. The default trigger is plain text with a chevron; `#row` gives the same trigger a full-width row. From `source/ui`, run `npm exec -- vite tests/mockups/work-dropdown --host 127.0.0.1`.
+
+Earlier explorations: [Work disclosures at scale](turn-review.md) compares an inline log, phase outline and inspector. [A turn, live and finished](codex-turn.md) covers the Codex VS Code reference.
+
+## Earlier live-turn mockup
 
 Two projections of the same simulated Urd conversation. **Fold all work** keeps each prompt and answer adjacent to one disclosure. **Keep updates** can also show a discovery in the conversation, with the surrounding work folded in chronological order.
 

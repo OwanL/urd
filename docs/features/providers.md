@@ -256,11 +256,14 @@ Responses endpoint rejects `system` messages. Saved starting context and other r
 their original roles.
 
 Failed requests retain their classification, HTTP status and available provider error message,
-code, parameter and request ID. Known connection credentials are redacted before normalization
-and truncation to 1024 characters. Raw response bodies, headers and inner exceptions are not
-saved as diagnostics. Provider messages can still echo prompt content; treat these local error
-records as private conversation data. Failed settlements expose the retained error through
-snapshot, Stop and history reads, including after reopen; the browser shows it inline.
+code, parameter and request ID. A Responses stream error can carry its message, code and parameter
+in a nested `error` object instead of top-level fields. A WebSocket peer close exposes its numeric
+close code when known, not the peer's free-form close description. Known connection credentials
+are redacted before normalization and truncation to 1024 characters. Raw response bodies,
+headers and inner exceptions are not saved as diagnostics. Provider messages can still echo
+prompt content; treat these local error records as private conversation data. Failed settlements
+expose the retained error through snapshot, Stop and history reads, including after reopen; the
+browser shows it inline.
 Earlier failures cannot recover detail that was already discarded.
 
 Text streams incrementally. Executable calls, final completion and native context are

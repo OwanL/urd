@@ -90,10 +90,10 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       case StreamingResponseIncompleteUpdate:
         throw new ProviderOperationException(ProviderFailure.IncompleteResponse);
       case StreamingResponseFailedUpdate failed:
-        throw StreamFailure(failed.Response?.Error?.Code.ToString(), failed.Response?.Error?.Message,
-            failed.Response?.Error?.Param);
+        throw ProviderOperationException.FromProviderStreamError(failed.Response?.Error?.Code.ToString(),
+            failed.Response?.Error?.Message, failed.Response?.Error?.Param, credentials);
       case StreamingResponseErrorUpdate error:
-        throw StreamFailure(error.Code, error.Message, error.Param);
+        throw ResponsesStreamError.Read(error, credentials);
       case StreamingResponseOutputItemAddedUpdate added:
         draftCapture?.Added(added.OutputIndex, added.Item);
         break;
@@ -254,9 +254,6 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   private static int Add(int total, int count, string reason) =>
       count <= LlmProviderContext.MaximumBytes - total ? total + count : throw Invalid(reason);
   private static string Encode(ResponseItem item) => ModelReaderWriter.Write(item).ToString();
-  private ProviderOperationException StreamFailure(string? code, string? message, string? param) =>
-      ProviderOperationException.FromProviderStreamError(code, message, param, credentials);
-
   private static ProviderOperationException Invalid(string reason, string? identifier = null) {
     if (IsSafeIdentifier(identifier)) reason += $" '{identifier}'";
     return new(ProviderFailure.InvalidProviderResponse, reason);

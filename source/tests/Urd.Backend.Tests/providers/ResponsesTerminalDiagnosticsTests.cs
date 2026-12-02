@@ -41,21 +41,33 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     Assert.DoesNotContain("sentinel-id", JsonSerializer.Serialize(diagnostic), StringComparison.Ordinal);
   }
 
-  [Fact]
-  public async Task NestedSocketErrorCanLoseItsCodeAndMessageDuringSdkProjection() {
-    const string terminal = """{"type":"error","status":429,"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"fixture-rate-limit"}}""";
-    var (error, diagnostic, _) = await SocketFailure(Created, terminal);
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task NestedStreamErrorRetainsRedactedProviderDetails(bool socket) {
+    const string terminal = """{"type":"error","sequence_number":1,"status":429,"error":{"type":"rate_limit_error","code":"rate_limit_exceeded","message":"fixture-rate-limit fixture-token","param":"model"}}""";
+    var (error, diagnostic) = socket ? await ReadSocketError() : await HttpFailure(terminal);
 
-    Assert.Equal("ProviderUnavailable", error.Message);
+    Assert.Equal("RateLimited: fixture-rate-limit [redacted]; code=rate_limit_exceeded; param=model", error.Message);
+    Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
     Assert.False(error.IsRetryableRateLimit);
     Assert.Null(error.RetryAfter);
     Assert.Equal(ProviderStreamTerminalKind.StandaloneError, diagnostic.SdkTerminal);
-    Assert.Equal(ProviderStreamTerminalErrorShape.ErrorObject, diagnostic.WireTerminal?.ErrorShape);
-    Assert.Equal(ProviderStreamTerminalErrorCode.RateLimitExceeded, diagnostic.WireTerminal?.ErrorCode);
-    Assert.Equal(429, diagnostic.WireTerminal?.EventStatusCode);
-    Assert.Null(diagnostic.HttpStatus); // A socket error's status is not an HTTP response.
-    Assert.True(diagnostic.WireTerminal?.MessagePresent);
+    Assert.Equal(ProviderFailure.RateLimited, diagnostic.Failure);
+    Assert.Null(diagnostic.HttpStatus); // A stream error's status is not an HTTP response.
     Assert.DoesNotContain("fixture-rate-limit", JsonSerializer.Serialize(diagnostic), StringComparison.Ordinal);
+    Assert.DoesNotContain("fixture-token", JsonSerializer.Serialize(diagnostic), StringComparison.Ordinal);
+    if (socket) {
+      Assert.Equal(ProviderStreamTerminalErrorShape.ErrorObject, diagnostic.WireTerminal?.ErrorShape);
+      Assert.Equal(ProviderStreamTerminalErrorCode.RateLimitExceeded, diagnostic.WireTerminal?.ErrorCode);
+      Assert.Equal(429, diagnostic.WireTerminal?.EventStatusCode);
+      Assert.True(diagnostic.WireTerminal?.MessagePresent);
+    }
+
+    async Task<(ProviderOperationException, ProviderDiagnostic)> ReadSocketError() {
+      var (failure, report, _) = await SocketFailure(Created, terminal);
+      return (failure, report);
+    }
   }
 
   [Theory]
@@ -65,7 +77,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     var (error, diagnostic, socket) = await SocketFailure(responseStarted ? [Created] : []);
 
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
-    Assert.Contains("The request may have been processed", error.Message, StringComparison.Ordinal);
+    Assert.Equal("ProviderUnavailable: ChatGPT closed the WebSocket (code 1001). The request may have been processed.", error.Message);
     Assert.Null(diagnostic.WireTerminal);
     Assert.Null(diagnostic.SdkTerminal);
     Assert.Equal("PeerClosed", diagnostic.WebSocketReceiveFailure);
@@ -244,8 +256,19 @@ public sealed class ResponsesTerminalDiagnosticsTests {
 
   [Fact]
   public async Task HttpFailureHasNativeTerminalButNoWireObservation() {
-    string wire = OpenAIStreams.Event("response.created", JsonDocument.Parse(Created).RootElement) +
-        OpenAIStreams.Event("response.failed", JsonDocument.Parse(Failed).RootElement);
+    var (error, diagnostic) = await HttpFailure(Failed);
+
+    Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
+    Assert.Equal("ProviderUnavailable", error.Message);
+    Assert.Null(diagnostic.WireTerminal);
+    Assert.Equal(ProviderStreamTerminalKind.ResponseFailed, diagnostic.SdkTerminal);
+  }
+
+  private static async Task<(ProviderOperationException, ProviderDiagnostic)> HttpFailure(string terminal) {
+    using var created = JsonDocument.Parse(Created);
+    using var failed = JsonDocument.Parse(terminal);
+    string wire = OpenAIStreams.Event("response.created", created.RootElement) +
+        OpenAIStreams.Event(failed.RootElement.GetProperty("type").GetString()!, failed.RootElement);
     using var handler = new ScriptedOpenAIHandler(wire);
     using var http = new HttpClient(handler);
     List<ProviderDiagnostic> diagnostics = [];
@@ -255,12 +278,8 @@ public sealed class ResponsesTerminalDiagnosticsTests {
       await foreach (var _ in inference.GetStreamingResponseAsync(CreateState(ProviderRoute.Custom), History(), Options(), default)) { /* Drain to the terminal. */ }
     });
 
-    Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
-    Assert.Equal("ProviderUnavailable", error.Message);
-    var diagnostic = Assert.Single(diagnostics);
-    Assert.Null(diagnostic.WireTerminal);
-    Assert.Equal(ProviderStreamTerminalKind.ResponseFailed, diagnostic.SdkTerminal);
     Assert.Single(handler.Requests);
+    return (error, Assert.Single(diagnostics));
   }
 
   private static async Task<(ProviderOperationException, ProviderDiagnostic, ScriptedSocket)> SocketFailure(params string[] messages) {

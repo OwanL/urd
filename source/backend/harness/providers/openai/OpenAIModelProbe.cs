@@ -113,7 +113,7 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient, UsageStorage? usag
           throw ProviderOperationException.FromProviderStreamError(failed.Response?.Error?.Code.ToString(),
               failed.Response?.Error?.Message, failed.Response?.Error?.Param, credentials);
         case StreamingResponseErrorUpdate error:
-          throw ProviderOperationException.FromProviderStreamError(error.Code, error.Message, error.Param, credentials);
+          throw ResponsesStreamError.Read(error, credentials);
       }
     }
     // Iteration disposes the SDK stream before success; partial text and ordinary EOF are not completion.

@@ -62,13 +62,19 @@ public sealed class ProviderOperationException : Exception {
       };
     if (socketTransport && cause.HttpStatus is null &&
         (cause.HttpRequestError == nameof(HttpRequestError.ConnectionError) || cause.SocketError is not null || cause.WebSocketError is not null ||
-         cause.WebSocketReceiveFailure is "PeerClosed" or "TransportRead"))
-      return new(ProviderFailure.ProviderUnavailable,
-          "The ChatGPT connection was lost. The request may have been processed.") {
+         cause.WebSocketReceiveFailure is "PeerClosed" or "TransportRead")) {
+      string detail = cause.WebSocketReceiveFailure switch {
+        "PeerClosed" when cause.WebSocketCloseStatus is { } code =>
+            string.Create(CultureInfo.InvariantCulture, $"ChatGPT closed the WebSocket (code {code})."),
+        "PeerClosed" => "ChatGPT closed the WebSocket.",
+        _ => "The ChatGPT connection was lost."
+      };
+      return new(ProviderFailure.ProviderUnavailable, $"{detail} The request may have been processed.") {
         DiagnosticCause = cause,
         IsSocketConnectionLost = true,
         FailureKind = ProviderFailureKind.Transient
       };
+    }
 
     if (details is not null && status is null)
       return new(failure, "No HTTP response received from the provider.") { DiagnosticCause = cause, FailureKind = ProviderFailureKind.Transient };

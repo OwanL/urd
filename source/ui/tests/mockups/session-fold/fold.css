@@ -19,10 +19,6 @@
   font-size: 12px;
   cursor: pointer;
 }
-.folded-work-trigger:hover {
-  color: var(--text-primary);
-  background: var(--surface-hover);
-}
 .folded-work-trigger:focus-visible {
   outline: 2px solid var(--text-secondary);
   outline-offset: 2px;
@@ -49,6 +45,10 @@
   margin: 2px 0 12px 6px;
   padding-left: 12px;
   border-left: 1px solid var(--border-subtle);
+}
+.folded-work-list .tool-row.is-call-row button.tool-row-icon[aria-expanded="false"]:hover {
+  color: var(--text-secondary);
+  background: transparent;
 }
 .folded-body > .message {
   margin-bottom: 0;

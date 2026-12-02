@@ -71,7 +71,15 @@ export function FoldedBody({ sessionId, entry, root, paused }: RichMessageBodyPr
         </div>
         <div id={controls} class="folded-work-reveal" ref={reveal} hidden={!open}>
           {open && (
-            <div class="folded-work-list">
+            <div
+              class="folded-work-list"
+              onPointerEnterCapture={(event) => {
+                // In this study, passing over a call must not schedule an inspection.
+                // Click and keyboard activation still go to the native tool row.
+                if (event.target instanceof Element && event.target.matches("button.tool-row-icon"))
+                  event.stopPropagation();
+              }}
+            >
               {turn.work.map(({ tool, label }) => (
                 <ToolRow key={tool.callId} tool={tool} label={label} root={root} paused={paused} />
               ))}

@@ -7,6 +7,7 @@
 - [Execution](architecture/execution.md): model requests, tools, process ownership, MCP and web access.
 - [Provider resilience and pause/resume](architecture/provider-resilience.md): agreed design and delivery plan.
 - [Context](architecture/context.md): instruction discovery, pruning, starting context and compaction.
+- [Transcript](architecture/transcript.md): replacement architecture, performance targets and delivery phases.
 
 ## Development
 

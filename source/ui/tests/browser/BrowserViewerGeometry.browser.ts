@@ -9,7 +9,7 @@ let browser: Browser;
 before(async () => {
   server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
   server.middlewares.use((request, response, next) => {
-    if (request.url !== "/geometry-test") return next();
+    if (request.url?.split("?")[0] !== "/geometry-test") return next();
     response.setHeader("Content-Type", "text/html");
     response.end(
       '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><script type="module" src="/tests/browser/BrowserViewerGeometryFixture.tsx"></script>',
@@ -62,15 +62,35 @@ for (const hasTouch of [false, true]) {
       viewport: { width: hasTouch ? 320 : 1200, height: 800 },
     });
     try {
-      await page.goto(`${server.resolvedUrls!.local[0]}geometry-test#bitwarden-empty`);
+      const url = `${server.resolvedUrls!.local[0]}geometry-test${hasTouch ? "?question" : ""}`;
+      await page.goto(`${url}#bitwarden-empty`);
+      if (hasTouch) {
+        await page.getByRole("button", { name: "Other answer" }).waitFor();
+        await page.locator(".user-question-tray").evaluate(async (tray) => {
+          await Promise.all(tray.getAnimations().map((animation) => animation.finished));
+        });
+      }
       const transcript = await rect(page, ".transcript");
       await page.evaluate(() => (location.hash = "bitwarden"));
       const join = page.getByRole("button", { name: "Join browser" });
       await join.waitFor();
+      const composer = await rect(page, ".composer");
+      const launcher = await rect(page, ".browser-launcher");
+      close(composer.x + composer.width - (launcher.x + launcher.width), 9, "launcher right inset");
+      assert.ok(
+        launcher.width >= (hasTouch ? 36 : 34) && launcher.height >= (hasTouch ? 36 : 32),
+        "launcher has a full-size click target",
+      );
+      assert.ok(launcher.y + launcher.height <= composer.y + 1, "launcher sits above composer");
+      if (hasTouch) {
+        const question = await rect(page, ".user-questions");
+        assert.ok(question.x + question.width < launcher.x, "tab leaves question controls clear");
+      }
       sameRect(await rect(page, ".transcript"), transcript);
       assert.equal(await page.locator(".browser-viewer-panel").count(), 0);
 
-      await join.click();
+      // The transparent corner outside the visible shoulders must still launch the viewer.
+      await join.click({ position: { x: 1, y: 1 } });
       await page.getByRole("tab", { name: "Example" }).waitFor();
       sameRect(await rect(page, ".transcript"), transcript);
       await page.evaluate(() => (location.hash = "bitwarden-empty"));

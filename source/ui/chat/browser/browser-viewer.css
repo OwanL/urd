@@ -15,11 +15,60 @@
 .chat-view:has(> [data-mode="maximized"]) > .chat-pane {
   visibility: hidden;
 }
-.browser-launcher .icon {
-  width: 15px;
-  height: 15px;
+/* An open question card shares this corner. Leave room beside it, not above the composer. */
+.chat-pane > .user-question-tray[data-open="true"] {
+  margin-right: 64px;
 }
-.browser-launcher[aria-expanded="true"],
+.browser-launcher {
+  position: relative;
+  width: 34px;
+  height: 32px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--text-secondary) 90%, var(--surface-input));
+}
+/* The shoulders continue the composer border, outside the button's hit target. */
+.browser-launcher-contour {
+  position: absolute;
+  right: -9px;
+  bottom: -14px;
+  width: 47px;
+  height: 44px;
+  pointer-events: none;
+  fill: var(--surface-input);
+  stroke: var(--composer-edge);
+}
+.browser-launcher .icon {
+  position: absolute;
+  right: 8px;
+  bottom: 5.5px;
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.7;
+}
+.browser-launcher:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: var(--text-primary);
+}
+.browser-launcher:is(:hover, [aria-expanded="true"]) .browser-launcher-contour {
+  stroke: var(--text-secondary);
+}
+.browser-launcher:focus-visible {
+  outline: none;
+}
+.browser-launcher:focus-visible .browser-launcher-contour {
+  stroke: currentColor;
+  stroke-width: 2px;
+}
+@media (forced-colors: active) {
+  .browser-launcher-contour {
+    fill: Canvas;
+    stroke: ButtonText;
+  }
+  .browser-launcher:focus-visible {
+    outline: var(--focus-outline);
+  }
+}
 .browser-layout-control:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
@@ -291,6 +340,7 @@
 }
 @media (pointer: coarse) {
   .browser-viewer-header .icon-button,
+  .browser-launcher,
   .browser-layout-control {
     width: 36px;
     height: 36px;

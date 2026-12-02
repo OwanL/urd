@@ -148,6 +148,7 @@ export function Composer({
         if (canSubmit) submit();
       }}
     >
+      {browserLauncher && <div class="browser-launcher-slot">{browserLauncher}</div>}
       {imagePreviews}
       <textarea
         class="composer-input"
@@ -214,28 +215,25 @@ export function Composer({
           </>
         }
         actions={
-          <>
-            {browserLauncher}
-            <ComposerAction
-              state={actionState}
-              action={action}
-              executionId={executionId}
-              label={actionLabel}
-              backgroundTools={backgroundTools}
-              hint={
-                actionState !== "idle" ? (
-                  actionLabel
-                ) : configurationPending ? (
-                  "Saving model settings…"
-                ) : (
-                  <>
-                    {submission.label} <kbd>Enter</kbd>
-                  </>
-                )
-              }
-              onActivate={working ? onStop : submit}
-            />
-          </>
+          <ComposerAction
+            state={actionState}
+            action={action}
+            executionId={executionId}
+            label={actionLabel}
+            backgroundTools={backgroundTools}
+            hint={
+              actionState !== "idle" ? (
+                actionLabel
+              ) : configurationPending ? (
+                "Saving model settings…"
+              ) : (
+                <>
+                  {submission.label} <kbd>Enter</kbd>
+                </>
+              )
+            }
+            onActivate={working ? onStop : submit}
+          />
         }
       />
     </form>

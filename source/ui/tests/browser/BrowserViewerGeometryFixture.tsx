@@ -1,5 +1,7 @@
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { SessionClient } from "../../sessions/SessionClient.ts";
+import { UserQuestions } from "../../chat/ask-user/UserQuestions.tsx";
 import { BrowserViewer } from "../../chat/browser/BrowserViewer.tsx";
 import {
   BrowserPageStream,
@@ -49,7 +51,20 @@ function fixturePages() {
   ];
 }
 
+const client = new SessionClient(new URL(location.origin));
 window.fetch = async (input, init) => {
+  if (String(input).endsWith("/user-questions"))
+    return Response.json([
+      {
+        id: "question",
+        askingSessionId: "owner",
+        question: "Keep the page open?",
+        answers: ["Yes"],
+        background: false,
+        context: null,
+        sourceTitle: null,
+      },
+    ]);
   if (String(input).endsWith("/login")) {
     const request = {
       url: String(input),
@@ -115,6 +130,9 @@ function Fixture() {
               <div class="transcript-area">
                 <div class="transcript" />
               </div>
+              {location.search === "?question" && (
+                <UserQuestions client={client} sessionId="session" connected notice="question" />
+              )}
               <FixtureComposer browserLauncher={launcher} />
             </>
           )}

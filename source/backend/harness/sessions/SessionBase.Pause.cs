@@ -56,7 +56,7 @@ public abstract partial class SessionBase {
 
   internal bool IsInterrupted => pauses.Any(pause => pause.Reason == PauseReason.Interrupted);
 
-  internal ValueTask<AsyncLock.Lease> LockAsync() => sessionLock.AcquireAsync();
+  internal ValueTask<AsyncLock.Lease> LockAsync(CancellationToken cancellation = default) => sessionLock.AcquireAsync(cancellation);
 
   // The root and all live descendants are guarded for the decision and cancellation signals.
   internal StopReceipt StopTree(Guid executionId, SessionBase[] tree, StopAction? expectedAction) {

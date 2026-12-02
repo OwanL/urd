@@ -183,7 +183,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   public async Task<IReadOnlyList<Guid>?> SetSubagentProvidersAsync(Guid sessionId, IReadOnlyList<Guid>? connectionIds,
       CancellationToken cancellation = default) {
     Guid[]? normalized = PreferenceManager.NormalizeSubagentProviders(connectionIds);
-    return await registry.RunOpenAsync<IReadOnlyList<Guid>?>(() => {
+    return await registry.RunOpenForPrimaryTreeAsync<IReadOnlyList<Guid>?>(sessionId, () => {
       store.Sessions.SetSubagentProviders(sessionId, normalized);
       return normalized;
     }, cancellation);
@@ -202,7 +202,7 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   // Fences new work, then interrupts and drains the live trees. Cancellation abandons only
   // this wait. The caller still owns the store and client.
   public async Task ShutdownSessionsAsync(CancellationToken waitCancellation = default) {
-    (TaskCompletionSource shutdown, SessionBase[]? sessionsToStop) = await registry.BeginShutdownAsync();
+    (TaskCompletionSource shutdown, Task<SessionBase[]>? sessionsToStop) = await registry.BeginShutdownAsync();
 
     // Start outside the registry lock: cancellation callbacks may reenter the manager.
     if (sessionsToStop is not null)
@@ -211,8 +211,15 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     await shutdown.Task.WaitAsync(waitCancellation);
   }
 
-  private async Task StopSessionsAsync(SessionBase[] sessions, TaskCompletionSource shutdown) {
+  private async Task StopSessionsAsync(Task<SessionBase[]> sessionsToStop, TaskCompletionSource shutdown) {
     var failures = new List<Exception>();
+    // A reserved child may still be publishing. This belongs to shutdown, not any caller's wait.
+    await JoinAsync(sessionsToStop);
+    if (failures.Count != 0) {
+      PublishOutcome();
+      return;
+    }
+    SessionBase[] sessions = await sessionsToStop;
     // Fence every handle before a Stop callback can submit a user message to another session.
     await JoinAsync(Task.WhenAll(sessions.Select(session => session.StopAcceptingUserMessagesAsync())));
     await JoinAsync(InterruptRunningTreesAsync(sessions));
@@ -225,11 +232,15 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     await JoinAsync(browser.DisposeAsync().AsTask());
     if (BrowserHost is { } browserHost)
       await JoinAsync(browserHost.DisposeAsync().AsTask());
-    if (failures.Count == 0)
-      shutdown.TrySetResult();
-    else {
-      shutdown.TrySetException(new AggregateException("Session shutdown failed.", failures));
-      _ = shutdown.Task.Exception; // Observed even if every caller cancelled its wait.
+    PublishOutcome();
+
+    void PublishOutcome() {
+      if (failures.Count == 0)
+        shutdown.TrySetResult();
+      else {
+        shutdown.TrySetException(new AggregateException("Session shutdown failed.", failures));
+        _ = shutdown.Task.Exception; // Observed even if every caller cancelled its wait.
+      }
     }
 
     async Task JoinAsync(Task pending) {

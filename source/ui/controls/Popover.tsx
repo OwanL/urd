@@ -15,6 +15,8 @@ export interface PopoverProps {
   // Hover-opened surfaces must not take focus from what the user is doing.
   autoFocus?: boolean;
   onClose: (returnFocus: boolean) => void;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
   children: ComponentChildren;
 }
 
@@ -39,6 +41,8 @@ export function Popover({
   initialFocus,
   autoFocus = true,
   onClose,
+  onPointerEnter,
+  onPointerLeave,
   children,
 }: PopoverProps) {
   const surface = useRef<HTMLDivElement>(null);
@@ -169,6 +173,8 @@ export function Popover({
       role={role}
       aria-label={label}
       tabIndex={role === "tooltip" ? undefined : -1}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
     >
       {children}
     </div>

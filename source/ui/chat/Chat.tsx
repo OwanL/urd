@@ -606,7 +606,10 @@ export function Chat({
         working={Boolean(snapshot?.unsettledExecutionId) && !paused}
         stopping={state.executionStatus === "stopping"}
         canStop={canStop}
-        executionId={snapshot?.unsettledExecutionId ?? null}
+        executionId={paused ? null : (snapshot?.unsettledExecutionId ?? chat.knownExecutionId)}
+        activityEnabled={active}
+        activityClient={ready ? client : null}
+        activitySessionId={sessionId}
         starting={
           (!snapshot?.unsettledExecutionId || paused) &&
           (state.executionStatus === "accepted" ||

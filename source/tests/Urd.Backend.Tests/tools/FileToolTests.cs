@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Urd.Core.Tools;
 using Xunit;
+using static Urd.Backend.Tests.Support.TestAsync;
 
 namespace Urd.Backend.Tests.Tools;
 
@@ -148,6 +149,38 @@ public sealed class FileToolTests : IDisposable {
     var read = await Run(new ReadTool(files), new { });
     Assert.True(read.IsError, read.Text);
     Assert.Equal("read failed: path is required.", read.Text);
+  }
+
+  [Theory]
+  [InlineData("read")]
+  [InlineData("write")]
+  [InlineData("edit")]
+  public async Task FileCallCancelledInThePathQueueAcknowledgesItsOwner(string name) {
+    const string path = "held.txt";
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    Task first = files.RunMutationAsync(Path.Combine(directory, path), async _ => {
+      await release.Task;
+      return true;
+    }, CancellationToken.None);
+    try {
+      AgentTool tool = name switch {
+        "read" => new ReadTool(files),
+        "write" => new WriteTool(files),
+        _ => new EditTool(files)
+      };
+      using var cancellation = new CancellationTokenSource();
+      Task<ToolOutput> call = Run(tool, new { path, content = "next", edits = new[] { new { oldText = "x", newText = "y" } } },
+          cancellation: cancellation.Token);
+      Assert.False(call.IsCompleted);
+      await cancellation.CancelAsync();
+      ToolOutput output = await call.WaitAsync(TestTimeout);
+      Assert.True(output.IsError);
+      Assert.True(output.CancellationObserved);
+      Assert.False(File.Exists(Path.Combine(directory, path)));
+    } finally {
+      release.TrySetResult();
+      await first.WaitAsync(TestTimeout);
+    }
   }
 
   private Task<ToolOutput> Run(AgentTool tool, object arguments,

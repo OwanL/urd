@@ -34,7 +34,7 @@ internal sealed class PendingToolCalls {
   public IReadOnlyList<PendingToolCall> List() {
     lock (stateLock)
       return calls.Values.Where(entry => !entry.Ended)
-        .Select(entry => entry.Call with { CancellationRequested = entry.CancellationTask is not null }).ToArray();
+        .Select(entry => entry.Call with { CancellationRequested = entry.CancellationRequested }).ToArray();
   }
 
   internal BackgroundToolActivity? ReadActivity(Guid executionId) {
@@ -57,6 +57,12 @@ internal sealed class PendingToolCalls {
     }
   }
 
+  // The invocation token also reports individual cancellation initiated by the execution.
+  internal void MarkInvocationStarted(Guid requestId, string callId, CancellationToken invocation) {
+    lock (stateLock)
+      calls[(requestId, callId)].Invocation = invocation;
+  }
+
   // Invocation and result recording are done; the completion task still owns notification and cleanup.
   internal void MarkInvocationFinished(Guid requestId, string callId) {
     lock (stateLock)
@@ -64,7 +70,7 @@ internal sealed class PendingToolCalls {
   }
 
   public int RequestCancelOthers(Guid callerRequestId, string callerCallId) => RequestCancel(entry =>
-    entry.Call.RequestId != callerRequestId || entry.Call.CallId != callerCallId);
+    !entry.CancellationRequested && (entry.Call.RequestId != callerRequestId || entry.Call.CallId != callerCallId));
 
   public void RequestCancelExecution(Guid executionId) => RequestCancel(entry => entry.ExecutionId == executionId);
 
@@ -191,6 +197,8 @@ internal sealed class PendingToolCalls {
     public TaskCompletionSource CleanupFinished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource<Exception?>? CancellationTask { get; set; }
     public TaskCompletionSource<Exception?>? FailureNotification { get; set; }
+    public CancellationToken Invocation { get; set; }
+    public bool CancellationRequested => CancellationTask is not null || Invocation.IsCancellationRequested;
     public bool InvocationFinished { get; set; }
     public bool Ended { get; set; }
   }

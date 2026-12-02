@@ -26,6 +26,7 @@ import type {
 import type { PrepassDetails, PrepassDetailsQuery } from "./transcript/Prepass.ts";
 import type { ContinuationReceipt, ContinuationSubmission } from "./inputs/Continuation.ts";
 import type { MessageEditReceipt, MessageEditSubmission } from "./inputs/MessageEdit.ts";
+import type { ActivityCallTarget, ActivityNode } from "./SessionActivity.ts";
 import type { SessionIdPage } from "./SessionIdPage.ts";
 import type { SessionPreparation, SessionPreparationReceipt } from "./SessionPreparation.ts";
 import type { LiveSubagent, SubagentCall } from "./SubagentCall.ts";
@@ -133,6 +134,30 @@ export class SessionClient {
       undefined,
       signal,
     );
+  }
+
+  getActivity(
+    rootId: string,
+    executionId: string,
+    signal?: AbortSignal,
+  ): Promise<ActivityNode | null> {
+    const url = this.url(`/${encodeURIComponent(rootId)}/activity`);
+    url.searchParams.set("executionId", executionId);
+    return requestJson(url, "GET", undefined, signal);
+  }
+
+  async cancelActivityCall(
+    rootId: string,
+    target: ActivityCallTarget,
+  ): Promise<{ requested: true }> {
+    const result = await requestJson<{ requested: true }>(
+      this.url(`/${encodeURIComponent(rootId)}/activity/cancel`),
+      "POST",
+      target,
+      AbortSignal.timeout(15_000),
+    );
+    if (result?.requested !== true) throw new TypeError("Invalid activity stop acknowledgement.");
+    return result;
   }
 
   getUserQuestions(sessionId: string, signal?: AbortSignal): Promise<UserQuestion[]> {

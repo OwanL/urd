@@ -45,7 +45,7 @@ internal sealed class WebReadTool(WebBrowser browser) : AgentTool {
   // Failure settlement for one read; the browser owns the visit deadline and egress refusals.
   internal static ToolOutput Fault(Exception error, CancellationToken cancellation) => error switch {
     OperationCanceledException when cancellation.IsCancellationRequested =>
-      new ToolOutput("web_read cancelled.", [], IsError: true),
+      new ToolOutput("web_read cancelled.", [], IsError: true) { CancellationObserved = true },
     TimeoutException timeout => new ToolOutput($"web_read timed out: {timeout.Message}", [], IsError: true),
     OperationCanceledException => new ToolOutput("web_read cancelled.", [], IsError: true),
     _ => new ToolOutput($"web_read failed: {error.Message}", [], IsError: true)

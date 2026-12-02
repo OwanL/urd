@@ -431,6 +431,156 @@ void test(
   },
 );
 
+void test(
+  "activity cancellation stops one background call and reports it to the model",
+  { timeout: 90_000 },
+  async (t) => {
+    const f = await setup(t);
+    f.first.enqueue({
+      text: "",
+      toolCall: {
+        id: "call-cancel-question",
+        name: "ask_user",
+        arguments: { question: "Stay pending until cancelled?", choices: [], background: true },
+      },
+    });
+    f.first.enqueue({ text: "Waiting for the answer." });
+    const id = await f.create();
+    const executionId = await f.submit(id, f.firstConnection, "Ask in the background.");
+    await f.pending(id);
+    const running = await f.poll(
+      () => f.client.getActivity(id, executionId, f.signal),
+      (activity) => activity?.calls.some((call) => call.callId === "call-cancel-question") === true,
+    );
+    assert.ok(running);
+    const call = running.calls.find((item) => item.callId === "call-cancel-question");
+    assert.ok(call);
+    assert.equal(call.name, "ask_user");
+    assert.equal(call.isBackground, true);
+    assert.ok(Number.isFinite(Date.parse(call.startedAt)));
+    assert.equal(call.stopping, false);
+    assert.equal(call.agent, null);
+
+    const target = {
+      rootExecutionId: executionId,
+      sessionId: id,
+      executionId,
+      requestId: call.requestId,
+      callId: call.callId,
+    };
+    await rejectsStatus(
+      f.client.cancelActivityCall(id, { ...target, executionId: randomUUID() }),
+      409,
+    );
+    assert.equal((await f.questions(id)).length, 1);
+    assert.deepEqual(await f.client.cancelActivityCall(id, target), { requested: true });
+    await f.settle(id, executionId);
+    assert.equal(await f.client.getActivity(id, executionId, f.signal), null);
+    assert.deepEqual(await f.questions(id), []);
+    const continuation = messages(f.first.calls.at(-1)!.request).map(text).join("\n");
+    assert.match(
+      continuation,
+      /Results from background ask_user call, ID: call-cancel-question \(cancelled\)\s+The user stopped this tool call after it ran for /,
+    );
+  },
+);
+
+void test(
+  "activity scopes nested tool cancellation to the owning primary run",
+  { timeout: 90_000 },
+  async (t) => {
+    const f = await setup(t);
+    const recipientTitle = "Separate Recipient";
+    f.titles.enqueue({ text: recipientTitle });
+    f.first.enqueue({
+      text: "",
+      toolCall: {
+        id: "call-hold-recipient",
+        name: "ask_user",
+        arguments: { question: "Continue?", choices: [] },
+      },
+    });
+    const recipient = await f.create();
+    const recipientExecution = await f.submit(recipient, f.firstConnection, "Wait for the user.");
+    const userQuestion = await f.pending(recipient);
+    await f.poll(
+      () => f.snapshot(recipient),
+      (value) => value.title === recipientTitle,
+    );
+
+    const task = "This delegation task must not be published in activity data.";
+    const prompt = "This question must not be published in activity data.";
+    f.first.enqueue({
+      text: "",
+      toolCall: {
+        id: "call-delegate",
+        name: "subagent",
+        arguments: { bucket: "small", includeUserInput: false, task },
+      },
+    });
+    const childConversation = (request: ModelRequest) =>
+      request.tools?.some((tool) => tool.function?.name === "ask_agent") === true;
+    f.second.enqueue(
+      {
+        text: "",
+        toolCall: {
+          id: "call-child-ask",
+          name: "ask_agent",
+          arguments: { recipient: recipientTitle, prompt, wake: true },
+        },
+      },
+      childConversation,
+    );
+    const root = await f.create();
+    const rootExecutionId = await f.submit(root, f.firstConnection, "Ask via a subagent.");
+    const activity = await f.poll(
+      () => f.client.getActivity(root, rootExecutionId, f.signal),
+      (node) =>
+        node?.calls.some(
+          (call) =>
+            call.callId === "call-delegate" &&
+            call.agent?.calls.some((leaf) => leaf.callId === "call-child-ask"),
+        ) === true,
+    );
+    assert.ok(activity);
+    assert.equal(activity.sessionId, root);
+    assert.equal(activity.executionId, rootExecutionId);
+    const child = activity.calls.find((call) => call.callId === "call-delegate")?.agent;
+    assert.ok(child);
+    const call = child.calls.find((call) => call.callId === "call-child-ask");
+    assert.ok(call);
+    assert.equal(call.name, "ask_agent");
+    assert.ok(!JSON.stringify(activity).includes(task));
+    assert.ok(!JSON.stringify(activity).includes(prompt));
+
+    const target = {
+      rootExecutionId,
+      sessionId: child.sessionId,
+      executionId: child.executionId,
+      requestId: call.requestId,
+      callId: call.callId,
+    };
+    assert.equal(await f.client.getActivity(recipient, rootExecutionId, f.signal), null);
+    assert.equal(await f.client.getActivity(child.sessionId, child.executionId, f.signal), null);
+    await rejectsStatus(
+      f.client.cancelActivityCall(recipient, { ...target, rootExecutionId: recipientExecution }),
+      409,
+    );
+    assert.deepEqual(await f.client.cancelActivityCall(root, target), { requested: true });
+    await f.settle(root, rootExecutionId);
+    const childResponse = f.second.calls.filter(({ request }) => childConversation(request)).at(-1);
+    assert.ok(childResponse);
+    const cancelled = messages(childResponse.request).find(
+      (message) => message.role === "tool" && message.tool_call_id === call.callId,
+    );
+    assert.ok(cancelled);
+    assert.match(text(cancelled), /^The user stopped this tool call after it ran for /);
+    assert.deepEqual(await f.questions(recipient), [userQuestion]);
+    await f.answer(recipient, userQuestion.id, "Proceed.");
+    await f.settle(recipient, recipientExecution);
+  },
+);
+
 void test("ask_user is offered only to the primary agent", { timeout: 90_000 }, async (t) => {
   const f = await setup(t);
   const args = { bucket: "small", includeUserInput: false, task: "Return a short report." };

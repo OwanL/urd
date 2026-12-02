@@ -123,6 +123,60 @@ public sealed class SessionShutdownTests {
   }
 
   [Fact]
+  public async Task ShutdownFencesLaterChildAdmissionAndIncludesAnAlreadyReservedChild() {
+    var providerEntered = Signal();
+    var releaseProvider = Signal();
+    var reserved = Signal();
+    var publish = Signal();
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    using var client = new ScriptedChatClient(token => Paused(providerEntered, releaseProvider, token));
+    var manager = new SessionManager(store, _ => client);
+    PrimarySession primary = await manager.CreatePrimaryAsync();
+    Task<SubagentSession?>? admission = null;
+    try {
+      var receipt = await primary.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "delegate", TestLlmSelection.Default));
+      Guid execution = Assert.IsType<Guid>(receipt.ExecutionId);
+      await providerEntered.Task.WaitAsync(TestTimeout);
+      var owner = new ExecutionIdentity(primary.Id, execution, receipt.Submission.ExpectedHistoryRevision);
+      admission = manager.Registry.WithChildAdmissionAsync<SubagentSession>(owner, async () => {
+        reserved.TrySetResult();
+        await publish.Task;
+        SessionRecord record = store.Sessions.CreateSubagent(Guid.NewGuid(), primary.Id, "reserved");
+        var child = new SubagentSession(record, store, _ => throw new InvalidOperationException("Must not run."));
+        await manager.Registry.RegisterChildAsync(child, owner.ExecutionId);
+        return child;
+      }, CancellationToken.None);
+      await reserved.Task.WaitAsync(TestTimeout);
+
+      using var waitCancellation = new CancellationTokenSource();
+      Task firstWait = manager.ShutdownSessionsAsync(waitCancellation.Token);
+      Assert.Null(await manager.Registry.WithChildAdmissionAsync<SubagentSession>(owner,
+          () => throw new InvalidOperationException("The shutdown fence allowed late admission."), CancellationToken.None)
+          .WaitAsync(TestTimeout));
+      await waitCancellation.CancelAsync();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => firstWait.WaitAsync(TestTimeout));
+      Task shutdown = manager.ShutdownSessionsAsync();
+      Assert.False(shutdown.IsCompleted);
+
+      publish.TrySetResult();
+      var admitted = Assert.IsType<SubagentSession>(await admission.WaitAsync(TestTimeout));
+      await shutdown.WaitAsync(TestTimeout);
+      using (await admitted.LockAsync())
+        Assert.False(admitted.IsAcceptingWork);
+    } finally {
+      publish.TrySetResult();
+      releaseProvider.TrySetResult();
+      try {
+        if (admission is not null)
+          await admission.WaitAsync(TestTimeout);
+      } finally {
+        await manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
+      }
+    }
+  }
+
+  [Fact]
   public async Task ShutdownFenceRefusesQueuedInputOnRetainedHandleBeforeLocalFence() {
     var first = Signal();
     var second = Signal();

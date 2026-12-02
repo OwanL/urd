@@ -10,7 +10,7 @@ public sealed record UsageContext(Guid? SessionId, Guid? ExecutionId, string Pur
   public const string DefaultPurpose = "model";
 
   internal Func<PauseCause, string, CancellationToken, Task>? WaitForResume { get; init; }
-  internal Action<ProviderWaitReason?>? ObserveProviderWait { get; init; }
+  internal Action<ProviderWaitReason?, DateTimeOffset?>? ObserveProviderWait { get; init; }
 
   internal static UsageContext? Read(ChatOptions options) =>
       options.AdditionalProperties?.TryGetValue(PropertyName, out object? value) == true ? value as UsageContext : null;

@@ -75,6 +75,7 @@ internal static class SessionRoutes {
     routes.MapSessionUserImageRoutes(sessions);
     routes.MapSessionSnoozeRoutes(sessions);
     routes.MapSessionTranscriptRoutes(sessions);
+    routes.MapSessionActivityRoutes(sessions);
     routes.MapSessionPrepassRoutes(sessions);
     routes.MapSessionUserQuestionRoutes(sessions);
     routes.MapSubagentRoutes(sessions);

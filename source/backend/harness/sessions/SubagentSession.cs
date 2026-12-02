@@ -11,6 +11,9 @@ namespace Urd.Core.Sessions;
 // report; the owning parent call admits its inputs, so user messages are never accepted here.
 public sealed class SubagentSession : SessionBase {
   internal Guid ParentSessionId { get; }
+  internal string OwningCallId { get; }
+  internal Guid? OwningRequestId { get; }
+  internal Guid ParentExecutionId { get; set; } // Set before live registration, under the registry lock.
   internal ModelBucket Bucket { get; }
 
   internal SubagentSession(SessionRecord record, UrdStore store, Func<ProviderConnection, IChatClient> createChatClient)
@@ -25,6 +28,8 @@ public sealed class SubagentSession : SessionBase {
     if (record.Kind != SessionKind.Subagent || record.ParentSessionId is null || record.OwningCallId is null)
       throw new ArgumentException("Subagent records require a parent session and an owning call.", nameof(record));
     ParentSessionId = record.ParentSessionId.Value;
+    OwningCallId = record.OwningCallId;
+    OwningRequestId = record.OwningRequestId;
     Bucket = bucket;
   }
 

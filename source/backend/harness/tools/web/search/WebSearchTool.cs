@@ -72,7 +72,7 @@ internal sealed class WebSearchTool : AgentTool {
       }
       return new ToolOutput(text.ToString().TrimEnd(), [], IsError: failed);
     } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
-      return new ToolOutput("web_search cancelled.", [], IsError: true);
+      return new ToolOutput("web_search cancelled.", [], IsError: true) { CancellationObserved = true };
     }
   }
 

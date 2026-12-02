@@ -33,8 +33,10 @@ internal sealed class ReadTool(FileMutationQueue files) : AgentTool {
       // Admission precedes any I/O await, so reads observe earlier mutations in the reply.
       return await files.ReadAfterMutationsAsync(absolutePath,
         token => FileReader.ReadAsync(absolutePath, offset, limit, context.ModelAcceptsImages, token, continuationArgument), cancellation).ConfigureAwait(false);
-    } catch (OperationCanceledException) {
-      return new ToolOutput("read cancelled.", [], IsError: true);
+    } catch (OperationCanceledException failure) {
+      return new ToolOutput("read cancelled.", [], IsError: true) {
+        CancellationObserved = cancellation.IsCancellationRequested && failure.CancellationToken == cancellation
+      };
     } catch (DecoderFallbackException) {
       return new ToolOutput("read failed: file is not valid UTF-8 text or a supported image. Use bash for binary inspection.", [], IsError: true);
     } catch (Exception error) when (ToolFailures.IsExpected(error)) {

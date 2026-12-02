@@ -395,6 +395,60 @@ public sealed class SessionStopTests {
   }
 
   [Fact]
+  public async Task StopAcknowledgesAnIndependentChatWhileAnotherStopWaitsForItsGuard() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var firstEntered = Signal();
+    var secondEntered = Signal();
+    var releaseProvider = Signal();
+    int requests = 0;
+    using var client = new ScriptedChatClient(token => Paused(
+        Interlocked.Increment(ref requests) == 1 ? firstEntered : secondEntered, releaseProvider, token));
+    var manager = new SessionManager(store, _ => client);
+    PrimarySession first = await manager.CreatePrimaryAsync();
+    PrimarySession second = await manager.CreatePrimaryAsync();
+    Task<StopReceipt>? firstStop = null;
+    Task<StopReceipt>? secondStop = null;
+    try {
+      Guid firstRun = await StartAsync(first);
+      await firstEntered.Task.WaitAsync(TestTimeout);
+      Guid secondRun = await StartAsync(second);
+      await secondEntered.Task.WaitAsync(TestTimeout);
+
+      using (await first.LockAsync()) {
+        // Start the Stop inline so it reaches the held guard before we address the other chat.
+        firstStop = first.RequestStopAsync(firstRun, StopAction.Interrupt);
+        Assert.False(firstStop.IsCompleted);
+        secondStop = second.RequestStopAsync(secondRun, StopAction.Interrupt);
+        AssertRequested(await secondStop.WaitAsync(TestTimeout), secondRun);
+        Assert.False(firstStop.IsCompleted);
+      }
+
+      AssertRequested(await firstStop.WaitAsync(TestTimeout), firstRun);
+    } finally {
+      releaseProvider.TrySetResult();
+      try {
+        await Task.WhenAll(firstStop ?? Task.CompletedTask, secondStop ?? Task.CompletedTask).WaitAsync(TestTimeout);
+      } finally {
+        await manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
+      }
+    }
+
+    static async Task<Guid> StartAsync(PrimarySession session) {
+      UserMessageReceipt receipt = await session.SubmitUserMessageAsync(
+          new(Guid.NewGuid(), 0, "held conversation", TestLlmSelection.Default));
+      return Assert.IsType<Guid>(receipt.ExecutionId);
+    }
+
+    static void AssertRequested(StopReceipt receipt, Guid run) {
+      Assert.Equal(run, receipt.ExecutionId);
+      Assert.Equal(StopStatus.Requested, receipt.Status);
+      Assert.Equal(StopAction.Interrupt, receipt.Action);
+      Assert.NotNull(receipt.InterruptId);
+    }
+  }
+
+  [Fact]
   public async Task StaleWrongSessionAndMissingStopsLeaveReplacementAndIndependentSessionUntouched() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);

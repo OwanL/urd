@@ -7,6 +7,7 @@ import { composerSubmissionState } from "./ComposerSubmission.ts";
 import { ModelPicker } from "../../providers/models/ModelPicker.tsx";
 import type { ModelPickerOption } from "../../providers/models/ModelPicker.tsx";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
+import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
 import { ComposerControls } from "./ComposerControls.tsx";
 import { ReasoningPicker } from "./ReasoningPicker.tsx";
@@ -41,6 +42,9 @@ interface ComposerProps {
   stopping: boolean;
   canStop: boolean;
   executionId?: string | null;
+  activityEnabled?: boolean;
+  activityClient?: SessionClient | null;
+  activitySessionId?: string | null;
   starting?: boolean;
   backgroundWork?: boolean;
   backgroundTools?: BackgroundTools | null;
@@ -81,6 +85,9 @@ export function Composer({
   stopping,
   canStop,
   executionId = null,
+  activityEnabled = true,
+  activityClient = null,
+  activitySessionId = null,
   starting = false,
   backgroundWork = false,
   backgroundTools = null,
@@ -116,7 +123,7 @@ export function Composer({
     idle: submission.label,
     starting: "Starting…",
     working: "Stop",
-    background: "Stop background tools",
+    background: "Stop",
     stopping: "Stopping…",
   }[actionState];
   function submit() {
@@ -220,11 +227,12 @@ export function Composer({
             action={action}
             executionId={executionId}
             label={actionLabel}
+            activityEnabled={activityEnabled}
+            activityClient={activityClient}
+            activitySessionId={activitySessionId}
             backgroundTools={backgroundTools}
             hint={
-              actionState !== "idle" ? (
-                actionLabel
-              ) : configurationPending ? (
+              configurationPending ? (
                 "Saving model settings…"
               ) : (
                 <>

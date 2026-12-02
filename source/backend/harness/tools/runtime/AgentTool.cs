@@ -34,7 +34,10 @@ internal sealed record ToolContext(
 // A tool's text and optional images, with structured detail retained for consumers.
 internal record ToolOutput(
   string Text, IReadOnlyList<DataContent> Images,
-  JsonElement? Details = null, bool IsError = false, ToolOutputSpill? Spill = null);
+  JsonElement? Details = null, bool IsError = false, ToolOutputSpill? Spill = null) {
+  // For a tool that returns after cooperatively cancelling instead of throwing. Not stored.
+  internal bool CancellationObserved { get; init; }
+}
 
 // Internal display boundaries for an already saved complete output, independent of tool details.
 internal sealed record ToolOutputSpill(string Path, bool Tail = false, int? PreviewEnd = null, string Suffix = "");

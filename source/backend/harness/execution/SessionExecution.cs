@@ -69,9 +69,15 @@ internal sealed class SessionExecution : IDisposable {
     manualCompactionRequest = compaction;
     this.compactionSkipReason = compactionSkipReason;
     IsCompacting = compaction is not null;
+    Activity = new(IsCompacting ? "Preparing compaction" : "Preparing execution");
   }
 
   internal SessionWorkingTimer? WorkingTime { get; }
+  internal SessionActivityPhase Activity { get; }
+  internal IReadOnlyList<ActiveToolCall> ReadActivityCalls(int limit, out int additionalCount) =>
+      toolExecution.ReadActiveCalls(limit, out additionalCount);
+  internal bool HasActiveCall(Guid requestId, string callId) => toolExecution.HasActiveCall(requestId, callId);
+  internal bool RequestCancelCall(Guid requestId, string callId) => toolExecution.RequestCancelCall(requestId, callId);
   internal ExecutionIdentity Identity => recorder.Identity;
   internal SessionExecutionRecorder Recorder => recorder;
   internal Guid ExecutionId => Identity.ExecutionId;
@@ -95,6 +101,7 @@ internal sealed class SessionExecution : IDisposable {
   internal Task StopAsync() {
     if (stopCallbacks is not null)
       return stopCallbacks;
+    Activity.Stop();
     lock (session.ToolDraftGate) {
       stopCallbacks = stop.CancelAsync();
       RetireDrafts();
@@ -115,6 +122,7 @@ internal sealed class SessionExecution : IDisposable {
   // Called sequentially outside the session lock. Foreground calls join here;
   // registered background calls remain owned until the session drains them.
   internal async Task<ExecutionOutcome> RunRequestAsync(LlmRequest request, bool recovering = false) {
+    Activity.SetPhase("Preparing request");
     ToolDraftBuffer? drafts = CreateDrafts(request.RequestId);
     LlmRequestResult result;
     IReadOnlyList<AIFunctionDeclaration> offeredTools;
@@ -143,6 +151,7 @@ internal sealed class SessionExecution : IDisposable {
         }
       }
 
+      Activity.SetPhase("Finishing response");
       if (!await recorder.CompleteRequestAsync(result, drafts))
         return ExecutionOutcome.Cancelled;
       if (result.Outcome != ExecutionOutcome.Completed)
@@ -151,10 +160,12 @@ internal sealed class SessionExecution : IDisposable {
       RetireDrafts();
     }
 
+    Activity.SetPhase(null);
     return await toolExecution.RunBatchAsync(request.RequestId, result.ToolCalls ?? [], offeredTools, stamp);
   }
 
   internal async Task<ExecutionOutcome> RunCompactionAsync() {
+    Activity.SetPhase("Preparing compaction");
     try {
       if (compactionSkipReason is not null)
         await recorder.RecordCompactionErrorAsync(compactionSkipReason);
@@ -178,6 +189,7 @@ internal sealed class SessionExecution : IDisposable {
     HistoryCompactionPlan? plan = await CreateCompactionPlanAsync(requestId, reason, focus, currentHistory);
     if (plan is null)
       return null;
+    Activity.SetPhase("Compacting history");
     await recorder.SetCompactingAsync(true);
     try {
       GeneratedCompactionSummary? result = await GenerateHistorySummaryAsync(plan);
@@ -204,6 +216,8 @@ internal sealed class SessionExecution : IDisposable {
           stamp is null ? null : stamp with { CompactionId = compactedHistory.PreviousCompaction?.Id });
     } finally {
       await recorder.SetCompactingAsync(IsManualCompaction);
+      if (!IsManualCompaction)
+        Activity.SetPhase("Preparing request");
     }
   }
 
@@ -227,7 +241,7 @@ internal sealed class SessionExecution : IDisposable {
       ProviderOperationException? unavailable = null;
       var usage = new UsageContext(session.Id, ExecutionId, "compaction") {
         WaitForResume = recorder.WaitForResumeAsync,
-        ObserveProviderWait = WorkingTime is { } timing ? timing.SetProviderWait : null
+        ObserveProviderWait = ObserveProviderWait
       };
       foreach (LlmSelection candidate in candidates) {
         stop.Token.ThrowIfCancellationRequested();
@@ -299,8 +313,10 @@ internal sealed class SessionExecution : IDisposable {
         (status, candidates, resultIds) => SavePruningProgressAsync(boundary, status, candidates, resultIds), task);
     HashSet<string> protectedTools = boundary == Guid.Empty ? []
         : pending.List().Select(call => call.Name).ToHashSet(StringComparer.Ordinal);
+    Activity.SetPhase("Preparing context");
     startingContext = await startingContextBuilder.PrepareAsync(ContextInput(), boundary, task,
         captured, protectedTools, pruner, stop.Token, session.ReadInheritedSelection());
+    Activity.SetPhase("Preparing request");
     stop.Token.ThrowIfCancellationRequested();
   }
 
@@ -454,7 +470,7 @@ internal sealed class SessionExecution : IDisposable {
       (options.AdditionalProperties ??= new())[UsageContext.PropertyName] =
           new UsageContext(session.Id, ExecutionId, "conversation") {
             WaitForResume = recorder.WaitForResumeAsync,
-            ObserveProviderWait = WorkingTime is { } timing ? timing.SetProviderWait : null,
+            ObserveProviderWait = ObserveProviderWait,
             PromptCache = request.Stamp is { } sentStamp ? (session.PromptCache, sentStamp) : null
           };
       options.AdditionalProperties[OpenAIInferenceClient.SessionIdProperty] = session.Id;
@@ -488,7 +504,7 @@ internal sealed class SessionExecution : IDisposable {
         (callId, name) => RecordToolCallAsync(request.RequestId, callId, name, drafts),
         () => RequireSavedAsync(recorder.RetractResponseAsync(request.RequestId, drafts),
             static failure => new OutputSaveException(failure)),
-        stop.Token, contextEstimate: estimate, timing: WorkingTime);
+        stop.Token, contextEstimate: estimate, timing: WorkingTime, activity: Activity);
     LlmRequestResult result = CreateRequestResult(request.RequestId, response.Failure);
     if (result.Outcome != ExecutionOutcome.Completed)
       session.PromptCache.Reset();
@@ -530,7 +546,15 @@ internal sealed class SessionExecution : IDisposable {
     }
   }
 
-  private void ObserveDraft() => WorkingTime?.ObserveModelPhase(ModelWorkingPhase.Unclassified);
+  private void ObserveDraft() {
+    WorkingTime?.ObserveModelPhase(ModelWorkingPhase.Unclassified);
+    Activity.ObserveModelPhase(ModelWorkingPhase.Unclassified);
+  }
+
+  private void ObserveProviderWait(ProviderWaitReason? reason, DateTimeOffset? retryAt) {
+    WorkingTime?.SetProviderWait(reason);
+    Activity.SetProviderWait(reason, retryAt);
+  }
 
   private void RetireDrafts() {
     lock (session.ToolDraftGate) {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { createServer, type ViteDevServer } from "vite";
+import type { ActivityNode } from "../../sessions/SessionActivity.ts";
 
 let server: ViteDevServer;
 let browser: Browser;
@@ -22,6 +23,7 @@ before(async () => {
   await server.listen();
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage({ viewport: { width: 600, height: 600 } });
+  page.setDefaultTimeout(5_000);
   await page.goto(`${server.resolvedUrls!.local[0]}composer-actions`);
   await page.waitForSelector(".composer-action");
 });
@@ -32,9 +34,12 @@ after(async () => {
 });
 
 beforeEach(async () => {
+  await page.unrouteAll({ behavior: "wait" });
+  await page.route("**/api/sessions/*/activity?*", (route) => route.fulfill({ json: null }));
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.evaluate(() => window.composerFixture.reset());
   await page.mouse.move(0, 0);
+  await input().focus();
 });
 
 void test("idle action sends a draft or continues an eligible empty conversation", async () => {
@@ -178,7 +183,7 @@ void test("button dimensions and filled versus outlined stop affordances", async
   assert.notEqual(filled.fill, "none");
   await page.evaluate(() => window.composerFixture.update({ backgroundWork: true }));
   assert.equal(await action().getAttribute("data-state"), "background");
-  assert.equal(await action().getAttribute("aria-label"), "Stop background tools");
+  assert.equal(await action().getAttribute("aria-label"), "Stop");
   const outlined = await shapeStyle();
   assert.equal(outlined.fill, "rgba(0, 0, 0, 0)");
   assert.notEqual(outlined.stroke, "none");
@@ -186,7 +191,297 @@ void test("button dimensions and filled versus outlined stop affordances", async
   assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop"]);
 });
 
-void test("background Stop lists running calls on focus and hover without changing activation", async () => {
+const activity = {
+  sessionId: "session-a",
+  executionId: "execution-a",
+  phase: { label: "Reasoning", startedAt: "2026-12-01T00:00:00Z" },
+  calls: [
+    {
+      requestId: "request-a",
+      callId: "call-a",
+      name: "bash",
+      label: "build",
+      startedAt: "2026-12-01T00:00:00Z",
+      isBackground: false,
+      stopping: false,
+      agent: null,
+    },
+    {
+      requestId: "request-b",
+      callId: "call-b",
+      name: "subagent",
+      label: "small",
+      startedAt: "2026-12-01T00:00:00Z",
+      isBackground: true,
+      stopping: false,
+      agent: {
+        sessionId: "session-child",
+        executionId: "execution-child",
+        title: "worker",
+        phase: null,
+        calls: [
+          {
+            requestId: "request-child",
+            callId: "call-child",
+            name: "bash",
+            label: "server",
+            startedAt: "2026-12-01T00:00:00Z",
+            isBackground: true,
+            stopping: false,
+            agent: null,
+          },
+        ],
+      },
+    },
+  ],
+};
+
+async function openActivity() {
+  await page.evaluate(() => window.composerFixture.update({ working: true }));
+  await input().focus();
+  await page.keyboard.press("Tab");
+  const dialog = page.getByRole("dialog", { name: "Activity" });
+  await dialog.waitFor();
+  return dialog;
+}
+
+void test("activity opens on focus and hover without stealing focus and bridges the pointer", async () => {
+  await page.route("**/api/sessions/*/activity?*", (route) => route.fulfill({ json: activity }));
+  const dialog = await openActivity();
+  await dialog.getByRole("button", { name: "Stop build" }).waitFor();
+  assert.equal(await action().evaluate((button) => document.activeElement === button), true);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await action().evaluate((button) => document.activeElement === button), true);
+  await input().focus();
+  await action().hover();
+  await dialog.waitFor();
+  assert.equal(await input().evaluate((element) => document.activeElement === element), true);
+  const anchor = (await action().boundingBox())!;
+  const panel = (await dialog.boundingBox())!;
+  await page.mouse.move(anchor.x + anchor.width / 2, anchor.y + anchor.height / 2);
+  await page.mouse.move(panel.x + panel.width / 2, panel.y + panel.height / 2, { steps: 12 });
+  assert.equal(await dialog.isVisible(), true);
+  await page.mouse.move(0, 0);
+  await dialog.waitFor({ state: "hidden" });
+  await action().click();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop"]);
+});
+
+void test("touch opens Activity separately from the main Stop action", async () => {
+  const touch = await browser.newPage({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 320, height: 600 },
+  });
+  try {
+    await touch.route("**/api/sessions/*/activity?*", (route) => route.fulfill({ json: activity }));
+    await touch.goto(page.url());
+    await touch.evaluate(() => {
+      const viewport = document.createElement("meta");
+      viewport.name = "viewport";
+      viewport.content = "width=device-width, initial-scale=1";
+      document.head.append(viewport);
+      window.composerFixture.update({ working: true });
+    });
+    const trigger = touch.getByRole("button", { name: "Activity", exact: true });
+    const stop = touch.locator(".composer-action");
+    const dialog = touch.getByRole("dialog", { name: "Activity" });
+    const triggerBox = (await trigger.boundingBox())!;
+    const stopBox = (await stop.boundingBox())!;
+    assert.ok(triggerBox.x + triggerBox.width <= stopBox.x);
+    assert.ok(stopBox.x + stopBox.width <= 320);
+    assert.ok(triggerBox.height >= 38);
+    await trigger.tap();
+    await dialog.getByRole("button", { name: "Stop build" }).waitFor();
+    assert.deepEqual(await touch.evaluate(() => window.composerFixture.calls()), []);
+    await trigger.tap();
+    await dialog.waitFor({ state: "hidden" });
+    await stop.tap();
+    assert.deepEqual(await touch.evaluate(() => window.composerFixture.calls()), ["stop"]);
+  } finally {
+    await touch.close();
+  }
+});
+
+void test("activity has nested rows, fixed slots and keyboard navigation", async () => {
+  await page.route("**/api/sessions/*/activity?*", (route) => route.fulfill({ json: activity }));
+  const dialog = await openActivity();
+  const build = dialog.getByRole("button", { name: "Stop build" });
+  const worker = dialog.getByRole("button", { name: "Stop worker" });
+  const child = dialog.getByRole("button", { name: "Stop server" });
+  await child.waitFor();
+  assert.equal(await child.getAttribute("tabindex"), "-1");
+  assert.equal(await child.locator("xpath=ancestor::li[1]/parent::ul/ancestor::li[1]").count(), 1);
+  assert.equal(await dialog.locator(".activity-background").count(), 2);
+  const row = build.locator("xpath=ancestor::div[contains(@class, 'activity-row')][1]");
+  const positions = () =>
+    row
+      .locator(".activity-label, .activity-time, .activity-kind")
+      .evaluateAll((elements) =>
+        elements.map((element) => element.getBoundingClientRect().toJSON()),
+      );
+  const before = await positions();
+  assert.equal(before.length, 3);
+  await row.hover();
+  assert.deepEqual(await positions(), before);
+  await action().focus();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await build.evaluate((element) => element === document.activeElement), true);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await worker.evaluate((element) => element === document.activeElement), true);
+  await page.keyboard.press("End");
+  assert.equal(await child.evaluate((element) => element === document.activeElement), true);
+  await page.keyboard.press("Home");
+  assert.equal(await build.evaluate((element) => element === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await action().evaluate((button) => document.activeElement === button), true);
+});
+
+void test("per-call stop targets the nested call and retains acknowledgement across polls", async () => {
+  let snapshot: ActivityNode = activity;
+  await page.route("**/api/sessions/*/activity?*", (route) => route.fulfill({ json: snapshot }));
+  let posted: unknown;
+  let url = "";
+  let method = "";
+  await page.route("**/api/sessions/*/activity/cancel", async (route) => {
+    url = new URL(route.request().url()).pathname;
+    method = route.request().method();
+    posted = route.request().postDataJSON();
+    await route.fulfill({ json: { requested: true } });
+  });
+  const dialog = await openActivity();
+  const child = dialog.getByRole("button", { name: "Stop server" });
+  await child.locator("xpath=ancestor::div[contains(@class, 'activity-row')][1]").hover();
+  await child.click();
+  assert.equal(url, "/api/sessions/session-a/activity/cancel");
+  assert.equal(method, "POST");
+  assert.deepEqual(posted, {
+    rootExecutionId: "execution-a",
+    sessionId: "session-child",
+    executionId: "execution-child",
+    requestId: "request-child",
+    callId: "call-child",
+  });
+  assert.equal(await child.isDisabled(), true);
+  await page.waitForResponse((response) => response.url().includes("/session-a/activity?"));
+  assert.equal(await child.isDisabled(), true);
+  assert.equal(await dialog.getByRole("button", { name: "Stop build" }).isEnabled(), true);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await page.keyboard.press("ArrowDown");
+  await child.waitFor();
+  assert.equal(await child.isDisabled(), true);
+  await dialog.getByText("Stopping…", { exact: true }).waitFor();
+  const worker = activity.calls[1]!;
+  snapshot = { ...activity, calls: [activity.calls[0]!, { ...worker, agent: null }] };
+  await child.waitFor({ state: "detached" });
+  assert.equal(await dialog.getByText("Stopping…", { exact: true }).count(), 0);
+});
+
+void test("failed per-call stop reports an error and allows retry", async () => {
+  await page.route("**/api/sessions/*/activity?*", (route) => route.fulfill({ json: activity }));
+  await page.route("**/api/sessions/*/activity/cancel", (route) =>
+    route.fulfill({ status: 500, json: { error: "Stop failed" } }),
+  );
+  const dialog = await openActivity();
+  const button = dialog.getByRole("button", { name: "Stop build" });
+  await button.locator("xpath=ancestor::div[contains(@class, 'activity-row')][1]").hover();
+  await button.click();
+  await dialog.getByText("Couldn’t confirm the stop request.").waitFor();
+  assert.equal(await button.isEnabled(), true);
+});
+
+void test("activity polls only while open and switches identity", async () => {
+  const requests: string[] = [];
+  await page.route("**/api/sessions/*/activity?*", (route) => {
+    requests.push(route.request().url());
+    const url = new URL(route.request().url());
+    return route.fulfill({
+      json: {
+        ...activity,
+        sessionId: url.pathname.split("/")[3],
+        executionId: url.searchParams.get("executionId"),
+      },
+    });
+  });
+  await page.evaluate(() => window.composerFixture.update({ working: true }));
+  await page.waitForTimeout(1100);
+  assert.equal(requests.length, 0);
+  await input().focus();
+  await page.keyboard.press("Tab");
+  const dialog = page.getByRole("dialog", { name: "Activity" });
+  await dialog.getByRole("button", { name: "Stop build" }).waitFor();
+  await page.waitForTimeout(1100);
+  assert.ok(requests.length >= 2);
+  const next = page.waitForResponse((response) =>
+    response.url().includes("/session-b/activity?executionId=execution-b"),
+  );
+  await page.evaluate(() =>
+    window.composerFixture.update({ activitySessionId: "session-b", executionId: "execution-b" }),
+  );
+  await next;
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  const count = requests.length;
+  await page.waitForTimeout(1200);
+  assert.equal(requests.length, count);
+});
+
+void test("a late activity read cannot replace a newer execution", async () => {
+  let releaseOld!: () => void;
+  let oldStarted!: () => void;
+  let oldFinished!: () => void;
+  const oldDone = new Promise<void>((resolve) => {
+    oldFinished = resolve;
+  });
+  const oldRequest = new Promise<void>((resolve) => {
+    oldStarted = resolve;
+  });
+  const release = new Promise<void>((resolve) => {
+    releaseOld = resolve;
+  });
+  await page.route("**/api/sessions/*/activity?*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("executionId") === "execution-a") {
+      oldStarted();
+      await release;
+      await route.fulfill({ json: activity }).catch(() => {});
+      oldFinished();
+      return;
+    }
+    await route.fulfill({
+      json: {
+        ...activity,
+        sessionId: "session-b",
+        executionId: "execution-b",
+        calls: [{ ...activity.calls[0], label: "new execution" }],
+      },
+    });
+  });
+  try {
+    await page.evaluate(() => window.composerFixture.update({ working: true }));
+    await input().focus();
+    await page.keyboard.press("Tab");
+    await oldRequest;
+    await page.evaluate(() =>
+      window.composerFixture.update({ activitySessionId: "session-b", executionId: "execution-b" }),
+    );
+    const dialog = page.getByRole("dialog", { name: "Activity" });
+    await dialog.getByRole("button", { name: "Stop new execution" }).waitFor();
+    releaseOld();
+    await oldDone;
+    await page.waitForTimeout(100);
+    assert.equal(await dialog.getByRole("button", { name: "Stop new execution" }).count(), 1);
+    assert.equal(await dialog.getByRole("button", { name: "Stop build" }).count(), 0);
+  } finally {
+    releaseOld();
+  }
+});
+
+void test("background activity retains the legacy names fallback when activity is unavailable", async () => {
+  await page.route("**/api/sessions/*/activity?*", (route) => route.fulfill({ status: 404 }));
   await page.evaluate(() =>
     window.composerFixture.update({
       working: true,
@@ -194,27 +489,12 @@ void test("background Stop lists running calls on focus and hover without changi
       backgroundTools: { names: ["bash", "web_read", "bash"], additionalCount: 2 },
     }),
   );
-  const tooltip = page.getByRole("tooltip");
-  const names = tooltip.getByRole("listitem");
   await input().focus();
   await page.keyboard.press("Tab");
-  await names.first().waitFor({ timeout: 3_000 });
-  assert.deepEqual(await names.allTextContents(), ["bash", "web_read", "bash", "2 more"]);
-  await page.keyboard.press("Escape");
-  await tooltip.waitFor({ state: "hidden" });
-  await input().focus();
-  await action().hover();
-  await names.first().waitFor({ timeout: 3_000 });
-  await tooltip.hover();
-  await page.evaluate(() =>
-    window.composerFixture.update({ backgroundTools: { names: ["web_read"], additionalCount: 0 } }),
-  );
-  assert.deepEqual(await names.allTextContents(), ["web_read"]);
-  await page.evaluate(() => window.composerFixture.update({ backgroundWork: false }));
-  assert.equal(await names.count(), 0);
-  await page.evaluate(() => window.composerFixture.update({ backgroundWork: true }));
-  await action().click();
-  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop"]);
+  const dialog = page.getByRole("dialog", { name: "Activity" });
+  await dialog.getByText("web_read").waitFor();
+  assert.equal(await dialog.getByText("bash", { exact: true }).count(), 2);
+  assert.equal(await dialog.getByText("2 more").count(), 1);
 });
 
 void test("the action remains inside the composer at narrow widths", async () => {

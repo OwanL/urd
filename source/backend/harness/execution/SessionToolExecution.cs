@@ -18,6 +18,7 @@ internal sealed class SessionToolExecution {
   private readonly bool supportsImages;
   private readonly ToolCatalog catalog;
   private readonly SessionWorkingTimer? timing;
+  private readonly ActiveToolCalls activeCalls;
   private int runningBackgroundTools;
 
   internal SessionToolExecution(SessionBase session, SessionExecutionRecorder recorder,
@@ -31,6 +32,7 @@ internal sealed class SessionToolExecution {
     this.supportsImages = supportsImages;
     this.catalog = catalog;
     this.timing = timing;
+    activeCalls = new(stopToken);
   }
 
   internal void AddRemoteTools(IReadOnlyList<AgentTool> remote) => tools = [.. tools, .. remote];
@@ -40,6 +42,11 @@ internal sealed class SessionToolExecution {
   internal bool HasRunningBackgroundTools => timing?.HasBackgroundTools ?? Volatile.Read(ref runningBackgroundTools) != 0;
   internal void CancelBackgroundTools() => pendingToolCalls.RequestCancelExecution(ExecutionId);
   internal Task JoinAsync() => pendingToolCalls.JoinExecutionAsync(ExecutionId);
+
+  internal IReadOnlyList<ActiveToolCall> ReadActiveCalls() => activeCalls.Read(int.MaxValue, out _);
+  internal IReadOnlyList<ActiveToolCall> ReadActiveCalls(int limit, out int additionalCount) => activeCalls.Read(limit, out additionalCount);
+  internal bool HasActiveCall(Guid requestId, string callId) => activeCalls.Contains(requestId, callId);
+  internal bool RequestCancelCall(Guid requestId, string callId) => activeCalls.RequestCancel(requestId, callId);
 
   // The effective background mode is decided before the durable claim: a tool whose arguments
   // force it, such as an ask with wake false, must be claimed as background work directly.
@@ -67,12 +74,13 @@ internal sealed class SessionToolExecution {
 
         // Invoke immediately after the durable claim, before claiming the next call. File tools
         // admit to their shared path queue synchronously, preserving emitted order without Task.Run.
+        RunTool run = (activity, reportProgress) => ToolInvoker.InvokeAsync(requestId, call, tools,
+            offeredDefinitions, session.WorkingDirectory, supportsImages, runInBackground, recorder.IsInterrupted,
+            activity.Token, contextStamp, recorder.CreateHarnessToolContext, reportProgress, activity);
         if (runInBackground)
-          StartBackgroundTool(requestId, call, cancellation => InvokeAndSaveToolAsync(requestId, call,
-              offeredDefinitions, runInBackground, contextStamp, cancellation));
+          StartBackgroundTool(requestId, call, canCancel: true, run);
         else
-          foregroundTasks.Add(InvokeAndSaveToolAsync(requestId, call, offeredDefinitions, runInBackground,
-              contextStamp, stopToken));
+          foregroundTasks.Add(RunTrackedToolAsync(requestId, call, background: false, canCancel: true, run, stopToken));
       }
     } catch (Exception failure) {
       failures.Add(failure);
@@ -100,12 +108,14 @@ internal sealed class SessionToolExecution {
           break;
         using JsonDocument arguments = JsonDocument.Parse(delegation.Arguments);
         ModelBucket bucket = ModelSelector.ParseBucket(ToolArguments.RequireString(arguments.RootElement, "bucket"));
-        if (delegation.Background) {
-          var call = new LlmToolCall(delegation.CallId, SubagentTool.ToolName, arguments.RootElement.Clone());
-          StartBackgroundTool(delegation.RequestId, call, cancellation => RejoinAsync(delegation, bucket, cancellation));
-        } else {
-          foreground.Add(RejoinForegroundAsync(delegation, bucket));
-        }
+        var call = new LlmToolCall(delegation.CallId, SubagentTool.ToolName, arguments.RootElement);
+        // A cold delegation can be visible before its child subtree has a live owner. Only
+        // execution Stop can safely retire that saved edge; individual stop is unavailable.
+        RunTool run = (activity, _) => RejoinAsync(delegation, bucket, activity.Token);
+        if (delegation.Background)
+          StartBackgroundTool(delegation.RequestId, call, canCancel: false, run);
+        else
+          foreground.Add(RunTrackedToolAsync(delegation.RequestId, call, background: false, canCancel: false, run, stopToken));
       }
     } catch (Exception failure) {
       await session.ReportToolOutcomeAsync(ExecutionId, failure);
@@ -115,33 +125,17 @@ internal sealed class SessionToolExecution {
     }
   }
 
-  private async Task RejoinForegroundAsync(RecoveredDelegation call, ModelBucket bucket) {
-    timing?.StartForeground(call.RequestId, call.CallId, SubagentTool.ToolName);
-    try {
-      await RejoinAsync(call, bucket, stopToken);
-    } catch (Exception failure) {
-      // A sibling may be paused indefinitely. Cancel the execution before joining all rejoins.
-      await session.ReportToolOutcomeAsync(ExecutionId, failure);
-      throw;
-    } finally {
-      timing?.FinishForeground(call.RequestId, call.CallId);
-    }
-  }
-
-  private async Task RejoinAsync(RecoveredDelegation call, ModelBucket bucket, CancellationToken cancellation) {
+  private async Task<LlmToolResult?> RejoinAsync(RecoveredDelegation call, ModelBucket bucket, CancellationToken cancellation) {
     SubagentRunResult? report = await recorder.RejoinSubagentAsync(call, bucket, cancellation);
     if (report is null || recorder.IsInterrupted())
-      return;
+      return null;
     ToolOutput output = await ToolOutputLimit.ApplyAsync(SubagentTool.FormatReport(report));
     ExecutionOutcome outcome = output.IsError ? ExecutionOutcome.Failed : ExecutionOutcome.Completed;
-    var result = new LlmToolResult(call.CallId, report.Cancelled ? ExecutionOutcome.Cancelled : outcome, output);
-    if (!await recorder.CompleteToolAsync(call.RequestId, result))
-      throw new InvalidOperationException("The recovered subagent report could not be saved.");
+    return new(call.CallId, report.Cancelled ? ExecutionOutcome.Cancelled : outcome, output);
   }
 
-  private void StartBackgroundTool(Guid requestId, LlmToolCall call,
-      Func<CancellationToken, Task> run) {
-    // The registry is the only cancellation owner; linked-source callbacks would bypass its join.
+  private void StartBackgroundTool(Guid requestId, LlmToolCall call, bool canCancel, RunTool run) {
+    // The registry owns background cancellation and joins the invocation's cleanup and save.
     var cancellation = new CancellationTokenSource();
     var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     if (timing is null)
@@ -161,22 +155,21 @@ internal sealed class SessionToolExecution {
     if (IsStopping)
       CancelBackgroundTools();
     // Registration precedes invocation, including tools that finish synchronously.
-    _ = RunBackgroundToolAsync(requestId, call.CallId, run, completion, cancellation.Token);
+    _ = RunBackgroundToolAsync(requestId, call, canCancel, run, completion, cancellation.Token);
   }
 
-  private async Task RunBackgroundToolAsync(Guid requestId, string callId,
-      Func<CancellationToken, Task> run, TaskCompletionSource completion,
-      CancellationToken cancellation) {
+  private async Task RunBackgroundToolAsync(Guid requestId, LlmToolCall call, bool canCancel,
+      RunTool run, TaskCompletionSource completion, CancellationToken cancellation) {
     Exception? failure = null;
     try {
-      await run(cancellation);
+      await RunTrackedToolAsync(requestId, call, background: true, canCancel, run, cancellation);
     } catch (Exception error) {
       failure = error;
     }
     // Update the live list and wait predicate before signalling under the session gate.
     // The registry still owns this task and cleanup, which settlement joins outside the gate.
-    pendingToolCalls.MarkInvocationFinished(requestId, callId);
-    FinishBackgroundTool(requestId, callId);
+    pendingToolCalls.MarkInvocationFinished(requestId, call.CallId);
+    FinishBackgroundTool(requestId, call.CallId);
     try {
       await session.ReportToolOutcomeAsync(ExecutionId, failure);
     } catch (Exception error) {
@@ -205,36 +198,60 @@ internal sealed class SessionToolExecution {
     };
   }
 
-  private async Task InvokeAndSaveToolAsync(Guid requestId, LlmToolCall call,
-      IReadOnlyList<AIFunctionDeclaration> offeredDefinitions, bool runInBackground, ContextStamp? contextStamp,
-      CancellationToken cancellation) {
-    if (!runInBackground)
-      timing?.StartForeground(requestId, call.CallId, ReadToolKind(call.Name));
+  private delegate Task<LlmToolResult?> RunTool(ActiveToolCalls.Call activity, Action<ToolOutput> reportProgress);
+
+  private async Task RunTrackedToolAsync(Guid requestId, LlmToolCall call, bool background, bool canCancel,
+      RunTool run, CancellationToken ownerStop) {
+    ActiveToolCalls.Call activity = activeCalls.Start(requestId, call, background, canCancel, ownerStop);
+    CancellationToken cancellation = activity.Token;
+    int reportedProgress = 0;
+    void ReportProgress(ToolOutput output) {
+      if (cancellation.IsCancellationRequested)
+        return;
+      Interlocked.Exchange(ref reportedProgress, 1);
+      recorder.ReportToolProgress(requestId, call.CallId, output);
+    }
+
     try {
-      int reportedProgress = 0;
-      Action<ToolOutput> reportProgress = output => {
-        if (cancellation.IsCancellationRequested)
-          return;
-        Interlocked.Exchange(ref reportedProgress, 1);
-        recorder.ReportToolProgress(requestId, call.CallId, output);
-      };
-      try {
-        LlmToolResult? result = await ToolInvoker.InvokeAsync(requestId, call, tools, offeredDefinitions,
-            session.WorkingDirectory, supportsImages, runInBackground, recorder.IsInterrupted, cancellation, contextStamp,
-            recorder.CreateHarnessToolContext, reportProgress);
-        // A rejected or failed save leaves effects uncertain, never an ordinary tool error.
-        if (result is not null && !await recorder.CompleteToolAsync(requestId, result))
-          throw new InvalidOperationException("The tool result could not be saved.");
-      } finally {
-        if (Volatile.Read(ref reportedProgress) != 0)
-          recorder.ClearToolProgress(requestId, call.CallId);
-        if (!runInBackground)
-          timing?.FinishForeground(requestId, call.CallId);
-      }
-    } catch (Exception failure) {
+      LlmToolResult? result = await InvokeAndDrainCancellationAsync(activity, run, ReportProgress);
+      // A rejected or failed save leaves effects uncertain, never an ordinary tool error.
+      if (result is not null && !await recorder.CompleteToolAsync(requestId, result))
+        throw new InvalidOperationException("The tool result could not be saved.");
+    } catch (Exception failure) when (!background) {
+      // A sibling may be paused indefinitely. Fence the execution before joining the batch.
       await session.ReportToolOutcomeAsync(ExecutionId, failure);
       throw;
+    } finally {
+      try {
+        if (Volatile.Read(ref reportedProgress) != 0)
+          recorder.ClearToolProgress(requestId, call.CallId);
+        if (!background)
+          timing?.FinishForeground(requestId, call.CallId);
+      } finally {
+        activeCalls.Remove(activity);
+      }
     }
   }
 
+  private async Task<LlmToolResult?> InvokeAndDrainCancellationAsync(ActiveToolCalls.Call activity,
+      RunTool run, Action<ToolOutput> reportProgress) {
+    LlmToolResult? result;
+    try {
+      ActiveToolCall call = activity.Row;
+      if (call.IsBackground)
+        pendingToolCalls.MarkInvocationStarted(call.RequestId, call.CallId, activity.Token);
+      else
+        timing?.StartForeground(call.RequestId, call.CallId, ReadToolKind(call.Name));
+      result = await run(activity, reportProgress);
+    } catch (Exception invocationFailure) {
+      try {
+        await activity.JoinCancellationAsync();
+      } catch (Exception callbackFailure) {
+        throw new AggregateException(invocationFailure, callbackFailure);
+      }
+      throw;
+    }
+    await activity.JoinCancellationAsync();
+    return result;
+  }
 }

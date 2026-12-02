@@ -29,6 +29,11 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   internal void SetCompacting(bool value) => execution.IsCompacting = value;
   internal bool IsWaitingForBackgroundTools { get; private set; }
   internal BackgroundToolActivity? ReadBackgroundTools() => execution.ReadBackgroundTools();
+  internal ActivityPhase? ReadActivityPhase() => execution.Activity.Read();
+  internal IReadOnlyList<ActiveToolCall> ReadActivityCalls(int limit, out int additionalCount) =>
+      execution.ReadActivityCalls(limit, out additionalCount);
+  internal bool HasActiveCall(Guid requestId, string callId) => execution.HasActiveCall(requestId, callId);
+  internal bool RequestCancelCall(Guid requestId, string callId) => execution.RequestCancelCall(requestId, callId);
   internal DateTimeOffset? RateLimitRetryAt { get; set; }
   internal Task<SessionExecutionResult> Settlement => settlement.Task;
   internal bool CanCloseAfterFailure { get; private set; }
@@ -58,6 +63,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     if (executionWake is null)
       return;
     WorkingTime?.Wake();
+    execution.Activity.SetPhase(null);
     session.Questions.UnparkBackgroundWait(ExecutionId);
     executionWake.TrySetResult();
     executionWake = null;
@@ -74,8 +80,10 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     try {
       await lockReleased;
       WorkingTime?.Start();
-      if (recovering)
+      if (recovering) {
+        execution.Activity.SetPhase(null);
         await execution.RejoinSubagentsAsync();
+      }
       if (execution.IsManualCompaction) {
         await AdvanceAsync(recovering && store.Compactions.HasSavedSummary(Identity.ExecutionId)
             ? ExecutionOutcome.Completed : await execution.RunCompactionAsync());
@@ -173,6 +181,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
             executionWake = new(TaskCreationOptions.RunContinuationsAsynchronously);
             wake = executionWake.Task;
             WorkingTime?.Park(hasPendingTools);
+            execution.Activity.SetPhase(hasPendingTools ? "Waiting for tools" : "Finishing title");
             if (hasPendingTools)
               session.Questions.ParkBackgroundWait(ExecutionId);
             if (hasPendingTools && !IsWaitingForBackgroundTools) {
@@ -181,6 +190,8 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
             }
           }
         }
+        if (wake is null)
+          execution.Activity.SetPhase("Finishing up");
         stopCallbacks = outcome != ExecutionOutcome.Completed || IsStopping
             ? StopAsync() : execution.StopCallbacks;
       }

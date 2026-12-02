@@ -80,7 +80,8 @@ public sealed class BrowserViewerOwnersTests {
 
   private static Task<bool> TrackAsync(SessionManager manager, UrdStore store, SessionRecord record) =>
       manager.Registry.RunOpenAsync(() => {
-        manager.Registry.TrackChild(new SubagentSession(record, store, _ => throw new InvalidOperationException("Must not run.")));
+        manager.Registry.TrackChild(new SubagentSession(record, store, _ => throw new InvalidOperationException("Must not run.")),
+            parentExecutionId: Guid.Empty);
         return true;
       });
 }

@@ -19,5 +19,15 @@ internal static class PrimarySessionGuidance {
         For self-contained mockup work, prefer a smaller capable agent to build and visually check the result. Ask for the artifact path or URL and its findings rather than loading the same images again.
         Use absolute file paths when embedding local media in chat.
       - Stage local development builds at appropriate milestones when permitted by the task and repository workflow. Preserve active hosts and ownership gates; never infer that uncertain processes or leases have stopped.
+
+      ## Reply examples
+
+      User: Where are we at?
+      Less useful: The new reader is implemented and the storage checks passed.
+      Better: Long chats load faster in testing. The fix isn’t live yet.
+
+      User: Did the import work?
+      Less useful: Yes. I can also review the import settings if you’d like.
+      Better: Yes. All 36 entries were imported.
       """;
 }

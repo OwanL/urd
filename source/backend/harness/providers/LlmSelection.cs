@@ -10,15 +10,16 @@ public sealed record LlmSelection(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LlmApi? ModelApi = null) {
   internal LlmApi EffectiveApi => ModelApi ?? Connection.Api;
 
-  internal ChatOptions CreateChatOptions() => new() {
-    ModelId = ModelId,
-    Reasoning = ReadReasoningEffort() is { } effort ? new ReasoningOptions { Effort = effort } : null
-  };
+  internal ChatOptions CreateChatOptions() {
+    var options = new ChatOptions { ModelId = ModelId };
+    ModelReasoning.Apply(options, ReasoningEffort ?? ModelReasoning.Default);
+    return options;
+  }
 
   internal void Validate() {
     if (Connection is null || Connection.Id == Guid.Empty || string.IsNullOrWhiteSpace(ModelId))
       throw new ArgumentException("An LLM selection requires a connection and model.");
-    _ = ReadReasoningEffort();
+    ModelReasoning.ValidateSelection(ReasoningEffort);
     ModelContextWindows.Validate(ContextWindow, nameof(ContextWindow));
     if (!Enum.IsDefined(Family) || !Enum.IsDefined(Connection.Route) || !Enum.IsDefined(Connection.Api)
         || !Enum.IsDefined(Connection.Authentication) || Connection.Name is null
@@ -34,15 +35,4 @@ public sealed record LlmSelection(
       throw new ArgumentException("Only Copilot selections can specify a model API or use Anthropic Messages.", nameof(ModelApi));
     }
   }
-
-  // These are the standard effort levels in the pinned MEAI SDK, not model capabilities.
-  internal Microsoft.Extensions.AI.ReasoningEffort? ReadReasoningEffort() => ReasoningEffort switch {
-    null => Microsoft.Extensions.AI.ReasoningEffort.High,
-    "none" => Microsoft.Extensions.AI.ReasoningEffort.None,
-    "low" => Microsoft.Extensions.AI.ReasoningEffort.Low,
-    "medium" => Microsoft.Extensions.AI.ReasoningEffort.Medium,
-    "high" => Microsoft.Extensions.AI.ReasoningEffort.High,
-    "extraHigh" => Microsoft.Extensions.AI.ReasoningEffort.ExtraHigh,
-    _ => throw new ArgumentException("Reasoning effort must be none, low, medium, high or extraHigh.", nameof(ReasoningEffort))
-  };
 }

@@ -5,6 +5,7 @@ import type { LlmSelection } from "../LlmSelection.ts";
 import type { ProviderModelCatalog } from "../ProviderModels.ts";
 import type { ModelSettings } from "../ModelSettings.ts";
 import {
+  advertisedReasoningEfforts,
   copilotReasoningEfforts,
   preferredReasoningEffort,
   type ReasoningEffort,
@@ -127,8 +128,10 @@ function mapModels(
     const modelApi = copilot ? model.api : null;
     if (copilot && modelApi == null) continue;
     const reasoningEfforts = copilot
-      ? copilotReasoningEfforts(modelApi, model.reasoningEfforts)
-      : undefined;
+      ? copilotReasoningEfforts(modelApi, model.reasoningEfforts, model.supportsAdaptiveThinking)
+      : connection.route === "chatGpt" && model.reasoningEfforts != null
+        ? advertisedReasoningEfforts(model.reasoningEfforts)
+        : undefined;
     const modelSettings = settingsByModel.get(model.id);
     const supportsImages = modelSettings?.supportsImages ?? model.supportsImages ?? null;
     options.push({

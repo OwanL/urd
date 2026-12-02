@@ -29,6 +29,34 @@ public sealed class StartingPrepassTests {
   private const string FailingPruningMessage = "scripted skills pruning failure";
 
   [Fact]
+  public async Task MainAndAuxiliaryRequestsKeepNativeEffortsWhenAddingUsageMetadata() {
+    var main = new TaskCompletionSource<ChatOptions?>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var title = new TaskCompletionSource<ChatOptions?>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var client = new ScriptedChatClient((request, token) => {
+      if (request.Purpose == "conversation") main.TrySetResult(request.Options);
+      if (request.Purpose == "title") title.TrySetResult(request.Options);
+      return TextUpdates([PublishedTitle], token);
+    });
+    ProviderManager providers = null!;
+    await using var fixture = new ExecutionFixture(client, [], store => providers = CreateProviders(store));
+    ProviderConnection connection = await providers.AddCustomAsync(new("prepass-auxiliary", LlmApi.OpenAIResponses,
+        new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
+    Assert.True(fixture.Store.Providers.SaveCatalog(connection.Id, 0, new(connection.Id, DateTimeOffset.UtcNow, [
+      new(AuxiliaryModel, AuxiliaryModel, ReasoningEfforts: ["max"])
+    ])));
+    new PreferenceManager(fixture.Store).SetBucketModels(ModelBucket.Small, [new(connection.Id, AuxiliaryModel, "max")]);
+
+    var selection = TestLlmSelection.Default with { ReasoningEffort = "minimal" };
+    UserMessageReceipt receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "Write a sentence", selection));
+    Assert.Equal(ExecutionOutcome.Completed, (await fixture.Session.WaitForExecutionFinishAsync(
+        Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(TestTimeout)).Outcome);
+
+    Assert.Equal("minimal", ModelReasoning.ReadExplicit(Assert.IsType<ChatOptions>(await main.Task.WaitAsync(TestTimeout))));
+    Assert.Equal("max", ModelReasoning.ReadExplicit(Assert.IsType<ChatOptions>(await title.Task.WaitAsync(TestTimeout))));
+    Assert.Equal(selection, fixture.Store.Executions.ReadLatestSelection(fixture.Session.Id));
+  }
+
+  [Fact]
   public async Task CategoriesPruneConcurrentlyWhileProviderFailureRetainsOnlyProtectedSkillsAndProtectedToolsStayOutOfModelInput() {
     var skillsStarted = Signal();
     var mainWaiting = Signal();

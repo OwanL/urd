@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ModelOptions } from "../../../providers/models/ModelOptions.ts";
+import { ModelOptions, selectModelOption } from "../../../providers/models/ModelOptions.ts";
 import { replaceProviderOptions } from "../../../providers/models/useModelOptions.ts";
 import type { ProviderConnection } from "../../../providers/ProviderConnection.ts";
 import type { ProviderModelCatalog } from "../../../providers/ProviderModels.ts";
@@ -307,4 +307,75 @@ void test("catalog identity defaults and explicit settings are matched without m
   assert.equal(chosen.supportsImages, true);
   assert.equal(chosen.contextWindow, 16_384);
   assert.equal(updated.options?.[0]?.selection.contextWindow, 32_768);
+});
+
+void test("catalog reasoning capabilities distinguish missing, empty and provider-specific efforts", async () => {
+  const chatGpt = { ...firstConnection, route: "chatGpt" } as const;
+  const copilot = { ...secondConnection, route: "gitHubCopilot" } as const;
+  const custom = { ...firstConnection, id: "custom" };
+  const openAI = { ...firstConnection, id: "openai", route: "openAI" } as const;
+  const models = new ModelOptions({
+    listAvailable: async () => [chatGpt, copilot, custom, openAI],
+    getModels: async (connectionId) => ({
+      connectionId,
+      refreshedAt: null,
+      models:
+        connectionId === chatGpt.id
+          ? [
+              {
+                id: "advertised",
+                name: "Advertised",
+                reasoningEfforts: ["max", "xhigh", "minimal", "unknown"],
+              },
+              { id: "empty", name: "Empty", reasoningEfforts: [] },
+              { id: "missing", name: "Missing" },
+              { id: "null", name: "Null", reasoningEfforts: null },
+            ]
+          : connectionId !== copilot.id
+            ? [{ id: "untrusted", name: "Untrusted", reasoningEfforts: ["minimal", "max"] }]
+            : [
+                {
+                  id: "adaptive",
+                  name: "Adaptive",
+                  api: "anthropicMessages",
+                  supportsAdaptiveThinking: true,
+                  reasoningEfforts: ["none", "minimal", "low", "xhigh", "max"],
+                },
+                {
+                  id: "not-adaptive",
+                  name: "Not adaptive",
+                  api: "anthropicMessages",
+                  supportsAdaptiveThinking: false,
+                  reasoningEfforts: ["high"],
+                },
+                {
+                  id: "unknown",
+                  name: "Unknown",
+                  api: "anthropicMessages",
+                  reasoningEfforts: ["high"],
+                },
+              ],
+    }),
+    getModelSettings: async () => [],
+  });
+  const options = (await models.readCached(new AbortController().signal)).options!;
+  assert.deepEqual(
+    options.map(({ reasoningEfforts }) => reasoningEfforts),
+    [
+      ["minimal", "extraHigh", "max"],
+      [],
+      undefined,
+      undefined,
+      ["low", "extraHigh", "max"],
+      [],
+      [],
+      undefined,
+      undefined,
+    ],
+  );
+  const empty = options.find(({ modelId }) => modelId === "empty")!;
+  const missing = options.find(({ modelId }) => modelId === "missing")!;
+  assert.equal(selectModelOption(empty, "max").reasoningEffort, "max");
+  assert.equal(selectModelOption(empty, "minimal").reasoningEffort, "minimal");
+  assert.equal(selectModelOption(missing, "max").reasoningEffort, "high");
 });

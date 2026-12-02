@@ -450,15 +450,14 @@ internal sealed class SessionExecution : IDisposable {
         session.PromptCache.Reset();
       options = selection.CreateChatOptions();
       options.Tools = [.. offeredTools];
-      options.AdditionalProperties = new() {
-        [UsageContext.PropertyName] = new UsageContext(session.Id, ExecutionId, "conversation") {
-          WaitForResume = recorder.WaitForResumeAsync,
-          ObserveProviderWait = WorkingTime is { } timing ? timing.SetProviderWait : null,
-          PromptCache = request.Stamp is { } sentStamp ? (session.PromptCache, sentStamp) : null
-        },
-        [OpenAIInferenceClient.SessionIdProperty] = session.Id,
-        [ProviderRequests.RateLimitStatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync
-      };
+      (options.AdditionalProperties ??= new())[UsageContext.PropertyName] =
+          new UsageContext(session.Id, ExecutionId, "conversation") {
+            WaitForResume = recorder.WaitForResumeAsync,
+            ObserveProviderWait = WorkingTime is { } timing ? timing.SetProviderWait : null,
+            PromptCache = request.Stamp is { } sentStamp ? (session.PromptCache, sentStamp) : null
+          };
+      options.AdditionalProperties[OpenAIInferenceClient.SessionIdProperty] = session.Id;
+      options.AdditionalProperties[ProviderRequests.RateLimitStatusProperty] = (Func<DateTimeOffset?, Task>)recorder.PublishRateLimitRetryAsync;
       if (socketRun is not null)
         options.AdditionalProperties[ChatGptSocketRun.PropertyName] = socketRun;
       List<ChatMessage> input = [.. context.Instructions, .. request.Messages];

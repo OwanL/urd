@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.AI;
 using Urd.Core.Providers;
 using Urd.Core.Sessions;
 
@@ -175,14 +174,7 @@ internal sealed class PrepassDetailsReader(Database database) {
     }
   }
 
-  internal static string ReadReasoningEffort(LlmSelection selection) => selection.ReadReasoningEffort() switch {
-    ReasoningEffort.None => "none",
-    ReasoningEffort.Low => "low",
-    ReasoningEffort.Medium => "medium",
-    ReasoningEffort.High => "high",
-    ReasoningEffort.ExtraHigh => "extraHigh",
-    _ => "high"
-  };
+  internal static string ReadReasoningEffort(LlmSelection selection) => selection.ReasoningEffort ?? ModelReasoning.Default;
 
   private static (string Text, bool Trimmed) ScalarTail(string? value, int maximumScalars) {
     if (string.IsNullOrEmpty(value))

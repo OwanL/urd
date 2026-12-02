@@ -18,6 +18,8 @@ export function effortLabel(effort: string): string {
   switch (effort) {
     case "none":
       return "None";
+    case "minimal":
+      return "Minimal";
     case "low":
       return "Low";
     case "medium":
@@ -26,6 +28,8 @@ export function effortLabel(effort: string): string {
       return "High";
     case "extraHigh":
       return "Extra high";
+    case "max":
+      return "Max";
     default:
       return effort;
   }

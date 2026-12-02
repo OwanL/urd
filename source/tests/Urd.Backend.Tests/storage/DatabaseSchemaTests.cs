@@ -9,7 +9,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 62;
+  private const long CurrentSchemaVersion = 63;
   private const string RemoveSessionPreparations = """
       DROP TRIGGER IF EXISTS session_preparation_closed;
       DROP TRIGGER IF EXISTS session_preparation_id_reserved;
@@ -55,6 +55,27 @@ public sealed class DatabaseSchemaTests {
       INSERT INTO sessions (session_id, history_revision, kind, parent_session_id, owning_call_id, owning_request_id)
       VALUES ('{Guid.NewGuid():D}', 0, 1, '{primary:D}', 'empty-call', '');
       """)); // raw-sql: current schema must reject an empty request identity
+  }
+
+  [Fact]
+  public void Schema62UpgradePreservesSavedReasoningChoices() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid();
+    var selection = TestLlmSelection.Default with { ReasoningEffort = "extraHigh" };
+    var model = new ConfiguredModel(selection.Connection.Id, selection.ModelId, selection.ReasoningEffort);
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [model]);
+      store.Sessions.CreatePrimary(session);
+      Assert.True(store.UserMessages.Submit(session, 0,
+          new(Guid.NewGuid(), 0, "preserved prompt", selection), true, Guid.NewGuid()).NewlyAccepted);
+    }
+    // Schema 62 has identical tables and JSON property types, but doesn't recognize the new values.
+    database.Execute("PRAGMA user_version = 62;");
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: verify the compatibility gate advanced the original profile
+    Assert.Equal(model, Assert.Single(new PreferenceManager(reopened).Read().ModelChoices.Small));
+    Assert.Equal(selection, reopened.Executions.ReadLatestSelection(session));
   }
 
   [Fact]

@@ -10,7 +10,8 @@ public sealed record ProviderModel(string Id, string Name, int? ContextWindow = 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReleaseDate = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ModelSeries = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CanonicalModelId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SupportsImages = null) {
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SupportsImages = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SupportsAdaptiveThinking = null) {
   internal bool CanSelect(ProviderConnection connection) =>
       connection.Route != ProviderRoute.GitHubCopilot || Api is { } api && Enum.IsDefined(api);
 }

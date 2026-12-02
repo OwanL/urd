@@ -45,7 +45,7 @@ internal static class HistoryCompactor {
       options.MaxOutputTokens = ContextTokenBudget.SummaryOutputLimit(selection.ContextWindow);
     options.Tools = [];
     if (usageContext is not null)
-      options.AdditionalProperties = new() { [UsageContext.PropertyName] = usageContext };
+      (options.AdditionalProperties ??= new())[UsageContext.PropertyName] = usageContext;
     var prompt = new ChatMessage(ChatRole.User, CompactionPrompt.Build(plan));
     ChatResponse response;
     timing?.SetModelPhase(ModelWorkingPhase.Compaction);

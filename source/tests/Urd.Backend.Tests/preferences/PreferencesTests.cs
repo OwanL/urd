@@ -132,6 +132,19 @@ public sealed class PreferencesTests {
     Assert.Null(new PreferenceManager(reopened).Read().CompactionTriggerTokenCount);
   }
 
+  [Theory]
+  [InlineData("max")]
+  [InlineData("minimal")]
+  public void BucketReasoningEffortSurvivesReopen(string effort) {
+    using var database = new TemporaryDatabase();
+    var model = new ConfiguredModel(Guid.NewGuid(), "fixture-model", effort);
+    using (UrdStore store = UrdStore.Open(database.Path))
+      new PreferenceManager(store).SetBucketModels(ModelBucket.Medium, [model]);
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(model, Assert.Single(new PreferenceManager(reopened).Read().ModelChoices.Medium));
+  }
+
   [Fact]
   public void AuxiliaryModelChoicesBucketMappingsAndProtectionsPersistIndependently() {
     using var database = new TemporaryDatabase();

@@ -161,7 +161,7 @@ public sealed class TranscriptFoldStorageTests {
     Assert.Equal(first, backfilled.FirstEntryOrdinal);
     Assert.Equal(answer, backfilled.AnswerEntryOrdinal);
     Assert.Null(backfilled.WorkingMilliseconds);
-    Assert.Equal(62L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the input schema version
+    Assert.Equal(63L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the input schema version
     Assert.Equal(version + 1, reopened.Positions.Summary(session, 0).PositionVersion);
   }
 

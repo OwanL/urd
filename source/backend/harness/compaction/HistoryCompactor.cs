@@ -48,7 +48,7 @@ internal static class HistoryCompactor {
       options.AdditionalProperties = new() { [UsageContext.PropertyName] = usageContext };
     var prompt = new ChatMessage(ChatRole.User, CompactionPrompt.Build(plan));
     ChatResponse response;
-    timing?.SetModelPhase(ModelWorkingPhase.Unclassified);
+    timing?.SetModelPhase(ModelWorkingPhase.Compaction);
     try {
       response = await client.GetResponseAsync([prompt], options, cancellationToken).ConfigureAwait(false);
     } finally {

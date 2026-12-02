@@ -3,6 +3,7 @@ import { formatWorkingTime } from "./SessionWorkingTime.ts";
 
 type Breakdown = NonNullable<SessionWorkingTime["breakdown"]>;
 type Part = Breakdown["completed"][number];
+type GroupKey = WorkingTimeCategory | "compaction";
 
 export interface WorkingTimeRow {
   key: string;
@@ -11,25 +12,28 @@ export interface WorkingTimeRow {
 }
 
 export interface WorkingTimeGroup extends WorkingTimeRow {
-  key: WorkingTimeCategory;
-  shade: string;
+  key: GroupKey;
+  color: string;
   parts: readonly WorkingTimeRow[];
   note: string | null;
 }
 
+// The strip and the text legend use the same fixed order, including during live updates.
 const categories = {
-  model: { label: "Model", shade: "#aaa" },
-  tools: { label: "Tools", shade: "#818181" },
-  backgroundWait: { label: "Background wait", shade: "#606060" },
-  retryWait: { label: "Retry wait", shade: "#454545" },
-  other: { label: "Other", shade: "#747474" },
-  unattributed: { label: "Unclassified", shade: "#505050" },
-} satisfies Record<WorkingTimeCategory, { label: string; shade: string }>;
+  model: { label: "Model", color: "#78b5f2" },
+  tools: { label: "Tools", color: "#5dccac" },
+  compaction: { label: "History compaction", color: "#f08b9b" },
+  backgroundWait: { label: "Background wait", color: "#bc9def" },
+  retryWait: { label: "Retry wait", color: "#edbd62" },
+  other: { label: "Agent overhead", color: "#a3afbe" },
+  unattributed: { label: "Breakdown unavailable", color: "#797979" },
+} satisfies Record<GroupKey, { label: string; color: string }>;
 
 const modelPhases = new Map([
   ["waitingForResponse", "Waiting for response"],
   ["reasoning", "Reasoning"],
   ["generation", "Response generation"],
+  ["toolCallsAndData", "Tool calls & non-text output"],
 ]);
 
 const retryReasons = new Map([
@@ -39,22 +43,24 @@ const retryReasons = new Map([
 ]);
 
 const overlap = "overlap";
-const unclassified = "unclassified";
+const missingKind = "missingKind";
 
 function partKey(part: Part) {
   if (part.overlap) return overlap;
   const kind = part.kind;
-  if (!kind || part.category === "unattributed") return unclassified;
-  if (part.category === "model" && !modelPhases.has(kind)) return unclassified;
-  if (part.category === "retryWait" && !retryReasons.has(kind)) return unclassified;
+  if (!kind || part.category === "unattributed") return missingKind;
+  if (part.category === "model" && !modelPhases.has(kind)) return missingKind;
+  if (part.category === "retryWait" && !retryReasons.has(kind)) return missingKind;
   return kind;
 }
 
-function partLabel(key: string, category: WorkingTimeCategory) {
+function partLabel(key: string, category: GroupKey) {
   if (key === overlap) return "Overlapping tools";
-  if (key === unclassified) return "Unclassified";
-  if (category === "model") return modelPhases.get(key) ?? "Unclassified";
-  if (category === "retryWait") return retryReasons.get(key) ?? "Unclassified";
+  if (category === "model") return modelPhases.get(key) ?? "Phase not recorded";
+  if (category === "retryWait") return retryReasons.get(key) ?? "Reason not recorded";
+  if (key === missingKind) return "Detail not recorded";
+  if (key === "other" && (category === "tools" || category === "backgroundWait"))
+    return "Other tools";
   const text = key
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[_-]+/g, " ")
@@ -68,10 +74,15 @@ export function workingTimeGroups(
   includeActive: boolean,
 ): WorkingTimeGroup[] {
   const breakdown = time.breakdown;
-  const recorded = new Map<WorkingTimeCategory, Map<string, WorkingTimeRow>>();
+  const recorded = new Map<GroupKey, Map<string, WorkingTimeRow>>();
   const add = (part: Part) => {
     if (part.milliseconds <= 0) return;
-    const category = Object.hasOwn(categories, part.category) ? part.category : "unattributed";
+    const category =
+      part.category === "model" && part.kind === "historyCompaction"
+        ? "compaction"
+        : Object.hasOwn(categories, part.category)
+          ? part.category
+          : "unattributed";
     const rows = recorded.get(category) ?? new Map<string, WorkingTimeRow>();
     recorded.set(category, rows);
     const key = partKey(part);
@@ -81,6 +92,7 @@ export function workingTimeGroups(
   };
   let assigned = 0;
   for (const part of breakdown?.completed ?? []) {
+    if (part.milliseconds <= 0) continue;
     add(part);
     assigned += part.milliseconds;
   }
@@ -97,18 +109,24 @@ export function workingTimeGroups(
   }
   add({ category: "unattributed", milliseconds: total - assigned });
 
-  return (Object.keys(categories) as WorkingTimeCategory[]).flatMap((category) => {
+  return (Object.keys(categories) as GroupKey[]).flatMap((category) => {
     const rows = recorded.get(category);
     if (!rows) return [];
-    const order = category === "model" ? [...modelPhases.keys()] : [...rows.keys()];
+    const order =
+      category === "model"
+        ? [...modelPhases.keys()]
+        : category === "retryWait"
+          ? [...retryReasons.keys()]
+          : [...rows.keys()].sort();
     const parts = [
-      ...order.filter((key) => key !== overlap && key !== unclassified),
+      ...order.filter((key) => key !== overlap && key !== missingKind),
       overlap,
-      unclassified,
+      missingKind,
     ].flatMap((key) => rows.get(key) ?? []);
     const note = [
       category === "backgroundWait" ? "Only time the main agent spent waiting." : null,
-      category === "other" ? "Preparation, cleanup and other execution work." : null,
+      category === "compaction" ? "Model time spent summarizing older messages." : null,
+      category === "other" ? "Preparation, recording results and cleanup." : null,
       rows.has(overlap) ? "Overlapping calls count once." : null,
     ]
       .filter(Boolean)
@@ -118,7 +136,10 @@ export function workingTimeGroups(
         key: category,
         ...categories[category],
         milliseconds: parts.reduce((sum, part) => sum + part.milliseconds, 0),
-        parts: parts.some((part) => part.key !== unclassified) ? parts : [],
+        parts:
+          category === "unattributed" || category === "other" || category === "compaction"
+            ? []
+            : parts,
         note: note || null,
       },
     ];

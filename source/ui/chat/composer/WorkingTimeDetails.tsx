@@ -1,29 +1,29 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { Icon } from "../../controls/Icon.tsx";
 import { Popover } from "../../controls/Popover.tsx";
 import { placePopover } from "../../controls/PopoverGeometry.ts";
-import type { SessionWorkingTime, WorkingTimeCategory } from "../../sessions/SessionSnapshot.ts";
+import type { SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
 import {
   formatWorkingTimeDetail,
   formatWorkingTimeRow,
   workingTimeGroups,
 } from "./WorkingTimePresentation.ts";
-import type { WorkingTimeRow } from "./WorkingTimePresentation.ts";
+import type { WorkingTimeGroup } from "./WorkingTimePresentation.ts";
 
-const detailWidth = 249;
-const detailShades = ["#aaa", "#858585", "#696969", "#535353", "#414141"];
+const detailWidth = 268;
 
 interface Selection {
-  key: WorkingTimeCategory;
+  key: WorkingTimeGroup["key"];
   pinned: boolean;
 }
 
-function TimeDistribution({ rows }: { rows: readonly (WorkingTimeRow & { shade: string })[] }) {
+function TimeDistribution({ rows }: { rows: readonly WorkingTimeGroup[] }) {
   if (!rows.length) return null;
   return (
     <div class="working-time-strip" aria-hidden="true">
-      {rows.map(({ key, shade, milliseconds }) => (
-        <span key={key} style={{ flexGrow: milliseconds, backgroundColor: shade }} />
+      {rows.map(({ key, color, milliseconds }) => (
+        <span key={key} style={{ flexGrow: milliseconds, backgroundColor: color }} />
       ))}
     </div>
   );
@@ -65,7 +65,7 @@ export function WorkingTimeDetails({
   const shell = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLElement | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const focusOnReturn = useRef<WorkingTimeCategory | null>(null);
+  const focusOnReturn = useRef<Selection["key"] | null>(null);
   const suppressFocus = useRef(false);
   const groups = workingTimeGroups(time, total, !fenced);
   const selected = groups.find(
@@ -109,7 +109,7 @@ export function WorkingTimeDetails({
     return () => document.removeEventListener("keydown", escape, true);
   });
 
-  function reveal(key: WorkingTimeCategory, pinned: boolean) {
+  function reveal(key: Selection["key"], pinned: boolean) {
     clearTimeout(hoverTimer.current);
     const surface = shell.current?.closest<HTMLElement>(".working-time-popover");
     if (!surface) return;
@@ -129,10 +129,6 @@ export function WorkingTimeDetails({
     setSelection({ key, pinned });
   }
 
-  const detailRows = selected?.parts.map((part, index) => ({
-    ...part,
-    shade: detailShades[Math.min(index, detailShades.length - 1)]!,
-  }));
   return (
     <div
       ref={shell}
@@ -157,7 +153,7 @@ export function WorkingTimeDetails({
               <>
                 <span
                   class="working-time-swatch"
-                  style={{ backgroundColor: group.shade }}
+                  style={{ backgroundColor: group.color }}
                   aria-hidden="true"
                 />
                 <span>{group.label}</span>
@@ -189,8 +185,8 @@ export function WorkingTimeDetails({
                     }}
                   >
                     {content}
-                    <span class="working-time-chevron" aria-hidden="true">
-                      ›
+                    <span class="working-time-chevron">
+                      <Icon name="chevron" />
                     </span>
                   </button>
                 ) : (
@@ -206,7 +202,7 @@ export function WorkingTimeDetails({
           <p class="working-time-note">No time recorded yet.</p>
         ) : null}
       </div>
-      {selected && detailRows && (
+      {selected && (
         <Popover
           key={selected.key}
           anchor={anchor}
@@ -217,7 +213,10 @@ export function WorkingTimeDetails({
           autoFocus={selection?.pinned ?? false}
           onClose={() => closeDetail(false)}
         >
-          <div onPointerEnter={() => clearTimeout(hoverTimer.current)}>
+          <div
+            style={{ "--working-time-category-color": selected.color }}
+            onPointerEnter={() => clearTimeout(hoverTimer.current)}
+          >
             <TimeHeading
               title={selected.label}
               value={formatWorkingTimeDetail(selected.milliseconds)}
@@ -228,22 +227,20 @@ export function WorkingTimeDetails({
                 aria-label="Back to working time"
                 onClick={() => closeDetail(true)}
               >
-                ‹
+                <Icon name="chevron" />
               </button>
             </TimeHeading>
-            <TimeDistribution rows={detailRows} />
-            {detailRows.length > 0 && (
+            {selected.parts.length > 0 && (
               <dl class="working-time-parts">
-                {detailRows.map((part) => (
-                  <div key={part.key} class="working-time-part">
-                    <dt>
-                      <span
-                        class="working-time-swatch"
-                        style={{ backgroundColor: part.shade }}
-                        aria-hidden="true"
-                      />
-                      {part.label}
-                    </dt>
+                {selected.parts.map((part) => (
+                  <div
+                    key={part.key}
+                    class="working-time-part"
+                    style={{
+                      "--working-time-share": `${(part.milliseconds / selected.milliseconds) * 100}%`,
+                    }}
+                  >
+                    <dt>{part.label}</dt>
                     <dd>{formatWorkingTimeDetail(part.milliseconds)}</dd>
                   </div>
                 ))}

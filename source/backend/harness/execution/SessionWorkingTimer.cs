@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Urd.Core.Providers;
 using Urd.Core.Sessions;
 
@@ -194,7 +195,9 @@ internal sealed class SessionWorkingTimer(TimeProvider clock, Action? hintChange
       ModelWorkingPhase.WaitingForResponse => "waitingForResponse",
       ModelWorkingPhase.Reasoning => "reasoning",
       ModelWorkingPhase.Generation => "generation",
-      _ => "unclassified"
+      ModelWorkingPhase.Unclassified => "toolCallsAndData",
+      ModelWorkingPhase.Compaction => "historyCompaction",
+      _ => throw new UnreachableException()
     })
   };
 

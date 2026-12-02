@@ -7,7 +7,7 @@ import "../../chat/composer/composer.css";
 
 const startedAt = new Date().toISOString();
 const live: SessionWorkingTime = {
-  completedMilliseconds: 753_000,
+  completedMilliseconds: 940_000,
   startedAt,
   hasUnknownDuration: false,
   breakdown: {
@@ -15,6 +15,9 @@ const live: SessionWorkingTime = {
       { category: "model", kind: "waitingForResponse", milliseconds: 52_000 },
       { category: "model", kind: "reasoning", milliseconds: 145_000 },
       { category: "model", kind: "generation", milliseconds: 235_000 },
+      { category: "model", kind: "toolCallsAndData", milliseconds: 36_000 },
+      { category: "model", kind: "historyCompaction", milliseconds: 84_000 },
+      { category: "other", milliseconds: 67_000 },
       { category: "tools", kind: "bash", milliseconds: 112_000 },
       { category: "tools", kind: "browser", milliseconds: 54_000 },
       { category: "tools", kind: "read", milliseconds: 18_000 },

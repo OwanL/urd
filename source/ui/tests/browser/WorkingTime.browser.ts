@@ -96,6 +96,7 @@ void test("working time can be inspected by hover, keyboard or touch", async (t)
       viewport: { width: 390, height: 660 },
       hasTouch: true,
       isMobile: true,
+      forcedColors: "active",
     });
     await page.goto(url);
     await page.getByRole("button", { name: /Agent working time/ }).tap();
@@ -118,18 +119,27 @@ void test("working time can be inspected by hover, keyboard or touch", async (t)
     const mode = page.getByRole("combobox", { name: "Snapshot" });
     const summary = page.getByRole("dialog", { name: "Working time breakdown" });
     await time.click();
+    assert.deepEqual(await summary.getByRole("listitem").allTextContents(), [
+      "Model7m",
+      "Tools3m",
+      "History compaction1m",
+      "Background wait1m",
+      "Retry wait<1m",
+      "Agent overhead1m",
+    ]);
     await summary.getByRole("button", { name: /Model/ }).click();
     const model = page.getByRole("dialog", { name: "Model timing breakdown" });
+    await model.getByText("Tool calls & non-text output", { exact: true }).waitFor();
     const before = await model.locator("header > span").innerText();
     await page.clock.runFor(2_000);
     assert.notEqual(await model.locator("header > span").innerText(), before);
     await mode.selectOption("fenced");
     await time.click();
-    assert.equal(await time.innerText(), "≥12m");
+    assert.equal(await time.innerText(), "≥15m");
     await summary.getByText("Interrupted work has unknown duration.").waitFor();
     await mode.selectOption("legacy");
     await time.click();
-    await summary.getByText("Unclassified").waitFor();
+    await summary.getByText("Breakdown unavailable").waitFor();
     assert.equal(await summary.getByRole("button").count(), 0);
     await mode.selectOption("zero");
     await time.click();

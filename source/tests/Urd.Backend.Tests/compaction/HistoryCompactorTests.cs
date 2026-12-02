@@ -3,7 +3,9 @@ using Xunit;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Compaction;
 using Urd.Core.Context;
+using Urd.Core.Execution;
 using Urd.Core.Providers;
+using Urd.Core.Sessions;
 
 namespace Urd.Backend.Tests.Compaction;
 
@@ -211,7 +213,7 @@ public sealed class HistoryCompactorTests {
   }
 
   [Fact]
-  public async Task CancellationProducesNoCompactionResult() {
+  public async Task CancelledSummaryRecordsCompactionWithoutProducingAResult() {
     var context = new ModelHistory([
       Entry(1, 0, true, ChatRole.User, new string('x', 2_000)),
       Entry(2, 0, true, ChatRole.User, "current")
@@ -219,11 +221,26 @@ public sealed class HistoryCompactorTests {
     HistoryCompactionPlan plan = HistoryCompactor.CreatePlan(context, TestLlmSelection.Default, emptyStartingContext, CompactionReason.Manual)!;
     using var client = new ScriptedChatClient(_ => throw new NotSupportedException(), WaitForCancellation);
     using var cancellation = new CancellationTokenSource();
-    Task<GeneratedCompactionSummary> pending = HistoryCompactor.GenerateSummaryAsync(client, TestLlmSelection.Default, plan, cancellation.Token);
+    var clock = new ManualProviderClock();
+    var timing = new SessionWorkingTimer(clock);
+    timing.Start();
+    Task<GeneratedCompactionSummary> pending = HistoryCompactor.GenerateSummaryAsync(
+        client, TestLlmSelection.Default, plan, cancellation.Token, timing: timing);
+    clock.Advance(TimeSpan.FromMilliseconds(75));
+    timing.SetProviderWait(ProviderWaitReason.RetryDelay);
+    clock.Advance(TimeSpan.FromMilliseconds(25));
+    timing.SetProviderWait(null);
     await cancellation.CancelAsync();
 
     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
     Assert.Single(client.Requests);
+    Assert.Equal(SessionWorkingTimeCategory.Other, timing.Overlay(null).Breakdown?.Active?.Category);
+    WorkingTimeCheckpoint checkpoint = timing.Finish();
+    Assert.Equal(100, checkpoint.Milliseconds);
+    Assert.Equal<SessionWorkingTimeBucket>([
+      new(SessionWorkingTimeCategory.Model, "historyCompaction", null, 75),
+      new(SessionWorkingTimeCategory.RetryWait, "retryDelay", null, 25)
+    ], checkpoint.Buckets);
   }
 
   private static HistoryMessage Entry(long run, int index, bool startsTurn, ChatRole role, string text,

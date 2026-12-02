@@ -42,7 +42,7 @@ void test("categorizes known durations once, with only reported phases and overl
   assert.deepEqual(labels("model"), [
     "Waiting for response",
     "Response generation",
-    "Unclassified",
+    "Phase not recorded",
   ]);
   assert.deepEqual(labels("tools"), ["Bash", "Overlapping tools"]);
   assert.deepEqual(labels("backgroundWait"), ["Browser"]);
@@ -52,16 +52,16 @@ void test("categorizes known durations once, with only reported phases and overl
   assert.equal(fenced[0]?.milliseconds, 31_000);
   assert.deepEqual(
     fenced[0]?.parts.map(({ label }) => label),
-    ["Waiting for response", "Unclassified"],
+    ["Waiting for response", "Phase not recorded"],
   );
 });
 
-void test("legacy and unassigned elapsed remain unclassified; zero doesn't acquire a category", () => {
+void test("unrecorded attribution stays visible; zero doesn't acquire a category", () => {
   const time = { completedMilliseconds: 61_000, startedAt: null, hasUnknownDuration: true };
   const groups = workingTimeGroups(time, 61_000, false);
   assert.deepEqual(
     groups.map(({ label, milliseconds, parts }) => ({ label, milliseconds, parts })),
-    [{ label: "Unclassified", milliseconds: 61_000, parts: [] }],
+    [{ label: "Breakdown unavailable", milliseconds: 61_000, parts: [] }],
   );
   assert.deepEqual(workingTimeGroups({ ...time, completedMilliseconds: 0 }, 0, false), []);
   assert.equal(formatWorkingTimeRow(59_999), "<1m");

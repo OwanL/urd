@@ -1,5 +1,9 @@
 # Folded work in the transcript
 
+## Content-led openers
+
+In the [work openers preview](../../../source/ui/tests/mockups/work-openers/), use `/?set=contents` to compare the unmodified reference with **Activity mix** (what kinds of calls ran) and **First step** (a preview of the first call). Each label uses the actual fixture turn. Switch to the longer chat to see the same two treatments summarize a different set of calls. The disclosures, native rows, animation and hover behavior are shared, not recreated for each choice.
+
 ## Compare inline openers
 
 The [work openers preview](../../../source/ui/tests/mockups/work-openers/) changes only the label inside the native transcript dropdown button. Compare the original muted **Worked for …** and chevron with an explicit **Show work / Hide work** link, a duration with a **plus/minus**, and a **tool-call count**. Switch with the dropdown open or closed: the same button, tool rows, and answer stay in place. Pointer hover does not open anything.

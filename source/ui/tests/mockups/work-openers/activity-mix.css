@@ -1,0 +1,45 @@
+[data-opener="activity"] .folded-work-trigger {
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  gap: 2px 13px;
+  text-align: left;
+}
+.mix-group,
+.mix-tail {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mix-group {
+  gap: 5px;
+  color: #c9ccca;
+  font-size: 13px;
+}
+.mix-group b {
+  font-weight: 600;
+  color: #eceeec;
+}
+.folded-work-trigger .mix-group .icon {
+  width: 15px;
+  height: 15px;
+  color: #a7c1b5;
+  transform: none;
+  transition: none;
+}
+.mix-tail {
+  gap: 4px;
+}
+.mix-tail::before {
+  content: "";
+  width: 1px;
+  height: 12px;
+  margin-right: 5px;
+  background: #404542;
+}
+.folded-work-trigger .mix-tail .icon {
+  transform: none;
+}
+.folded-work-trigger[aria-expanded="true"] .mix-tail .icon {
+  transform: rotate(180deg);
+}

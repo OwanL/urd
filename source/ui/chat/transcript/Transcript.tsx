@@ -48,6 +48,7 @@ export interface TranscriptProps {
   history: TranscriptHistoryPage | null;
   draftStore?: ToolDraftStore | undefined;
   historyRevision?: number | null;
+  waitingForSnapshot?: boolean;
   notice?: string | null;
   transcriptRemoval?: { readonly boot: string; readonly version: number } | null;
   tailExtent?: TranscriptTailExtent | null;
@@ -90,6 +91,7 @@ export function Transcript(props: TranscriptProps) {
         streamId={props.streamId ?? null}
         sessionId={props.sessionId}
         historyRevision={props.historyRevision ?? props.history?.historyRevision ?? null}
+        waitingForSnapshot={props.waitingForSnapshot ?? false}
         notice={props.notice ?? null}
         transcriptRemoval={props.transcriptRemoval ?? null}
         tailExtent={props.tailExtent ?? null}

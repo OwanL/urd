@@ -178,7 +178,8 @@ function executionStatus(
   if (pausedExecutionId(snapshot)) return "paused";
   if (snapshot?.unsettledExecutionId) return snapshot.isCompacting ? "compacting" : "running";
   const settlement = snapshot?.lastSettlement;
-  if (knownExecutionId && knownExecutionId !== settlement?.executionId) return "accepted";
+  if (snapshot && knownExecutionId && knownExecutionId !== settlement?.executionId)
+    return "accepted";
   const outcome = settlement?.outcome;
   return outcome === "failed" || outcome === "cancelled" ? outcome : null;
 }

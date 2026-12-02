@@ -48,9 +48,9 @@
   display: flow-root;
 }
 
-.messages-virtual > :is(.history-note, .inline-error) {
-  position: absolute;
-  top: 16px;
+.transcript-read-error {
+  margin: 0;
+  padding: 4px 20px;
 }
 
 .transcript-entry > .message {

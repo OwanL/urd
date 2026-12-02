@@ -91,22 +91,9 @@ try {
   Build-Capture $capture (Join-Path $temp 'work') $output $tools
   if ($Action -eq 'Build') {
     Copy-Item -LiteralPath $capture -Destination (Join-Path $output 'snapshot') -Recurse -Force
-    # Prepare on the destination volume before replacing the previous staged pair.
-    $next = Join-Path $root ('staged-next-' + [guid]::NewGuid().ToString('N'))
-    $previous = Join-Path $root ('staged-previous-' + [guid]::NewGuid().ToString('N'))
-    $staged = Join-Path $root 'staged'
-    try {
-      Copy-Item -LiteralPath $output -Destination $next -Recurse -Force
-      if (Test-Path -LiteralPath $staged) { Move-Item -LiteralPath $staged -Destination $previous }
-      try { Move-Item -LiteralPath $next -Destination $staged } catch {
-        if (Test-Path -LiteralPath $previous) { Move-Item -LiteralPath $previous -Destination $staged }
-        throw
-      }
-      if (Test-Path -LiteralPath $previous) { Remove-Item -LiteralPath $previous -Recurse -Force }
-    } finally {
-      if (Test-Path -LiteralPath $next) { Remove-Item -LiteralPath $next -Recurse -Force }
-    }
-    Write-Host "Staged build and matching snapshot: $staged"
+    . (Join-Path $PSScriptRoot 'windows-stage.ps1')
+    Replace-StagedBuild $root $output
+    Write-Host "Staged build and matching snapshot: $(Join-Path $root 'staged')"
   } else {
     Copy-Item -LiteralPath (Join-Path $capture 'source') -Destination (Join-Path $output 'source') -Recurse -Force
     foreach ($item in Get-ChildItem -LiteralPath $capture -Force | Where-Object { $_.Name -ne 'source' }) {

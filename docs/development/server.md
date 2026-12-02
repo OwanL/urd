@@ -28,7 +28,7 @@ Do not use a live user profile for tests. The direct server does not accept `--i
 The `Start.exe` and `Start.sh` launchers instead default to the per-user OS profile and ignore
 build-folder `data/`. For launcher-based tests, pass `--isolated-profile` for a fresh temporary
 profile or `--data-root <absolute-path>` to choose or reuse one; these options cannot be combined.
-`Run Staged Build.cmd` accepts the equivalent `-IsolatedProfile` and `-DataRoot` options. Port `0` lets the OS select an available port; an explicit
+Port `0` lets the OS select an available port; an explicit
 port must be within `1..65535`. Unknown, duplicate or malformed options fail before opening data.
 New chats on Windows and Ubuntu 24.04 x64 have file and shell tools. Windows uses Git for
 Windows; Linux uses `/bin/bash`. The macOS trial does not enable these tools.

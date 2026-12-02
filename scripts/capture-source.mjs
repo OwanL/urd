@@ -7,7 +7,7 @@ const root = dirname(import.meta.dirname);
 const destination = process.argv[2];
 const directories = ['source', 'docs', 'scripts'];
 const files = ['README.md', 'LICENSE', 'AGENTS.md', '.editorconfig', '.gitattributes', '.gitignore',
-  'Build.cmd', 'Run Staged Build.cmd', 'Package.cmd', 'Start.sh', 'Build.sh', 'Package.sh'];
+  'Build.cmd', 'Package.cmd', 'Start.sh', 'Build.sh', 'Package.sh'];
 const excludedDirectories = new Set(['.tools', 'node_modules', 'bin', 'obj', 'dist', 'build', 'builds',
   'artifacts', 'coverage', 'testresults', 'scratch', 'data', 'logs', 'log', 'cache', '.cache', 'tmp', 'temp',
   'backup', 'backups', 'staged', '.vs', '.vscode', '.idea']);

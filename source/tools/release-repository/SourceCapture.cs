@@ -5,7 +5,7 @@ internal sealed class SourceCapture {
   private static readonly string[] directories = ["docs", "scripts", "source"];
   private static readonly string[] files = [
     ".editorconfig", ".gitattributes", ".gitignore", "AGENTS.md", "Build.cmd", "Build.sh", "LICENSE",
-    "Package.cmd", "Package.sh", "README.md", "Run Staged Build.cmd", "Start.sh"
+    "Package.cmd", "Package.sh", "README.md", "Start.sh"
   ];
 
   public string Root { get; }

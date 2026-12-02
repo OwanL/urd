@@ -23,39 +23,37 @@ const opening = [
   },
 ] as const;
 
-function WorkList({
-  position,
-  onPosition,
-}: {
-  position: number;
-  onPosition: (value: number) => void;
-}) {
+function WorkList() {
   const list = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(position);
-  const [height, setHeight] = useState(400);
+  const [range, setRange] = useState({ start: 0, end: 20 });
   useLayoutEffect(() => {
     const node = list.current;
-    if (!node) return;
-    node.scrollTop = position;
-    const observer = new ResizeObserver(() => setHeight(node.clientHeight));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [position]);
-  const start = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
-  const end = Math.min(ENTRY_COUNT, Math.ceil((scrollTop + height) / rowHeight) + overscan);
+    const transcript = node?.closest<HTMLElement>(".transcript");
+    if (!node || !transcript) return;
+    const update = () => {
+      const top = transcript.getBoundingClientRect().top - node.getBoundingClientRect().top;
+      const start = Math.max(0, Math.min(ENTRY_COUNT, Math.floor(top / rowHeight) - overscan));
+      const end = Math.max(
+        start,
+        Math.min(ENTRY_COUNT, Math.ceil((top + transcript.clientHeight) / rowHeight) + overscan),
+      );
+      setRange((previous) =>
+        previous.start === start && previous.end === end ? previous : { start, end },
+      );
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(transcript);
+    transcript.addEventListener("scroll", update, { passive: true });
+    update();
+    return () => {
+      transcript.removeEventListener("scroll", update);
+      observer.disconnect();
+    };
+  }, []);
+  const { start, end } = range;
 
   return (
-    <div
-      class="work-list"
-      role="region"
-      aria-label="Work"
-      tabIndex={0}
-      ref={list}
-      onScroll={({ currentTarget }) => {
-        setScrollTop(currentTarget.scrollTop);
-        onPosition(currentTarget.scrollTop);
-      }}
-    >
+    <div class="work-list" id="turn-work" ref={list}>
       <div style={{ height: `${ENTRY_COUNT * rowHeight}px`, position: "relative" }}>
         {Array.from({ length: end - start }, (_, offset) => {
           const index = start + offset;
@@ -106,7 +104,16 @@ function WorkList({
 function Preview() {
   const [row, setRow] = useState(location.hash === "#row");
   const [open, setOpen] = useState(false);
-  const position = useRef(0);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const anchor = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const button = trigger.current;
+    const transcript = button?.closest<HTMLElement>(".transcript");
+    if (!button || !transcript || anchor.current === null) return;
+    transcript.scrollTop += button.getBoundingClientRect().top - anchor.current;
+    anchor.current = null;
+    button.focus({ preventScroll: true });
+  }, [open]);
   useEffect(() => {
     const change = () => setRow(location.hash === "#row");
     window.addEventListener("hashchange", change);
@@ -131,30 +138,40 @@ function Preview() {
           <div class="message message-user">
             <div class="message-text">Does that position survive closing and reopening a tab?</div>
           </div>
-          <button
-            class="work-trigger"
-            type="button"
-            aria-expanded={open}
-            aria-controls="turn-work"
-            onClick={() => setOpen(!open)}
-          >
-            <Icon name="chevron" />
-            <span>Worked for 2m 18s</span>
-          </button>
-          <div id="turn-work" hidden={!open}>
-            {open && (
-              <WorkList
-                position={position.current}
-                onPosition={(value) => {
-                  position.current = value;
+          <div class="work-group">
+            <div class="work-heading">
+              <button
+                ref={trigger}
+                class="work-trigger"
+                type="button"
+                aria-expanded={open}
+                aria-controls="turn-work"
+                onClick={(event) => {
+                  anchor.current = event.currentTarget.getBoundingClientRect().top;
+                  setOpen(!open);
                 }}
-              />
-            )}
+              >
+                <Icon name="chevron" />
+                <span>Worked for 2m 18s</span>
+              </button>
+            </div>
+            {open ? <WorkList /> : <div id="turn-work" hidden />}
           </div>
           <div class="message message-assistant">
             <div class="message-text">
               Only if the tab is still in memory. After a cold reopen, it lands on your saved
               paragraph, then jumps to the latest reply when older messages finish loading.
+            </div>
+          </div>
+        </div>
+        <div class="dropdown-turn">
+          <div class="message message-user">
+            <div class="message-text">Does it happen every time?</div>
+          </div>
+          <div class="message message-assistant">
+            <div class="message-text">
+              Only on a cold reopen after older history loads. A tab that stays in memory keeps its
+              place when you return to it.
             </div>
           </div>
         </div>

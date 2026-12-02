@@ -1,6 +1,8 @@
 # Folded work in the transcript
 
-Start with the [work dropdown](../../../source/ui/tests/mockups/work-dropdown/). In the finished turn, click **Worked for …** above the answer to reveal the work in place. The default trigger is plain text with a chevron; `#row` gives the same trigger a full-width row. From `source/ui`, run `npm exec -- vite tests/mockups/work-dropdown --host 127.0.0.1`.
+Start with the [work dropdown](../../../source/ui/tests/mockups/work-dropdown/). Click **Worked for …** above the answer, then scroll the transcript. There is no inner scrollbar. The same trigger stays at the top while its work scrolls past. Click it there to fold the work and return to that answer; keep scrolling instead and the trigger leaves with the work.
+
+The default trigger is plain text with a chevron; `#row` gives it a full-width row without changing the interaction. From `source/ui`, run `npm exec -- vite tests/mockups/work-dropdown --host 127.0.0.1`.
 
 Earlier explorations: [Work disclosures at scale](turn-review.md) compares an inline log, phase outline and inspector. [A turn, live and finished](codex-turn.md) covers the Codex VS Code reference.
 

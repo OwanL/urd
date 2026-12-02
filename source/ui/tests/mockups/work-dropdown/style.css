@@ -10,7 +10,15 @@
   margin-bottom: 12px;
 }
 
+.work-heading:has([aria-expanded="true"]) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #050505;
+}
+
 .work-trigger {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -19,6 +27,7 @@
   margin: 0 0 6px -7px;
   border: 1px solid transparent;
   border-radius: 5px;
+  width: fit-content;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -31,8 +40,7 @@
   background: var(--surface-hover);
 }
 
-.work-trigger:focus-visible,
-.work-list:focus-visible {
+.work-trigger:focus-visible {
   outline: 2px solid var(--text-secondary);
   outline-offset: 2px;
 }
@@ -68,13 +76,9 @@
 }
 
 .work-list {
-  max-height: min(16rem, 36vh);
-  overflow: auto;
-  overscroll-behavior: contain;
   margin: 2px 0 12px 6px;
   padding-left: 12px;
   border-left: 1px solid var(--border-subtle);
-  scrollbar-gutter: stable;
 }
 
 .work-entry {

@@ -37,6 +37,17 @@ public sealed class ToolInvokerWorkingDirectoryTests {
     Assert.False(invoked);
   }
 
+  [Fact]
+  public async Task StopBeforeFileToolInvocationConfirmsNothingWasSaved() {
+    var write = new GeminiWriteTool(new WriteTool(new FileMutationQueue()));
+    var call = new LlmToolCall("call", write.Name, JsonSerializer.SerializeToElement(new { }));
+    LlmToolResult? result = await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, [write], [AgentToolDeclaration.Create(write)],
+        workingDirectory: null, supportsImages: false, background: false, static () => true, new CancellationToken(canceled: true));
+    Assert.NotNull(result);
+    Assert.Equal(ExecutionOutcome.Cancelled, result.Outcome);
+    Assert.Equal("Interrupted. No file change was saved.", result.Output.Text);
+  }
+
   private static async Task<LlmToolResult> InvokeAsync(AgentTool tool, string? workingDirectory) {
     var call = new LlmToolCall("call", tool.Name, JsonSerializer.SerializeToElement(new { }));
     return Assert.IsType<LlmToolResult>(await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, [tool], [AgentToolDeclaration.Create(tool)],

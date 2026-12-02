@@ -7,14 +7,19 @@ namespace Urd.Core.Tools;
 internal static class FileEdits {
   private static readonly UTF8Encoding utf8 = new(false, true);
 
-  internal static async Task ApplyAsync(string path, JsonElement edits, CancellationToken cancellation) {
-    byte[] original = await File.ReadAllBytesAsync(path, cancellation).ConfigureAwait(false);
-    string text = utf8.GetString(original);
+  internal static Task ApplyAsync(string path, JsonElement edits, CancellationToken cancellation) =>
+    AtomicFileSave.SaveAsync(path, create: false, (source, stage, token) => PrepareAsync(source!, stage, edits, token), cancellation);
+
+  private static async Task PrepareAsync(Stream source, Stream stage, JsonElement edits, CancellationToken cancellation) {
+    long length = source.Length;
+    if (length > Array.MaxLength)
+      throw new IOException("The file is too large to edit.");
+    using var original = new MemoryStream((int)length);
+    await source.CopyToAsync(original, cancellation).ConfigureAwait(false);
+    string text = utf8.GetString(original.GetBuffer().AsSpan(0, (int)original.Length));
     cancellation.ThrowIfCancellationRequested();
     byte[] changed = ApplyReplacements(text, FindReplacements(text, edits, cancellation));
-    cancellation.ThrowIfCancellationRequested();
-    await File.WriteAllBytesAsync(path, changed, cancellation).ConfigureAwait(false);
-    cancellation.ThrowIfCancellationRequested();
+    await stage.WriteAsync(changed, cancellation).ConfigureAwait(false);
   }
 
   private static List<Replacement> FindReplacements(string original, JsonElement edits, CancellationToken cancellation) {

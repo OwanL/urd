@@ -4,8 +4,7 @@ using Urd.Core.Compaction;
 
 namespace Urd.Core.Execution;
 
-// Input for one LLM request. Storage prepares it, and SessionBase hands it over
-// only after the request claim is committed. Stamp claims the request's context state.
+// Model-ready input for one LLM request. Stamp claims the request's context state.
 internal sealed record LlmRequest(
     Guid RequestId,
     IReadOnlyList<ChatMessage> Messages,

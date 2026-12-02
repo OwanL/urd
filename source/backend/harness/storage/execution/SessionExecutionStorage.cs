@@ -1,5 +1,4 @@
 using Microsoft.Data.Sqlite;
-using Urd.Core.Compaction;
 using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
@@ -9,17 +8,23 @@ namespace Urd.Core.Storage;
 
 // Creates execution requests and retains stop and settlement facts. The caller joins request cleanup first.
 internal sealed class SessionExecutionStorage(Database database, ToolResultCodec toolResults,
-    AuxiliaryConversationStorage auxiliaryConversations, UserMessageStorage userMessages, LlmResponseStorage responses) {
+    AuxiliaryConversationStorage auxiliaryConversations, UserMessageStorage userMessages, LlmResponseStorage responses,
+    UserImageStorage userImages) {
+  private readonly LlmContextReader contextReader = new(database, toolResults, userImages);
+
+  // Eager storage callers use the same claim and preparation as the driver.
+  internal LlmRequest? CreateNextRequest(ExecutionIdentity execution) =>
+      ClaimNextRequest(execution, Guid.NewGuid(), question: null)?.Prepare();
+
   // A first-presented agent question is written into the request it is claimed by. A waking
   // question may create the request on its own; otherwise it rides along with other ready work.
-  internal LlmRequest? CreateNextRequest(ExecutionIdentity execution, Guid? requestId = null,
-      QuestionPresentation? question = null) =>
-      database.Write(transaction => CreateNextRequest(transaction, execution, requestId ?? Guid.NewGuid(), question));
+  internal ClaimedLlmRequest? ClaimNextRequest(ExecutionIdentity execution, Guid requestId, QuestionPresentation? question) =>
+      database.Write(transaction => ClaimNextRequest(transaction, execution, requestId, question));
 
   // Starts an idle session's run for its broker head: the question is admitted like new input
   // with agent provenance, and the run's first request claims it in the same transaction, so the
   // driver never owns a run without a claim. Any refusal rolls the whole start back.
-  internal LlmRequest StartQuestionRun(ExecutionIdentity run, Guid requestId, QuestionPresentation question,
+  internal ClaimedLlmRequest StartQuestionRun(ExecutionIdentity run, Guid requestId, QuestionPresentation question,
       LlmSelection selection) => database.Write(transaction => {
     var submission = new UserMessageSubmission(question.QuestionId, run.HistoryRevision, question.Prompt, selection);
     (UserMessageReceipt receipt, bool accepted, _) = userMessages.Submit(transaction, run.SessionId, run.HistoryRevision,
@@ -27,7 +32,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         senderSessionId: question.SenderId);
     if (!accepted || receipt.ExecutionId != run.ExecutionId)
       throw new InvalidOperationException("The recipient agent refused new work.");
-    return CreateNextRequest(transaction, run, requestId, question: null)
+    return ClaimNextRequest(transaction, run, requestId, question: null)
         ?? throw new InvalidOperationException("The recipient agent's run could not claim its question.");
   });
 
@@ -41,7 +46,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       ORDER BY r.ordinal DESC LIMIT 1;
       """, ("$session", sessionId))));
 
-  private LlmRequest? CreateNextRequest(SqliteTransaction transaction, ExecutionIdentity execution, Guid requestId,
+  private ClaimedLlmRequest? ClaimNextRequest(SqliteTransaction transaction, ExecutionIdentity execution, Guid requestId,
       QuestionPresentation? question) {
     int insertedRequestCount = database.Execute(transaction, $"""
       INSERT INTO execution_requests (request_id, run_id, request_index, attempt)
@@ -78,19 +83,17 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       """, ExecutionSql.Parameters(execution, ("$request", requestId)));
     if (question is { First: true })
       userMessages.InsertPresentedQuestion(transaction, execution, requestId, question);
-    var context = new LlmContextReader(database, toolResults).ReadContext(transaction,
-        execution.SessionId, execution.HistoryRevision, execution.ExecutionId, requestId);
-    return new LlmRequest(requestId, context.ReadMessages(), context, ReadClaimStamp(transaction, execution));
+    return CaptureRequest(transaction, execution, requestId);
   }
 
-  internal LlmRequest? ReadInterruptedRequest(ExecutionIdentity execution) => database.Read<LlmRequest?>(transaction => {
-    Guid? requestId = ReadOpenRequest(transaction, execution.ExecutionId);
-    if (requestId is not { } id)
-      return null;
-    ModelHistory context = new LlmContextReader(database, toolResults).ReadContext(transaction,
-        execution.SessionId, execution.HistoryRevision, execution.ExecutionId, id);
-    return new(id, context.ReadMessages(), context, ReadClaimStamp(transaction, execution));
-  });
+  internal ClaimedLlmRequest? CaptureInterruptedRequest(ExecutionIdentity execution) => database.Read(transaction =>
+      ReadOpenRequest(transaction, execution.ExecutionId) is { } id ? CaptureRequest(transaction, execution, id) : null);
+
+  private ClaimedLlmRequest CaptureRequest(SqliteTransaction transaction, ExecutionIdentity execution, Guid requestId) {
+    var (compactionId, prepare) = contextReader.Capture(transaction,
+        execution.SessionId, execution.HistoryRevision, execution.ExecutionId, requestId);
+    return new(requestId, ReadClaimStamp(transaction, execution, compactionId), prepare);
+  }
 
   private Guid? ReadOpenRequest(SqliteTransaction transaction, Guid runId) => database.QuerySingleOrDefault<Guid?>(transaction,
       "SELECT request_id FROM execution_requests WHERE run_id = $run AND outcome IS NULL ORDER BY request_index DESC LIMIT 1;",
@@ -99,10 +102,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
   // The context stamp claimed at request creation: the latest compaction boundary and every
   // continuation omission applying to this run's tail. Requests send it to their tool calls so
   // consumers can tell when a captured baseline has left what the model can still recall.
-  private ContextStamp ReadClaimStamp(SqliteTransaction transaction, ExecutionIdentity execution) =>
-      new(execution.HistoryRevision,
-          CompactionStorage.ReadLatest(database, transaction, execution.SessionId,
-              execution.HistoryRevision)?.Id,
+  private ContextStamp ReadClaimStamp(SqliteTransaction transaction, ExecutionIdentity execution, Guid? compactionId) =>
+      new(execution.HistoryRevision, compactionId,
           database.Scalar<int>(transaction, """
             SELECT COUNT(*) FROM execution_runs omitted
             WHERE omitted.session_id = $session AND omitted.history_revision = $revision

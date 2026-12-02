@@ -360,7 +360,7 @@ public abstract partial class SessionBase {
 
   // Caller holds the session lock. The driver starts only after admission releases it.
   internal TaskCompletionSource StartExecutionAfterUnlock(Guid executionId, LlmSelection selection,
-      ManualCompactionRequest? compaction = null, LlmRequest? firstRequest = null, string? compactionSkipReason = null,
+      ManualCompactionRequest? compaction = null, ClaimedLlmRequest? firstRequest = null, string? compactionSkipReason = null,
       bool recovering = false) =>
       activeExecution.Register(executionId, selection, compaction, firstRequest, compactionSkipReason, recovering);
 

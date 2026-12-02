@@ -15,7 +15,7 @@ public sealed class UrdStore : IDisposable {
   private readonly InstructionResourceCatalog instructionCatalog;
   private int disposed;
 
-  private UrdStore(SqliteConnection connection, string databasePath) {
+  private UrdStore(SqliteConnection connection, string databasePath, Action<ToolImageReference>? beforeUserImageRead) {
     database = new(connection);
     instructionCatalog = new(databasePath + ".instructions.sqlite", new FdResourceScanner());
     InstructionDiscovery = new(instructionCatalog, InstructionResourceDiscovery.PackagedDirectory);
@@ -23,14 +23,14 @@ public sealed class UrdStore : IDisposable {
     string markdownImagesPath = databasePath + ".markdown-images";
     string userImagesPath = databasePath + ".user-images";
     sessionImages = new(database, toolImagesPath, markdownImagesPath, userImagesPath);
-    UserImages = new(database, userImagesPath);
+    UserImages = new(database, userImagesPath, beforeUserImageRead);
     sessionClosure = new(database, sessionImages);
     var toolResults = new ToolResultCodec(new ToolImageStore(toolImagesPath));
     Sessions = new(database);
     WorkspaceTabs = new(database);
     StartingContexts = new(database);
     Prepass = new(database);
-    Compactions = new(database, toolResults);
+    Compactions = new(database, toolResults, UserImages);
     UserMessages = new(database, Sessions);
     Continuations = new(database, toolResults, Compactions);
     MessageEdits = new(database, UserMessages);
@@ -39,7 +39,7 @@ public sealed class UrdStore : IDisposable {
     MarkdownImageImports = new(MarkdownImageFiles);
     AuxiliaryConversations = new(database, toolResults);
     Pauses = new(database);
-    Executions = new(database, toolResults, AuxiliaryConversations, UserMessages, LlmResponses);
+    Executions = new(database, toolResults, AuxiliaryConversations, UserMessages, LlmResponses, UserImages);
     Tools = new(database, toolResults);
     Content = new(database);
     Subagents = new(database);
@@ -85,7 +85,9 @@ public sealed class UrdStore : IDisposable {
   internal NotSentInputReader NotSentInputs { get; }
   internal SubagentContextReader Subagents { get; }
 
-  public static UrdStore Open(string databasePath) {
+  public static UrdStore Open(string databasePath) => Open(databasePath, beforeUserImageRead: null);
+
+  internal static UrdStore Open(string databasePath, Action<ToolImageReference>? beforeUserImageRead) {
     ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
     databasePath = Path.GetFullPath(databasePath);
     var connection = new SqliteConnection(new SqliteConnectionStringBuilder {
@@ -97,7 +99,7 @@ public sealed class UrdStore : IDisposable {
     try {
       connection.Open();
       DatabaseSchema.Initialize(connection);
-      return new UrdStore(connection, databasePath);
+      return new UrdStore(connection, databasePath, beforeUserImageRead);
     } catch {
       connection.Dispose();
       throw;

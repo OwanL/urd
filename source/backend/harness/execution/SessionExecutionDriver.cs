@@ -70,7 +70,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     Wake();
   }
 
-  internal async Task RunAsync(Task lockReleased, LlmRequest? firstRequest, bool recovering) {
+  internal async Task RunAsync(Task lockReleased, ClaimedLlmRequest? firstRequest, bool recovering) {
     try {
       await lockReleased;
       WorkingTime?.Start();
@@ -81,19 +81,20 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
             ? ExecutionOutcome.Completed : await execution.RunCompactionAsync());
         return;
       }
-      LlmRequest? request;
+      ClaimedLlmRequest? claim;
       using (await sessionLock.AcquireAsync())
-        request = IsStopping ? null : firstRequest ?? ReadInitialRequest(recovering);
-      if (request is null) {
+        claim = IsStopping ? null : firstRequest ?? ClaimInitialRequest(recovering);
+      if (claim is null) {
         if (!IsStopping && !recovering)
           throw new InvalidOperationException("The execution has no initial request and was not stopped.");
-        request = await AdvanceAsync(IsStopping ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed);
+        claim = await AdvanceAsync(IsStopping ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed);
       }
 
-      while (request is not null) {
-        ExecutionOutcome outcome = await execution.RunRequestAsync(request, recovering);
+      while (claim is not null) {
+        LlmRequest? request = PrepareRequest(claim);
+        ExecutionOutcome outcome = request is null ? ExecutionOutcome.Cancelled : await execution.RunRequestAsync(request, recovering);
         recovering = false;
-        request = await AdvanceAsync(outcome);
+        claim = await AdvanceAsync(outcome);
       }
     } catch (Exception failure) {
       // A save/cleanup fault fences immediately, but still owns every task and callback.
@@ -153,7 +154,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     return primary;
   }
 
-  private async Task<LlmRequest?> AdvanceAsync(ExecutionOutcome outcome) {
+  private async Task<ClaimedLlmRequest?> AdvanceAsync(ExecutionOutcome outcome) {
     bool settled = false;
     bool notifyCompletion = false;
     TaskCompletionSource? wakeStart = null;
@@ -163,7 +164,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
       using (await sessionLock.AcquireAsync()) {
         ThrowIfExecutionFailed();
         if (outcome == ExecutionOutcome.Completed && !IsStopping) {
-          LlmRequest? next = ClaimContinuation();
+          ClaimedLlmRequest? next = ClaimContinuation();
           if (next is not null)
             return next;
           bool hasPendingTools = execution.HasPendingTools;
@@ -200,7 +201,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
               return null;
             }
             if (outcome == ExecutionOutcome.Completed && !IsStopping) {
-              LlmRequest? next = ClaimContinuation();
+              ClaimedLlmRequest? next = ClaimContinuation();
               if (next is not null)
                 return next;
             }
@@ -227,12 +228,22 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   private Task WaitOrJoinAsync(Task? wake, Task stopCallbacks) =>
       wake ?? Task.WhenAll(stopCallbacks, execution.JoinOwnedWorkAsync());
 
-  private LlmRequest? ReadInitialRequest(bool recovering) =>
-      (recovering ? store.Executions.ReadInterruptedRequest(Identity) : null) ?? ClaimContinuation();
+  private ClaimedLlmRequest? ClaimInitialRequest(bool recovering) =>
+      (recovering ? store.Executions.CaptureInterruptedRequest(Identity) : null) ?? ClaimContinuation();
+
+  // The driver still owns the claim while preparing outside both locks. Stop may win before
+  // preparation ends; never offer a partial context or advance the send-attempt marker then.
+  private LlmRequest? PrepareRequest(ClaimedLlmRequest claim) {
+    try {
+      return claim.Prepare(execution.StopToken);
+    } catch (OperationCanceledException) when (execution.StopToken.IsCancellationRequested) {
+      return null;
+    }
+  }
 
   // Caller holds the session lock. Admission cannot slip between recheck and settlement.
-  private LlmRequest? ClaimContinuation() {
-    LlmRequest? next = execution.IsManualCompaction ? null : session.Questions.CreateNextRequest(Identity);
+  private ClaimedLlmRequest? ClaimContinuation() {
+    ClaimedLlmRequest? next = execution.IsManualCompaction ? null : session.Questions.ClaimNextRequest(Identity);
     if (next is not null) {
       IsWaitingForBackgroundTools = false;
       session.PublishChange();

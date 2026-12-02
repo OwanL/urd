@@ -1,25 +1,49 @@
 import type { LlmApi } from "../ProviderConnection.ts";
 
+// The legacy fallback must not offer capabilities that have not been advertised.
 export const reasoningEffortOptions = ["none", "low", "medium", "high", "extraHigh"] as const;
-export type ReasoningEffort = (typeof reasoningEffortOptions)[number];
+const advertisedEffortOptions = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "extraHigh",
+  "max",
+] as const;
+export type ReasoningEffort = (typeof advertisedEffortOptions)[number];
+
+export function advertisedReasoningEfforts(
+  advertised: readonly string[],
+): readonly ReasoningEffort[] {
+  return advertisedEffortOptions.filter((effort) =>
+    advertised.includes(effort === "extraHigh" ? "xhigh" : effort),
+  );
+}
 
 export function copilotReasoningEfforts(
   api: LlmApi | null | undefined,
   advertised: readonly string[] | null | undefined,
+  supportsAdaptiveThinking?: boolean | null,
 ): readonly ReasoningEffort[] {
-  if ((api !== "openAIResponses" && api !== "openAIChatCompletions") || !advertised?.length)
-    return [];
-  return reasoningEffortOptions.filter((effort) =>
-    advertised.includes(effort === "extraHigh" ? "xhigh" : effort),
-  );
+  if (!advertised?.length) return [];
+  if (api === "anthropicMessages") {
+    if (!supportsAdaptiveThinking) return [];
+    return advertisedReasoningEfforts(advertised).filter(
+      (effort) => effort !== "none" && effort !== "minimal",
+    );
+  }
+  if (api !== "openAIResponses" && api !== "openAIChatCompletions") return [];
+  return advertisedReasoningEfforts(advertised);
 }
 
 export function preferredReasoningEffort(
   supported: readonly ReasoningEffort[] | undefined,
   preferred: string | null | undefined,
 ): ReasoningEffort {
-  // Keep a choice even when the transport can't send it.
-  const options = supported?.length ? supported : reasoningEffortOptions;
+  // Keep known choices when the picker is hidden, without widening an unknown catalog's options.
+  const options: readonly ReasoningEffort[] =
+    supported?.length === 0 ? advertisedEffortOptions : (supported ?? reasoningEffortOptions);
   return (
     options.find((effort) => effort === preferred) ??
     (options.includes("high") ? "high" : (options[0] ?? "high"))

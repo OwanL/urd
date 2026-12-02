@@ -542,9 +542,13 @@ add native `title` hints or native select menus alongside these controls.
 - `latestLlmSelection` is the initiating choice of the newest execution, active or
   settled. Null represents an empty session, not a fake model default for new
   Sends. Reasoning defaults to `high`, including when the submitted effort is null.
-  The selector offers `none`, `low`, `medium`, `high`, `extraHigh`, with no provider-default
-  option. Those are request values, not a claim that every
-  model supports them. Current catalogs provide IDs/names, not reasoning capability.
+  ChatGPT and Copilot selectors use advertised per-model reasoning capabilities, including
+  `minimal` and `max` only when supported. `extraHigh` maps to native `xhigh`, not `max`.
+  Copilot Anthropic Messages also requires advertised adaptive thinking. An explicit empty
+  capability list hides the picker without rewriting its saved choice. Missing ChatGPT metadata
+  and OpenAI/custom ID-only catalogs retain the legacy `none`, `low`, `medium`, `high`,
+  `extraHigh` choices; these do not claim model support. There is no provider-default option.
+  See [provider reasoning policy](../features/providers.md#shared-model-requests).
 
 The [context-choice alignment](../architecture/overview.md)
 keeps future provider context modes separate from limits, Urd's context budget and

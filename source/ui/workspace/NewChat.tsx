@@ -77,13 +77,14 @@ export function NewChat(props: NewChatProps) {
   const selected = props.selectedProviderUnavailable ? null : selection;
   const modelKey = selected ? `${selected.connection.id}/${selected.modelId}` : null;
   const model = models.options.find(({ key }) => key === modelKey);
+  const catalogEfforts =
+    selected && model && sameContextModel(selected, model.selection)
+      ? model.reasoningEfforts
+      : undefined;
   const reasoning = !selected
     ? []
-    : selected.connection.route === "gitHubCopilot"
-      ? model && sameContextModel(selected, model.selection)
-        ? (model.reasoningEfforts ?? [])
-        : []
-      : reasoningEffortOptions;
+    : (catalogEfforts ??
+      (selected.connection.route === "gitHubCopilot" ? [] : reasoningEffortOptions));
 
   return (
     <section id="chat-view" class="chat-view" aria-label="New chat">

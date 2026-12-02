@@ -43,7 +43,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
 
     database.Execute("DROP INDEX transcript_fold_positions_weight;");
     using (UrdStore upgraded = UrdStore.Open(database.Path)) {
-      Assert.Equal(62L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the original database
+      Assert.Equal(63L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the original database
       Assert.Equal(folds, StoredTranscriptFolds.Read(database));
       Assert.Equal(expected, ReadPositions(database));
       Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM pragma_foreign_key_check;")); // raw-sql: migrated relationships remain valid

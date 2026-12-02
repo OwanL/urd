@@ -78,6 +78,6 @@ public sealed class WorkspaceTabStorageTests {
     database.Execute("DROP VIEW workspace_tabs;"); // raw-sql: permit retry
     using UrdStore upgraded = UrdStore.Open(database.Path);
     Assert.Equal(new[] { session }, upgraded.WorkspaceTabs.Read().Tabs);
-    Assert.Equal(62L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
+    Assert.Equal(63L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
   }
 }

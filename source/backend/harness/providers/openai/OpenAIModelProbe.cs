@@ -204,8 +204,21 @@ internal sealed class OpenAIModelProbe(HttpClient httpClient, UsageStorage? usag
         string id = Required(model.GetProperty("slug").GetString());
         string? name = model.TryGetProperty("display_name", out var display) ? display.GetString() : null;
         return new ProviderModel(id, string.IsNullOrWhiteSpace(name) ? id : name,
-            ModelContextWindows.Resolve(connection, id, model));
+            ModelContextWindows.Resolve(connection, id, model), ReasoningEfforts: ReadPlanEfforts(model));
       }).ToArray();
+
+  private static string[]? ReadPlanEfforts(JsonElement model) {
+    if (!model.TryGetProperty("supported_reasoning_levels", out var levels) || levels.ValueKind != JsonValueKind.Array)
+      return null;
+    var efforts = new List<string>();
+    foreach (JsonElement item in levels.EnumerateArray()) {
+      if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("effort", out var value) &&
+          value.ValueKind == JsonValueKind.String && value.GetString() is { } effort &&
+          ModelReasoning.IsKnownWireEffort(effort) && !efforts.Contains(effort))
+        efforts.Add(effort);
+    }
+    return efforts.ToArray();
+  }
 
   private static Dictionary<string, int> ReadReportedContextWindows(JsonElement models) {
     var contextWindows = new Dictionary<string, int>(StringComparer.Ordinal);

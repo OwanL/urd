@@ -44,6 +44,11 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
     endpoint: "https://api.individual.githubcopilot.com/",
     authentication: "oAuth",
   } as const;
+  const chatGpt = {
+    ...connection,
+    id: "50000000-0000-0000-0000-000000000008",
+    route: "chatGpt",
+  } as const;
   const disconnected = { ...connection, id: "50000000-0000-0000-0000-000000000006" };
   const catalog = {
     connectionId: connection.id,
@@ -69,9 +74,10 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
       },
       {
         id: "fourth",
-        name: "Messages Fourth",
+        name: "Claude Opus 5.5",
         api: "anthropicMessages",
-        reasoningEfforts: ["low"],
+        reasoningEfforts: ["none", "low", "medium", "high", "xhigh", "max"],
+        supportsAdaptiveThinking: true,
       },
       {
         id: "fifth",
@@ -130,9 +136,26 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
         return route.fulfill({ json: { changed: false } });
       case "/api/providers":
         await savedProvidersRead.promise;
-        return route.fulfill({ json: [connection, disconnected] });
+        return route.fulfill({ json: [connection, disconnected, chatGpt] });
       case "/api/providers/available":
-        return route.fulfill({ json: [connection] });
+        return route.fulfill({ json: [connection, chatGpt] });
+      case `/api/providers/${chatGpt.id}/models`:
+      case `/api/providers/${chatGpt.id}/models/refresh`:
+        return route.fulfill({
+          json: {
+            connectionId: chatGpt.id,
+            refreshedAt: catalog.refreshedAt,
+            models: [
+              {
+                id: "astra",
+                name: "GPT 6 Astra",
+                reasoningEfforts: ["minimal", "high", "xhigh", "max", "ultra"],
+              },
+            ],
+          },
+        });
+      case `/api/providers/${chatGpt.id}/model-settings`:
+        return route.fulfill({ json: [] });
       case `/api/providers/${connection.id}/models`:
         return route.fulfill({ json: cachedCatalog });
       case `/api/providers/${connection.id}/models/refresh`:
@@ -180,11 +203,19 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
   assert.equal((await stored()).chats[sessionId]?.selection?.reasoningEffort, "high");
   await effort.click();
   await options.getByText("Low", { exact: true }).click();
-  await chooseModel("Messages Fourth");
-  assert.equal(await effort.count(), 0);
-  assert.equal((await stored()).chats[sessionId]?.selection?.reasoningEffort, "low");
-  await chooseModel("Responses Third");
+  await chooseModel("Claude Opus 5.5");
   assert.equal(await effort.textContent(), "Low");
+  await effort.click();
+  assert.deepEqual(await options.allTextContents(), ["Low", "Medium", "High", "Extra high", "Max"]);
+  await options.getByText("Max", { exact: true }).click();
+  await chooseModel("GPT 6 Astra");
+  assert.equal(await effort.textContent(), "Max");
+  await effort.click();
+  assert.deepEqual(await options.allTextContents(), ["Minimal", "High", "Extra high", "Max"]);
+  await options.getByText("Extra high", { exact: true }).click();
+  assert.equal((await stored()).chats[sessionId]?.selection?.reasoningEffort, "extraHigh");
+  await chooseModel("Responses Third");
+  assert.equal(await effort.textContent(), "High");
 
   await page.getByRole("tab", { name: "Old protocol" }).click();
   assert.equal(
@@ -209,7 +240,7 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
   await small.getByText("GitHub Copilot · Responses First").waitFor();
   assert.deepEqual(
     await small.getByRole("button", { name: /^Reasoning effort:/ }).allTextContents(),
-    ["None"],
+    ["None", "High"],
   );
   cachedCatalog = {
     ...catalog,
@@ -228,11 +259,18 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
   await small.getByText("GitHub Copilot · Messages Sixth").waitFor();
   assert.deepEqual(
     await small.getByRole("button", { name: /^Reasoning effort:/ }).allTextContents(),
-    ["High", "Medium"],
+    ["High", "High", "Medium"],
   );
+  await small.getByRole("button", { name: "Add model to Small bucket" }).click();
+  await page.getByRole("option", { name: /GPT 6 Astra/ }).click();
+  const astraMember = small.getByRole("listitem").filter({ hasText: "GPT 6 Astra" });
+  await astraMember.getByRole("button", { name: "Reasoning effort: High" }).click();
+  assert.deepEqual(await options.allTextContents(), ["Minimal", "High", "Extra high", "Max"]);
+  await options.getByText("Max", { exact: true }).click();
   assert.deepEqual(models, [
     ...savedModels,
     { ...bucketMember("fifth"), reasoningEffort: "medium" },
     { ...bucketMember("sixth"), reasoningEffort: "high" },
+    { connectionId: chatGpt.id, modelId: "astra", reasoningEffort: "max" },
   ]);
 });

@@ -282,13 +282,21 @@ qualification, not live tool/discovery qualification. Unsupported content/option
 rejected rather than silently omitted, including named speakers, hosted tools, raw option
 factories and explicit strict-function schema settings on the plan namespace path.
 Protocol support for a reasoning effort does not establish support by a particular model.
-For Copilot, the picker and request layer use only efforts advertised by that model that
-its selected transport can send. If the selected effort is unavailable, use High when
-supported, otherwise the first supported choice in picker order. With no supported choices,
-Urd keeps the selected effort (High if unset), hides the picker, and sends no explicit effort.
-This includes Copilot's Anthropic Messages transport, which does not send a thinking
-configuration. Other providers' ID/name catalogs leave effort compatibility unknown;
-no model-name heuristic fills it in.
+ChatGPT plan and Copilot account catalogs advertise per-model `reasoningEfforts` in provider
+spelling. Urd intersects advertised levels with the selected transport's supported levels;
+`xhigh` is saved as `extraHigh` and is distinct from `max`. Copilot Anthropic Messages requires
+`supportsAdaptiveThinking: true` as well as advertised levels. It sends `thinking.type: adaptive`
+and `output_config.effort`; it does not map effort levels to budgeted thinking.
+
+If an explicit selection is unavailable, Urd uses High when supported, otherwise the first
+supported choice in picker order. An unset selection still starts at High. With an explicit
+empty list, no recognized choices, or no supported Copilot metadata, Urd keeps the saved
+selection, hides the picker, and sends no explicit effort. When ChatGPT's effort metadata is
+absent, and on OpenAI/custom ID-only catalogs, Urd retains its standard choices and default.
+Native-only `minimal` and `max` require explicit catalog support. A catalog refresh can pick up
+new capabilities; no model-name heuristic supplies them. Schema 63 protects these new saved
+strings from older builds. The automatic upgrade from 62 changes only the version; no stored
+selections or preferences need rewriting.
 
 Catalog reads resolve known OpenAI, Anthropic and Google model identities centrally; unknown
 models remain family `other`. Official OpenAI and ChatGPT connections are OpenAI, Copilot uses
@@ -414,7 +422,10 @@ round trip, SQLite continuation, Stop and revocation. A local Ollama `qwen3.5:9b
 check covered text, tools, reasoning-bearing continuation and Stop. Neither qualifies
 other models, forced refresh, billing, UI or all failure modes. ChatGPT WebSocket
 continuation has a separate successful two-turn adapter check, not a live disconnect
-qualification. See [usage](usage.md) for cache measurement and its limits.
+qualification. Separate one-prompt checks observed completed `max` requests for ChatGPT
+`gpt-6-astra` and Copilot `claude-opus-5.5`, the latter with adaptive thinking. These checks
+covered account discovery and native request serialization over HTTPS, not tools, UI or
+continuation. See [usage](usage.md) for cache measurement and its limits.
 
 Copilot uses the owner-selected VS Code Chat integration despite its undocumented,
 unsupported standalone endpoints. A historical account check covered token exchange,

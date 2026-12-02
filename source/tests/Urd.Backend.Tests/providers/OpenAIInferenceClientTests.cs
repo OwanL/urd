@@ -16,6 +16,46 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Providers;
 
 public sealed class OpenAIInferenceClientTests {
+  [Fact]
+  public async Task PlanDiscoveryRetainsAccountReasoningLevels() {
+    using var handler = new ScriptedOpenAIHandler("""
+        {"models":[{"slug":"fixture-model","visibility":"list","supported_reasoning_levels":[
+          {"effort":"low","description":"Low"},{"effort":"xhigh"},{"effort":"max"},{"effort":"max"},
+          {"effort":"unknown"},null,{},42]},
+          {"slug":"empty","visibility":"list","supported_reasoning_levels":[]},
+          {"slug":"missing","visibility":"list"}]}
+        """, "application/json");
+    using var http = new HttpClient(handler);
+    IReadOnlyList<ProviderModel> models = await new OpenAIModelProbe(http).GetModelsAsync(
+        State(route: ProviderRoute.ChatGpt).Connection, null, default);
+
+    Assert.Collection(models,
+        model => Assert.Equal(["low", "xhigh", "max"], model.ReasoningEfforts),
+        model => Assert.Empty(model.ReasoningEfforts!),
+        model => Assert.Null(model.ReasoningEfforts));
+  }
+
+  [Theory]
+  [InlineData(LlmApi.OpenAIResponses, "max", "max")]
+  [InlineData(LlmApi.OpenAIResponses, "extraHigh", "xhigh")]
+  [InlineData(LlmApi.OpenAIChatCompletions, "max", "max")]
+  [InlineData(LlmApi.OpenAIChatCompletions, "minimal", "minimal")]
+  public async Task SavedEffortUsesNativeWireSpelling(LlmApi api, string selectionEffort, string wireEffort) {
+    using var handler = new ScriptedOpenAIHandler(api == LlmApi.OpenAIResponses ? Responses([Message]) : ChatStream());
+    using var http = new HttpClient(handler);
+    ProviderState state = State(api);
+    var selection = new LlmSelection(state.Connection, "fixture-model", selectionEffort, ModelFamily.Other, true);
+    selection.Validate();
+
+    await foreach (var _ in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+        state, History(), selection.CreateChatOptions(), default)) { /* Drain to read the native options. */ }
+
+    using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+    JsonElement effort = api == LlmApi.OpenAIResponses ? body.RootElement.GetProperty("reasoning").GetProperty("effort")
+        : body.RootElement.GetProperty("reasoning_effort");
+    Assert.Equal(wireEffort, effort.GetString());
+  }
+
   [Theory]
   [InlineData(ProviderRoute.ChatGpt, LlmApi.OpenAIResponses, "developer")]
   [InlineData(ProviderRoute.OpenAI, LlmApi.OpenAIResponses, "system")]

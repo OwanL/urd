@@ -256,27 +256,23 @@ internal sealed class ProviderRequests(
 
   private static (ProviderState State, ChatOptions Options) SelectInference(ProviderState state, ChatOptions options,
       LlmApi? expectedModelApi) {
-    if (state.Connection.Route != ProviderRoute.GitHubCopilot)
-      return (state, options);
-
     ProviderModel? model = state.Catalog?.Models.FirstOrDefault(candidate => candidate.Id == options.ModelId);
-    if (model?.Api is not { } api || expectedModelApi is { } expected && expected != api)
-      throw new ProviderOperationException(ProviderFailure.ConnectionChanged,
-          "This Copilot model or its protocol changed. Refresh the catalog and reselect the model.");
-    ProviderConnection connection = state.Connection with {
-      Api = api, Endpoint = GitHubCopilotAuthentication.GetEndpoint(state.Credentials!)
-    };
-#pragma warning disable MEAI001 // Match the selected effort to the account catalog before serialization.
-    if (options.Reasoning is { Effort: { } effort } reasoning) {
-      ReasoningEffort? resolved = CopilotReasoning.Resolve(model, effort);
+    if (state.Connection.Route == ProviderRoute.GitHubCopilot) {
+      if (model?.Api is not { } api || expectedModelApi is { } expected && expected != api)
+        throw new ProviderOperationException(ProviderFailure.ConnectionChanged,
+            "This Copilot model or its protocol changed. Refresh the catalog and reselect the model.");
+      state = state with { Connection = state.Connection with {
+        Api = api, Endpoint = GitHubCopilotAuthentication.GetEndpoint(state.Credentials!)
+      } };
+    }
+    if (ModelReasoning.ReadExplicit(options) is { } effort) {
+      string? resolved = ModelReasoning.Resolve(state.Connection, model, effort);
       if (resolved != effort) {
         options = options.Clone();
-        options.Reasoning = resolved is null && reasoning.Output is null
-            ? null : new ReasoningOptions { Effort = resolved, Output = reasoning.Output };
+        ModelReasoning.Apply(options, resolved);
       }
     }
-#pragma warning restore MEAI001
-    return (state with { Connection = connection }, options);
+    return (state, options);
   }
 
   private async ValueTask<(bool HasUpdate, ProviderOperationException? Rejected)> ReadUpdateAsync(

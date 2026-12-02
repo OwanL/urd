@@ -21,7 +21,9 @@ internal static class AnthropicRequest {
     if (state.Credentials is not { RequiresSignIn: false, AccessToken: { Length: > 0 } token })
       throw new ProviderOperationException(ProviderFailure.AuthenticationRequired);
     ValidateOptions(options);
-    int? modelLimit = state.Catalog?.Models.FirstOrDefault(model => model.Id == options.ModelId)?.MaxOutputTokens;
+    ProviderModel? model = state.Catalog?.Models.FirstOrDefault(model => model.Id == options.ModelId);
+    int? modelLimit = model?.MaxOutputTokens;
+    string? effort = ModelReasoning.AnthropicEffort(model, options);
     int maxTokens = options.MaxOutputTokens ?? (modelLimit is > 0 ? modelLimit.Value : FallbackMaxOutputTokens);
     // Opt in for conversation requests, without sending the local session ID to Copilot.
     bool cacheConversation = options.AdditionalProperties?.TryGetValue(OpenAIInferenceClient.SessionIdProperty,
@@ -41,7 +43,7 @@ internal static class AnthropicRequest {
         foreach (string stop in stops) writer.WriteStringValue(stop);
         writer.WriteEndArray();
       }
-      // A generic effort value cannot distinguish Claude's budgeted and adaptive thinking modes.
+      if (effort is not null) WriteAdaptiveThinking(writer, effort);
       WriteSystem(writer, messages, options.Instructions, cacheConversation);
       WriteMessages(writer, messages, cacheConversation, cancellationToken);
       WriteTools(writer, options, cacheConversation);
@@ -72,7 +74,7 @@ internal static class AnthropicRequest {
         options.AdditionalProperties?.Keys.Any(key => key is not (OpenAIInferenceClient.SessionIdProperty or
             ToolDraftBuffer.PropertyName or RequestContextEstimate.PropertyName or ChatGptSocketRun.PropertyName or
             UsageContext.PropertyName or ProviderRequests.RateLimitStatusProperty or
-            ProviderRequests.RetractPartialResponseProperty)) == true)
+            ProviderRequests.RetractPartialResponseProperty or ModelReasoning.NativeEffortProperty)) == true)
       throw Invalid("unsupported Anthropic chat options");
     if (options.Tools?.Any(tool => tool is not AIFunctionDeclaration function || string.IsNullOrWhiteSpace(function.Name) ||
         function.JsonSchema.ValueKind != JsonValueKind.Object ||
@@ -83,6 +85,15 @@ internal static class AnthropicRequest {
         options.ToolMode is RequiredChatToolMode required && (options.Tools is not { Count: > 0 } ||
             required.RequiredFunctionName is { } name && !options.Tools.Any(tool => tool.Name == name)))
       throw Invalid("unsupported Anthropic tool choice");
+  }
+
+  private static void WriteAdaptiveThinking(Utf8JsonWriter writer, string effort) {
+    writer.WriteStartObject("thinking");
+    writer.WriteString("type", "adaptive");
+    writer.WriteEndObject();
+    writer.WriteStartObject("output_config");
+    writer.WriteString("effort", effort);
+    writer.WriteEndObject();
   }
 
   private static bool IsSystem(ChatMessage message) => message.Role == ChatRole.System || message.Role == developer;

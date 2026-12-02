@@ -135,11 +135,10 @@ internal sealed class ConversationRunner(SessionExecutionRecorder parent,
       IReadOnlyList<AIFunctionDeclaration> offered, Guid requestId, StringBuilder text, CancellationToken cancellation) {
     ChatOptions options = selection.CreateChatOptions();
     options.Tools = [.. offered];
-    options.AdditionalProperties = new() {
-      [UsageContext.PropertyName] = new UsageContext(parent.Identity.SessionId, parent.Identity.ExecutionId, purpose) {
-        WaitForResume = parent.WaitForResumeAsync
-      }
-    };
+    (options.AdditionalProperties ??= new())[UsageContext.PropertyName] =
+        new UsageContext(parent.Identity.SessionId, parent.Identity.ExecutionId, purpose) {
+          WaitForResume = parent.WaitForResumeAsync
+        };
     IReadOnlyList<ChatMessage> adapted = LlmMessageProjection.AdaptForModel(messages, selection.SupportsImages);
     try {
       return await LlmResponseRunner.RunAsync(client, adapted, options, requestId,

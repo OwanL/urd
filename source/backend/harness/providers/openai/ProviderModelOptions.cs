@@ -13,9 +13,11 @@ internal static class ProviderModelOptions {
 
   internal static ChatOptions Prepare(ProviderConnection connection, ChatOptions options) {
     ArgumentNullException.ThrowIfNull(options);
+    string? nativeEffort = ModelReasoning.ReadNative(options);
     if (string.IsNullOrWhiteSpace(options.ModelId) || options.RawRepresentationFactory is not null ||
         options.ConversationId is not null || options.ContinuationToken is not null ||
-        options.AllowBackgroundResponses is not null || options.AdditionalProperties is { Count: > 0 } ||
+        options.AllowBackgroundResponses is not null ||
+        options.AdditionalProperties?.Keys.Any(key => key != ModelReasoning.NativeEffortProperty) == true ||
         options.TopK is not null || options.ResponseFormat is not null || options.Reasoning?.Output is not null)
       throw Invalid();
     if (options.Reasoning?.Effort is { } effort && !Enum.IsDefined(effort)) throw Invalid();
@@ -47,15 +49,25 @@ internal static class ProviderModelOptions {
     result.AdditionalProperties = new() { [StrictProperty] = false };
     if (connection.Api == LlmApi.OpenAIResponses) {
       // Only our factory can supply SDK options. Callers cannot enable storage, continuation or hosted tools.
-      result.RawRepresentationFactory = _ => ModelReaderWriter.Read<CreateResponseOptions>(BinaryData.FromString(
-          """{"store":false,"stream":true,"include":["reasoning.encrypted_content"]}"""))!;
+      result.RawRepresentationFactory = _ => CreateResponsesOptions(nativeEffort);
       if (isChatGpt && options.Tools is { Count: > 0 }) result.Tools = [CreateNamespacedTools(options.Tools).AsAITool()];
     } else {
-      // The Copilot Completions proxy does not implement the optional OpenAI store field.
-      result.RawRepresentationFactory = _ => connection.Route == ProviderRoute.GitHubCopilot
-          ? new ChatCompletionOptions() : new ChatCompletionOptions { StoredOutputEnabled = false };
+      result.RawRepresentationFactory = _ => CreateCompletionsOptions(connection.Route, nativeEffort);
     }
     return result;
+  }
+
+  private static CreateResponseOptions CreateResponsesOptions(string? nativeEffort) =>
+      ModelReaderWriter.Read<CreateResponseOptions>(BinaryData.FromString(nativeEffort is null
+          ? """{"store":false,"stream":true,"include":["reasoning.encrypted_content"]}"""
+          : $$"""{"store":false,"stream":true,"include":["reasoning.encrypted_content"],"reasoning":{"effort":"{{nativeEffort}}"} }"""))!;
+
+  private static ChatCompletionOptions CreateCompletionsOptions(ProviderRoute route, string? nativeEffort) {
+    var options = new ChatCompletionOptions();
+    if (nativeEffort is not null) options.ReasoningEffortLevel = new ChatReasoningEffortLevel(nativeEffort);
+    // The Copilot Completions proxy does not implement the optional OpenAI store field.
+    if (route != ProviderRoute.GitHubCopilot) options.StoredOutputEnabled = false;
+    return options;
   }
 
   private static ResponseTool CreateNamespacedTools(IEnumerable<AITool> tools) {

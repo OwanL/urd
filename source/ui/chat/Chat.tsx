@@ -341,9 +341,7 @@ export function Chat({
   const copilot = selection?.connection.route === "gitHubCopilot";
   const reasoningOptions = state.selectedProviderUnavailable
     ? []
-    : copilot
-      ? (catalogEfforts ?? [])
-      : reasoningEffortOptions;
+    : (catalogEfforts ?? (copilot ? [] : reasoningEffortOptions));
   const reasoningEffort = preferredReasoningEffort(reasoningOptions, selection?.reasoningEffort);
   const error = readError || chat.error || stop?.error;
   const canEdit = Boolean(

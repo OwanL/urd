@@ -117,29 +117,37 @@ public sealed class GitHubCopilotProviderTests {
 
 #pragma warning disable MEAI001
   [Theory]
-  [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"high\"]", ReasoningEffort.Low, "low")]
-  [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"high\"]", ReasoningEffort.ExtraHigh, "high")]
-  [InlineData(LlmApi.OpenAIResponses, "[\"medium\",\"low\"]", ReasoningEffort.High, "low")]
-  [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"none\"]", ReasoningEffort.High, "none")]
-  [InlineData(LlmApi.OpenAIResponses, "[\"xhigh\"]", ReasoningEffort.High, "xhigh")]
-  [InlineData(LlmApi.OpenAIChatCompletions, "[\"low\",\"high\"]", ReasoningEffort.ExtraHigh, "high")]
-  [InlineData(LlmApi.OpenAIChatCompletions, "[\"xhigh\"]", ReasoningEffort.High, "xhigh")]
-  [InlineData(LlmApi.OpenAIChatCompletions, "[\"none\"]", ReasoningEffort.High, "none")]
-  [InlineData(LlmApi.OpenAIChatCompletions, "[\"medium\"]", ReasoningEffort.High, "medium")]
-  [InlineData(LlmApi.OpenAIChatCompletions, "[\"low\"]", ReasoningEffort.High, "low")]
-  [InlineData(LlmApi.OpenAIResponses, "[]", ReasoningEffort.High, null)]
+  [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"high\"]", "low", "low")]
+  [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"high\"]", "extraHigh", "high")]
+  [InlineData(LlmApi.OpenAIResponses, "[\"medium\",\"low\"]", "high", "low")]
+  [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"none\"]", "high", "none")]
+  [InlineData(LlmApi.OpenAIResponses, "[\"xhigh\"]", "high", "xhigh")]
+  [InlineData(LlmApi.OpenAIChatCompletions, "[\"low\",\"high\"]", "extraHigh", "high")]
+  [InlineData(LlmApi.OpenAIChatCompletions, "[\"xhigh\"]", "high", "xhigh")]
+  [InlineData(LlmApi.OpenAIChatCompletions, "[\"none\"]", "high", "none")]
+  [InlineData(LlmApi.OpenAIChatCompletions, "[\"medium\"]", "high", "medium")]
+  [InlineData(LlmApi.OpenAIChatCompletions, "[\"low\"]", "high", "low")]
+  [InlineData(LlmApi.OpenAIResponses, "[]", "high", null)]
   [InlineData(LlmApi.OpenAIResponses, "[\"high\"]", null, null)]
-  [InlineData(LlmApi.AnthropicMessages, "[\"high\"]", ReasoningEffort.High, null)]
+  [InlineData(LlmApi.AnthropicMessages, "[\"high\"]", "high", null, false)]
+  [InlineData(LlmApi.AnthropicMessages, "[\"high\"]", "high", null)]
+  [InlineData(LlmApi.AnthropicMessages, "[\"low\",\"high\"]", "low", "low", true)]
+  [InlineData(LlmApi.AnthropicMessages, "[\"xhigh\",\"max\"]", "max", "max", true)]
+  [InlineData(LlmApi.AnthropicMessages, "[\"xhigh\",\"max\"]", "extraHigh", "xhigh", true)]
+  [InlineData(LlmApi.AnthropicMessages, "[\"none\",\"minimal\",\"unknown\"]", "high", null, true)]
+  [InlineData(LlmApi.AnthropicMessages, "null", "high", null, true)]
   public async Task CopilotReasoningMatchesModelAndTransport(LlmApi api, string advertised,
-      ReasoningEffort? selected, string? expected) {
+      string? selected, string? expected, bool? adaptiveThinking = null) {
     string endpoint = api switch {
       LlmApi.OpenAIResponses => "/responses",
       LlmApi.OpenAIChatCompletions => "/chat/completions",
       LlmApi.AnthropicMessages => "/v1/messages",
       _ => throw new InvalidOperationException()
     };
-    string catalog = "{\"data\":[{\"id\":\"fixture\",\"model_picker_enabled\":true,\"supported_endpoints\":[\"" + endpoint +
-        "\"],\"capabilities\":{\"supports\":{\"reasoning_effort\":" + advertised + "}}}]}";
+    string catalog = $$"""
+        {"data":[{"id":"fixture","model_picker_enabled":true,"supported_endpoints":["{{endpoint}}"],
+          "capabilities":{"supports":{"reasoning_effort":{{advertised}},"adaptive_thinking":{{JsonSerializer.Serialize(adaptiveThinking)}} } } }] }
+        """;
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
     using var handler = new ControlledProviderHandler((request, _) => Task.FromResult(request.Method == HttpMethod.Get
@@ -155,15 +163,14 @@ public sealed class GitHubCopilotProviderTests {
       ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
       store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
           new(null, AccessToken, "synthetic-github-access", null, DateTimeOffset.UtcNow.AddHours(1), []));
-      await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      ProviderModelCatalog discovered = await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+      Assert.Equal(adaptiveThinking, Assert.Single(discovered.Models).SupportsAdaptiveThinking);
       using IChatClient client = manager.CreateChatClient(connection, api);
-      var options = new ChatOptions {
-        ModelId = "fixture",
-        Reasoning = selected is { } selectedEffort ? new ReasoningOptions { Effort = selectedEffort } : null
-      };
+      ChatOptions options = selected is null ? new() { ModelId = "fixture" }
+          : new LlmSelection(connection, "fixture", selected, ModelFamily.Other, true, ModelApi: api).CreateChatOptions();
       await client.GetResponseAsync([new(ChatRole.User, "Say hello")], options).WaitAsync(TestTimeout);
 
-      Assert.Equal(selected, options.Reasoning?.Effort);
+      Assert.Equal(selected, ModelReasoning.ReadExplicit(options));
       ScriptedOpenAIRequest sent = Assert.Single(handler.Requests, request => request.Method == HttpMethod.Post);
       Assert.Equal(endpoint, sent.Uri.AbsolutePath);
       using JsonDocument body = JsonDocument.Parse(sent.Body);
@@ -172,12 +179,17 @@ public sealed class GitHubCopilotProviderTests {
         LlmApi.OpenAIResponses when root.TryGetProperty("reasoning", out JsonElement reasoning)
             && reasoning.TryGetProperty("effort", out JsonElement responseEffort) => responseEffort.GetString(),
         LlmApi.OpenAIChatCompletions when root.TryGetProperty("reasoning_effort", out JsonElement chatEffort) => chatEffort.GetString(),
+        LlmApi.AnthropicMessages when root.TryGetProperty("output_config", out JsonElement output) => output.GetProperty("effort").GetString(),
         _ => null
       };
       Assert.Equal(expected, actual);
       if (api == LlmApi.AnthropicMessages) {
-        Assert.False(root.TryGetProperty("thinking", out _));
-        Assert.False(root.TryGetProperty("output_config", out _));
+        if (expected is null) {
+          Assert.False(root.TryGetProperty("thinking", out _));
+          Assert.False(root.TryGetProperty("output_config", out _));
+        } else {
+          Assert.Equal("adaptive", root.GetProperty("thinking").GetProperty("type").GetString());
+        }
         Assert.False(root.TryGetProperty("reasoning_effort", out _));
         Assert.False(root.TryGetProperty("reasoning", out _));
       }

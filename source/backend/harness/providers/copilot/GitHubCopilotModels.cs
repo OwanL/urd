@@ -65,9 +65,15 @@ internal sealed class GitHubCopilotModels(HttpClient client) {
         (int regular, int maximum) => Math.Min(regular, maximum),
         _ => defaultContext ?? maximumContext ?? PositiveInteger(limits, "max_prompt_tokens")
       };
-      string[]? efforts = Strings(Property(Property(capability, "supports"), "reasoning_effort"));
+      JsonElement supports = Property(capability, "supports");
+      string[]? efforts = Strings(Property(supports, "reasoning_effort"));
+      bool? adaptiveThinking = Property(supports, "adaptive_thinking").ValueKind switch {
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        _ => null
+      };
       models.Add(new(id, displayName, context, api, PositiveInteger(limits, "max_output_tokens"), efforts,
-          Family: ModelIdentity.Infer(id, displayName, Text(item, "vendor"))));
+          Family: ModelIdentity.Infer(id, displayName, Text(item, "vendor")), SupportsAdaptiveThinking: adaptiveThinking));
     }
     return models;
   }

@@ -23,6 +23,7 @@ interface VirtualTranscriptProps {
   streamId: string | null;
   sessionId: string;
   historyRevision: number | null;
+  waitingForSnapshot?: boolean;
   notice: string | null;
   transcriptRemoval: { readonly boot: string; readonly version: number } | null;
   tailExtent?: TranscriptTailExtent | null;
@@ -42,6 +43,7 @@ export function VirtualTranscript({
   streamId,
   sessionId,
   historyRevision,
+  waitingForSnapshot = false,
   notice,
   transcriptRemoval,
   tailExtent = null,
@@ -112,15 +114,22 @@ export function VirtualTranscript({
     motion,
   };
 
+  const loadingConversation =
+    !hasWindow && !error && (waitingForSnapshot || (visible && historyRevision !== null));
   return (
     <div class="transcript-area">
+      {error && (
+        <p class="transcript-read-error inline-error">
+          {error} <button onClick={retry}>Retry</button>
+        </p>
+      )}
       <div
         class="transcript transcript-virtual"
         ref={scrollRef}
         onScroll={rememberScroll}
         role="region"
         aria-label="Conversation"
-        aria-busy={loading}
+        aria-busy={loadingConversation || loading}
         tabIndex={0}
       >
         <div
@@ -161,15 +170,10 @@ export function VirtualTranscript({
             />
           </ToolRowInteractionsProvider>
           <div class="transcript-tail">
+            {loadingConversation && <p class="history-note">Loading conversation…</p>}
             {renderPrepass?.(rows.map(({ descriptor }) => descriptor))}
             {children}
           </div>
-          {!hasWindow && !error && <p class="history-note">Loading messages…</p>}
-          {error && (
-            <p class="inline-error">
-              {error} <button onClick={retry}>Retry</button>
-            </p>
-          )}
         </div>
       </div>
       {showJumpLatest && (

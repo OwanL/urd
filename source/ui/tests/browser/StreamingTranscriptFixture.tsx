@@ -30,6 +30,7 @@ let pending: UserQuestion[] = [];
 let queued = false;
 let closed = false;
 let failPosition = false;
+let failColdSnapshot: (() => void) | undefined;
 let holdPosition: (() => void) | null = null;
 let releasePosition: (() => void) | null = null;
 let workingMilliseconds = 61_000;
@@ -122,6 +123,12 @@ window.fetch = async (input, init) => {
   if (path === "/api/preferences") return Response.json(null);
   if (path === `/api/sessions/${sessionId}/snapshot`) {
     reads.snapshots++;
+    if (reads.snapshots === 1 && location.search === "?cold") {
+      await new Promise<void>((resolve) => {
+        failColdSnapshot = resolve;
+      });
+      return new Response(null, { status: 503 });
+    }
     return Response.json(
       snapshot({
         historyRevision: source.historyRevision,
@@ -169,6 +176,7 @@ window.fetch = async (input, init) => {
 
 const streaming = {
   reads,
+  failColdSnapshot: () => failColdSnapshot?.(),
   updateWorkingTime(milliseconds: number) {
     workingMilliseconds = milliseconds;
     snapshotVersion = ++version;
@@ -236,7 +244,9 @@ declare global {
   }
 }
 window.streamingTranscript = streaming;
-sessionStorage.setItem("urd.workspace.v1", encodeWorkspace(fixture().read()));
+const workspace = fixture().read();
+workspace.chats[sessionId]!.knownExecutionId = firstExecutionId;
+sessionStorage.setItem("urd.workspace.v1", encodeWorkspace(workspace));
 const display = {
   retainedPieces: 256,
   retainedTabs: 3,

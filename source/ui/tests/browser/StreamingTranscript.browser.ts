@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
-void test("text streaming does not reload snapshots, questions or position windows", async (t) => {
+void test("a cold transcript recovers and streams text without reloading unrelated data", async (t) => {
   const server = await createServer({
     configFile: false,
     optimizeDeps: { noDiscovery: true },
@@ -12,7 +12,7 @@ void test("text streaming does not reload snapshots, questions or position windo
   });
   t.after(() => server.close());
   server.middlewares.use((request, response, next) => {
-    if (request.url !== "/streaming-test") return next();
+    if (request.url?.split("?")[0] !== "/streaming-test") return next();
     response.setHeader("Content-Type", "text/html");
     response.end(
       '<!doctype html><script type="module" src="/tests/browser/StreamingTranscriptFixture.tsx"></script>',
@@ -22,7 +22,7 @@ void test("text streaming does not reload snapshots, questions or position windo
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
-  await page.goto(`${server.resolvedUrls!.local[0]}streaming-test`);
+  await page.goto(`${server.resolvedUrls!.local[0]}streaming-test?cold`);
 
   const reads = () => page.evaluate(() => window.streamingTranscript.reads);
   const body = (revision: number, segment: number, state = "open") =>
@@ -33,7 +33,16 @@ void test("text streaming does not reload snapshots, questions or position windo
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     });
 
+  const conversation = page.getByRole("region", { name: "Conversation" });
+  await page.waitForFunction(() => window.streamingTranscript?.reads.snapshots > 0);
+  assert.equal((await conversation.innerText()).trim(), "Loading conversation…");
+  await page.evaluate(() => window.streamingTranscript.failColdSnapshot());
+  const refresh = conversation.getByRole("button", { name: "Refresh" });
+  await refresh.waitFor();
+  assert.doesNotMatch(await conversation.innerText(), /Loading|Request accepted/);
+  await refresh.click();
   await body(7, 1).waitFor();
+  assert.equal(await conversation.getByText("Loading conversation…").count(), 0);
   await renderEffects();
   const initial = await reads();
   assert.equal(initial.questions, 1);

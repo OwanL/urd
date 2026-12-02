@@ -119,6 +119,9 @@ sent to the model.
 
 ## Loading and retaining readable rows
 
+- Reopening an evicted chat shows “Loading conversation…” until its first transcript window
+  arrives. A remembered execution alone is not a new request acknowledgement. If the read
+  fails, show the error and recovery action instead of a loading message.
 - Position reads no longer wait for a scroll pause. The first uncovered location can start a
   read immediately. While one is in flight, movement updates the desired location instead of
   cancelling and restarting the request. Adjacent reads start before the viewport reaches the

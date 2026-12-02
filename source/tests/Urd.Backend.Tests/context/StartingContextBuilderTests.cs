@@ -26,7 +26,7 @@ public sealed class StartingContextBuilderTests {
 
     string primaryGuidance = primary.Instructions[1].Text;
     Assert.Contains("# Default working guidance", primaryGuidance, StringComparison.Ordinal);
-    Assert.Contains("Lead with the headline.", primaryGuidance, StringComparison.Ordinal);
+    Assert.Contains("If there’s no useful follow-up, stop at the outcome.", primaryGuidance, StringComparison.Ordinal);
     Assert.StartsWith($"Working directory: {workingDirectory}\n", primary.Instructions[2].Text, StringComparison.Ordinal);
 
     Assert.Equal(3, subagent.Instructions.Count);

@@ -244,8 +244,11 @@ Each retry reuses the logical request and exact input, including saved tool resu
 provisional text, reasoning previews and tool drafts from the failed attempt before sending again.
 The attempt contributes no tool effects or model history, but retries can duplicate billed work;
 usage accounting tracks provider exchanges separately. Compaction uses only the completed attempt's
-summary. After a ChatGPT WebSocket connection loss, the current run retries on HTTPS with full
-input rather than attempting to continue the lost socket's response, even after partial output.
+summary. Before opening a ChatGPT turn, Urd replaces a retained WebSocket if it has been idle for
+at least 55 seconds or open for at least 55 minutes. The new connection sends full input without
+`previous_response_id`. These client reuse limits do not interrupt active turns. If the replacement
+handshake fails, the run falls back to HTTPS. If an active connection is lost, any HTTPS retry
+sends full input rather than trying to continue the lost response.
 
 Model-test diagnostics keep their separate two-minute deadline and existing one short retry for
 an explicit HTTP 503 before stream output where supported. Catalog reads and credential lifecycle

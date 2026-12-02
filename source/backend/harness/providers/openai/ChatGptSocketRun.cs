@@ -9,14 +9,16 @@ namespace Urd.Core.Providers;
 internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGptSocketFallback? fallback = null) : IDisposable {
   internal const string PropertyName = "urd.chatgpt.socket-run";
   private static readonly TimeSpan handshakeTimeout = TimeSpan.FromSeconds(10);
-  // Conservative client idle limit, not a provider TTL.
-  private static readonly TimeSpan idleTimeout = TimeSpan.FromMinutes(2);
+  // Client reuse limits, not provider timeout guarantees.
+  private static readonly TimeSpan idleReuseLimit = TimeSpan.FromSeconds(55);
+  private static readonly TimeSpan connectionReuseLimit = TimeSpan.FromMinutes(55);
   private const int MaximumResponseIds = 1024;
   private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
   private readonly ChatGptContinuation continuation = new();
   private readonly HashSet<string> responseIds = new(StringComparer.Ordinal);
   private WebSocket? socket;
   private (Guid Session, Guid Connection, long Generation, long CredentialVersion)? scope;
+  private long connectedAt;
   private long completedAt;
   private bool httpOnly;
   private bool completed;
@@ -60,7 +62,8 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGp
 
     var nextScope = (sessionId, state.Connection.Id, state.Generation, state.CredentialVersion);
     if (scope != nextScope || socket?.State != WebSocketState.Open || responseIds.Count >= MaximumResponseIds ||
-        (completed && clock.GetElapsedTime(completedAt) >= idleTimeout))
+        clock.GetElapsedTime(connectedAt) >= connectionReuseLimit ||
+        (completed && clock.GetElapsedTime(completedAt) >= idleReuseLimit))
       Reset();
     ReusedConnection = socket is not null;
     if (socket is null) {
@@ -80,6 +83,7 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGp
         ct.ThrowIfCancellationRequested();
         if (socket.State != WebSocketState.Open)
           throw new WebSocketException();
+        connectedAt = clock.GetTimestamp();
         scope = nextScope;
       } catch (Exception failure) {
         Reset();

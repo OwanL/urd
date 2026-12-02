@@ -88,10 +88,12 @@ public sealed class ChatGptSocketRunTests {
   }
 
   [Theory]
-  [InlineData(119, false)]
-  [InlineData(120, true)]
-  [InlineData(121, true)]
-  public async Task IdleSocketExpiresBeforeNextTurn(int seconds, bool expired) {
+  [InlineData(0, 54_999, false)]
+  [InlineData(0, 55_000, true)]
+  [InlineData(0, 60_100, true)]
+  [InlineData(3_299_999, 0, false)]
+  [InlineData(3_300_000, 0, true)]
+  public async Task ReuseExpiresBeforeNextTurn(int replyAtMs, int idleMs, bool expired) {
     var clock = new FakeClock();
     using var run = new ChatGptSocketRun(clock);
     ProviderState state = CreateState();
@@ -101,20 +103,33 @@ public sealed class ChatGptSocketRunTests {
     int attempts = 0;
     Task<WebSocket> Connect(string token, Guid id, CancellationToken cancellationToken) => Task.FromResult<WebSocket>(++attempts == 1 ? first : second);
     using (HttpClient turn = (await run.OpenTurnAsync(state, session, Connect, default))!) {
-      using var response = await turn.PostAsync("http://local/", new StringContent(Request));
-      await response.Content.ReadAsStringAsync();
+      using var request = new HttpRequestMessage(HttpMethod.Post, "http://local/") { Content = new StringContent(Request) };
+      using var response = await turn.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+      clock.Advance(TimeSpan.FromMilliseconds(replyAtMs));
+      Assert.Contains("event: response.completed", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
-    clock.Advance(TimeSpan.FromSeconds(seconds));
     run.EndTurn(true);
+    clock.Advance(TimeSpan.FromMilliseconds(idleMs));
+    Assert.Equal(WebSocketState.Open, first.State);
 
     using HttpClient next = (await run.OpenTurnAsync(state, session, Connect, default))!;
+    Assert.Equal(!expired, run.ReusedConnection);
     Assert.Equal(expired, first.Disposed.Task.IsCompleted);
     Assert.Equal(expired ? 2 : 1, attempts);
     using var nextRequest = new HttpRequestMessage(HttpMethod.Post, "http://local/") { Content = new StringContent(Followup) };
     using var nextResponse = await next.SendAsync(nextRequest, HttpCompletionOption.ResponseHeadersRead);
     using var frame = JsonDocument.Parse(expired ? Assert.Single(second.Frames) : first.Frames[1]);
-    Assert.Equal(!expired, frame.RootElement.TryGetProperty("previous_response_id", out _));
-    Assert.Equal(expired ? 3 : 1, frame.RootElement.GetProperty("input").GetArrayLength());
+    using var expected = JsonDocument.Parse(Followup);
+    JsonElement input = expected.RootElement.GetProperty("input");
+    if (expired) {
+      Assert.Single(first.Frames);
+      Assert.False(frame.RootElement.TryGetProperty("previous_response_id", out _));
+      Assert.True(JsonElement.DeepEquals(input, frame.RootElement.GetProperty("input")));
+    } else {
+      Assert.Empty(second.Frames);
+      Assert.Equal("resp_1", frame.RootElement.GetProperty("previous_response_id").GetString());
+      Assert.True(JsonElement.DeepEquals(input[2], Assert.Single(frame.RootElement.GetProperty("input").EnumerateArray())));
+    }
     run.EndTurn(false);
   }
 
@@ -133,7 +148,7 @@ public sealed class ChatGptSocketRunTests {
       await response.Content.ReadAsStringAsync();
     }
     run.EndTurn(true);
-    clock.Advance(TimeSpan.FromMinutes(2));
+    clock.Advance(TimeSpan.FromSeconds(55));
     Assert.Null(await run.OpenTurnAsync(state, session, Connect, default));
     Assert.True(socket.Disposed.Task.IsCompleted);
     Assert.Null(await run.OpenTurnAsync(state, session, Connect, default));

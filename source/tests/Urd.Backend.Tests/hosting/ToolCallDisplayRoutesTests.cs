@@ -63,6 +63,7 @@ public sealed class ToolCallDisplayRoutesTests {
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
     string endpoint = $"/api/sessions/{sessionId}/tool-calls/{requestId}/{Uri.EscapeDataString(callId)}";
+    string fullOutput = $"Results from background read call, ID: {callId}\n" + new string('x', outputLength);
 
     using (HttpResponseMessage preview = await RequestAsync(server.Client, HttpMethod.Get,
         endpoint + "?expectedHistoryRevision=0&returned=true&full=false")) {
@@ -71,16 +72,27 @@ public sealed class ToolCallDisplayRoutesTests {
       using JsonDocument body = JsonDocument.Parse(await preview.Content.ReadAsStringAsync());
       JsonElement transcript = body.RootElement;
       Assert.Equal("{\"path\":\"file.txt\"}", transcript.GetProperty("input").GetString());
-      Assert.Equal(65536, transcript.GetProperty("output").GetString()!.Length);
+      Assert.Equal(fullOutput[..65_536], transcript.GetProperty("output").GetString());
       Assert.True(transcript.GetProperty("truncated").GetBoolean());
-      Assert.True(transcript.GetProperty("outputTokens").GetInt64() > 0);
+      Assert.True(transcript.GetProperty("inputTokens").GetInt64() > 0);
+      Assert.Equal(JsonValueKind.Null, transcript.GetProperty("outputTokens").ValueKind);
     }
 
     using (HttpResponseMessage full = await RequestAsync(server.Client, HttpMethod.Get,
         endpoint + "?expectedHistoryRevision=0&returned=true&full=true")) {
       Assert.Equal(HttpStatusCode.OK, full.StatusCode);
       using JsonDocument body = JsonDocument.Parse(await full.Content.ReadAsStringAsync());
-      Assert.True(body.RootElement.GetProperty("output").GetString()!.Length > outputLength);
+      Assert.Equal(fullOutput, body.RootElement.GetProperty("output").GetString());
+      Assert.False(body.RootElement.GetProperty("truncated").GetBoolean());
+      Assert.True(body.RootElement.GetProperty("outputTokens").GetInt64() > 0);
+    }
+
+    using (HttpResponseMessage started = await RequestAsync(server.Client, HttpMethod.Get,
+        endpoint + "?expectedHistoryRevision=0&returned=false&full=false")) {
+      Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+      using JsonDocument body = JsonDocument.Parse(await started.Content.ReadAsStringAsync());
+      Assert.Equal(ToolResultCodec.BackgroundStarted(requestId, callId), body.RootElement.GetProperty("output").GetString());
+      Assert.True(body.RootElement.GetProperty("projectionFinal").GetBoolean());
       Assert.False(body.RootElement.GetProperty("truncated").GetBoolean());
     }
 

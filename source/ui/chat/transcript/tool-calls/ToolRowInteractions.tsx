@@ -363,6 +363,8 @@ export function ToolRowInteractionsProvider({
         >
           {active.kind === "inspection" ? (
             <ToolInspection
+              client={client}
+              sessionId={sessionId}
               active={active}
               shownPreview={shownPreview}
               copyState={copyState}

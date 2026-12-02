@@ -1,8 +1,18 @@
-import { formatToolInput } from "./ToolCallInspection.ts";
+import { useEffect, useState } from "preact/hooks";
+import type { SessionClient } from "../../../sessions/SessionClient.ts";
+import type { ToolCallTranscript } from "../../../sessions/transcript/Messages.ts";
 import { formatTokenCount } from "../../TokenCountFormatting.ts";
+import { formatToolInput } from "./ToolCallInspection.ts";
 import type { CopyState, InspectionTarget, Preview } from "./ToolRowInteractionTypes.ts";
 
+interface FullInspection {
+  source: ToolCallTranscript;
+  transcript: ToolCallTranscript | null;
+}
+
 export function ToolInspection({
+  client,
+  sessionId,
   active,
   shownPreview,
   copyState,
@@ -10,6 +20,8 @@ export function ToolInspection({
   onPointerLeave,
   onCopy,
 }: {
+  client: Pick<SessionClient, "readToolCallTranscript">;
+  sessionId: string;
   active: InspectionTarget;
   shownPreview: Preview | null;
   copyState: CopyState;
@@ -17,6 +29,39 @@ export function ToolInspection({
   onPointerLeave: () => void;
   onCopy: () => void;
 }) {
+  const preview = shownPreview?.state === "ready" ? shownPreview.transcript : null;
+  const [readAttempt, setReadAttempt] = useState<number | null>(null);
+  const [detail, setDetail] = useState<FullInspection | null>(null);
+  const { requestId, callId, historyRevision, returned } = active;
+  const expanded = preview?.truncated === true && readAttempt !== null;
+  const loaded = expanded && detail?.source === preview ? detail : null;
+  const failed = loaded?.transcript === null;
+  const transcript = loaded?.transcript ?? preview;
+
+  useEffect(() => {
+    setDetail(null);
+    if (readAttempt === null || !preview?.truncated) return;
+    const controller = new AbortController();
+    const complete = (transcript: ToolCallTranscript | null) => {
+      if (!controller.signal.aborted) setDetail({ source: preview, transcript });
+    };
+    void client
+      .readToolCallTranscript(
+        sessionId,
+        requestId,
+        callId,
+        { expectedHistoryRevision: historyRevision, returned, full: true },
+        controller.signal,
+      )
+      .then(complete, () => complete(null));
+    return () => controller.abort();
+  }, [client, sessionId, requestId, callId, historyRevision, returned, preview, readAttempt]);
+
+  function toggleDetail() {
+    setDetail(null);
+    setReadAttempt(expanded && !failed ? null : (readAttempt ?? 0) + 1);
+  }
+
   return (
     <div class="tool-inspection" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
       <div class="tool-inspection-header">
@@ -48,9 +93,9 @@ export function ToolInspection({
       <div class="tool-inspection-section">
         <h3>
           {active.returned ? "Original call input" : "Input"}
-          <TokenCount tokens={previewTokens(shownPreview, "input")} />
+          <TokenCount tokens={transcript?.inputTokens ?? null} />
         </h3>
-        <pre>{previewText(shownPreview, "input")}</pre>
+        <pre>{transcript ? formatToolInput(transcript.input) : previewStatus(shownPreview)}</pre>
         {active.returned && (
           <p class="tool-inspection-note">Shown for reference; not resent to the model.</p>
         )}
@@ -58,12 +103,26 @@ export function ToolInspection({
       <div class="tool-inspection-section">
         <h3>
           Output
-          <TokenCount tokens={previewTokens(shownPreview, "output")} />
+          <TokenCount tokens={transcript?.outputTokens ?? null} />
         </h3>
-        <pre>{previewText(shownPreview, "output")}</pre>
+        <pre>{transcript ? (transcript.output ?? "Running…") : previewStatus(shownPreview)}</pre>
       </div>
-      {shownPreview?.state === "ready" && shownPreview.transcript.truncated && (
-        <p class="tool-inspection-note">Preview truncated. Copy fetches the full payload.</p>
+      {preview?.truncated && (
+        <div class="tool-inspection-note">
+          <button
+            type="button"
+            class="tool-overlay-action"
+            aria-expanded={expanded && !failed}
+            onClick={toggleDetail}
+          >
+            {failed ? "Retry" : expanded ? "Show less" : "Show more"}
+          </button>
+          {expanded && !loaded?.transcript && (
+            <span role="status">
+              {failed ? " Could not load full tool call." : " Loading full tool call…"}
+            </span>
+          )}
+        </div>
       )}
       <span class="tool-inspection-feedback" aria-live="polite">
         {copyState === "error" ? "Could not copy tool call." : ""}
@@ -72,16 +131,8 @@ export function ToolInspection({
   );
 }
 
-function previewText(preview: Preview | null, part: "input" | "output"): string {
-  if (!preview || preview.state === "loading") return "Loading…";
-  if (preview.state !== "ready") return "—";
-  if (part === "input") return formatToolInput(preview.transcript.input);
-  return preview.transcript.output ?? "Running…";
-}
-
-function previewTokens(preview: Preview | null, part: "input" | "output"): number | null {
-  if (preview?.state !== "ready") return null;
-  return part === "input" ? preview.transcript.inputTokens : preview.transcript.outputTokens;
+function previewStatus(preview: Preview | null): string {
+  return !preview || preview.state === "loading" ? "Loading…" : "—";
 }
 
 function TokenCount({ tokens }: { tokens: number | null }) {

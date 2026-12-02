@@ -5,70 +5,56 @@ using Urd.Core.Providers;
 
 namespace Urd.Core.Storage;
 
-// Retains a bounded prefix of the codec's text/images and only measures the rest; never reads
-// inspection-only details. Length is the full model-facing text's length.
+// Stops at the first omitted code unit of projected text; inspection-only details are never read.
 internal sealed class ToolTranscriptPreview(int characterLimit) {
   private readonly StringBuilder text = new();
-  private char firstOmitted;
-  private long length;
+  private bool truncated;
 
-  private bool Truncated => length > characterLimit;
-
-  internal string Value {
-    get {
-      int retained = text.Length;
-      if (Truncated && retained > 0 && char.IsHighSurrogate(text[retained - 1]) && char.IsLowSurrogate(firstOmitted))
-        retained--;
-      return text.ToString(0, retained);
-    }
-  }
-
-  internal static string ReadText(TextReader reader, int? characterLimit, out long length) {
+  internal static string ReadText(TextReader reader, int? characterLimit, out bool truncated) {
     if (characterLimit is not { } limit) {
-      string value = reader.ReadToEnd();
-      length = value.Length;
-      return value;
+      truncated = false;
+      return reader.ReadToEnd();
     }
     var preview = new ToolTranscriptPreview(limit);
-    while (!preview.Truncated && reader.Read() is >= 0 and var character)
+    while (!preview.truncated && reader.Read() is >= 0 and var character)
       preview.Append((char)character);
-    length = preview.length + SkipToEnd(reader);
-    return preview.Value;
+    truncated = preview.truncated;
+    return preview.text.ToString();
   }
 
   internal static string ReadResult(TextReader reader, int characterLimit, bool supportsImages,
-      string prefix, out long length) {
+      string prefix, out bool truncated) {
     var preview = new ToolTranscriptPreview(characterLimit);
     preview.Append(prefix);
-    preview.ReadResult(reader, supportsImages);
-    length = preview.length;
-    return preview.Value;
-  }
-
-  private static long SkipToEnd(TextReader reader) {
-    Span<char> buffer = stackalloc char[4096];
-    long skipped = 0;
-    for (int read; (read = reader.Read(buffer)) > 0;)
-      skipped += read;
-    return skipped;
+    if (!preview.truncated)
+      preview.ReadResult(reader, supportsImages);
+    truncated = preview.truncated;
+    return preview.text.ToString();
   }
 
   private void Append(char character) {
-    if (length++ < characterLimit)
+    if (text.Length < characterLimit) {
       text.Append(character);
-    else if (length == characterLimit + 1L)
-      firstOmitted = character;
+      return;
+    }
+    truncated = true;
+    if (text.Length > 0 && char.IsLowSurrogate(character) && char.IsHighSurrogate(text[^1]))
+      text.Length--;
   }
 
   private void Append(string value) {
-    foreach (char character in value)
-      Append(character);
+    int retained = Math.Min(value.Length, characterLimit - text.Length);
+    text.Append(value.AsSpan(0, retained));
+    if (retained < value.Length)
+      Append(value[retained]);
   }
 
   private void ReadResult(TextReader reader, bool supportsImages) {
-    long resultStart = length;
+    int resultStart = text.Length;
     Expect(reader, "{\"text\":");
     ReadString(reader);
+    if (truncated)
+      return;
     Expect(reader, ",\"images\":[");
     if (Next(reader) == ']')
       return;
@@ -77,17 +63,21 @@ internal sealed class ToolTranscriptPreview(int characterLimit) {
       return;
     }
     while (true) {
+      Append(text.Length > resultStart ? "\n[image: " : "[image: ");
+      if (truncated)
+        return;
       // ToolImageStore writes a fixed-length SHA-256 hash, then the model-facing media type.
       Expect(reader, "{\"hash\":\"");
       for (int index = 0; index < 64; index++)
         if (reader.Read() < 0)
           throw new JsonException("Stored tool image reference is incomplete.");
       Expect(reader, "\",\"mediaType\":");
-      if (length > resultStart)
-        Append('\n');
-      Append("[image: ");
       ReadString(reader);
-      Append("]");
+      if (truncated)
+        return;
+      Append(']');
+      if (truncated)
+        return;
       Expect(reader, ",\"byteLength\":");
       while (Next(reader) is >= '0' and <= '9')
         reader.Read();
@@ -100,7 +90,7 @@ internal sealed class ToolTranscriptPreview(int characterLimit) {
 
   private void ReadString(TextReader reader) {
     Expect(reader, "\"");
-    while (true) {
+    while (!truncated) {
       int character = reader.Read();
       if (character == '"')
         return;

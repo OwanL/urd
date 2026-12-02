@@ -175,7 +175,7 @@ void test("confirmed closure clears the removed chat's draft overlay and transcr
   assert.equal(storage.getItem(`${key}.draft.${sessionId}`), null);
   assert.deepEqual(cleared, [sessionId]);
   const restored = saved.load().state;
-  assert.equal(restored.activeId, otherId);
+  assert.equal(restored.activeId, null, "removing membership does not select another chat");
   assert.equal(restored.chats[sessionId], undefined);
   assert.equal(restored.chats[otherId]?.draft, "newer draft");
 });

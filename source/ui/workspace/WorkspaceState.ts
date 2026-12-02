@@ -55,16 +55,11 @@ export function removeWorkspaceSessions(
   const chats = { ...state.chats };
   for (const id of removed) delete chats[id];
   const tabs = state.tabs.filter((id) => !removed.has(id));
-  let activeId = state.activeId;
-  if (activeId && removed.has(activeId)) {
-    const index = state.tabs.indexOf(activeId);
-    activeId = state.tabs.slice(index + 1).find((id) => !removed.has(id)) ?? tabs.at(-1) ?? null;
-  }
   return {
     ...state,
     chats,
     tabs,
-    activeId,
+    activeId: state.activeId && removed.has(state.activeId) ? null : state.activeId,
   };
 }
 

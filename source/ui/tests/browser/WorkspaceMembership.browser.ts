@@ -157,6 +157,117 @@ void test(
   },
 );
 
+const workingId = chatId(3);
+const rightId = chatId(4);
+
+async function assertSelection(page: Page, expected: string | null) {
+  const selected = page.getByRole("tab", { selected: true });
+  if (expected === null) {
+    assert.equal(await selected.count(), 0, "New chat has no selected tab");
+    await page.locator('#chat-view[aria-label="New chat"]').waitFor();
+  } else {
+    assert.deepEqual(await selected.evaluateAll((tabs) => tabs.map((tab) => tab.id)), [
+      `tab-${expected}`,
+    ]);
+    await page.locator(`#chat-view[aria-labelledby="tab-${expected}"]`).waitFor();
+  }
+  await page.waitForFunction(
+    (hash) => window.location.hash === hash,
+    expected ? `#${expected}` : "",
+  );
+}
+
+for (const { name, ids, active, expected, removal } of [
+  {
+    name: "closing the last visible tab opens New chat before acknowledgement",
+    ids: [readingId, workingId],
+    active: readingId,
+    expected: null,
+    removal: "local",
+  },
+  {
+    name: "closing the active tab skips hidden work to select the visible right neighbour",
+    ids: [readingId, chatId(2), workingId, rightId],
+    active: chatId(2),
+    expected: rightId,
+    removal: "local",
+  },
+  {
+    name: "membership refresh selects the nearest visible left neighbour if no right tab survives",
+    ids: [readingId, chatId(2), rightId, workingId],
+    active: rightId,
+    expected: chatId(2),
+    removal: "membership",
+  },
+  {
+    name: "remote removal of the active tab leaves background work in the menu",
+    ids: [readingId, workingId],
+    active: readingId,
+    expected: null,
+    removal: "remote",
+  },
+  {
+    name: "reloading after the saved active chat disappears does not select background work",
+    ids: [readingId, workingId],
+    active: readingId,
+    expected: null,
+    removal: "reload",
+  },
+]) {
+  void test(name, { timeout: 20_000 }, async (t) => {
+    const host = await startMembershipHost(t, ids);
+    host.status(workingId, "running");
+    const { page, url, view } = await host.view(active);
+    await Promise.all([page.goto(url), waitForRegistration(page, active)]);
+    const working = page.getByRole("button", { name: "Working sessions" });
+    const removed = tab(page, active);
+    await working.waitFor();
+    await tab(page, workingId).waitFor({ state: "detached" });
+    await assertSelection(page, active);
+
+    const verifyFallback = async () => {
+      await removed.waitFor({ state: "detached" });
+      await assertSelection(page, expected);
+      await working.waitFor();
+      assert.equal(await tab(page, workingId).count(), 0);
+    };
+    if (removal === "local") {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const closeUrl = `**/api/sessions/${active}/close`;
+      await page.route(closeUrl, async (route) => {
+        await held;
+        await route.continue();
+      });
+      try {
+        const closeStarted = page.waitForRequest(closeUrl);
+        await removed.press("Delete");
+        await closeStarted;
+        await verifyFallback();
+        assert.deepEqual(host.closed, [], "the server has not acknowledged the close yet");
+      } finally {
+        release();
+      }
+    } else if (removal === "membership") {
+      host.sessions.delete(active);
+      host.emit(view, ["sessions-changed"]);
+      await verifyFallback();
+    } else if (removal === "remote") {
+      const other = await host.view(active);
+      await Promise.all([other.page.goto(other.url), waitForRegistration(other.page, active)]);
+      await tab(other.page, active).press("Delete");
+      await verifyFallback();
+    } else {
+      host.sessions.delete(active);
+      await page.reload();
+      await working.or(tab(page, workingId)).waitFor();
+      await verifyFallback();
+    }
+  });
+}
+
 void test(
   "working sessions move between the strip and a keyboard-accessible menu without stealing focus",
   { timeout: 20_000 },
@@ -226,6 +337,13 @@ void test(
     await tab(page, ids[1]!).waitFor();
     await tab(page, ids[2]!).waitFor();
     assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
+
+    await page.evaluate((id) => (window.location.hash = id), ids[3]!);
+    await page.locator(`#tab-${ids[3]}[aria-selected=true]`).waitFor();
+    await assertSelection(page, ids[3]!);
+    await tab(page, readingId).click();
+    await draft(page).focus();
+    await tab(page, ids[3]!).waitFor({ state: "detached" });
     host.disconnect(view);
     await tab(page, ids[3]!).waitFor();
     await trigger.waitFor({ state: "detached" });

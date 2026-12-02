@@ -32,6 +32,7 @@ import { useWorkspaceNavigation } from "./useWorkspaceNavigation.ts";
 import { useNewChatDraft } from "./useNewChatDraft.ts";
 import { WorkspaceNewChat } from "./WorkspaceNewChat.tsx";
 import { orderedWorkspaceTabs } from "./WorkspaceTabs.ts";
+import { projectWorkspaceTabs } from "./WorkspaceTabProjection.ts";
 import { WorkspaceTabsClient } from "./WorkspaceTabsClient.ts";
 import { WorkspaceTabSync, type WorkspaceTabView } from "./WorkspaceTabSync.ts";
 import { useSessionEvents } from "./useSessionEvents.ts";
@@ -39,7 +40,7 @@ import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { useWorkspaceRetention } from "./useWorkspaceRetention.ts";
 import { SnoozeClient } from "./snooze/SnoozeClient.ts";
 import { SnoozedChatsButton } from "./snooze/SnoozedChatsButton.tsx";
-import { activeVisibleTab, rememberSnoozedChats } from "./snooze/SnoozedWorkspace.ts";
+import { rememberSnoozedChats } from "./snooze/SnoozedWorkspace.ts";
 import { useSnoozedChats } from "./snooze/useSnoozedChats.ts";
 import type { SetupState } from "../setup/SetupDialog.tsx";
 import "./workspace.css";
@@ -112,11 +113,13 @@ export function Workspace({
   useEffect(() => {
     if (loaded) tabSync.refresh();
   }, [loaded, tabSync]);
+  const isClosing = useCallback((id: string) => commands.status.closing.has(id), [commands]);
   const navigation = useWorkspaceNavigation(
     sessions,
     { ...workspace, loaded },
     isSnoozed,
     newChat.draft.hidesSession,
+    isClosing,
   );
   const access = workspace.access;
   useEffect(() => {
@@ -157,18 +160,13 @@ export function Workspace({
   const tabsReady = navigation.ready && tabView !== null;
   // Keep the saved chat intact until closure is confirmed; only hide it from the live view.
   const { closing, unconfirmedCloses } = commandState;
-  const tabs = useMemo(() => {
+  const openTabs = useMemo(() => {
     if (!tabsReady) return noTabs;
     const hidden = new Set(snoozedChats.map((chat) => chat.sessionId));
     return orderedTabs.filter((id) => !closing.has(id) && !hidden.has(id));
   }, [tabsReady, closing, snoozedChats, orderedTabs]);
-  const activeId = tabsReady
-    ? activeVisibleTab(
-        orderedTabs,
-        workspace.state.activeId,
-        (id) => closing.has(id) || isSnoozed(id),
-      )
-    : null;
+  const selectedId = workspace.state.activeId;
+  const activeId = selectedId && openTabs.includes(selectedId) ? selectedId : null;
   const forgetClosed = (id: string) => navigation.forget([id]);
   const discoveringModels = models.loading || models.refreshing;
   const defaultSelection = useMemo(
@@ -195,27 +193,39 @@ export function Workspace({
     navigation.forget,
     isClosed,
     loaded !== null,
-    tabs,
+    openTabs,
     activeId,
     requestSnoozeRefresh,
     playAttentionSound,
     tabSync.refresh,
     navigation.membership,
   );
+  const { visibleTabs, workingTabs } = projectWorkspaceTabs(
+    openTabs,
+    activeId,
+    pinnedTabs,
+    layout !== null && !tabView?.readFailed,
+    events,
+  );
+  const { recordVisibleStrip, selectAfterTabDisappears } = navigation;
+  useLayoutEffect(() => {
+    if (tabsReady && selectedId && isSnoozed(selectedId)) selectAfterTabDisappears(selectedId);
+    recordVisibleStrip(visibleTabs);
+  }, [isSnoozed, recordVisibleStrip, selectAfterTabDisappears, selectedId, tabsReady, visibleTabs]);
   const [inspection, setInspection] = useState<{
     rootId: string;
     path: readonly SubagentLink[];
   } | null>(null);
   const inspected = inspection?.rootId === activeId ? inspection : null;
   const inspect = (rootId: string, path: readonly SubagentLink[]) => {
-    if (isClosed(rootId) || commands.status.closing.has(rootId) || isSnoozed(rootId)) return;
+    if (isClosed(rootId) || isClosing(rootId) || isSnoozed(rootId)) return;
     navigation.open(rootId);
     setInspection(path.length ? { rootId, path } : null);
   };
   useEffect(() => {
-    if (inspection && !tabs.includes(inspection.rootId) && !closing.has(inspection.rootId))
+    if (inspection && !openTabs.includes(inspection.rootId) && !closing.has(inspection.rootId))
       setInspection(null);
-  }, [inspection, tabs, closing]);
+  }, [inspection, openTabs, closing]);
   const [uploading, setUploading] = useState<ReadonlySet<string>>(() => new Set());
   const onUploadsPendingChange = useCallback((id: string, pending: boolean) => {
     setUploading((previous) => {
@@ -226,13 +236,18 @@ export function Workspace({
       return next;
     });
   }, []);
-  const shown = useWorkspaceRetention(activeId, tabs, transcript?.retainedTabs ?? null, uploading);
+  const shown = useWorkspaceRetention(
+    activeId,
+    openTabs,
+    transcript?.retainedTabs ?? null,
+    uploading,
+  );
   useEffect(() => {
     for (const id of readingPositions.current.keys())
       if (isClosed(id)) readingPositions.current.delete(id);
     for (const id of transcriptPositions.current.keys())
       if (isClosed(id)) transcriptPositions.current.delete(id);
-  }, [tabs, isClosed]);
+  }, [openTabs, isClosed]);
   const canPersist = workspace.access.canPersist();
   const connected = tabsReady && events.connected;
   const canCheckFirstSend = connected && canPersist && newChat.view.storageIssue === null;
@@ -262,15 +277,7 @@ export function Workspace({
   const closeError = commandState.closeError;
   function closeTab(id: string) {
     const request = commands.close(id, connected ? events.statuses[id] : undefined, forgetClosed);
-    if (id === activeId && commands.status.closing.has(id)) {
-      const next = activeVisibleTab(
-        orderedTabs,
-        id,
-        (tab) => commands.status.closing.has(tab) || isSnoozed(tab),
-      );
-      if (next) navigation.open(next);
-      else navigation.openNewChat();
-    }
+    if (isClosing(id)) selectAfterTabDisappears(id);
     return request;
   }
   const error =
@@ -283,7 +290,7 @@ export function Workspace({
     <main class="workspace">
       <header class="top-strip">
         <ChatTabs
-          tabs={tabs.map((id) => ({
+          tabs={visibleTabs.map((id) => ({
             id,
             title: chats[id]?.title ?? "Chat",
             pinned: pinnedTabs.has(id),
@@ -298,8 +305,8 @@ export function Workspace({
               commands.canClose(id, "idle"),
             closing: commandState.closing.has(id),
           }))}
+          workingTabs={workingTabs.map((id) => ({ id, title: chats[id]?.title ?? "Chat" }))}
           activeId={activeId}
-          layoutKnown={layout !== null && !tabView?.readFailed}
           unread={events.unread}
           onOpen={(id) => inspect(id, [])}
           modelOptions={models.options}

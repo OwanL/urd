@@ -262,7 +262,11 @@ replayed by reconnecting.
 The close button and Delete request permanent closure without a dialog. If a run stopped but its
 final status could not be saved, closure is available only once the server confirms cleanup.
 The tab disappears immediately, but its draft and chat record are removed only after closure
-is confirmed. A rejected close restores the tab. If the outcome is unclear, the workspace
+is confirmed. When the selected tab disappears, the workspace selects the next surviving tab to its
+right, then to its left, in the previous visible strip. If no tab survives, or there is no previous
+strip to consult when restoring a missing chat, it opens New chat. The fallback never selects
+chats in the Working sessions menu; opening them from the menu or a link still works.
+A rejected close restores the tab. If the outcome is unclear, the workspace
 checks whether the chat still exists. If the check fails, the tab stays hidden and **Check again**
 retries only the check, not the close.
 The workspace keeps open chats' local state in this browser tab's `sessionStorage`.
@@ -389,7 +393,7 @@ It does not implement storage recovery, navigation or catalog request lifecycles
 | Owner | Responsibility and lifetime |
 | --- | --- |
 | `usePersistedWorkspace` | Owns the current workspace and synchronous updates, draft/root persistence, storage failures and explicit recovery. Its stable command access reads the latest state; successful-load identity changes only on read recovery, not ordinary edits. |
-| `useWorkspaceNavigation` | Applies complete chat-list reads without replacing local drafts or a surviving selection, resolves deep links, opens tabs and synchronizes the URL. Null selection is the local New chat page. |
+| `useWorkspaceNavigation` | Applies complete chat-list reads without replacing local drafts or a surviving selection, resolves explicit opens and deep links, chooses fallbacks from the last visible strip and synchronizes the URL. Null selection is the local New chat page. |
 | `WorkspaceDiscovery` | Owns one paginated membership read at a time, coalesces invalidations and retries failed reads while visible. |
 | `WorkspaceTabSync` | Reads shared order and pins on startup and reconnect, previews and serializes local changes, and reconciles host invalidations and conflicts without writing client-local chat state. |
 | `useModelOptions` | Loads cached model options, starts automatic discovery at workspace startup and exposes recovery after a failure. `ModelOptions` orders option publication. |
@@ -398,7 +402,8 @@ It does not implement storage recovery, navigation or catalog request lifecycles
 | `NewChatDraft` | Owns the browser-local draft and its first-Send journal, including preparation, upload, exact receipt reconciliation and promotion independent of navigation. |
 | `Chat` | Normal startup retains three recent chats, including the active chat; focused or selected views stay mounted beyond that limit, and other chats unmount. It composes snapshot observation, transcript, status and composer. Its snapshot hook owns cancellable reads, not command lifetime. |
 | `ChatStatus` | Derives selection, Send eligibility and execution status from existing facts; it stores no additional state. |
-| `ChatTabs` | Owns tab interaction, focus restoration and active-tab scrolling. |
+| `WorkspaceTabProjection` | Partitions open sessions into the visible strip and the Working sessions menu without changing membership or live subscriptions. |
+| `ChatTabs` | Renders the projected tabs and menu; owns tab interaction, focus restoration and active-tab scrolling. |
 
 The workspace retains reading positions outside the keyed conversation view and
 starts pending-receipt observation only after storage has been read successfully,

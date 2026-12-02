@@ -207,7 +207,8 @@ export function usePositionWindow({
     [cancelRead, clearSeekTimer, historyRevision, root, visible],
   );
 
-  useEffect(() => {
+  // Start the first read as soon as the scrollport can resolve its saved position.
+  useLayoutEffect(() => {
     if (
       initialized.current ||
       suspended.current ||

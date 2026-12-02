@@ -1,4 +1,4 @@
-import { render } from "preact";
+import { render, type VNode } from "preact";
 import "../../../base.css";
 import { TranscriptResourceBudget } from "../../../chat/TranscriptResourceBudget.ts";
 import type { TranscriptDisplay } from "../../../chat/transcript/TranscriptDisplay.ts";
@@ -8,7 +8,11 @@ import { Workspace } from "../../../workspace/Workspace.tsx";
 import { FoldedBody } from "./FoldedBody.tsx";
 import { installPreviewServer } from "./PreviewServer.ts";
 
-export function mountFoldPreview(owner: string, initialSessionId?: string) {
+export function mountFoldPreview(
+  owner: string,
+  initialSessionId?: string,
+  wrap?: (workspace: VNode) => VNode,
+) {
   const root = document.getElementById("app")!;
   const hasWorkspace = Object.keys(sessionStorage).some((key) => key.startsWith("urd."));
   if (hasWorkspace && !sessionStorage.getItem(owner)) {
@@ -31,5 +35,8 @@ export function mountFoldPreview(owner: string, initialSessionId?: string) {
     retainedTabs: 3,
     release: (work) => void work,
   };
-  render(<Workspace providerClient={new ProviderClient(origin)} transcript={transcript} />, root);
+  const workspace = (
+    <Workspace providerClient={new ProviderClient(origin)} transcript={transcript} />
+  );
+  render(wrap ? wrap(workspace) : workspace, root);
 }

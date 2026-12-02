@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { createContext } from "preact";
+import { useContext, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RichMessageBodyProps } from "../../../chat/transcript/TranscriptDisplay.ts";
 import { ToolRow } from "../../../chat/transcript/tool-calls/ToolRow.tsx";
 import { Icon } from "../../../controls/Icon.tsx";
@@ -9,7 +10,21 @@ import "./fold.css";
 // In-memory only: unmounting a virtual row must not reset a choice.
 const expanded = new Map<string, boolean>();
 
+export type FoldLabelProps = { open: boolean; duration: string; calls: number };
+
+export function WorkedForLabel({ duration }: FoldLabelProps) {
+  return (
+    <>
+      <Icon name="chevron" />
+      <span>Worked for {duration}</span>
+    </>
+  );
+}
+
+export const FoldLabelContext = createContext(WorkedForLabel);
+
 export function FoldedBody({ sessionId, entry, root, paused }: RichMessageBodyProps) {
+  const Label = useContext(FoldLabelContext);
   const turn = sessions
     .find((session) => session.id === sessionId)
     ?.turns.find((item) => entry.entryId === `${item.id}-${entry.kind}`);
@@ -65,8 +80,7 @@ export function FoldedBody({ sessionId, entry, root, paused }: RichMessageBodyPr
               setOpen(!open);
             }}
           >
-            <Icon name="chevron" />
-            <span>Worked for {turn.duration}</span>
+            <Label open={open} duration={turn.duration} calls={turn.work.length} />
           </button>
         </div>
         <div id={controls} class="folded-work-reveal" ref={reveal} hidden={!open}>

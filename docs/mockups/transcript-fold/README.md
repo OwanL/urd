@@ -1,6 +1,12 @@
 # Folded work in the transcript
 
-## Compare dropdown styles
+## Compare inline openers
+
+The [work openers preview](../../../source/ui/tests/mockups/work-openers/) changes only the label inside the native transcript dropdown button. Compare the original muted **Worked for …** and chevron with an explicit **Show work / Hide work** link, a duration with a **plus/minus**, and a **tool-call count**. Switch with the dropdown open or closed: the same button, tool rows, and answer stay in place. Pointer hover does not open anything.
+
+From `source/ui`, run `npm exec -- vite tests/mockups/work-openers --host 127.0.0.1` on a dedicated port. The `?opener=` choices are `original`, `link`, `plus`, and `count`.
+
+## Earlier dropdown styles
 
 The [dropdown style preview](../../../source/ui/tests/mockups/dropdown-styles/) compares three treatments of the same **Worked for …** dropdown: **A · Rule**, **B · Capsule** and **C · Ledger**. It uses the same animated dropdown and workspace fixture as the switching-chats preview. Open the dropdown, then switch styles to compare the same tool rows in place. Only the CSS changes.
 

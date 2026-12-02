@@ -50,9 +50,6 @@
 .browser-launcher:is(:hover, :focus-visible, [aria-expanded="true"]) {
   color: var(--text-primary);
 }
-.browser-launcher:is(:hover, [aria-expanded="true"]) .browser-launcher-contour {
-  stroke: var(--text-secondary);
-}
 .browser-launcher:focus-visible {
   outline: none;
 }

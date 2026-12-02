@@ -35,6 +35,31 @@ async function openViewer(width = 1200, height = 800): Promise<Page> {
   return page;
 }
 
+void test("browser launcher keeps its contour on hover and open while retaining keyboard focus", async () => {
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  try {
+    await page.goto(`${server.resolvedUrls!.local[0]}geometry-test`);
+    const launcher = page.locator(".browser-launcher");
+    const contour = page.locator(".browser-launcher-contour");
+    const baseStroke = await contour.evaluate((element) => getComputedStyle(element).stroke);
+
+    await launcher.hover();
+    assert.equal(await contour.evaluate((element) => getComputedStyle(element).stroke), baseStroke);
+    await launcher.click();
+    await page.locator("canvas").waitFor();
+    await page.mouse.move(0, 0);
+    assert.equal(await contour.evaluate((element) => getComputedStyle(element).stroke), baseStroke);
+
+    await launcher.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await launcher.evaluate((element) => element.matches(":focus-visible")), true);
+    assert.equal(await contour.evaluate((element) => getComputedStyle(element).strokeWidth), "2px");
+  } finally {
+    await page.close();
+  }
+});
+
 void test("Bitwarden opens from the keyboard and returns to the selected browser page", async () => {
   const page = await browser.newPage();
   try {

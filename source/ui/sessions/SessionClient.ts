@@ -29,7 +29,11 @@ import type { MessageEditReceipt, MessageEditSubmission } from "./inputs/Message
 import type { SessionIdPage } from "./SessionIdPage.ts";
 import type { SessionPreparation, SessionPreparationReceipt } from "./SessionPreparation.ts";
 import type { LiveSubagent, SubagentCall } from "./SubagentCall.ts";
-import type { SessionSnapshot, SubagentViewSnapshot } from "./SessionSnapshot.ts";
+import type {
+  SessionSnapshot,
+  SessionWorkingTime,
+  SubagentViewSnapshot,
+} from "./SessionSnapshot.ts";
 import type { UserQuestion } from "./inputs/UserQuestion.ts";
 import type { StopAction, StopReceipt } from "./inputs/Stop.ts";
 import type { UserMessageReceipt, UserMessageSubmission } from "./inputs/UserMessageSubmission.ts";
@@ -102,6 +106,15 @@ export class SessionClient {
   getSnapshot(sessionId: string, signal?: AbortSignal): Promise<SessionSnapshot> {
     return requestJson(
       this.url(`/${encodeURIComponent(sessionId)}/snapshot`),
+      "GET",
+      undefined,
+      signal,
+    );
+  }
+
+  getAgentTime(sessionId: string, signal?: AbortSignal): Promise<SessionWorkingTime | null> {
+    return requestJson(
+      this.url(`/${encodeURIComponent(sessionId)}/agent-time`),
       "GET",
       undefined,
       signal,

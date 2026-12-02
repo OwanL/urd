@@ -216,6 +216,7 @@ provider calls.
 | DELETE `/api/sessions/{sessionId}/compactions/operations/{operationId}` | Empty body or `{}` → 200 cancelled receipt; 409 when not queued or already started |
 | GET `/api/sessions/{sessionId}/compactions/{compactionId}` | `expectedHistoryRevision` → 200 `CompactionSummary`, or 404 |
 | GET `/api/sessions/{sessionId}/snapshot` | 200 slim `SessionSnapshot` |
+| GET `/api/sessions/{sessionId}/agent-time` | 200 sampled `SessionWorkingTime` for all descendants of a primary session, or literal JSON `null` when there is no descendant time to report |
 | GET `/api/sessions/{sessionId}/user-questions` | 200 pending `ask_user` calls from this primary session |
 | POST `/api/sessions/{sessionId}/user-questions/{questionId}/answer` | `{answer}` → 200 `{answer}`; 400 for invalid text, 409 if no longer pending |
 | GET `/api/sessions/{sessionId}/history` | Mode/revision and optional entry anchor → 200 bounded `TranscriptHistoryPage` with `toolLabels` |

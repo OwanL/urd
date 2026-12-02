@@ -4,7 +4,7 @@ using Urd.Core.Sessions;
 
 namespace Urd.Core.Execution;
 
-// Measures one primary driver, independent of wall-clock changes and sibling executions.
+// Measures one driver, independent of wall-clock changes and sibling executions.
 // The change hint must not block or take another gate; tool and provider callbacks update here.
 internal sealed class SessionWorkingTimer(TimeProvider clock, Action? hintChanged = null) {
   private static readonly Bucket Other = new(SessionWorkingTimeCategory.Other);
@@ -125,6 +125,17 @@ internal sealed class SessionWorkingTimer(TimeProvider clock, Action? hintChange
     }
   }
 
+  // Samples the live interval without closing it or changing the durable checkpoint.
+  internal WorkingTimeCheckpoint Sample() {
+    lock (gate) {
+      long elapsed = ReadCurrentMilliseconds(clock.GetTimestamp(), out _);
+      var buckets = ReadBuckets().AsEnumerable();
+      if (current is { } bucket && elapsed > 0)
+        buckets = buckets.Append(bucket.Complete(elapsed));
+      return new(completedMilliseconds + elapsed, buckets.ToArray());
+    }
+  }
+
   internal SessionWorkingTime Overlay(SessionWorkingTime? saved) {
     lock (gate) {
       SessionWorkingTimeActive? active = current is { } bucket
@@ -150,8 +161,7 @@ internal sealed class SessionWorkingTimer(TimeProvider clock, Action? hintChange
     long timestamp = clock.GetTimestamp();
     if (current is { } prior) {
       // Carry sub-millisecond time across segment boundaries so rounding cannot lose many short phases.
-      long ticks = clock.GetElapsedTime(startTimestamp, timestamp).Ticks + remainderTicks;
-      long milliseconds = Math.DivRem(ticks, TimeSpan.TicksPerMillisecond, out remainderTicks);
+      long milliseconds = ReadCurrentMilliseconds(timestamp, out remainderTicks);
       if (milliseconds > 0) {
         completed[prior] = completed.GetValueOrDefault(prior) + milliseconds;
         completedMilliseconds += milliseconds;
@@ -162,6 +172,11 @@ internal sealed class SessionWorkingTimer(TimeProvider clock, Action? hintChange
     if (next is not null)
       startedAt = clock.GetUtcNow();
     hintChanged?.Invoke();
+  }
+
+  private long ReadCurrentMilliseconds(long timestamp, out long remainder) {
+    long ticks = current is null ? 0 : clock.GetElapsedTime(startTimestamp, timestamp).Ticks + remainderTicks;
+    return Math.DivRem(ticks, TimeSpan.TicksPerMillisecond, out remainder);
   }
 
   private Bucket? ReadCurrentBucket() {

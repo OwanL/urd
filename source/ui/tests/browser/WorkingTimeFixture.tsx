@@ -2,9 +2,12 @@ import { render } from "preact";
 import { useState } from "preact/hooks";
 import { WorkingTimeControl } from "../../chat/composer/WorkingTimeControl.tsx";
 import type { SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
+import { SessionClient } from "../../sessions/SessionClient.ts";
 import "../../base.css";
 import "../../chat/composer/composer.css";
 
+const client = new SessionClient(new URL(window.location.href));
+const withAgents = new URLSearchParams(window.location.search).has("agents");
 const startedAt = new Date().toISOString();
 const live: SessionWorkingTime = {
   completedMilliseconds: 940_000,
@@ -53,7 +56,15 @@ function Fixture() {
         </select>
       </label>
       <main style={{ position: "fixed", bottom: "24px", right: "24%" }}>
-        <WorkingTimeControl time={time} active visible fenced={mode === "fenced"} />
+        <WorkingTimeControl
+          time={time}
+          active
+          visible
+          fenced={mode === "fenced"}
+          agentTimeClient={withAgents ? client : undefined}
+          sessionId="root"
+          busy={mode === "live"}
+        />
       </main>
     </>
   );

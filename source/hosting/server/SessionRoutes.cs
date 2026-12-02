@@ -54,6 +54,9 @@ internal static class SessionRoutes {
     routes.MapGet("/{sessionId}/snapshot", (HttpContext http, Guid sessionId) =>
         WithSessionAsync(http, sessions, sessionId, async session =>
             Results.Ok(await session.ReadSnapshotAsync(http.RequestAborted))));
+    routes.MapGet("/{sessionId}/agent-time", (HttpContext http, Guid sessionId) =>
+        WithSessionAsync(http, sessions, sessionId, async session =>
+            JsonNullOrOk(await sessions.ReadAgentTimeAsync(session, http.RequestAborted))));
     routes.MapGet("/{sessionId}/subagent-providers", (HttpContext http, Guid sessionId) =>
         WithSessionAsync(http, sessions, sessionId, session =>
             Task.FromResult(Results.Ok(new SubagentProvidersRequest(session.ReadSubagentProviders())))));

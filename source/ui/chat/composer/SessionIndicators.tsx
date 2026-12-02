@@ -1,6 +1,7 @@
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { UsageControl } from "../../usage/UsageControl.tsx";
 import type { SessionContextUsage, SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
+import type { SessionClient } from "../../sessions/SessionClient.ts";
 import { formatTokenCount } from "../TokenCountFormatting.ts";
 import type { PromptCacheState } from "./usePromptCache.ts";
 import { PromptCacheDetails } from "./PromptCacheDetails.tsx";
@@ -12,6 +13,7 @@ interface SessionIndicatorsProps {
   contextUsage: SessionContextUsage | null;
   contextWindow: number | null;
   workingTime: SessionWorkingTime | null;
+  agentTimeClient?: SessionClient;
   active: boolean;
   fenced: boolean;
   sessionId: string;
@@ -34,6 +36,7 @@ export function SessionIndicators({
   contextUsage,
   contextWindow,
   workingTime,
+  agentTimeClient,
   active,
   fenced,
   sessionId,
@@ -102,6 +105,9 @@ export function SessionIndicators({
         active={active}
         fenced={fenced}
         visible={usageActive}
+        agentTimeClient={agentTimeClient}
+        sessionId={sessionId}
+        busy={usageBusy}
       />
       <div class="session-indicator-item">
         <span class="session-indicator-name" aria-hidden="true">

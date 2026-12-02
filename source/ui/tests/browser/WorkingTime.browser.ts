@@ -7,10 +7,11 @@ void test("working time can be inspected by hover, keyboard or touch", async (t)
   const server = await createServer({ server: { port: 0 }, appType: "custom" });
   t.after(() => server.close());
   server.middlewares.use((request, response, next) => {
+    const path = request.url?.split("?")[0];
     const fixture =
-      request.url === "/working-time"
+      path === "/working-time"
         ? "WorkingTimeFixture"
-        : request.url === "/working-time-workspace"
+        : path === "/working-time-workspace"
           ? "StreamingTranscriptFixture"
           : null;
     if (!fixture) return next();
@@ -65,6 +66,73 @@ void test("working time can be inspected by hover, keyboard or touch", async (t)
       await page.keyboard.press("Escape");
       await summary.waitFor({ state: "detached" });
       assert.equal(await time.evaluate((element) => document.activeElement === element), true);
+      await page.close();
+    },
+  );
+
+  await t.test(
+    "descendant time loads lazily, polls while active, and reports failures",
+    async () => {
+      const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+      let reads = 0;
+      let fail = false;
+      let empty = false;
+      await page.route("**/api/sessions/root/agent-time", async (route) => {
+        reads++;
+        assert.equal(route.request().headers()["x-urd-client"], "browser");
+        if (fail) return route.fulfill({ status: 503, body: "unavailable" });
+        if (empty) return route.fulfill({ contentType: "application/json", body: "null" });
+        return route.fulfill({
+          json: {
+            completedMilliseconds: 300000,
+            startedAt: null,
+            hasUnknownDuration: false,
+            breakdown: {
+              completed: [
+                { category: "model", kind: "reasoning", milliseconds: 180000 },
+                { category: "tools", kind: "read", milliseconds: 120000 },
+              ],
+              active: null,
+            },
+          },
+        });
+      });
+      await page.goto(`${url}?agents`);
+      assert.equal(reads, 0);
+      await page.getByRole("button", { name: /Agent working time/ }).click();
+      const summary = page.getByRole("dialog", { name: "Working time breakdown" });
+      await summary.getByRole("heading", { name: "Agent time" }).waitFor();
+      await summary.getByRole("heading", { name: "Wall time" }).waitFor();
+      if (process.env.URD_AGENT_TIME_SCREENSHOT)
+        await summary.screenshot({ path: process.env.URD_AGENT_TIME_SCREENSHOT });
+      const agentSection = summary.locator(".working-time-agent-section");
+      await summary.getByRole("button", { name: /Tools 3m/ }).hover();
+      const wallDetail = page.getByRole("dialog", { name: "Tools timing breakdown" });
+      await wallDetail.waitFor();
+      await agentSection.getByRole("button", { name: /Model/ }).click();
+      await wallDetail.waitFor({ state: "detached" });
+      await page
+        .getByRole("dialog", { name: "Model timing breakdown" })
+        .getByText("Reasoning")
+        .waitFor();
+      await page.keyboard.press("Escape");
+      fail = true;
+      await summary.getByText("Agent time unavailable.").waitFor();
+      assert.ok(reads >= 2);
+      await page.keyboard.press("Escape");
+      await summary.waitFor({ state: "detached" });
+      const stopped = reads;
+      await page.waitForTimeout(1200);
+      assert.equal(reads, stopped);
+      fail = false;
+      empty = true;
+      await page.getByRole("combobox", { name: "Snapshot" }).selectOption("fenced");
+      await page.getByRole("button", { name: /Agent working time/ }).click();
+      await summary.getByRole("heading", { name: "Working time" }).waitFor();
+      await page.waitForTimeout(1200);
+      assert.equal(reads, stopped + 1);
+      assert.equal(await summary.getByRole("heading", { name: "Agent time" }).count(), 0);
+      assert.equal(await summary.getByText("Agent time unavailable.").count(), 0);
       await page.close();
     },
   );

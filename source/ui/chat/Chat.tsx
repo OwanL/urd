@@ -555,6 +555,7 @@ export function Chat({
               },
             }}
             workingTime={snapshot?.workingTime ?? null}
+            agentTimeClient={client}
             active={active && visible && notice !== null}
             fenced={snapshot?.admissionFenced ?? true}
             sessionId={sessionId}

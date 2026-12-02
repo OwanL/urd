@@ -124,7 +124,7 @@ export function workingTimeGroups(
       missingKind,
     ].flatMap((key) => rows.get(key) ?? []);
     const note = [
-      category === "backgroundWait" ? "Only time the main agent spent waiting." : null,
+      category === "backgroundWait" ? "Only time the agent spent waiting." : null,
       category === "compaction" ? "Model time spent summarizing older messages." : null,
       category === "other" ? "Preparation, recording results and cleanup." : null,
       rows.has(overlap) ? "Overlapping calls count once." : null,

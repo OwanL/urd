@@ -151,7 +151,7 @@ internal sealed class SnapshotReader {
         var view = new SubagentView(child.Revision, live, child.Title, child.Parent,
             selection?.ModelId, selection is null ? null : PrepassDetailsReader.ReadReasoningEffort(selection),
             selection?.ContextWindow, ReadContextUsage(transaction, sessionId, child.Revision, latest, selection),
-            ReadWorkingTime(transaction, sessionId, startedAt, includeBreakdown: false), AdmissionFenced: true);
+            ReadWorkingTime(transaction, sessionId, live ? startedAt : null), AdmissionFenced: true);
         return ((SubagentView?)view, unsettled, stopping);
       });
 
@@ -256,16 +256,15 @@ internal sealed class SnapshotReader {
     return default;
   }
 
-  private SessionWorkingTime ReadWorkingTime(SqliteTransaction transaction, Guid sessionId, DateTimeOffset? startedAt,
-      bool includeBreakdown = true) {
+  internal SessionWorkingTime? ReadAgentTime(Guid sessionId, Func<Guid, Guid, WorkingTimeCheckpoint?>? sample,
+      CancellationToken cancellation) => database.Read(transaction =>
+      WorkingTimeBuckets.ReadAgentTime(database, transaction, sessionId, sample, cancellation));
+
+  private SessionWorkingTime ReadWorkingTime(SqliteTransaction transaction, Guid sessionId, DateTimeOffset? startedAt) {
     SessionWorkingTime time = database.QuerySingleOrDefault(transaction, """
         SELECT completed_working_ms, working_time_incomplete FROM sessions WHERE session_id = $session;
         """, row => new SessionWorkingTime(row.Long("completed_working_ms"), startedAt, row.Bool("working_time_incomplete")),
           ("$session", sessionId)) ?? throw new KeyNotFoundException($"Session {sessionId} does not exist.");
-    if (!includeBreakdown || database.Scalar<int>(transaction,
-        "SELECT kind FROM sessions WHERE session_id = $session;", ("$session", sessionId)) != (int)SessionKind.Primary)
-      return time;
-
     var buckets = WorkingTimeBuckets.Read(database, transaction, sessionId).ToList();
     long unattributed = time.CompletedMilliseconds - buckets.Sum(bucket => bucket.Milliseconds);
     if (unattributed < 0)

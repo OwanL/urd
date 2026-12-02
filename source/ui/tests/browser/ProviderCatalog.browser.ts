@@ -230,11 +230,15 @@ void test("a delayed reference observation updates cached picker metadata withou
   await search.press("Enter");
   assert.equal(await selected.textContent(), "one/gpt-5.2");
   await trigger.click();
-  const olderVersions = page.getByRole("button", { name: "Older versions (1)" });
-  await olderVersions.waitFor();
-  assert.equal(await olderRow.count(), 0);
-  await olderVersions.click();
-  await olderRow.waitFor();
+  const options = page.getByRole("option");
+  assert.equal(await options.count(), 2);
+  const labels = await options.evaluateAll((rows) =>
+    rows.map((row) => row.getAttribute("aria-label")),
+  );
+  assert.match(labels[0] ?? "", /^GPT-5\.2,/);
+  assert.match(labels[1] ?? "", /^GPT-5\.1,/);
+  assert.equal(await newerRow.getAttribute("aria-selected"), "true");
+  assert.equal(await olderRow.getAttribute("aria-selected"), "false");
   assert.equal(posts, 1);
   assert.equal(observations, 1);
 });

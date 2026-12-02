@@ -133,45 +133,31 @@ void test("keeps providers in compact, bounded rows on a narrow screen", async (
   assert.equal(await selection().textContent(), "two/model-c");
 });
 
-void test("orders latest model releases and reveals older versions for selection", async () => {
+void test("shows every model in release order and keeps older releases selectable", async () => {
   await page.goto(url("?model-history"));
   await trigger().click();
 
-  const latest = model(/GPT-5\.2 Luna, OpenAI/);
+  const options = page.getByRole("option");
+  const labels = await options.evaluateAll((rows) =>
+    rows.map((row) => row.getAttribute("aria-label")),
+  );
+  assert.deepEqual(labels, [
+    "GPT-5.2 Luna, OpenAI/gpt-5.2-luna",
+    "GPT-5.1 Luna, OpenAI/gpt-5.1-luna",
+    "Model C, Provider Two/model-c",
+    "Model A, Provider One/model-a",
+    "Claude Haiku 4.5, Provider One/claude-haiku-4.5-20261128",
+    "Model A, Provider Two/model-a",
+  ]);
+
   const older = model(/GPT-5\.1 Luna, OpenAI/);
-  const olderDisclosure = page.getByRole("button", { name: "Older versions (1)" });
-  assert.equal(await page.getByRole("option").count(), 5);
-  assert.equal(
-    await page.getByRole("option").first().getAttribute("aria-label"),
-    await latest.getAttribute("aria-label"),
-  );
-  assert.equal(await older.count(), 0);
-  assert.equal(await olderDisclosure.getAttribute("aria-expanded"), "false");
-
-  await search().fill("gpt-5.1-luna");
-  assert.equal(await page.getByRole("option").count(), 1);
-  assert.equal(await older.isVisible(), true);
-  assert.equal(await olderDisclosure.count(), 0);
-  await search().fill("");
-  assert.equal(await older.count(), 0);
-
-  await search().press("Tab");
-  assert.equal(await focused(olderDisclosure), true);
-  await olderDisclosure.press("Enter");
-  assert.equal(await olderDisclosure.getAttribute("aria-expanded"), "true");
-  assert.equal(await focused(search()), true);
   assert.equal(await older.getAttribute("aria-selected"), "false");
-  assert.equal(
-    await search().getAttribute("aria-activedescendant"),
-    await older.getAttribute("id"),
-  );
-  await search().press("Enter");
+  await older.click();
   assert.equal(await selection().textContent(), "openai/gpt-5.1-luna");
 
   await page.getByRole("button", { name: "Model: GPT-5.1 Luna" }).click();
-  assert.equal(await older.isVisible(), true);
+  assert.equal(await options.count(), 6);
   assert.equal(await older.getAttribute("aria-selected"), "true");
-  assert.equal(await olderDisclosure.count(), 0);
 });
 
 void test("searches model label, raw ID and provider without unintended selection", async () => {

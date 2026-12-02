@@ -257,8 +257,6 @@ void test("catalog identity defaults and explicit settings are matched without m
           family: "openAI" as const,
           supportsImages: false,
           releaseDate: "2026-09",
-          modelSeries: "gpt",
-          canonicalModelId: "openai/gpt-configured",
         }),
         Object.freeze({
           id: "claude-default",
@@ -296,10 +294,7 @@ void test("catalog identity defaults and explicit settings are matched without m
       ["other", true, true, null],
     ],
   );
-  const option = result.options?.[0];
-  assert.equal(option?.releaseDate, "2026-09");
-  assert.equal(option?.modelSeries, "gpt");
-  assert.equal(option?.canonicalModelId, "openai/gpt-configured");
+  assert.equal(result.options?.[0]?.releaseDate, "2026-09");
   assert.equal(result.options?.[0]?.selection.connection, connection);
   assert.equal(Object.isFrozen(connection), true);
   assert.equal(Object.isFrozen(settings[0]), true);

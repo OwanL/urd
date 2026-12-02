@@ -73,8 +73,6 @@ if (params.has("model-history")) {
       priceCapturedAt: "2026-11-28T00:00:00Z",
       supportsImages: true,
       releaseDate: "2026-10-01",
-      canonicalModelId: "openai/gpt-5.1-luna",
-      modelSeries: "openai/gpt-5-luna",
     },
     {
       key: "openai/gpt-5.2-luna",
@@ -88,8 +86,6 @@ if (params.has("model-history")) {
       priceCapturedAt: "2026-11-28T00:00:00Z",
       supportsImages: true,
       releaseDate: "2026-11-01",
-      canonicalModelId: "openai/gpt-5.2-luna",
-      modelSeries: "openai/gpt-5-luna",
     },
   );
 }

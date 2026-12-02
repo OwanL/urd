@@ -25,7 +25,7 @@ export interface PersistedWorkspace {
   loaded: { first: boolean } | null;
   storageIssue: WorkspaceStorageIssue | null;
   access: WorkspaceCommandAccess;
-  forgetSessions(ids: ReadonlySet<string>): void;
+  forgetSessions(ids: ReadonlySet<string>, activeId: string | null): void;
   isClosed(id: string): boolean;
   editDraft(id: string, text: string): boolean;
   appendDraftImage(id: string, image: UserImage): boolean;
@@ -98,12 +98,12 @@ export function usePersistedWorkspace(persistence: WorkspacePersistence): Persis
   );
 
   const forgetSessions = useCallback(
-    (ids: ReadonlySet<string>) => {
+    (ids: ReadonlySet<string>, activeId: string | null) => {
       for (const id of ids) {
         closed.current.add(id);
         pendingCleanup.current.add(id);
       }
-      save(removeWorkspaceSessions(current.current, ids));
+      save({ ...removeWorkspaceSessions(current.current, ids), activeId });
     },
     [save],
   );

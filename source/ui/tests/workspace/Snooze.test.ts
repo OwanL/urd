@@ -22,7 +22,7 @@ void test("the default is exactly 9 am local tomorrow, including after midnight 
   }
 });
 
-void test("hiding preserves the tab and draft; restoring doesn't select it again", () => {
+void test("remembering snoozed chats does not change drafts or selection", () => {
   const state = {
     ...emptyWorkspace(),
     activeId: id,
@@ -33,9 +33,7 @@ void test("hiding preserves the tab and draft; restoring doesn't select it again
     },
   };
   const snoozed = rememberSnoozedChats(state, [{ sessionId: id, title: null, until }], () => false);
-  assert.equal(snoozed.activeId, other);
-  assert.equal(snoozed.tabs, state.tabs);
-  assert.equal(snoozed.chats, state.chats);
+  assert.equal(snoozed, state);
   assert.equal(
     rememberSnoozedChats(snoozed, [], () => false),
     snoozed,

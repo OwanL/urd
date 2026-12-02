@@ -44,7 +44,7 @@ interface ChatTab {
 export interface ChatTabsProps {
   tabs: readonly ChatTab[];
   activeId: string | null;
-  layoutKnown?: boolean;
+  workingTabs?: readonly { id: string; title: string }[];
   unread: ReadonlySet<string>;
   emptyFocusTarget: RefObject<HTMLButtonElement | null>;
   onOpen(id: string): void;
@@ -76,10 +76,12 @@ function scrollTabs(event: TargetedWheelEvent<HTMLDivElement>) {
   if (strip.scrollLeft !== start) event.preventDefault();
 }
 
+const noWorkingTabs: readonly { id: string; title: string }[] = [];
+
 export function ChatTabs({
-  tabs: orderedTabs,
+  tabs,
   activeId,
-  layoutKnown = true,
+  workingTabs = noWorkingTabs,
   unread,
   emptyFocusTarget,
   onOpen,
@@ -92,20 +94,6 @@ export function ChatTabs({
   loadSubagents,
   onOpenSubagent,
 }: ChatTabsProps) {
-  // Filter the strip, not the workspace: hidden chats keep their order and live registration.
-  const tabs: ChatTab[] = [];
-  const working: ChatTab[] = [];
-  for (const tab of orderedTabs) {
-    if (
-      layoutKnown &&
-      tab.id !== activeId &&
-      !tab.pinned &&
-      !tab.questionStatus &&
-      isBusySessionStatus(tab.status)
-    )
-      working.push(tab);
-    else tabs.push(tab);
-  }
   const workingToggle = useRef<HTMLButtonElement>(null);
   const [workingOpen, setWorkingOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
@@ -142,8 +130,8 @@ export function ChatTabs({
     if (dragging || menuUnavailable || workingOpen) closeMenu();
   }, [dragging, menuUnavailable, workingOpen, closeMenu]);
   useLayoutEffect(() => {
-    if (!working.length) setWorkingOpen(false);
-  }, [working.length]);
+    if (!workingTabs.length) setWorkingOpen(false);
+  }, [workingTabs.length]);
   useLayoutEffect(() => {
     if (context && (dragging || !contextTab || !context.anchor.current?.isConnected))
       setContext(null);
@@ -154,16 +142,17 @@ export function ChatTabs({
     setContext({ id, anchor: { current: button } });
   }
 
-  function finishSnooze(id: string, anchor: RefObject<HTMLElement | null>) {
+  function finishSnooze(anchor: RefObject<HTMLElement | null>) {
     setContext((current) => (current?.anchor === anchor ? null : current));
-    const index = orderedTabs.findIndex((tab) => tab.id === id);
-    const next =
-      activeId === id ? (orderedTabs[index + 1]?.id ?? orderedTabs[index - 1]?.id) : activeId;
-    requestAnimationFrame(() => {
-      if (document.activeElement !== document.body) return;
-      const tab = next && document.getElementById(`tab-${next}`);
-      (tab || emptyFocusTarget.current)?.focus({ preventScroll: true });
-    });
+    requestAnimationFrame(restoreTabFocus);
+  }
+
+  function restoreTabFocus() {
+    if (document.activeElement !== document.body) return;
+    const selected = drag.strip.current?.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-selected="true"]',
+    );
+    (selected ?? emptyFocusTarget.current)?.focus({ preventScroll: true });
   }
 
   function focusTab(id: string) {
@@ -178,11 +167,7 @@ export function ChatTabs({
     closingTab?.focus({ preventScroll: true });
     const closing = onClose(id);
     requestAnimationFrame(() => {
-      if (closingTab?.isConnected || document.activeElement !== document.body) return;
-      const selected = drag.strip.current?.querySelector<HTMLButtonElement>(
-        '[role="tab"][aria-selected="true"]',
-      );
-      (selected ?? emptyFocusTarget.current)?.focus({ preventScroll: true });
+      if (!closingTab?.isConnected) restoreTabFocus();
     });
     await closing;
   }
@@ -480,7 +465,7 @@ export function ChatTabs({
           }}
           snooze={(until) => onSnooze(context.id, until)}
           dismiss={() => setContext(null)}
-          onSnoozed={() => finishSnooze(context.id, context.anchor)}
+          onSnoozed={() => finishSnooze(context.anchor)}
         />
       )}
       {target && menuTab && !menuUnavailable && !dragging && loadSubagents && onOpenSubagent && (
@@ -506,7 +491,7 @@ export function ChatTabs({
     <>
       <WorkingSessionsMenu
         anchor={workingToggle}
-        tabs={working}
+        tabs={workingTabs}
         open={workingOpen}
         setOpen={setWorkingOpen}
         onOpen={(id) => {

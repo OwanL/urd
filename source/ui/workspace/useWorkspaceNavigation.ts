@@ -33,12 +33,45 @@ export function useWorkspaceNavigation(
   }: Pick<PersistedWorkspace, "state" | "loaded" | "access" | "forgetSessions" | "isClosed">,
   isSnoozed: (id: string) => boolean,
   hidesSession: (id: string) => boolean,
+  isClosing: (id: string) => boolean,
 ) {
   const [ready, setReady] = useState(false);
   const [lastUsedSelection, setLastUsedSelection] = useState<LlmSelection | null>(null);
   const [error, setError] = useState<string | null>(null);
   const initialized = useRef(false);
   const discovery = useRef<WorkspaceDiscovery | null>(null);
+  // Keep the last committed strip. On initial restore there is no observed strip to fall back to.
+  const visibleStrip = useRef<readonly string[]>([]);
+  const recordVisibleStrip = useCallback((ids: readonly string[]) => {
+    visibleStrip.current = ids;
+  }, []);
+  const canOpen = useCallback(
+    (id: string) => !isClosed(id) && !isSnoozed(id) && !hidesSession(id) && !isClosing(id),
+    [isClosed, isSnoozed, hidesSession, isClosing],
+  );
+  const activeAfterTabsDisappear = useCallback(
+    (activeId: string | null, disappearing: ReadonlySet<string>) => {
+      if (!activeId || !disappearing.has(activeId)) return activeId;
+      const tabs = visibleStrip.current;
+      const index = tabs.indexOf(activeId);
+      if (index < 0) return null;
+      const survives = (id: string) => !disappearing.has(id) && canOpen(id);
+      return (
+        tabs.slice(index + 1).find(survives) ?? tabs.slice(0, index).findLast(survives) ?? null
+      );
+    },
+    [canOpen],
+  );
+  const selectAfterTabDisappears = useCallback(
+    (id: string) => {
+      const workspace = access.read();
+      if (workspace.activeId !== id) return;
+      const activeId = activeAfterTabsDisappear(id, new Set([id]));
+      access.save({ ...workspace, activeId });
+      syncHash(activeId);
+    },
+    [access, activeAfterTabsDisappear],
+  );
   const membership = useMemo(
     () => ({
       refresh: () => discovery.current?.refresh(),
@@ -49,20 +82,21 @@ export function useWorkspaceNavigation(
   const forget = useCallback(
     (ids: Iterable<string>) => {
       const removed = new Set([...ids].filter((id) => !isClosed(id)));
-      if (removed.size) forgetSessions(removed);
+      if (removed.size)
+        forgetSessions(removed, activeAfterTabsDisappear(access.read().activeId, removed));
     },
-    [forgetSessions, isClosed],
+    [access, forgetSessions, isClosed, activeAfterTabsDisappear],
   );
   const open = useCallback(
     (id: string) => {
-      if (isClosed(id) || isSnoozed(id) || hidesSession(id)) return;
+      if (!canOpen(id)) return;
       // Supersede any pending hash navigation, even when reselecting this tab.
       syncHash(id);
       const workspace = access.read();
       if (workspace.activeId !== id)
         access.save({ ...mergeWorkspaceSessions(workspace, [id]), activeId: id });
     },
-    [access, isClosed, isSnoozed, hidesSession],
+    [access, canOpen],
   );
   const openNewChat = useCallback(() => {
     const workspace = access.read();
@@ -83,10 +117,7 @@ export function useWorkspaceNavigation(
           [...listed].filter((id) => !isClosed(id) && !hidesSession(id)),
         );
         const hash = initialized.current ? null : hashSessionId();
-        const activeId =
-          hash && listed.has(hash) && !isClosed(hash) && !isSnoozed(hash) && !hidesSession(hash)
-            ? hash
-            : workspace.activeId;
+        const activeId = hash && listed.has(hash) && canOpen(hash) ? hash : workspace.activeId;
         if (workspace !== previous || activeId !== previous.activeId)
           access.save({ ...workspace, activeId });
         if (!initialized.current) {
@@ -106,7 +137,7 @@ export function useWorkspaceNavigation(
       sync.pause();
       discovery.current = null;
     };
-  }, [client, loaded, access, forget, isClosed, isSnoozed, hidesSession]);
+  }, [client, loaded, access, forget, isClosed, hidesSession, canOpen]);
 
   useEffect(() => {
     if (ready) syncHash(state.activeId);
@@ -121,7 +152,7 @@ export function useWorkspaceNavigation(
         openNewChat();
         return;
       }
-      if (!id || isClosed(id) || isSnoozed(id) || hidesSession(id)) {
+      if (!id || !canOpen(id)) {
         syncHash(access.read().activeId);
         return;
       }
@@ -140,7 +171,7 @@ export function useWorkspaceNavigation(
         }
         const snapshot = await client.getSnapshot(id, controller.signal);
         if (controller.signal.aborted || hashSessionId() !== id) return;
-        if (snapshot.sessionId === id && !isClosed(id)) open(id);
+        if (snapshot.sessionId === id) open(id);
       } catch (cause) {
         if (controller.signal.aborted || hashSessionId() !== id) return;
         if (cause instanceof RequestError && cause.status === 404) forget([id]);
@@ -155,7 +186,7 @@ export function useWorkspaceNavigation(
       checking?.abort();
       window.removeEventListener("hashchange", checkHash);
     };
-  }, [client, access, forget, isClosed, isSnoozed, hidesSession, open, openNewChat, ready]);
+  }, [client, access, forget, canOpen, open, openNewChat, ready]);
 
   return {
     ready,
@@ -163,6 +194,8 @@ export function useWorkspaceNavigation(
     membership,
     open,
     openNewChat,
+    recordVisibleStrip,
+    selectAfterTabDisappears,
     forget,
     lastUsedSelection,
   };

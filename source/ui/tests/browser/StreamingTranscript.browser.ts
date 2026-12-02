@@ -35,14 +35,28 @@ void test("a cold transcript recovers and streams text without reloading unrelat
 
   const conversation = page.getByRole("region", { name: "Conversation" });
   await page.waitForFunction(() => window.streamingTranscript?.reads.snapshots > 0);
-  assert.equal((await conversation.innerText()).trim(), "Loading conversation…");
+  const spinner = page.getByRole("status", { name: "Loading conversation" });
+  assert.equal(await conversation.getAttribute("aria-busy"), "true");
+  await spinner.waitFor({ timeout: 2000 });
+  assert.doesNotMatch(await conversation.innerText(), /Loading conversation/);
+  assert.equal(
+    await spinner.evaluate((element) => getComputedStyle(element).pointerEvents),
+    "none",
+  );
+  const regionBox = (await conversation.boundingBox())!;
+  const spinnerBox = (await spinner.locator(".transcript-loading-wheel").boundingBox())!;
+  assert.ok(Math.abs(spinnerBox.x + spinnerBox.width / 2 - regionBox.x - regionBox.width / 2) < 2);
+  assert.ok(
+    Math.abs(spinnerBox.y + spinnerBox.height / 2 - regionBox.y - regionBox.height / 2) < 2,
+  );
   await page.evaluate(() => window.streamingTranscript.failColdSnapshot());
   const refresh = conversation.getByRole("button", { name: "Refresh" });
   await refresh.waitFor();
   assert.doesNotMatch(await conversation.innerText(), /Loading|Request accepted/);
+  assert.equal(await spinner.count(), 0);
   await refresh.click();
   await body(7, 1).waitFor();
-  assert.equal(await conversation.getByText("Loading conversation…").count(), 0);
+  assert.equal(await spinner.count(), 0);
   await renderEffects();
   const initial = await reads();
   assert.equal(initial.questions, 1);
@@ -63,8 +77,10 @@ void test("a cold transcript recovers and streams text without reloading unrelat
     stream.queue();
     await started;
     stream.extend(6, 600);
-    stream.releasePosition();
   });
+  await page.waitForTimeout(250);
+  assert.equal(await spinner.count(), 0);
+  await page.evaluate(() => window.streamingTranscript.releasePosition());
   await page.getByText("Next message").waitFor();
   await body(7, 6).waitFor();
   await renderEffects();
@@ -102,6 +118,7 @@ void test("a cold transcript recovers and streams text without reloading unrelat
 
   const beforeReconnect = await reads();
   await page.evaluate(() => window.streamingTranscript.reconnect());
+  assert.equal(await spinner.count(), 0);
   await page.waitForFunction((before) => {
     const next = window.streamingTranscript.reads;
     return (
@@ -114,4 +131,24 @@ void test("a cold transcript recovers and streams text without reloading unrelat
   await page.evaluate(() => window.streamingTranscript.settleAndEdit());
   await body(8, 1, "closed").waitFor();
   assert.equal(await page.getByText("Next message").count(), 0);
+
+  const reduced = await browser.newPage({ reducedMotion: "reduce" });
+  await reduced.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+  await reduced.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
+  await reduced.goto(`${server.resolvedUrls!.local[0]}streaming-test?cold`);
+  const reducedSpinner = reduced.getByRole("status", { name: "Loading conversation" });
+  await reduced.clock.runFor(150);
+  assert.equal(
+    await reduced.getByRole("region", { name: "Conversation" }).getAttribute("aria-busy"),
+    "true",
+  );
+  assert.equal(await reducedSpinner.count(), 0, "short reads should not flash a wheel");
+  await reduced.clock.runFor(500);
+  await reducedSpinner.waitFor({ timeout: 2000 });
+  assert.equal(
+    await reducedSpinner
+      .locator(".transcript-loading-wheel")
+      .evaluate((element) => getComputedStyle(element).animationName),
+    "none",
+  );
 });

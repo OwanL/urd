@@ -381,7 +381,7 @@ export function Chat({
           streamId={streamId}
           history={history}
           historyRevision={snapshot?.historyRevision ?? null}
-          waitingForSnapshot={ready && !snapshot && !readError}
+          waitingForSnapshot={visible && !snapshot && !readError}
           notice={notice}
           transcriptRemoval={transcriptRemoval}
           tailExtent={tailExtent}

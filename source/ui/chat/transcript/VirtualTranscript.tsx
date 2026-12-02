@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useMemo } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { TranscriptTailExtent } from "../../sessions/transcript/Messages.ts";
 import type { ToolDraftStore } from "../../sessions/ToolDrafts.ts";
@@ -116,12 +116,27 @@ export function VirtualTranscript({
 
   const loadingConversation =
     !hasWindow && !error && (waitingForSnapshot || (visible && historyRevision !== null));
+  const [loadingSession, setLoadingSession] = useState<string | null>(null);
+  useEffect(() => {
+    if (!loadingConversation) {
+      setLoadingSession(null);
+      return;
+    }
+    const timer = setTimeout(() => setLoadingSession(sessionId), 200);
+    return () => clearTimeout(timer);
+  }, [loadingConversation, sessionId]);
+
   return (
     <div class="transcript-area">
       {error && (
         <p class="transcript-read-error inline-error">
           {error} <button onClick={retry}>Retry</button>
         </p>
+      )}
+      {loadingConversation && loadingSession === sessionId && (
+        <div class="transcript-loading" role="status" aria-label="Loading conversation">
+          <div class="transcript-loading-wheel" />
+        </div>
       )}
       <div
         class="transcript transcript-virtual"
@@ -170,7 +185,6 @@ export function VirtualTranscript({
             />
           </ToolRowInteractionsProvider>
           <div class="transcript-tail">
-            {loadingConversation && <p class="history-note">Loading conversation…</p>}
             {renderPrepass?.(rows.map(({ descriptor }) => descriptor))}
             {children}
           </div>

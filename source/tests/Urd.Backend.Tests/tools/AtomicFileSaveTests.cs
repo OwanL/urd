@@ -161,6 +161,27 @@ public sealed class AtomicFileSaveTests : IDisposable {
     }
   }
 
+  [Theory]
+  [InlineData(1)]
+  [InlineData(1024)]
+  public async Task LinuxSaveRefusesFilesWithExtendedAttributes(int size) {
+    if (!OperatingSystem.IsLinux())
+      return;
+    string path = Path.Combine(directory, "target.txt");
+    await File.WriteAllTextAsync(path, "before");
+    const string name = "user.urd-test";
+    byte[] value = Enumerable.Repeat((byte)42, size).ToArray();
+    Assert.Equal(0, setxattr(path, name, value, (nuint)size, 0));
+
+    var write = await Write(path);
+    Assert.True(write.IsError, write.Text);
+    Assert.Equal("before", await File.ReadAllTextAsync(path));
+    var preserved = new byte[size];
+    Assert.Equal((nint)size, getxattr(path, name, preserved, (nuint)size));
+    Assert.Equal(value, preserved);
+    Assert.Equal([path], Directory.GetFileSystemEntries(directory));
+  }
+
   [Fact]
   public async Task LinuxSavePreservesExecutableAndRestrictiveMode() {
     if (!OperatingSystem.IsLinux())
@@ -208,6 +229,14 @@ public sealed class AtomicFileSaveTests : IDisposable {
   [DllImport("libc", SetLastError = true, BestFitMapping = false, ThrowOnUnmappableChar = true)]
   private static extern int link([MarshalAs(UnmanagedType.LPUTF8Str)] string existing,
       [MarshalAs(UnmanagedType.LPUTF8Str)] string alias);
+
+  [DllImport("libc", BestFitMapping = false, ThrowOnUnmappableChar = true)]
+  private static extern int setxattr([MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+      [MarshalAs(UnmanagedType.LPUTF8Str)] string name, byte[] value, nuint size, int flags);
+
+  [DllImport("libc", BestFitMapping = false, ThrowOnUnmappableChar = true)]
+  private static extern nint getxattr([MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+      [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [Out] byte[] value, nuint size);
 
   public void Dispose() => Directory.Delete(directory, recursive: true);
 }

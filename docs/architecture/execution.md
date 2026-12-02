@@ -130,7 +130,8 @@ On Windows and Linux, `edit` and `write` prepare changes privately. Cancellation
 publication leaves the destination unchanged; publication itself is not cancellable. Parent
 directories created by `write` are not rolled back. This guarantees atomic visibility, not
 survival of power loss. The tools follow resolvable symlinks without replacing the link. Existing
-targets must be readable and writable regular files with one hard link.
+targets must be readable and writable regular files with one hard link. On other platforms,
+including macOS, `edit` and `write` fail without changing the file.
 
 On Windows, supported local NTFS volumes publish by committing a filesystem transaction. A save
 updates only the unnamed data stream, preserving the existing file's identity, owner, ACL, creation
@@ -143,11 +144,13 @@ than falling back to a rename or ordinary overwrite.
 On Linux, a private sibling staging file is published with one rename; a crash or cleanup failure
 may leave staging artifacts. Replacement creates a new file identity and preserves ordinary
 permissions. Targets whose owner or group cannot be reproduced, or whose visible extended
-attributes, ACLs or special flags cannot be retained, are refused. An unprivileged process cannot
-detect `trusted.*` attributes; replacing a file can lose those attributes. Use a metadata-aware
-admin tool for files that depend on them. Unsupported filesystems fail rather than copying over
-the destination. Linux checks can detect some outside changes but cannot serialize external
-writers. Path resolution is not a security boundary against an adversary who controls a directory.
+attributes, ACLs or special flags cannot be retained, are refused. On x64 ext-family mounts, the
+filesystem must also report no extended-attribute storage; on ext4 this catches attributes even
+when their names are hidden. Elsewhere, including on overlayfs and XFS, a replacement can lose
+privileged `trusted.*` attributes. Use a metadata-aware admin tool for files that depend on them.
+Saves fail when required checks are unavailable rather than copying over the destination. Linux
+checks can detect some outside changes but cannot serialize external writers. Path resolution is
+not a security boundary against an adversary who controls a directory.
 
 Bash calls have a 120-second wall-clock timeout by default, including when scheduled as background
 tools. An explicit `timeout` in seconds overrides it. On timeout, stop the call, retain its output,

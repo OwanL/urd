@@ -6,8 +6,10 @@ export type OpenerStyle = "original" | "link" | "plus" | "count";
 
 type OpenerLabelProps = FoldLabelProps & { style: OpenerStyle };
 
-export function OpenerLabel({ style, open, duration, calls }: OpenerLabelProps) {
-  if (style === "original") return <WorkedForLabel open={open} duration={duration} calls={calls} />;
+export function OpenerLabel({ style, ...props }: OpenerLabelProps) {
+  if (style === "original") return <WorkedForLabel {...props} />;
+  const { open, duration, work } = props;
+  const calls = work.length;
 
   if (style === "link") {
     return (

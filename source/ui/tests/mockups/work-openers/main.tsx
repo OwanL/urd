@@ -3,29 +3,43 @@ import { useState } from "preact/hooks";
 import { FoldLabelContext, type FoldLabelProps } from "../session-fold/FoldedBody.tsx";
 import { mountFoldPreview } from "../session-fold/mountFoldPreview.tsx";
 import { sessions } from "../session-fold/Scenario.ts";
+import { ActivityMix } from "./ActivityMix.tsx";
+import { FirstStep } from "./FirstStep.tsx";
 import { OpenerLabel, type OpenerStyle } from "./OpenerLabel.tsx";
 import "../dropdown-styles/swatches.css";
 import "./preview.css";
 
-const choices = [
+const labelChoices = [
   { id: "original", label: "A · Original" },
   { id: "link", label: "B · Text link" },
   { id: "plus", label: "C · Plus" },
   { id: "count", label: "D · Call count" },
 ] as const;
+const contentChoices = [
+  { id: "original", label: "A · Original" },
+  { id: "activity", label: "B · Activity mix" },
+  { id: "first-step", label: "C · First step" },
+] as const;
+type Opener = OpenerStyle | (typeof contentChoices)[number]["id"];
+const contentStudy = new URL(location.href).searchParams.get("set") === "contents";
+const choices = contentStudy ? contentChoices : labelChoices;
 
 function OpenerPreview({ children }: { children: ComponentChildren }) {
-  const [style, setStyle] = useState<OpenerStyle>(() => {
+  const [style, setStyle] = useState<Opener>(() => {
     const requested = new URL(location.href).searchParams.get("opener");
-    return choices.find(({ id }) => id === requested)?.id ?? "link";
+    return choices.find(({ id }) => id === requested)?.id ?? (contentStudy ? "activity" : "link");
   });
-  function choose(id: OpenerStyle) {
+  function choose(id: Opener) {
     const url = new URL(location.href);
     url.searchParams.set("opener", id);
     history.replaceState(null, "", url);
     setStyle(id);
   }
-  const label = (props: FoldLabelProps) => <OpenerLabel style={style} {...props} />;
+  const label = (props: FoldLabelProps) => {
+    if (style === "activity") return <ActivityMix {...props} />;
+    if (style === "first-step") return <FirstStep {...props} />;
+    return <OpenerLabel style={style} {...props} />;
+  };
   return (
     <div class="dropdown-preview opener-preview" data-opener={style}>
       <header class="swatch-bar">

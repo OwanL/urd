@@ -4,13 +4,13 @@ import type { RichMessageBodyProps } from "../../../chat/transcript/TranscriptDi
 import { ToolRow } from "../../../chat/transcript/tool-calls/ToolRow.tsx";
 import { Icon } from "../../../controls/Icon.tsx";
 import { holdWorkPosition } from "./holdWorkPosition.ts";
-import { sessions } from "./Scenario.ts";
+import { sessions, type Turn } from "./Scenario.ts";
 import "./fold.css";
 
 // In-memory only: unmounting a virtual row must not reset a choice.
 const expanded = new Map<string, boolean>();
 
-export type FoldLabelProps = { open: boolean; duration: string; calls: number };
+export type FoldLabelProps = { open: boolean; duration: string; work: Turn["work"] };
 
 export function WorkedForLabel({ duration }: FoldLabelProps) {
   return (
@@ -80,7 +80,7 @@ export function FoldedBody({ sessionId, entry, root, paused }: RichMessageBodyPr
               setOpen(!open);
             }}
           >
-            <Label open={open} duration={turn.duration} calls={turn.work.length} />
+            <Label open={open} duration={turn.duration} work={turn.work} />
           </button>
         </div>
         <div id={controls} class="folded-work-reveal" ref={reveal} hidden={!open}>

@@ -1,0 +1,69 @@
+[data-opener="first-step"] .folded-work-trigger {
+  max-width: min(100%, 34rem);
+  min-height: 46px;
+  text-align: left;
+}
+.first-step-copy {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  margin-inline-start: 5px;
+  padding: 0 0 0 13px;
+}
+/* The folded excerpt's bracket sits on the same margin as the native rows. */
+.first-step-copy::before {
+  content: "";
+  position: absolute;
+  inset: 2px auto 2px 0;
+  width: 4px;
+  border: 1px solid #81796d;
+  border-inline-end: none;
+}
+.folded-work-trigger[aria-expanded="true"] .first-step-copy::before {
+  visibility: hidden;
+}
+.first-step-caption {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: #cec6ba;
+  font-size: 11.5px;
+  line-height: 16px;
+}
+.first-step-duration,
+.first-step-more {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.first-step-duration {
+  font-size: 11px;
+}
+.first-step-excerpt {
+  display: grid;
+  min-width: 0;
+}
+.first-step-line {
+  grid-area: 1 / 1;
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 18px;
+}
+/* Reserve the excerpt's width so the hit target doesn't retreat from the pointer. */
+.first-step-line[aria-hidden="true"] {
+  visibility: hidden;
+}
+.first-step-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.first-step-more {
+  flex: none;
+  font-size: 12px;
+  white-space: nowrap;
+}

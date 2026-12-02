@@ -55,6 +55,8 @@ export function Popover({
     const position = () => {
       frame = 0;
       const viewport = { width: window.innerWidth, height: window.innerHeight };
+      // Measuring at the authored height can temporarily expand the surface and clamp scrollTop.
+      const scrollTop = element.scrollTop;
       element.style.maxWidth = `min(var(--popover-max-width, 28rem), ${Math.max(0, viewport.width - 16)}px)`;
       element.style.maxHeight = "";
       const style = getComputedStyle(element);
@@ -84,12 +86,17 @@ export function Popover({
         `${("anchorX" in placed ? placed.anchorX : (anchorBounds.left + anchorBounds.right) / 2) - placed.left}px`,
       );
       element.style.maxHeight = `${Math.min(heightLimit, placed.maxHeight)}px`;
+      if (scrollTop) element.scrollTop = scrollTop;
       element.dataset.placement = placed.placement;
       element.dataset.diagonalSide = "diagonalSide" in placed ? placed.diagonalSide : "";
       element.style.visibility = "visible";
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(position);
+    };
+    const onAncestorScroll = (event: Event) => {
+      // Only scrolling an ancestor can move the anchor. Leave the menu's own scroll alone.
+      if (event.target instanceof Node && event.target.contains(control)) schedule();
     };
     const close = (returnFocus: boolean) => {
       if (closed) return;
@@ -132,7 +139,7 @@ export function Popover({
     document.addEventListener("focusin", outside, true);
     document.addEventListener("keydown", escape, !interactive);
     window.addEventListener("resize", schedule);
-    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("scroll", onAncestorScroll, true);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
@@ -140,7 +147,7 @@ export function Popover({
       document.removeEventListener("focusin", outside, true);
       document.removeEventListener("keydown", escape, !interactive);
       window.removeEventListener("resize", schedule);
-      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("scroll", onAncestorScroll, true);
       if (element.matches(":popover-open")) element.hidePopover();
     };
   }, [anchor, placement, role]);

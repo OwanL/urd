@@ -107,7 +107,6 @@ export function ChatFrame({
           backgroundWork={waiting}
           stopping={false}
           canStop={false}
-          activityEnabled={false}
           onSend={() => {}}
           onContinue={() => {}}
           onStop={() => {}}

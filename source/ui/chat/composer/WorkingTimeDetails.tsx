@@ -4,6 +4,7 @@ import { Icon } from "../../controls/Icon.tsx";
 import { Popover } from "../../controls/Popover.tsx";
 import { placePopover } from "../../controls/PopoverGeometry.ts";
 import type { SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
+import { formatWorkingTime } from "./SessionWorkingTime.ts";
 import {
   formatWorkingTimeDetail,
   formatWorkingTimeRow,
@@ -13,7 +14,10 @@ import type { WorkingTimeGroup } from "./WorkingTimePresentation.ts";
 
 const detailWidth = 268;
 
+type TimeSection = "wall" | "agents";
+
 interface Selection {
+  section: TimeSection;
   key: WorkingTimeGroup["key"];
   pinned: boolean;
 }
@@ -53,22 +57,29 @@ export function WorkingTimeDetails({
   total,
   fenced,
   incomplete,
+  agentTime,
+  agentTimeUnavailable,
 }: {
   time: SessionWorkingTime;
   value: string;
   total: number;
   fenced: boolean;
   incomplete: boolean;
+  agentTime: SessionWorkingTime | null;
+  agentTimeUnavailable: boolean;
 }) {
   const id = useId();
   const [selection, setSelection] = useState<Selection | null>(null);
   const shell = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLElement | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const focusOnReturn = useRef<Selection["key"] | null>(null);
+  const focusOnReturn = useRef<Selection | null>(null);
   const suppressFocus = useRef(false);
   const groups = workingTimeGroups(time, total, !fenced);
-  const selected = groups.find(
+  const agentGroups = agentTime
+    ? workingTimeGroups(agentTime, agentTime.completedMilliseconds, false)
+    : [];
+  const selected = (selection?.section === "agents" ? agentGroups : groups).find(
     (group) => group.key === selection?.key && (group.parts.length > 0 || group.note),
   );
   const disappearingDetailHasFocus =
@@ -79,11 +90,14 @@ export function WorkingTimeDetails({
   useLayoutEffect(() => {
     if (selected) return;
     if (selection) {
-      if (disappearingDetailHasFocus) focusOnReturn.current = selection.key;
+      if (disappearingDetailHasFocus) focusOnReturn.current = selection;
       setSelection(null);
     }
     if (!focusOnReturn.current) return;
-    const row = document.getElementById(`${id}-${focusOnReturn.current}`) ?? anchor.current;
+    const row =
+      document.getElementById(
+        `${id}-${focusOnReturn.current.section}-${focusOnReturn.current.key}`,
+      ) ?? anchor.current;
     focusOnReturn.current = null;
     suppressFocus.current = true;
     row?.focus({ preventScroll: true });
@@ -92,7 +106,7 @@ export function WorkingTimeDetails({
 
   function closeDetail(restoreFocus: boolean) {
     clearTimeout(hoverTimer.current);
-    if (restoreFocus && selected) focusOnReturn.current = selected.key;
+    if (restoreFocus && selected) focusOnReturn.current = selection;
     setSelection(null);
   }
 
@@ -109,7 +123,7 @@ export function WorkingTimeDetails({
     return () => document.removeEventListener("keydown", escape, true);
   });
 
-  function reveal(key: Selection["key"], pinned: boolean) {
+  function reveal(section: TimeSection, key: Selection["key"], pinned: boolean) {
     clearTimeout(hoverTimer.current);
     const surface = shell.current?.closest<HTMLElement>(".working-time-popover");
     if (!surface) return;
@@ -126,29 +140,23 @@ export function WorkingTimeDetails({
       if (placement.placement === "overlap") return;
     }
     anchor.current = surface;
-    setSelection({ key, pinned });
+    setSelection({ section, key, pinned });
   }
 
-  return (
-    <div
-      ref={shell}
-      style={{ "--working-time-detail-width": `${detailWidth}px` }}
-      onKeyDown={(event) => {
-        if (
-          event.key !== "ArrowLeft" ||
-          !document.getElementById(id)?.contains(event.target as Node)
-        )
-          return;
-        event.preventDefault();
-        closeDetail(true);
-      }}
-    >
-      <div class="working-time-summary">
-        <TimeHeading title="Working time" value={value} />
+  function renderSection(
+    section: TimeSection,
+    title: string,
+    value: string,
+    groups: readonly WorkingTimeGroup[],
+    incomplete: boolean,
+  ) {
+    return (
+      <>
+        <TimeHeading title={title} value={value} />
         <TimeDistribution rows={groups} />
         <ul class="working-time-categories">
           {groups.map((group) => {
-            const active = selected?.key === group.key;
+            const active = selection?.section === section && selected?.key === group.key;
             const content = (
               <>
                 <span
@@ -164,7 +172,7 @@ export function WorkingTimeDetails({
               <li key={group.key}>
                 {group.parts.length > 0 || group.note ? (
                   <button
-                    id={`${id}-${group.key}`}
+                    id={`${id}-${section}-${group.key}`}
                     type="button"
                     class="working-time-row"
                     aria-controls={active ? id : undefined}
@@ -173,15 +181,15 @@ export function WorkingTimeDetails({
                     onPointerEnter={(event) => {
                       if (event.pointerType === "touch" || selection?.pinned) return;
                       clearTimeout(hoverTimer.current);
-                      hoverTimer.current = setTimeout(() => reveal(group.key, false), 120);
+                      hoverTimer.current = setTimeout(() => reveal(section, group.key, false), 120);
                     }}
                     onPointerLeave={() => clearTimeout(hoverTimer.current)}
-                    onFocus={() => reveal(group.key, false)}
-                    onClick={() => reveal(group.key, true)}
+                    onFocus={() => reveal(section, group.key, false)}
+                    onClick={() => reveal(section, group.key, true)}
                     onKeyDown={(event) => {
                       if (event.key !== "ArrowRight") return;
                       event.preventDefault();
-                      reveal(group.key, true);
+                      reveal(section, group.key, true);
                     }}
                   >
                     {content}
@@ -201,10 +209,47 @@ export function WorkingTimeDetails({
         ) : groups.length === 0 ? (
           <p class="working-time-note">No time recorded yet.</p>
         ) : null}
+      </>
+    );
+  }
+
+  return (
+    <div
+      ref={shell}
+      style={{ "--working-time-detail-width": `${detailWidth}px` }}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "ArrowLeft" ||
+          !document.getElementById(id)?.contains(event.target as Node)
+        )
+          return;
+        event.preventDefault();
+        closeDetail(true);
+      }}
+    >
+      <div class="working-time-summary">
+        {renderSection("wall", agentTime ? "Wall time" : "Working time", value, groups, incomplete)}
+        {agentTimeUnavailable && (
+          <p class="working-time-note" role="status">
+            Agent time unavailable.
+          </p>
+        )}
+        {agentTime && (
+          <div class="working-time-agent-section">
+            {renderSection(
+              "agents",
+              "Agent time",
+              `${agentTime.hasUnknownDuration ? "≥" : ""}${formatWorkingTime(agentTime.completedMilliseconds)}`,
+              agentGroups,
+              agentTime.hasUnknownDuration,
+            )}
+            <p class="working-time-note">Subagents only. Concurrent work counts for each agent.</p>
+          </div>
+        )}
       </div>
       {selected && (
         <Popover
-          key={selected.key}
+          key={`${selection?.section}-${selected.key}`}
           anchor={anchor}
           id={id}
           class="working-time-detail"

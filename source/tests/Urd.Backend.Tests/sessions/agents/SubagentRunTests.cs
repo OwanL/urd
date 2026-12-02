@@ -61,6 +61,7 @@ public sealed class SubagentRunTests {
     var childRelease = Signal();
     var client = new ScriptedChatClient(Route);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
+    PrimarySession parent = await fixture.Manager.GetPrimaryAsync(fixture.ParentSessionId);
     Task<SubagentRunResult> run = RunTaskAsync(fixture, AssignmentTask).WaitAsync(TestTimeout);
     try {
       await childEntered.Task.WaitAsync(TestTimeout);
@@ -74,9 +75,16 @@ public sealed class SubagentRunTests {
       Assert.Equal(liveStored.LatestLlmSelection!.ModelId, liveView.ModelId);
       Assert.Equal(liveStored.LatestLlmSelection.ContextWindow, liveView.ContextWindow);
       Assert.NotNull(liveView.ReasoningEffort);
-      Assert.Equal(liveStored.WorkingTime, liveView.WorkingTime);
-      Assert.NotNull(liveView.WorkingTime!.StartedAt);
+      var liveTime = Assert.IsType<SessionWorkingTime>(liveView.WorkingTime);
+      var active = Assert.IsType<SessionWorkingTimeActive>(liveTime.Breakdown?.Active);
+      Assert.Equal(liveTime.StartedAt, active.StartedAt);
+      Assert.Equal(SessionWorkingTimeCategory.Model, active.Category);
+      Assert.Equal("waitingForResponse", active.Kind);
       Assert.False(liveView.AdmissionFenced);
+      using var timeout = new CancellationTokenSource(TestTimeout);
+      while ((await fixture.Manager.ReadAgentTimeAsync(parent, timeout.Token))?.Breakdown?.Completed
+          .Any(bucket => bucket.Kind == active.Kind && bucket.Milliseconds > 0) != true)
+        await Task.Delay(10, timeout.Token);
 
       (SessionTranscript liveTranscript, string? liveWorkingDirectory) =
           await fixture.Manager.GetTranscriptAsync(child.Id).WaitAsync(TestTimeout);
@@ -102,8 +110,16 @@ public sealed class SubagentRunTests {
     Assert.Equal(retainedStored.LatestLlmSelection.ContextWindow, retainedView.ContextWindow);
     Assert.Equal(new SessionContextUsage(15, SessionContextUsageSource.Measured), retainedView.ContextUsage);
     Assert.Equal(retainedStored.ContextUsage, retainedView.ContextUsage);
-    Assert.Equal(retainedStored.WorkingTime, retainedView.WorkingTime);
-    Assert.Null(retainedView.WorkingTime!.StartedAt);
+    var retainedTime = Assert.IsType<SessionWorkingTime>(retainedView.WorkingTime);
+    Assert.Null(retainedTime.StartedAt);
+    var saved = Assert.IsType<SessionWorkingTimeBreakdown>(retainedTime.Breakdown);
+    Assert.Null(saved.Active);
+    Assert.Contains(saved.Completed, bucket => bucket.Category == SessionWorkingTimeCategory.Model
+        && bucket.Kind == "waitingForResponse" && bucket.Milliseconds > 0);
+    var agentTime = Assert.IsType<SessionWorkingTime>(await fixture.Manager.ReadAgentTimeAsync(parent, default));
+    Assert.Equal(retainedTime.CompletedMilliseconds, agentTime.CompletedMilliseconds);
+    Assert.Equal(saved.Completed, agentTime.Breakdown!.Completed);
+    Assert.Equal(saved.Completed, retainedStored.WorkingTime!.Breakdown!.Completed);
     Assert.True(retainedView.AdmissionFenced);
     Assert.Null(await fixture.Manager.ReadSubagentViewAsync(fixture.ParentSessionId));
     (SessionTranscript retainedTranscript, string? retainedWorkingDirectory) =

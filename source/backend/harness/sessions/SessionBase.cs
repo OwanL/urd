@@ -44,7 +44,7 @@ public abstract partial class SessionBase {
     Kind = kind;
     SubagentDepth = subagentDepth;
     notifications = new SessionNotifications(Id);
-    status = new SessionStatus(record.HistoryRevision, kind);
+    status = new SessionStatus(record.HistoryRevision);
     pauses = store.Pauses.ReadNotices(Id);
     Transcript = new SessionTranscript(Id, store, sessionLock);
     HistoryRevision = record.HistoryRevision;
@@ -418,10 +418,11 @@ public abstract partial class SessionBase {
     if (view is null)
       return null;
     var stored = new SessionSnapshot(Id, view.HistoryRevision, true, false, unsettled, stopping,
-        null, null, [], ContextUsage: view.ContextUsage);
+        null, null, [], WorkingTime: view.WorkingTime, ContextUsage: view.ContextUsage);
     SessionSnapshot current = status.WithLiveState(stored, IsAcceptingWork, CurrentExecution);
     return view with {
       AdmissionFenced = current.AdmissionFenced,
+      WorkingTime = current.WorkingTime,
       ContextUsage = !current.AdmissionFenced && !current.StopRequested
           && CurrentExecution is { IsCompacting: false, ContextEstimate.UsedTokens: long tokens }
           ? new(tokens, SessionContextUsageSource.Estimated) : view.ContextUsage

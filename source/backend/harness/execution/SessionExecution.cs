@@ -60,7 +60,7 @@ internal sealed class SessionExecution : IDisposable {
     this.remoteMcpTools = remoteMcpTools;
     maxRemoteToolCount = Math.Max(0, 128 - tools.Count);
     pending = pendingToolCalls ?? new PendingToolCalls();
-    WorkingTime = session.Kind == SessionKind.Primary ? new(TimeProvider.System, session.HintWorkingTimeChanged) : null;
+    WorkingTime = new(TimeProvider.System, session.HintWorkingTimeChanged);
     toolExecution = new SessionToolExecution(session, recorder, tools, pending, selection.SupportsImages,
         toolCatalog, WorkingTime, stop.Token);
     if (tools.OfType<AnswerAgentTool>().SingleOrDefault() is { } answerTool)

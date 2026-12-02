@@ -4,7 +4,7 @@ using Urd.Core.Execution;
 namespace Urd.Core.Sessions;
 
 // Projects guarded session state without owning admission or execution decisions.
-internal sealed class SessionStatus(long historyRevision, SessionKind kind) {
+internal sealed class SessionStatus(long historyRevision) {
   private bool hasUnownedExecution;
   private bool historyRevisionChanged;
   private SessionExecutionResult? lastSettlement;
@@ -43,11 +43,11 @@ internal sealed class SessionStatus(long historyRevision, SessionKind kind) {
     };
   }
 
-  private SessionWorkingTime? ReadWorkingTime(SessionWorkingTime? stored, SessionExecutionDriver? owner) {
+  private static SessionWorkingTime? ReadWorkingTime(SessionWorkingTime? stored, SessionExecutionDriver? owner) {
     if (owner?.WorkingTime is { } timing)
       return timing.Overlay(stored);
-    // The durable lifecycle anchor is not evidence of a live primary interval.
-    return kind == SessionKind.Primary && stored is { StartedAt: not null } ? stored with { StartedAt = null } : stored;
+    // The durable lifecycle anchor is not evidence of a live working interval.
+    return stored is { StartedAt: not null } ? stored with { StartedAt = null } : stored;
   }
 
   internal string CurrentStatus(SessionSnapshot stored, bool acceptingUserMessages, bool needsAttention, SessionExecutionDriver? execution) {

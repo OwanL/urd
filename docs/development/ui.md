@@ -226,19 +226,21 @@ Working time appears before cost and context on the right once work starts. It s
 one minute, whole minutes below one hour, then hours and minutes, always rounded down. It survives
 reload and history edits; interrupted runs have unknown duration, displayed as a lower bound rather
 than counting host downtime. Only the visible working chat ticks locally.
-Its on-demand popover uses a monochrome distribution strip and one-column category totals. Zero-time
-categories are omitted; positive durations below one minute display `<1m` in the summary. Model,
-Tools, Background wait and Retry wait can reveal a nested breakdown using the same strip and list,
-with finer duration precision. Other covers measured preparation and cleanup; known legacy time
-without attribution remains Unclassified. An unknown interruption duration is not assigned a
-fictitious amount. Model phases describe observed provider output, not hidden computation.
+Its on-demand popover uses a colour-coded distribution strip and one-column category totals.
+Zero-time categories are omitted; positive durations below one minute display `<1m` in the summary.
+Model, Tools, Background wait and Retry wait can reveal a nested breakdown with finer duration
+precision. Agent overhead covers measured preparation and cleanup. An unknown interruption duration
+is not assigned a fictitious amount. Model phases describe observed provider output, not hidden computation.
 Nested detail supports hover, focus and deliberate click/tap activation without changing selection.
 It opens beside the summary when space permits. Narrow layouts require deliberate activation and
 show a detail view with Back; Escape dismisses the detail before its parent. Overlapping tool time
-counts once, and background wait measures only time spent blocking the main agent, not background
+counts once per agent, and background wait measures only time spent blocking that agent, not background
 calls' whole lifetimes. Direct human-answer waits are excluded from measured primary time; a parent
-blocked on a subagent still counts that delegation as tool wait. The backend owns attribution;
-legacy and subagent aggregates without it remain Unclassified rather than being reconstructed.
+blocked on a subagent still counts that delegation as tool wait. The backend owns attribution; legacy
+time without measured phases shows as **Breakdown unavailable** rather than being reconstructed. Each child records
+its own phases. The parent popover loads their combined Agent time on demand, separately
+from Wall time: concurrent descendants can each contribute, and their time is not added
+to the headline.
 Busy tabs replace Close with a pulsing activity dot and ignore Delete. A background completion
 gets a checkmark until opened; hovering or focusing a completed tab reveals Close. Disconnected updates
 do not create false completion markers or add tab icons. Completion markers last for this page lifetime.

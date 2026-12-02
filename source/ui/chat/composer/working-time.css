@@ -13,10 +13,18 @@
 
 .working-time-popover {
   width: 288px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
 }
 
 .working-time-detail {
   width: var(--working-time-detail-width);
+}
+
+.working-time-agent-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .working-time-heading {

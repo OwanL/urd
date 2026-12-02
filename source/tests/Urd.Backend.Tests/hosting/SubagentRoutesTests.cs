@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Execution;
+using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Xunit;
 using static Urd.Backend.Tests.Support.HttpTest;
@@ -148,6 +150,61 @@ public sealed class SubagentRoutesTests {
     JsonElement unpricedTotal = unpricedBody.RootElement.GetProperty("cost").GetProperty("total");
     Assert.Equal(JsonValueKind.Null, unpricedTotal.GetProperty("usd").ValueKind);
     Assert.True(unpricedTotal.GetProperty("partial").GetBoolean());
+  }
+
+  [Fact]
+  public async Task AgentTimeSumsOnlyDescendantsAndPreservesLegacyTime() {
+    using var database = new TemporaryDatabase();
+    Guid root = Guid.NewGuid();
+    Guid unrelated = Guid.NewGuid();
+    Guid child = Guid.NewGuid();
+    Guid nested = Guid.NewGuid();
+    Guid legacy = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(root);
+      store.Sessions.CreatePrimary(unrelated);
+      store.Sessions.CreateSubagent(child, root, "child");
+      store.Sessions.CreateSubagent(nested, child, "nested");
+      store.Sessions.CreateSubagent(legacy, root, "legacy");
+      SaveTime(root, null, 160);
+      SaveTime(child, root, 120);
+      SaveTime(nested, child, 180);
+      database.Execute($"UPDATE sessions SET completed_working_ms = 60, working_time_incomplete = 1 WHERE session_id = '{legacy:D}';");
+
+      void SaveTime(Guid session, Guid? parent, long milliseconds) {
+        Guid run = Guid.NewGuid();
+        var input = new UserMessageSubmission(Guid.NewGuid(), 0, "working-time fixture", TestLlmSelection.Default);
+        Assert.Equal(run, store.UserMessages.Submit(session, 0, input, accepting: true, run,
+            provenance: parent is null ? InputProvenance.Human : InputProvenance.AgentAssignment,
+            senderSessionId: parent).Receipt.ExecutionId);
+        store.Executions.RequestStop(session, run, ownsExecution: true);
+        var time = new WorkingTimeCheckpoint(milliseconds, [new(SessionWorkingTimeCategory.Model, "reasoning", null, milliseconds)]);
+        Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled, canStartQueuedInput: false, time).Result);
+      }
+    }
+
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+    using HttpResponseMessage response = await Read(root);
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    AssertPrivateResponse(response);
+    using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    Assert.Equal(360, body.RootElement.GetProperty("completedMilliseconds").GetInt64());
+    Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("startedAt").ValueKind);
+    Assert.True(body.RootElement.GetProperty("hasUnknownDuration").GetBoolean());
+    var buckets = body.RootElement.GetProperty("breakdown").GetProperty("completed").EnumerateArray()
+        .ToDictionary(bucket => bucket.GetProperty("category").GetString()!, bucket => bucket.GetProperty("milliseconds").GetInt64());
+    Assert.Equal(2, buckets.Count);
+    Assert.Equal(300, buckets["model"]);
+    Assert.Equal(60, buckets["unattributed"]);
+
+    using HttpResponseMessage empty = await Read(unrelated);
+    Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+    Assert.Equal("null", await empty.Content.ReadAsStringAsync());
+    using HttpResponseMessage nonprimary = await Read(child);
+    Assert.Equal(HttpStatusCode.NotFound, nonprimary.StatusCode);
+
+    Task<HttpResponseMessage> Read(Guid session) => RequestAsync(server.Client, HttpMethod.Get, $"/api/sessions/{session:D}/agent-time");
   }
 
   private static string PathFor(Guid parentId, Guid requestId, string callId) =>

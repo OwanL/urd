@@ -2,7 +2,8 @@ import { useEffect, useState } from "preact/hooks";
 import { HoverPopover } from "../../controls/HoverPopover.tsx";
 import type { SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
 import { formatWorkingTime, workingMilliseconds } from "./SessionWorkingTime.ts";
-import { WorkingTimeDetails } from "./WorkingTimeDetails.tsx";
+import type { SessionClient } from "../../sessions/SessionClient.ts";
+import { WorkingTimePopover } from "./WorkingTimePopover.tsx";
 import "./working-time.css";
 
 export function WorkingTimeControl({
@@ -10,11 +11,17 @@ export function WorkingTimeControl({
   active,
   fenced,
   visible,
+  agentTimeClient,
+  sessionId,
+  busy = false,
 }: {
   time: SessionWorkingTime | null;
   active: boolean;
   fenced: boolean;
   visible: boolean;
+  agentTimeClient?: SessionClient | undefined;
+  sessionId?: string | undefined;
+  busy?: boolean;
 }) {
   const [now, setNow] = useState(Date.now);
   const startedAt = time?.startedAt;
@@ -43,7 +50,10 @@ export function WorkingTimeControl({
         placement="above-end"
         enabled={visible}
         content={
-          <WorkingTimeDetails
+          <WorkingTimePopover
+            client={agentTimeClient}
+            sessionId={sessionId}
+            busy={busy}
             time={time}
             value={value}
             total={total}

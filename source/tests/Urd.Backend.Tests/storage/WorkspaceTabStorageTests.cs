@@ -54,6 +54,7 @@ public sealed class WorkspaceTabStorageTests {
     Guid session = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
+    database.RemoveFoldSchema();
     database.Execute("""
       ALTER TABLE preferences DROP COLUMN hidden_models_json;
       ALTER TABLE preferences DROP COLUMN ui_preferences_json;
@@ -67,6 +68,7 @@ public sealed class WorkspaceTabStorageTests {
       DROP TABLE execution_pauses;
       DROP TABLE workspace_tabs;
       DROP TABLE workspace_tab_revision;
+      DROP INDEX execution_messages_run_history_order;
       CREATE VIEW workspace_tabs AS SELECT 1;
       PRAGMA user_version = 51;
       """); // raw-sql: recreate schema 51 with a migration conflict
@@ -76,6 +78,6 @@ public sealed class WorkspaceTabStorageTests {
     database.Execute("DROP VIEW workspace_tabs;"); // raw-sql: permit retry
     using UrdStore upgraded = UrdStore.Open(database.Path);
     Assert.Equal(new[] { session }, upgraded.WorkspaceTabs.Read().Tabs);
-    Assert.Equal(59L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
+    Assert.Equal(62L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
   }
 }

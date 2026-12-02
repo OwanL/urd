@@ -4,6 +4,7 @@ import {
   transcriptNavigationProfileVersion,
   type TranscriptNavigationStore,
 } from "../navigation/useTranscriptNavigation.ts";
+import { expandedWork } from "../ExpandedWork.ts";
 import { sameEntry } from "./TranscriptRows.ts";
 import type { TranscriptViewport } from "./TranscriptViewport.ts";
 
@@ -34,25 +35,37 @@ export function restoreInitialWindowAnchor(
   restoreAnchor: (anchor: TranscriptNavigationState["anchor"]) => void,
 ): void {
   const { state: saved, pixelReuse } = load(width).value;
+  const work = next.entries.find(
+    ({ position }) => next.target && sameEntry(position, next.target),
+  )?.work;
+  const closedOpener =
+    work?.first &&
+    work.executionId === saved?.anchor?.entry.executionId &&
+    !expandedWork(next.state.sessionId, next.state.historyRevision).includes(work.executionId);
   if (
     !saved ||
     saved.historyRevision !== next.state.historyRevision ||
     saved.followsLatest ||
     !saved.anchor ||
     !next.target ||
-    !sameEntry(saved.anchor.entry, next.target)
+    (!closedOpener && !sameEntry(saved.anchor.entry, next.target))
   ) {
     model.jumpToLatest();
     return;
   }
-  const viewportOffset = pixelReuse ? saved.anchor.viewportOffset : 0;
+  const hidden =
+    closedOpener &&
+    (saved.anchor.sourceCursor !== null || !sameEntry(saved.anchor.entry, next.target));
+  const viewportOffset = pixelReuse && !hidden ? saved.anchor.viewportOffset : 0;
   if (
     model.jumpToAnchor({
       entry: next.target,
       rank: next.target.rank,
-      sourceCursor: saved.anchor.sourceCursor,
+      sourceCursor: hidden ? null : saved.anchor.sourceCursor,
       viewportOffset,
     })
   )
-    restoreAnchor(saved.anchor.sourceCursor ? { ...saved.anchor, viewportOffset } : null);
+    restoreAnchor(
+      !hidden && saved.anchor.sourceCursor ? { ...saved.anchor, viewportOffset } : null,
+    );
 }

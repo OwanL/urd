@@ -2,6 +2,7 @@ import type {
   TranscriptEntryDescriptor,
   TranscriptEntryRef,
   TranscriptPositionWindow,
+  TranscriptWork,
   ToolCallLabel,
 } from "../../../sessions/transcript/Messages.ts";
 import { toolCallLabel } from "../tool-calls/ToolRowPresentation.ts";
@@ -16,6 +17,7 @@ export interface PositionedRow {
   readonly rank: number;
   readonly toolLabel: ToolCallLabel | null;
   readonly subagent: SubagentRowPresentation | undefined;
+  readonly work?: TranscriptWork;
 }
 
 export function entryKey(entry: TranscriptEntryRef): string {
@@ -32,16 +34,16 @@ export function sameEntry(left: TranscriptEntryRef, right: TranscriptEntryRef): 
 }
 
 export function positionedRows(window: TranscriptPositionWindow): PositionedRow[] {
-  const ranked = window.entries.map(({ descriptor, position }) => ({
+  const ranked = window.entries.map(({ descriptor, position, work }) => ({
     descriptor,
     rank: position.rank,
+    ...(work && { work }),
   }));
   const subagents = subagentPresentation(ranked);
-  return ranked.map(({ descriptor, rank }) => ({
-    descriptor,
-    rank,
-    toolLabel: descriptor.tool ? toolCallLabel(descriptor.tool, window.toolLabels) : null,
-    subagent: subagents.get(rank),
+  return ranked.map((row) => ({
+    ...row,
+    toolLabel: row.descriptor.tool ? toolCallLabel(row.descriptor.tool, window.toolLabels) : null,
+    subagent: subagents.get(row.rank),
   }));
 }
 

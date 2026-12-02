@@ -70,8 +70,8 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
       INSERT INTO execution_runs (
           session_id, run_id, history_revision, kind, llm_selection_json,
           continuation_expected_history_revision, continuation_expected_last_execution_id,
-          continuation_omitted_request_id, working_started_at)
-      VALUES ($session, $operation, $revision, $kind, $selection, $expectedRevision, $expectedLast, $omitted, $started);
+          continuation_omitted_request_id, working_started_at, working_ms)
+      VALUES ($session, $operation, $revision, $kind, $selection, $expectedRevision, $expectedLast, $omitted, $started, 0);
       """, ("$session", sessionId), ("$operation", submission.OperationId),
         ("$revision", submission.ExpectedHistoryRevision), ("$kind", (int)ExecutionRunKind.Continuation),
         ("$selection", LlmSelectionJson.Write(submission.LlmSelection)),

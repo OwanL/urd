@@ -143,12 +143,22 @@ export interface TranscriptTailExtent {
   readonly weight: number;
 }
 
+// A settled work interval. Its opener keeps the identity of the first native row.
+export interface TranscriptWork {
+  readonly executionId: string;
+  readonly firstEntry: TranscriptEntryRef;
+  readonly first: boolean;
+  readonly workingMs: number | null;
+}
+
 export interface TranscriptPositionedEntry {
   readonly descriptor: TranscriptEntryDescriptor;
   readonly position: TranscriptPosition;
+  readonly work?: TranscriptWork | null;
 }
 
 export interface TranscriptPositionWindow {
+  readonly workVersion?: number | null;
   readonly state: TranscriptPositionSummary;
   readonly target: TranscriptPosition | null;
   readonly entries: readonly TranscriptPositionedEntry[];

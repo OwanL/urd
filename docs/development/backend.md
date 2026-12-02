@@ -6,6 +6,27 @@ Core is an ASP.NET-free .NET library. The [server](server.md) composes it with S
 
 `UrdStore` owns the shared SQLite database. `DatabaseSchema` defines the current schema; schema 36 is the durable-data baseline, including development builds. Fresh/version-0 databases create current tables and indexes transactionally and start setup incomplete. Schema 36 profiles upgrade with setup complete. Every later durable schema change must bump the version and register a migration from the previous supported version. `DatabaseMigrations` applies required steps and the version change together in one startup transaction before using data. Steps must not manage transactions, change the version themselves or modify sidecar files. Failed upgrades must leave prior data recoverable; unsupported or newer versions are refused, never reset or downgraded. Verify upgrades and failure recovery with owned test profiles, not live data.
 
+Schema 62 indexes the all-closed transcript fold baseline by rank and weight. Each row stores the
+closed start coordinates and that fold's rank and weight reductions; cumulative preceding
+reductions map raw positions to closed positions. Migration backfills with a partitioned window,
+settlement appends from the indexed predecessor, and an unexpected middle settlement rebuilds
+only that session. History edits rebuild the baseline after raw positions in the same transaction.
+Fold deletion cascades to the baseline.
+
+On a synthetic chat with 10,000 completed tool turns, a warm midpoint lookup including its
+60 descriptors fell from 39 ms to 1.7 ms with all turns closed, and from 41 ms to 2.3 ms
+with three open (medians of 12 reads per build). Exact-entry reads showed similar times.
+The reader still has to resolve explicitly opened turns: with 1,000 open, the midpoint lookup
+took 23 ms. The schema 61→62 upgrade added 1.6 MiB to this fixture. These are local store
+measurements, not browser render times or latency targets.
+
+Schema 61 adds settled transcript fold bounds and nullable per-run working milliseconds. Bounds
+reference the first work entry and the exclusive final-answer entry in the current revision.
+Eligible old runs are backfilled without guessing their duration. New runs accumulate known
+working time at the same checkpoints as the session; a missing interval leaves the run unknown.
+
+Schema 60 indexes non-compaction transcript entries by run. Response-header lookups no longer search earlier runs in the same chat.
+
 Schema 59 adds nullable `ui_preferences_json` to `preferences` for motion and attention sounds.
 The migration leaves both settings at their defaults.
 

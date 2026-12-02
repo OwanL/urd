@@ -25,6 +25,12 @@ internal sealed class TranscriptHistoryReader(Database database, PrepassDetailsR
     return CreatePage(history, sessionId, query, rows, anchor);
   }
 
+  internal TranscriptHistoryPage ReadSelected(SqliteTransaction transaction, Guid sessionId, long revision,
+      IReadOnlyList<long> ordinals, bool hasBefore, bool hasAfter) {
+    var history = new TranscriptHistoryStorage(database, prepassDetails, transaction, sessionId, revision);
+    return Describe(history, sessionId, revision, history.Selected(ordinals), hasBefore, hasAfter);
+  }
+
   private static List<TranscriptHistoryRow> Around(TranscriptHistoryStorage history, long anchor) {
     List<TranscriptHistoryRow> before = history.Before(anchor, PageSize / 2 - 1);
     List<TranscriptHistoryRow> after = history.StartingAt(anchor, PageSize - before.Count);
@@ -40,16 +46,21 @@ internal sealed class TranscriptHistoryReader(Database database, PrepassDetailsR
     long first = rows.Count == 0 ? anchor : rows[0].Ordinal;
     long last = rows.Count == 0 ? anchor : rows[^1].Ordinal;
     (bool hasBefore, bool hasAfter) = history.Neighbors(first, last);
-    Dictionary<long, IReadOnlyList<PrepassSummary>> preparation = history.BoundaryPrepassSummaries(rows);
     // An empty strict-neighbor page still has its anchor on the opposite side.
     if (rows.Count == 0 && query.Anchor is not null) {
       hasBefore |= query.Mode == TranscriptHistoryMode.After;
       hasAfter |= query.Mode == TranscriptHistoryMode.Before;
     }
+    return Describe(history, sessionId, query.ExpectedHistoryRevision, rows, hasBefore, hasAfter);
+  }
+
+  private static TranscriptHistoryPage Describe(TranscriptHistoryStorage history, Guid sessionId, long revision,
+      List<TranscriptHistoryRow> rows, bool hasBefore, bool hasAfter) {
+    Dictionary<long, IReadOnlyList<PrepassSummary>> preparation = history.BoundaryPrepassSummaries(rows);
     var settlements = rows.Where(row => row.Settlement is not null)
         .Select(row => new SessionExecutionResult(row.Descriptor.Entry.ExecutionId, row.Settlement!.Value, row.Error))
         .DistinctBy(result => result.ExecutionId).ToArray();
-    return new(sessionId, query.ExpectedHistoryRevision, rows.Select(row => preparation.TryGetValue(row.Ordinal,
+    return new(sessionId, revision, rows.Select(row => preparation.TryGetValue(row.Ordinal,
         out IReadOnlyList<PrepassSummary>? summaries) ? row.Descriptor with { Preparation = summaries }
         : row.Descriptor).ToArray(), hasBefore, hasAfter, settlements);
   }

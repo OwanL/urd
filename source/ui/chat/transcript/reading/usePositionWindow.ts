@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
-import type { TranscriptPositionWindow } from "../../../sessions/transcript/Messages.ts";
+import type {
+  TranscriptEntryRef,
+  TranscriptPositionWindow,
+} from "../../../sessions/transcript/Messages.ts";
 import type { TranscriptNavigationStore } from "../navigation/useTranscriptNavigation.ts";
 import { windowCoversFraction } from "../viewport/TranscriptRows.ts";
 import { layoutProfile } from "../viewport/TranscriptScrollLayout.ts";
@@ -23,6 +26,7 @@ interface PositionWindowOptions {
   hasWindow: boolean;
   store: TranscriptNavigationStore;
   getReadFraction: (fallbackWithoutScrollport?: number) => number | null;
+  getRefreshAnchor: () => TranscriptEntryRef | null;
   setWindow: (
     next: TranscriptPositionWindow,
     seekFraction: number,
@@ -32,6 +36,7 @@ interface PositionWindowOptions {
     transcriptRemoval: { readonly boot: string; readonly version: number } | null,
   ) => void;
   onSuspended: () => void;
+  onReadFailed?: (revision: number) => void;
 }
 
 // Owns reads and their lifecycle; the viewport applies each accepted window to its model.
@@ -47,8 +52,10 @@ export function usePositionWindow({
   hasWindow,
   store,
   getReadFraction,
+  getRefreshAnchor,
   setWindow,
   onSuspended,
+  onReadFailed,
 }: PositionWindowOptions) {
   const positionReader = useMemo(
     () => new TranscriptPositionReader(client, sessionId),
@@ -57,7 +64,9 @@ export function usePositionWindow({
   const [readEpoch, setReadEpoch] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const loadWindowRef = useRef<(fraction: number) => Promise<void>>(async () => {});
+  const loadWindowRef = useRef<
+    (fraction: number, anchor?: TranscriptEntryRef | null) => Promise<void>
+  >(async () => {});
   const suspended = useRef(false);
   const initialized = useRef(false);
   const seekTimer = useRef<number | null>(null);
@@ -114,8 +123,8 @@ export function usePositionWindow({
       setReadEpoch((epoch) => epoch + 1);
       return;
     }
-    void loadWindowRef.current(fraction);
-  }, [getReadFraction]);
+    void loadWindowRef.current(fraction, getRefreshAnchor());
+  }, [getReadFraction, getRefreshAnchor]);
 
   const canPublish = useCallback(
     (read: Promise<TranscriptPositionWindow | null>, revision: number) =>
@@ -163,7 +172,10 @@ export function usePositionWindow({
           );
         initialized.current = true;
       } catch (cause) {
-        if (canPublish(read, revision)) failRead(cause);
+        if (canPublish(read, revision)) {
+          onReadFailed?.(revision);
+          failRead(cause);
+        }
       } finally {
         if (activeRead.current === read) activeRead.current = null;
         if (canPublish(read, revision) && pendingSeek.current) {
@@ -182,6 +194,7 @@ export function usePositionWindow({
       clearSeekTimer,
       failRead,
       finishRead,
+      onReadFailed,
       positionReader,
       root,
       scheduleSeek,
@@ -189,11 +202,15 @@ export function usePositionWindow({
     ],
   );
   const loadWindow = useCallback(
-    async (fraction: number) => {
+    async (fraction: number, anchor?: TranscriptEntryRef | null) => {
       const revision = latest.current.historyRevision;
       if (revision === null) return;
       desiredFraction.current = fraction;
-      await readWindow({ kind: "fraction", historyRevision: revision, fraction }, fraction);
+      const target: TranscriptPositionTarget =
+        anchor?.historyRevision === revision
+          ? { kind: "persisted-entry", entry: anchor }
+          : { kind: "fraction", historyRevision: revision, fraction };
+      await readWindow(target, fraction);
     },
     [readWindow],
   );
@@ -252,10 +269,11 @@ export function usePositionWindow({
     )
       return;
     const fraction = getReadFraction();
-    if (fraction !== null) void loadWindow(fraction);
+    if (fraction !== null) void loadWindow(fraction, getRefreshAnchor());
   }, [
     documentInactive,
     getReadFraction,
+    getRefreshAnchor,
     hasWindow,
     historyRevision,
     loadWindow,
@@ -284,7 +302,7 @@ export function usePositionWindow({
   return {
     loading,
     error,
-    retry: () => void loadWindow(desiredFraction.current),
+    retry: () => void loadWindow(desiredFraction.current, getRefreshAnchor()),
     loadWindow,
     updateSeek,
     suspend,

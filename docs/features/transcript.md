@@ -20,6 +20,15 @@ intermediate formatting; the latest consistent formatted view remains readable w
 new one is pending. These limits bound specific accounted resources, not process memory or
 transient parse cost.
 
+A completed run with tool work before its final answer has an inline **Worked for …**
+button. It starts closed; opening it shows the original transcript rows in order, above
+that answer. Long work uses the conversation scrollbar. The button remains reachable
+while scrolling through the work. Hovering the button or a folded-work tool icon does
+not open details; click or use Enter/Space to inspect. Choices last for this page,
+including switching away from and back to a chat. The label is **Finished work** if
+no reliable duration was recorded. Active runs, failed or cancelled runs, and answers
+without tool work do not acquire a disclosure.
+
 A historical normal-startup check used isolated data and exercised formatted streaming,
 selection, tab return, reload and resize. Earlier synthetic and frozen Workspace probes
 covered indexed 100k-entry seeks, source restoration and retained-tab reflow. They are

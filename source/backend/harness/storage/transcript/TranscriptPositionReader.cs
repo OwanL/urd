@@ -7,6 +7,8 @@ namespace Urd.Core.Storage;
 // Each entry costs 256 units; text adds its exact UTF-8 byte count. Tools stay compact,
 // independent of argument/result size. Streaming adds bytes only to the active tail.
 internal sealed class TranscriptPositionReader(Database database, TranscriptHistoryReader history) {
+  private readonly FoldedTranscriptPositionReader folded = new(database, history);
+
   internal const string LocateSql = """
     SELECT p.rank, p.weight, p.prefix_weight, m.run_id, m.message_id, p.kind
     FROM transcript_positions p JOIN execution_messages m ON m.ordinal = p.entry_ordinal
@@ -66,12 +68,17 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
     });
   }
 
-  internal TranscriptPositionWindow LocateFraction(Guid sessionId, long expectedHistoryRevision, double fraction) {
+  internal TranscriptPositionWindow LocateFraction(Guid sessionId, long expectedHistoryRevision, double fraction,
+      IReadOnlySet<Guid>? openWork = null) {
     Validate(sessionId, expectedHistoryRevision);
     if (!double.IsFinite(fraction) || fraction is < 0 or > 1)
       throw new ArgumentOutOfRangeException(nameof(fraction));
     return database.Read(transaction => {
       TranscriptPositionState state = State(transaction, sessionId, expectedHistoryRevision);
+      long? workVersion = openWork is null ? null : folded.Version(transaction, state);
+      if (workVersion is > 0 && openWork is not null)
+        return folded.Read(transaction, state, workVersion.Value, openWork, fraction);
+
       long offset = 0;
       if (state.EntryCount != 0 && fraction > 0) {
         if (fraction >= 1)
@@ -79,7 +86,7 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
         else
           offset = (long)Math.Floor(fraction * state.TotalWeight);
       }
-      return Locate(transaction, state, offset);
+      return Locate(transaction, state, offset) with { WorkVersion = workVersion };
     });
   }
 
@@ -106,13 +113,14 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
 
   // Exact identity resolution, state, weights and descriptors share one read snapshot.
   internal TranscriptPositionWindow LocateEntry(Guid sessionId, long expectedHistoryRevision,
-      TranscriptEntryRef entry) {
+      TranscriptEntryRef entry, IReadOnlySet<Guid>? openWork = null) {
     Validate(sessionId, expectedHistoryRevision);
     ArgumentNullException.ThrowIfNull(entry);
     if (entry.ExecutionId == Guid.Empty || entry.EntryId == Guid.Empty || !Enum.IsDefined(entry.Kind)
         || entry.HistoryRevision != expectedHistoryRevision)
       throw new ArgumentException("Transcript positioning requires an exact entry in the expected revision.", nameof(entry));
-    return LocateEntry(sessionId, expectedHistoryRevision, entry, "The entry does not belong to this session history.");
+    return LocateEntry(sessionId, expectedHistoryRevision, entry,
+        "The entry does not belong to this session history.", openWork);
   }
 
   // For formatting, read only the requested text extent and its authoritative byte weight.
@@ -146,14 +154,17 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
   }
 
   private TranscriptPositionWindow LocateEntry(Guid sessionId, long expectedHistoryRevision,
-      TranscriptEntryRef entry, string missingEntryMessage) => database.Read(transaction => {
+      TranscriptEntryRef entry, string missingEntryMessage, IReadOnlySet<Guid>? openWork = null) => database.Read(transaction => {
     TranscriptPositionState state = State(transaction, sessionId, expectedHistoryRevision);
     TranscriptPosition target = database.QuerySingleOrDefault(transaction, AnchorSql,
         row => Position(row, state.HistoryRevision),
         ("$run", entry.ExecutionId), ("$kind", (int)entry.Kind), ("$entry", entry.EntryId),
         ("$session", sessionId), ("$revision", state.HistoryRevision))
         ?? throw new KeyNotFoundException(missingEntryMessage);
-    return Around(transaction, state, target);
+    long? workVersion = openWork is null ? null : folded.Version(transaction, state);
+    return workVersion is > 0 && openWork is not null
+        ? folded.Read(transaction, state, workVersion.Value, openWork, fraction: 0, exact: target)
+        : Around(transaction, state, target) with { WorkVersion = workVersion };
   });
 
   private TranscriptPositionWindow Locate(SqliteTransaction transaction, TranscriptPositionState state, long weightOffset) {
@@ -204,7 +215,7 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
     return state;
   }
 
-  private static TranscriptPosition Position(SqliteDataReader reader, long revision) => new(
+  internal static TranscriptPosition Position(SqliteDataReader reader, long revision) => new(
       new(reader.Guid("run_id"), reader.Guid("message_id"), (TranscriptEntryKind)reader.Int("kind"), revision),
       reader.Long("rank"), reader.Long("weight"), reader.Long("prefix_weight"));
 

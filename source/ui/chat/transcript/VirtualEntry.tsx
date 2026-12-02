@@ -4,12 +4,14 @@ import type { MarkdownSavedSourcePosition } from "../../markdown-rendering/Markd
 import type {
   TranscriptEntryDescriptor,
   ToolCallLabel,
+  TranscriptWork,
 } from "../../sessions/transcript/Messages.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import { entryKey } from "./viewport/TranscriptRows.ts";
 import { EditableMessage } from "../message-editing/EditableMessage.tsx";
 import { TranscriptUserImages, transcriptMessageContent } from "./TranscriptUserImages.tsx";
 import { CompactionMarker } from "./CompactionMarker.tsx";
+import { WorkDisclosure } from "./WorkDisclosure.tsx";
 import type { TranscriptDisplay } from "./TranscriptDisplay.ts";
 import {
   AgentQuestionExchange,
@@ -44,6 +46,11 @@ function EntryRow({
   paused,
   saved,
   statusContext,
+  work,
+  workOpen,
+  workPending,
+  workPinned,
+  onToggleWork,
   onMeasure,
   onSourceCapture,
   onSourceRestore,
@@ -59,6 +66,11 @@ function EntryRow({
   paused: boolean;
   saved: MarkdownSavedSourcePosition | undefined;
   statusContext: ResponseStatusContext;
+  work?: TranscriptWork;
+  workOpen?: boolean;
+  workPending?: boolean | undefined;
+  workPinned?: boolean | undefined;
+  onToggleWork?: (executionId: string, trigger: HTMLButtonElement) => void;
   onMeasure: (descriptor: TranscriptEntryDescriptor, rank: number, height: number) => void;
   onSourceCapture: (
     key: string,
@@ -140,7 +152,8 @@ function EntryRow({
   const agentExchange = descriptor && isAgentExchange(descriptor, toolLabel);
   const entryClass = [
     "transcript-entry",
-    subagent?.kind === "hidden" ? "transcript-subagent-hidden" : "",
+    subagent?.kind === "hidden" && !work?.first ? "transcript-subagent-hidden" : "",
+    work ? "transcript-work-entry" : "",
     subagent && subagent.kind !== "hidden" ? "transcript-subagent-entry" : "",
     draftRow || (descriptor?.tool && !agentExchange && !subagent) ? "transcript-tool-entry" : "",
     draftRow ? "transcript-entry-draft" : "",
@@ -157,7 +170,7 @@ function EntryRow({
       statusContext,
       descriptor.entry.historyRevision,
     );
-  const toolRowProps = { root, paused, motion, enter };
+  const toolRowProps = { root, paused, motion: work ? false : motion, enter: work ? false : enter };
   const content = draftRow ? (
     draftRow.draft.name === "subagent" ? (
       <div class="subagent-row">
@@ -220,6 +233,20 @@ function EntryRow({
   ) : (
     <div class={`message message-${descriptor.entry.kind === "user" ? "user" : "assistant"}`} />
   );
+  const nativeContent =
+    draftRow || (descriptor.tool && subagent?.kind !== "hidden") ? (
+      <ToolCallMotion
+        key="tool"
+        motion={work ? false : motion}
+        enter={work ? false : enter}
+        preview={draftRow?.draft.state === "drafting" ? draftRow.presentation.preview : null}
+        continueBatch={draftRow?.batchedWithNext ?? false}
+      >
+        {content}
+      </ToolCallMotion>
+    ) : (
+      content
+    );
   return (
     <div
       ref={row}
@@ -229,21 +256,30 @@ function EntryRow({
       data-entry-rank={rank}
       style={top === undefined ? undefined : { top: `${top}px` }}
     >
-      {status?.before}
-      {draftRow || (descriptor.tool && subagent?.kind !== "hidden") ? (
-        <ToolCallMotion
-          key="tool"
-          motion={motion}
-          enter={enter}
-          preview={draftRow?.draft.state === "drafting" ? draftRow.presentation.preview : null}
-          continueBatch={draftRow?.batchedWithNext ?? false}
-        >
-          {content}
-        </ToolCallMotion>
-      ) : (
-        content
+      {(!work || work.first) && status?.before}
+      {work?.first && (
+        <WorkDisclosure
+          work={work}
+          open={workOpen ?? false}
+          pending={workPending}
+          placeholder={workPinned}
+          onToggle={onToggleWork}
+        />
       )}
-      {status?.after}
+      {work ? (
+        workOpen && (
+          <div class="transcript-work-content">
+            {!work.first && status?.before}
+            {nativeContent}
+            {status?.after}
+          </div>
+        )
+      ) : (
+        <>
+          {nativeContent}
+          {status?.after}
+        </>
+      )}
     </div>
   );
 }

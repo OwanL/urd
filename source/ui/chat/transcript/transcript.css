@@ -44,6 +44,24 @@
   margin-bottom: 0;
 }
 
+.transcript-pinned-work {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.transcript-pinned-work > div {
+  position: sticky;
+  top: 0;
+  display: flow-root;
+  background: var(--transcript-surface, #050505);
+}
+
+.transcript-pinned-work button {
+  pointer-events: auto;
+}
+
 .transcript-tail {
   display: flow-root;
 }

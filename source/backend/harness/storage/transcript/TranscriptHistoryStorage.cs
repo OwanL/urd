@@ -26,16 +26,32 @@ internal sealed class TranscriptHistoryStorage(
     ORDER BY ordinal LIMIT 1;
     """;
 
+  private const string MessageColumns = """
+    ordinal, session_id, history_revision, run_id, role, message_id, request_id,
+    first_chunk_index, end_chunk_index, created_at, call_id, tool_name, input_id
+    """;
+
   // Select identities before joining metadata; never select body columns.
   internal static string WindowSql(bool ascending) => $$"""
     WITH window AS (
-        SELECT ordinal, session_id, history_revision, run_id, role, message_id, request_id,
-            first_chunk_index, end_chunk_index, created_at, call_id, tool_name, input_id
-        FROM execution_messages
+        SELECT {{MessageColumns}} FROM execution_messages
         WHERE session_id = $session AND history_revision = $revision
             AND ordinal {{(ascending ? ">=" : "<=")}} $boundary
         ORDER BY ordinal {{(ascending ? "ASC" : "DESC")}} LIMIT $limit
     )
+    {{DescriptorSql(ascending)}}
+    """;
+
+  private static readonly string SelectedSql = $"""
+    WITH window AS (
+        SELECT {MessageColumns} FROM json_each($ordinals) keys
+        CROSS JOIN execution_messages m ON m.ordinal = keys.value
+        WHERE m.session_id = $session AND m.history_revision = $revision
+    )
+    {DescriptorSql(ascending: true)}
+    """;
+
+  private static string DescriptorSql(bool ascending) => $$"""
     SELECT m.ordinal, m.run_id, m.role, m.message_id, m.created_at,
         m.request_id, m.first_chunk_index, m.end_chunk_index,
         q.next_chunk_index, q.response_final, q.outcome AS request_outcome,
@@ -164,14 +180,21 @@ internal sealed class TranscriptHistoryStorage(
     return anchored;
   }
 
-  private List<TranscriptHistoryRow> Window(long boundary, bool ascending, int count) {
+  internal List<TranscriptHistoryRow> Selected(IReadOnlyList<long> ordinals) => ReadRows(SelectedSql,
+      ("$session", sessionId), ("$revision", revision),
+      ("$ordinals", System.Text.Json.JsonSerializer.Serialize(ordinals)));
+
+  private List<TranscriptHistoryRow> Window(long boundary, bool ascending, int count) => ReadRows(WindowSql(ascending),
+      ("$session", sessionId), ("$revision", revision), ("$boundary", boundary), ("$limit", count));
+
+  private List<TranscriptHistoryRow> ReadRows(string sql, params (string Name, object? Value)[] parameters) {
     var imageIds = new Dictionary<long, IReadOnlyList<Guid>>();
-    List<TranscriptHistoryRow> rows = database.Query(transaction, WindowSql(ascending), reader => {
+    List<TranscriptHistoryRow> rows = database.Query(transaction, sql, reader => {
       TranscriptHistoryRow row = ReadRow(reader);
       if (UserImageIds.Read(reader.NullableString("image_ids_json")) is { Count: > 0 } ids)
         imageIds.Add(row.Ordinal, ids);
       return row;
-    }, ("$session", sessionId), ("$revision", revision), ("$boundary", boundary), ("$limit", count));
+    }, parameters);
     if (imageIds.Count == 0)
       return rows;
     for (int index = 0; index < rows.Count; index++) {

@@ -88,6 +88,13 @@ public sealed class SessionTranscript {
       long expectedHistoryRevision, double fraction, CancellationToken cancellation = default) =>
       ReadUnderLockAsync(() => store.Positions.LocateFraction(sessionId, expectedHistoryRevision, fraction), cancellation);
 
+  public Task<TranscriptPositionWindow> LocateFoldedPositionAsync(long expectedHistoryRevision, double fraction,
+      IReadOnlySet<Guid> openWork, CancellationToken cancellation = default) {
+    ArgumentNullException.ThrowIfNull(openWork);
+    return ReadUnderLockAsync(() => store.Positions.LocateFraction(sessionId, expectedHistoryRevision, fraction, openWork),
+        cancellation);
+  }
+
   public Task<TranscriptPromptPage> ReadPromptPageAsync(
       long expectedHistoryRevision, long? afterRank = null, int limit = 60,
       CancellationToken cancellation = default) =>
@@ -100,6 +107,13 @@ public sealed class SessionTranscript {
   public Task<TranscriptPositionWindow> ReadEntryPositionAsync(
       long expectedHistoryRevision, TranscriptEntryRef entry, CancellationToken cancellation = default) =>
       ReadUnderLockAsync(() => store.Positions.LocateEntry(sessionId, expectedHistoryRevision, entry), cancellation);
+
+  public Task<TranscriptPositionWindow> ReadFoldedEntryPositionAsync(long expectedHistoryRevision, TranscriptEntryRef entry,
+      IReadOnlySet<Guid> openWork, CancellationToken cancellation = default) {
+    ArgumentNullException.ThrowIfNull(openWork);
+    return ReadUnderLockAsync(() => store.Positions.LocateEntry(sessionId, expectedHistoryRevision, entry, openWork),
+        cancellation);
+  }
 
   internal Task<TranscriptPositionedText> ReadPositionedTextAsync(
       TranscriptEntryRef entry, CancellationToken cancellation) =>

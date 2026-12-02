@@ -10,6 +10,11 @@ internal static class StoredExecutions {
           Guid.Parse(row.GetString(2)), row.GetInt64(3) != 0,
           row.IsDBNull(4) ? null : (ExecutionOutcome)row.GetInt64(4)));
 
+  internal static long? ReadWorkingMilliseconds(TemporaryDatabase database, Guid runId) => database.ReadRows(
+      "SELECT run_id, working_ms FROM execution_runs;",
+      row => (RunId: Guid.Parse(row.GetString(0)), Milliseconds: row.IsDBNull(1) ? (long?)null : row.GetInt64(1)))
+        .Single(row => row.RunId == runId).Milliseconds;
+
   internal static List<StoredRequest> ReadRequests(TemporaryDatabase database) => database.ReadRows(
       "SELECT request_id, run_id, outcome, error FROM execution_requests ORDER BY run_id;",
       row => new StoredRequest(Guid.Parse(row.GetString(0)), Guid.Parse(row.GetString(1)),

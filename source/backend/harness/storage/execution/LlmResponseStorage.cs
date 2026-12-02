@@ -136,6 +136,7 @@ internal sealed class LlmResponseStorage(Database database) {
                 WHERE session_id = $session AND history_revision = $revision AND ordinal >= $ordinal)
         WHERE session_id = $session AND history_revision = $revision;
         """, ExecutionSql.Parameters(execution, ("$rank", start.Rank), ("$prefix", start.Prefix), ("$ordinal", start.Ordinal)));
+      TranscriptFoldPositions.RebuildAffected(database, transaction, execution.SessionId, execution.HistoryRevision, start.Ordinal);
     }
     if (removed > 0 || removedChunks > 0)
       database.Execute(transaction, "UPDATE sessions SET position_version = position_version + 1 WHERE session_id = $session;",

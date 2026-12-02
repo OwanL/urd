@@ -226,22 +226,22 @@ public sealed class TranscriptHistoryTests {
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptEntryRef anchor = Assert.Single(SeedUsers(database, session, 0, 1));
     var queries = new[] {
-      (Sql: TranscriptHistoryStorage.WindowSql(ascending: false), Parameters: new (string, object)[] {
+      (Sql: TranscriptHistoryStorage.WindowSql(ascending: false), ResponseHeaderLookup: true, Parameters: new (string, object)[] {
         ("$session", session), ("$revision", 0L), ("$boundary", long.MaxValue), ("$limit", 60)
       }),
-      (Sql: TranscriptHistoryStorage.WindowSql(ascending: true), Parameters: new (string, object)[] {
+      (Sql: TranscriptHistoryStorage.WindowSql(ascending: true), ResponseHeaderLookup: true, Parameters: new (string, object)[] {
         ("$session", session), ("$revision", 0L), ("$boundary", 1L), ("$limit", 60)
       }),
-      (Sql: TranscriptHistoryStorage.AnchorSql, Parameters: new (string, object)[] {
+      (Sql: TranscriptHistoryStorage.AnchorSql, ResponseHeaderLookup: false, Parameters: new (string, object)[] {
         ("$run", anchor.ExecutionId), ("$kind", (int)anchor.Kind), ("$entry", anchor.EntryId),
         ("$session", session), ("$revision", 0L)
       }),
-      (Sql: TranscriptHistoryStorage.LookaheadSql, Parameters: new (string, object)[] {
+      (Sql: TranscriptHistoryStorage.LookaheadSql, ResponseHeaderLookup: false, Parameters: new (string, object)[] {
         ("$session", session), ("$revision", 0L), ("$first", 1L), ("$last", 1L)
       })
     };
 
-    foreach ((string sql, (string Name, object Value)[] parameters) in queries) {
+    foreach ((string sql, bool responseHeaderLookup, (string Name, object Value)[] parameters) in queries) {
       Assert.DoesNotContain("OFFSET", sql, StringComparison.OrdinalIgnoreCase);
       Assert.DoesNotContain("COUNT", sql, StringComparison.OrdinalIgnoreCase);
       Assert.DoesNotContain("arguments_json", sql, StringComparison.OrdinalIgnoreCase);
@@ -251,6 +251,15 @@ public sealed class TranscriptHistoryTests {
       Assert.Contains(plan, step => step.Contains("SEARCH execution_messages", StringComparison.OrdinalIgnoreCase));
       if (sql != TranscriptHistoryStorage.AnchorSql)
         Assert.Contains(plan, step => step.Contains("execution_messages_history_order", StringComparison.OrdinalIgnoreCase));
+      if (responseHeaderLookup) {
+        string[] headerLookups = plan.Where(step => step.StartsWith("SEARCH first", StringComparison.Ordinal)
+            || step.StartsWith("SCAN first", StringComparison.Ordinal)).ToArray();
+        Assert.NotEmpty(headerLookups);
+        Assert.All(headerLookups, step => {
+          Assert.Contains("run_id=?", step, StringComparison.Ordinal);
+          Assert.Contains("ordinal<?", step, StringComparison.Ordinal);
+        });
+      }
     }
   }
 

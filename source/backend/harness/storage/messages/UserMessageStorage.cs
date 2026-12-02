@@ -56,8 +56,8 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
     if (deliveryRun is null) {
       database.Execute(transaction, """
         INSERT INTO execution_runs (session_id, run_id, history_revision, input_id, kind,
-            llm_selection_json, working_started_at, queued_after_compaction)
-        VALUES ($session, $run, $revision, $input, $kind, $selection, $started, $compaction);
+            llm_selection_json, working_started_at, queued_after_compaction, working_ms)
+        VALUES ($session, $run, $revision, $input, $kind, $selection, $started, $compaction, 0);
         """,
           ("$session", sessionId), ("$run", executionId),
           ("$revision", actualRevision), ("$input", submission.SubmissionId),

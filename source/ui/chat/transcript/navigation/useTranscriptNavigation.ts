@@ -7,6 +7,8 @@ import {
   type TranscriptNavigationStorageLike,
 } from "./TranscriptNavigationStorage.ts";
 
+import { forgetExpandedWork } from "../ExpandedWork.ts";
+
 export const transcriptNavigationProfileVersion = "weighted-source-v2";
 
 const localStorageLike: TranscriptNavigationStorageLike = {
@@ -26,6 +28,7 @@ const storage = new TranscriptNavigationStorage(localStorageLike);
 
 export function forgetTranscriptNavigation(sessionId: string): void {
   closedSessions.add(sessionId);
+  forgetExpandedWork(sessionId);
   const result = storage.clear(sessionId);
   if (result.error !== null) throw new Error(result.error);
 }

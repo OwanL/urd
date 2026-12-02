@@ -197,7 +197,7 @@ version; incompatible browser state is discarded, not migrated. This is separate
 durable database's migration policy.
 
 Right-click a chat tab or press Shift+F10 and choose **Pin tab** or **Unpin tab**. Pinned
-chats use compact initials on the left, with their full title available on hover or focus.
+chats keep a colour-filled tab with initials on the left, with their full title available on hover or focus.
 Pinning appends to the pinned group; unpinning puts the tab before the other regular tabs.
 Neither changes the active chat or its draft. Tab order and pins follow the Urd host across
 connected clients and restarts, including while a pinned chat is snoozed. Active chat, drafts and
@@ -241,7 +241,12 @@ time without measured phases shows as **Breakdown unavailable** rather than bein
 its own phases. The parent popover loads their combined Agent time on demand, separately
 from Wall time: concurrent descendants can each contribute, and their time is not added
 to the headline.
-Busy tabs replace Close with a pulsing activity dot and ignore Delete. A background completion
+The far-left **Working sessions** chevron appears while an unselected, unpinned chat is running,
+waiting for tools or compacting. Open it for session titles, working time, cost and context, or
+select a row to return to that chat. Metrics are loaded only while the menu is open. Chats with
+an unanswered question, a finished run or unconfirmed activity return to their place in the strip
+without switching chats or moving focus out of the composer.
+Visible busy tabs replace Close with a pulsing activity dot and ignore Delete. A background completion
 gets a checkmark until opened; hovering or focusing a completed tab reveals Close. Disconnected updates
 do not create false completion markers or add tab icons. Completion markers last for this page lifetime.
 A disconnected page shows its server address and reconnects automatically. Send waits for

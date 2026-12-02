@@ -1,5 +1,5 @@
 import type { RefObject, TargetedWheelEvent } from "preact";
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
 import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
 import type { ModelOption } from "../../providers/models/ModelOptions.ts";
@@ -12,6 +12,7 @@ import { SubagentMenu, useSubagentMenu } from "./SubagentMenu.tsx";
 import { TabContextMenu } from "./TabContextMenu.tsx";
 import { moveTab } from "./TabOrder.ts";
 import { useTabDrag } from "./useTabDrag.ts";
+import { WorkingSessionsMenu } from "./WorkingSessionsMenu.tsx";
 import "./chat-tabs.css";
 
 const statusLabels: Record<string, string> = {
@@ -28,19 +29,22 @@ const statusLabels: Record<string, string> = {
   "updates-paused": "Updates paused",
 };
 
+interface ChatTab {
+  id: string;
+  title: string;
+  pinned: boolean;
+  status?: string | undefined;
+  knownStatus?: string | undefined;
+  questionStatus?: PendingQuestionStatus | undefined;
+  closeAvailable: boolean;
+  snoozeAvailable: boolean;
+  closing: boolean;
+}
+
 export interface ChatTabsProps {
-  tabs: readonly {
-    id: string;
-    title: string;
-    pinned: boolean;
-    status?: string | undefined;
-    knownStatus?: string | undefined;
-    questionStatus?: PendingQuestionStatus | undefined;
-    closeAvailable: boolean;
-    snoozeAvailable: boolean;
-    closing: boolean;
-  }[];
+  tabs: readonly ChatTab[];
   activeId: string | null;
+  layoutKnown?: boolean;
   unread: ReadonlySet<string>;
   emptyFocusTarget: RefObject<HTMLButtonElement | null>;
   onOpen(id: string): void;
@@ -73,8 +77,9 @@ function scrollTabs(event: TargetedWheelEvent<HTMLDivElement>) {
 }
 
 export function ChatTabs({
-  tabs,
+  tabs: orderedTabs,
   activeId,
+  layoutKnown = true,
   unread,
   emptyFocusTarget,
   onOpen,
@@ -87,6 +92,22 @@ export function ChatTabs({
   loadSubagents,
   onOpenSubagent,
 }: ChatTabsProps) {
+  // Filter the strip, not the workspace: hidden chats keep their order and live registration.
+  const tabs: ChatTab[] = [];
+  const working: ChatTab[] = [];
+  for (const tab of orderedTabs) {
+    if (
+      layoutKnown &&
+      tab.id !== activeId &&
+      !tab.pinned &&
+      !tab.questionStatus &&
+      isBusySessionStatus(tab.status)
+    )
+      working.push(tab);
+    else tabs.push(tab);
+  }
+  const workingToggle = useRef<HTMLButtonElement>(null);
+  const [workingOpen, setWorkingOpen] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [context, setContext] = useState<{
     id: string;
@@ -106,7 +127,9 @@ export function ChatTabs({
   useLayoutEffect(() => {
     // Remote moves may move or replace a focused tab node. Never steal focus from the chat.
     if (focusedTabId && document.activeElement === document.body)
-      document.getElementById(focusedTabId)?.focus({ preventScroll: true });
+      (document.getElementById(focusedTabId) ?? workingToggle.current)?.focus({
+        preventScroll: true,
+      });
   });
 
   const subagents = useSubagentMenu();
@@ -116,8 +139,11 @@ export function ChatTabs({
   const menuUnavailable = !!target && !isBusySessionStatus(menuTab?.status);
   const contextTab = context && tabs.find((tab) => tab.id === context.id);
   useLayoutEffect(() => {
-    if (dragging || menuUnavailable) closeMenu();
-  }, [dragging, menuUnavailable, closeMenu]);
+    if (dragging || menuUnavailable || workingOpen) closeMenu();
+  }, [dragging, menuUnavailable, workingOpen, closeMenu]);
+  useLayoutEffect(() => {
+    if (!working.length) setWorkingOpen(false);
+  }, [working.length]);
   useLayoutEffect(() => {
     if (context && (dragging || !contextTab || !context.anchor.current?.isConnected))
       setContext(null);
@@ -130,8 +156,9 @@ export function ChatTabs({
 
   function finishSnooze(id: string, anchor: RefObject<HTMLElement | null>) {
     setContext((current) => (current?.anchor === anchor ? null : current));
-    const index = tabs.findIndex((tab) => tab.id === id);
-    const next = activeId === id ? (tabs[index + 1]?.id ?? tabs[index - 1]?.id) : activeId;
+    const index = orderedTabs.findIndex((tab) => tab.id === id);
+    const next =
+      activeId === id ? (orderedTabs[index + 1]?.id ?? orderedTabs[index - 1]?.id) : activeId;
     requestAnimationFrame(() => {
       if (document.activeElement !== document.body) return;
       const tab = next && document.getElementById(`tab-${next}`);
@@ -142,7 +169,7 @@ export function ChatTabs({
   function focusTab(id: string) {
     requestAnimationFrame(() => {
       const tab = drag.strip.current?.querySelector<HTMLButtonElement>(`#tab-${CSS.escape(id)}`);
-      tab?.focus({ preventScroll: true });
+      (tab ?? workingToggle.current)?.focus({ preventScroll: true });
       tab?.closest(".chat-tab")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
   }
@@ -188,7 +215,7 @@ export function ChatTabs({
     setAnnouncement(`${next[index]!.title}, position ${index + 1} of ${next.length}`);
   }
 
-  return (
+  const strip = (
     <div
       ref={drag.strip}
       class="chat-tabs"
@@ -288,7 +315,7 @@ export function ChatTabs({
           .filter(Boolean)
           .join(", ");
         const hoverAgents =
-          canShowAgents && !dragging && !context
+          canShowAgents && !dragging && !context && !workingOpen
             ? (event: PointerEvent) => {
                 const tab = (event.currentTarget as Element)
                   .closest(".chat-tab")
@@ -474,5 +501,24 @@ export function ChatTabs({
         {announcement}
       </span>
     </div>
+  );
+  return (
+    <>
+      <WorkingSessionsMenu
+        anchor={workingToggle}
+        tabs={working}
+        open={workingOpen}
+        setOpen={setWorkingOpen}
+        onOpen={(id) => {
+          onOpen(id);
+          focusTab(id);
+        }}
+        focusFallback={() => {
+          const active = activeId && document.getElementById(`tab-${activeId}`);
+          (active || emptyFocusTarget.current)?.focus({ preventScroll: true });
+        }}
+      />
+      {strip}
+    </>
   );
 }

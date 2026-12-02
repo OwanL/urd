@@ -1,0 +1,16 @@
+.opener-preview > .workspace {
+  flex: 1;
+  min-height: 0;
+}
+@media (max-width: 480px) {
+  .opener-preview .swatch-bar fieldset {
+    flex-wrap: wrap;
+  }
+  .opener-preview .swatch-bar legend {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

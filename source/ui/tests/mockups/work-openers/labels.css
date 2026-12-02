@@ -1,0 +1,39 @@
+[data-opener="link"] .folded-work-trigger {
+  gap: 6px;
+  text-align: left;
+}
+[data-opener="link"] .opener-label-link-text {
+  min-width: 5.1em;
+  color: #c4d5ec;
+  text-decoration: underline;
+  text-decoration-color: #8a9eb8;
+  text-underline-offset: 3px;
+}
+.opener-label-link-duration,
+.opener-label-count-duration {
+  font-variant-numeric: tabular-nums;
+}
+[data-opener="plus"] .folded-work-trigger {
+  gap: 9px;
+}
+.opener-label-time {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+[data-opener="plus"] .folded-work-trigger .opener-label-plus-icon,
+[data-opener="count"] .folded-work-trigger .icon {
+  width: 14px;
+  height: 14px;
+  transform: none;
+  transition: none;
+}
+[data-opener="plus"] .folded-work-trigger .opener-label-plus-icon {
+  color: var(--text-primary);
+}
+[data-opener="count"] .folded-work-trigger {
+  gap: 6px;
+}
+.opener-label-count {
+  color: var(--text-primary);
+}

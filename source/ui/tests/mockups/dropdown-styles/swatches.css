@@ -1,0 +1,78 @@
+.dropdown-preview {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.dropdown-preview #app {
+  flex: 1;
+  min-height: 0;
+}
+.dropdown-preview .workspace {
+  height: 100%;
+}
+.swatch-bar {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-input);
+}
+.swatch-bar fieldset {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.swatch-bar legend {
+  float: left;
+  margin-right: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.swatch-bar label {
+  position: relative;
+  cursor: pointer;
+}
+.swatch-bar label span {
+  display: block;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 4px 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.swatch-bar input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.swatch-bar input:checked + span {
+  border-color: #535353;
+  background: #292929;
+  color: var(--text-primary);
+}
+.swatch-bar label:hover span {
+  color: var(--text-primary);
+}
+.swatch-bar input:focus-visible + span {
+  outline: 2px solid currentColor;
+}
+@media (max-width: 420px) {
+  .swatch-bar {
+    padding-inline: 6px;
+  }
+  .swatch-bar legend {
+    margin-right: 5px;
+  }
+  .swatch-bar label span {
+    padding-inline: 6px;
+  }
+}
+@media (forced-colors: active) {
+  .swatch-bar input:checked + span {
+    border-color: Highlight;
+  }
+}

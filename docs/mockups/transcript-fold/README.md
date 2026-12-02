@@ -1,6 +1,12 @@
 # Folded work in the transcript
 
-## Compare three designs
+## Compare dropdown styles
+
+The [dropdown style preview](../../../source/ui/tests/mockups/dropdown-styles/) compares three treatments of the same **Worked for …** dropdown: **A · Rule**, **B · Capsule** and **C · Ledger**. It uses the same animated dropdown and workspace fixture as the switching-chats preview. Open the dropdown, then switch styles to compare the same tool rows in place. Only the CSS changes.
+
+From `source/ui`, run `npm exec -- vite tests/mockups/dropdown-styles --host 127.0.0.1` on a dedicated port. Link to a style with `?style=rule`, `?style=capsule` or `?style=ledger`.
+
+## Earlier layout alternatives (not dropdown styles)
 
 The [work design studio](../../../source/ui/tests/mockups/work-studies/) puts the same finished reply in three layouts. Use **A Footnote** for numbered work notes below the answer, **B Peek** to step through calls in one compact card, or **C Sidecar** to inspect calls in a separate pane without moving the transcript. Switching designs keeps the same chat, draft and inspected turn. On a narrow screen the pane becomes a bottom sheet.
 

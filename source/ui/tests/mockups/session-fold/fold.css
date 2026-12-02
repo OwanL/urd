@@ -36,7 +36,16 @@
 .folded-work-trigger[aria-expanded="true"] .icon {
   transform: none;
 }
-.folded-work-list:not([hidden]) {
+@media (prefers-reduced-motion: no-preference) {
+  .folded-work-trigger .icon {
+    transition: transform 160ms ease-out;
+  }
+}
+.folded-work-reveal:not([hidden]) {
+  display: flow-root;
+  overflow: clip;
+}
+.folded-work-list {
   margin: 2px 0 12px 6px;
   padding-left: 12px;
   border-left: 1px solid var(--border-subtle);

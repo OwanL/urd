@@ -47,16 +47,20 @@ internal sealed class BrowserSnapshots {
   internal async Task<string> DescribeAsync(IPage page, BrowserInteraction interaction, string header,
       bool full, string? @ref, CancellationToken cancellation) {
     if (@ref is not null) {
+      cancellation.ThrowIfCancellationRequested();
       string subtree = await page.GetByRef(@ref).AriaSnapshotAsync(new() { Mode = AriaSnapshotMode.Ai, Timeout = 2000 })
-          .WaitAsync(cancellation).ConfigureAwait(false);
+          .ConfigureAwait(false);
+      cancellation.ThrowIfCancellationRequested();
       // A scoped subtree shares the full view's spill treatment; it never becomes a baseline.
       return await FullView(header, subtree, cancellation).ConfigureAwait(false);
     }
 
     string url = page.Url;
     int document = interaction.Document;
+    cancellation.ThrowIfCancellationRequested();
     string snapshot = await page.AriaSnapshotAsync(new() { Mode = AriaSnapshotMode.Ai })
-        .WaitAsync(cancellation).ConfigureAwait(false);
+        .ConfigureAwait(false);
+    cancellation.ThrowIfCancellationRequested();
     string? view = null;
     lock (gate) {
       Capture? current = capture.Value;

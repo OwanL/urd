@@ -1,0 +1,147 @@
+.activity-popover {
+  width: 26rem;
+  max-height: min(25rem, 65vh);
+  padding: 6px;
+  border-radius: 10px;
+  box-shadow: 0 10px 32px #0008;
+}
+
+.activity-heading {
+  margin: 0 2px 4px;
+  padding: 3px 8px 7px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-weight: 600;
+}
+
+.activity-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-branch {
+  margin-inline-start: 16px;
+  padding-inline-start: 2px;
+  border-inline-start: 1px solid var(--border-subtle);
+}
+
+.activity-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 14px 5.5ch;
+  align-items: center;
+  column-gap: 4px;
+  min-height: 30px;
+  padding: 2px 7px 2px 5px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.activity-row[data-stoppable="true"]:is(:hover, :focus-within) {
+  background: var(--surface-hover);
+}
+
+.activity-leading,
+.activity-kind,
+.activity-stop {
+  grid-column: 1;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+}
+
+.activity-leading {
+  position: relative;
+}
+
+.activity-kind,
+.activity-background,
+.activity-tool-name,
+.activity-call-status,
+.activity-time,
+.activity-note,
+.activity-fallback-tools {
+  color: var(--text-secondary);
+}
+
+.activity-stop {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--danger), transparent 77%);
+  border-radius: 5px;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger), var(--surface-hover) 92%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.activity-stop .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.activity-row[data-stoppable="true"]:is(:hover, :focus-within) .activity-kind,
+.activity-leading:has(.activity-stop:focus-visible) .activity-kind {
+  visibility: hidden;
+}
+
+.activity-row[data-stoppable="true"]:is(:hover, :focus-within) .activity-stop,
+.activity-stop:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.activity-stop[aria-disabled="true"] {
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.activity-label {
+  grid-column: 2;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.activity-label,
+.activity-call-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-call-status {
+  flex: none;
+  font-size: 11px;
+}
+
+.activity-background {
+  grid-column: 3;
+  justify-self: end;
+}
+
+.activity-background .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.activity-time {
+  grid-column: 4;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.activity-note,
+.activity-fallback-tools {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.activity-fallback-tools {
+  padding-inline-start: 22px;
+  list-style: disc;
+}

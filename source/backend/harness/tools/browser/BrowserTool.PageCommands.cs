@@ -16,13 +16,15 @@ internal sealed partial class BrowserTool {
 
   private enum PageCommandResult { Ready, Dialog, NavigationTimedOut }
 
-  // The dialog signal covers both the command and any navigation it started. Stop waiting on
-  // cancellation or a dialog without retrying input that may already have taken effect.
+  // Playwright cannot cancel dispatched commands. Drain them on cancellation so the caller
+  // remains active until they settle. A dialog must remain answerable, so retain its blocked
+  // command on the interaction instead of waiting for it here.
   private static async Task<PageCommandResult> RunPagedCommandAsync(BrowserInteraction interaction, Func<Task> command,
       CancellationToken cancellation, List<string>? actionNotes = null, bool allowGrace = false) {
     cancellation.ThrowIfCancellationRequested();
     using CancellationTokenSource waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-    Task dialogPending = interaction.WaitDialogPendingAsync(waiting.Token);
+    using CancellationTokenSource dialogWait = new();
+    Task dialogPending = interaction.WaitDialogPendingAsync(dialogWait.Token);
     int before = interaction.Navigation.Version;
     try {
       if (dialogPending.IsCompleted) {
@@ -30,17 +32,19 @@ internal sealed partial class BrowserTool {
         return PageCommandResult.Dialog;
       }
       Task commandTask = command();
-      if (await Task.WhenAny(commandTask, dialogPending).ConfigureAwait(false) != commandTask) {
-        _ = AwaitQuietlyAsync(commandTask);
+      if (await Task.WhenAny(commandTask, dialogPending).ConfigureAwait(false) == dialogPending
+          || interaction.PendingDialog is not null) {
+        interaction.TrackDialogCommand(commandTask);
         cancellation.ThrowIfCancellationRequested();
         return PageCommandResult.Dialog;
       }
-      if (cancellation.IsCancellationRequested || interaction.PendingDialog is not null) {
-        _ = AwaitQuietlyAsync(commandTask);
+      try {
+        await commandTask.ConfigureAwait(false);
+      } catch when (cancellation.IsCancellationRequested) {
         cancellation.ThrowIfCancellationRequested();
-        return PageCommandResult.Dialog;
+        throw;
       }
-      await commandTask.ConfigureAwait(false);
+      cancellation.ThrowIfCancellationRequested();
       NavigationWait navigation = NavigationWait.Ready;
       if (actionNotes is not null) {
         Task<NavigationWait> loading = interaction.Navigation.WaitAfterAsync(before, allowGrace, waiting.Token);
@@ -56,16 +60,11 @@ internal sealed partial class BrowserTool {
         return PageCommandResult.NavigationTimedOut;
       }
       return PageCommandResult.Ready;
+    } catch (OperationCanceledException failure) when (cancellation.IsCancellationRequested && failure.CancellationToken == waiting.Token) {
+      throw new OperationCanceledException(failure.Message, failure, cancellation);
     } finally {
+      await dialogWait.CancelAsync().ConfigureAwait(false);
       await waiting.CancelAsync().ConfigureAwait(false);
-    }
-  }
-
-  private static async Task AwaitQuietlyAsync(Task command) {
-    try {
-      await command.ConfigureAwait(false);
-    } catch {
-      // The abandoned command fails once the dialog is answered or the page is gone.
     }
   }
 }

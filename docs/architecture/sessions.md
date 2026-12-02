@@ -13,8 +13,10 @@ not selected.
   usage. A title is metadata, not the storage key.
 - **Live work:** `SessionManager` owns canonical handles, the registry and shutdown fence. The
   session guard coordinates admission, active execution, Stop and settlement. An execution carries
-  its immutable session/execution/history revision through all writes. Do not join tools, providers
-  or cancellation callbacks under the guard. Stale work cannot write to a replacement or recreate a
+  its immutable session/execution/history revision through all writes. A primary's tree gate keeps
+  live membership stable for Stop and child admission while session guards are taken root to leaf.
+  Release the registry before waiting for either kind of guard. Do not join tools, providers or
+  cancellation callbacks under the guards. Stale work cannot write to a replacement or recreate a
   closed chat.
 - **Presentation:** selection, drafts and bounded page/detail caches are not authority for
   execution. Client disconnect cancels observation, not work. Reopening loads history, not an agent
@@ -128,9 +130,11 @@ keeps committed history, restores the saved preview for a retracted auxiliary re
 distinguishes unstarted calls from unknown effects without replaying tools. A new
 instruction neither verifies nor retries an old effect. Exact uncertain-effect resolution UI is open.
 
-Shutdown fences new work, interrupts and drains live trees without settling them, then cleans chat-owned shell survivors before
-the host disposes shared dependencies. It does not close saved chats. Repeated shutdown calls join
-one retained outcome; cancelling a caller's wait does not cancel shutdown. Reads and retained
+Shutdown fences new work and waits for child admissions that had already passed the fence but may
+not have published their handles. It then snapshots, interrupts and drains live trees without
+settling them, and cleans chat-owned shell survivors before the host disposes shared dependencies.
+It does not close saved chats. Repeated shutdown calls join one retained outcome; cancelling a
+caller's wait does not cancel shutdown. Reads and retained
 receipts remain available while draining; new input is refused even on handles obtained before
 the shutdown fence. See
 [backend development](../development/backend.md) for source entrypoints and

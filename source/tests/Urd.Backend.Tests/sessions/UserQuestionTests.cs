@@ -176,7 +176,8 @@ public sealed class UserQuestionTests {
     Guid finishedChildId = store.Sessions.CreateSubagent(Guid.NewGuid(), primary.Id, "finished").Id;
     SessionRecord liveChild = store.Sessions.CreateSubagent(Guid.NewGuid(), primary.Id, "live");
     await manager.Registry.RunOpenAsync(() => {
-      manager.Registry.TrackChild(new SubagentSession(liveChild, store, _ => throw new InvalidOperationException("No model request.")));
+      manager.Registry.TrackChild(new SubagentSession(liveChild, store, _ => throw new InvalidOperationException("No model request.")),
+          parentExecutionId: Guid.Empty);
       return true;
     });
     Guid unknownId = Guid.NewGuid();

@@ -175,6 +175,12 @@ public abstract partial class SessionBase {
   // Caller holds the session lock.
   internal SessionExecutionDriver? CurrentExecution => activeExecution.Current;
 
+  // A cold pause or a faulted, fully drained driver is not live work.
+  internal SessionExecutionDriver? ReadActivityExecution() =>
+      !closed && CurrentExecution is { Settlement.IsCompleted: false } execution ? execution : null;
+  internal string? ActivityTitle { get; private set; }
+  internal void SetActivityTitle(string title) => ActivityTitle = title;
+
   // Caller holds the session lock.
   internal void MarkAcceptedInput() => hasAcceptedInput = true;
 

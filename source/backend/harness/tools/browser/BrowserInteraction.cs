@@ -10,8 +10,7 @@ namespace Urd.Core.Tools;
 // console errors and failed requests for the tool to report, and owns the page's viewport: every
 // resize advances an epoch, and a coordinate click may only use a screenshot from the current
 // epoch, so a resized page cannot redirect click_at. A dialog appearance is raised as a signal
-// too, so the tool can abandon in-flight commands that would otherwise wait on the scripting a
-// dialog blocks.
+// too, so the tool can hand off dialog-blocked commands while retaining them until they settle.
 internal sealed class BrowserInteraction : IAsyncDisposable {
   private const int EventLimit = 40;
   private const int MessageLimit = 500;
@@ -27,6 +26,7 @@ internal sealed class BrowserInteraction : IAsyncDisposable {
   private readonly Queue<string> failedRequests = new();
   private readonly HashSet<string> seenErrors = new();
   private readonly HashSet<string> seenRequests = new();
+  private readonly HashSet<Task> dialogCommands = [];
   private PendingDialog? openDialog;
   private ScreenshotRecord? screenshot;
   private TaskCompletionSource dialogAppeared = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -147,6 +147,25 @@ internal sealed class BrowserInteraction : IAsyncDisposable {
     }
   }
 
+  // Dialog-blocked commands cannot settle until the dialog is answered or the page closes.
+  // Keep ownership until then, and observe any failure from the underlying Playwright call.
+  internal void TrackDialogCommand(Task command) {
+    lock (gate)
+      dialogCommands.Add(command);
+    _ = CompleteDialogCommandAsync(command);
+  }
+
+  private async Task CompleteDialogCommandAsync(Task command) {
+    try {
+      await command.ConfigureAwait(false);
+    } catch {
+      // A dialog answer or page closure can cause the command to fail.
+    } finally {
+      lock (gate)
+        dialogCommands.Remove(command);
+    }
+  }
+
   internal (string[] Errors, string[] FailedRequests) DrainEvents() {
     lock (gate) {
       (string[] Errors, string[] FailedRequests) events = ([.. pageErrors], [.. failedRequests]);
@@ -197,7 +216,8 @@ internal sealed class BrowserInteraction : IAsyncDisposable {
     await viewportGate.WaitAsync(cancellation).ConfigureAwait(false);
     try {
       byte[] image = await page.ScreenshotAsync(new PageScreenshotOptions { Type = ScreenshotType.Png })
-          .WaitAsync(cancellation).ConfigureAwait(false);
+          .ConfigureAwait(false);
+      cancellation.ThrowIfCancellationRequested();
       if (page.ViewportSize is not { } viewport)
         throw new InvalidOperationException("The page has no fixed viewport.");
       lock (gate) {
@@ -222,7 +242,7 @@ internal sealed class BrowserInteraction : IAsyncDisposable {
           throw new InvalidOperationException(
               "The viewport changed since the screenshot; take a new screenshot and use its coordinates.");
       }
-      await page.Mouse.ClickAsync(x, y).WaitAsync(cancellation).ConfigureAwait(false);
+      await page.Mouse.ClickAsync(x, y).ConfigureAwait(false);
     } finally {
       viewportGate.Release();
     }

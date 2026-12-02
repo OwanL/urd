@@ -178,7 +178,7 @@ internal sealed partial class BrowserTool(BrowserHost host) : HarnessTool {
     host.Touch(owner, page.Id);
     if (interaction.PendingDialog is not null)
       return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
-    if (await RunPagedCommandAsync(interaction, () => page.Page.GotoAsync(url).WaitAsync(cancellation), cancellation)
+    if (await RunPagedCommandAsync(interaction, () => page.Page.GotoAsync(url), cancellation)
             .ConfigureAwait(false) == PageCommandResult.Dialog)
       return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
     host.Touch(owner, page.Id);
@@ -289,11 +289,11 @@ internal sealed partial class BrowserTool(BrowserHost host) : HarnessTool {
     host.Touch(owner, page.Id);
     if (interaction.PendingDialog is not null)
       return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
-    Task<JsonElement> evaluation = page.Page.EvaluateAsync<JsonElement>(expression).WaitAsync(cancellation);
-    if (await RunPagedCommandAsync(interaction, () => evaluation, cancellation)
+    Task<JsonElement>? evaluation = null;
+    if (await RunPagedCommandAsync(interaction, () => evaluation = page.Page.EvaluateAsync<JsonElement>(expression), cancellation)
         .ConfigureAwait(false) == PageCommandResult.Dialog)
       return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
-    JsonElement outcome = evaluation.Result;
+    JsonElement outcome = await evaluation!.ConfigureAwait(false);
     string value = outcome.ValueKind is JsonValueKind.Undefined ? "undefined" : JsonSerializer.Serialize(outcome);
     return await ResultAsync(owner, [$"Evaluated: {value}"], [], withSnapshot: false, cancellation)
         .ConfigureAwait(false);

@@ -159,7 +159,10 @@ Use `snapshot` after the page loads.
 A dialog interrupts the wait. An aborted document request, including an attachment download,
 ends the wait only if it still belongs to the tracked navigation after 40 ms. History traversal
 can report the abort before the replacement starts; the replacement shares the original timeout.
-Cancellation stops waiting, but cannot undo input or stop a navigation already underway.
+Cancellation skips later steps and waits for already-dispatched Playwright commands to settle.
+It cannot undo input or stop a navigation already underway. An evaluation that never settles can
+remain **Stopping…**. A dialog is still answerable in the viewer; the page retains its blocked
+command until the dialog is answered or the page closes.
 Chromium can report navigation just after input returns, so `click`, `click_at`, `press` and
 `type` give the browser up to 40 ms to report a start if none was seen during input. Other input
 actions have no grace period. There is no network-idle wait: fragment changes, subframes,

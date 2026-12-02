@@ -29,7 +29,9 @@ internal sealed class SubagentTool : HarnessTool {
     return FormatReport(result);
   }
 
-  internal static ToolOutput FormatReport(SubagentRunResult result) => result.Error is { } error
-      ? new(error, [], IsError: true)
-      : new(result.Report ?? "The subagent task produced no report.", [], IsError: result.Report is null);
+  internal static ToolOutput FormatReport(SubagentRunResult result) => result switch {
+    { Cancelled: true, Error: { } error } => new SubagentCancelledOutput(error, result.OwnerCancelled),
+    { Error: { } error } => new ToolOutput(error, [], IsError: true),
+    _ => new(result.Report ?? "The subagent task produced no report.", [], IsError: result.Report is null)
+  };
 }

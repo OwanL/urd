@@ -74,6 +74,109 @@ public sealed class ToolExecutionTests {
   }
 
   [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task IndividualStopOwnsCleanupAndDoesNotReplaceAnOrdinaryResult(bool background) {
+    var targetEntered = Signal();
+    var siblingEntered = Signal();
+    var siblingRelease = Signal();
+    var callbackEntered = Signal();
+    var invocationExited = Signal();
+    using var callbackRelease = new ManualResetEventSlim();
+    CancellationToken siblingToken = default;
+    string basename = new('x', 150);
+    var tool = new TestAgentTool("read", async (_, context, cancellation) => {
+      if (context.CallId == "sibling") {
+        siblingToken = cancellation;
+        siblingEntered.TrySetResult();
+        await siblingRelease.Task;
+        if (background)
+          throw new IOException("ordinary tool failure");
+        return new ToolOutput("ordinary tool result", []);
+      }
+      // Leave the callback registered with the invoking token's owner. The tool can exit first.
+      cancellation.Register(() => {
+        callbackEntered.TrySetResult();
+        if (!callbackRelease.Wait(TestTimeout))
+          throw new TimeoutException("The test did not release the tool's cancellation callback.");
+      });
+      try {
+        Task wait = Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
+        targetEntered.TrySetResult();
+        await wait;
+        return new ToolOutput("not cancelled", []);
+      } finally {
+        invocationExited.TrySetResult();
+      }
+    });
+    int requests = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) == 1
+        ? ToolBatch(token, new("target", "read", new Dictionary<string, object?> {
+          ["path"] = "not-in-live-label/" + basename, ["background"] = background
+        }), new("sibling", "read", null))
+        : Complete(token));
+    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    Guid run = await fixture.StartExecutionAsync("go");
+    Task<SessionExecutionResult> settlement = fixture.Session.WaitForExecutionFinishAsync(run);
+    string stoppedText;
+    try {
+      await Task.WhenAll(targetEntered.Task, siblingEntered.Task).WaitAsync(TestTimeout);
+      SessionExecutionDriver driver;
+      using (await fixture.Session.LockAsync())
+        driver = fixture.Session.CurrentExecution!;
+      ActiveToolCall target = Assert.Single(driver.ReadActivityCalls(1, out int extra));
+      Assert.Equal(1, extra);
+      Assert.Equal("target", target.CallId);
+      Assert.Equal("read", target.Name);
+      Assert.Equal(background, target.IsBackground);
+      Assert.Equal(basename[..119] + "…", target.Label);
+      Assert.True(target.CanCancel);
+      Assert.False(target.Stopping);
+      Assert.False(driver.RequestCancelCall(Guid.NewGuid(), target.CallId));
+      Assert.True(driver.RequestCancelCall(target.RequestId, target.CallId));
+      await Task.WhenAll(callbackEntered.Task, invocationExited.Task).WaitAsync(TestTimeout);
+      Assert.True(Assert.Single(driver.ReadActivityCalls(1, out _)).Stopping);
+      Assert.False(siblingToken.IsCancellationRequested);
+      Assert.Null(Assert.Single(StoredTools.Read(fixture.Database), call => call.CallId == "target").ResultJson);
+
+      callbackRelease.Set();
+      using var deadline = new CancellationTokenSource(TestTimeout);
+      while (driver.HasActiveCall(target.RequestId, target.CallId))
+        await Task.Delay(10, deadline.Token);
+      Assert.False(driver.RequestCancelCall(target.RequestId, target.CallId));
+      StoredTool saved = Assert.Single(StoredTools.Read(fixture.Database), call => call.CallId == "target");
+      Assert.Equal(target.RequestId, saved.RequestId);
+      Assert.Equal(ExecutionOutcome.Cancelled, saved.Outcome);
+      using var json = JsonDocument.Parse(saved.ResultJson!);
+      stoppedText = json.RootElement.GetProperty("text").GetString()!;
+      Assert.Matches(@"^The user stopped this tool call after it ran for \d+\.\d seconds\.$", stoppedText);
+      Assert.True(json.RootElement.GetProperty("isError").GetBoolean());
+
+      // An accepted stop does not overwrite an invocation that finishes without observing it.
+      Assert.True(driver.RequestCancelCall(target.RequestId, "sibling"));
+      Assert.True(siblingToken.IsCancellationRequested);
+    } finally {
+      callbackRelease.Set();
+      siblingRelease.TrySetResult();
+    }
+
+    Assert.Equal(ExecutionOutcome.Completed, (await settlement.WaitAsync(TestTimeout)).Outcome);
+    StoredTool sibling = Assert.Single(StoredTools.Read(fixture.Database), call => call.CallId == "sibling");
+    Assert.Equal(background ? ExecutionOutcome.Failed : ExecutionOutcome.Completed, sibling.Outcome);
+    Assert.Contains(background ? "ordinary tool failure" : "ordinary tool result", sibling.ResultJson!, StringComparison.Ordinal);
+    if (background) {
+      ChatMessage completion = Assert.Single(client.Requests.SelectMany(messages => messages), message =>
+          message.Text.StartsWith("Results from background read call, ID: target (cancelled)\n", StringComparison.Ordinal));
+      Assert.Equal(ChatRole.User, completion.Role);
+      Assert.Contains(stoppedText, completion.Text, StringComparison.Ordinal);
+    } else {
+      FunctionResultContent direct = Assert.Single(client.LastRequest.SelectMany(message => message.Contents)
+          .OfType<FunctionResultContent>(), result => result.CallId == "target");
+      Assert.Equal(stoppedText, direct.Result);
+    }
+  }
+
+  [Theory]
   [InlineData("start")]
   [InlineData("save")]
   [InlineData("encoding")]

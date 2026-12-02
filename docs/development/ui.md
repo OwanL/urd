@@ -155,10 +155,13 @@ terminal. The composer keeps its model
 and reasoning pickers and one play/stop control visible on one row at every width. Idle Play sends
 a draft or invokes an eligible Continue; an initial empty chat cannot start. Active work always
 shows Stop, including while typing a steering message. A filled square means agent work; an
-outlined square means the execution is parked waiting for background tools. Hover or focus it to
-see the tools still running in that execution. The list and the button state come from the same
-snapshot as the execution identity, not a separately delivered tab status. Stop signals cancellation
-for the whole tree, not just the tools listed. Starting and stopping acknowledge pending work with
+outlined square means the execution is parked waiting for background tools. Hover or focus Stop to
+see the current Activity, including active calls and work nested under their delegations. On touch
+screens, tap the separate Activity button to open the panel without stopping the execution. The composer
+reads live Activity only while the overlay is open, scoped to the execution shown by Stop. A call's
+leading icon becomes its Stop control on hover or keyboard focus, without shifting the row. An
+accepted call stop shows **Stopping…** until that call leaves the live list. The main Stop button
+still stops the whole execution tree. Starting and stopping acknowledge pending work with
 a disabled square; stopping is not completion. Fenced or disconnected active work retains its square
 but cannot be stopped from the control until available.
 The play/stop control has a muted tile, a 32px desktop target and a 10px stop symbol. Its

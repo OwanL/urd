@@ -71,6 +71,98 @@ public sealed class BrowserToolLoopbackTests {
   }
 
   [Fact]
+  public async Task CancellationDoesNotCompleteWhileADispatchedClickCanStillAct() {
+    await using Sandbox sandbox = await Sandbox.StartAsync();
+    sandbox.Site.Add("/disabled", """
+      <button disabled onclick="document.getElementById('out').textContent = 'clicked'">Act</button>
+      <div id="out">idle</div>
+      """);
+    Guid owner = Guid.NewGuid();
+    ToolOutput before = await sandbox.CallAsync(owner, "navigate", ("url", sandbox.Site.Url("/disabled")));
+    using CancellationTokenSource cancellation = new();
+    Task<ToolOutput> click = sandbox.CallAsync(owner, "click", cancellation.Token, ("ref", RefFor(before.Text, "Act")));
+    await Task.Delay(300);
+    await cancellation.CancelAsync();
+    try {
+      await Assert.ThrowsAsync<TimeoutException>(() => click.WaitAsync(TimeSpan.FromMilliseconds(500)));
+    } finally {
+      await sandbox.PageOf(owner).GetByRole(AriaRole.Button, new() { Name = "Act" })
+          .EvaluateAsync("button => button.disabled = false");
+    }
+    OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => click);
+    Assert.Equal(cancellation.Token, error.CancellationToken);
+    Assert.Equal("clicked", await sandbox.PageOf(owner).Locator("#out").TextContentAsync());
+  }
+
+  [Fact]
+  public async Task CancellationWaitsForADispatchedNavigation() {
+    await using Sandbox sandbox = await Sandbox.StartAsync();
+    TaskCompletionSource requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    sandbox.Site.Add("/held-navigation", "<h1>Arrived</h1>", () => {
+      requested.TrySetResult();
+      return release.Task.WaitAsync(StepTimeout);
+    });
+    Guid owner = Guid.NewGuid();
+    await sandbox.CallAsync(owner, "navigate", ("url", sandbox.Site.Url("/click")));
+    using CancellationTokenSource cancellation = new();
+    Task<ToolOutput> navigation = sandbox.CallAsync(owner, "navigate", cancellation.Token,
+        ("url", sandbox.Site.Url("/held-navigation")));
+    try {
+      await requested.Task.WaitAsync(StepTimeout);
+      await cancellation.CancelAsync();
+      await Assert.ThrowsAsync<TimeoutException>(() => navigation.WaitAsync(TimeSpan.FromMilliseconds(500)));
+    } finally {
+      release.TrySetResult();
+    }
+    OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => navigation);
+    Assert.Equal(cancellation.Token, error.CancellationToken);
+    Assert.Equal(sandbox.Site.Url("/held-navigation"), sandbox.PageOf(owner).Url);
+  }
+
+  [Fact]
+  public async Task CancellationWaitsForAnEvaluationAlreadyRunningInThePage() {
+    await using Sandbox sandbox = await Sandbox.StartAsync();
+    Guid owner = Guid.NewGuid();
+    await sandbox.CallAsync(owner, "navigate", ("url", sandbox.Site.Url("/click")));
+    using CancellationTokenSource cancellation = new();
+    Task<ToolOutput> evaluate = sandbox.CallAsync(owner, "evaluate", cancellation.Token,
+        ("expression", "new Promise(resolve => { window.releaseEvaluation = resolve; })"));
+    IPage page = sandbox.PageOf(owner);
+    await page.WaitForFunctionAsync("() => typeof window.releaseEvaluation === 'function'");
+    await cancellation.CancelAsync();
+    try {
+      await Assert.ThrowsAsync<TimeoutException>(() => evaluate.WaitAsync(TimeSpan.FromMilliseconds(500)));
+    } finally {
+      await page.EvaluateAsync("() => window.releaseEvaluation('done')");
+    }
+    OperationCanceledException error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => evaluate);
+    Assert.Equal(cancellation.Token, error.CancellationToken);
+  }
+
+  [Fact]
+  public async Task CancelledFillDoesNotStartLaterFields() {
+    await using Sandbox sandbox = await Sandbox.StartAsync();
+    sandbox.Site.Add("/form", """
+      <input aria-label="First" disabled><input aria-label="Second">
+      """);
+    Guid owner = Guid.NewGuid();
+    ToolOutput before = await sandbox.CallAsync(owner, "navigate", ("url", sandbox.Site.Url("/form")));
+    JsonArray fields = [
+      new JsonObject { ["ref"] = RefFor(before.Text, "First"), ["value"] = "one" },
+      new JsonObject { ["ref"] = RefFor(before.Text, "Second"), ["value"] = "two" }
+    ];
+    using CancellationTokenSource cancellation = new();
+    Task<ToolOutput> fill = sandbox.CallAsync(owner, "fill_form", cancellation.Token, ("form", fields));
+    await Task.Delay(300);
+    await cancellation.CancelAsync();
+    await sandbox.PageOf(owner).GetByRole(AriaRole.Textbox, new() { Name = "First" })
+        .EvaluateAsync("input => input.disabled = false");
+    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fill);
+    Assert.Equal("", await sandbox.PageOf(owner).GetByRole(AriaRole.Textbox, new() { Name = "Second" }).InputValueAsync());
+  }
+
+  [Fact]
   public async Task RefClickActsAndReturnsSnapshotAfterTheAction() {
     await using Sandbox sandbox = await Sandbox.StartAsync();
     Guid owner = Guid.NewGuid();

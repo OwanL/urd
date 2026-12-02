@@ -80,15 +80,14 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
 
   private async Task<(int? ExitCode, bool TimedOut)> WaitForShellAsync(IShellProcess shell,
       double timeoutSeconds, CancellationToken cancellation) {
-    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds), clock ?? TimeProvider.System);
-    using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellation, timeout.Token);
+    Task<int?> exit = shell.WaitForExitAsync();
     int? exitCode;
     try {
-      exitCode = await shell.WaitForExitAsync().WaitAsync(wait.Token).ConfigureAwait(false);
-    } catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellation.IsCancellationRequested) {
+      exitCode = await exit.WaitAsync(TimeSpan.FromSeconds(timeoutSeconds), clock ?? TimeProvider.System, cancellation)
+          .ConfigureAwait(false);
+    } catch (TimeoutException) {
       await shell.CancelAsync().ConfigureAwait(false);
-      cancellation.ThrowIfCancellationRequested();
-      return (await shell.WaitForExitAsync().ConfigureAwait(false), true);
+      return (await exit.ConfigureAwait(false), true);
     }
     cancellation.ThrowIfCancellationRequested();
     shell.KeepBackgroundProcesses();

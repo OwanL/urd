@@ -17,6 +17,75 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Execution;
 
 public sealed class LiveTreeInterruptionTests {
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task StoppingOneDelegationRecordsCancellationAfterDrainingItsDescendants(bool throughActivity) {
+    var descendantEntered = Signal();
+    var descendantJoining = Signal();
+    var descendantRelease = Signal();
+    var siblingEntered = Signal();
+    var siblingRelease = Signal();
+    var holdDescendant = Signal();
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    using var providers = await CreateProvidersAsync(store);
+    ProviderConnection connection = Assert.Single(await providers.ListAsync());
+    using var client = new ScriptedChatClient((request, token) => PrepassOr(request, () =>
+        request.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Any()
+            ? Complete(token) : request.LastUserText switch {
+              "stop branch" => ToolBatch(token, Delegate("nested", "held descendant")),
+              "held descendant" => Paused(descendantEntered, holdDescendant, token, descendantJoining, descendantRelease),
+              "keep sibling" => Paused(siblingEntered, siblingRelease, token),
+              _ => ToolBatch(token, Delegate("target", "stop branch"), Delegate("sibling", "keep sibling"))
+            }, token));
+    var manager = new SessionManager(store, _ => client, [], Path.GetDirectoryName(database.Path)!,
+        new ModelSelector(providers));
+    PrimarySession root = await manager.CreatePrimaryAsync();
+    Guid run = await StartAsync(root, connection);
+    try {
+      await Task.WhenAll(descendantEntered.Task, siblingEntered.Task).WaitAsync(TestTimeout);
+      ActivityNode tree = Assert.IsType<ActivityNode>(await manager.ReadActivityAsync(root.Id, run));
+      ActivityCall target = Assert.Single(tree.Calls, call => call.CallId == "target");
+      ActivityNode branch = Assert.IsType<ActivityNode>(target.Agent);
+      ActivityNode descendant = Assert.IsType<ActivityNode>(Assert.Single(branch.Calls).Agent);
+      ActivityNode sibling = Assert.IsType<ActivityNode>(Assert.Single(tree.Calls, call => call.CallId == "sibling").Agent);
+      Assert.False(await manager.RequestCancelActivityCallAsync(root.Id, run, sibling.SessionId, sibling.ExecutionId,
+          target.RequestId, target.CallId));
+      Task childStop = Task.CompletedTask;
+      if (throughActivity) {
+        Assert.True(await manager.RequestCancelActivityCallAsync(root.Id, run, root.Id, run, target.RequestId, target.CallId));
+      } else {
+        var child = Assert.IsType<SubagentSession>(await manager.Registry.FindOpenAsync(branch.SessionId));
+        childStop = child.StopExecutionAsync();
+      }
+      await descendantJoining.Task.WaitAsync(TestTimeout);
+      ActivityNode draining = Assert.IsType<ActivityNode>(await manager.ReadActivityAsync(root.Id, run));
+      Assert.Equal(throughActivity, Assert.Single(draining.Calls, call => call.CallId == "target").Stopping);
+      Assert.Null(Assert.Single(StoredTools.Read(database), call => call.CallId == "target").ResultJson);
+
+      descendantRelease.TrySetResult();
+      await childStop.WaitAsync(TestTimeout);
+      await WaitUntilAsync(async () => (await manager.ReadActivityAsync(root.Id, run)) is { } activity
+          && activity.Calls.All(call => call.CallId != "target"));
+      StoredTool stopped = Assert.Single(StoredTools.Read(database), call => call.CallId == "target");
+      Assert.Equal(ExecutionOutcome.Cancelled, stopped.Outcome);
+      Assert.Contains(throughActivity ? "The user stopped this tool call after it ran for " : "The subagent task was cancelled.",
+          stopped.ResultJson!, StringComparison.Ordinal);
+      Assert.False(await manager.IsSubagentLiveAsync(descendant.SessionId));
+      Assert.False(await manager.IsSubagentLiveAsync(branch.SessionId));
+      Assert.True(await manager.IsSubagentLiveAsync(sibling.SessionId));
+      siblingRelease.TrySetResult();
+      Assert.Equal(ExecutionOutcome.Completed, (await root.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+      Assert.Equal(ExecutionOutcome.Completed, Assert.Single(StoredTools.Read(database), call => call.CallId == "sibling").Outcome);
+    } finally {
+      holdDescendant.TrySetResult();
+      descendantRelease.TrySetResult();
+      siblingRelease.TrySetResult();
+      await ShutdownAsync(manager, providers);
+    }
+  }
+
   [Fact]
   public async Task TerminalStopOfProviderPausedTreeFencesHealthyBranchBeforeNestedAssignmentStarts() {
     var nestedRegistered = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -188,6 +257,10 @@ public sealed class LiveTreeInterruptionTests {
       var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Create(connection), ResumePaused: true);
       Assert.Equal(run, Assert.IsType<ContinuationReceipt>(await root.ContinueAsync(resume)).ExecutionId);
       await resumed.Task.WaitAsync(TestTimeout);
+      ActivityNode recovery = Assert.IsType<ActivityNode>(await manager.ReadActivityAsync(root.Id, run));
+      ActivityCall rejoined = Assert.Single(recovery.Calls);
+      Assert.False(rejoined.CanCancel);
+      Assert.False(await manager.RequestCancelActivityCallAsync(root.Id, run, root.Id, run, rejoined.RequestId, rejoined.CallId));
       Assert.NotSame(original, await manager.Registry.FindOpenAsync(childId));
       Assert.Empty(manager.Questions.Queued(childId));
       AgentQuestionResult stale = await original.Questions.QueueQuestionAsync(Caller("stale"), oldPrompt, wake: false,

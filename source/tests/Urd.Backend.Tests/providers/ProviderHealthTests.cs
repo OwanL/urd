@@ -330,21 +330,21 @@ public sealed class ProviderHealthTests {
     var health = new ProviderHealth(clock, () => 1);
     using var earlier = await Enter(health);
     (await Enter(health)).Fail(Failure(429, retryAfter: TimeSpan.FromSeconds(1)));
-    var events = new List<ProviderWaitReason?>();
+    var events = new List<(ProviderWaitReason? Reason, DateTimeOffset? RetryAt)>();
     Task<ProviderHealth.Attempt> probe = Enter(health);
-    Task<ProviderHealth.Attempt> waiting = health.EnterAsync(null, null, false, null, default, events.Add);
-    Assert.Equal([ProviderWaitReason.RetryDelay], events);
+    Task<ProviderHealth.Attempt> waiting = health.EnterAsync(null, null, false, null, default,
+        (reason, retryAt) => events.Add((reason, retryAt)));
+    Assert.Equal((ProviderWaitReason.RetryDelay, clock.GetUtcNow().AddSeconds(1)), Assert.Single(events));
 
     clock.Advance(TimeSpan.FromSeconds(1));
     using var admittedProbe = await probe.WaitAsync(timeout);
-    Assert.Equal([ProviderWaitReason.RetryDelay, ProviderWaitReason.ProbeInFlight], events);
+    Assert.Equal((ProviderWaitReason.ProbeInFlight, null), events[1]);
     admittedProbe.Succeed();
-    Assert.Equal([ProviderWaitReason.RetryDelay, ProviderWaitReason.ProbeInFlight,
-        ProviderWaitReason.RecoveryCapacity], events);
+    Assert.Equal((ProviderWaitReason.RecoveryCapacity, null), events[2]);
     earlier.Dispose();
     using var admitted = await waiting.WaitAsync(timeout);
-    Assert.Equal([ProviderWaitReason.RetryDelay, ProviderWaitReason.ProbeInFlight,
-        ProviderWaitReason.RecoveryCapacity, null], events);
+    Assert.Equal((null, null), events[3]);
+    Assert.Equal(4, events.Count);
   }
 
   [Fact]
@@ -355,7 +355,8 @@ public sealed class ProviderHealthTests {
       (await Enter(health)).Fail(Failure(429, retryAfter: TimeSpan.FromMinutes(30)));
       using var cancellation = new CancellationTokenSource();
       var events = new List<ProviderWaitReason?>();
-      Task<ProviderHealth.Attempt> waiting = health.EnterAsync(null, null, false, null, cancellation.Token, events.Add);
+      Task<ProviderHealth.Attempt> waiting = health.EnterAsync(null, null, false, null, cancellation.Token,
+          (reason, _) => events.Add(reason));
       if (ending == "cancel") {
         await cancellation.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting.WaitAsync(timeout));
@@ -375,9 +376,9 @@ public sealed class ProviderHealthTests {
     var clock = new ManualProviderClock();
     var health = new ProviderHealth(clock, () => 1);
     var events = new List<ProviderWaitReason?>();
-    (await health.EnterAsync(null, null, false, null, default, events.Add)).Fail(unavailable);
+    (await health.EnterAsync(null, null, false, null, default, (reason, _) => events.Add(reason))).Fail(unavailable);
     Assert.Empty(events);
-    Task<ProviderHealth.Attempt> retry = health.EnterAsync(null, 2, false, null, default, events.Add);
+    Task<ProviderHealth.Attempt> retry = health.EnterAsync(null, 2, false, null, default, (reason, _) => events.Add(reason));
     Assert.Equal([ProviderWaitReason.RetryDelay], events);
     clock.Advance(TimeSpan.FromSeconds(1));
     using var admitted = await retry.WaitAsync(timeout);

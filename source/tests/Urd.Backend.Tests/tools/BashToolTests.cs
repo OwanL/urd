@@ -81,9 +81,10 @@ public sealed class BashToolTests {
   }
 
   [Theory]
-  [InlineData(null, 120)]
-  [InlineData(600d, 600)]
-  public async Task LivelyOutputTimesOutWithoutPreventingTheNextCommandOrChatCleanup(double? timeout, int expectedSeconds) {
+  [InlineData(null, 120, false)]
+  [InlineData(600d, 600, false)]
+  [InlineData(null, 120, true)]
+  public async Task LivelyOutputStopsWithoutPreventingTheNextCommandOrChatCleanup(double? timeout, int expectedSeconds, bool cancel) {
     if (!OperatingSystem.IsWindows())
       return;
     string directory = Directory.CreateTempSubdirectory("urd-bash-timeout-").FullName;
@@ -92,18 +93,25 @@ public sealed class BashToolTests {
       await using var processes = new ChatProcesses(bash);
       var clock = new ManualProviderClock();
       var command = new BashCommand(processes, ShellEnvironment(), clock);
+      using var cancellation = new CancellationTokenSource();
       Task<ToolOutput> running = command.RunAsync(
           Arguments("printf 'alive\\n'; : > started; while :; do printf 'alive\\n'; sleep 0.05; done", timeout),
-          Context(directory), CancellationToken.None);
+          Context(directory), cancellation.Token);
       await WaitForFileAsync(Path.Combine(directory, "started"));
       TimeSpan deadline = TimeSpan.FromSeconds(expectedSeconds);
       Assert.Equal(deadline, await clock.NextDelayAsync());
-      clock.Advance(deadline);
-      ToolOutput timedOut = await running.WaitAsync(Deadline);
-      Assert.True(timedOut.IsError);
-      Assert.Contains("alive", timedOut.Text, StringComparison.Ordinal);
-      Assert.Contains($"Command timed out after {expectedSeconds} seconds", timedOut.Text, StringComparison.Ordinal);
-      Assert.True(timedOut.Details!.Value.GetProperty("timedOut").GetBoolean());
+      if (cancel) {
+        await cancellation.CancelAsync();
+        var stopped = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(Deadline));
+        Assert.Equal(cancellation.Token, stopped.CancellationToken);
+      } else {
+        clock.Advance(deadline);
+        ToolOutput timedOut = await running.WaitAsync(Deadline);
+        Assert.True(timedOut.IsError);
+        Assert.Contains("alive", timedOut.Text, StringComparison.Ordinal);
+        Assert.Contains($"Command timed out after {expectedSeconds} seconds", timedOut.Text, StringComparison.Ordinal);
+        Assert.True(timedOut.Details!.Value.GetProperty("timedOut").GetBoolean());
+      }
 
       ToolOutput next = await command.RunAsync(Arguments("printf 'next command'"),
           Context(directory), CancellationToken.None).WaitAsync(Deadline);

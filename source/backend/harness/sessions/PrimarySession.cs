@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Urd.Core.Concurrency;
 using Urd.Core.Context;
 using Urd.Core.Storage;
 using Urd.Core.Providers;
@@ -9,6 +10,8 @@ namespace Urd.Core.Sessions;
 
 // The user-facing session: accepts typed user messages and sends them to the LLM.
 public sealed partial class PrimarySession : SessionBase {
+  internal AsyncLock TreeLock { get; } = new();
+
   internal PrimarySession(SessionRecord record, UrdStore store, Func<ProviderConnection, IChatClient> createChatClient,
       ToolCatalog? tools = null, IChatProcesses? processes = null, PendingToolCalls? pending = null,
       PreferenceManager? preferences = null, ModelSelector? modelSelector = null, ISubagentRunner? subagents = null)

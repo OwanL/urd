@@ -27,7 +27,7 @@ internal sealed class SubagentRuns(
       if (child is null) {
         // Shutdown can publish its fence before signalling this owner.
         await WaitForOwnerCancellationAsync(cancellation);
-        return Cancelled(Guid.Empty);
+        return Cancelled(Guid.Empty) with { OwnerCancelled = true };
       }
       return await RunChildAsync(child, assignment, cancellation);
     } finally {
@@ -44,14 +44,14 @@ internal sealed class SubagentRuns(
 
     SubagentSession? child = null;
     try {
-      child = await registry.WithChildAdmissionAsync(parent, () => {
+      child = await registry.WithChildAdmissionAsync<SubagentSession>(parent, async () => {
         cancellation.ThrowIfCancellationRequested();
         SessionRecord record = store.Sessions.Read(call.ChildId)
             ?? throw new InvalidOperationException("The recovered subagent is missing.");
         SubagentSession reopened = createChild(record, depth, bucket);
         questions.TrackDelegation(call.ChildId, new(parent.SessionId, parent.ExecutionId, call.Background));
-        registry.TrackChild(reopened);
-        return Task.FromResult<SubagentSession?>(reopened);
+        await registry.RegisterChildAsync(reopened, parent.ExecutionId);
+        return reopened;
       }, cancellation);
       if (child is not null) {
         if (beforeChildStart is not null)
@@ -90,7 +90,7 @@ internal sealed class SubagentRuns(
       // A pinned handle must not enqueue into a replacement mailbox after rejoin.
       await child.StopAcceptingUserMessagesAsync();
       questions.CloseRecipient(child.Id);
-      await registry.UntrackChildAsync(child.Id, retainForShutdown: processCleanup is { IsCompletedSuccessfully: false });
+      await registry.UntrackChildAsync(child, retainForShutdown: processCleanup is { IsCompletedSuccessfully: false });
     }
   }
 
@@ -140,7 +140,7 @@ internal sealed class SubagentRuns(
 
   private Task<SubagentSession?> CreateSubagentAsync(SubagentAssignment assignment, bool background,
       CancellationToken cancellation) =>
-    registry.WithChildAdmissionAsync(assignment.Owner, () => {
+    registry.WithChildAdmissionAsync<SubagentSession>(assignment.Owner, async () => {
       cancellation.ThrowIfCancellationRequested();
       // Serialize admission with user toggles. The model may have returned a tool call from an
       // older request, or the provider may have been disabled while routing was in progress.
@@ -156,8 +156,8 @@ internal sealed class SubagentRuns(
       var child = createChild(record, assignment.Depth, assignment.Bucket);
       questions.TrackDelegation(child.Id, new(assignment.Owner.SessionId, assignment.Owner.ExecutionId, background));
       // Children are deliberately absent from SessionCreated and the primary tab list.
-      registry.TrackChild(child);
-      return Task.FromResult<SubagentSession?>(child);
+      await registry.RegisterChildAsync(child, assignment.Owner.ExecutionId);
+      return child;
     }, cancellation);
 
   private async Task<SubagentRunResult> RunChildAsync(SubagentSession child, SubagentAssignment assignment,
@@ -170,16 +170,17 @@ internal sealed class SubagentRuns(
         cancellation.ThrowIfCancellationRequested();
         return await child.StartAssignmentAsync(assignment.Task, assignment.ContextBlock, assignment.Selection);
       }, cancellation);
+    } catch (OperationCanceledException failure) when (failure.CancellationToken == cancellation && cancellation.IsCancellationRequested) {
+      await StopChildAsync(child);
+      return Cancelled(child.Id) with { OwnerCancelled = true };
     } catch (Exception) {
       await StopChildAsync(child);
-      if (cancellation.IsCancellationRequested)
-        return Cancelled(child.Id);
       throw;
     }
     if (executionId is { } started)
       return await WaitForChildAsync(child, started, cancellation);
     await WaitForOwnerCancellationAsync(cancellation);
-    return Cancelled(child.Id);
+    return Cancelled(child.Id) with { OwnerCancelled = true };
   }
 
   private static async Task WaitForOwnerCancellationAsync(CancellationToken cancellation) {
@@ -198,8 +199,10 @@ internal sealed class SubagentRuns(
       SubagentRunResult report = ReadReport(child.Id, outcome);
       settled = true;
       return report;
-    } catch (OperationCanceledException) {
-      return Cancelled(child.Id);
+    } catch (OperationCanceledException failure) {
+      return Cancelled(child.Id) with {
+        OwnerCancelled = failure.CancellationToken == cancellation && cancellation.IsCancellationRequested
+      };
     } finally {
       if (!settled)
         await StopChildAsync(child);

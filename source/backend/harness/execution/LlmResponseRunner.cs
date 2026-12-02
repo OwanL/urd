@@ -18,7 +18,8 @@ internal static class LlmResponseRunner {
       Func<LlmResponseChunk, Task> saveChunkAsync,
       Func<string, string?, Task> recordToolCallAsync, Func<Task> retractPartialResponseAsync,
       CancellationToken cancellation, Func<LlmResponseChunk, Task>? saveReasoningAsync = null,
-      RequestContextEstimate? contextEstimate = null, SessionWorkingTimer? timing = null) {
+      RequestContextEstimate? contextEstimate = null, SessionWorkingTimer? timing = null,
+      SessionActivityPhase? activity = null) {
     using var requestStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     var writer = new LlmResponseWriter(requestId, saveChunkAsync, recordToolCallAsync);
     // Reasoning preview reuses the same bounded writer; its text runs are never tool-call
@@ -29,7 +30,7 @@ internal static class LlmResponseRunner {
     options.AdditionalProperties ??= new();
     options.AdditionalProperties[ProviderRequests.RetractPartialResponseProperty] = true;
     (Exception? failure, bool outputObserved) = await StreamAsync(
-        borrowedClient, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, timing, cancellation);
+        borrowedClient, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, timing, activity, cancellation);
     if (failure is ProviderOperationException && !cancellation.IsCancellationRequested) {
       try {
         await writer.FlushAsync();
@@ -44,14 +45,15 @@ internal static class LlmResponseRunner {
   private static async Task<(Exception? Failure, bool OutputObserved)> StreamAsync(IChatClient borrowedClient,
       IReadOnlyList<ChatMessage> messages, ChatOptions options, CancellationTokenSource requestStop,
       LlmResponseWriter writer, LlmResponseWriter? reasoningWriter, LlmResponseAccumulator response,
-      RequestContextEstimate? contextEstimate, SessionWorkingTimer? timing, CancellationToken cancellation) {
+      RequestContextEstimate? contextEstimate, SessionWorkingTimer? timing, SessionActivityPhase? activity,
+      CancellationToken cancellation) {
     IAsyncEnumerator<ChatResponseUpdate>? updates = null;
     Task<bool>? pendingRead = null;
     Exception? failure = null;
     bool outputObserved = false;
     try {
       cancellation.ThrowIfCancellationRequested();
-      timing?.SetModelPhase(ModelWorkingPhase.WaitingForResponse);
+      SetModelPhase(ModelWorkingPhase.WaitingForResponse);
       updates = borrowedClient.GetStreamingResponseAsync(messages, options, requestStop.Token)
           .GetAsyncEnumerator(requestStop.Token);
 
@@ -62,18 +64,20 @@ internal static class LlmResponseRunner {
         ChatResponseUpdate update = updates.Current;
         if (ProviderRequests.IsResponseRetraction(update)) {
           // Retract the discarded attempt before beginning the replacement response wait.
-          timing?.SetModelPhase(null);
+          SetModelPhase(null);
           await response.RetractAsync();
           if (contextEstimate is not null)
             await contextEstimate.ResetOutputAsync();
           outputObserved = false;
-          timing?.SetModelPhase(ModelWorkingPhase.WaitingForResponse);
+          SetModelPhase(ModelWorkingPhase.WaitingForResponse);
           continue;
         }
-        if (update.FinishReason is not null)
-          timing?.SetModelPhase(null);
-        else if (timing is not null && ReadModelPhase(update) is { } phase)
-          timing.ObserveModelPhase(phase);
+        if (update.FinishReason is not null) {
+          SetModelPhase(null);
+        } else if ((timing is not null || activity is not null) && ReadModelPhase(update) is { } phase) {
+          timing?.ObserveModelPhase(phase);
+          activity?.ObserveModelPhase(phase);
+        }
         outputObserved |= update.Contents.Any(content => content is not UsageContent);
         await response.AddUpdateAsync(update);
         if (contextEstimate is not null)
@@ -81,16 +85,21 @@ internal static class LlmResponseRunner {
       }
 
       pendingRead = null;
-      timing?.SetModelPhase(null);
+      SetModelPhase(null);
       cancellation.ThrowIfCancellationRequested();
       await response.FinishAsync();
     } catch (Exception exception) {
-      timing?.SetModelPhase(null);
+      SetModelPhase(null);
       failure = exception;
     }
 
     await CancelAndCloseResponseAsync(requestStop, pendingRead, updates, failure);
     return (failure, outputObserved);
+
+    void SetModelPhase(ModelWorkingPhase? phase) {
+      timing?.SetModelPhase(phase);
+      activity?.SetModelPhase(phase);
+    }
   }
 
   private static ModelWorkingPhase? ReadModelPhase(ChatResponseUpdate update) {

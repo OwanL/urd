@@ -26,9 +26,12 @@ internal sealed partial class BrowserTool {
     ILocator target = page.Page.GetByRef(@ref);
     async Task TypeIntoAsync() {
       await target.ClickAsync(InputClickOptions()).ConfigureAwait(false);
+      cancellation.ThrowIfCancellationRequested();
       await target.PressSequentiallyAsync(text).ConfigureAwait(false);
-      if (submit)
+      if (submit) {
+        cancellation.ThrowIfCancellationRequested();
         await target.PressAsync("Enter", InputPressOptions()).ConfigureAwait(false);
+      }
     }
     return await RunActionAsync(owner, interaction, $"Typed into {@ref}.{(submit ? " Submitted with Enter." : "")}",
         TypeIntoAsync, cancellation, allowGrace: true).ConfigureAwait(false);
@@ -42,6 +45,7 @@ internal sealed partial class BrowserTool {
       return await ResultAsync(owner, [], cancellation).ConfigureAwait(false);
     async Task FillFieldsAsync() {
       foreach (FormField field in fields) {
+        cancellation.ThrowIfCancellationRequested();
         ILocator target = page.Page.GetByRef(field.Ref);
         switch (field.Kind) {
           case "text":

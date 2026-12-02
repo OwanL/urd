@@ -13,7 +13,7 @@ internal static class ToolInvoker {
       IReadOnlyList<AgentTool> allowedTools, IReadOnlyList<AIFunctionDeclaration> offeredDefinitions,
       string? workingDirectory, bool supportsImages, bool background, Func<bool> isInterrupted, CancellationToken cancellation,
       ContextStamp? contextStamp = null, Func<string, bool, HarnessToolContext>? createHarnessContext = null,
-      Action<ToolOutput>? reportProgress = null) {
+      Action<ToolOutput>? reportProgress = null, ActiveToolCalls.Call? activeCall = null) {
     ToolOutput output;
     ExecutionOutcome? failure = null;
     try {
@@ -42,8 +42,11 @@ internal static class ToolInvoker {
         var context = new ToolContext(directory, requestId, call.CallId, supportsImages, reportProgress ?? (static _ => { }));
         output = await tool.RunAsync(arguments, context, cancellation);
       }
-    } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
-      output = new ToolOutput("Tool execution was cancelled; effects may have occurred.", [], IsError: true);
+    } catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested &&
+        (activeCall is null || activeCall.IsOwnerStopping || exception.CancellationToken == cancellation)) {
+      output = new ToolOutput("Tool execution was cancelled; effects may have occurred.", [], IsError: true) {
+        CancellationObserved = exception.CancellationToken == cancellation
+      };
       failure = ExecutionOutcome.Cancelled;
     } catch (Exception exception) when (exception is not ToolCleanupException) {
       output = new ToolOutput(exception.Message, [], IsError: true);
@@ -52,17 +55,23 @@ internal static class ToolInvoker {
 
     // A file tool can confirm its own save even when Stop arrives before its result.
     if (output is FileSaveResult save) {
+      activeCall?.SelectResult(cancellationObserved: false);
       ExecutionOutcome fileOutcome = save.IsError ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed;
       return new(call.CallId, fileOutcome, await ToolOutputLimit.ApplyAsync(save));
     }
 
     // A live interrupt checkpoints unresolved calls. Other stops still record an outcome.
-    bool ownerStopping = cancellation.IsCancellationRequested;
+    bool ownerStopping = activeCall?.IsOwnerStopping ?? cancellation.IsCancellationRequested;
     if (isInterrupted())
       return null;
 
+    // Select an invocation result before encoding: a stop racing a normal return or failure
+    // cannot turn it into a user-stopped result, and no stop is admitted during recording.
+    if (activeCall?.SelectResult(output.CancellationObserved) is { } stopped)
+      return new(call.CallId, ExecutionOutcome.Cancelled, stopped);
+
     ExecutionOutcome outcome = failure ?? (output.IsError ? ExecutionOutcome.Failed : ExecutionOutcome.Completed);
-    if (ownerStopping)
+    if (ownerStopping || output is SubagentCancelledOutput)
       outcome = ExecutionOutcome.Cancelled;
 
     // Spill before pruning so the saved text is complete, including errors and mixed image results.

@@ -7,6 +7,7 @@ import {
 } from "../../preferences/MotionPreference.ts";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
 import type { BackgroundTools } from "../../sessions/SessionSnapshot.ts";
+import { SessionClient } from "../../sessions/SessionClient.ts";
 import "../../base.css";
 import "../../chat/composer/composer.css";
 
@@ -19,6 +20,7 @@ interface State {
   continuationAvailable: boolean;
   canStop: boolean;
   executionId: string | null;
+  activitySessionId: string | null;
   working: boolean;
   stopping: boolean;
   starting: boolean;
@@ -48,6 +50,7 @@ const initial: State = {
   continuationAvailable: false,
   canStop: true,
   executionId: "execution-a",
+  activitySessionId: "session-a",
   working: false,
   stopping: false,
   starting: false,
@@ -77,6 +80,7 @@ function setAlwaysAnimate(enabled: boolean) {
 }
 setAlwaysAnimate(false);
 const input: RefObject<HTMLTextAreaElement | null> = { current: null };
+const activityClient = new SessionClient(new URL(location.href));
 let state = { ...initial };
 let calls: string[] = [];
 
@@ -108,6 +112,8 @@ function update(changes: Partial<State>) {
       continuationAvailable={state.continuationAvailable}
       canStop={state.canStop}
       executionId={state.executionId}
+      activityClient={activityClient}
+      activitySessionId={state.activitySessionId}
       working={state.working}
       stopping={state.stopping}
       starting={state.starting}

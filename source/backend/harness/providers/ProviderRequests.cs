@@ -73,11 +73,11 @@ internal sealed class ProviderRequests(
       cancellationToken.ThrowIfCancellationRequested();
       if (owner?.WaitForResume is not { } waitForResume)
         throw paused.Failure;
-      owner.ObserveProviderWait?.Invoke(ProviderWaitReason.ManualPause);
+      owner.ObserveProviderWait?.Invoke(ProviderWaitReason.ManualPause, null);
       try {
         await waitForResume(paused.Cause, owner.Purpose, cancellationToken);
       } finally {
-        owner.ObserveProviderWait?.Invoke(null);
+        owner.ObserveProviderWait?.Invoke(null, null);
       }
     }
   }

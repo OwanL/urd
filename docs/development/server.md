@@ -217,6 +217,8 @@ provider calls.
 | GET `/api/sessions/{sessionId}/compactions/{compactionId}` | `expectedHistoryRevision` → 200 `CompactionSummary`, or 404 |
 | GET `/api/sessions/{sessionId}/snapshot` | 200 slim `SessionSnapshot` |
 | GET `/api/sessions/{sessionId}/agent-time` | 200 sampled `SessionWorkingTime` for all descendants of a primary session, or literal JSON `null` when there is no descendant time to report |
+| GET `/api/sessions/{sessionId}/activity?executionId=...` | 200 bounded live `ActivityNode` for the requested primary execution, or literal JSON `null` when unavailable |
+| POST `/api/sessions/{sessionId}/activity/cancel` | `{rootExecutionId,sessionId,executionId,requestId,callId}` → 200 `{requested:true}` on admission; 409 when the exact call is no longer cancellable in that primary execution tree |
 | GET `/api/sessions/{sessionId}/user-questions` | 200 pending `ask_user` calls from this primary session |
 | POST `/api/sessions/{sessionId}/user-questions/{questionId}/answer` | `{answer}` → 200 `{answer}`; 400 for invalid text, 409 if no longer pending |
 | GET `/api/sessions/{sessionId}/history` | Mode/revision and optional entry anchor → 200 bounded `TranscriptHistoryPage` with `toolLabels` |
@@ -297,6 +299,14 @@ reports that ID as `queuedInputExecutionId` alongside its `pendingInputs`. Addre
 with that ID and Stop with the current `unsettledExecutionId`. The queue becomes active at
 compaction settlement unless cancelled or fenced; recovery preserves receipts without replaying
 queued prompts.
+
+Activity reads describe only the current owned primary execution and its live delegated children. A node
+includes its session and execution IDs, the current phase if known, and active calls. A call may carry its
+owned child node. The tree is bounded; `additionalCount` indicates omitted work, not the total number of
+omitted descendants. The activity response does not include raw tool arguments or output, and it never
+reads saved history. The cancel route revalidates the entire ownership path to the call. Admission signals
+that call only and does not imply settlement; cancellation of a delegation also stops the subtree it owns.
+Calls that cannot safely be cancelled individually are read-only (`canCancel: false`).
 
 While an owned execution is parked waiting for background tools, its snapshot can include
 `backgroundTools`: up to 16 active call names (one per call) and `additionalCount` for those omitted.

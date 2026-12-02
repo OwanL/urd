@@ -43,10 +43,10 @@ internal sealed class EditTool(FileMutationQueue files) : AgentTool {
       // Queue before the first suspension, including the initial file read.
       return await files.RunMutationAsync(absolutePath, async token => {
         await FileEdits.ApplyAsync(absolutePath, edits, token).ConfigureAwait(false);
-        return new ToolOutput($"Successfully replaced {edits.GetArrayLength()} block(s) in {path}.", []);
+        return new FileSaveResult($"Successfully replaced {edits.GetArrayLength()} block(s) in {path}.");
       }, cancellation).ConfigureAwait(false);
-    } catch (OperationCanceledException) {
-      return new ToolOutput("edit cancelled. The file may be partly written; cancellation does not roll back changes.", [], IsError: true);
+    } catch (OperationCanceledException failure) when (cancellation.IsCancellationRequested && failure.CancellationToken == cancellation) {
+      return FileSaveResult.Interrupted;
     } catch (DecoderFallbackException) {
       return new ToolOutput("edit failed: file is not valid UTF-8. No changes were written.", [], IsError: true);
     } catch (Exception error) when (ToolFailures.IsExpected(error)) {

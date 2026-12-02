@@ -17,10 +17,15 @@ internal static class ToolInvoker {
     ToolOutput output;
     ExecutionOutcome? failure = null;
     try {
-      cancellation.ThrowIfCancellationRequested();
-      AgentTool tool = allowedTools.FirstOrDefault(tool =>
-          string.Equals(tool.Name, call.Name, StringComparison.Ordinal))
-          ?? throw new InvalidOperationException($"Unknown tool '{call.Name}'.");
+      AgentTool? tool = allowedTools.FirstOrDefault(tool =>
+          string.Equals(tool.Name, call.Name, StringComparison.Ordinal));
+      if (cancellation.IsCancellationRequested) {
+        if (tool is EditTool or WriteTool or EditFileToolVariant or WriteFileToolVariant)
+          return new(call.CallId, ExecutionOutcome.Cancelled, FileSaveResult.Interrupted);
+        cancellation.ThrowIfCancellationRequested();
+      }
+      if (tool is null)
+        throw new InvalidOperationException($"Unknown tool '{call.Name}'.");
       AIFunctionDeclaration? offered = offeredDefinitions.FirstOrDefault(declaration =>
           string.Equals(declaration.Name, call.Name, StringComparison.Ordinal));
       if (offered is null || !AgentToolDeclaration.Matches(tool, offered))
@@ -43,6 +48,12 @@ internal static class ToolInvoker {
     } catch (Exception exception) when (exception is not ToolCleanupException) {
       output = new ToolOutput(exception.Message, [], IsError: true);
       failure = ExecutionOutcome.Failed;
+    }
+
+    // A file tool can confirm its own save even when Stop arrives before its result.
+    if (output is FileSaveResult save) {
+      ExecutionOutcome fileOutcome = save.IsError ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed;
+      return new(call.CallId, fileOutcome, await ToolOutputLimit.ApplyAsync(save));
     }
 
     // A live interrupt checkpoints unresolved calls. Other stops still record an outcome.

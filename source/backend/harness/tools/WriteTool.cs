@@ -29,14 +29,12 @@ internal sealed class WriteTool(FileMutationQueue files) : AgentTool {
       return await files.RunMutationAsync(absolutePath, async token => {
         token.ThrowIfCancellationRequested();
         byte[] bytes = utf8.GetBytes(content);
-        Directory.CreateDirectory(Path.GetDirectoryName(absolutePath)!);
-        token.ThrowIfCancellationRequested();
-        await File.WriteAllBytesAsync(absolutePath, bytes, token).ConfigureAwait(false);
-        token.ThrowIfCancellationRequested();
-        return new ToolOutput($"Successfully wrote {bytes.Length} bytes to {path}", []);
+        await AtomicFileSave.SaveAsync(absolutePath, create: true,
+            (_, stage, writeCancellation) => stage.WriteAsync(bytes, writeCancellation).AsTask(), token).ConfigureAwait(false);
+        return new FileSaveResult($"Successfully wrote {bytes.Length} bytes to {path}");
       }, cancellation).ConfigureAwait(false);
-    } catch (OperationCanceledException) {
-      return new ToolOutput("write cancelled. The file may be partly written; cancellation does not roll back changes.", [], IsError: true);
+    } catch (OperationCanceledException failure) when (cancellation.IsCancellationRequested && failure.CancellationToken == cancellation) {
+      return FileSaveResult.Interrupted;
     } catch (Exception error) when (ToolFailures.IsExpected(error)) {
       return new ToolOutput($"write failed: {error.Message}", [], IsError: true);
     }

@@ -126,6 +126,29 @@ manager-wide queue orders the same file's mutations (and later reads behind them
 order, accounting for Windows path aliases. This coordinates Urd file tools, not external editors or
 Bash.
 
+On Windows and Linux, `edit` and `write` prepare changes privately. Cancellation observed before
+publication leaves the destination unchanged; publication itself is not cancellable. Parent
+directories created by `write` are not rolled back. This guarantees atomic visibility, not
+survival of power loss. The tools follow resolvable symlinks without replacing the link. Existing
+targets must be readable and writable regular files with one hard link.
+
+On Windows, supported local NTFS volumes publish by committing a filesystem transaction. A save
+updates only the unnamed data stream, preserving the existing file's identity, owner, ACL, creation
+time and any named streams. Named-stream paths, write-protected files and files with special
+attributes are refused. Readers that share write access see committed bytes during preparation;
+competing writers may be refused until the transaction ends. A new name is reserved without
+replacing an outside writer's file. If Transactional NTFS is unavailable, the save fails rather
+than falling back to a rename or ordinary overwrite.
+
+On Linux, a private sibling staging file is published with one rename; a crash or cleanup failure
+may leave staging artifacts. Replacement creates a new file identity and preserves ordinary
+permissions. Targets whose owner or group cannot be reproduced, or whose visible extended
+attributes, ACLs or special flags cannot be retained, are refused. An unprivileged process cannot
+detect `trusted.*` attributes; replacing a file can lose those attributes. Use a metadata-aware
+admin tool for files that depend on them. Unsupported filesystems fail rather than copying over
+the destination. Linux checks can detect some outside changes but cannot serialize external
+writers. Path resolution is not a security boundary against an adversary who controls a directory.
+
 Bash calls have a 120-second wall-clock timeout by default, including when scheduled as background
 tools. An explicit `timeout` in seconds overrides it. On timeout, stop the call, retain its output,
 and report the timeout without backgrounding or retrying the command.

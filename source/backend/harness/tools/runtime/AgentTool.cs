@@ -32,7 +32,7 @@ internal sealed record ToolContext(
   bool ModelAcceptsImages, Action<ToolOutput> ReportProgress);
 
 // A tool's text and optional images, with structured detail retained for consumers.
-internal sealed record ToolOutput(
+internal record ToolOutput(
   string Text, IReadOnlyList<DataContent> Images,
   JsonElement? Details = null, bool IsError = false, ToolOutputSpill? Spill = null);
 

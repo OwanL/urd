@@ -190,6 +190,38 @@ public sealed class ToolExecutionTests {
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
+  public async Task InterruptedRunRecordsWhetherTheFileWasSaved(bool savedBeforeStop) {
+    var write = new ClaudeWriteTool(new WriteTool(new FileMutationQueue()));
+    var ready = Signal();
+    var tool = new TestAgentTool("save", async (args, context, cancellation) => {
+      var stopped = Signal();
+      using var registration = cancellation.Register(() => stopped.TrySetResult());
+      ToolOutput? saved = savedBeforeStop ? await write.RunAsync(args, context, cancellation) : null;
+      ready.TrySetResult();
+      await stopped.Task.WaitAsync(TestTimeout, CancellationToken.None);
+      return saved ?? await write.RunAsync(args, context, cancellation);
+    });
+    var args = new Dictionary<string, object?> { ["file_path"] = "note.txt", ["content"] = "new" };
+    var client = new ScriptedChatClient(token => ToolBatch(token, new FunctionCallContent("call", "save", args)));
+    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    string path = Path.Combine(Path.GetDirectoryName(fixture.Database.Path)!, "note.txt");
+    await File.WriteAllTextAsync(path, "old");
+    Guid execution = await fixture.StartExecutionAsync("go");
+    await ready.Task.WaitAsync(TestTimeout);
+    await fixture.Session.RequestStopAsync(execution);
+    await WaitForPauseAsync(fixture.Session, execution);
+
+    StoredTool result = Assert.Single(StoredTools.Read(fixture.Database));
+    Assert.Equal(savedBeforeStop ? "new" : "old", await File.ReadAllTextAsync(path));
+    Assert.Equal(savedBeforeStop ? ExecutionOutcome.Completed : ExecutionOutcome.Cancelled, result.Outcome);
+    using var json = JsonDocument.Parse(result.ResultJson!);
+    Assert.Equal(savedBeforeStop ? "Successfully wrote 3 bytes to note.txt" : "Interrupted. No file change was saved.",
+        json.RootElement.GetProperty("text").GetString());
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
   public async Task ReturnedOutputAfterInterruptDoesNotOverrideUncertainOutcome(bool isError) {
     var entered = Signal();
     var tool = new TestAgentTool("cancelled", async (_, _, cancellation) => {

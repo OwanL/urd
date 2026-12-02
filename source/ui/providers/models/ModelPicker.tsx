@@ -15,7 +15,7 @@ import { PreferencesContext } from "../../preferences/usePreferences.ts";
 import type { ModelIdentity } from "../../preferences/PreferencesClient.ts";
 import { ModelDetails } from "./ModelDetails.tsx";
 import type { ModelPickerOption } from "./ModelOptions.ts";
-import { olderModelKeys, sortModelPickerOptions } from "./ModelPickerOrder.ts";
+import { sortModelPickerOptions } from "./ModelPickerOrder.ts";
 import "../../controls/selector.css";
 import "./model-picker.css";
 
@@ -81,7 +81,6 @@ export function ModelPicker({
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [context, setContext] = useState<ModelContext | null>(null);
   const [details, setDetails] = useState<ModelDetailsTarget | null>(null);
-  const [showOlder, setShowOlder] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const expanded = open && !disabled;
@@ -91,43 +90,25 @@ export function ModelPicker({
     () => (expanded ? sortModelPickerOptions(models) : []),
     [expanded, models],
   );
-  const { visibleModels, hiddenModels } = useMemo(() => {
-    const visibleModels: ModelPickerOption[] = [];
-    const hiddenModels: ModelPickerOption[] = [];
-    for (const model of orderedModels) {
-      (hiddenKeys.has(hiddenModelKey(model)) ? hiddenModels : visibleModels).push(model);
-    }
-    return { visibleModels, hiddenModels };
-  }, [hiddenKeys, orderedModels]);
   const term = query.trim().toLocaleLowerCase();
-  const { mainResults, olderResults, hiddenResults } = useMemo(() => {
-    if (term) {
-      const matches = (model: ModelPickerOption) =>
-        `${model.modelLabel} ${model.providerLabel} ${model.modelId}`
+  const { options, hiddenResults } = useMemo(() => {
+    const options: ModelPickerOption[] = [];
+    const hiddenResults: ModelPickerOption[] = [];
+    for (const model of orderedModels) {
+      if (
+        term &&
+        !`${model.modelLabel} ${model.providerLabel} ${model.modelId}`
           .toLocaleLowerCase()
-          .includes(term);
-      return {
-        mainResults: visibleModels.filter(matches),
-        olderResults: [],
-        hiddenResults: hiddenModels.filter(matches),
-      };
+          .includes(term)
+      )
+        continue;
+      (hiddenKeys.has(hiddenModelKey(model)) ? hiddenResults : options).push(model);
     }
-    const olderKeys = olderModelKeys(visibleModels, modelKey);
-    return {
-      mainResults: visibleModels.filter((model) => !olderKeys.has(model.key)),
-      olderResults: visibleModels.filter((model) => olderKeys.has(model.key)),
-      hiddenResults: hiddenModels,
-    };
-  }, [term, visibleModels, hiddenModels, modelKey]);
-  const olderExpanded = showOlder && olderResults.length > 0;
-  const options = useMemo(
-    () => (olderExpanded ? [...mainResults, ...olderResults] : mainResults),
-    [mainResults, olderExpanded, olderResults],
-  );
+    return { options, hiddenResults };
+  }, [term, orderedModels, hiddenKeys]);
   const keyedActiveIndex = options.findIndex((model) => model.key === activeKey);
   const activeIndex = keyedActiveIndex >= 0 ? keyedActiveIndex : term && options.length ? 0 : -1;
   const activeModel = options[activeIndex];
-  const activeIsOlder = activeIndex >= mainResults.length;
   const contextModel = context
     ? [...options, ...hiddenResults].find((model) => model.key === context.key)
     : undefined;
@@ -165,7 +146,6 @@ export function ModelPicker({
     setQuery("");
     setActiveKey(modelKey);
     setContext(null);
-    setShowOlder(false);
     setShowHidden(false);
     setSaveFailed(false);
     setOpen(true);
@@ -409,9 +389,8 @@ export function ModelPicker({
 
   useLayoutEffect(() => {
     if (!expanded || !activeModel) return;
-    if (activeIsOlder) scrollOlderOptionIntoView(activeRow.current);
-    else scrollOptionIntoView(activeRow.current);
-  }, [expanded, activeModel, activeIsOlder]);
+    scrollOptionIntoView(activeRow.current);
+  }, [expanded, activeModel]);
 
   useLayoutEffect(() => {
     if (!expanded || !context || (contextModel && context.anchor.current.isConnected)) return;
@@ -493,7 +472,6 @@ export function ModelPicker({
               onInput={(event) => {
                 clearDetails();
                 setQuery(event.currentTarget.value);
-                setShowOlder(false);
                 setShowHidden(false);
                 setActiveKey(null);
               }}
@@ -506,43 +484,9 @@ export function ModelPicker({
             role="listbox"
             aria-label="Models"
             onScroll={scrollRows}
-            aria-owns={olderExpanded ? `${id}-older` : undefined}
           >
-            {mainResults.map(optionRow)}
+            {options.map(optionRow)}
           </div>
-          {olderResults.length > 0 && (
-            <button
-              class="model-picker-disclosure"
-              type="button"
-              id={`${id}-older-disclosure`}
-              aria-expanded={olderExpanded}
-              aria-controls={olderExpanded ? `${id}-older` : undefined}
-              onClick={() => {
-                clearDetails();
-                setShowOlder(!olderExpanded);
-                if (olderExpanded) {
-                  if (activeIsOlder) setActiveKey(null);
-                } else {
-                  setActiveKey(olderResults[0]!.key);
-                  search.current?.focus({ preventScroll: true });
-                }
-              }}
-            >
-              <Icon name="chevron" />
-              Older versions ({olderResults.length})
-            </button>
-          )}
-          {olderExpanded && (
-            <div
-              class="model-picker-older"
-              id={`${id}-older`}
-              role="group"
-              onScroll={scrollRows}
-              aria-labelledby={`${id}-older-disclosure`}
-            >
-              {olderResults.map((model, index) => optionRow(model, mainResults.length + index))}
-            </div>
-          )}
           {!options.length && (!term || !hiddenResults.length) && (!modelsError || term) && (
             <div class="model-picker-empty" role="status">
               {term
@@ -551,7 +495,7 @@ export function ModelPicker({
                   ? "Refreshing models…"
                   : loadingModels
                     ? "Loading models…"
-                    : hiddenModels.length
+                    : hiddenResults.length
                       ? "No visible models"
                       : "No models available"}
             </div>
@@ -723,16 +667,6 @@ export function ModelPicker({
       )}
     </div>
   );
-}
-
-// Keep keyboard scrolling inside the older section, not the surrounding popover or chat.
-function scrollOlderOptionIntoView(option: HTMLDivElement | null) {
-  const older = option?.parentElement;
-  if (!option || !older) return;
-  const row = option.getBoundingClientRect();
-  const bounds = older.getBoundingClientRect();
-  if (row.top < bounds.top) older.scrollTop -= bounds.top - row.top;
-  else if (row.bottom > bounds.bottom) older.scrollTop += row.bottom - bounds.bottom;
 }
 
 function hiddenModelKey({ connectionId, modelId }: ModelIdentity): string {

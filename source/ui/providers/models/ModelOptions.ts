@@ -23,8 +23,6 @@ export interface ModelPickerOption {
   priceCapturedAt: string | null;
   supportsImages: boolean | null;
   releaseDate?: string | null;
-  modelSeries?: string | null;
-  canonicalModelId?: string | null;
 }
 
 export interface ModelOption extends ModelPickerOption {
@@ -146,8 +144,6 @@ function mapModels(
       priceCapturedAt: model.price?.capturedAt ?? null,
       supportsImages,
       releaseDate: model.releaseDate ?? null,
-      modelSeries: model.modelSeries ?? null,
-      canonicalModelId: model.canonicalModelId ?? null,
       selection: {
         connection,
         modelId: model.id,

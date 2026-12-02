@@ -58,9 +58,7 @@ the viewport without an arrow or visible connector. Moving into it keeps it open
 details does not select a model or steal search focus.
 Search matches model names, identifiers and providers. Models sort by Models.dev release date,
 newest first, with undated models last and reference output price and identity as stable fallbacks.
-A demonstrably older release in the same model line moves to **Older versions**, unless selected.
-Unmatched models and distinct variants stay visible. Older versions are selectable when expanded
-and appear automatically among search results.
+All models stay selectable in the main list unless explicitly hidden.
 Right-click a model, or press Shift+F10 / Context Menu on the highlighted or focused row, for its
 actions. Touch users can long-press a row for the same menu and deliberate access to details.
 Hidden models are excluded from the normal list and recoverable from a collapsed Hidden models

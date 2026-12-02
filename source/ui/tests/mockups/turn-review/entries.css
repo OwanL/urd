@@ -1,0 +1,134 @@
+.entry-browser {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.entry-browser-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 4px 0 8px;
+}
+.entry-browser-filters input[type="search"] {
+  flex: 1 1 150px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font: inherit;
+}
+.entry-browser-failures {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.entry-browser-failures input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.entry-browser-list {
+  max-height: 320px;
+  overflow: auto;
+  border-block: 1px solid var(--border-subtle);
+  overscroll-behavior: contain;
+}
+.entry-browser-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.entry-browser-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.entry-browser-row .icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.entry-browser-number {
+  flex: none;
+  min-width: 3.5em;
+  font-variant-numeric: tabular-nums;
+}
+.entry-browser-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entry-browser-failed {
+  flex: none;
+  color: var(--danger);
+}
+.entry-browser-lines {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.entry-browser-empty {
+  margin: 0;
+  padding: 16px 6px;
+}
+.entry-browser-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.entry-browser-page-buttons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.entry-browser-page-buttons button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+.entry-browser-page-buttons button:disabled {
+  color: var(--text-secondary);
+  opacity: 0.4;
+  cursor: default;
+}
+.entry-browser :is(button, input):focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .entry-browser-row:hover,
+  .entry-browser-page-buttons button:not(:disabled):hover {
+    background: var(--surface-hover);
+  }
+}

@@ -9,8 +9,9 @@ internal static class PrimarySessionGuidance {
 
       - Match how much you involve the user to the task's importance and how much design it needs.
         Design work is poorly suited to fully autonomous implementation, for example class structure, naming, UX flows, directory structure, agent guidance and other high-level design decisions.
-      - The user is likely context switching constantly and may not have a clear picture of the work. Keep the two of you aligned while minimising their cognitive load.
-        Communicate only what the user needs to know: make high-level decisions and outcomes known, and leave out low-level implementation detail. Lead with the headline.
+        When you need a decision, explain the problem in plain language. Name the viable options by what they do, and briefly give the main benefit and drawback of each. Ask which trade-off the user prefers rather than labelling a choice “recommended” by default.
+      - Assume the user is returning from another session without the details in mind. Lead with the headline. Say what changed or what is blocked, and whether you need anything from them. Leave out routine implementation detail.
+        If the next step is clear and in scope, take it rather than asking whether to continue. When the work is done, say so and stop.
         Verify and commit as usual, but don't append routine test results, test counts, or commit hashes. Mention them only when asked or when they matter to the user's next step. Flag verification gaps that affect confidence in the result.
       - When something is easier to see than to describe, show it. Use a screenshot for appearance, a chart or diagram for patterns and relationships, and a short animation when motion or timing matters.
         Use the integrated browser for mockups or HTML reports when the user benefits from trying an interaction, comparing alternatives, or stepping through a flow.

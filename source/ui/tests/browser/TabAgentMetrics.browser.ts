@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
-void test("live agents show inline own metrics and assigned bucket colors in a navigable tree", async (t) => {
+async function openFixture(t: TestContext, query = "") {
   const server = await createServer({ server: { port: 0 }, appType: "custom" });
   t.after(() => server.close());
   server.middlewares.use((request, response, next) => {
-    if (request.url !== "/tab-agent-metrics-test") return next();
+    if (request.url?.split("?")[0] !== "/tab-agent-metrics-test") return next();
     response.setHeader("Content-Type", "text/html");
     response.end(
       '<!doctype html><script type="module" src="/tests/browser/TabAgentMetricsFixture.tsx"></script>',
@@ -17,8 +17,33 @@ void test("live agents show inline own metrics and assigned bucket colors in a n
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 800, height: 480 } });
-  await page.goto(`${server.resolvedUrls!.local[0]}tab-agent-metrics-test`);
+  await page.goto(`${server.resolvedUrls!.local[0]}tab-agent-metrics-test${query}`);
+  return page;
+}
 
+void test("a long Live agents menu keeps its scroll position through a live update", async (t) => {
+  const page = await openFixture(t, "?many-agents");
+  await page.getByRole("tab", { name: "Parent chat" }).hover();
+  const menu = page.getByRole("dialog", { name: "Agents in Parent chat" });
+  await menu.hover();
+  const first = menu.getByRole("button", { name: /^Agent 0,/ });
+  const initialLabel = (await first.getAttribute("aria-label"))!;
+  await page.mouse.wheel(0, 270);
+  // Wait for the metric to update, not just the first frame of the wheel scroll.
+  await menu.getByRole("button", { name: initialLabel, exact: true }).waitFor({ state: "hidden" });
+  const offset = await menu.evaluate((element) => element.scrollTop);
+  assert.equal(offset, 270, "the menu keeps the wheel offset through a poll");
+
+  await page.setViewportSize({ width: 800, height: 400 });
+  await page.waitForFunction(() => {
+    const menu = document.querySelector(".tab-subagents-popover");
+    return menu && menu.getBoundingClientRect().bottom <= window.innerHeight;
+  });
+  assert.equal(await menu.evaluate((element) => element.scrollTop), offset, "resize keeps place");
+});
+
+void test("live agents show inline own metrics and assigned bucket colors in a navigable tree", async (t) => {
+  const page = await openFixture(t);
   const tab = page.getByRole("tab", { name: "Parent chat" });
   await tab.hover();
   const menu = page.getByRole("dialog", { name: "Agents in Parent chat" });

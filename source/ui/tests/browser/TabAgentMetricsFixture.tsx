@@ -37,6 +37,18 @@ const agents: readonly LiveSubagent[] = [
   },
 ];
 
+let polls = 0;
+async function loadSubagents() {
+  if (!new URLSearchParams(location.search).has("many-agents")) return agents;
+  const elapsedMilliseconds = ++polls * 1000;
+  return Array.from({ length: 60 }, (_, index) => ({
+    ...agents[0]!,
+    id: `agent-${index}`,
+    title: `Agent ${index}`,
+    elapsedMilliseconds,
+  }));
+}
+
 const modelOptions = [
   { modelId: "luna", modelLabel: "GPT-6-Luna" },
   { modelId: "terra", modelLabel: "GPT-6.1 Terra" },
@@ -72,7 +84,7 @@ function Fixture() {
         onSnooze={async () => null}
         onReorder={() => false}
         modelOptions={modelOptions}
-        loadSubagents={async () => agents}
+        loadSubagents={loadSubagents}
         onOpenSubagent={(_rootId, path) => {
           const opened = path.at(-1)?.id ?? "";
           document.querySelector("output")!.textContent = opened;

@@ -12,12 +12,10 @@ export function ChatFrame({
   children,
   busy,
   waiting,
-  holdScroll,
 }: {
   children: ComponentChildren;
   busy: boolean;
   waiting: boolean;
-  holdScroll?: (transcript: HTMLElement) => boolean;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const newChat = useRef<HTMLButtonElement>(null);
@@ -26,12 +24,11 @@ export function ChatFrame({
   const following = useRef(true);
   useLayoutEffect(() => {
     const node = transcript.current;
-    if (!node || !following.current || node.contains(document.activeElement) || holdScroll?.(node))
-      return;
+    if (!node || !following.current || node.contains(document.activeElement)) return;
     const selection = document.getSelection();
     if (selection && !selection.isCollapsed && node.contains(selection.anchorNode)) return;
     node.scrollTop = node.scrollHeight;
-  }, [children, holdScroll]);
+  }, [children]);
 
   return (
     <main class="workspace transcript-fold-frame">

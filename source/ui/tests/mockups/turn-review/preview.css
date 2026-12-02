@@ -11,120 +11,25 @@
   height: 100%;
   max-height: 62rem;
   min-height: 0;
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   background: #050505;
 }
 
-.review-context {
-  margin-bottom: 32px;
-}
-
-.review-context .message-user {
-  margin-bottom: 12px;
-}
-
-.review-transport {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
-  border-top: 1px solid var(--border-subtle);
-  background: #191919;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.25;
-}
-
-.review-caption {
-  margin-right: auto;
-  color: #bcbcbc;
-  font-weight: 550;
-}
-
-.review-scenes {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  padding-left: 8px;
-  border-left: 1px solid #383838;
-}
-
-.review-transport button {
-  display: inline-flex;
-  min-height: 30px;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border: 0;
-  border-radius: 5px;
-  padding: 3px 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  white-space: nowrap;
-}
-
-.review-transport button:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.review-scenes button[aria-pressed="true"] {
-  background: #353535;
-  color: #f1f1f1;
-}
-
-.review-play .icon {
-  width: 12px;
-  height: 12px;
-}
-
 @media (max-width: 50rem), (max-height: 35rem) {
   .review-surface {
     padding: 0;
   }
-
   .review-pane {
     max-height: none;
-    border-block: 0;
     border-radius: 0;
+    border-block: 0;
   }
 }
 
 @media (max-width: 48rem) {
   .review-pane {
     border: 0;
-  }
-}
-
-@media (max-width: 32rem) {
-  .review-transport {
-    flex-wrap: wrap;
-    padding: 4px 8px;
-    gap: 2px;
-  }
-
-  .review-caption {
-    display: none;
-  }
-
-  .review-scenes {
-    margin-left: auto;
-    padding-left: 4px;
-  }
-
-  .review-scenes button {
-    padding-inline: 6px;
-  }
-}
-
-@media (pointer: coarse) {
-  .review-transport button {
-    min-height: 38px;
   }
 }

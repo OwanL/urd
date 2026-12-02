@@ -1,16 +1,23 @@
 .composer {
+  --composer-edge: color-mix(in srgb, var(--border-subtle) 70%, var(--surface-input));
   flex: none;
   min-width: 0;
   position: relative;
   margin: 0 12px 12px;
   padding: 4px 6px 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--border-subtle) 70%, var(--surface-input));
+  border: 1px solid var(--composer-edge);
   border-radius: 14px;
   background: var(--surface-input);
   color: var(--text-primary);
 }
 .composer:focus-within {
-  border-color: var(--border-subtle);
+  --composer-edge: var(--border-subtle);
+}
+.browser-launcher-slot {
+  position: absolute;
+  display: flex;
+  right: 8px;
+  bottom: 100%;
 }
 .composer-input {
   display: block;
@@ -33,7 +40,7 @@
   outline: none;
 }
 .composer:has(> .composer-input:focus-visible) {
-  border-color: color-mix(in srgb, var(--text-secondary) 65%, var(--border-subtle));
+  --composer-edge: color-mix(in srgb, var(--text-secondary) 65%, var(--border-subtle));
 }
 .composer-input::placeholder {
   color: var(--text-secondary);

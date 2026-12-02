@@ -48,39 +48,42 @@ internal sealed class ActiveExecution(SessionBase session, UrdStore store, Async
     Clear();
   }
 
-  internal async Task StopAndDrainAsync() {
-    Task pendingExecution;
-    Task pendingSettlement;
-    Task stopCallbacks = Task.CompletedTask;
-    Exception? stopFailure = null;
-    using (await sessionLock.AcquireAsync()) {
-      pendingExecution = RetainedTask ?? Task.CompletedTask;
-      pendingSettlement = Current is { } current ? JoinSettlementAsync(current.Settlement) : Task.CompletedTask;
-      if (Current is not null) {
-        try {
-          if (Current.InterruptDrainFailed) {
-            Current.FenceFaultedInterrupt();
-          } else if (!Current.IsDrainingInterrupt) {
-            StopReceipt stop = session.WriteToStore(
-                () => store.Executions.RequestStop(session.Id, Current.ExecutionId, ownsExecution: true));
-            if (stop.Status == StopStatus.Requested)
-              session.PublishChange();
-          }
-        } catch (Exception failure) {
-          stopFailure = failure;
-        }
-
-        stopCallbacks = Current.StopAsync();
-      }
+  internal async Task StopAndDrainAsync(bool includeDescendants = false) {
+    Task drained;
+    if (includeDescendants && subagents is SessionManager manager) {
+      drained = manager.SignalEditStopAsync(session, BeginStop);
+    } else {
+      using var _ = await sessionLock.AcquireAsync();
+      drained = BeginStop();
     }
-
-    Task stopSaved = stopFailure is null ? Task.CompletedTask : Task.FromException(stopFailure);
-    Task drained = Task.WhenAll(stopSaved, stopCallbacks, pendingExecution, pendingSettlement);
     try {
       await drained;
     } catch (Exception failure) {
       throw new AggregateException($"Session '{session.Id}' could not shut down.", drained.Exception ?? failure);
     }
+  }
+
+  // Callers hold the session lock for signalling and release it before joining the driver.
+  private Task BeginStop() {
+    Task pendingExecution = RetainedTask ?? Task.CompletedTask;
+    if (Current is not { } current)
+      return pendingExecution;
+
+    Task pendingSettlement = JoinSettlementAsync(current.Settlement);
+    Task stopSaved = Task.CompletedTask;
+    try {
+      if (current.InterruptDrainFailed) {
+        current.FenceFaultedInterrupt();
+      } else if (!current.IsDrainingInterrupt) {
+        StopReceipt stop = session.WriteToStore(() => store.Executions.RequestStop(session.Id, current.ExecutionId, ownsExecution: true));
+        if (stop.Status == StopStatus.Requested)
+          session.PublishChange();
+      }
+    } catch (Exception failure) {
+      stopSaved = Task.FromException(failure);
+    }
+
+    return Task.WhenAll(stopSaved, current.StopAsync(), pendingExecution, pendingSettlement);
   }
 
   private static async Task JoinSettlementAsync(Task settled) {

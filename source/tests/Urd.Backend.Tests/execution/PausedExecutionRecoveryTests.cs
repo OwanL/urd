@@ -34,6 +34,25 @@ public sealed class PausedExecutionRecoveryTests {
   });
 
   [Fact]
+  public Task EditOfAnInterruptedTreeAfterRestartDoesNotResumeOrDiscardIt() => WithPausedTreeAsync(async tree => {
+    SessionSnapshot original = await tree.Primary.ReadSnapshotAsync();
+    var page = await tree.Primary.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, original.HistoryRevision));
+    MessageRef target = Assert.Single(page.Entries, entry => entry.Entry.Kind == TranscriptEntryKind.User).Text!.From.Message;
+    var edit = new MessageEditSubmission(Guid.NewGuid(), target, "replacement", tree.Selection);
+
+    await Assert.ThrowsAsync<UserMessageConflictException>(() => tree.Primary.EditUserMessageAsync(edit).WaitAsync(TestTimeout));
+    Assert.Null(await tree.Primary.ReadMessageEditReceiptAsync(edit.OperationId));
+    SessionSnapshot unchanged = await tree.Primary.ReadSnapshotAsync();
+    Assert.Equal(original.HistoryRevision, unchanged.HistoryRevision);
+    Assert.Equal(tree.RunId, unchanged.UnsettledExecutionId);
+    Assert.Equal(original.Pauses, unchanged.Pauses);
+    Assert.True(unchanged.CanContinue);
+    Assert.Equal(0, tree.ProviderSends());
+    Assert.Equal(0, tree.ChatRequests());
+    Assert.Equal(1, tree.ToolStarts());
+  });
+
+  [Fact]
   public Task NewPromptResumesAnInterruptedTreeAfterRestartWithoutChangingItsModel() => WithPausedTreeAsync(async tree => {
     SessionSnapshot paused = await tree.Primary.ReadSnapshotAsync();
     Assert.Equal(tree.RunId, paused.UnsettledExecutionId);

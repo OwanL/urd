@@ -19,6 +19,20 @@ public sealed partial class SessionManager {
   internal Task<StopReceipt> StopTreeAsync(SessionBase primary, Guid executionId, StopAction? expectedAction) =>
       registry.WithTreeAsync(primary, tree => primary.StopTree(executionId, tree, expectedAction));
 
+  internal Task SignalEditStopAsync(SessionBase primary, Func<Task> beginStop) =>
+      registry.WithTreeAsync(primary, tree => {
+        // The primary still owns the full join, but one cancellation callback may block
+        // propagation through its tool. Signal each child while admission is fenced.
+        try {
+          return beginStop();
+        } finally {
+          foreach (SessionBase child in tree.Skip(1)) {
+            if (child.CurrentExecution is { } execution)
+              _ = execution.StopAsync();
+          }
+        }
+      }).Unwrap();
+
   private Task InterruptRunningTreesAsync(SessionBase[] sessions) => Task.WhenAll(sessions
       .OfType<PrimarySession>()
       .Select(primary => registry.WithTreeAsync(primary, tree => primary.InterruptTreeForShutdown(tree))));

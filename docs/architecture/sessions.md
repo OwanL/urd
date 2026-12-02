@@ -35,8 +35,9 @@ not selected.
 
 Conversation history is linear. Editing an earlier prompt replaces the suffix atomically under a
 history revision, fences stale callbacks and invalidates affected context and detail. Any affected
-execution must be settled before replacement. Editing does not roll back filesystem, network or
-other effects. Compaction does not delete original history; ordinary tab loads do not fetch entire
+execution must be settled before replacement. An edit signals each live descendant directly and
+waits for cleanup before starting the replacement. It does not resume an unowned saved run to
+replace it. Editing does not roll back filesystem, network or other effects. Compaction does not delete original history; ordinary tab loads do not fetch entire
 histories or nested transcripts. Inspect a tool's model-facing input/output on demand, without a
 separate analytics recorder. Finished child transcripts are read-only, reachable from the owning
 call and retained with the containing chat unless removed by history replacement.

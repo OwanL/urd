@@ -67,16 +67,19 @@ public sealed class SessionWorkingTimerTests {
     timer.SetProviderWait(null);
     timer.ObserveModelPhase(ModelWorkingPhase.Generation);
     clock.Advance(TimeSpan.FromMilliseconds(50));
+    timer.ObserveModelPhase(ModelWorkingPhase.Unclassified);
+    clock.Advance(TimeSpan.FromMilliseconds(60));
     WorkingTimeCheckpoint checkpoint = timer.Finish();
-    Assert.Equal(150, checkpoint.Milliseconds);
-    Assert.Equal(150, checkpoint.Buckets.Sum(bucket => bucket.Milliseconds));
+    Assert.Equal(210, checkpoint.Milliseconds);
+    Assert.Equal(210, checkpoint.Buckets.Sum(bucket => bucket.Milliseconds));
     Assert.Contains(new(SessionWorkingTimeCategory.Other, null, null, 10), checkpoint.Buckets);
     Assert.Contains(new(SessionWorkingTimeCategory.Model, "waitingForResponse", null, 20), checkpoint.Buckets);
     Assert.Contains(new(SessionWorkingTimeCategory.Model, "reasoning", null, 30), checkpoint.Buckets);
     Assert.Contains(new(SessionWorkingTimeCategory.RetryWait, "retryDelay", null, 40), checkpoint.Buckets);
     Assert.Contains(new(SessionWorkingTimeCategory.Model, "generation", null, 50), checkpoint.Buckets);
+    Assert.Contains(new(SessionWorkingTimeCategory.Model, "toolCallsAndData", null, 60), checkpoint.Buckets);
     clock.Advance(TimeSpan.FromHours(1));
-    Assert.Equal(150, timer.Finish().Milliseconds);
+    Assert.Equal(210, timer.Finish().Milliseconds);
   }
 
   [Fact]

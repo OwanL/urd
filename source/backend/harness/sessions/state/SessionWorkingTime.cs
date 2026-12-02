@@ -13,6 +13,7 @@ public sealed record SessionWorkingTimeBreakdown(IReadOnlyList<SessionWorkingTim
 
 public enum SessionWorkingTimeCategory { Model, Tools, BackgroundWait, RetryWait, Other, Unattributed }
 
+// Kind records a measured phase or tool kind within a category. Missing detail isn't inferred.
 // Overlap denotes one shared interval, not an extra duration to add to its individual call kinds.
 public sealed record SessionWorkingTimeBucket(SessionWorkingTimeCategory Category,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind,

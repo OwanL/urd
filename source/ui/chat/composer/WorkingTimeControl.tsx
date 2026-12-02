@@ -19,11 +19,11 @@ export function WorkingTimeControl({
   const [now, setNow] = useState(Date.now);
   const startedAt = time?.startedAt;
   useEffect(() => {
-    if (!active || !startedAt || fenced) return;
+    if (!visible || !active || !startedAt || fenced) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
-  }, [active, startedAt, fenced]);
+  }, [visible, active, startedAt, fenced]);
 
   const incomplete = Boolean(time?.hasUnknownDuration || (fenced && startedAt));
   if (!time || (!startedAt && time.completedMilliseconds === 0 && !incomplete)) return null;

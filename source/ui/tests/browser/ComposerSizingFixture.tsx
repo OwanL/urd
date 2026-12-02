@@ -1,9 +1,6 @@
-import type { RefObject } from "preact";
 import { render } from "preact";
-import { useState } from "preact/hooks";
-import { Composer } from "../../chat/composer/Composer.tsx";
 import { startMotionPreference } from "../../preferences/MotionPreference.ts";
-import "../../chat/composer/composer.css";
+import { FixtureComposer } from "./FixtureComposer.tsx";
 
 const root = document.createElement("main");
 document.body.append(root);
@@ -17,44 +14,4 @@ document.head.insertAdjacentHTML(
 );
 
 startMotionPreference();
-
-const inputRef: RefObject<HTMLTextAreaElement | null> = { current: null };
-
-function Fixture() {
-  const [text, setText] = useState("");
-  return (
-    <Composer
-      input={inputRef}
-      text={text}
-      hasImages={false}
-      imagePreviews={null}
-      onTextChange={setText}
-      models={[]}
-      modelKey={null}
-      modelLabel="Model"
-      onModelChange={() => {}}
-      hasProviders={true}
-      loadingModels={false}
-      refreshingModels={false}
-      modelsError={null}
-      onRetryModels={() => {}}
-      onSetUpProvider={() => {}}
-      reasoningEffort={null}
-      reasoningOptions={[]}
-      onReasoningChange={() => {}}
-      selectionLocked={false}
-      configurationPending={false}
-      canSend={true}
-      canContinue={false}
-      continuationAvailable={false}
-      working={false}
-      stopping={false}
-      canStop={false}
-      onSend={() => setText("")}
-      onContinue={() => {}}
-      onStop={() => {}}
-    />
-  );
-}
-
-render(<Fixture />, root);
+render(<FixtureComposer />, root);

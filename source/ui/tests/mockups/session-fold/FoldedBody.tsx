@@ -8,6 +8,59 @@ import "./fold.css";
 // In-memory only: unmounting a virtual row must not reset a choice.
 const expanded = new Map<string, boolean>();
 
+// The virtual transcript may pin to latest both when it writes the row geometry
+// and when the browser measures it. Hold the work's natural top, not its sticky
+// header, through both steps. A reader's own scroll always takes precedence.
+function holdWorkPosition(
+  root: HTMLElement,
+  work: HTMLElement,
+  top: number,
+  motion: Animation | null,
+) {
+  const messages = root.querySelector(".messages");
+  if (!messages) return;
+  const restore = () => {
+    root.scrollTop += work.getBoundingClientRect().top - top;
+  };
+  const anchorLayout = () => {
+    restore();
+    if (!motion || motion.playState === "finished") releaseAfterLayout();
+  };
+  let measured = new ResizeObserver(anchorLayout);
+  const layout = new MutationObserver(() => {
+    anchorLayout();
+    // A row commit can reattach the viewport's own latest-pin observer. Take
+    // our next measurement after that pin, even if the final height is unchanged.
+    measured.disconnect();
+    measured = new ResizeObserver(anchorLayout);
+    measured.observe(messages, { box: "border-box" });
+  });
+  const intent = new AbortController();
+  let frame = 0;
+  function releaseAfterLayout() {
+    // A final row measure can write the transcript extent in this frame and
+    // deliver its resize in the next. Wait for a quiet paint before detaching.
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(release);
+    });
+  }
+  function release() {
+    layout.disconnect();
+    measured.disconnect();
+    intent.abort();
+    cancelAnimationFrame(frame);
+    if (motion) motion.onfinish = null;
+  }
+  restore();
+  layout.observe(messages, { attributes: true, attributeFilter: ["style"] });
+  measured.observe(messages, { box: "border-box" });
+  for (const event of ["wheel", "pointerdown", "keydown"])
+    root.addEventListener(event, release, { passive: true, signal: intent.signal });
+  if (motion) motion.onfinish = releaseAfterLayout;
+  return release;
+}
+
 export function FoldedBody({ sessionId, entry, root, paused }: RichMessageBodyProps) {
   const turn = sessions
     .find((session) => session.id === sessionId)
@@ -16,28 +69,30 @@ export function FoldedBody({ sessionId, entry, root, paused }: RichMessageBodyPr
   const [open, setOpen] = useState(() => expanded.get(key) ?? false);
   const trigger = useRef<HTMLButtonElement>(null);
   const group = useRef<HTMLDivElement>(null);
+  const reveal = useRef<HTMLDivElement>(null);
   const anchor = useRef<number | null>(null);
   useLayoutEffect(() => {
     const work = group.current;
     const target = anchor.current;
-    if (!root || !work || target === null) return;
+    const panel = reveal.current;
+    if (!root || !work || !panel || target === null || paused) return;
     anchor.current = null;
-    // The virtual transcript measures the changed row and may still be following latest.
-    // Anchor to the work's natural top, not the now-sticky button's viewport position.
-    const restore = () => {
-      root.scrollTop += work.getBoundingClientRect().top - target;
-    };
-    restore();
+    const height = panel.getBoundingClientRect().height;
+    const motion =
+      open && !matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? panel.animate([{ height: "0px" }, { height: `${height}px` }], {
+            duration: Math.min(230, 145 + height / 8),
+            easing: "cubic-bezier(.25,.1,.25,1)",
+          })
+        : null;
+
+    const release = holdWorkPosition(root, work, target, motion);
     trigger.current?.focus({ preventScroll: true });
-    const messages = root.querySelector(".messages");
-    if (!messages) return;
-    const measured = new ResizeObserver(() => {
-      restore();
-      measured.disconnect();
-    });
-    measured.observe(messages);
-    return () => measured.disconnect();
-  }, [open, root]);
+    return () => {
+      release?.();
+      motion?.cancel();
+    };
+  }, [open, paused, root]);
   if (!turn) return null;
   if (entry.kind === "user")
     return (
@@ -66,11 +121,14 @@ export function FoldedBody({ sessionId, entry, root, paused }: RichMessageBodyPr
             <span>Worked for {turn.duration}</span>
           </button>
         </div>
-        <div id={controls} class="folded-work-list" hidden={!open}>
-          {open &&
-            turn.work.map(({ tool, label }) => (
-              <ToolRow key={tool.callId} tool={tool} label={label} root={root} paused={paused} />
-            ))}
+        <div id={controls} class="folded-work-reveal" ref={reveal} hidden={!open}>
+          {open && (
+            <div class="folded-work-list">
+              {turn.work.map(({ tool, label }) => (
+                <ToolRow key={tool.callId} tool={tool} label={label} root={root} paused={paused} />
+              ))}
+            </div>
+          )}
         </div>
       </div>
       <div class="message message-assistant">

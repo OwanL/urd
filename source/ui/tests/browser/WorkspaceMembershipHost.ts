@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { createServer } from "vite";
 import type { TranscriptHistoryPage } from "../../sessions/transcript/Messages.ts";
-import { firstExecutionId, snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
+import { firstExecutionId, selection, snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
 
 export const registrationLimit = 128;
 const pageSize = 60;
@@ -24,6 +24,8 @@ class View {
   connections = 0;
   open: string[] = [];
   listReads = 0;
+  usageReads: string[] = [];
+  holdConnection = false;
   rejectFirstList = false;
   listGate: { started: () => void; released: Promise<void> } | null = null;
 }
@@ -76,6 +78,7 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
   const views = new Map<string, View>();
   const releaseOnCleanup = new Set<() => void>();
   const closed: string[] = [];
+  const statuses = new Map<string, { status: string; question: boolean }>();
   let version = 0;
   let revision = 0;
   let pinned: string | null = null;
@@ -125,7 +128,8 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       view.stream = response;
       view.connections++;
       response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
-      response.write(sse("connected", { stream: `${boot}-${view.connections}`, boot }));
+      if (!view.holdConnection)
+        response.write(sse("connected", { stream: `${boot}-${view.connections}`, boot }));
       response.once("close", () => {
         if (view.stream === response) view.stream = null;
       });
@@ -144,7 +148,10 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
             session,
             boot,
             version: ++version,
-            status: sessions.has(session) ? "idle" : "unavailable",
+            status: sessions.has(session)
+              ? (statuses.get(session)?.status ?? "idle")
+              : "unavailable",
+            hasPendingUserQuestion: statuses.get(session)?.question ?? false,
             title: title(session),
           }),
         );
@@ -186,6 +193,23 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     if (path === "/api/sessions/snoozed")
       return sendJson(response, { now: new Date().toISOString(), sessions: [] });
     if (path === "/api/preferences") return sendJson(response, null);
+    if (path === "/api/usage") {
+      if (url.searchParams.get("detail") === "false")
+        view.usageReads.push(url.searchParams.get("sessionId") ?? "");
+      return sendJson(response, {
+        totals: {
+          costUsd: 1.23,
+          requests: 1,
+          estimatedRequests: 0,
+          unknownRequests: 0,
+          activeRequests: 0,
+        },
+        breakdown: [],
+        history: [],
+        recent: [],
+        totalsComplete: true,
+      });
+    }
     if (path === "/api/providers" || path === "/api/providers/health")
       return sendJson(response, []);
     const match = /^\/api\/sessions\/([^/]+)\/(close|snapshot|history|user-questions)$/.exec(path);
@@ -209,7 +233,18 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       if (operation === "snapshot")
         return sendJson(
           response,
-          snapshot({ sessionId: id, title: title(id), canChangeWorkingDirectory: false }),
+          snapshot({
+            sessionId: id,
+            title: title(id),
+            canChangeWorkingDirectory: false,
+            latestLlmSelection: { ...selection, contextWindow: 100_000 },
+            contextUsage: { usedTokens: 2_000, source: "measured" },
+            workingTime: {
+              completedMilliseconds: 60_000,
+              startedAt: null,
+              hasUnknownDuration: false,
+            },
+          }),
         );
       if (operation === "history") return sendJson(response, history(id));
       if (operation === "user-questions") return sendJson(response, []);
@@ -224,6 +259,25 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
   return {
     sessions,
     closed,
+    status(id: string, status: string, question = false) {
+      statuses.set(id, { status, question });
+      for (const view of views.values())
+        if (view.open.includes(id))
+          view.stream?.write(
+            sse("status", {
+              session: id,
+              boot,
+              version: ++version,
+              status,
+              title: title(id),
+              hasPendingUserQuestion: question,
+            }),
+          );
+    },
+    disconnect(view: View) {
+      view.holdConnection = true;
+      view.stream?.end();
+    },
     pin(id: string) {
       pinned = id;
       revision++;

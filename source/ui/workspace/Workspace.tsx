@@ -299,6 +299,7 @@ export function Workspace({
             closing: commandState.closing.has(id),
           }))}
           activeId={activeId}
+          layoutKnown={layout !== null && !tabView?.readFailed}
           unread={events.unread}
           onOpen={(id) => inspect(id, [])}
           modelOptions={models.options}

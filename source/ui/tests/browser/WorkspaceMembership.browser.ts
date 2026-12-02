@@ -156,3 +156,95 @@ void test(
     assert.equal(await draft(page).inputValue(), "Keep this draft through both catch-ups");
   },
 );
+
+void test(
+  "working sessions move between the strip and a keyboard-accessible menu without stealing focus",
+  { timeout: 20_000 },
+  async (t) => {
+    const ids = Array.from({ length: 5 }, (_, index) => chatId(index + 1));
+    const host = await startMembershipHost(t, ids);
+    host.pin(ids[4]!);
+    const { page, url, view } = await host.view(readingId);
+    await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
+    await tab(page, ids[4]!).waitFor();
+    await draft(page).fill("Keep focus during status changes");
+
+    host.status(ids[0]!, "running");
+    host.status(ids[1]!, "running");
+    host.status(ids[2]!, "waiting");
+    host.status(ids[3]!, "compacting");
+    host.status(ids[4]!, "running");
+    const trigger = page.getByRole("button", { name: "Working sessions" });
+    await trigger.waitFor();
+    await tab(page, ids[1]!).waitFor({ state: "detached" });
+    await tab(page, ids[2]!).waitFor({ state: "detached" });
+    await tab(page, ids[3]!).waitFor({ state: "detached" });
+    assert.equal(await tab(page, ids[0]!).count(), 1, "active work stays in the strip");
+    assert.equal(await tab(page, ids[4]!).count(), 1, "pinned work stays in the strip");
+    assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
+    assert.ok(!view.usageReads.some((id) => ids.slice(1, 4).includes(id)));
+
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Working sessions" });
+    await dialog.waitFor();
+    for (const number of [2, 3, 4])
+      await dialog.getByRole("button", { name: new RegExp(`Chat ${number}`) }).waitFor();
+    assert.equal(await dialog.getByRole("button").count(), 3);
+    await page.waitForFunction(() => {
+      const metrics = [...document.querySelectorAll(".working-session-metrics")];
+      return (
+        metrics.length === 3 && metrics.every((element) => element.textContent?.includes("$1.23"))
+      );
+    });
+    assert.ok(ids.slice(1, 4).every((id) => view.usageReads.includes(id)));
+    assert.match(await dialog.innerText(), /\$1\.23/);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await trigger.evaluate((element) => element === document.activeElement), true);
+
+    await trigger.press("Enter");
+    await dialog.getByRole("button", { name: /Chat 2/ }).waitFor();
+    await page.keyboard.press("ArrowDown");
+    assert.equal(
+      await dialog
+        .getByRole("button", { name: /Chat 3/ })
+        .evaluate((element) => element === document.activeElement),
+      true,
+    );
+    await page.keyboard.press("Enter");
+    await tab(page, ids[2]!).waitFor();
+    assert.equal(await tab(page, ids[2]!).getAttribute("aria-selected"), "true");
+    host.status(readingId, "idle");
+    await tab(page, readingId).waitFor();
+    await tab(page, readingId).click();
+    await draft(page).focus();
+    await tab(page, ids[2]!).waitFor({ state: "detached" });
+
+    host.status(ids[1]!, "idle");
+    host.status(ids[2]!, "waiting", true);
+    await tab(page, ids[1]!).waitFor();
+    await tab(page, ids[2]!).waitFor();
+    assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
+    host.disconnect(view);
+    await tab(page, ids[3]!).waitFor();
+    await trigger.waitFor({ state: "detached" });
+    assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
+    assert.deepEqual(
+      await page
+        .locator(".chat-tab")
+        .evaluateAll((tabs) => tabs.map((element) => element.getAttribute("data-tab-id"))),
+      [ids[4], ids[0], ids[1], ids[2], ids[3]],
+    );
+    const bounds = await tab(page, ids[4]!).evaluate((element) => {
+      const tabBounds = element.getBoundingClientRect();
+      const avatarBounds = element.querySelector(".tab-pin-avatar")!.getBoundingClientRect();
+      return {
+        tab: { width: tabBounds.width, height: tabBounds.height },
+        avatar: { width: avatarBounds.width, height: avatarBounds.height },
+      };
+    });
+    assert.ok(Math.abs(bounds.tab.width - bounds.avatar.width) <= 1);
+    assert.ok(Math.abs(bounds.tab.height - bounds.avatar.height) <= 1);
+  },
+);

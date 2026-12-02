@@ -261,9 +261,13 @@ export function useSessionEvents(
     statuses: Object.fromEntries(
       open.map((session) => [
         session,
-        !observedSessions.has(session) || (hasConnected && !connected)
+        // Reconnecting the stream alone does not confirm a chat's last observed status.
+        !observedSessions.has(session) ||
+        (hasConnected && !connected) ||
+        (activity.statuses[session] !== undefined &&
+          activity.transitionStatuses[session] === undefined)
           ? "updates-paused"
-          : activity.statuses[session],
+          : activity.transitionStatuses[session],
       ]),
     ),
     error:

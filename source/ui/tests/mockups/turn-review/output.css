@@ -1,0 +1,149 @@
+.entry-output {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: 100%;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.entry-output-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.entry-output-header h3 {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.entry-output-header h3 span {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.entry-output button,
+.entry-output input {
+  min-height: 30px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.entry-output button {
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.entry-output button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.entry-output button:focus-visible,
+.entry-output input:focus-visible,
+.entry-output-content:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
+}
+
+.entry-output-back {
+  flex: none;
+}
+
+.entry-output-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 10px;
+  padding: 8px 0;
+}
+
+.entry-output-range {
+  margin-inline-end: auto;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.entry-output-pages,
+.entry-output-jump {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.entry-output-jump {
+  margin: 0;
+}
+
+.entry-output-jump label {
+  color: var(--text-secondary);
+}
+
+.entry-output-jump input {
+  width: 5.5em;
+  padding: 0 6px;
+}
+
+.entry-output-content {
+  min-width: 0;
+  max-height: min(15rem, 28dvh);
+  overscroll-behavior: contain;
+  overflow: auto;
+  border-radius: 5px;
+  background: var(--surface-input);
+  scrollbar-color: var(--border-subtle) transparent;
+  user-select: text;
+}
+
+.work-inspector .entry-output {
+  flex: 1;
+  min-height: 0;
+}
+.work-inspector .entry-output-content {
+  max-height: none;
+}
+
+.entry-output-line {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  min-height: 1.45em;
+  font:
+    12px/1.45 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+}
+
+.entry-output-number {
+  padding: 2px 8px 2px 5px;
+  color: var(--text-secondary);
+  text-align: right;
+  user-select: none;
+}
+
+.entry-output-line pre {
+  min-width: 0;
+  margin: 0;
+  padding: 2px 8px 2px 0;
+  overflow: visible;
+  color: var(--text-primary);
+  font: inherit;
+  white-space: pre;
+  user-select: text;
+}
+
+@media (pointer: coarse) {
+  .entry-output button {
+    min-height: 40px;
+  }
+}

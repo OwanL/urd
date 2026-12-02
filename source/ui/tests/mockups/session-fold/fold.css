@@ -1,0 +1,46 @@
+.folded-work-heading:has([aria-expanded="true"]) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface, #050505);
+}
+.folded-work-trigger {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 7px;
+  margin: 0 0 6px -7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.folded-work-trigger:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+.folded-work-trigger:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+.folded-work-trigger .icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transform: rotate(-90deg);
+}
+.folded-work-trigger[aria-expanded="true"] .icon {
+  transform: none;
+}
+.folded-work-list:not([hidden]) {
+  margin: 2px 0 12px 6px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border-subtle);
+}
+.folded-body > .message {
+  margin-bottom: 0;
+}

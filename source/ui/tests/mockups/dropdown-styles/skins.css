@@ -1,0 +1,102 @@
+/* Editorial rule: a quiet label and a hairline, with an indented activity rail. */
+[data-dropdown-style="rule"] .folded-work-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+[data-dropdown-style="rule"] .folded-work-heading::after {
+  flex: 1;
+  height: 1px;
+  margin-bottom: 6px;
+  background: #30302f;
+  content: "";
+}
+
+[data-dropdown-style="rule"] .folded-work-trigger {
+  color: #aaa9a5;
+  letter-spacing: 0.015em;
+}
+
+[data-dropdown-style="rule"] .folded-work-list {
+  margin-left: 6px;
+  padding-left: 14px;
+  border-left-color: #383835;
+}
+
+/* Capsule: a small tinted control, leaving the activity itself in the workspace. */
+[data-dropdown-style="capsule"] .folded-work-trigger {
+  min-height: 32px;
+  margin: 0 0 10px;
+  padding: 0 11px;
+  border-color: #354a45;
+  border-radius: 999px;
+  color: #bbcbc4;
+  background: #1c2b27;
+  box-shadow: inset 0 1px 0 #ffffff0a;
+}
+
+[data-dropdown-style="capsule"] .folded-work-trigger:hover {
+  color: #e1ece6;
+  background: #273a34;
+  border-color: #50685d;
+}
+
+[data-dropdown-style="capsule"] .folded-work-list {
+  margin-left: 15px;
+  padding-left: 13px;
+  border-left-color: #34443e;
+}
+
+/* Ledger: the heading and activity share one compact, ruled frame. */
+[data-dropdown-style="ledger"] .folded-work {
+  width: min(100%, 420px);
+  margin-bottom: 12px;
+  border-radius: 5px;
+  background: #181818;
+  box-shadow: inset 0 0 0 1px #363636;
+}
+
+[data-dropdown-style="ledger"] .folded-work-heading {
+  border-radius: 5px 5px 0 0;
+}
+
+[data-dropdown-style="ledger"] .folded-work-heading:has([aria-expanded="true"]) {
+  background: #1d1d1d;
+  box-shadow:
+    inset 0 1px 0 #363636,
+    inset 1px 0 0 #363636,
+    inset -1px 0 0 #363636;
+}
+
+[data-dropdown-style="ledger"] .folded-work-trigger {
+  width: 100%;
+  margin: 0;
+  padding: 0 11px;
+  color: #c2c2c2;
+  text-align: left;
+}
+
+[data-dropdown-style="ledger"] .folded-work-trigger:hover {
+  color: #ededed;
+  background: #242424;
+}
+
+[data-dropdown-style="ledger"] .folded-work-list {
+  margin: 0;
+  padding: 0 10px 5px;
+  border: 0;
+}
+
+[data-dropdown-style="ledger"] .folded-work-list > .tool-row {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  padding-right: 2px;
+  border-top: 1px solid #303030;
+  border-radius: 0;
+}
+
+[data-dropdown-style="ledger"] .folded-work-list > .tool-row:hover {
+  background: #202020;
+}

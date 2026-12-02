@@ -9,7 +9,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 59;
+  private const long CurrentSchemaVersion = 62;
   private const string RemoveSessionPreparations = """
       DROP TRIGGER IF EXISTS session_preparation_closed;
       DROP TRIGGER IF EXISTS session_preparation_id_reserved;
@@ -39,6 +39,7 @@ public sealed class DatabaseSchemaTests {
     Assert.Equal(0L, database.Scalar("SELECT \"notnull\" FROM pragma_table_info('sessions') WHERE name = 'owning_request_id';")); // raw-sql: current schema creation, rejection or constraint is the subject under test
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'sessions_owning_request' AND sql LIKE '%WHERE owning_call_id IS NOT NULL%';")); // raw-sql: current schema creation, rejection or constraint is the subject under test
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'execution_tools_subagent_started' AND sql LIKE '%WHERE name = ''subagent'' AND started = 1%';")); // raw-sql: current schema creation, rejection or constraint is the subject under test
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'execution_messages_run_history_order' AND sql LIKE '%(run_id, session_id, history_revision, ordinal)%WHERE role <> 4%';")); // raw-sql: fresh schema includes the partial run-history index
     Assert.Throws<SqliteException>(() => database.Execute($"UPDATE sessions SET owning_request_id = 'primary-request' WHERE session_id = '{primary:D}';")); // raw-sql: current schema must reject request identity on a primary session
     Guid subagent = Guid.NewGuid();
     database.Execute($"""
@@ -57,6 +58,41 @@ public sealed class DatabaseSchemaTests {
   }
 
   [Fact]
+  public void Schema59RunHistoryIndexMigrationPreservesTranscriptOnFailureAndRetry() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid(), run = Guid.NewGuid(), input = Guid.NewGuid();
+    TranscriptEntryRef entry;
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(session);
+      Assert.True(store.UserMessages.Submit(session, 0,
+          new(input, 0, "retained prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
+      var execution = new ExecutionIdentity(session, run, 0);
+      Guid request = store.Executions.CreateNextRequest(execution)!.RequestId;
+      Assert.True(store.Executions.StartRequest(execution, request));
+      entry = Assert.Single(store.History.Read(session, new(TranscriptHistoryMode.Latest, 0)).Entries).Entry;
+      database.RemoveFoldSchema();
+      database.Execute("""
+        DROP INDEX execution_messages_run_history_order;
+        CREATE VIEW execution_messages_run_history_order AS SELECT 1;
+        PRAGMA user_version = 59;
+        """);
+
+      Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+      Assert.Equal(59L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed index creation retains the source version
+      Assert.Equal("view", database.Scalar("SELECT type FROM sqlite_schema WHERE name = 'execution_messages_run_history_order';")); // raw-sql: collision survives rollback
+      Assert.Equal(entry, Assert.Single(store.History.Read(session, new(TranscriptHistoryMode.Latest, 0)).Entries).Entry);
+      Assert.Equal("retained prompt", store.UserMessages.ReadReceipt(session, input)!.Submission.Text);
+    }
+
+    database.Execute("DROP VIEW execution_messages_run_history_order;");
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the original profile
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'execution_messages_run_history_order' AND sql LIKE '%(run_id, session_id, history_revision, ordinal)%WHERE role <> 4%';")); // raw-sql: migration installs the partial run-history index
+    Assert.Equal(entry, Assert.Single(reopened.History.Read(session, new(TranscriptHistoryMode.Latest, 0)).Entries).Entry);
+    Assert.Equal("retained prompt", reopened.UserMessages.ReadReceipt(session, input)!.Submission.Text);
+  }
+
+  [Fact]
   public void Schema58UiPreferencesMigrationPreservesDataOnFailureAndRetry() {
     using var database = new TemporaryDatabase();
     Guid session = Guid.NewGuid();
@@ -64,7 +100,8 @@ public sealed class DatabaseSchemaTests {
       store.Sessions.CreatePrimary(session);
       new PreferenceManager(store).SetCompactionTriggerTokenCount(4096);
     }
-    database.Execute("PRAGMA user_version = 58;"); // raw-sql: retain the new column to obstruct the migration
+    database.RemoveFoldSchema();
+    database.Execute("DROP INDEX execution_messages_run_history_order; PRAGMA user_version = 58;"); // raw-sql: retain the new column to obstruct the migration
 
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
     Assert.Equal(58L, database.Scalar("PRAGMA user_version;")); // raw-sql: failure preserves the source version
@@ -176,7 +213,7 @@ public sealed class DatabaseSchemaTests {
     Guid legacy = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(legacy);
-    RemoveLaterPreferencesColumns(database);
+    RemoveSchemaAdditionsAfter57(database);
     database.Execute(RemoveSessionPreparations + "\n" + """
       PRAGMA user_version = 56;
       CREATE TRIGGER session_preparation_id_reserved BEFORE INSERT ON sessions BEGIN SELECT 1; END;
@@ -201,7 +238,7 @@ public sealed class DatabaseSchemaTests {
     Guid session = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
-    RemoveLaterPreferencesColumns(database);
+    RemoveSchemaAdditionsAfter57(database);
     database.Execute(RemoveSessionPreparations + "\n" + $"""
       UPDATE sessions SET completed_working_ms = 1234, working_time_incomplete = 1 WHERE session_id = '{session:D}';
       DROP TABLE session_working_time_buckets;
@@ -978,12 +1015,14 @@ public sealed class DatabaseSchemaTests {
   // Reverse newer schemas to exercise older shapes with normal seeded data.
   // These fixtures start from the current table layout and remove later additions.
   private static void RecreateLegacySchema(TemporaryDatabase database, string changes) {
-    RemoveLaterPreferencesColumns(database);
+    RemoveSchemaAdditionsAfter57(database);
     database.Execute(RemoveSessionPreparations + "\n" +
         "DROP TABLE IF EXISTS session_working_time_buckets; DROP TABLE IF EXISTS auxiliary_preview_checkpoints; " + changes);
   }
 
-  private static void RemoveLaterPreferencesColumns(TemporaryDatabase database) {
+  private static void RemoveSchemaAdditionsAfter57(TemporaryDatabase database) {
+    database.RemoveFoldSchema();
+    database.Execute("DROP INDEX IF EXISTS execution_messages_run_history_order;");
     if (database.Scalar("SELECT 1 FROM pragma_table_info('preferences') WHERE name = 'ui_preferences_json';") is not null) // raw-sql: legacy fixtures predate UI preferences
       database.Execute("ALTER TABLE preferences DROP COLUMN ui_preferences_json;");
     if (database.Scalar("SELECT 1 FROM pragma_table_info('preferences') WHERE name = 'hidden_models_json';") is not null) // raw-sql: fixtures can be reused after rolling back a newer schema

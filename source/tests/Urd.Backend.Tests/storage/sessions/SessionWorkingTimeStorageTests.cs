@@ -29,6 +29,7 @@ public sealed class SessionWorkingTimeStorageTests {
       Assert.Equal(firstSettlement, store.Executions.TryFinish(session, firstRun, ExecutionOutcome.Cancelled)!);
       long firstCompleted = completed;
       Assert.Equal(firstCompleted, store.Snapshots.ReadPersisted(session).WorkingTime!.CompletedMilliseconds);
+      Assert.Equal(firstCompleted, StoredExecutions.ReadWorkingMilliseconds(database, firstRun));
 
       Guid secondRun = store.UserMessages.Submit(session, 0,
           new(Guid.NewGuid(), 0, "second", TestLlmSelection.Default), true, Guid.NewGuid()).Receipt.ExecutionId!.Value;
@@ -36,6 +37,7 @@ public sealed class SessionWorkingTimeStorageTests {
       StopAndSettle(store, session, secondRun);
       completed = store.Snapshots.ReadPersisted(session).WorkingTime!.CompletedMilliseconds;
       Assert.True(completed > firstCompleted);
+      Assert.Equal(completed - firstCompleted, StoredExecutions.ReadWorkingMilliseconds(database, secondRun));
       Assert.Null(store.Snapshots.ReadPersisted(session).WorkingTime!.StartedAt);
     }
 

@@ -35,6 +35,13 @@ import {
 import { useTranscriptRows, useTranscriptSelectionEvents } from "./useTranscriptRows.ts";
 import { useTranscriptSourceAnchors } from "./useTranscriptSourceAnchors.ts";
 import { extendTranscriptTail } from "./TranscriptTail.ts";
+import { expandedWork, setExpandedWork, toggleExpandedWork } from "../ExpandedWork.ts";
+import {
+  applyWorkProjection,
+  engagedWorkAtSettlement,
+  pinnedWork,
+  type WorkTriggerAnchor,
+} from "./TranscriptWorkProjection.ts";
 
 interface TranscriptViewportOptions {
   client: SessionClient;
@@ -68,6 +75,9 @@ export function useTranscriptViewport({
   const [structuralVersion, setStructuralVersion] = useState(0);
   const hasWindow = positionWindow !== null;
   const positionWindowRef = useRef<TranscriptPositionWindow | null>(null);
+  const appliedWork = useRef<readonly string[] | null>(null);
+  const triggerAnchor = useRef<WorkTriggerAnchor | null>(null);
+  const focusTrigger = useRef<string | null>(null);
   const appliedNotice = useRef<string | null>(null);
   const appliedRemoval = useRef<{ readonly boot: string; readonly version: number } | null>(null);
   const [resync, setResync] = useState<{ notice: string; historyRevision: number | null } | null>(
@@ -88,6 +98,7 @@ export function useTranscriptViewport({
   const {
     lookupRow,
     getRetainedRows,
+    rebaseRetainedRows,
     lastScrollport,
     updateSelection,
     prepareMountedRows,
@@ -114,7 +125,7 @@ export function useTranscriptViewport({
   // Install page lifecycle listeners before the effects that start position reads.
   const readLifecycle = useRef<Pick<
     ReturnType<typeof usePositionWindow>,
-    "suspend" | "resume" | "isSuspended"
+    "suspend" | "resume" | "isSuspended" | "loadWindow"
   > | null>(null);
   const store = useTranscriptNavigation(
     sessionId,
@@ -194,6 +205,23 @@ export function useTranscriptViewport({
         appliedRemoval.current !== null &&
         readRemoval.boot === appliedRemoval.current.boot &&
         readRemoval.version > appliedRemoval.current.version;
+      const previous = positionWindowRef.current;
+      const choices = expandedWork(sessionId, next.state.historyRevision);
+      const reproject =
+        previous !== null &&
+        previous.state.historyRevision === next.state.historyRevision &&
+        (appliedWork.current !== choices ||
+          previous.workVersion !== next.workVersion ||
+          triggerAnchor.current !== null);
+      updateSelection();
+      if (reproject && previous.workVersion !== next.workVersion && !triggerAnchor.current) {
+        const engaged = engagedWorkAtSettlement(next, getRetainedRows(), choices);
+        if (engaged) {
+          toggleExpandedWork(sessionId, next.state.historyRevision, engaged.executionId);
+          void readLifecycle.current?.loadWindow(seekFraction, engaged);
+          return;
+        }
+      }
       const geometry = transcriptViewportGeometry(sessionId, next, layoutProfile);
       let model = viewport.current;
       let adjustment = 0;
@@ -211,6 +239,16 @@ export function useTranscriptViewport({
             store.load,
             windowRestore.restoreAnchor,
           );
+      } else if (reproject && next.state.positionVersion >= model.snapshot().positionVersion) {
+        const trigger = triggerAnchor.current;
+        abortCapture();
+        clearRestore();
+        adjustment = applyWorkProjection(model, geometry, next, scroll.current, trigger, choices);
+        const anchor = model.snapshot().anchor;
+        if (anchor?.sourceCursor) windowRestore.restoreAnchor(anchor);
+        if (trigger) focusTrigger.current = trigger.entry.executionId;
+        resetAdjustment = true;
+        measurementEpoch.current++;
       } else {
         const applied = applyTranscriptWindow(
           model,
@@ -227,10 +265,11 @@ export function useTranscriptViewport({
         }
         ({ adjustment, resetAdjustment } = applied);
       }
-      updateSelection();
+      if (reproject) rebaseRetainedRows(next);
+      appliedWork.current = choices;
+      triggerAnchor.current = null;
       appliedNotice.current = readNotice;
       appliedRemoval.current = readRemoval;
-      const previous = positionWindowRef.current;
       if (previous && (next.state.historyRevision !== previous.state.historyRevision || removed))
         setStructuralVersion((version) => version + 1);
       positionWindowRef.current = next;
@@ -243,7 +282,10 @@ export function useTranscriptViewport({
       saveCurrentState();
     },
     [
+      abortCapture,
+      clearRestore,
       getRetainedRows,
+      rebaseRetainedRows,
       queueScrollAdjustment,
       saveCurrentState,
       sessionId,
@@ -332,6 +374,20 @@ export function useTranscriptViewport({
     visible,
   ]);
 
+  const getRefreshAnchor = useCallback(
+    () => triggerAnchor.current?.entry ?? viewport.current?.snapshot().anchor?.entry ?? null,
+    [],
+  );
+  const restoreWorkAfterReadFailure = useCallback(
+    (revision: number) => {
+      if (positionWindowRef.current?.state.historyRevision !== revision || !appliedWork.current)
+        return;
+      // Only the live read may fail publicly. Keep the choice aligned with the rows still shown.
+      setExpandedWork(sessionId, revision, appliedWork.current);
+      triggerAnchor.current = null;
+    },
+    [sessionId],
+  );
   const reading = usePositionWindow({
     client,
     sessionId,
@@ -344,11 +400,43 @@ export function useTranscriptViewport({
     hasWindow,
     store,
     getReadFraction,
+    getRefreshAnchor,
     setWindow,
     onSuspended: onReadsSuspended,
+    onReadFailed: restoreWorkAfterReadFailure,
   });
   readLifecycle.current = reading;
-  const { isInitialized, suspend, resume, clearSeekTimer, cancelRead } = reading;
+  const { isInitialized, suspend, resume, clearSeekTimer, cancelRead, loadWindow } = reading;
+  const toggleWork = useCallback(
+    (executionId: string, button: HTMLButtonElement) => {
+      const window = positionWindowRef.current;
+      const model = viewport.current;
+      const node = scroll.current;
+      const work = window?.entries.find((row) => row.work?.executionId === executionId)?.work;
+      if (!work || !node || !model || !window || window.state.historyRevision !== historyRevision)
+        return;
+      const inline = button.closest<HTMLElement>("[data-transcript-entry]");
+      const offset =
+        (inline ?? button).getBoundingClientRect().top - node.getBoundingClientRect().top;
+      const entry = work.firstEntry;
+      const row = window.entries.find(
+        ({ descriptor }) => entryKey(descriptor.entry) === entryKey(entry),
+      );
+      abortCapture();
+      clearRestore();
+      draftAnchor.current = null;
+      scrollAdjustment.current = null;
+      model.recordUserScroll(
+        row ? { entry, rank: row.position.rank, viewportOffset: offset, sourceCursor: null } : null,
+        false,
+      );
+      triggerAnchor.current = { entry, viewportOffset: offset };
+      toggleExpandedWork(sessionId, historyRevision, executionId);
+      requestLayout();
+      void loadWindow(transcriptScrollFraction(node, model), entry);
+    },
+    [abortCapture, clearRestore, historyRevision, loadWindow, requestLayout, sessionId],
+  );
 
   useLayoutEffect(() => {
     const current = positionWindowRef.current;
@@ -410,6 +498,26 @@ export function useTranscriptViewport({
     if (target !== null) programmaticScroll.current = target;
     applyWidthRestore(node, onProgrammaticScroll);
     keepDraftAnchorInPlace(node);
+    if (focusTrigger.current !== null) {
+      const button = node.querySelector<HTMLButtonElement>(
+        `[data-transcript-entry] [data-work-trigger="${CSS.escape(focusTrigger.current)}"]`,
+      );
+      if (button) {
+        if (
+          !document.activeElement ||
+          document.activeElement === document.body ||
+          (document.activeElement instanceof HTMLElement &&
+            document.activeElement.dataset.workTrigger === focusTrigger.current)
+        )
+          button.focus({ preventScroll: true });
+        focusTrigger.current = null;
+        if (!model.snapshot().followsLatest && node.scrollHeight <= node.clientHeight + 1) {
+          model.jumpToLatest();
+          saveCurrentState();
+          requestLayout();
+        }
+      }
+    }
   }, [
     applyWidthRestore,
     documentInactive,
@@ -420,8 +528,10 @@ export function useTranscriptViewport({
     modelVersion,
     onProgrammaticScroll,
     positionWindow,
+    requestLayout,
     resumingVisibility,
     root,
+    saveCurrentState,
     visible,
   ]);
 
@@ -429,7 +539,14 @@ export function useTranscriptViewport({
     (descriptor: TranscriptEntryDescriptor, rank: number, height: number) => {
       const model = viewport.current;
       const row = positionWindowRef.current?.entries.find(({ position }) => position.rank === rank);
-      if (!model || !row || !Number.isFinite(height) || height <= 0) return;
+      if (
+        !model ||
+        !row ||
+        row.descriptor !== descriptor ||
+        !Number.isFinite(height) ||
+        height <= 0
+      )
+        return;
       const measurement: TranscriptMeasurement = {
         entry: descriptor.entry,
         rank,
@@ -487,6 +604,8 @@ export function useTranscriptViewport({
     }
     setScrollVersion((value) => value + 1);
     interruptForUserScroll();
+    triggerAnchor.current = null;
+    focusTrigger.current = null;
     if (recordTranscriptUserScroll(node, model, lookupRow)) scrollAdjustment.current = null;
     const snapshot = model.snapshot();
     draftAnchor.current =
@@ -509,6 +628,8 @@ export function useTranscriptViewport({
     if (!model) return;
     abortCapture();
     model.jumpToLatest();
+    triggerAnchor.current = null;
+    focusTrigger.current = null;
     draftAnchor.current = null;
     clearRestore();
     scrollAdjustment.current = null;
@@ -550,14 +671,31 @@ export function useTranscriptViewport({
         : null,
     [positionWindow, sessionId],
   );
+  const settlements = positionWindow?.settlements;
+  const settledExecutions = useMemo(
+    () => new Set(settlements?.map(({ executionId }) => executionId)),
+    [settlements],
+  );
   const rows = positioned.map((row) => {
     const key = entryKey(row.descriptor.entry);
     const saved = savedPositionForRow(row);
     const top = topPadding + (viewport.current?.estimatedPrefixHeight(row.rank) ?? 0);
     return { ...row, key, top, saved };
   });
+  // Keep the visible rows and sticky control intact while a toggle reads its new
+  // rank space. Only the chevron acknowledges the intent ahead of that window.
+  const openWork = appliedWork.current ?? [];
+  const requestedWork =
+    reading.loading && historyRevision !== null
+      ? expandedWork(sessionId, historyRevision)
+      : openWork;
+  const pinned = pinnedWork(positioned, viewport.current, scroll.current, openWork);
   return {
     root,
+    openWork,
+    requestedWork,
+    pinned,
+    toggleWork,
     scrollRef,
     rememberScroll,
     rows,
@@ -572,6 +710,7 @@ export function useTranscriptViewport({
     liveWindowStart: positionWindow?.entries[0]?.position.rank ?? 0,
     hasWindow,
     windowEntries,
+    settledExecutions,
     liveWindowEntries: positionWindow && !positionWindow.hasAfter ? windowEntries : null,
     loading: reading.loading,
     error: reading.error,

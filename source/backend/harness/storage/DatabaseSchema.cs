@@ -4,7 +4,9 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 59;
+  private const int SchemaVersion = 62;
+
+  private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
 
   private const string SessionPreparationsSchema = """
       CREATE TABLE session_preparations (
@@ -201,6 +203,12 @@ internal static class DatabaseSchema {
       END;
       """;
 
+  // Response headers belong to the first non-compaction entry in each run.
+  private const string RunHistoryOrderIndex = """
+      CREATE INDEX execution_messages_run_history_order
+          ON execution_messages(run_id, session_id, history_revision, ordinal) WHERE role <> 4;
+      """;
+
   private const string SessionTreeIndex = "CREATE INDEX sessions_children ON sessions(parent_session_id);";
 
   // Avoid scanning unrelated history for each request deleted during chat closure.
@@ -343,7 +351,11 @@ internal static class DatabaseSchema {
     [55] = [WorkingTimeBucketsTable],
     [56] = [SessionPreparationsSchema],
     [57] = ["ALTER TABLE preferences ADD COLUMN hidden_models_json TEXT;"],
-    [58] = ["ALTER TABLE preferences ADD COLUMN ui_preferences_json TEXT;"]
+    [58] = ["ALTER TABLE preferences ADD COLUMN ui_preferences_json TEXT;"],
+    [59] = [RunHistoryOrderIndex],
+    [60] = [$"ALTER TABLE execution_runs ADD COLUMN {RunWorkingTimeColumn};", TranscriptFoldStorage.Schema,
+        TranscriptFoldStorage.Backfill],
+    [61] = [TranscriptFoldPositions.Schema, TranscriptFoldPositions.Backfill]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -526,6 +538,7 @@ internal static class DatabaseSchema {
           error TEXT,
           stopping INTEGER NOT NULL DEFAULT 0 CHECK (stopping IN (0, 1)),
           working_started_at TEXT,
+          {{RunWorkingTimeColumn}},
           {{QueuedAfterCompactionColumn}},
           outcome INTEGER CHECK (outcome IN (0, 1, 2)),
           created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
@@ -626,6 +639,8 @@ internal static class DatabaseSchema {
       ) STRICT;
       CREATE INDEX transcript_positions_weight ON transcript_positions(session_id, history_revision, prefix_weight);
       CREATE INDEX transcript_positions_prompts ON transcript_positions(session_id, history_revision, rank) WHERE kind = 0;
+      {{TranscriptFoldStorage.Schema}}
+      {{TranscriptFoldPositions.Schema}}
       -- All entry writers, including multi-input placement, publish positions atomically.
       CREATE TRIGGER transcript_position_append AFTER INSERT ON execution_messages BEGIN
           INSERT INTO transcript_position_totals (session_id, history_revision, entry_count, total_weight)
@@ -851,6 +866,7 @@ internal static class DatabaseSchema {
       CREATE UNIQUE INDEX one_unfinished_request ON execution_requests(run_id) WHERE outcome IS NULL;
       CREATE INDEX execution_messages_history_order ON execution_messages(session_id, history_revision, ordinal DESC);
       CREATE INDEX execution_messages_request_order ON execution_messages(request_id, role, first_chunk_index);
+      {{RunHistoryOrderIndex}}
       PRAGMA user_version = {{SchemaVersion}};
       """;
 }

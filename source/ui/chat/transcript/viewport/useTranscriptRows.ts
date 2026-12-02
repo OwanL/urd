@@ -38,6 +38,17 @@ export function useTranscriptRows(
 
   const lookupRow = useCallback((key: string) => rowRecords.current.get(key), []);
   const getRetainedRows = useCallback(() => retainedRows.current.values(), []);
+  // Projected ranks are local to the current set of folds, not stable identities.
+  const rebaseRetainedRows = useCallback((window: TranscriptPositionWindow) => {
+    const next = new Map<string, PositionedRow>();
+    for (const row of positionedRows(window)) {
+      const key = entryKey(row.descriptor.entry);
+      if (retainedRows.current.has(key)) next.set(key, row);
+    }
+    retainedRows.current = next;
+    retainedViewportRows.current = [];
+    setRetainedKeys(new Set(next.keys()));
+  }, []);
   const lastScrollport = useCallback(() => retainedScrollport.current, []);
   const updateSelection = useCallback(() => {
     const node = scroll.current;
@@ -173,6 +184,7 @@ export function useTranscriptRows(
   return {
     lookupRow,
     getRetainedRows,
+    rebaseRetainedRows,
     lastScrollport,
     updateSelection,
     prepareMountedRows,

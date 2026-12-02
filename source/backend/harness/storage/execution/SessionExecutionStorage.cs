@@ -307,10 +307,13 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
           ended_at = CASE WHEN started = 1 THEN $ended ELSE NULL END
       WHERE run_id = $run AND result_json IS NULL;
       DELETE FROM execution_pauses WHERE run_id = $run;
-      UPDATE execution_runs SET outcome = $outcome, working_started_at = NULL
+      -- Adding measured work does not make an incomplete run's total known.
+      UPDATE execution_runs SET outcome = $outcome, working_started_at = NULL,
+          working_ms = CASE WHEN $unknown THEN NULL ELSE working_ms + $elapsed END
       WHERE session_id = $session AND run_id = $run;
       """,
         ("$session", sessionId), ("$run", executionId), ("$outcome", (int)settlement.Outcome),
+        ("$elapsed", elapsedMilliseconds), ("$unknown", unknownDuration),
         ("$agentQuestion", (int)InputProvenance.AgentQuestion),
         ("$ended", StorageText.UtcTimestamp()),
         ("$unstartedResult", toolResults.Error("Tool was not executed.")),
@@ -321,6 +324,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     long revision = database.Scalar<long>(transaction,
         "SELECT history_revision FROM execution_runs WHERE run_id = $run;", ("$run", executionId));
     PublishCompletions(transaction, sessionId, revision);
+    if (settlement.Outcome == ExecutionOutcome.Completed && !state!.IsCompaction)
+      TranscriptFoldStorage.RecordSettlement(database, transaction, sessionId, executionId);
     QueuedInputStart? next = state!.IsCompaction
         ? SettleCompactionQueue(transaction, executionId, settlement.Outcome, canStartQueuedInput) : null;
     return (result, next);
@@ -469,8 +474,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
           WHERE run_id = $run AND result_json IS NULL;
           UPDATE sessions SET working_time_incomplete = 1 WHERE session_id = $session;
           DELETE FROM execution_pauses WHERE run_id = $run;
-          UPDATE execution_runs SET outcome = $failed, working_started_at = NULL, queued_after_compaction = NULL
-          WHERE run_id = $run;
+          UPDATE execution_runs SET outcome = $failed, working_started_at = NULL, queued_after_compaction = NULL,
+              working_ms = NULL WHERE run_id = $run;
           """, ("$run", run.ExecutionId), ("$session", run.SessionId), ("$failed", (int)ExecutionOutcome.Failed),
             ("$agentQuestion", (int)InputProvenance.AgentQuestion),
             ("$unstarted", "Interrupted before tool execution; tool was not executed."),
@@ -525,7 +530,9 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
               AND tool.call_id = execution_tools.call_id);
       UPDATE sessions SET completed_working_ms = completed_working_ms + $elapsed,
           working_time_incomplete = max(working_time_incomplete, $unknownDuration) WHERE session_id = $session;
-      UPDATE execution_runs SET working_started_at = NULL WHERE run_id = $run;
+      UPDATE execution_runs SET working_started_at = NULL,
+          working_ms = CASE WHEN $unknownDuration THEN NULL ELSE working_ms + $elapsed END
+      WHERE run_id = $run;
       """, ExecutionSql.Parameters(run, ("$failed", (int)ExecutionOutcome.Failed), ("$ended", StorageText.UtcTimestamp()),
         ("$explicit", interrupted), ("$elapsed", elapsedMilliseconds),
         ("$unknownDuration", (restarting && started is not null) || (checkpoint is null && elapsed < TimeSpan.Zero)),

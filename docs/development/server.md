@@ -226,10 +226,19 @@ provider calls.
 | GET `/api/sessions/{sessionId}/not-sent?cursor=...` | Optional opaque cursor → 200 page of known-not-sent inputs |
 | GET `/api/sessions/{sessionId}/content` | Segment-local cursor → 200 `MessageContentPage` |
 | GET `/api/sessions/{sessionId}/positions` | `expectedHistoryRevision` → 200 `TranscriptPositionSummary` |
-| GET `/api/sessions/{sessionId}/positions/locate` | `expectedHistoryRevision`, `fraction` (0–1) → 200 `TranscriptPositionWindow` |
-| GET `/api/sessions/{sessionId}/positions/entries/{executionId}/{entryId}` | `expectedHistoryRevision`, `kind` → 200 positioned entry window |
+| GET or POST `/api/sessions/{sessionId}/positions/locate` | `expectedHistoryRevision`, `fraction` (0–1) → 200 `TranscriptPositionWindow` |
+| GET or POST `/api/sessions/{sessionId}/positions/entries/{executionId}/{entryId}` | `expectedHistoryRevision`, `kind` → 200 positioned entry window |
 | GET `/api/sessions/{sessionId}/positions/prompts` | `expectedHistoryRevision`, optional `afterRank` and `limit` (1–60) → 200 `TranscriptPromptPage` |
 | GET `/api/sessions/{sessionId}/positions/prompts/{executionId}/{entryId}` | `expectedHistoryRevision` → 200 positioned user-prompt window |
+
+The locate and exact-entry reads return raw positions by default. With `foldWork=true`,
+rank, prefix weight and totals describe the visible sequence. A closed interval occupies
+one row with its first entry's identity; an exact read inside it targets that row. The
+answer is outside the interval. Send open execution IDs as a comma-separated `openWork`
+query parameter on GET, or as a JSON array on POST to the same URL (no `openWork` query).
+Fold members have `work: {executionId, firstEntry, first, workingMs}`; `workingMs` may be
+null. A change to `workVersion` or the open set invalidates projected ranks, not entry IDs.
+The raw history, position summary and prompt reads are unchanged.
 
 ### New chat preparation
 

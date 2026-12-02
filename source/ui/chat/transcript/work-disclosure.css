@@ -1,0 +1,65 @@
+.work-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 7px;
+  margin: 0 0 6px -7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.work-disclosure[data-work-placeholder] {
+  visibility: hidden;
+}
+
+.work-disclosure:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.work-disclosure .icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transform: rotate(-90deg);
+}
+
+.work-disclosure[data-chevron-open] .icon {
+  transform: none;
+}
+
+:where(:root:not([data-reduced-motion])) .work-disclosure .icon {
+  transition: transform 160ms ease-out;
+}
+
+/* Adjacent virtual rows form a single work list, not a stack of separate messages. */
+.transcript-entry.transcript-work-entry {
+  padding-bottom: 0;
+}
+
+.transcript-work-content {
+  margin-left: 6px;
+  padding: 0 0 4px 12px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.transcript-work-content > .message {
+  margin-bottom: 0;
+}
+
+.transcript-work-entry .tool-row.is-call-row button.tool-row-icon[aria-expanded="false"]:hover {
+  color: var(--text-secondary);
+  background: transparent;
+}
+
+.transcript-work-entry
+  .tool-row.is-call-row
+  button.tool-row-icon.is-failed[aria-expanded="false"]:hover {
+  color: var(--danger);
+}

@@ -12,6 +12,7 @@ export function TranscriptDrafts({
   store,
   sessionId,
   entries,
+  settledExecutions,
   liveRevision,
   durableRows,
   enterDraft,
@@ -20,6 +21,7 @@ export function TranscriptDrafts({
   store: ToolDraftStore | undefined;
   sessionId: string;
   entries: readonly TranscriptEntryDescriptor[] | null;
+  settledExecutions: ReadonlySet<string>;
   liveRevision: number | null;
   durableRows: ComponentChild[];
   enterDraft: () => boolean;
@@ -39,7 +41,14 @@ export function TranscriptDrafts({
     return unsubscribe;
   }, [store, sessionId]);
 
-  const loaded = useMemo(() => new Set(entries?.map(({ entry }) => entry.entryId)), [entries]);
+  const loaded = useMemo(() => {
+    const ids = new Set(entries?.map(({ entry }) => entry.entryId));
+    // A settled run cannot still be drafting. Its durable row may be inside
+    // collapsed work and therefore never appear in a visible position window.
+    for (const draft of drafts)
+      if (settledExecutions.has(draft.executionId)) ids.add(draft.entryId);
+    return ids;
+  }, [drafts, entries, settledExecutions]);
   useEffect(() => {
     const adopted = drafts.filter((draft) => loaded.has(draft.entryId));
     if (adopted.length)

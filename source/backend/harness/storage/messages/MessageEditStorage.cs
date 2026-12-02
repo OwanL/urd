@@ -160,6 +160,8 @@ internal sealed class MessageEditStorage(Database database, UserMessageStorage m
       UPDATE sessions SET history_revision = $revision WHERE session_id = $session;
       UPDATE execution_runs SET history_revision = $revision WHERE session_id = $session;
       UPDATE execution_messages SET history_revision = $revision WHERE session_id = $session;
+      -- Deleting either bound cascades. Kept folds cannot span an obsolete compaction marker.
+      UPDATE transcript_folds SET history_revision = $revision WHERE session_id = $session;
       UPDATE session_compactions SET history_revision = $revision WHERE session_id = $session;
       UPDATE execution_tool_completions SET history_revision = $revision WHERE session_id = $session;
       DELETE FROM transcript_positions WHERE session_id = $session;
@@ -172,6 +174,7 @@ internal sealed class MessageEditStorage(Database database, UserMessageStorage m
       SELECT $session, $revision, count(*), coalesce(sum(layout_weight), 0)
       FROM execution_messages WHERE session_id = $session;
       """, ("$session", sessionId), ("$revision", revision));
+    TranscriptFoldPositions.Rebuild(database, transaction, sessionId);
   }
 
   // Null is omitted so operations journaled before attachments keep their original hash.

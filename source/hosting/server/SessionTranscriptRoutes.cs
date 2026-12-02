@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Mvc;
 using Urd.Core.Compaction;
 using Urd.Core.Execution;
 using Urd.Core.Sessions;
@@ -18,11 +20,19 @@ internal static class SessionTranscriptRoutes {
         ReadToolCallTranscriptAsync(http, sessions, sessionId, requestId, callId, query));
     routes.MapGet("/{sessionId}/positions", (HttpContext http, Guid sessionId,
         [AsParameters] PositionSummaryQuery query) => ReadPositionSummaryAsync(http, sessions, sessionId, query));
-    routes.MapGet("/{sessionId}/positions/locate", (HttpContext http, Guid sessionId,
+    const string locate = "/{sessionId}/positions/locate";
+    const string entry = "/{sessionId}/positions/entries/{executionId}/{entryId}";
+    routes.MapGet(locate, (HttpContext http, Guid sessionId,
         [AsParameters] PositionLocateQuery query) => LocatePositionAsync(http, sessions, sessionId, query));
-    routes.MapGet("/{sessionId}/positions/entries/{executionId}/{entryId}", (HttpContext http, Guid sessionId,
+    routes.MapGet(entry, (HttpContext http, Guid sessionId,
         Guid executionId, Guid entryId, [AsParameters] EntryPositionQuery query) =>
         ReadEntryPositionAsync(http, sessions, sessionId, executionId, entryId, query));
+    routes.MapPost(locate, (HttpContext http, Guid sessionId,
+        [AsParameters] PositionLocateQuery query, [FromBody] Guid[] openWork) =>
+        LocatePositionAsync(http, sessions, sessionId, query, openWork));
+    routes.MapPost(entry, (HttpContext http, Guid sessionId,
+        Guid executionId, Guid entryId, [AsParameters] EntryPositionQuery query, [FromBody] Guid[] openWork) =>
+        ReadEntryPositionAsync(http, sessions, sessionId, executionId, entryId, query, openWork));
     routes.MapGet("/{sessionId}/positions/prompts", (HttpContext http, Guid sessionId,
         [AsParameters] PromptPageQuery query) => ReadPromptPageAsync(http, sessions, sessionId, query));
     routes.MapGet("/{sessionId}/positions/prompts/{executionId}/{entryId}", (HttpContext http, Guid sessionId,
@@ -121,29 +131,56 @@ internal static class SessionTranscriptRoutes {
   }
 
   private static Task<IResult> LocatePositionAsync(
-      HttpContext http, SessionManager sessions, Guid sessionId, PositionLocateQuery query) {
+      HttpContext http, SessionManager sessions, Guid sessionId, PositionLocateQuery query, Guid[]? openWork = null) {
     if (query.ExpectedHistoryRevision < 0 || query.Fraction is not double fraction
-        || !double.IsFinite(fraction) || fraction is < 0 or > 1)
+        || !double.IsFinite(fraction) || fraction is < 0 or > 1
+        || !TryReadOpenWork(query.FoldWork, query.OpenWork, openWork, out HashSet<Guid>? opened))
       return Task.FromResult<IResult>(Results.BadRequest());
 
     return WithTranscriptAsync(http, sessions, sessionId, async (transcript, workingDirectory) => {
-      TranscriptPositionWindow window = await transcript.LocatePositionAsync(
-          query.ExpectedHistoryRevision, fraction, http.RequestAborted);
+      TranscriptPositionWindow window = opened is null
+          ? await transcript.LocatePositionAsync(query.ExpectedHistoryRevision, fraction, http.RequestAborted)
+          : await transcript.LocateFoldedPositionAsync(query.ExpectedHistoryRevision, fraction, opened, http.RequestAborted);
       return Results.Ok(ToPositionWindow(workingDirectory, window));
     });
   }
 
   private static Task<IResult> ReadEntryPositionAsync(HttpContext http, SessionManager sessions, Guid sessionId,
-      Guid executionId, Guid entryId, EntryPositionQuery query) {
+      Guid executionId, Guid entryId, EntryPositionQuery query, Guid[]? openWork = null) {
     if (executionId == Guid.Empty || entryId == Guid.Empty || query.ExpectedHistoryRevision < 0
-        || !Enum.TryParse(query.Kind, ignoreCase: true, out TranscriptEntryKind kind) || !Enum.IsDefined(kind))
+        || !Enum.TryParse(query.Kind, ignoreCase: true, out TranscriptEntryKind kind) || !Enum.IsDefined(kind)
+        || !TryReadOpenWork(query.FoldWork, query.OpenWork, openWork, out HashSet<Guid>? opened))
       return Task.FromResult<IResult>(Results.BadRequest());
     var entry = new TranscriptEntryRef(executionId, entryId, kind, query.ExpectedHistoryRevision);
     return WithTranscriptAsync(http, sessions, sessionId, async (transcript, workingDirectory) => {
-      TranscriptPositionWindow window = await transcript.ReadEntryPositionAsync(
-          query.ExpectedHistoryRevision, entry, http.RequestAborted);
+      TranscriptPositionWindow window = opened is null
+          ? await transcript.ReadEntryPositionAsync(query.ExpectedHistoryRevision, entry, http.RequestAborted)
+          : await transcript.ReadFoldedEntryPositionAsync(query.ExpectedHistoryRevision, entry, opened, http.RequestAborted);
       return Results.Ok(ToPositionWindow(workingDirectory, window));
     });
+  }
+
+  // GET accepts a short comma-separated set; POST carries larger sets without a long request URL.
+  private static bool TryReadOpenWork(bool? foldWork, string? query, Guid[]? body, out HashSet<Guid>? opened) {
+    opened = null;
+    if (foldWork != true)
+      return body is null;
+    if (body is not null) {
+      if (query is not null || Array.IndexOf(body, Guid.Empty) >= 0)
+        return false;
+      opened = [.. body];
+      return true;
+    }
+
+    opened = [];
+    if (string.IsNullOrEmpty(query))
+      return true;
+    foreach (string part in query.Split(',')) {
+      if (!Guid.TryParse(part, out Guid id) || id == Guid.Empty)
+        return false;
+      opened.Add(id);
+    }
+    return true;
   }
 
   private static Task<IResult> ReadPromptPageAsync(
@@ -189,9 +226,9 @@ internal static class SessionTranscriptRoutes {
 
   private static PositionWindowDto ToPositionWindow(string? workingDirectory, TranscriptPositionWindow window) => new(
       ToPositionSummary(window.State), window.Target is null ? null : ToPosition(window.Target),
-      window.Entries.Select(entry => new PositionedEntryDto(entry.Descriptor, ToPosition(entry.Position))).ToArray(),
+      window.Entries.Select(entry => new PositionedEntryDto(entry.Descriptor, ToPosition(entry.Position), entry.Work)).ToArray(),
       ToolCallLabelSet.CreateLookup(window.Entries.Select(entry => entry.Descriptor), workingDirectory),
-      window.HasBefore, window.HasAfter, window.Settlements);
+      window.HasBefore, window.HasAfter, window.Settlements, window.WorkVersion);
 
   private static Task<IResult> ReadMarkdownImageAsync(HttpContext http, SessionManager sessions, Guid sessionId,
       Guid executionId, Guid messageId, string key, long historyRevision) {
@@ -226,8 +263,8 @@ internal static class SessionTranscriptRoutes {
   private sealed record ToolCallTranscriptQuery(long ExpectedHistoryRevision, bool? Returned, bool? Full);
 
   private sealed record PositionSummaryQuery(long ExpectedHistoryRevision);
-  private sealed record PositionLocateQuery(long ExpectedHistoryRevision, double? Fraction);
-  private sealed record EntryPositionQuery(long ExpectedHistoryRevision, string? Kind);
+  private sealed record PositionLocateQuery(long ExpectedHistoryRevision, double? Fraction, bool? FoldWork, string? OpenWork);
+  private sealed record EntryPositionQuery(long ExpectedHistoryRevision, string? Kind, bool? FoldWork, string? OpenWork);
   private sealed record PromptPageQuery(
       long ExpectedHistoryRevision, long? AfterRank, int? Limit);
   private sealed record PromptActivationQuery(long ExpectedHistoryRevision);
@@ -244,12 +281,14 @@ internal static class SessionTranscriptRoutes {
       IReadOnlyDictionary<string, ToolCallLabel> ToolLabels, bool HasBefore, bool HasAfter,
       IReadOnlyList<SessionExecutionResult> Settlements);
 
-  private sealed record PositionedEntryDto(TranscriptEntryDescriptor Descriptor, TranscriptPositionDto Position);
+  private sealed record PositionedEntryDto(TranscriptEntryDescriptor Descriptor, TranscriptPositionDto Position,
+      [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptWork? Work);
 
   private sealed record PositionWindowDto(
       PositionSummaryDto State, TranscriptPositionDto? Target, IReadOnlyList<PositionedEntryDto> Entries,
       IReadOnlyDictionary<string, ToolCallLabel> ToolLabels,
-      bool HasBefore, bool HasAfter, IReadOnlyList<SessionExecutionResult> Settlements);
+      bool HasBefore, bool HasAfter, IReadOnlyList<SessionExecutionResult> Settlements,
+      [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? WorkVersion);
 
   private sealed record PromptPageDto(
       PositionSummaryDto State, IReadOnlyList<TranscriptPositionDto> Prompts, long? NextAfterRank);

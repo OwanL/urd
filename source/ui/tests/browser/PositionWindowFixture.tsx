@@ -53,6 +53,7 @@ function Fixture() {
   const getReadFraction = useCallback(() => 1, []);
   const onSuspended = useCallback(() => {}, []);
   const reading = usePositionWindow({
+    getRefreshAnchor: () => null,
     client,
     sessionId: "session",
     historyRevision: 1,

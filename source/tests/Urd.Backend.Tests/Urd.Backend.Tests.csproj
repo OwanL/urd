@@ -6,6 +6,9 @@
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="storage/fixtures/schema-36.sql" LogicalName="Urd.Backend.Tests.Schema36.sql" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../backend/Urd.Core.csproj" />
     <ProjectReference Include="../../hosting/server/Urd.Server.csproj" />
     <ProjectReference Include="../../hosting/launcher/Urd.Launcher.csproj" />

@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useState } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { TranscriptTailExtent } from "../../sessions/transcript/Messages.ts";
 import type { ToolDraftStore } from "../../sessions/ToolDrafts.ts";
@@ -9,6 +9,7 @@ import type { TranscriptNavigationState } from "./navigation/TranscriptNavigatio
 import type { TranscriptDisplay } from "./TranscriptDisplay.ts";
 import type { RenderPrepass } from "./Transcript.tsx";
 import { ToolRowInteractionsProvider } from "./tool-calls/ToolRowInteractions.tsx";
+import { WorkDisclosure } from "./WorkDisclosure.tsx";
 import { VirtualEntry } from "./VirtualEntry.tsx";
 import { TranscriptDrafts, useToolTailMotion } from "./TranscriptDrafts.tsx";
 import { useTranscriptViewport } from "./viewport/useTranscriptViewport.ts";
@@ -59,6 +60,10 @@ export function VirtualTranscript({
   );
   const {
     root,
+    openWork,
+    requestedWork,
+    pinned,
+    toggleWork,
     scrollRef,
     rememberScroll,
     rows,
@@ -76,6 +81,7 @@ export function VirtualTranscript({
     hasWindow,
     liveWindowEntries,
     windowEntries,
+    settledExecutions,
     loading,
     error,
     retry,
@@ -92,6 +98,19 @@ export function VirtualTranscript({
     navigation,
     onNavigationChange,
   });
+
+  // A retained first row may stay mounted far above the sticky control. Keep
+  // one accessible trigger, carrying its focus across the handoff, not the scroll.
+  const focusedTrigger = root?.contains(document.activeElement)
+    ? (document.activeElement as HTMLElement | null)?.dataset.workTrigger
+    : undefined;
+  const pinnedId = pinned?.work.executionId;
+  useLayoutEffect(() => {
+    if (focusedTrigger)
+      root
+        ?.querySelector<HTMLButtonElement>(`[data-work-trigger="${CSS.escape(focusedTrigger)}"]`)
+        ?.focus({ preventScroll: true });
+  }, [root, pinnedId, focusedTrigger]);
 
   const { motion, enterDraft, enterDurable } = useToolTailMotion(
     sessionId,
@@ -162,6 +181,7 @@ export function VirtualTranscript({
               store={draftStore}
               sessionId={sessionId}
               entries={windowEntries}
+              settledExecutions={settledExecutions}
               liveRevision={liveWindowEntries ? windowRevision : null}
               enterDraft={enterDraft}
               durableRows={rows.map(({ key, ...row }) => (
@@ -169,6 +189,14 @@ export function VirtualTranscript({
                   key={key}
                   {...entryProps}
                   {...row}
+                  workOpen={row.work !== undefined && openWork.includes(row.work.executionId)}
+                  workPinned={row.work?.first && pinnedId === row.work.executionId}
+                  workPending={
+                    row.work?.first &&
+                    openWork.includes(row.work.executionId) !==
+                      requestedWork.includes(row.work.executionId)
+                  }
+                  onToggleWork={toggleWork}
                   measurementEpoch={measurementEpoch}
                   enter={Boolean(row.descriptor.tool) && enterDurable(row.rank - liveWindowStart)}
                 />
@@ -184,6 +212,18 @@ export function VirtualTranscript({
               )}
             />
           </ToolRowInteractionsProvider>
+          {pinned && (
+            <div class="transcript-pinned-work" style={{ height: `${pinned.end}px` }}>
+              <div>
+                <WorkDisclosure
+                  work={pinned.work}
+                  open
+                  pending={!requestedWork.includes(pinned.work.executionId)}
+                  onToggle={toggleWork}
+                />
+              </div>
+            </div>
+          )}
           <div class="transcript-tail">
             {renderPrepass?.(rows.map(({ descriptor }) => descriptor))}
             {children}

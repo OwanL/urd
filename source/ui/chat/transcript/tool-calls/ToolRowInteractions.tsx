@@ -161,6 +161,7 @@ export function ToolRowInteractionsProvider({
       label: string,
       payloadFinished: boolean,
     ) => {
+      if (anchor.closest(".transcript-work-entry")) return;
       clearTimeout(hoverTimer.current);
       clearTimeout(closeTimer.current);
       closeTimer.current = undefined;

@@ -3,6 +3,7 @@ import type {
   TranscriptPositionWindow,
 } from "../../../sessions/transcript/Messages.ts";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
+import { expandedWork } from "../ExpandedWork.ts";
 import { RequestError } from "../../../http/RequestError.ts";
 
 export type TranscriptPositionTarget =
@@ -46,9 +47,14 @@ export class TranscriptPositionReader {
     const controller = new AbortController();
     this.activeRequest = controller;
     const generation = ++this.requestGeneration;
-    const result = this.readWindow(target, controller, generation);
     const historyRevision =
       target.kind === "fraction" ? target.historyRevision : target.entry.historyRevision;
+    const result = this.readWindow(
+      target,
+      controller,
+      generation,
+      expandedWork(this.sessionId, historyRevision),
+    );
     this.latestRead = { result, historyRevision, notice };
     return result;
   }
@@ -69,6 +75,7 @@ export class TranscriptPositionReader {
     target: TranscriptPositionTarget,
     controller: AbortController,
     generation: number,
+    openWork: readonly string[],
   ): Promise<TranscriptPositionWindow | null> {
     try {
       let window: TranscriptPositionWindow;
@@ -78,6 +85,7 @@ export class TranscriptPositionReader {
           target.historyRevision,
           target.fraction,
           controller.signal,
+          openWork,
         );
       } else {
         try {
@@ -85,6 +93,7 @@ export class TranscriptPositionReader {
             this.sessionId,
             target.entry,
             controller.signal,
+            openWork,
           );
         } catch (cause) {
           if (
@@ -99,6 +108,7 @@ export class TranscriptPositionReader {
             target.entry.historyRevision,
             1,
             controller.signal,
+            openWork,
           );
         }
       }

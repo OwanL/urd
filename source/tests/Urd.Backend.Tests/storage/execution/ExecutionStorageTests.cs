@@ -26,6 +26,7 @@ public sealed class ExecutionStorageTests {
       Assert.Throws<SqliteException>(() => store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
           canStartQueuedInput: false, checkpoint));
       Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM session_working_time_buckets;")); // raw-sql: bucket insert rolls back with settlement
+      Assert.Equal(0, StoredExecutions.ReadWorkingMilliseconds(database, run));
       database.Execute("DROP TRIGGER reject_working_time;");
       Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
           canStartQueuedInput: false, checkpoint).Result);
@@ -37,10 +38,13 @@ public sealed class ExecutionStorageTests {
     Assert.Equal(120, time.CompletedMilliseconds);
     Assert.Equal(checkpoint.Buckets, time.Breakdown!.Completed);
     Assert.False(time.HasUnknownDuration);
+    Assert.Equal(120, StoredExecutions.ReadWorkingMilliseconds(database, run));
   }
 
-  [Fact]
-  public void DrainedCheckpointIsNotCountedTwice() {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public void RunTimingAfterPauseCountsKnownIntervalsOnceAndDoesNotFillUnknownTime(bool interruptedBeforeCheckpoint) {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid();
@@ -48,11 +52,27 @@ public sealed class ExecutionStorageTests {
     store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, run);
     Assert.NotNull(store.Executions.RequestInterrupt(identity, shuttingDown: false));
     var checkpoint = new WorkingTimeCheckpoint(90, [new(SessionWorkingTimeCategory.Tools, "read", false, 90)]);
-    store.Executions.FinishInterrupt(identity, checkpoint);
-    store.Executions.FinishInterrupt(identity, checkpoint);
+    if (interruptedBeforeCheckpoint) {
+      store.RecoverInterruptedExecutions();
+    } else {
+      store.Executions.FinishInterrupt(identity, checkpoint);
+      store.Executions.FinishInterrupt(identity, checkpoint);
+    }
+    Assert.Equal(interruptedBeforeCheckpoint ? (long?)null : 90, StoredExecutions.ReadWorkingMilliseconds(database, run));
+
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default, ResumePaused: true);
+    var resumed = store.Pauses.Admit(session, ownExecution: true, (transaction, _, _) => {
+      var admission = store.Continuations.Start(transaction, session, 0, resume, accepting: true, pausedExecution: run);
+      return (admission?.Receipt, admission?.New == true);
+    });
+    Assert.True(resumed.Resumed);
+    Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Cancelled,
+        canStartQueuedInput: false, checkpoint).Result);
+
     SessionWorkingTime time = store.Snapshots.ReadPersisted(session).WorkingTime!;
-    Assert.Equal(90, time.CompletedMilliseconds);
-    Assert.Equal(checkpoint.Buckets, time.Breakdown!.Completed);
+    Assert.Equal(interruptedBeforeCheckpoint ? 90 : 180, time.CompletedMilliseconds);
+    Assert.Equal(interruptedBeforeCheckpoint, time.HasUnknownDuration);
+    Assert.Equal(interruptedBeforeCheckpoint ? (long?)null : 180, StoredExecutions.ReadWorkingMilliseconds(database, run));
   }
 
   [Fact]

@@ -38,6 +38,20 @@ import type { UserQuestion } from "./inputs/UserQuestion.ts";
 import type { StopAction, StopReceipt } from "./inputs/Stop.ts";
 import type { UserMessageReceipt, UserMessageSubmission } from "./inputs/UserMessageSubmission.ts";
 
+function readPositionWindow(
+  url: URL,
+  signal?: AbortSignal,
+  openWork?: readonly string[],
+): Promise<TranscriptPositionWindow> {
+  if (openWork) {
+    url.searchParams.set("foldWork", "true");
+    // Keep large sets of explicit choices out of the HTTP request line.
+    if (openWork.length > 128) return requestJson(url, "POST", openWork, signal);
+    if (openWork.length) url.searchParams.set("openWork", openWork.join(","));
+  }
+  return requestJson(url, "GET", undefined, signal);
+}
+
 // Typed bounded HTTP reads and commands. Page events and receipt reconciliation stay with callers.
 export class SessionClient {
   private readonly origin: string;
@@ -268,6 +282,7 @@ export class SessionClient {
     expectedHistoryRevision: number,
     fraction: number,
     signal?: AbortSignal,
+    openWork?: readonly string[],
   ): Promise<TranscriptPositionWindow> {
     if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1)
       throw new TypeError("Position fraction must be between 0 and 1.");
@@ -276,13 +291,14 @@ export class SessionClient {
       expectedHistoryRevision: String(expectedHistoryRevision),
       fraction: String(fraction),
     }).toString();
-    return requestJson(url, "GET", undefined, signal);
+    return readPositionWindow(url, signal, openWork);
   }
 
   getEntryPosition(
     sessionId: string,
     entry: TranscriptEntryRef,
     signal?: AbortSignal,
+    openWork?: readonly string[],
   ): Promise<TranscriptPositionWindow> {
     const url = this.url(
       `/${encodeURIComponent(sessionId)}/positions/entries/${encodeURIComponent(entry.executionId)}/${encodeURIComponent(entry.entryId)}`,
@@ -291,7 +307,7 @@ export class SessionClient {
       expectedHistoryRevision: String(entry.historyRevision),
       kind: entry.kind,
     }).toString();
-    return requestJson(url, "GET", undefined, signal);
+    return readPositionWindow(url, signal, openWork);
   }
 
   getPromptMarkers(

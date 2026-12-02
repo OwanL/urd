@@ -14,7 +14,10 @@ public sealed record TranscriptPositionState(
 public sealed record TranscriptTailExtent(
     Guid ExecutionId, Guid EntryId, long HistoryRevision, long ThroughSegment, long Weight);
 
-public sealed record TranscriptPositionedEntry(TranscriptEntryDescriptor Descriptor, TranscriptPosition Position);
+public sealed record TranscriptWork(Guid ExecutionId, TranscriptEntryRef FirstEntry, bool First, long? WorkingMs);
+
+public sealed record TranscriptPositionedEntry(
+    TranscriptEntryDescriptor Descriptor, TranscriptPosition Position, TranscriptWork? Work = null);
 
 internal sealed record TranscriptPositionedText(TranscriptPosition Position, TranscriptTextFacts Text);
 
@@ -22,7 +25,7 @@ internal sealed record TranscriptPositionedText(TranscriptPosition Position, Tra
 public sealed record TranscriptPositionWindow(
     TranscriptPositionState State, TranscriptPosition? Target,
     IReadOnlyList<TranscriptPositionedEntry> Entries, bool HasBefore, bool HasAfter,
-    IReadOnlyList<SessionExecutionResult> Settlements);
+    IReadOnlyList<SessionExecutionResult> Settlements, long? WorkVersion = null);
 
 // NextAfterRank is an exclusive keyset cursor in this history revision, not an ordinal.
 public sealed record TranscriptPromptPage(

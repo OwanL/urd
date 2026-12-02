@@ -13,7 +13,7 @@ hosting has no sign-in and belongs only on a trusted network.
 
 Chats support model selection, streaming replies, input while busy, Stop, image attachments,
 inline message editing, snoozing and on-demand tool inspection. Agents can use file and shell
-tools, delegate bounded work, search the web and drive browser pages. Select the globe beside
+tools, delegate bounded work, search the web and drive browser pages. Select the globe in
 the composer to join an agent's browser and take over when needed.
 
 Closing an idle chat permanently deletes its conversation and tool history. Snooze keeps it

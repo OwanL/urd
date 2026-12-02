@@ -149,7 +149,7 @@ export function BrowserViewer({
       <button
         ref={trigger}
         type="button"
-        class="browser-launcher"
+        class="icon-button browser-launcher"
         aria-label={open ? "Minimize browser" : "Join browser"}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}

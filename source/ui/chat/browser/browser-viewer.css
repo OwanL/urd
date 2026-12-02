@@ -15,33 +15,14 @@
 .chat-view:has(> [data-mode="maximized"]) > .chat-pane {
   visibility: hidden;
 }
-.browser-launcher {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid var(--border-subtle);
-  border-bottom: 0;
-  border-radius: 7px 7px 0 0;
-  color: var(--text-secondary);
-  background: var(--surface-input);
-  cursor: pointer;
-}
 .browser-launcher .icon {
   width: 15px;
   height: 15px;
 }
-.browser-launcher:hover,
 .browser-launcher[aria-expanded="true"],
 .browser-layout-control:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
-}
-.browser-launcher:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: -2px;
 }
 .browser-viewer-panel {
   position: relative;
@@ -315,7 +296,6 @@
     height: 36px;
   }
   .browser-viewer-tab,
-  .browser-launcher,
   .browser-viewer-return {
     min-height: 36px;
   }

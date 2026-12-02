@@ -8,7 +8,7 @@ import {
 import "../../base.css";
 import "../../chat/chat.css";
 import "../../chat/transcript/transcript.css";
-import "../../chat/composer/composer.css";
+import { FixtureComposer } from "./FixtureComposer.tsx";
 
 function fixturePages() {
   const hash = location.hash;
@@ -115,10 +115,7 @@ function Fixture() {
               <div class="transcript-area">
                 <div class="transcript" />
               </div>
-              <div class="composer">
-                {launcher && <div class="browser-launcher-slot">{launcher}</div>}
-                <textarea class="composer-input" aria-label="Message" />
-              </div>
+              <FixtureComposer browserLauncher={launcher} />
             </>
           )}
         </BrowserViewer>

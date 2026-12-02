@@ -62,7 +62,7 @@ Its tab strip lists the chat's and its helpers' pages.
   layouts. Both dimensions stay within the host's 240–3840 limits. During drags the current
   frame scales locally; once settled, the most recently resized viewer sets the shared page's
   viewport. With no viewers it returns to 1280×800. Pointer positions map to the actual frame.
-- Opening: when a chat has pages, a globe tab appears on the composer's upper-right edge;
+- Opening: when a chat has pages, a globe button appears beside the composer's play/stop button;
   it opens the window, and a minimized window returns to it. The question card's **Open browser**
   opens the same window. The window never opens by itself.
 - Controls are minimal: the window is for watching and handoff, not general browsing. The top bar

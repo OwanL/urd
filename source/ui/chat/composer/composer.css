@@ -262,10 +262,9 @@
 }
 .composer .composer-action {
   border-radius: 7px;
-  background: color-mix(in srgb, var(--surface-hover), var(--border-subtle));
   color: var(--text-primary);
 }
-.composer .composer-action:is(:hover, :focus-visible):not([aria-disabled="true"]) {
+.composer .composer-action:hover:not([aria-disabled="true"]) {
   background: #353535;
 }
 .composer-action[aria-disabled="true"] {

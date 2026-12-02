@@ -123,6 +123,25 @@ void test("action keeps its node, focus and layout when play becomes stop", asyn
   assert.deepEqual(after.rects, before);
 });
 
+void test("the action background appears on hover, not at rest or on keyboard focus", async () => {
+  await input().fill("draft");
+  const background = () => action().evaluate((button) => getComputedStyle(button).backgroundColor);
+  const transparent = "rgba(0, 0, 0, 0)";
+  for (const working of [false, true]) {
+    await page.evaluate((working) => window.composerFixture.update({ working }), working);
+    assert.equal(await background(), transparent);
+    await action().hover();
+    assert.notEqual(await background(), transparent);
+    await page.mouse.move(0, 0);
+  }
+  await action().focus();
+  assert.equal(await background(), transparent);
+  assert.notEqual(
+    await action().evaluate((button) => getComputedStyle(button).outlineStyle),
+    "none",
+  );
+});
+
 void test("button dimensions and filled versus outlined stop affordances", async () => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await input().fill("draft");
@@ -132,7 +151,6 @@ void test("button dimensions and filled versus outlined stop affordances", async
       button: button.getBoundingClientRect().toJSON(),
       svg: svg.getBoundingClientRect().toJSON(),
       composer: button.closest(".composer")!.getBoundingClientRect().toJSON(),
-      background: getComputedStyle(button).backgroundColor,
     };
   });
   assert.equal(idle.button.width, 32);
@@ -140,7 +158,6 @@ void test("button dimensions and filled versus outlined stop affordances", async
   assert.equal(idle.svg.width, 16);
   assert.equal(idle.svg.height, 16);
   assert.equal(idle.composer.right - idle.button.right, idle.composer.bottom - idle.button.bottom);
-  assert.notEqual(idle.background, "rgba(0, 0, 0, 0)");
   await page.evaluate(() => window.composerFixture.update({ working: true }));
   const shapeStyle = () =>
     action()

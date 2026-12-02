@@ -1,0 +1,272 @@
+[data-work-design="sidecar"] .sidecar-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary, #777b86);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+[data-work-design="sidecar"] .sidecar-trigger:hover,
+[data-work-design="sidecar"] .sidecar-trigger[aria-expanded="true"] {
+  background: var(--surface-popover, #24262c);
+  color: var(--text-primary, #eee);
+}
+[data-work-design="sidecar"] .sidecar-trigger .icon {
+  width: 14px;
+  height: 14px;
+}
+[data-work-design="sidecar"] .sidecar-trigger-count {
+  opacity: 0.65;
+}
+.sidecar-panel {
+  position: fixed;
+  z-index: 100;
+  top: 104px;
+  right: 12px;
+  max-height: calc(100dvh - 120px);
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 24px));
+  overflow: hidden;
+  border: 1px solid #454953;
+  border-radius: 12px;
+  background: #202228;
+  color: #edf0f4;
+  box-shadow:
+    0 14px 45px #0008,
+    0 2px 8px #0005;
+  font-family: inherit;
+  animation: sidecar-enter 140ms ease-out;
+}
+.sidecar-panel *,
+.sidecar-panel *::before,
+.sidecar-panel *::after {
+  box-sizing: border-box;
+}
+.sidecar-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 20px 17px;
+  border-bottom: 1px solid #393c45;
+}
+.sidecar-field-label,
+.sidecar-detail-heading {
+  color: #999fac;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+}
+.sidecar-header h2 {
+  margin: 0 0 3px;
+  font-size: 20px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+.sidecar-meta {
+  color: #a9afbb;
+  font-size: 12px;
+}
+.sidecar-meta span {
+  padding: 0 3px;
+}
+.sidecar-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #aeb4bf;
+  cursor: pointer;
+}
+.sidecar-close:hover {
+  background: #373b45;
+  color: white;
+}
+.sidecar-close .icon {
+  width: 17px;
+  height: 17px;
+}
+.sidecar-body {
+  display: flex;
+  flex: 0 1 auto;
+  min-height: 0;
+  flex-direction: column;
+}
+.sidecar-calls {
+  display: flex;
+  flex: 0 1 auto;
+  max-height: 35dvh;
+  min-height: 76px;
+  flex-direction: column;
+  padding: 8px;
+}
+.sidecar-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.sidecar-call {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #dce0e7;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.sidecar-call:hover {
+  background: #30343d;
+}
+.sidecar-call.is-selected {
+  background: #343c4a;
+  box-shadow: inset 2px 0 #8eaff3;
+}
+.sidecar-call-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border-radius: 7px;
+  background: #343840;
+  color: #aab9d3;
+}
+.sidecar-call-icon .icon {
+  width: 15px;
+  height: 15px;
+}
+.sidecar-call-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.sidecar-call-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+.sidecar-call-number {
+  color: #8b929e;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.sidecar-detail {
+  flex: 0 1 auto;
+  min-height: 120px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 17px 20px 22px;
+  border-top: 1px solid #393c45;
+  background: #25282f;
+}
+.sidecar-detail-heading {
+  display: flex;
+  justify-content: space-between;
+}
+.sidecar-detail h3 {
+  margin: 9px 0 17px;
+  font-size: 14px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.sidecar-field + .sidecar-field {
+  margin-top: 15px;
+}
+.sidecar-field-label {
+  margin-bottom: 7px;
+}
+.sidecar-field pre {
+  margin: 0;
+  padding: 10px 11px;
+  overflow: auto;
+  border: 1px solid #3b404b;
+  border-radius: 6px;
+  background: #1d2026;
+  color: #d4dae4;
+  font:
+    11px/1.55 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sidecar-panel button:focus-visible,
+[data-work-design="sidecar"] .sidecar-trigger:focus-visible {
+  outline: 2px solid #9dbbff;
+  outline-offset: 2px;
+}
+@keyframes sidecar-enter {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@media (min-width: 841px) {
+  /* Reserve the inspection lane even when closed. Neither prompts nor answers
+     move or get covered when the inspector opens. */
+  .study-studio[data-design="sidecar"] .transcript-entry {
+    right: 396px;
+  }
+}
+@media (max-width: 840px) {
+  .sidecar-panel {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: min(66dvh, calc(100dvh - 104px));
+    border-radius: 12px 12px 0 0;
+  }
+  .sidecar-header {
+    padding: 15px 18px 13px;
+  }
+  .sidecar-header h2 {
+    font-size: 18px;
+  }
+  .sidecar-calls {
+    max-height: 24dvh;
+  }
+  .sidecar-header {
+    flex: none;
+  }
+  .sidecar-detail {
+    min-height: 100px;
+  }
+  @keyframes sidecar-enter {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidecar-panel {
+    animation: none;
+  }
+}

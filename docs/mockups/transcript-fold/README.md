@@ -1,6 +1,14 @@
 # Folded work in the transcript
 
-Start with [switching chats in the workspace](../../../source/ui/tests/mockups/session-fold/). Open **Worked for …**, scroll to a tool call, switch to the other chat, then come back. The first turn should still be open at the same call. Close it yourself and repeat: it stays closed. Each turn starts folded. Opening reveals the tool rows downward from the button and pushes the answer below them; the button and the text above it stay in place. With reduced motion, the same change is immediate.
+## Compare three designs
+
+The [work design studio](../../../source/ui/tests/mockups/work-studies/) puts the same finished reply in three layouts. Use **A Footnote** for numbered work notes below the answer, **B Peek** to step through calls in one compact card, or **C Sidecar** to inspect calls in a separate pane without moving the transcript. Switching designs keeps the same chat, draft and inspected turn. On a narrow screen the pane becomes a bottom sheet.
+
+From `source/ui`, run `npm exec -- vite tests/mockups/work-studies --host 127.0.0.1` on a dedicated port. Start with `/?design=footnote&example=open` to see the short release review already open. Use `peek` or `sidecar` to link directly to the other examples; omit `example=open` to start folded. The other chat has a 26-call turn for trying longer work. The studio reuses the offline fixture transport below. All designs are mockups, not settings in the app.
+
+## Switching chats
+
+In [switching chats in the workspace](../../../source/ui/tests/mockups/session-fold/), open **Worked for …**, scroll to a tool call, switch to the other chat, then come back. The first turn should still be open at the same call. Close it yourself and repeat: it stays closed. Each turn starts folded. Opening reveals the tool rows downward from the button and pushes the answer below them; the button and the text above it stay in place. With reduced motion, the same change is immediate.
 
 This preview mounts Urd’s `Workspace`, `Chat`, virtual transcript, tool rows and composer. The conversations, backend responses and folded message bodies are fixtures. Expansion lasts for the preview page’s lifetime, not across a reload and not across devices. Run `npm exec -- vite tests/mockups/session-fold --host 127.0.0.1` from `source/ui` on its own loopback port; it does not use a running Urd backend.
 

@@ -1,0 +1,193 @@
+.peek {
+  --peek-ink: #c4d2cb;
+  --peek-line: #35423d;
+  --peek-accent: #9ed6ba;
+}
+
+.peek-index {
+  max-width: 530px;
+  margin: 0 0 10px;
+}
+
+.peek-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--peek-ink);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.peek-toggle-label {
+  color: #e2eae5;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  white-space: nowrap;
+}
+
+.peek-summary {
+  min-width: 0;
+  font-size: 12px;
+  color: #a1b2a9;
+}
+
+.peek-chevron {
+  margin-left: auto;
+  font-size: 17px;
+  line-height: 1;
+}
+
+.peek-marks {
+  display: flex;
+  gap: 3px;
+  height: 5px;
+  overflow: hidden;
+}
+
+.peek-mark {
+  flex: 1 1 5px;
+  min-width: 3px;
+  max-width: 20px;
+  border-radius: 2px;
+  background: #50635b;
+}
+
+.peek-mark.command {
+  background: #789488;
+}
+
+.peek-mark.selected {
+  background: #a9e2c1;
+}
+
+.peek-viewer {
+  box-sizing: border-box;
+  max-width: 530px;
+  margin: 0 0 18px;
+  border: 1px solid var(--peek-line);
+  border-radius: 8px;
+  background: #141a17;
+  color: #dbe6df;
+  overflow: hidden;
+}
+
+.peek-viewer[hidden] {
+  display: none;
+}
+
+.peek-viewer-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--peek-line);
+}
+
+.peek-step-info {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.peek-step-number {
+  flex: none;
+  color: var(--peek-accent);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.peek-step-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.peek-navigation {
+  display: flex;
+  gap: 4px;
+}
+
+.peek-navigation button {
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #47594f;
+  border-radius: 5px;
+  background: #202a24;
+  color: #c5ddd0;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.peek-navigation button[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+.peek button:focus-visible {
+  outline: 2px solid #9ed6ba;
+  outline-offset: 2px;
+}
+.peek-navigation button:not([aria-disabled="true"]):hover {
+  background: #304037;
+}
+
+.peek-payload {
+  padding: 10px 12px;
+}
+.peek-payload-row {
+  display: grid;
+  gap: 3px;
+  padding: 4px 0;
+}
+.peek-payload-label {
+  color: #a1b2a9;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+/* Stack the tiny fixture excerpts in one grid cell: the card fits the longest
+   step at this width, without clipping a result or moving the answer on Next. */
+.peek-values {
+  display: grid;
+}
+.peek-values [aria-hidden="true"] {
+  visibility: hidden;
+}
+.peek-payload code {
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: #d1ded6;
+  font:
+    12px/1.45 ui-monospace,
+    monospace;
+}
+.peek-empty {
+  margin: 16px;
+  color: #a1b2a9;
+  font-size: 13px;
+}
+
+@media (max-width: 380px) {
+  .peek-toggle {
+    gap: 6px;
+  }
+  .peek-summary {
+    font-size: 11px;
+  }
+}

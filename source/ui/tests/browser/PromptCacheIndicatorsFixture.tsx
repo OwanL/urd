@@ -3,6 +3,7 @@ import { useState } from "preact/hooks";
 import { SessionIndicators } from "../../chat/composer/SessionIndicators.tsx";
 import { usePromptCache } from "../../chat/composer/usePromptCache.ts";
 import "../../base.css";
+import "../../chat/composer/composer.css";
 
 function Fixture() {
   const [refresh, setRefresh] = useState(0);

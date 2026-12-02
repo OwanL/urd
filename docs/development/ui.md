@@ -481,11 +481,12 @@ not in a separate footer above the composer. Followers stay at the tail; readers
 position when feedback changes. Show one run status at a time. A recovery fault explains why
 sending is blocked; an ordinary admission block does not imply a failure or require a restart.
 
-The Context control fits the visible token count. Its popover holds context details, feedback and
-compaction actions, also reachable from More when the indicators overflow. When the server permits
-it, a request made during work queues until execution and cleanup finish. Queued and running states
-come from the session snapshot; an acknowledged queue does not block steering. Cancel a queued
-request from the popover. After compaction starts, use **Stop** instead. Enter can still send
+The Context control reveals **Compact** on hover or keyboard focus and starts compaction directly.
+Its tooltip shows context details and feedback, not actions. The control is also reachable from More
+when the indicators overflow. When the server permits it, a request made during work queues until
+execution and cleanup finish. Queued and running states come from the session snapshot; an
+acknowledged queue does not block steering. Hover or focus the queued indicator to reveal **Cancel**.
+After compaction starts, use **Stop** instead. Enter can still send
 messages during compaction. Prompts appear in the queue and wait until compaction finishes. During manual
 compaction the first prompt starts the next run; later queued prompts can be removed individually.
 Interrupt preserves the compaction and its queued prompts; terminal Stop retires both. The control leaves composer drafts

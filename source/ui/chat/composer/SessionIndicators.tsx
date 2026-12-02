@@ -1,4 +1,4 @@
-import { HoverPopover } from "../../controls/HoverPopover.tsx";
+import { Tooltip } from "../../controls/Tooltip.tsx";
 import { UsageControl } from "../../usage/UsageControl.tsx";
 import type { SessionContextUsage, SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
 import { formatTokenCount } from "../TokenCountFormatting.ts";
@@ -62,9 +62,9 @@ export function SessionIndicators({
     unavailableReason: compactionUnavailableReason,
     canCompact = false,
     onCheck: onCheckCompaction,
+    onCompact,
     onCancel: onCancelCompaction,
   } = compaction ?? {};
-  const cancelAvailable = compactionStatus === "queued" && onCancelCompaction !== undefined;
   const compactStatus =
     compactionStatus === "running"
       ? "Compacting…"
@@ -73,13 +73,26 @@ export function SessionIndicators({
         : compactionStatus === "requesting"
           ? "Requesting…"
           : null;
-  const actionAvailable =
-    compactionStatus === null && (canCompact || onCheckCompaction !== undefined);
+  const onCompactionAction =
+    compactionStatus === "queued"
+      ? onCancelCompaction
+      : compactionStatus === null
+        ? (onCheckCompaction ?? (canCompact ? onCompact : undefined))
+        : undefined;
+  const actionLabel =
+    compactionStatus === "queued" ? "Cancel" : onCheckCompaction ? "Check" : "Compact";
   const compactionHelp =
-    !compactStatus && !actionAvailable && compactionUnavailableReason !== compactionMessage
+    !compactStatus && !onCompactionAction && compactionUnavailableReason !== compactionMessage
       ? compactionUnavailableReason
       : null;
-  const contextAccessibleLabel = `Context window: ${contextLabel}${contextDetail ? `, ${contextDetail.toLowerCase()}` : ""}`;
+  const accessibleLabel = [
+    `Context window: ${contextLabel}`,
+    contextDetail?.toLowerCase(),
+    compactStatus,
+    onCompactionAction && (actionLabel === "Compact" ? actionLabel : `${actionLabel} compaction`),
+  ]
+    .filter(Boolean)
+    .join(", ");
   const ratio = contextUsage && contextWindow ? contextUsage.usedTokens / contextWindow : 0;
 
   return (
@@ -108,12 +121,9 @@ export function SessionIndicators({
           Context
         </span>
         <div class="session-context-group">
-          <HoverPopover
-            label={`${contextAccessibleLabel}${compactStatus ? `, ${compactStatus}` : ""}`}
-            surfaceLabel="Context details"
-            class={`session-indicator session-context-indicator ${ratio >= 0.85 ? "is-critical" : ratio >= 0.7 ? "is-warning" : ""}`}
-            surfaceClass="session-context-popover"
-            enabled={Boolean(usageActive || compaction)}
+          <Tooltip
+            dismissOnClick={false}
+            disabled={!usageActive && !compactStatus && !compactionMessage && !compactionHelp}
             content={
               <div class="session-context-details">
                 {usageActive && <PromptCacheDetails {...promptCache} />}
@@ -124,33 +134,27 @@ export function SessionIndicators({
                 )}
                 {compactionMessage && <span class="tooltip-detail">{compactionMessage}</span>}
                 {compactionHelp && <span class="tooltip-detail">{compactionHelp}</span>}
-                {(actionAvailable || cancelAvailable) && (
-                  <button
-                    type="button"
-                    class="session-context-compaction"
-                    onClick={() => {
-                      if (cancelAvailable) onCancelCompaction();
-                      else if (onCheckCompaction) onCheckCompaction();
-                      else compaction?.onCompact();
-                    }}
-                  >
-                    {cancelAvailable
-                      ? "Cancel compaction"
-                      : onCheckCompaction
-                        ? "Check compaction"
-                        : "Compact"}
-                  </button>
-                )}
               </div>
             }
           >
-            {contextLabel}
-            {compactStatus && (
-              <span class="session-context-status" aria-hidden="true">
-                {compactStatus}
+            <button
+              type="button"
+              class={`session-indicator session-context-indicator ${onCompactionAction ? "has-compaction-action" : ""} ${ratio >= 0.85 ? "is-critical" : ratio >= 0.7 ? "is-warning" : ""}`}
+              aria-label={accessibleLabel}
+              aria-disabled={compaction ? !onCompactionAction : undefined}
+              onClick={onCompactionAction}
+            >
+              <span class="session-context-value" aria-hidden="true">
+                {contextLabel}
+                {compactStatus && <span class="session-context-status">{compactStatus}</span>}
               </span>
-            )}
-          </HoverPopover>
+              {onCompactionAction && (
+                <span class="session-context-action" aria-hidden="true">
+                  {actionLabel}
+                </span>
+              )}
+            </button>
+          </Tooltip>
           {warning && <PromptCacheWarning key={sessionId} warning={warning} cache={promptCache} />}
         </div>
       </div>

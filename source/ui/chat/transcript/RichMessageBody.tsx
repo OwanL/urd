@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MarkdownMessageView } from "../../markdown-rendering/MarkdownMessageView.tsx";
 import type { MarkdownSavedSourcePosition } from "../../markdown-rendering/MarkdownMessageView.tsx";
 import { RequestError } from "../../http/RequestError.ts";
@@ -28,7 +28,8 @@ export function RichMessageBody(props: RichMessageBodyProps) {
   const [blocked, setBlocked] = useState(false);
   const { display, root, sessionId, entry, registerSource, registerRestore } = props;
 
-  useEffect(() => {
+  // Register before paint so the next shared geometry pass can prioritize this body.
+  useLayoutEffect(() => {
     const element = host.current;
     if (!element || !root) return;
     let stopped = false;
@@ -255,7 +256,7 @@ export function RichMessageBody(props: RichMessageBodyProps) {
     registerRestore?.((position) => restoreSource.current(position));
     return () => registerRestore?.(null);
   }, [registerRestore]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!props.paused) refreshTranscriptWarmth(root, host.current);
   }, [props.paused, root]);
   useEffect(() => update.current(), [props.paused, props.streamId, props.text]);

@@ -42,7 +42,10 @@ internal sealed class MessageEditing(SessionBase session, UrdStore store, AsyncL
         MessageEditReceipt? receipt = store.MessageEdits.ReadReceiptOrValidate(session.Id, submission, submissionHash);
         if (receipt is not null)
           return receipt;
-        if (editTask is not null || !session.CanAcceptEdits)
+        // An unowned saved run cannot be drained by an edit. Leave it resumable or
+        // explicitly stoppable instead of replacing it or turning a pause into a fault.
+        if (editTask is not null || !session.CanAcceptEdits ||
+            (activeExecution.Current is null && store.Snapshots.ReadUnsettledExecutionId(session.Id) is not null))
           throw new UserMessageConflictException(submission.OperationId);
         released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         editSubmissionHash = submissionHash;
@@ -58,7 +61,7 @@ internal sealed class MessageEditing(SessionBase session, UrdStore store, AsyncL
     await admitted;
     TaskCompletionSource? executionStart = null;
     try {
-      await activeExecution.StopAndDrainAsync();
+      await activeExecution.StopAndDrainAsync(includeDescendants: true);
       using var _ = await sessionLock.AcquireAsync();
       if (!session.CanAcceptEdits)
         throw new UserMessageConflictException(submission.OperationId);

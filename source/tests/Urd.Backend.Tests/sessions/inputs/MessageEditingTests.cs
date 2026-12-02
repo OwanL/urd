@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
+using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Xunit;
@@ -157,6 +158,48 @@ public sealed class MessageEditingTests {
     } finally {
       await restored.ShutdownSessionsAsync().WaitAsync(TestTimeout);
     }
+  }
+
+  [Fact]
+  public async Task EditCannotTurnAnUnownedProviderPauseIntoARecoveryFault() {
+    using var database = new TemporaryDatabase();
+    using var client = new ScriptedChatClient(Complete);
+    LlmSelection selection = TestLlmSelection.Default;
+    Guid sessionId;
+    Guid savedRun = Guid.NewGuid();
+    MessageRef target;
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      await using (var manager = new SessionManager(store, _ => client)) {
+        PrimarySession session = await manager.CreatePrimaryAsync();
+        sessionId = session.Id;
+        UserMessageReceipt input = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "retained prompt", selection));
+        await session.WaitForExecutionFinishAsync(input.ExecutionId!.Value).WaitAsync(TestTimeout);
+        var page = await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
+        target = Assert.Single(page.Entries, entry => entry.Entry.Kind == TranscriptEntryKind.User).Text!.From.Message;
+      }
+
+      // Persist the evidence a provider pause would leave after a crash, with no local driver.
+      Assert.True(store.UserMessages.Submit(sessionId, 0, new(Guid.NewGuid(), 0, "paused prompt", selection),
+          accepting: true, savedRun).NewlyAccepted);
+      var cause = new PauseCause(PauseReason.Quota, selection.Connection.Id, "fixture", () => true);
+      store.Pauses.Register(new(sessionId, savedRun, 0), cause, "main");
+    }
+
+    int sends = client.Calls;
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    await using var restarted = new SessionManager(reopened, _ => client);
+    PrimarySession paused = await restarted.GetPrimaryAsync(sessionId);
+    var edit = new MessageEditSubmission(Guid.NewGuid(), target, "replacement", selection);
+    await Assert.ThrowsAsync<UserMessageConflictException>(() => paused.EditUserMessageAsync(edit).WaitAsync(TestTimeout));
+    Assert.Null(await paused.ReadMessageEditReceiptAsync(edit.OperationId));
+    SessionSnapshot unchanged = await paused.ReadSnapshotAsync();
+    Assert.Equal(0, unchanged.HistoryRevision);
+    Assert.Equal(savedRun, unchanged.UnsettledExecutionId);
+    Assert.Equal(PauseReason.Quota, Assert.Single(unchanged.Pauses!).Reason);
+    Assert.True(unchanged.CanContinue);
+    Assert.False(unchanged.RequiresRecovery);
+    Assert.Equal(sends, client.Calls);
   }
 
   [Fact]

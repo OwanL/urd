@@ -183,6 +183,9 @@ internal sealed class SnapshotReader {
           "SELECT history_revision FROM sessions WHERE session_id = $session;", ("$session", sessionId))
           ?? throw new KeyNotFoundException($"Session {sessionId} does not exist.");
 
+  internal Guid? ReadUnsettledExecutionId(Guid sessionId) =>
+      database.Read(transaction => ReadUnsettledExecution(transaction, sessionId).ExecutionId);
+
   private (Guid? ExecutionId, bool StopRequested, DateTimeOffset? StartedAt, Guid? QueuedInputExecutionId)
       ReadUnsettledExecution(SqliteTransaction transaction, Guid sessionId) =>
       database.QuerySingleOrDefault(transaction, SnapshotUnsettledSql,

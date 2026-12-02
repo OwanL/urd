@@ -331,6 +331,85 @@ void test("keeps compact details near the row within narrow viewports", async ()
   );
 });
 
+void test("hides hover details when the model list scrolls and reveals the row under the pointer afterward", async () => {
+  await page.goto(url("?many-models"));
+  await trigger().click();
+
+  const list = page.getByRole("listbox", { name: "Models" });
+  const row = model(/Model A, Provider One/);
+  const details = page.getByRole("dialog", { name: "Model A details" });
+  await row.hover();
+  await details.waitFor();
+
+  await page.mouse.wheel(0, 160);
+  await page.waitForFunction(() => document.querySelector('[role="listbox"]')!.scrollTop > 0);
+  assert.equal(await details.count(), 0, "the old details disappear as soon as the list scrolls");
+
+  const hovered = list.locator('[role="option"]:hover .model-picker-label');
+  const label = await hovered.textContent();
+  assert.ok(label && label !== "Model A");
+  await page.getByRole("dialog", { name: `${label} details` }).waitFor();
+});
+
+void test("restarts a pending hover reveal when its row scrolls under a stationary pointer", async () => {
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
+  await page.goto(url("?many-models"));
+  await trigger().click();
+
+  const list = page.getByRole("listbox", { name: "Models" });
+  const row = model(/Model A, Provider One/);
+  const details = page.getByRole("dialog", { name: "Model A details" });
+  await row.hover();
+  await page.clock.runFor(200);
+  await list.evaluate(
+    (element) =>
+      new Promise<void>((resolve) => {
+        element.addEventListener("scroll", () => resolve(), { once: true });
+        element.scrollTop += 1;
+      }),
+  );
+  await page.clock.runFor(200);
+  assert.equal(await details.count(), 0, "the reveal timer restarts after scrolling");
+  await page.clock.runFor(100);
+  await details.waitFor();
+});
+
+void test("keeps keyboard-revealed details with a model scrolled into view", async () => {
+  await page.goto(url("?many-models"));
+  await trigger().click();
+
+  const list = page.getByRole("listbox", { name: "Models" });
+  await model(/Model C/).hover();
+  await page.getByRole("dialog", { name: "Model C details" }).waitFor();
+  await search().press("End");
+  const lastLabel = await list
+    .getByRole("option")
+    .last()
+    .locator(".model-picker-label")
+    .textContent();
+  const expectedDetails = page.getByRole("dialog", { name: `${lastLabel} details` });
+  await expectedDetails.waitFor();
+  assert.ok(await list.evaluate((element) => element.scrollTop > 0));
+
+  await page.waitForTimeout(350);
+  assert.equal(await focused(search()), true);
+  assert.equal(await expectedDetails.isVisible(), true);
+
+  // A wheel gesture is deliberate pointer input, even without a mouse move after End.
+  const bottom = await list.evaluate((element) => element.scrollTop);
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction(
+    (top) => document.querySelector('[role="listbox"]')!.scrollTop < top,
+    bottom,
+  );
+  assert.equal(await expectedDetails.isVisible(), false);
+  const hoveredLabel = await list
+    .locator('[role="option"]:hover .model-picker-label')
+    .textContent();
+  await page.getByRole("dialog", { name: `${hoveredLabel} details` }).waitFor();
+});
+
 void test("opens details and hide actions from the row context menu", async () => {
   await page.goto(url());
   await trigger().click();

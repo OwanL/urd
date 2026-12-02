@@ -40,6 +40,10 @@ interface ModelContext {
   anchor: { current: HTMLDivElement };
 }
 
+interface ModelDetailsTarget extends ModelContext {
+  fromHover: boolean;
+}
+
 export function ModelPicker({
   models,
   modelKey,
@@ -66,6 +70,7 @@ export function ModelPicker({
   const activeRow = useRef<HTMLDivElement>(null);
   const hideAction = useRef<HTMLButtonElement>(null);
   const rows = useRef(new Map<string, HTMLDivElement>());
+  const hoveredRow = useRef<ModelContext | null>(null);
   const enterTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const touchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -75,11 +80,12 @@ export function ModelPicker({
   const [query, setQuery] = useState("");
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [context, setContext] = useState<ModelContext | null>(null);
-  const [details, setDetails] = useState<ModelContext | null>(null);
+  const [details, setDetails] = useState<ModelDetailsTarget | null>(null);
   const [showOlder, setShowOlder] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const expanded = open && !disabled;
+  const explicitDetails = details !== null && !details.fromHover;
 
   const orderedModels = useMemo(
     () => (expanded ? sortModelPickerOptions(models) : []),
@@ -183,15 +189,37 @@ export function ModelPicker({
   }
 
   function clearDetails() {
+    hoveredRow.current = null;
     clearTimeout(enterTimer.current);
     clearTimeout(closeTimer.current);
     setDetails(null);
   }
 
   function reveal(model: ModelPickerOption, row: HTMLDivElement) {
+    hoveredRow.current = null;
     clearTimeout(enterTimer.current);
     clearTimeout(closeTimer.current);
-    setDetails({ key: model.key, anchor: { current: row } });
+    setDetails({ key: model.key, anchor: { current: row }, fromHover: false });
+  }
+
+  function scheduleHover() {
+    clearTimeout(enterTimer.current);
+    const target = hoveredRow.current;
+    if (target)
+      enterTimer.current = setTimeout(() => setDetails({ ...target, fromHover: true }), 300);
+  }
+
+  function hoverRow(model: ModelPickerOption, row: HTMLDivElement) {
+    if (hoveredRow.current?.anchor.current === row) return;
+    if (explicitDetails) setDetails(null);
+    clearTimeout(closeTimer.current);
+    hoveredRow.current = { key: model.key, anchor: { current: row } };
+    scheduleHover();
+  }
+
+  function scrollRows() {
+    if (details?.fromHover) setDetails(null);
+    scheduleHover();
   }
 
   function closeDetailsSoon() {
@@ -219,11 +247,9 @@ export function ModelPicker({
         if (!context) reveal(model, event.currentTarget);
       },
       onPointerEnter: (event) => {
-        if (event.pointerType === "touch" || context) return;
-        clearTimeout(closeTimer.current);
-        clearTimeout(enterTimer.current);
-        const row = event.currentTarget;
-        enterTimer.current = setTimeout(() => reveal(model, row), 300);
+        // Scrolling a keyboard-active row into view can move another row under a still pointer.
+        if (event.pointerType === "touch" || context || explicitDetails) return;
+        hoverRow(model, event.currentTarget);
       },
       onPointerMove: (event) => {
         if (event.pointerType === "touch" && touchStart.current) {
@@ -232,10 +258,16 @@ export function ModelPicker({
             10
           )
             clearTimeout(touchTimer.current);
-        } else if (event.pointerType !== "touch" && !context && !hidden) setActiveKey(model.key);
+        } else if (event.pointerType !== "touch" && !context) {
+          if (explicitDetails) hoverRow(model, event.currentTarget);
+          if (!hidden) setActiveKey(model.key);
+        }
       },
+      onWheel: explicitDetails ? (event) => hoverRow(model, event.currentTarget) : undefined,
       onPointerLeave: () => {
         clearTimeout(touchTimer.current);
+        if (!hoveredRow.current) return;
+        hoveredRow.current = null;
         closeDetailsSoon();
       },
       onPointerDown: (event) => {
@@ -473,6 +505,7 @@ export function ModelPicker({
             id={`${id}-options`}
             role="listbox"
             aria-label="Models"
+            onScroll={scrollRows}
             aria-owns={olderExpanded ? `${id}-older` : undefined}
           >
             {mainResults.map(optionRow)}
@@ -504,6 +537,7 @@ export function ModelPicker({
               class="model-picker-older"
               id={`${id}-older`}
               role="group"
+              onScroll={scrollRows}
               aria-labelledby={`${id}-older-disclosure`}
             >
               {olderResults.map((model, index) => optionRow(model, mainResults.length + index))}
@@ -541,7 +575,12 @@ export function ModelPicker({
                 </button>
               )}
               {(term || showHidden) && (
-                <ul class="model-picker-hidden" id={`${id}-hidden`} aria-label="Hidden models">
+                <ul
+                  class="model-picker-hidden"
+                  id={`${id}-hidden`}
+                  aria-label="Hidden models"
+                  onScroll={scrollRows}
+                >
                   {hiddenResults.map((model) => {
                     const visibleIdentity = `${model.modelLabel} ${model.providerLabel}`;
                     const showModelId =

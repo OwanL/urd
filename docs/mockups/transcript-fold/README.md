@@ -1,6 +1,12 @@
 # Folded work in the transcript
 
-Start with the [work dropdown](../../../source/ui/tests/mockups/work-dropdown/). Click **Worked for …** above the answer, then scroll the transcript. There is no inner scrollbar. The same trigger stays at the top while its work scrolls past. Click it there to fold the work and return to that answer; keep scrolling instead and the trigger leaves with the work.
+Start with [switching chats in the workspace](../../../source/ui/tests/mockups/session-fold/). Open **Worked for …**, scroll to a tool call, switch to the other chat, then come back. The first turn should still be open at the same call. Close it yourself and repeat: it stays closed. Each turn starts folded until you open it.
+
+This preview mounts Urd’s `Workspace`, `Chat`, virtual transcript, tool rows and composer. The conversations, backend responses and folded message bodies are fixtures. Expansion lasts for the preview page’s lifetime, not across a reload and not across devices. Run `npm exec -- vite tests/mockups/session-fold --host 127.0.0.1` from `source/ui` on its own loopback port; it does not use a running Urd backend.
+
+## Large inline dropdown
+
+In the [4,096-entry dropdown](../../../source/ui/tests/mockups/work-dropdown/), click **Worked for …** above the answer, then scroll the transcript. There is no inner scrollbar. The same trigger stays at the top while its work scrolls past. Click it there to fold the work and return to that answer; keep scrolling instead and the trigger leaves with the work.
 
 The default trigger is plain text with a chevron; `#row` gives it a full-width row without changing the interaction. From `source/ui`, run `npm exec -- vite tests/mockups/work-dropdown --host 127.0.0.1`.
 

@@ -84,6 +84,7 @@ void test("pinning keeps selection and restores compact ordered tabs on reload",
       .locator('[role="tablist"][aria-label="Chats"] [role="tab"]')
       .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")?.split(",")[0]));
   }
+  await first.and(page.locator('[aria-selected="true"]')).waitFor();
   await action(second, "Pin tab");
   assert.deepEqual(await order(), ["Second chat", "First chat"]);
   assert.equal(await first.getAttribute("aria-selected"), "true");

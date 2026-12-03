@@ -22,7 +22,7 @@ void test("a removed connection cannot send until its same-label replacement is 
     if (request.url !== "/removed-provider-test") return next();
     response.setHeader("Content-Type", "text/html");
     response.end(
-      '<!doctype html><script type="module" src="/tests/browser/RemovedProviderFixture.tsx"></script>',
+      '<!doctype html><script type="module" src="/tests/browser/IdleWorkspaceFixture.tsx"></script>',
     );
   });
   await server.listen();
@@ -73,18 +73,6 @@ void test("a removed connection cannot send until its same-label replacement is 
         });
       case `/api/sessions/${sessionId}/snapshot`:
         return route.fulfill({ json: continuableSnapshot() });
-      case `/api/sessions/${sessionId}/history`:
-        return route.fulfill({
-          json: {
-            sessionId,
-            historyRevision: 7,
-            entries: [],
-            toolLabels: {},
-            settlements: [],
-            hasBefore: false,
-            hasAfter: false,
-          },
-        });
       case `/api/sessions/${sessionId}/user-questions`:
         return route.fulfill({ json: [] });
       case `/api/sessions/${sessionId}/subagents/live`:

@@ -50,6 +50,20 @@ public sealed class TranscriptMarkdownStructuralSettlementTests {
   }
 
   [Fact]
+  public void StoredTypeSevenHtmlDoesNotSealProseFromATruncatedOpener() {
+    var opener = "<custom data-v='" + string.Concat(Enumerable.Repeat("é🌿", 1500)) + "'>\r\n";
+    var body = string.Concat(Enumerable.Repeat("literal é🌿 " + new string('x', 90) + "\r\n", 30));
+    string[] chunks = [opener, body, body, body, "\r\n# after\r\n"];
+    var settled = new List<TranscriptMarkdownBlock>();
+    Assert.True(TranscriptMarkdownFormatter.TrySettle(chunks, Identity, true, settled.Add, _ => { }, default,
+        deferUnprovedSettlement: true));
+    var expected = TranscriptMarkdownFormatter.Format(string.Concat(chunks), Identity).ToArray();
+    Assert.Equal(MarkdownElementKind.Html, settled[0].Contexts[0].Kind);
+    Assert.Equal(expected.Select(TranscriptMarkdownFormatter.Encode),
+        settled.Select(TranscriptMarkdownFormatter.Stamp).Select(TranscriptMarkdownFormatter.Encode));
+  }
+
+  [Fact]
   public void ATypeSevenHtmlTagDoesNotInterruptAnOrdinaryParagraph() {
     var source = "ordinary paragraph\r\n<custom data-v='" + string.Concat(Enumerable.Repeat("é🌿", 1500)) + "'>\r\n";
     var tail = new TranscriptMarkdownTail(Identity, deferUnprovedSettlement: true);

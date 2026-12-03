@@ -191,8 +191,16 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
       if (candidate is null && TranscriptMarkdownHtmlCheckpoint.CouldBeUnprovedOpener(input.AsSpan(at, probe))) break;
       var prefixBytes = Utf8.GetByteCount(input.AsSpan(consumed, at - consumed));
       formattedBytes += Utf8.GetByteCount(input.AsSpan(at, probe)) + (long)(candidate?.Prefix.Length ?? 0);
-      var fragment = TranscriptMarkdownParagraphCheckpoint.ParseFragment(input, at, chars, probe,
-          candidate, candidateQuotes, sourceOffset + prefixBytes, firstOrder, localImages, cancellation);
+      (MarkdownRenderData? Data, TranscriptMarkdownParagraphCheckpoint? Checkpoint,
+          TranscriptMarkdownParagraphCheckpoint.FollowingParagraph Following) fragment;
+      try {
+        fragment = TranscriptMarkdownParagraphCheckpoint.ParseFragment(input, at, chars, probe,
+            candidate, candidateQuotes, sourceOffset + prefixBytes, firstOrder, localImages, cancellation);
+      } catch (MarkdownAncestryLimitException) when (deferUnprovedSettlement) {
+        // This artificial EOF can produce deeper inline ancestry than the complete
+        // document. It proves no checkpoint; the exact rebuild keeps its own guard.
+        throw new TranscriptSettlementRebuildException();
+      }
       if (fragment.Following.Start > 0 && at == consumed) {
         at += fragment.Following.Start;
         candidate = null;

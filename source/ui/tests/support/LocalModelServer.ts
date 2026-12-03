@@ -29,7 +29,11 @@ export interface ModelRequest {
 // A loopback-only, credential-free provider fixture. Urd still uses its real SDK,
 // provider manager, execution driver, SQLite and HTTP routes; no production bypass.
 export async function startLocalModelServer(onShutdown?: () => void) {
-  const replies: { reply: FixtureReply; matches?: (request: ModelRequest) => boolean }[] = [];
+  const replies: {
+    reply: FixtureReply;
+    matches?: (request: ModelRequest) => boolean;
+    onTextWrite?: (content: string, at: number) => void;
+  }[] = [];
   const calls: { request: ModelRequest; cancelled: boolean }[] = [];
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const server = await startHttpServer((request, response) => {
@@ -82,7 +86,8 @@ export async function startLocalModelServer(onShutdown?: () => void) {
     const call = { request: body, cancelled: false };
     calls.push(call);
     const next = replies.findIndex((queued) => !queued.matches || queued.matches(body));
-    const reply = next < 0 ? { text: "Hello from Urd." } : replies.splice(next, 1)[0]!.reply;
+    const queued = next < 0 ? undefined : replies.splice(next, 1)[0];
+    const reply = queued?.reply ?? { text: "Hello from Urd." };
     const points = [...reply.text];
     const chunkSize = reply.chunkSize ?? 80;
     const id = `chatcmpl-${randomUUID()}`;
@@ -110,21 +115,25 @@ export async function startLocalModelServer(onShutdown?: () => void) {
         })}\n\n`,
       );
     }
+    function emitText() {
+      const content = points.slice(offset, offset + chunkSize).join("");
+      const onTextWrite = queued?.onTextWrite;
+      const at = onTextWrite ? performance.timeOrigin + performance.now() : 0;
+      frame({ content });
+      onTextWrite?.(content, at);
+      offset += chunkSize;
+    }
     function emit() {
       if (timer !== undefined) timers.delete(timer);
       if (response.destroyed) return;
       if (offset < points.length) {
-        frame({ content: points.slice(offset, offset + chunkSize).join("") });
-        offset += chunkSize;
+        emitText();
         if (reply.delayMs) {
           timer = setTimeout(emit, reply.delayMs);
           timers.add(timer);
           return;
         }
-        while (offset < points.length) {
-          frame({ content: points.slice(offset, offset + chunkSize).join("") });
-          offset += chunkSize;
-        }
+        while (offset < points.length) emitText();
       }
       // OpenAI-style streamed function call: one delta carrying the complete arguments.
       if (reply.toolCall) {
@@ -169,8 +178,12 @@ export async function startLocalModelServer(onShutdown?: () => void) {
   return {
     origin: server.origin,
     calls,
-    enqueue(reply: FixtureReply, matches?: (request: ModelRequest) => boolean) {
-      replies.push(matches ? { reply, matches } : { reply });
+    enqueue(
+      reply: FixtureReply,
+      matches?: (request: ModelRequest) => boolean,
+      onTextWrite?: (content: string, at: number) => void,
+    ) {
+      replies.push({ reply, ...(matches && { matches }), ...(onTextWrite && { onTextWrite }) });
     },
     async install(urdOrigin: URL): Promise<ProviderConnection> {
       const connection = await requestJson<ProviderConnection>(

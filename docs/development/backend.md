@@ -152,13 +152,33 @@ reference destination for every use during parsing. The existing owner-specific 
 packing, source spans and content stamps do not change. Speculative cache fills use the same
 checkpoint limits before falling back to exact rebuilding.
 
-This is not a scratch-memory or CPU-slice bound. Exact rebuilding still reads a contiguous
-UTF-16 source, parses a whole document synchronously and keeps its detached text and contexts
-until slicing finishes. A final rebuild can also encode and write the entire derived message
-before returning the viewport. Exceptional rebuilds, high-fanout reference repair and
-count-changing manifest reranking are not qualified against general streaming, transient
-memory or end-to-end latency budgets. Oversized inline values remain separate bounded records
-that must resolve before reveal.
+The Windows exact rebuild runner uses a one-shot child created in a private one-process
+job with a 96 MiB private commit limit and kill-on-close. Before resuming its first thread,
+the host sets and checks the kernel's hard working-set maximum at 63 MiB total, including
+runtime startup, managed and native allocations, and resident mapped pages. This leaves
+room below the approximately 64 MiB budget for page-granularity effects; it does not
+measure whole-machine page cache or kernel memory. The commit limit separately prevents
+unbounded paging. The child rechecks the limits before opening its private pipe, reads
+its captured extent over separate read-only SQLite snapshots, and encodes exact blocks
+one at a time. It never opens the derived cache. The host checks block identity, rank,
+record size and the success trailer plus process exit before trying to publish the
+unpublished generation under a fresh source fence. Cancellation kills and joins the
+child; an exhausted or missing limit is not permission to retry in-process.
+
+The runner reports itself unavailable on Linux and macOS. This does not affect ordinary
+checkpointed reads. On Linux, `RLIMIT_RSS` does not enforce a resident ceiling and
+`RLIMIT_AS` covers virtual reservations rather than residency. A Linux alternative would
+require usable cgroup v2 memory delegation and a launch inside the constrained group from
+startup. [`memory.max`](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory) limits
+cgroup-accounted memory, can temporarily be exceeded, and does not bound exact RSS growth.
+A deployed alternative needs its own lifecycle and pressure qualification.
+No equivalent hard resident cap is qualified on macOS. A GC heap ceiling or a periodic
+sample is not a substitute on any host.
+
+Whole-message exact parsing is still synchronous inside the isolated worker. The broader
+streaming and end-to-end budgets remain separate qualification gates, including
+high-fanout reference repair and count-changing manifest reranking. Oversized inline
+values remain separate bounded records that must resolve before reveal.
 
 ## Prerequisite and commands
 

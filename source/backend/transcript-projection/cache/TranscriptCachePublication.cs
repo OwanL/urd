@@ -22,6 +22,9 @@ internal sealed class TranscriptCachePublication(TranscriptCache cache, Transcri
       Flush();
   }
 
+  internal TranscriptCachePublication? Restart() =>
+      TranscriptMessageProjection.TryCache(() => cache.BeginMessage(token)) is { } next ? new(cache, next) : null;
+
   internal void Complete() {
     if (!failed && Flush())
       TranscriptMessageProjection.TryCache(() => cache.CompleteMessage(token, count));

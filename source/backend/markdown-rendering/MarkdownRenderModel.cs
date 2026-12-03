@@ -53,7 +53,10 @@ public sealed record MarkdownContextDescriptorPage(
     IReadOnlyList<MarkdownRenderContext> Contexts);
 
 internal sealed record MarkdownRenderData(
-    int SourceUtf8Bytes, MarkdownTextPiece[] Pieces, MarkdownRenderContext[] Contexts, MarkdownValueFragment[] Values);
+    int SourceUtf8Bytes, MarkdownTextPiece[] Pieces, MarkdownRenderContext[] Contexts, MarkdownValueFragment[] Values) {
+  // Checkpoint ancestors whose preceding atoms are deliberately absent.
+  internal int[] PriorContentContexts { get; init; } = [];
+}
 
 internal sealed record MarkdownPageLimits(int Utf8Bytes = 16 * 1024, int Records = 256) {
   internal void Validate() {

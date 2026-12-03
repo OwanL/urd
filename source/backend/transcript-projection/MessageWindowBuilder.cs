@@ -30,6 +30,10 @@ internal sealed class MessageWindowBuilder(int? offset, int limit) {
     blocks.Enqueue(block);
   }
 
+  // An emitted lookahead block proves the after edge. The settled source
+  // boundary proves that a later block cannot replace the selected anchor.
+  internal bool CanStopAt(int settledThrough) => offset is int target && target < settledThrough && hasAfter;
+
   internal TranscriptMessagePage Finish() => new(blocks.ToArray(),
       blocks.TryPeek(out var first) && first.Block.Order > 0, hasAfter);
 }

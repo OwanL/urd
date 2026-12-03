@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Urd.Core.MarkdownRendering;
@@ -200,6 +201,62 @@ public sealed class TranscriptMarkdownFormatterTests {
       var first = Math.Max(0, Array.FindLastIndex(all, block => block.Kind == TranscriptMarkdownBlockKind.Markdown
           && block.Source.Start <= offset));
       AssertWindow(TranscriptMarkdownFormatter.ReadStored(source, Identity, offset, limit), all, first, limit);
+    }
+  }
+
+  [Theory]
+  [InlineData(13)]
+  [InlineData(491)]
+  public void GeneratedNestedStoredWindowsMatchTheWholeMessage(int seed) {
+    var random = new Random(seed);
+    string[] endings = ["\r\n", "\n", "\r"];
+    var source = new StringBuilder();
+    for (var item = 0; item < 45; item++) {
+      var eol = endings[random.Next(endings.Length)];
+      source.Append(CultureInfo.InvariantCulture, $"> {item + 1}. outer é🌿{eol}>    - **nested** [link][ref]{eol}");
+      source.Append(CultureInfo.InvariantCulture, $">      > quote `a|b`{eol}>{eol}");
+      source.Append(CultureInfo.InvariantCulture, $">      | A | B |{eol}>      | :- | -: |{eol}>      | {item} | α🌿 |{eol}");
+      source.Append(CultureInfo.InvariantCulture, $">{eol}>      ~~~text{eol}>      code{eol}>      ~~~{eol}{eol}");
+    }
+    source.Append("[ref]: https://example.test/first\r\n[ref]: https://example.test/second\r\n");
+    var markdown = source.ToString();
+    var all = Format(markdown);
+    Assert.True(all.Length > 4);
+    Assert.Equal(Oracle(markdown), Text(all));
+    AssertSourceMaps(markdown, all);
+    const int limit = 3;
+    AssertWindow(TranscriptMarkdownFormatter.ReadStored(markdown, Identity, -1, limit), all, 0, limit);
+    AssertWindow(TranscriptMarkdownFormatter.ReadStored(markdown, Identity, null, limit), all, all.Length - limit, limit);
+    foreach (var block in all.Where(block => block.Kind == TranscriptMarkdownBlockKind.Markdown).Where((_, i) => i % 4 == 0)) {
+      var offset = block.Source.Start;
+      var first = Array.FindLastIndex(all, candidate => candidate.Kind == TranscriptMarkdownBlockKind.Markdown
+          && candidate.Source.Start <= offset);
+      AssertWindow(TranscriptMarkdownFormatter.ReadStored(markdown, Identity, offset, limit), all, first, limit);
+    }
+  }
+
+  [Fact]
+  public void StoredSeekStopsAfterSettledCoverageWithoutReadingTheRestOfTheTable() {
+    const string header = "> > | Header | Value |\r\n> > | :--- | ---: |\r\n";
+    var row = "> > | é🌿 | **value** and " + new string('x', 180) + " |\r\n";
+    const int groups = 28;
+    var group = string.Concat(Enumerable.Repeat(row, 30));
+    var all = Format(header + string.Concat(Enumerable.Repeat(group, groups)));
+    const int limit = 5;
+    var target = all[8].Source.Start;
+    var consumed = 0;
+    var window = TranscriptMarkdownFormatter.TryReadStored(Chunks(), Identity, target, limit,
+        localImages: true, CancellationToken.None);
+    Assert.NotNull(window);
+    AssertWindow(window, all, 8, limit);
+    Assert.InRange(consumed, 1, groups - 1);
+
+    IEnumerable<string> Chunks() {
+      yield return header;
+      for (var index = 0; index < groups; index++) {
+        consumed++;
+        yield return group;
+      }
     }
   }
 

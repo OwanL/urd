@@ -7,7 +7,7 @@ namespace Urd.Core.TranscriptProjection;
 // Detached whole-message oracle. Parse once so late definitions and GFM block
 // grammar have their normal interpretation, then partition the typed result.
 internal static class TranscriptMarkdownFormatter {
-  internal const int RepresentationVersion = 2;
+  internal const int RepresentationVersion = 3;
   internal const int MaxEncodedBytes = 16 * 1024;
   internal const int MaxRecords = 256;
   internal const int TargetSourceBytes = 4 * 1024;
@@ -22,18 +22,59 @@ internal static class TranscriptMarkdownFormatter {
         sourceUtf8Offset, firstOrder, cancellation).Select(Stamp);
   }
 
-  internal static IEnumerable<TranscriptMarkdownBlock> FormatData(MarkdownRenderData data,
-      TranscriptMarkdownIdentity identity, int sourceUtf8Offset, int firstOrder) =>
-    SliceData(data, identity, sourceUtf8Offset, firstOrder).Select(Stamp);
-
-  // Preserve late definitions and GFM grammar with a whole-message parse.
-  // Do not seal offscreen blocks or retain the parse tree after the request.
   internal static TranscriptStoredMarkdownWindow ReadStored(string source, TranscriptMarkdownIdentity identity,
       int? sourceUtf8Offset, int limit, bool localImages = true, CancellationToken cancellation = default) {
     ArgumentNullException.ThrowIfNull(source);
-    // -1 requests the first block even if multiple blocks start at offset zero.
-    if (sourceUtf8Offset is int offset) ArgumentOutOfRangeException.ThrowIfLessThan(offset, -1);
-    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+    return TryReadStored(Chunk(source), identity, sourceUtf8Offset, limit, localImages, cancellation)
+        ?? ReadWholeWindow(source, identity, sourceUtf8Offset, limit, localImages, cancellation);
+  }
+
+  internal static TranscriptStoredMarkdownWindow? TryReadStored(IEnumerable<string> source, TranscriptMarkdownIdentity identity,
+      int? sourceUtf8Offset, int limit, bool localImages, CancellationToken cancellation) {
+    ValidateWindow(sourceUtf8Offset, limit);
+    var window = new MessageWindowBuilder(sourceUtf8Offset, limit);
+    if (!TrySettle(source, identity, localImages, block => window.Add(new(block, 0)), cancellation, window.CanStopAt))
+      return null;
+    var page = window.Finish();
+    return new(page.Blocks.Select(item => Stamp(item.Block)).ToArray(), page.HasBefore, page.HasAfter);
+  }
+
+  // Stored history only emits final slices; no offscreen stamp or serialization
+  // is needed just to locate the requested window.
+  internal static bool TrySettle(IEnumerable<string> source, TranscriptMarkdownIdentity identity,
+      bool localImages, Action<TranscriptMarkdownBlock> emit, CancellationToken cancellation,
+      Func<int, bool>? enough = null) {
+    const int maximumUnsettledBytes = 64 * 1024;
+    cancellation.ThrowIfCancellationRequested();
+    using var chunks = source.GetEnumerator();
+    var hasChunk = chunks.MoveNext();
+    var tail = new TranscriptMarkdownTail(identity, localImages, stamp: false);
+    while (hasChunk) {
+      var text = chunks.Current;
+      hasChunk = chunks.MoveNext();
+      var update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, cancellation);
+      if (update.Work.RetainedUtf8Bytes > maximumUnsettledBytes) return false;
+      foreach (var block in update.Settled) emit(block);
+      if (enough?.Invoke(update.SourceUtf8Bytes - update.Work.RetainedUtf8Bytes) == true) return true;
+    }
+    return true;
+  }
+
+  static IEnumerable<string> Chunk(string source) {
+    const int chunkChars = 16 * 1024;
+    for (var start = 0; start < source.Length;) {
+      var end = Math.Min(source.Length, start + chunkChars);
+      if (end < source.Length && char.IsLowSurrogate(source[end])) end--;
+      yield return start == 0 && end == source.Length ? source : source[start..end];
+      start = end;
+    }
+  }
+
+  // Preserve grammar and resolution for cases the checkpoint cannot prove.
+  internal static TranscriptStoredMarkdownWindow ReadWholeWindow(string source, TranscriptMarkdownIdentity identity,
+      int? sourceUtf8Offset, int limit, bool localImages, CancellationToken cancellation) {
+    ArgumentNullException.ThrowIfNull(source);
+    ValidateWindow(sourceUtf8Offset, limit);
     cancellation.ThrowIfCancellationRequested();
     var data = MarkdownParser.ParseProjection(source, localImages, cancellation);
     var blocks = new Queue<TranscriptMarkdownBlock>();
@@ -59,7 +100,13 @@ internal static class TranscriptMarkdownFormatter {
     return new(blocks.Select(Stamp).ToArray(), blocks.TryPeek(out var first) && first.Order > 0, hasAfter);
   }
 
-  static IEnumerable<TranscriptMarkdownBlock> SliceData(MarkdownRenderData data,
+  static void ValidateWindow(int? sourceUtf8Offset, int limit) {
+    // -1 requests the first block even if multiple blocks start at offset zero.
+    if (sourceUtf8Offset is int offset) ArgumentOutOfRangeException.ThrowIfLessThan(offset, -1);
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+  }
+
+  internal static IEnumerable<TranscriptMarkdownBlock> SliceData(MarkdownRenderData data,
       TranscriptMarkdownIdentity identity, int sourceUtf8Offset, int firstOrder, CancellationToken cancellation = default) {
     cancellation.ThrowIfCancellationRequested();
     _ = checked(data.SourceUtf8Bytes + sourceUtf8Offset);

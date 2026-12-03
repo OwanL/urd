@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.TranscriptProjection;
@@ -134,6 +135,8 @@ public sealed class TranscriptMarkdownTailTests {
   [InlineData("![late][label]\n\n", "[label]: local.png\n")]
   [InlineData("- one\n- two\n", "\n- three\n")]
   [InlineData("a | b\n- | -\nx | y\n", "no pipe\n")]
+  [InlineData("two\nlines\n", "===\r\n")]
+  [InlineData("| a | b |\n", "| - | - |\n")]
   [InlineData("> quoted paragraph\n", "lazy continuation\n")]
   [InlineData("<!-- raw\n\n# not a heading\n", "-->\n")]
   public void OpenGrammarRemainsMutableWhenLaterInputMayReinterpretIt(string first, string second) {
@@ -201,6 +204,88 @@ public sealed class TranscriptMarkdownTailTests {
       AssertParity(source, settled, final);
     }
     Assert.True(earlySettlements > 0);
+  }
+
+  [Theory]
+  [InlineData(241)]
+  [InlineData(901)]
+  [InlineData(1709)]
+  public void GeneratedNestedStructuresMatchTheOracleAtEveryChunk(int seed) {
+    var random = new Random(seed);
+    string[] endings = ["\r\n", "\n", "\r"];
+    var source = new StringBuilder();
+    for (var item = 0; item < 12; item++) {
+      var eol = endings[random.Next(endings.Length)];
+      source.Append(CultureInfo.InvariantCulture, $"> {item + 1}. outer é🌿{eol}>    - **nested {item}**{eol}");
+      source.Append(CultureInfo.InvariantCulture, $">      > quote `a|b`{eol}>      > lazy continuation{eol}>{eol}");
+      source.Append(CultureInfo.InvariantCulture, $">      | A | B |{eol}>      | :- | -: |{eol}>      | {item} | α🌿 |{eol}");
+      source.Append(CultureInfo.InvariantCulture, $">{eol}>      ~~~text{eol}>      code {item}{eol}>      ~~~{eol}{eol}");
+      source.Append(CultureInfo.InvariantCulture, $"[use {item}][label]{eol}{eol}");
+    }
+    source.Append("[label]: https://example.test/first\r\n[label]: https://example.test/ignored\r\n");
+    var markdown = source.ToString();
+    var tail = new TranscriptMarkdownTail(Identity);
+    var settled = new List<TranscriptMarkdownBlock>();
+    for (var offset = 0; offset < markdown.Length;) {
+      // Single-scalar chunks repeatedly split CRLF and Markdown markers; larger
+      // chunks also exercise transitions with several constructs in one append.
+      var end = Math.Min(markdown.Length, offset + random.Next(1, 9));
+      if (end < markdown.Length && char.IsLowSurrogate(markdown[end])) end++;
+      var update = tail.Apply(tail.SourceUtf8Bytes, markdown[offset..end]);
+      Append(settled, update);
+      AssertParity(markdown[..end], settled, update);
+      offset = end;
+    }
+    var final = tail.Apply(tail.SourceUtf8Bytes, "", complete: true);
+    Append(settled, final);
+    AssertParity(markdown, settled, final);
+  }
+
+  [Theory]
+  [InlineData("table")]
+  [InlineData("quoted-table")]
+  [InlineData("loose-list")]
+  [InlineData("quote")]
+  [InlineData("direct-link")]
+  [InlineData("html")]
+  public void BenignLargeOpenConstructsSettleAtBoundedCadence(string kind) {
+    var (opener, line, closer) = kind switch {
+      "table" => ("| Name | Value |\r\n| :--- | ---: |\r\n", "| alpha é🌿 | **value** |\r\n", "\r\n"),
+      "quoted-table" => ("> | Name | Value |\r\n> | :--- | ---: |\r\n", "> | alpha é🌿 | **value** |\r\n", "\r\n"),
+      "loose-list" => ("", "- item with é🌿 and **value**\r\n\r\n", "\r\n"),
+      "quote" => ("", "> quoted block with é🌿 and **value**\r\n>\r\n", "\r\n"),
+      "direct-link" => ("", "A **paragraph** with [an explicit link](https://example.test/) and é🌿.\r\n\r\n", "\r\n"),
+      "html" => ("<!-- open\r\n", "literal line with é🌿 and value\r\n", "-->\r\n"),
+      _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+    var batch = string.Concat(Enumerable.Repeat(line, 40));
+    var tail = new TranscriptMarkdownTail(Identity);
+    var settled = new List<TranscriptMarkdownBlock>();
+    var source = new StringBuilder(opener);
+    var start = tail.Apply(0, opener);
+    Append(settled, start);
+    long formatted = start.Work.FormattedUtf8Bytes;
+    var previousCount = 0;
+    for (var index = 0; index < 48; index++) {
+      source.Append(batch);
+      var update = tail.Apply(tail.SourceUtf8Bytes, batch);
+      Append(settled, update);
+      formatted += update.Work.FormattedUtf8Bytes;
+      Assert.True(update.Work.RetainedUtf8Bytes < 24 * 1024,
+        $"{kind} retained {update.Work.RetainedUtf8Bytes:N0} bytes after batch {index}.");
+      if ((index + 1) % 12 == 0) {
+        Assert.True(settled.Count > previousCount, $"{kind} did not settle in batches {index - 10}–{index + 1}.");
+        previousCount = settled.Count;
+        AssertParity(source.ToString(), settled, update);
+      }
+    }
+    source.Append(closer);
+    var final = tail.Apply(tail.SourceUtf8Bytes, closer, complete: true);
+    Append(settled, final);
+    AssertParity(source.ToString(), settled, final);
+    Assert.Equal(0, final.Work.RetainedUtf8Bytes);
+    Assert.True(formatted < 12L * final.SourceUtf8Bytes,
+      $"{kind} formatted {formatted:N0} bytes for {final.SourceUtf8Bytes:N0} bytes.");
   }
 
   [Fact]

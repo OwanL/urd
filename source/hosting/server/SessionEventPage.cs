@@ -14,6 +14,9 @@ internal sealed class SessionEventPage : IDisposable {
   private readonly SessionMetricsPublisher? metricsPublisher;
   private readonly TranscriptSyncPublisher? transcriptPublisher;
   private TranscriptSyncPublisher.Watch? transcript;
+  private long simpleCommand;
+  private Guid simpleRequest;
+  private bool simpleMode;
   private bool disposed;
 
   internal SessionEventPage(Guid boot, Action<SessionEventPage> remove, SessionMetricsPublisher? metricsPublisher = null,
@@ -43,12 +46,14 @@ internal sealed class SessionEventPage : IDisposable {
     }
   }
 
-  internal async Task UpdateAsync(SessionManager sessions, Guid[] open, Guid[] watched, CancellationToken cancellation,
-      Guid[]? metrics = null) {
+  internal async Task<int> UpdateAsync(SessionManager sessions, Guid[] open, Guid[] watched, CancellationToken cancellation,
+      Guid[]? metrics = null, TranscriptWatchRequest? simple = null) {
     await updateGate.WaitAsync(cancellation);
     try {
       if (IsClosed)
         throw new KeyNotFoundException("The event stream is closed.");
+      if (simple is not null && !BeginSimpleCommand(simple))
+        return StatusCodes.Status409Conflict;
 
       var opened = new Dictionary<Guid, PrimarySession?>(open.Length);
       foreach (Guid sessionId in open) {
@@ -60,6 +65,8 @@ internal sealed class SessionEventPage : IDisposable {
         }
       }
 
+      if (simple is { ClearsSimple: false } && opened.GetValueOrDefault(simple.Session) is null)
+        return StatusCodes.Status403Forbidden;
       var refresh = new List<(PrimarySession? Session, Registration Registration)>();
       var watchedIds = watched.ToHashSet();
       var metricsIds = (metrics ?? []).ToHashSet();
@@ -67,6 +74,10 @@ internal sealed class SessionEventPage : IDisposable {
         if (disposed || queue.IsClosed)
           throw new KeyNotFoundException("The event stream is closed.");
 
+        if (transcript is { Request.IsSimple: true } && opened.GetValueOrDefault(transcript.Request.Session) is null) {
+          transcript.Dispose();
+          transcript = null;
+        }
         foreach ((Guid sessionId, Registration registration) in registrations.ToArray()) {
           if (!opened.ContainsKey(sessionId) || registration.Watched != watchedIds.Contains(sessionId)
               || registration.MetricsCandidate != metricsIds.Contains(sessionId)) {
@@ -108,7 +119,7 @@ internal sealed class SessionEventPage : IDisposable {
         }
         lock (gate) {
           if (disposed || queue.IsClosed)
-            return;
+            return simple is null ? StatusCodes.Status204NoContent : StatusCodes.Status404NotFound;
           // The initial status callbacks are synchronous with SubscribeAsync. Register their
           // current qualifying interests together after queuing status, without waiting for data.
           foreach (var (_, registration) in refresh)
@@ -119,32 +130,75 @@ internal sealed class SessionEventPage : IDisposable {
         Dispose();
         throw;
       }
+      return simple is null ? StatusCodes.Status204NoContent : SetSimpleTranscript(simple);
     } finally {
       updateGate.Release();
     }
+  }
+
+  internal async Task<int> SetSimpleTranscriptAsync(TranscriptWatchRequest request, CancellationToken cancellation) {
+    await updateGate.WaitAsync(cancellation);
+    try {
+      return BeginSimpleCommand(request) ? SetSimpleTranscript(request) : StatusCodes.Status409Conflict;
+    } finally {
+      updateGate.Release();
+    }
+  }
+
+  // The registration gate orders dedicated and combined requests, including clear commands.
+  private int SetSimpleTranscript(TranscriptWatchRequest request) {
+    lock (gate) {
+      if (disposed || queue.IsClosed)
+        throw new KeyNotFoundException("The event stream is closed.");
+      if (!request.ClearsSimple) {
+        if (registrations.GetValueOrDefault(request.Session)?.Primary is null)
+          return StatusCodes.Status403Forbidden;
+        var retained = request.RetainedBoards?.Where(board => registrations.GetValueOrDefault(board.Session)?.Primary is not null).ToArray();
+        if (!ReplaceTranscript(request with { RetainedBoards = retained }))
+          return StatusCodes.Status503ServiceUnavailable;
+        simpleRequest = request.RequestId;
+      } else {
+        ReplaceTranscript(null);
+      }
+      simpleMode = true;
+      return StatusCodes.Status204NoContent;
+    }
+  }
+
+  // Even a refused newer command supersedes older commands still in flight.
+  private bool BeginSimpleCommand(TranscriptWatchRequest request) {
+    long command = request.Command!.Value;
+    if (command <= simpleCommand)
+      return false;
+    simpleCommand = command;
+    return request.ClearsSimple || request.RequestId != simpleRequest;
   }
 
   internal bool SetTranscript(TranscriptWatchRequest? request) {
     lock (gate) {
       if (disposed || queue.IsClosed)
         throw new KeyNotFoundException("The event stream is closed.");
-      if (request is null) {
-        transcript?.Dispose();
-        transcript = null;
-        return true;
-      }
-      if (transcriptPublisher is null || !transcriptPublisher.TryWatch(queue, request, transcript, out var next))
-        return false;
-      transcript = next;
+      return !simpleMode && ReplaceTranscript(request);
+    }
+  }
+
+  private bool ReplaceTranscript(TranscriptWatchRequest? request) {
+    if (request is null) {
+      transcript?.Dispose();
+      transcript = null;
       return true;
     }
+    if (transcriptPublisher is null || !transcriptPublisher.TryWatch(queue, request, transcript, out var next))
+      return false;
+    transcript = next;
+    return true;
   }
 
   internal TranscriptSupportRead OpenTranscriptSupport(Guid request, Guid id) {
     TranscriptSyncPublisher.Watch? watch;
     lock (gate) {
       watch = transcript;
-      if (disposed || queue.IsClosed || watch is null || watch.Request.RequestId != request)
+      if (disposed || queue.IsClosed || watch is null || watch.Request.IsSimple || watch.Request.RequestId != request)
         return new(null, TranscriptSupportFailure.Missing, Guid.Empty);
     }
     return transcriptPublisher!.OpenSupport(watch, id);

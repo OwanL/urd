@@ -83,6 +83,84 @@ public sealed class TranscriptSyncRoutesTests {
   }
 
   [Fact]
+  public async Task V4CommandsAreStreamScopedAndSnapshotsReconnectWithoutReplaySupport() {
+    using var database = new TemporaryDatabase();
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database),
+        createClient: () => new ScriptedChatClient(ScriptedResponses.Complete));
+    await server.WaitForReadyAsync();
+    using var created = await RequestAsync(server.Client, HttpMethod.Post, "/api/sessions", JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+    Guid session = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sessionId").GetGuid();
+    using var first = await Page.OpenAsync(server.Client);
+    using var second = await Page.OpenAsync(server.Client);
+    using var legacy = await Page.OpenAsync(server.Client);
+    using var legacyOpen = await RequestAsync(server.Client, HttpMethod.Post, $"/api/events/{legacy.Stream}",
+        JsonContent.Create(new { open = new[] { session }, watched = Array.Empty<Guid>() }));
+    Assert.Equal(HttpStatusCode.NoContent, legacyOpen.StatusCode);
+    Guid legacyWatch = await legacy.WatchAsync(session, TranscriptWatchTarget.Tail);
+    Assert.Single(await legacy.BatchAsync("transcriptSnapshot", legacyWatch));
+
+    Assert.Equal(HttpStatusCode.Forbidden, await first.SimpleWatchStatusAsync(1, session));
+    using var opened = await RequestAsync(server.Client, HttpMethod.Post, $"/api/events/{first.Stream}",
+        JsonContent.Create(new { open = new[] { session }, watched = Array.Empty<Guid>() }));
+    Assert.Equal(HttpStatusCode.NoContent, opened.StatusCode);
+    Assert.Equal(HttpStatusCode.Conflict, await first.SimpleWatchStatusAsync(1, session));
+    Assert.Equal(HttpStatusCode.Conflict, await first.SimpleClearStatusAsync(1));
+    using var legacyFlags = await RequestAsync(server.Client, HttpMethod.Post, $"/api/events/{first.Stream}/transcript",
+        JsonContent.Create(new { version = 4, command = 2, session, requestId = Guid.NewGuid(),
+          target = new { kind = "tail" }, knownBlocks = Array.Empty<object>() }));
+    Assert.Equal(HttpStatusCode.BadRequest, legacyFlags.StatusCode);
+
+    Guid firstWatch = Guid.NewGuid();
+    Assert.Equal(HttpStatusCode.NoContent, await first.SimpleWatchStatusAsync(2, session, firstWatch));
+    JsonElement firstSnapshot = Assert.Single(await first.BatchAsync("transcriptSnapshot", firstWatch, allowFormatting: true));
+    Assert.False(firstSnapshot.TryGetProperty("support", out _));
+    Guid firstEpoch = Cursor(firstSnapshot).Epoch;
+
+    Guid secondWatch = Guid.NewGuid();
+    using var secondOpen = await RequestAsync(server.Client, HttpMethod.Post, $"/api/events/{second.Stream}",
+        JsonContent.Create(new { open = new[] { session }, watched = new[] { session }, transcript = new {
+          version = 4, command = 1, requestId = secondWatch, session, target = new { kind = "fraction", fraction = 0.5 }
+        } }));
+    Assert.Equal(HttpStatusCode.NoContent, secondOpen.StatusCode);
+    JsonElement secondSnapshot = Assert.Single(await second.BatchAsync("transcriptSnapshot", secondWatch, allowFormatting: true));
+    Assert.NotEqual(firstEpoch, Cursor(secondSnapshot).Epoch);
+    Assert.False(secondSnapshot.TryGetProperty("support", out _));
+
+    Assert.Equal(HttpStatusCode.Conflict, await first.SimpleWatchStatusAsync(1, session, Guid.NewGuid(), alternateTarget: true));
+    Assert.Equal(HttpStatusCode.Conflict, await first.SimpleWatchStatusAsync(2, session, Guid.NewGuid(), alternateTarget: true));
+    Guid submission = Guid.NewGuid();
+    using var sent = await RequestAsync(server.Client, HttpMethod.Post, $"/api/sessions/{session}/message-submissions",
+        JsonContent.Create(new UserMessageSubmission(submission, 0, "v4 placement", TestLlmSelection.Default),
+            options: TranscriptFrame.Json));
+    Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+    long sequence = Cursor(firstSnapshot).Sequence;
+    while (true) {
+      var delta = Assert.Single(await first.BatchAsync("transcriptDelta", firstWatch, allowFormatting: true));
+      Assert.Equal(firstEpoch, Cursor(delta).Epoch);
+      Assert.Equal(sequence, delta.GetProperty("baseSequence").GetInt64());
+      Assert.Equal(++sequence, Cursor(delta).Sequence);
+      if (!delta.GetProperty("placedInputIds").EnumerateArray().Any(item => item.GetGuid() == submission))
+        continue;
+      Assert.Contains(delta.GetProperty("window").GetProperty("rows").EnumerateArray(),
+          row => row.GetProperty("entry").GetProperty("entry").GetProperty("entryId").GetGuid() == submission);
+      break;
+    }
+    Assert.Equal(HttpStatusCode.NoContent, await second.SimpleClearStatusAsync(2));
+    Assert.Equal(HttpStatusCode.Conflict, await second.SimpleWatchStatusAsync(1, session));
+    first.Dispose();
+    using var reconnect = await Page.OpenAsync(server.Client);
+    using var reconnectOpen = await RequestAsync(server.Client, HttpMethod.Post, $"/api/events/{reconnect.Stream}",
+        JsonContent.Create(new { open = new[] { session }, watched = Array.Empty<Guid>() }));
+    Assert.Equal(HttpStatusCode.NoContent, reconnectOpen.StatusCode);
+    Guid freshWatch = Guid.NewGuid();
+    Assert.Equal(HttpStatusCode.NoContent, await reconnect.SimpleWatchStatusAsync(1, session, freshWatch));
+    JsonElement fresh = Assert.Single(await reconnect.BatchAsync("transcriptSnapshot", freshWatch, allowFormatting: true));
+    Assert.NotEqual(firstEpoch, Cursor(fresh).Epoch);
+    Assert.False(fresh.TryGetProperty("support", out _));
+  }
+
+  [Fact]
   public async Task DistantSeekReturnsBoundedPartsAndStaleRevisionCannotClaimSuccess() {
     using var database = new TemporaryDatabase();
     Guid session, placed, reply = Guid.NewGuid();
@@ -270,12 +348,30 @@ public sealed class TranscriptSyncRoutesTests {
       return request.RequestId;
     }
 
-    internal async Task<JsonElement[]> BatchAsync(string expected, Guid request) {
+    internal async Task<HttpStatusCode> SimpleWatchStatusAsync(long command, Guid session, Guid? requestId = null,
+        bool alternateTarget = false) {
+      object target = alternateTarget ? new { kind = "fraction", fraction = 0.5 } : new { kind = "tail" };
+      using var result = await RequestAsync(client, HttpMethod.Post, $"/api/events/{Stream}/transcript",
+          JsonContent.Create(new { version = 4, command, session, requestId = requestId ?? Guid.NewGuid(), target }));
+      return result.StatusCode;
+    }
+
+    internal async Task<HttpStatusCode> SimpleClearStatusAsync(long command) {
+      using var result = await RequestAsync(client, HttpMethod.Post, $"/api/events/{Stream}/transcript",
+          JsonContent.Create(new { version = 4, command }));
+      return result.StatusCode;
+    }
+
+    internal async Task<JsonElement[]> BatchAsync(string expected, Guid request, bool allowFormatting = false) {
       var parts = new List<JsonElement>();
       do {
         var (name, frame) = await EventAsync();
         if (!frame.TryGetProperty("requestId", out JsonElement id) || id.GetGuid() != request)
           continue;
+        if (allowFormatting && name == "transcriptProjection") {
+          Assert.Equal(JsonValueKind.Null, frame.GetProperty("projection").GetProperty("error").ValueKind);
+          continue;
+        }
         Assert.Equal(expected, name);
         if (name == "transcriptReset")
           return [frame];

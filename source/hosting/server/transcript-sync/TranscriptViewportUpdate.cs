@@ -24,7 +24,7 @@ internal sealed record TranscriptViewportUpdate(TranscriptViewport Viewport, Tra
       TranscriptBlockVersion[]? known = null) => Build(viewport, versions, null, versions.Length, known);
 
   internal static TranscriptViewportUpdate Replace(TranscriptViewport viewport, TranscriptBlockVersion[] versions,
-      TranscriptBlockVersion[] previous) {
+      TranscriptBlockVersion[] previous, bool referencePrevious = true) {
     int prefix = 0, suffix = 0;
     int common = Math.Min(previous.Length, versions.Length);
     while (prefix < common && versions[prefix] == previous[prefix])
@@ -32,7 +32,7 @@ internal sealed record TranscriptViewportUpdate(TranscriptViewport Viewport, Tra
     while (suffix < common - prefix && versions[^(suffix + 1)] == previous[^(suffix + 1)])
       suffix++;
     var range = new TranscriptReplaceRange(prefix, previous.Length - prefix - suffix);
-    return Build(viewport, versions, range, versions.Length - prefix - suffix, previous);
+    return Build(viewport, versions, range, versions.Length - prefix - suffix, referencePrevious ? previous : null);
   }
 
   private static TranscriptViewportUpdate Build(TranscriptViewport viewport, TranscriptBlockVersion[] versions,

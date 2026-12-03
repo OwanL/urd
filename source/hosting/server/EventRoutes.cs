@@ -81,9 +81,12 @@ internal static class EventRoutes {
     if (update.Transcript.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)) {
       JsonSerializerOptions json = http.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
       transcript = update.Transcript.Deserialize<TranscriptWatchRequest>(json);
-      if (transcript is null || !transcript.IsValid() || !update.Watched.Contains(transcript.Session))
+      if (transcript is null || !transcript.IsValid()
+          || (!transcript.ClearsSimple && !update.Watched.Contains(transcript.Session)))
         return Results.BadRequest();
     }
+    if (transcript is { IsSimple: true })
+      return Results.StatusCode(await page.UpdateAsync(sessions, update.Open, update.Watched, http.RequestAborted, metrics, transcript));
     await page.UpdateAsync(sessions, update.Open, update.Watched, http.RequestAborted, metrics);
     return update.Transcript.ValueKind == JsonValueKind.Undefined ? Results.NoContent() : SetTranscript(page, transcript);
   }
@@ -94,7 +97,11 @@ internal static class EventRoutes {
     if (!hub.TryGet(streamId, out SessionEventPage page))
       return Results.NotFound();
     TranscriptWatchRequest? request = await http.Request.ReadFromJsonAsync<TranscriptWatchRequest>(http.RequestAborted);
-    return request is not null && !request.IsValid() ? Results.BadRequest() : SetTranscript(page, request);
+    if (request is not null && !request.IsValid())
+      return Results.BadRequest();
+    return request is { IsSimple: true }
+        ? Results.StatusCode(await page.SetSimpleTranscriptAsync(request, http.RequestAborted))
+        : SetTranscript(page, request);
   }
 
   private static async Task<IResult> ReadTranscriptSupportAsync(HttpContext http, SessionEventHub hub,

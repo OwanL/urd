@@ -1,0 +1,165 @@
+using System.Text.Json;
+using Urd.Backend.Tests.Support;
+using Urd.Core.Sessions;
+using Urd.Core.Storage;
+using Urd.Server;
+using Xunit;
+
+namespace Urd.Backend.Tests.Hosting;
+
+public sealed class SimpleTranscriptPublisherTests {
+  [Fact]
+  public async Task ReconciliationWitnessesFinalUpdateAndRetractsOldSourceWithoutReplay() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
+    await using var publisher = new TranscriptSyncPublisher(store, sessions, (_, error) => throw error, TimeSpan.FromSeconds(1));
+    using var page = new SessionEventPage(sessions.BootId, _ => { }, transcriptPublisher: publisher);
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    var session = await sessions.CreatePrimaryAsync();
+    var run = TranscriptWorkFixture.Begin(store, session.Id);
+    Guid provider = TranscriptWorkFixture.StartRequest(store, run), message = Guid.NewGuid();
+    Assert.True(store.LlmResponses.Append(run, new(provider, message, 0, "original", false)));
+
+    await page.UpdateAsync(sessions, [session.Id], [session.Id], deadline.Token);
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, session.Id, Guid.NewGuid(),
+        TranscriptWatchTarget.Tail, Command: 1);
+    Assert.Equal(204, await page.SetSimpleTranscriptAsync(request, deadline.Token));
+    JsonElement initial = await ReadAsync("transcriptSnapshot", request.RequestId);
+    long applied = initial.GetProperty("sequence").GetInt64();
+    string? watermark = initial.GetProperty("watermark").GetString();
+    Guid epoch = initial.GetProperty("epoch").GetGuid();
+    Assert.Contains("original", initial.GetRawText(), StringComparison.Ordinal);
+
+    // Direct storage writes have no session callback. Reconciliation checks the durable cursor.
+    Assert.True(store.LlmResponses.Append(run, new(provider, message, 1, " plus final text", true)));
+    JsonElement delta;
+    do {
+      delta = await ReadAsync("transcriptDelta", request.RequestId);
+      Assert.Equal(applied, delta.GetProperty("baseSequence").GetInt64());
+      Assert.Equal(++applied, delta.GetProperty("sequence").GetInt64());
+    } while (!delta.GetRawText().Contains("final text", StringComparison.Ordinal));
+    Assert.Equal(epoch, delta.GetProperty("epoch").GetGuid());
+    Assert.NotEqual(watermark, delta.GetProperty("watermark").GetString());
+    Assert.True(delta.GetProperty("replaceRange").GetProperty("start").GetInt32() > 0);
+
+    JsonElement heartbeat = await ReadAsync("transcriptHeartbeat", request.RequestId);
+    Assert.Equal(applied, heartbeat.GetProperty("sequence").GetInt64());
+    Assert.Equal(delta.GetProperty("watermark").GetString(), heartbeat.GetProperty("watermark").GetString());
+
+    Assert.Equal((true, true), store.LlmResponses.DiscardProvisionalResponse(run, provider));
+    Assert.True(store.LlmResponses.Append(run, new(provider, Guid.NewGuid(), 0, "replacement", true)));
+    JsonElement reset = await ReadAsync("transcriptReset", request.RequestId);
+    Assert.Equal("historyChanged", reset.GetProperty("reason").GetString());
+
+    Guid next = Guid.NewGuid();
+    Assert.Equal(204, await page.SetSimpleTranscriptAsync(request with { RequestId = next, Command = 2 }, deadline.Token));
+    JsonElement snapshot = await ReadAsync("transcriptSnapshot", next);
+    Assert.NotEqual(epoch, snapshot.GetProperty("epoch").GetGuid());
+    Assert.False(snapshot.TryGetProperty("baseSequence", out _));
+    Assert.Contains("replacement", snapshot.GetRawText(), StringComparison.Ordinal);
+    Assert.DoesNotContain("original", snapshot.GetRawText(), StringComparison.Ordinal);
+
+    Task<JsonElement> ReadAsync(string name, Guid id) => ReadFrameAsync(page, name, id, deadline.Token);
+  }
+
+  [Fact]
+  public async Task ReadyPrefixIsReconciledWhenBackgroundFormattingCompletes() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
+    using var started = new ManualResetEventSlim();
+    using var release = new ManualResetEventSlim();
+    await using var publisher = new TranscriptSyncPublisher(store, sessions, (_, error) => throw error, TimeSpan.FromHours(1),
+        beforeFormatting: (_, background, cancellation) => {
+          if (background) {
+            started.Set();
+            release.Wait(cancellation);
+          }
+        });
+    using var page = new SessionEventPage(sessions.BootId, _ => { }, transcriptPublisher: publisher);
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    var session = await sessions.CreatePrimaryAsync();
+    var run = TranscriptWorkFixture.Begin(store, session.Id);
+    Guid provider = TranscriptWorkFixture.StartRequest(store, run), message = Guid.NewGuid();
+    Assert.True(store.LlmResponses.Append(run, new(provider, message, 0, "initial prefix", false)));
+    await page.UpdateAsync(sessions, [session.Id], [session.Id], deadline.Token);
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, session.Id, Guid.NewGuid(),
+        TranscriptWatchTarget.Tail, Command: 1);
+    Assert.Equal(204, await page.SetSimpleTranscriptAsync(request, deadline.Token));
+    var initial = await ReadFrameAsync(page, "transcriptSnapshot", request.RequestId, deadline.Token);
+    Assert.Contains("initial prefix", initial.GetRawText(), StringComparison.Ordinal);
+
+    try {
+      for (int index = 1; index <= 3; index++)
+        Assert.True(store.LlmResponses.Append(run, new(provider, message, index,
+            new string('x', 14_000) + (index == 3 ? " completion-marker" : ""), false)));
+      publisher.Reconcile();
+      Assert.True(started.Wait(TestAsync.TestTimeout));
+      var prefix = await ReadFrameAsync(page, "transcriptDelta", request.RequestId, deadline.Token);
+      Assert.DoesNotContain("completion-marker", prefix.GetRawText(), StringComparison.Ordinal);
+      release.Set();
+      bool completed = false;
+      while (!completed) {
+        var next = await page.ReadNextAsync(deadline.Token);
+        Assert.False(next.Closed);
+        if (next.Transcript is { } frame && frame.RequestId == request.RequestId && frame.Frame.Name == "transcriptDelta")
+          completed = System.Text.Encoding.UTF8.GetString(frame.Frame.Body).Contains("completion-marker", StringComparison.Ordinal);
+      }
+    } finally {
+      release.Set();
+    }
+  }
+
+  [Fact]
+  public async Task UnavailableSeekStillFencesRetainedBoardOnAnotherChat() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
+    await using var publisher = new TranscriptSyncPublisher(store, sessions, (_, error) => throw error, TimeSpan.FromHours(1));
+    using var page = new SessionEventPage(sessions.BootId, _ => { }, transcriptPublisher: publisher);
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    Guid displayed = (await sessions.CreatePrimaryAsync()).Id;
+    Guid destination = (await sessions.CreatePrimaryAsync()).Id;
+    var run = TranscriptWorkFixture.Begin(store, displayed);
+    Guid provider = TranscriptWorkFixture.StartRequest(store, run);
+    Assert.True(store.LlmResponses.Append(run, new(provider, Guid.NewGuid(), 0, "provisional", false)));
+
+    await page.UpdateAsync(sessions, [displayed, destination], [displayed], deadline.Token);
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, displayed, Guid.NewGuid(),
+        TranscriptWatchTarget.Tail, Command: 1);
+    Assert.Equal(204, await page.SetSimpleTranscriptAsync(request, deadline.Token));
+    var snapshot = await ReadFrameAsync(page, "transcriptSnapshot", request.RequestId, deadline.Token);
+    long[] ordinals = snapshot.GetProperty("window").GetProperty("rows").EnumerateArray()
+        .Select(row => row.GetProperty("entryOrder").GetInt64()).ToArray();
+    var missing = new TranscriptEntryRef(Guid.NewGuid(), Guid.NewGuid(), TranscriptEntryKind.Text, 0);
+    var seek = request with { Command = 2, RequestId = Guid.NewGuid(), Session = destination,
+      Target = new("anchor", missing, 0), RetainedBoards = [new(displayed, 0, ordinals)] };
+    Assert.Equal(204, await page.SetSimpleTranscriptAsync(seek, deadline.Token));
+    var reset = await ReadFrameAsync(page, "transcriptReset", seek.RequestId, deadline.Token);
+    Assert.Equal("targetUnavailable", reset.GetProperty("reason").GetString());
+
+    Assert.Equal((true, true), store.LlmResponses.DiscardProvisionalResponse(run, provider));
+    publisher.Reconcile();
+    var retract = await ReadFrameAsync(page, "transcriptInvalidate", seek.RequestId, deadline.Token);
+    Assert.Equal(displayed, Assert.Single(retract.GetProperty("invalidatedSessions").EnumerateArray()).GetGuid());
+  }
+
+  private static async Task<JsonElement> ReadFrameAsync(SessionEventPage page, string name, Guid id, CancellationToken cancellation) {
+    while (true) {
+      var next = await page.ReadNextAsync(cancellation);
+      Assert.False(next.Closed);
+      if (next.Transcript is not { } frame || frame.RequestId != id)
+        continue;
+      if (name != "transcriptReset")
+        Assert.NotEqual("transcriptReset", frame.Frame.Name);
+      if (frame.Frame.Name == name) {
+        using JsonDocument json = JsonDocument.Parse(frame.Frame.Body);
+        var parts = json.RootElement.GetProperty("partCount");
+        if (parts.ValueKind != JsonValueKind.Null)
+          Assert.Equal(1, parts.GetInt32());
+        return json.RootElement.Clone();
+      }
+    }
+  }
+}

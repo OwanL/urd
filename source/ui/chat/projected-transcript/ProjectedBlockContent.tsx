@@ -16,10 +16,15 @@ import {
   isAgentExchange,
 } from "../transcript/tool-calls/AgentExchange.tsx";
 import { ToolRow } from "../transcript/tool-calls/ToolRow.tsx";
+import { toolRowStatus } from "../transcript/tool-calls/ToolRowPresentation.ts";
 import { ProjectedImage } from "./ProjectedImage.tsx";
 import { ProjectedMarkdown } from "./ProjectedMarkdown.tsx";
 import type { ProjectedMarkdownValues } from "./ProjectedMarkdownModel.ts";
 import { ProjectedSubagentRow } from "./ProjectedSubagentRow.tsx";
+import {
+  useProjectedViewport,
+  type ProjectedViewportActivity,
+} from "./ProjectedViewportActivity.ts";
 import "./projected-content.css";
 
 export const ProjectedBlockContent = memo(function ProjectedBlockContent({
@@ -29,8 +34,7 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
   last,
   client,
   sessionId,
-  root,
-  active,
+  viewport,
   openWork,
   onToggleFold,
   responseStatusContext,
@@ -42,8 +46,7 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
   last: boolean;
   client: SessionClient;
   sessionId: string;
-  root: HTMLElement | null;
-  active: boolean;
+  viewport: ProjectedViewportActivity;
   openWork?: ReadonlySet<string> | undefined;
   onToggleFold?: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
@@ -51,7 +54,6 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
 }) {
   const descriptor = row.entry;
   const entry = descriptor.entry;
-  const paused = !active || !root;
   const status =
     responseStatusContext &&
     boundaryResponseStatus(
@@ -74,6 +76,7 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
         work={work}
         open={openWork?.has(entry.executionId) ?? false}
         onToggle={(_, trigger) => {
+          const root = viewport.root;
           if (!root) return;
           const blockTop = trigger.closest("[data-projected-block]")?.getBoundingClientRect().top;
           onToggleFold(
@@ -106,8 +109,7 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
               }}
               alt={alt}
               canOpen={canOpen}
-              root={root}
-              paused={paused}
+              viewport={viewport}
             />
           );
         }}
@@ -128,8 +130,7 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
             key={image.imageId}
             sessionId={sessionId}
             source={{ kind: "user", ...image }}
-            root={root}
-            paused={paused}
+            viewport={viewport}
           />
         ))}
       </div>
@@ -170,33 +171,14 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
         row={row}
         sessionId={sessionId}
         client={client}
-        root={root}
-        paused={paused}
+        viewport={viewport}
         presentation={presentation}
         modelNames={responseStatusContext?.modelNames}
       />
     );
-  } else if (descriptor.tool && row.toolLabel && isAgentExchange(descriptor, row.toolLabel)) {
-    content = (
-      <AgentToolExchange
-        client={client}
-        sessionId={sessionId}
-        entry={entry}
-        tool={descriptor.tool}
-        label={row.toolLabel}
-        root={root}
-        paused={paused}
-      />
-    );
   } else if (descriptor.tool) {
     content = (
-      <ToolRow
-        tool={descriptor.tool}
-        label={row.toolLabel}
-        completion={entry.kind === "toolCompletion"}
-        root={root}
-        paused={paused}
-      />
+      <ProjectedToolRow row={row} client={client} sessionId={sessionId} viewport={viewport} />
     );
   }
   return (
@@ -207,3 +189,37 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
     </div>
   );
 });
+
+function ProjectedToolRow({
+  row,
+  client,
+  sessionId,
+  viewport,
+}: {
+  row: ProjectedTranscriptRow;
+  client: SessionClient;
+  sessionId: string;
+  viewport: ProjectedViewportActivity;
+}) {
+  const { entry: descriptor, toolLabel } = row;
+  const { tool, entry } = descriptor;
+  const completion = entry.kind === "toolCompletion";
+  const root = useProjectedViewport(
+    viewport,
+    Boolean(tool && toolRowStatus(tool, completion) === "running"),
+  );
+  if (!tool) return null;
+  return toolLabel && isAgentExchange(descriptor, toolLabel) ? (
+    <AgentToolExchange
+      client={client}
+      sessionId={sessionId}
+      entry={entry}
+      tool={tool}
+      label={toolLabel}
+      root={root}
+      paused={!root}
+    />
+  ) : (
+    <ToolRow tool={tool} label={toolLabel} completion={completion} root={root} paused={!root} />
+  );
+}

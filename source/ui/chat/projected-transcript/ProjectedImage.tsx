@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import {
+  useProjectedViewport,
+  type ProjectedViewportActivity,
+} from "./ProjectedViewportActivity.ts";
 import { TranscriptResourceBudget } from "../TranscriptResourceBudget.ts";
 import {
   hasTranscriptPin,
   observeTranscriptWarmth,
-  refreshTranscriptWarmth,
   Warmth,
   type WarmthPriority,
 } from "../TranscriptWarmth.ts";
@@ -41,21 +44,17 @@ export function ProjectedImage({
   sessionId,
   source,
   alt = "Image",
-  root,
-  paused = false,
+  viewport,
   canOpen = false,
 }: {
   sessionId: string;
   source: ImageSource;
   alt?: string;
-  root: HTMLElement | null;
-  paused?: boolean;
+  viewport: ProjectedViewportActivity;
   canOpen?: boolean;
 }) {
   const host = useRef<HTMLSpanElement>(null);
-  const update = useRef(() => {});
-  const latestPaused = useRef(paused);
-  latestPaused.current = paused;
+  const root = useProjectedViewport(viewport);
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const { width, height } = source;
@@ -80,8 +79,7 @@ export function ProjectedImage({
     let controller: AbortController | null = null;
     let loading: Promise<void> | null = null;
     let decoded = false;
-    const pinned = () =>
-      Boolean(root && !latestPaused.current && decoded && hasTranscriptPin(element));
+    const pinned = () => decoded && hasTranscriptPin(element);
     const resource = images.watch({
       start: () => {
         controller = new AbortController();
@@ -147,26 +145,20 @@ export function ProjectedImage({
       }
     }
     function refresh() {
-      if (latestPaused.current) resource.update(Warmth.outside, distance);
-      else if (pinned()) resource.update(Warmth.pinned);
+      if (pinned()) resource.update(Warmth.pinned);
       else resource.update(priority, distance);
     }
     function setPriority(next: WarmthPriority, gap: number) {
-      if (root && latestPaused.current) return;
       priority = next;
       distance = gap;
       refresh();
     }
-    update.current = refresh;
-    const unobserve = root
-      ? observeTranscriptWarmth(root, element, setPriority)
-      : observeVisibleImage(element, setPriority);
-    if (root) element.ownerDocument.addEventListener("selectionchange", refresh);
+    const unobserve = observeTranscriptWarmth(root, element, setPriority);
+    element.ownerDocument.addEventListener("selectionchange", refresh);
     return () => {
       stopped = true;
-      update.current = () => {};
       unobserve();
-      if (root) element.ownerDocument.removeEventListener("selectionchange", refresh);
+      element.ownerDocument.removeEventListener("selectionchange", refresh);
       resource.dispose();
       setUrl(null);
       setFailed(false);
@@ -185,11 +177,6 @@ export function ProjectedImage({
     validSize,
     withinBudget,
   ]);
-
-  useEffect(() => {
-    if (!paused) refreshTranscriptWarmth(root, host.current);
-    update.current();
-  }, [paused, root]);
 
   return (
     <span
@@ -219,15 +206,4 @@ export function ProjectedImage({
 
 function isDimension(value: number | null): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
-function observeVisibleImage(
-  element: HTMLElement,
-  changed: (priority: WarmthPriority, distance: number) => void,
-) {
-  const observer = new IntersectionObserver(([entry]) =>
-    changed(entry?.isIntersecting ? Warmth.visible : Warmth.outside, 0),
-  );
-  observer.observe(element);
-  return () => observer.disconnect();
 }

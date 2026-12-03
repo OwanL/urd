@@ -126,13 +126,16 @@ internal sealed partial class TranscriptSyncPublisher {
       cursor = cursor with { Sequence = baseline + 1 };
       TranscriptViewportUpdate? update = null;
       if (last is null)
-        update = TranscriptViewportUpdate.Snapshot(viewport!, versions);
+        update = TranscriptViewportUpdate.Snapshot(viewport!, versions,
+            watch.Request.RetainedBlocks is { } retained && retained.HistoryRevision == source.HistoryRevision
+                && retained.FormatterVersion == formatter ? retained.Blocks : null);
       else if (windowChanged)
         update = TranscriptViewportUpdate.Replace(viewport!, versions, last.Versions, referencePrevious: false);
       bool includeSnapshot = last is null || last.Control.SnapshotStamp != control.SnapshotStamp
           || last.Control.SnapshotVersion != control.SnapshotVersion;
       var data = TranscriptFrame.BatchData(cursor, formatter, update, control, includeSnapshot) with {
-        Watermark = watermark, BaseSequence = last is null ? null : baseline
+        Watermark = watermark, BaseSequence = last is null ? null : baseline,
+        RowStamp = update is null ? null : stamp
       };
       frames = SimpleTranscriptFrames.Batch(last is null ? "transcriptSnapshot" : "transcriptDelta", data);
     } else if (run.Heartbeat) {

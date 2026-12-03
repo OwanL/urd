@@ -1,11 +1,12 @@
 import type { ComponentChildren } from "preact";
+import { memo } from "preact/compat";
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
 import type { ProjectedTranscriptWindow } from "../../sessions/transcript/ProjectedTranscriptProtocol.ts";
 import type { RenderPrepass } from "../transcript/Transcript.tsx";
 import { presentToolDraft } from "../transcript/tool-calls/ToolDraftPresentation.ts";
 import { ToolRow } from "../transcript/tool-calls/ToolRow.tsx";
 
-export function ProjectedTail({
+export const ProjectedTail = memo(function ProjectedTail({
   window,
   drafts,
   renderPrepass,
@@ -57,4 +58,4 @@ export function ProjectedTail({
   ) : (
     <div class="transcript-tail">{tail}</div>
   );
-}
+});

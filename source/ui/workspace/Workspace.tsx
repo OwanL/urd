@@ -536,6 +536,7 @@ export function Workspace({
                 active={id === shownActiveId && !inspected}
                 projected={projectedTranscript}
                 staging={id === handoff.staging}
+                held={id === shownActiveId && handoff.staging !== null}
                 transcriptPaused={transcriptPaused}
                 onTranscriptReady={handoff.reveal}
                 onProjectedSend={(session) => {

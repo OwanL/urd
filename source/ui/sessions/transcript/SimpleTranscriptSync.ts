@@ -1,11 +1,14 @@
 import { errorMessage } from "../../http/ErrorMessages.ts";
+import { RequestError } from "../../http/RequestError.ts";
 import { requestEmpty } from "../../http/Requests.ts";
 import { newUuid } from "../../Uuid.ts";
 import { nextSnapshotOrder } from "../SessionSnapshot.ts";
 import type { TranscriptEntryRef } from "./Messages.ts";
 import {
   ProjectedTranscriptFrames,
+  retainedBlockBytes,
   type ProjectedTranscriptBatch,
+  type ProjectedTranscriptLayout,
 } from "./ProjectedTranscriptFrames.ts";
 import {
   followLatest,
@@ -15,6 +18,7 @@ import {
 } from "./ProjectedTranscriptPosition.ts";
 import { markTranscript, measureProjectedTranscript } from "./ProjectedTranscriptTiming.ts";
 import type {
+  ProjectedTranscriptBlockBody,
   ProjectedTranscriptEventName,
   ProjectedTranscriptFrame,
   ProjectedTranscriptPosition,
@@ -32,7 +36,13 @@ import {
 } from "./TranscriptSync.ts";
 
 const byteBudget = 12 * 1024 * 1024;
+const hiddenBudget = 4 * 1024 * 1024;
+const recentChats = 4;
 const emptyValues: ReadonlyMap<string, string> = new Map();
+const reusedByWindow = new WeakMap<
+  ProjectedTranscriptWindow,
+  readonly ProjectedTranscriptBlockBody[]
+>();
 const latest = { kind: "tail" } as const;
 const initialView: TranscriptChatView = {
   ready: null,
@@ -57,6 +67,8 @@ interface Watch {
   readonly request: SimpleTranscriptWatch;
   readonly explicit: boolean;
   readonly frames: ProjectedTranscriptFrames;
+  pins: ReadonlyMap<string, ProjectedTranscriptBlockBody> | null;
+  rejectedLayout: boolean;
   received: TranscriptPublication | null;
   watermark: string | null;
   repairs: number;
@@ -146,20 +158,17 @@ export class SimpleTranscriptSync implements TranscriptSync {
         this.open(target ?? this.readingTarget(session), target !== null);
       }
     }
-    for (const [id, view] of this.chats) {
-      if (view.ready && (paused || (id !== session && id !== displayed)))
-        this.publish(id, { ...view, ready: null, current: false });
-    }
-    // Keep small position/fold records, not a second cache of offscreen boards.
     for (const id of this.chats.keys()) {
-      if (this.chats.size <= 4) break;
+      if (this.chats.size <= recentChats) break;
       if (id !== session && id !== displayed) this.chats.delete(id);
     }
+    this.trimReady(paused ? hiddenBudget : byteBudget, paused);
   }
 
   forget(session: string): void {
     if (this.session === session) this.select(null, this.stream);
     if (this.pendingPosition?.session === session) this.flushPosition();
+    this.invalidate(session);
     this.chats.delete(session);
     forgetProjectedPosition(session);
   }
@@ -227,13 +236,32 @@ export class SimpleTranscriptSync implements TranscriptSync {
   }
 
   canApply(session: string, window: ProjectedTranscriptWindow): boolean {
-    return session === this.session && this.read(session).staging?.window === window;
+    if (session !== this.session) return false;
+    const view = this.read(session);
+    if (view.staging) return view.staging.window === window;
+    const retained = view.ready;
+    if (!retained?.window || retained.window !== window) return false;
+    if (view.current) return true;
+    if (
+      this.watch?.explicit ||
+      this.watch?.rejectedLayout ||
+      this.deferred ||
+      retained.drafts.length ||
+      retained.window.openWork !== view.openWork
+    )
+      return false;
+    const target = this.readingTarget(session);
+    if (target.kind === "tail") return !retained.window.hasAfter;
+    return (
+      target.kind === "anchor" &&
+      coversTarget(target, target, { ...retained.window, anchor: target })
+    );
   }
 
   apply(session: string, window: ProjectedTranscriptWindow): void {
     const watch = this.watch;
-    if (!watch || !this.canApply(session, window)) return;
     const view = this.read(session);
+    if (!watch || session !== this.session || view.staging?.window !== window) return;
     const received = watch.received;
     this.publish(session, {
       ...view,
@@ -248,8 +276,11 @@ export class SimpleTranscriptSync implements TranscriptSync {
   }
 
   failLayout(session: string, window: ProjectedTranscriptWindow): void {
-    if (this.watch && this.canApply(session, window))
-      this.fail(this.watch, "The requested transcript viewport did not cover the screen.");
+    const watch = this.watch;
+    if (!watch || watch.request.session !== session) return;
+    if (watch.received?.window === window || this.read(session).staging?.window === window)
+      this.fail(watch, "The requested transcript viewport did not cover the screen.");
+    else if (this.read(session).ready?.window === window) watch.rejectedLayout = true; // This retained layout is not the authoritative offer.
   }
 
   receive(
@@ -316,7 +347,11 @@ export class SimpleTranscriptSync implements TranscriptSync {
       typeof frame.watermark !== "string" ||
       !frame.watermark ||
       frame.watermark.length > 128 ||
-      frame.support !== undefined
+      frame.support !== undefined ||
+      (frame.rowStamp !== undefined &&
+        (!frame.window ||
+          typeof frame.rowStamp !== "string" ||
+          !/^[0-9A-F]{64}$/.test(frame.rowStamp)))
     )
       throw new Error("Invalid transcript watermark or dependencies.");
     if (name === "transcriptHeartbeat") {
@@ -334,20 +369,30 @@ export class SimpleTranscriptSync implements TranscriptSync {
     const snapshot = name === "transcriptSnapshot";
     if (
       snapshot
-        ? prior !== null
+        ? prior !== null || frame.sequence !== 1 || frame.baseSequence !== undefined
         : !sameBoard ||
           frame.baseSequence !== prior.cursor.sequence ||
           frame.sequence !== prior.cursor.sequence + 1
     )
       throw new Error("The transcript stream missed an update.");
+    const offered = watch.request.retainedBlocks;
+    const pins =
+      snapshot &&
+      offered?.historyRevision === frame.historyRevision &&
+      offered.formatterVersion === frame.formatterVersion
+        ? watch.pins
+        : null;
     this.admit(watch, watch.frames.retainedBytes + characters * 6);
-    const batch = watch.frames.read(frame, characters, snapshot, prior?.window ?? null, null);
-    if (batch) this.accept(watch, batch, frame.watermark);
+    const batch = watch.frames.read(frame, characters, snapshot, prior?.window ?? null, pins);
+    if (batch) {
+      watch.pins = null;
+      this.accept(watch, batch, frame.watermark);
+    }
   }
 
   private accept(
     watch: Watch,
-    { frame, window, bytes }: ProjectedTranscriptBatch,
+    { frame, window, bytes, reusedBlocks }: ProjectedTranscriptBatch,
     watermark: string,
   ): void {
     const prior = watch.received;
@@ -371,7 +416,27 @@ export class SimpleTranscriptSync implements TranscriptSync {
         frame.snapshot.historyRevision !== frame.historyRevision)
     )
       throw new Error("The chat state does not match the transcript.");
-    this.admit(watch, bytes);
+    const rowStamp = window ? frame.rowStamp : prior?.rowStamp;
+    const confirmed =
+      !prior &&
+      !watch.rejectedLayout &&
+      window &&
+      before?.window &&
+      rowStamp &&
+      before.rowStamp === rowStamp &&
+      !before.drafts.length &&
+      !frame.drafts?.length &&
+      sameRetainedLayout(before.window, window) &&
+      before.window.openWork === view.openWork
+        ? before
+        : null;
+    const nextWindow =
+      confirmed?.window ??
+      (window
+        ? { ...window, openWork: view.openWork, supportValues: emptyValues }
+        : (prior?.window ?? null));
+    if (window && nextWindow && !confirmed) reusedByWindow.set(nextWindow, reusedBlocks);
+    if (!confirmed) this.admit(watch, bytes, window ? nextWindow : null);
     watch.watermark = watermark;
     watch.received = {
       cursor: {
@@ -379,9 +444,8 @@ export class SimpleTranscriptSync implements TranscriptSync {
         sequence: frame.sequence,
         historyRevision: frame.historyRevision,
       },
-      window: window
-        ? { ...window, openWork: view.openWork, supportValues: emptyValues }
-        : (prior?.window ?? null),
+      window: nextWindow,
+      ...(rowStamp ? { rowStamp } : {}),
       snapshot: frame.snapshot ?? prior?.snapshot ?? null,
       snapshotOrder: frame.snapshot ? nextSnapshotOrder() : (prior?.snapshotOrder ?? 0),
       drafts: frame.drafts ?? prior?.drafts ?? [],
@@ -393,7 +457,7 @@ export class SimpleTranscriptSync implements TranscriptSync {
           : `${frame.epoch}:${frame.questionsVersion}`,
       snapshotNotice: `${frame.epoch}:${frame.snapshotVersion ?? frame.sequence}`,
       target,
-      bytes: window ? bytes : (prior?.bytes ?? 0),
+      bytes: window ? Math.max(confirmed?.bytes ?? 0, bytes) : (prior?.bytes ?? 0),
     };
     clearTimeout(watch.timer);
     this.offer(watch);
@@ -412,7 +476,11 @@ export class SimpleTranscriptSync implements TranscriptSync {
     }
   }
 
-  private admit(watch: Watch, extra: number): void {
+  private admit(
+    watch: Watch,
+    extra: number,
+    nextWindow: ProjectedTranscriptWindow | null = null,
+  ): void {
     const view = this.read(watch.request.session);
     const boards = new Map<ProjectedTranscriptWindow, number>();
     for (const publication of [
@@ -423,10 +491,32 @@ export class SimpleTranscriptSync implements TranscriptSync {
     ]) {
       if (publication?.window) boards.set(publication.window, publication.bytes);
     }
-    let bytes = extra;
-    for (const size of boards.values()) bytes += size;
+    if (nextWindow) boards.set(nextWindow, extra);
+    let bytes = nextWindow ? 0 : extra;
+    const seen = new Set<ProjectedTranscriptBlockBody>();
+    for (const [window, size] of boards) {
+      bytes += size;
+      for (const block of reusedByWindow.get(window) ?? [])
+        if (seen.has(block)) bytes -= retainedBlockBytes(block);
+      for (const block of window.blocks) seen.add(block as ProjectedTranscriptBlockBody);
+    }
+    this.trimReady(byteBudget - bytes, false, true);
     if (bytes > byteBudget)
       throw new Error("The transcript update exceeds the client memory limit.");
+  }
+
+  // Budget optional boards after visible, received and staging data. Evict oldest first.
+  private trimReady(budget: number, paused: boolean, optionalOnly = false): void {
+    let bytes = 0;
+    for (const [id, view] of this.chats)
+      if (!optionalOnly || (id !== this.session && id !== this.displayed))
+        bytes += view.ready?.bytes ?? 0;
+    for (const [id, view] of this.chats) {
+      if (bytes <= budget) break;
+      if (!view.ready || (!paused && (id === this.session || id === this.displayed))) continue;
+      bytes -= view.ready.bytes;
+      this.publish(id, { ...view, ready: null, current: false });
+    }
   }
 
   private isPending(watch: Watch): boolean {
@@ -479,6 +569,7 @@ export class SimpleTranscriptSync implements TranscriptSync {
   private fail(watch: Watch, error: string): void {
     clearTimeout(watch.timer);
     watch.frames.clear();
+    watch.pins = null;
     watch.received = null;
     watch.failed = true;
     const session = watch.request.session;
@@ -486,6 +577,10 @@ export class SimpleTranscriptSync implements TranscriptSync {
   }
 
   private invalidate(session: string): void {
+    if (this.watch?.request.session === session) {
+      this.watch.pins = null;
+      this.watch.frames.clear();
+    }
     const view = this.read(session);
     this.publish(session, {
       ...view,
@@ -523,6 +618,16 @@ export class SimpleTranscriptSync implements TranscriptSync {
         },
       ];
     });
+    const retained = view.ready;
+    const blocks = !repairs && !retry ? retained?.window?.blocks : null;
+    const retainedBlocks =
+      retained?.window && blocks?.length
+        ? {
+            historyRevision: retained.cursor.historyRevision,
+            formatterVersion: retained.window.formatterVersion,
+            blocks: blocks.map(({ id, contentStamp }) => ({ id, contentStamp })),
+          }
+        : null;
     const request: SimpleTranscriptWatch = {
       version: 4,
       command: ++this.command,
@@ -535,6 +640,7 @@ export class SimpleTranscriptSync implements TranscriptSync {
         ? { foldGeneration: view.foldGeneration, openWork: [...view.openWork] }
         : {}),
       ...(retainedBoards.length ? { retainedBoards } : {}),
+      ...(retainedBlocks ? { retainedBlocks } : {}),
       ...(retry ? { retry: true } : {}),
     };
     const watch: Watch = {
@@ -542,6 +648,8 @@ export class SimpleTranscriptSync implements TranscriptSync {
       explicit,
       repairs,
       frames: new ProjectedTranscriptFrames(true),
+      pins: blocks?.length ? new Map(blocks.map((block) => [block.id, block])) : null,
+      rejectedLayout: false,
       received: null,
       watermark: null,
       timer: undefined,
@@ -569,6 +677,9 @@ export class SimpleTranscriptSync implements TranscriptSync {
     this.registration = null;
     if (!watch) return;
     clearTimeout(watch.timer);
+    watch.frames.clear();
+    watch.pins = null;
+    watch.received = null;
     const session = watch.request.session;
     this.publish(session, {
       ...this.read(session),
@@ -586,8 +697,10 @@ export class SimpleTranscriptSync implements TranscriptSync {
     const controller = new AbortController();
     this.registration = controller;
     void this.register(stream, request, controller.signal).catch((cause: unknown) => {
-      if (watch && this.watch === watch && !controller.signal.aborted)
-        this.fail(watch, errorMessage(cause, "Could not watch the transcript."));
+      if (!watch || this.watch !== watch || controller.signal.aborted) return;
+      if (cause instanceof RequestError && (cause.status === 403 || cause.status === 404))
+        this.invalidate(watch.request.session);
+      this.fail(watch, errorMessage(cause, "Could not watch the transcript."));
     });
   }
 
@@ -595,6 +708,30 @@ export class SimpleTranscriptSync implements TranscriptSync {
     this.chats.set(session, view);
     for (const listener of this.listeners.get(session) ?? []) listener();
   }
+}
+
+function sameRetainedLayout(
+  before: ProjectedTranscriptLayout,
+  next: ProjectedTranscriptLayout,
+): boolean {
+  return (
+    before.state.sessionId === next.state.sessionId &&
+    before.state.historyRevision === next.state.historyRevision &&
+    before.state.positionVersion === next.state.positionVersion &&
+    before.state.entryCount === next.state.entryCount &&
+    before.state.totalWeight === next.state.totalWeight &&
+    before.workVersion === next.workVersion &&
+    before.formatterVersion === next.formatterVersion &&
+    before.hasBefore === next.hasBefore &&
+    before.hasAfter === next.hasAfter &&
+    before.beforeCursor === next.beforeCursor &&
+    before.afterCursor === next.afterCursor &&
+    (before.anchor && next.anchor
+      ? sameTarget(before.anchor, next.anchor)
+      : before.anchor === next.anchor) &&
+    before.blocks.length === next.blocks.length &&
+    before.blocks.every((block, index) => block === next.blocks[index])
+  );
 }
 
 export function createSimpleTranscriptSync(origin: URL): SimpleTranscriptSync {

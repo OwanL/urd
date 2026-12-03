@@ -177,6 +177,11 @@ export interface SimpleTranscriptWatch extends Omit<
 > {
   readonly version: 4;
   readonly command: number;
+  readonly retainedBlocks?: {
+    readonly historyRevision: number;
+    readonly formatterVersion: number;
+    readonly blocks: readonly ProjectedTranscriptBlockVersion[];
+  };
   readonly retry?: true;
 }
 
@@ -217,6 +222,7 @@ export interface ProjectedTranscriptFrame extends ProjectedTranscriptCursor {
   readonly support?: ProjectedTranscriptSupportManifest;
   readonly baseSequence?: number;
   readonly watermark?: string;
+  readonly rowStamp?: string;
   readonly replaceRange?: { readonly start: number; readonly deleteCount: number };
   readonly snapshot?: SessionSnapshot | null;
   readonly snapshotVersion?: number;

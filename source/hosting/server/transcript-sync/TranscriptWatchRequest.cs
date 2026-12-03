@@ -6,7 +6,8 @@ namespace Urd.Server;
 internal sealed record TranscriptWatchRequest(int Version, Guid Session = default, Guid RequestId = default,
     TranscriptWatchTarget? Target = null, TranscriptResumeCursor? Resume = null, TranscriptBlockVersion[]? KnownBlocks = null,
     double? ViewportHeight = null, double? ViewportWidth = null, long? FoldGeneration = null, Guid[]? OpenWork = null, bool Timing = false,
-    bool RetryExact = false, TranscriptRetainedBoard[]? RetainedBoards = null, long? Command = null, bool Retry = false) {
+    bool RetryExact = false, TranscriptRetainedBoard[]? RetainedBoards = null, long? Command = null, bool Retry = false,
+    TranscriptRetainedBlocks? RetainedBlocks = null) {
   internal const int CurrentVersion = 3;
 
   internal const int SimpleVersion = 4;
@@ -15,18 +16,17 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session = defaul
 
   internal bool IsValid() {
     if (!IsSimple)
-      return Version == CurrentVersion && ValidWatch();
+      return Version == CurrentVersion && RetainedBlocks is null && ValidWatch();
     if (Command is not (> 0 and <= 9_007_199_254_740_991) || Resume is not null || KnownBlocks is not null || Timing || RetryExact)
       return false;
     return ClearsSimple ? RetainedBoards is null && OpenWork is null && FoldGeneration is null
-        && ViewportHeight is null && ViewportWidth is null && !Retry : ValidWatch();
+        && ViewportHeight is null && ViewportWidth is null && !Retry && RetainedBlocks is null
+        : ValidWatch() && (RetainedBlocks is null || RetainedBlocks.IsValid());
   }
 
   private bool ValidWatch() => Session != Guid.Empty && RequestId != Guid.Empty && Target is not null && Target.IsValid()
       && (Resume is null || (Resume.Epoch != Guid.Empty && Resume.HistoryRevision >= 0 && Resume.Sequence >= 0))
-      && (KnownBlocks is null || (KnownBlocks.Length <= 96 && KnownBlocks.All(block => block is not null
-          && block.Id is { Length: > 0 and <= 160 } && block.ContentStamp is { Length: > 0 and <= 160 })
-          && KnownBlocks.Select(block => block.Id).Distinct(StringComparer.Ordinal).Count() == KnownBlocks.Length))
+      && (KnownBlocks is null || TranscriptRetainedBlocks.ValidVersions(KnownBlocks))
       && (OpenWork is null || (OpenWork.Length <= TranscriptFoldOptions.MaximumOpenExecutions
           && !OpenWork.Contains(Guid.Empty) && OpenWork.Distinct().Count() == OpenWork.Length))
       && (RetainedBoards is null || (RetainedBoards.Length <= 2 && RetainedBoards.All(board => board is not null && board.IsValid())
@@ -34,6 +34,17 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session = defaul
       && ValidViewport(ViewportHeight) && ValidViewport(ViewportWidth) && FoldGeneration is not < 0;
 
   private static bool ValidViewport(double? size) => size is null || (double.IsFinite(size.Value) && size is > 0 and <= 32768);
+}
+
+// A bandwidth hint for the freshly projected board, never a grant or a cursor.
+internal sealed record TranscriptRetainedBlocks(long HistoryRevision, int FormatterVersion, TranscriptBlockVersion[] Blocks) {
+  internal bool IsValid() => HistoryRevision >= 0 && FormatterVersion > 0
+      && Blocks is { Length: > 0 } && ValidVersions(Blocks);
+
+  internal static bool ValidVersions(TranscriptBlockVersion[] blocks) =>
+      blocks.Length <= 96 && blocks.All(block => block is not null
+          && block.Id is { Length: > 0 and <= 160 } && block.ContentStamp is { Length: > 0 and <= 160 })
+      && blocks.Select(block => block.Id).Distinct(StringComparer.Ordinal).Count() == blocks.Length;
 }
 
 // Authorize the boards already on screen while the replacement is being resolved.

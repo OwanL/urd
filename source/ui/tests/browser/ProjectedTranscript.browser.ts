@@ -635,6 +635,53 @@ void test("projected work disclosure expands and collapses in place", options, a
   assert.ok(await work.evaluate((button) => button === document.activeElement));
 });
 
+void test("simple retained return waits for current control facts", options, async (t) => {
+  const host = await startProjectedTranscriptHost(t);
+  const target = await host.create();
+  const other = await host.create();
+  await waitForRun(
+    host.client,
+    target,
+    await host.run(target, "Target prompt", { text: "Target answer" }),
+  );
+  await waitForRun(
+    host.client,
+    other,
+    await host.run(other, "Other prompt", { text: "Other answer" }),
+  );
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await host.browserPage(
+    await browser.newContext({ reducedMotion: "reduce" }),
+    target,
+    installHeldTranscriptSnapshot,
+    "simple",
+  );
+  await visibleTranscriptText(page, "Target answer");
+  await tab(page, other).click();
+  await visibleTranscriptText(page, "Other answer");
+  await page.evaluate(() => window.projectedSnapshotGate.arm("tail"));
+  try {
+    await tab(page, target).click();
+    await waitForHeldSnapshot(page);
+    await visibleTranscriptText(page, "Target answer");
+    assert.equal(await tab(page, target).getAttribute("aria-selected"), "true");
+    const composer = page.getByRole("textbox", { name: "Message" });
+    await composer.fill("Keep this draft while reconciling");
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    assert.equal(await send.isDisabled(), true);
+    await page.evaluate(() => window.projectedSnapshotGate.release());
+    await page.waitForFunction(() => {
+      const button = document.querySelector('button[aria-label="Send"]');
+      return button && !button.matches(':disabled, [aria-disabled="true"]');
+    });
+    assert.equal(await composer.inputValue(), "Keep this draft while reconciling");
+  } finally {
+    await page.evaluate(() => window.projectedSnapshotGate.release());
+  }
+});
+
 void test(
   "simple switch superseded by Send keeps the displayed chat and follows its tail",
   options,

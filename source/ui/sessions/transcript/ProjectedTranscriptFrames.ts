@@ -4,10 +4,12 @@ import {
   type ProjectedTranscriptBlockVersion,
   type ProjectedTranscriptFrame,
   type ProjectedTranscriptRow,
+  type ProjectedTranscriptTarget,
   type ProjectedTranscriptWindow,
 } from "./ProjectedTranscriptProtocol.ts";
 import type { ToolDraft } from "../SessionEvents.ts";
 import { InvalidTranscriptSupport, validateSupportManifest } from "./ProjectedTranscriptSupport.ts";
+import { sameTarget } from "./TranscriptBoardCoverage.ts";
 
 // One viewport may span bounded SSE frames. No partial batches are visible or resumable.
 const maxParts = 16;
@@ -29,22 +31,24 @@ export interface ProjectedTranscriptBatch {
   readonly frame: ProjectedTranscriptFrame;
   readonly window: ProjectedTranscriptLayout | null;
   readonly bytes: number;
+  readonly reusedBlocks: readonly ProjectedTranscriptBlockBody[];
 }
 
 export class InvalidTranscriptBlockReference extends Error {}
 
 type BlockPin = ReadonlyMap<string, ProjectedTranscriptBlockBody>;
+const blockBytes = new WeakMap<ProjectedTranscriptBlockBody, number>();
 
 export class ProjectedTranscriptFrames {
   private parts: ProjectedTranscriptFrame[] = [];
   private snapshot = false;
   private bytes = 0;
-  private readonly blockBytes = new WeakMap<ProjectedTranscriptBlockBody, number>();
+  private reusedBlocks: ProjectedTranscriptBlockBody[] = [];
 
-  private readonly bodyOnly: boolean;
+  private readonly simple: boolean;
 
-  constructor(bodyOnly = false) {
-    this.bodyOnly = bodyOnly;
+  constructor(simple = false) {
+    this.simple = simple;
   }
 
   get retainedBytes(): number {
@@ -54,6 +58,7 @@ export class ProjectedTranscriptFrames {
   clear(): void {
     this.parts = [];
     this.bytes = 0;
+    this.reusedBlocks = [];
   }
 
   read(
@@ -64,7 +69,7 @@ export class ProjectedTranscriptFrames {
     pins: BlockPin | null,
   ): ProjectedTranscriptBatch | null {
     if (frame.support !== undefined) {
-      if (this.bodyOnly || !frame.window) throw new InvalidTranscriptSupport();
+      if (this.simple || !frame.window) throw new InvalidTranscriptSupport();
       validateSupportManifest(frame.support);
     }
     const index = frame.partIndex ?? 0;
@@ -84,7 +89,10 @@ export class ProjectedTranscriptFrames {
       count > maxParts ||
       index !== this.parts.length ||
       index >= count ||
-      (first && (snapshot !== this.snapshot || !sameBatch(first, frame)))
+      (first &&
+        (snapshot !== this.snapshot ||
+          !sameBatch(first, frame) ||
+          (this.simple && !sameViewport(first, frame))))
     )
       throw new Error("Incomplete transcript viewport.");
 
@@ -106,7 +114,12 @@ export class ProjectedTranscriptFrames {
         drafts.push(...part.drafts);
       }
       const window = this.resolveWindow(metadata, snapshot, previous, pins);
-      return { frame: hasDrafts ? { ...metadata, drafts } : metadata, window, bytes: this.bytes };
+      return {
+        frame: hasDrafts ? { ...metadata, drafts } : metadata,
+        window,
+        bytes: this.bytes,
+        reusedBlocks: this.reusedBlocks,
+      };
     } finally {
       this.clear();
     }
@@ -177,12 +190,16 @@ export class ProjectedTranscriptFrames {
         if (!validVersion(block))
           throw new InvalidTranscriptBlockReference("Invalid transcript block version.");
         if ("kind" in block) {
-          if (!isCounter(block.entryOrder) || !isLayoutBlock(block))
+          if (
+            !isCounter(block.entryOrder) ||
+            !isLayoutBlock(block) ||
+            (this.simple && block.markdown?.values.some((value) => value.key != null))
+          )
             throw new Error("Invalid transcript layout block.");
           inserted.push(block);
         } else {
-          if (this.bodyOnly)
-            throw new InvalidTranscriptBlockReference("Missing transcript block body.");
+          if (this.simple && (!snapshot || "entryOrder" in block || "markdown" in block))
+            throw new InvalidTranscriptBlockReference("An update omitted a transcript block body.");
           const retained = reusable?.get(block.id);
           if (!retained || retained.contentStamp !== block.contentStamp)
             throw new InvalidTranscriptBlockReference("An exact transcript block body is missing.");
@@ -229,20 +246,26 @@ export class ProjectedTranscriptFrames {
   }
 
   private retainBlock(block: ProjectedTranscriptBlockBody): void {
-    let bytes = this.blockBytes.get(block);
+    let bytes = blockBytes.get(block);
     if (bytes === undefined) {
       const markdown = block.markdown;
-      bytes = 512;
+      bytes = 512 + 2 * (block.id.length + block.contentStamp.length);
       if (markdown) {
-        bytes += markdown.contexts.length * 128;
-        for (const run of markdown.text) bytes += 224 + run.text.length * 2;
+        bytes += 768 + 2 * (markdown.id.length + markdown.contentStamp.length);
+        for (const context of markdown.contexts) bytes += 192 + 2 * (context.flags?.length ?? 0);
+        for (const run of markdown.text) bytes += 256 + run.text.length * 2;
         for (const value of markdown.values)
-          bytes += 224 + (value.text.length + (value.key?.length ?? 0)) * 2;
+          bytes += 256 + (value.text.length + (value.key?.length ?? 0)) * 2;
       }
-      this.blockBytes.set(block, bytes);
+      blockBytes.set(block, bytes);
     }
     this.bytes += bytes;
+    this.reusedBlocks.push(block);
   }
+}
+
+export function retainedBlockBytes(block: ProjectedTranscriptBlockBody): number {
+  return blockBytes.get(block) ?? 0;
 }
 
 function validVersion(block: ProjectedTranscriptBlockVersion): boolean {
@@ -292,6 +315,22 @@ function sameIds(
   );
 }
 
+function sameViewport(first: ProjectedTranscriptFrame, next: ProjectedTranscriptFrame): boolean {
+  return (
+    sameOptionalTarget(first.target, next.target) &&
+    sameOptionalTarget(first.anchor, next.anchor) &&
+    first.beforeCursor === next.beforeCursor &&
+    first.afterCursor === next.afterCursor
+  );
+}
+
+function sameOptionalTarget(
+  left: ProjectedTranscriptTarget | null | undefined,
+  right: ProjectedTranscriptTarget | null | undefined,
+): boolean {
+  return left && right ? sameTarget(left, right) : left === right;
+}
+
 function sameBatch(first: ProjectedTranscriptFrame, next: ProjectedTranscriptFrame): boolean {
   return (
     first.requestId === next.requestId &&
@@ -300,6 +339,7 @@ function sameBatch(first: ProjectedTranscriptFrame, next: ProjectedTranscriptFra
     first.sequence === next.sequence &&
     first.baseSequence === next.baseSequence &&
     first.watermark === next.watermark &&
+    first.rowStamp === next.rowStamp &&
     first.formatterVersion === next.formatterVersion &&
     first.partCount === next.partCount &&
     Boolean(first.window) === Boolean(next.window) &&

@@ -183,6 +183,23 @@ export function growBlocks(
   return { start, end };
 }
 
+export const stageSliceMs = 8;
+
+export function viewportSlice(
+  work: number,
+  elapsed: number | null,
+  deficit: number,
+  addedHeight: number,
+  addedRows: number,
+): { work: number; blocks: number } {
+  const pace =
+    elapsed === null ? 1 : Math.max(0.5, Math.min(1.5, stageSliceMs / Math.max(1, elapsed)));
+  return {
+    work: Math.round(Math.min(192, Math.max(24, work * pace))),
+    blocks: Math.max(1, Math.ceil((deficit * addedRows) / Math.max(1, addedHeight))),
+  };
+}
+
 export function viewportWork(items: readonly ProjectedItem[], range: BlockRange): number {
   let work = 0;
   for (let index = range.start; index < range.end; index++) work += blockWork(items[index]!);
@@ -203,6 +220,46 @@ export function incompleteViewport(
   if (contentHeight < Math.max(0, point) + viewportHeight && range.end < count) return "after";
   if (contentHeight < viewportHeight && range.start > 0) return "before";
   return null;
+}
+
+export function viewportCoverage({
+  range,
+  count,
+  point,
+  contentHeight,
+  viewportHeight,
+  tail,
+  hasBefore,
+  hasAfter,
+  paddingTop,
+  paddingBottom,
+}: {
+  range: BlockRange;
+  count: number;
+  point: number;
+  contentHeight: number;
+  viewportHeight: number;
+  tail: boolean;
+  hasBefore: boolean;
+  hasAfter: boolean;
+  paddingTop: number;
+  paddingBottom: number;
+}): { need: Direction | null; incomplete: boolean; deficit: number } {
+  // Edge padding belongs to the real beginning and end, not to a clipped window.
+  const start = range.start > 0 || hasBefore ? paddingTop : 0;
+  const end = contentHeight - (range.end < count || hasAfter ? paddingBottom : 0);
+  const height = end - start;
+  const offset = point - start;
+  const need = incompleteViewport(range, count, offset, height, viewportHeight, tail);
+  const before = Math.max(tail ? 0 : -offset, viewportHeight - height);
+  const after = viewportHeight + Math.max(0, offset) - height;
+  const incomplete =
+    !need &&
+    ((hasBefore &&
+      range.start === 0 &&
+      (tail ? before > 1 : offset < -1 || height + 1 < viewportHeight)) ||
+      (!tail && hasAfter && range.end === count && after > 1));
+  return { need, incomplete, deficit: need === "before" ? before : after };
 }
 
 // Revalidate a mounted slice without replacing its DOM when publication changed only

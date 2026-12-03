@@ -60,6 +60,71 @@ public sealed class SimpleTranscriptPublisherTests {
   }
 
   [Fact]
+  public async Task FreshSimpleSnapshotTakesOnlyExactScopedReferencesFromAnAuthorizedWatch() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
+    await using var publisher = new TranscriptSyncPublisher(store, sessions, (_, error) => throw error, TimeSpan.FromHours(1));
+    using var page = new SessionEventPage(sessions.BootId, _ => { }, transcriptPublisher: publisher);
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    Guid session = (await sessions.CreatePrimaryAsync()).Id;
+    TranscriptWorkFixture.Append(store, session, toolCount: 0).Settle(store);
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, session, Guid.NewGuid(),
+        TranscriptWatchTarget.Tail, Command: 1);
+    Assert.Equal(403, await page.SetSimpleTranscriptAsync(request, deadline.Token));
+    await page.UpdateAsync(sessions, [session], [session], deadline.Token);
+
+    var cold = await SnapshotAsync(request with { Command = 2 });
+    var blocks = cold.GetProperty("window").GetProperty("blocks").EnumerateArray().ToArray();
+    Assert.True(blocks.Length > 1);
+    Assert.All(blocks, block => Assert.True(block.TryGetProperty("kind", out _)));
+    var versions = blocks.Select(block => new TranscriptBlockVersion(block.GetProperty("id").GetString()!,
+        block.GetProperty("contentStamp").GetString()!)).ToArray();
+    var retained = new TranscriptRetainedBlocks(cold.GetProperty("historyRevision").GetInt64(),
+        cold.GetProperty("formatterVersion").GetInt32(), versions);
+    var warm = await SnapshotAsync(request with { Command = 3, RetainedBlocks = retained });
+    Assert.NotEqual(cold.GetProperty("epoch").GetGuid(), warm.GetProperty("epoch").GetGuid());
+    Assert.False(warm.TryGetProperty("baseSequence", out _));
+    Assert.Equal(cold.GetProperty("rowStamp").GetString(), warm.GetProperty("rowStamp").GetString());
+    Assert.Equal(cold.GetProperty("window").GetProperty("rows").GetRawText(), warm.GetProperty("window").GetProperty("rows").GetRawText());
+    Assert.All(warm.GetProperty("window").GetProperty("blocks").EnumerateArray(), block =>
+        Assert.False(block.TryGetProperty("kind", out _)));
+
+    var mixed = retained with { Blocks = [versions[0] with { ContentStamp = "stale" }, .. versions.Skip(1)] };
+    var next = await SnapshotAsync(request with { Command = 4, RetainedBlocks = mixed });
+    Assert.Equal(blocks[0].GetRawText(), next.GetProperty("window").GetProperty("blocks")[0].GetRawText());
+    Assert.All(next.GetProperty("window").GetProperty("blocks").EnumerateArray().Skip(1), block =>
+        Assert.False(block.TryGetProperty("kind", out _)));
+
+    var stale = await SnapshotAsync(request with { Command = 5, RetainedBlocks = retained with { FormatterVersion = retained.FormatterVersion + 1 } });
+    Assert.All(stale.GetProperty("window").GetProperty("blocks").EnumerateArray(), block =>
+        Assert.True(block.TryGetProperty("kind", out _)));
+    Assert.Equal(403, await page.SetSimpleTranscriptAsync(request with {
+      Command = 6, RequestId = Guid.NewGuid(), Session = Guid.NewGuid(), RetainedBlocks = retained
+    }, deadline.Token));
+
+    async Task<JsonElement> SnapshotAsync(TranscriptWatchRequest watch) {
+      watch = watch with { RequestId = Guid.NewGuid() };
+      Assert.True(watch.IsValid());
+      Assert.Equal(204, await page.SetSimpleTranscriptAsync(watch, deadline.Token));
+      return await ReadFrameAsync(page, "transcriptSnapshot", watch.RequestId, deadline.Token);
+    }
+  }
+
+  [Fact]
+  public void RetainedBlocksAreBoundedUniqueAndOnlyAllowedOnSimpleWatches() {
+    var block = new TranscriptBlockVersion("id", "stamp");
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, Guid.NewGuid(), Guid.NewGuid(),
+        TranscriptWatchTarget.Tail, Command: 1, RetainedBlocks: new(0, 1, [block]));
+    Assert.True(request.IsValid());
+    Assert.False((request with { Version = TranscriptWatchRequest.CurrentVersion }).IsValid());
+    Assert.False((request with { Session = default, RequestId = default, Target = null }).IsValid());
+    Assert.False((request with { RetainedBlocks = new(0, 1, [block, block]) }).IsValid());
+    Assert.False((request with { RetainedBlocks = new(0, 1, Enumerable.Range(0, 97)
+        .Select(index => block with { Id = index.ToString(System.Globalization.CultureInfo.InvariantCulture) }).ToArray()) }).IsValid());
+  }
+
+  [Fact]
   public async Task ReconciliationWitnessesFinalUpdateAndRetractsOldSourceWithoutReplay() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);

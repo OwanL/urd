@@ -11,6 +11,7 @@ namespace Urd.Core.TranscriptProjection;
 internal sealed class TranscriptMarkdownSlice : IDisposable {
   readonly MarkdownRenderData data;
   readonly int sourceOffset;
+  readonly CancellationToken cancellation;
   readonly AtomRange[] atoms;
   readonly ArrayBufferWriter<byte> scratch = new(1024);
   readonly Utf8JsonWriter writer;
@@ -20,6 +21,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   readonly List<TranscriptMarkdownValue> values = [];
   readonly List<PreparedValue> dependencies = [];
   readonly Dictionary<int, PreparedValue[]> prepared = [];
+  readonly Dictionary<string, string> rebuildValueKeys = new(ReferenceEqualityComparer.Instance);
   int bytes = TranscriptMarkdownFormatter.HeaderBytes;
   int textBytes;
   int lineBreaks;
@@ -27,9 +29,10 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   long lastAtom = -1;
   MarkdownSourceRange source = new(int.MaxValue, 0);
 
-  internal TranscriptMarkdownSlice(MarkdownRenderData data, int sourceOffset) {
+  internal TranscriptMarkdownSlice(MarkdownRenderData data, int sourceOffset, CancellationToken cancellation) {
     this.data = data;
     this.sourceOffset = sourceOffset;
+    this.cancellation = cancellation;
     atoms = IndexAtoms(data.Contexts, data.PriorContentContexts, data.FutureContentContexts);
     writer = new(scratch);
   }
@@ -108,7 +111,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
       if (!Reserve(value, TranscriptMarkdownJson.Default.TranscriptMarkdownValue)) return -1;
       values.Add(value);
       // Resumed fence metadata still references the original value records.
-      if (metadata.FragmentCount > 0 && (original.Kind != MarkdownElementKind.Code
+      if (metadata.Value.Key is not null && (original.Kind != MarkdownElementKind.Code
           || !data.PriorContentContexts.AsSpan().Contains(id))) dependencies.Add(metadata);
     }
     return local;
@@ -116,7 +119,8 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
 
   int Detail(MarkdownRenderContext context) => context.Kind switch {
     MarkdownElementKind.Heading => context.Level,
-    MarkdownElementKind.List when context.Ordered => int.Parse(data.Values[context.FirstValue].Text, CultureInfo.InvariantCulture),
+    MarkdownElementKind.List when context.Ordered => int.Parse(
+        data.RebuildValues?[context.FirstValue].Text ?? data.Values[context.FirstValue].Text, CultureInfo.InvariantCulture),
     MarkdownElementKind.Table when context.FirstChild >= 0 => data.Contexts[context.FirstChild].ChildCount,
     MarkdownElementKind.Cell => (int)context.Alignment,
     _ => 0
@@ -125,10 +129,17 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   PreparedValue[] Metadata(MarkdownRenderContext context) {
     if (context.ValueCount == 0 || context.Kind == MarkdownElementKind.List) return [];
     if (prepared.TryGetValue(context.Id, out var result)) return result;
-    var metadata = new List<PreparedValue>();
-    var end = context.FirstValue + context.ValueCount;
     var owner = Shift(context.Kind == MarkdownElementKind.Code
         ? new(context.Source.Start, context.Source.Start) : context.Source);
+    result = data.RebuildValues is { } raw ? PrepareRebuildValues(raw, context, owner) : PrepareFragments(context, owner);
+    if (prepared.Count == 256) prepared.Clear();
+    prepared.Add(context.Id, result);
+    return result;
+  }
+
+  PreparedValue[] PrepareFragments(MarkdownRenderContext context, MarkdownSourceRange owner) {
+    var metadata = new List<PreparedValue>();
+    var end = context.FirstValue + context.ValueCount;
     for (var start = context.FirstValue; start < end;) {
       var next = start + 1;
       while (next < end && data.Values[next].Part > 0) next++;
@@ -139,9 +150,39 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
           : new(new(0, kind, "", owner, Key(fragments)), start, fragments.Length));
       start = next;
     }
-    result = metadata.ToArray();
-    prepared.Add(context.Id, result);
-    return result;
+    return metadata.ToArray();
+  }
+
+  PreparedValue[] PrepareRebuildValues(MarkdownRebuildValue[] raw, MarkdownRenderContext context, MarkdownSourceRange owner) {
+    var metadata = new PreparedValue[context.ValueCount];
+    for (var part = 0; part < metadata.Length; part++) {
+      var index = context.FirstValue + part;
+      var (kind, value) = raw[index];
+      var external = value.Length > MarkdownParser.FragmentChars &&
+          value.Length > MarkdownParser.FragmentChars + MarkdownParser.FragmentLength(value, 0);
+      metadata[part] = external
+          ? new(new(0, kind, "", owner, RebuildValueKey(value)), index, 0, value)
+          : new(new(0, kind, value, owner), 0, 0);
+    }
+    return metadata;
+  }
+
+  string RebuildValueKey(string text) {
+    if (rebuildValueKeys.TryGetValue(text, out var key)) return key;
+    // Keep repeated definition lookups cheap without retaining a history-sized hash table.
+    if (rebuildValueKeys.Count == 32) rebuildValueKeys.Clear();
+    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+    Span<byte> buffer = stackalloc byte[MarkdownParser.FragmentChars * 3];
+    for (var offset = 0; offset < text.Length;) {
+      cancellation.ThrowIfCancellationRequested();
+      int length = MarkdownParser.FragmentLength(text, offset);
+      int bytesWritten = Encoding.UTF8.GetBytes(text.AsSpan(offset, length), buffer);
+      hash.AppendData(buffer[..bytesWritten]);
+      offset += length;
+    }
+    key = Convert.ToHexString(hash.GetHashAndReset());
+    rebuildValueKeys.Add(text, key);
+    return key;
   }
 
   static string JoinShortValue(ReadOnlySpan<MarkdownValueFragment> fragments) => fragments.Length == 1
@@ -223,7 +264,8 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
 
   internal readonly record struct State(int Contexts, int Text, int Values, int Dependencies, int Bytes,
       int TextBytes, int LineBreaks, long FirstAtom, long LastAtom, MarkdownSourceRange Source);
-  internal readonly record struct PreparedValue(TranscriptMarkdownValue Value, int FirstFragment, int FragmentCount);
+  internal readonly record struct PreparedValue(TranscriptMarkdownValue Value, int FirstFragment, int FragmentCount,
+      string? RebuildText = null);
   internal sealed record Payload(MarkdownSourceRange Source, TranscriptMarkdownGeometry Geometry,
       TranscriptMarkdownContext[] Contexts, TranscriptMarkdownText[] Text, TranscriptMarkdownValue[] Values,
       PreparedValue[] Dependencies);

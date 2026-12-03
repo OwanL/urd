@@ -37,6 +37,9 @@ public sealed record MarkdownTextPiece(
 public sealed record MarkdownValueFragment(
     MarkdownValueKind Kind, string Text, int Part, bool Continued);
 
+// Whole-message rebuilds can share a parser's immutable resolved strings.
+internal readonly record struct MarkdownRebuildValue(MarkdownValueKind Kind, string Text);
+
 public sealed record MarkdownPiecePage(
     Guid Generation, int From, int Next, bool HasMore,
     IReadOnlyList<MarkdownTextPiece> Pieces) {
@@ -55,6 +58,8 @@ public sealed record MarkdownContextDescriptorPage(
 internal sealed record MarkdownRenderData(
     int SourceUtf8Bytes, MarkdownTextPiece[] Pieces, MarkdownRenderContext[] Contexts, MarkdownValueFragment[] Values) {
   internal MarkdownReferenceInfo? References { get; init; }
+  // When present, context value ranges index raw values rather than fragments.
+  internal MarkdownRebuildValue[]? RebuildValues { get; init; }
   // Source-stable packing boundaries for independently replayable reference roots.
   internal IReadOnlySet<int>? ReferencePackingRoots { get; init; }
   // Checkpoint ancestors whose preceding atoms are deliberately absent.

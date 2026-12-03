@@ -53,11 +53,11 @@ internal sealed class TranscriptMessageProjection : IDisposable {
       return await formats.RunAsync(request, token => Format(sessionId, facts, identity, source, request, anchor, token),
           background, cancellation);
     } catch (TranscriptSettlementRebuildException) {
-      // The first job relinquishes the per-entry lane. This distinct request
-      // can join another exact rebuild but cannot promote it to foreground.
+      // The first job relinquishes the per-entry lane. An exact rebuild
+      // can join or outrank speculative work without using the foreground lane.
       return await formats.RunAsync(request with { RebuildSettlement = true },
           token => RebuildSettlement(sessionId, facts, identity, source, request, anchor, token),
-          background: true, cancellation);
+          background, cancellation);
     }
   }
 
@@ -184,16 +184,14 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     bool localImages = facts.From.Message.Role == MessageRole.Assistant;
     var window = new MessageWindowBuilder(Offset(anchor), limit);
     var publication = Begin(token);
-    if (!TranscriptMarkdownFormatter.TrySettle(TranscriptSourceAppend.Read(content, extent, cancellation),
-        identity, localImages, block => Add(TranscriptMarkdownFormatter.Stamp(block)), ApplyLayout, cancellation,
-        beginRevision: BeginRevision, deferUnprovedSettlement: token is null)) {
+    if (!TryBuildWithCheckpoints()) {
       if (token is null) throw new TranscriptSettlementRebuildException();
       // A partial cache generation never authorizes a read. Restart it before
       // replaying an extent whose dependencies the settler cannot prove.
       window = new(Offset(anchor), limit);
       publication = publication?.Restart();
       var source = TranscriptSourceAppend.ReadWhole(content, extent, cancellation);
-      foreach (var block in TranscriptMarkdownFormatter.Format(source, identity, localImages, cancellation: cancellation))
+      foreach (var block in TranscriptMarkdownFormatter.FormatRebuild(source, identity, localImages, cancellation))
         Add(block);
     }
     content.ValidateSourceExtent(extent);
@@ -207,6 +205,18 @@ internal sealed class TranscriptMessageProjection : IDisposable {
       return new(rebuilt.Blocks.Select(TranscriptMessageBlock.Encode).ToArray(), rebuilt.HasBefore, rebuilt.HasAfter);
     }
     return window.Finish();
+
+    bool TryBuildWithCheckpoints() {
+      try {
+        return TranscriptMarkdownFormatter.TrySettle(TranscriptSourceAppend.Read(content, extent, cancellation),
+            identity, localImages, block => Add(TranscriptMarkdownFormatter.Stamp(block)), ApplyLayout, cancellation,
+            beginRevision: BeginRevision, deferUnprovedSettlement: true);
+      } catch (TranscriptSettlementRebuildException) when (token is not null) {
+        // A speculative cache fill already owns the background lane, but still
+        // must not expand references inside the checkpoint attempt.
+        return false;
+      }
+    }
 
     void BeginRevision(TranscriptMarkdownTailRevision revision) {
       window.BeginRevision(revision, TranscriptMessageBlock.Encode);
@@ -258,7 +268,7 @@ internal sealed class TranscriptMessageProjection : IDisposable {
   private static TranscriptMessagePage ReplayForPublication(TranscriptCachePublication publication, string text,
       TranscriptMarkdownIdentity identity, TranscriptFormatRequest request, bool localImages, CancellationToken cancellation) {
     var window = new MessageWindowBuilder(request.Offset, request.Limit);
-    foreach (var block in TranscriptMarkdownFormatter.Format(text, identity, localImages, cancellation: cancellation)) {
+    foreach (var block in TranscriptMarkdownFormatter.FormatRebuild(text, identity, localImages, cancellation)) {
       var body = TranscriptMarkdownFormatter.Encode(block);
       window.Add(new(block, body.Length));
       publication.Add(block, body);

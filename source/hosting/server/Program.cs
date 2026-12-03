@@ -91,6 +91,7 @@ internal static class Program {
     ModelPriceCatalog? prices = null;
     SessionEventHub? eventHub = null;
     SessionMetricsPublisher? sessionMetrics = null;
+    TranscriptSyncPublisher? transcriptSync = null;
     MessageMarkdownService? markdown = null;
     WebApplication? app = null;
     LanHosting? lanHosting = null;
@@ -132,7 +133,9 @@ internal static class Program {
           (session, cancellation) => session.ReadMetricsAsync(cancellation), id => store.ReadUsage(id, detail: false),
           (id, failure) => errorLog.Write("session-metrics-read", new { session = id, error = failure.GetType().Name }));
       store.Usage.Changed += sessionMetrics.InvalidateUsage;
-      eventHub = new SessionEventHub(manager, sessionMetrics);
+      transcriptSync = new TranscriptSyncPublisher(store, manager,
+          (id, failure) => errorLog.Write("transcript-sync-read", new { session = id, error = failure.GetType().Name }));
+      eventHub = new SessionEventHub(manager, sessionMetrics, transcriptSync);
       // Initial local limits reuse the exercised workload; transient parser memory is separate.
       markdown = createMarkdown?.Invoke() ?? new MessageMarkdownService(new(
           Entries: 64, RetainedBytes: 384L * 1024 * 1024,
@@ -203,6 +206,7 @@ internal static class Program {
       store.Usage.Changed -= sessionMetrics.InvalidateUsage;
     Task drained = Task.WhenAll(manager?.ShutdownSessionsAsync(CancellationToken.None) ?? Task.CompletedTask,
         sessionMetrics?.DisposeAsync().AsTask() ?? Task.CompletedTask,
+        transcriptSync?.DisposeAsync().AsTask() ?? Task.CompletedTask,
         providers?.ShutdownAsync() ?? Task.CompletedTask,
         mcp?.ShutdownAsync() ?? Task.CompletedTask,
         prices?.DisposeAsync().AsTask() ?? Task.CompletedTask,

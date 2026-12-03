@@ -2,7 +2,8 @@ namespace Urd.Server;
 
 internal sealed record SessionSseEvent(string Name, Guid? Session, object Data, string? CoalesceKey = null);
 
-internal readonly record struct SessionSseRead(SessionSseEvent? Event, bool Closed, bool Heartbeat);
+internal readonly record struct SessionSseRead(SessionSseEvent? Event, bool Closed, bool Heartbeat,
+    TranscriptPageFrame? Transcript = null);
 
 // Coalesces live session updates and caps session-creation hints per page.
 internal sealed class SessionEventQueue {
@@ -13,6 +14,11 @@ internal sealed class SessionEventQueue {
   private const int MaxPendingEvents = MaxOpenSessions * 4 + MaxCreations + MaxDraftEvents;
   private readonly object gate = new();
   private readonly LinkedList<SessionSseEvent> pending = new();
+  private readonly Queue<TranscriptPageFrame> transcript = new();
+  private int transcriptBytes;
+  private bool preferTranscript;
+  private const int MaxTranscriptFrames = 32;
+  private const int MaxTranscriptBytes = 384 * 1024;
   private readonly Dictionary<EventKey, LinkedListNode<SessionSseEvent>> byKey = new();
   private TaskCompletionSource changed = NewSignal();
   private int pendingCreations;
@@ -58,6 +64,30 @@ internal sealed class SessionEventQueue {
     }
   }
 
+  internal bool EnqueueTranscript(Guid request, IReadOnlyList<TranscriptFrame> frames) {
+    lock (gate) {
+      int bytes = frames.Sum(frame => frame.Bytes);
+      if (closed || transcript.Count + frames.Count > MaxTranscriptFrames || transcriptBytes + bytes > MaxTranscriptBytes)
+        return false;
+      foreach (TranscriptFrame frame in frames)
+        transcript.Enqueue(new(request, frame));
+      transcriptBytes += bytes;
+      changed.TrySetResult();
+      changed = NewSignal();
+      return true;
+    }
+  }
+
+  // There is one projected request per page. Discard only that request's pending frames.
+  internal void RemoveTranscript(Guid request) {
+    lock (gate) {
+      if (transcript.TryPeek(out TranscriptPageFrame? first) && first.RequestId == request) {
+        transcript.Clear();
+        transcriptBytes = 0;
+      }
+    }
+  }
+
   internal void RemoveSessionUpdates(Guid sessionId) {
     lock (gate) {
       bool removed = false;
@@ -93,7 +123,13 @@ internal sealed class SessionEventQueue {
       lock (gate) {
         if (closed)
           return new(null, true, false);
+        if ((preferTranscript || pending.Count == 0) && transcript.TryDequeue(out TranscriptPageFrame? frame)) {
+          transcriptBytes -= frame.Frame.Bytes;
+          preferTranscript = false;
+          return new(null, false, false, frame);
+        }
         if (pending.First is { } first) {
+          preferTranscript = true;
           SessionSseEvent message = first.Value;
           byKey.Remove(new EventKey(message.Name, message.Session, message.CoalesceKey));
           pending.RemoveFirst();
@@ -124,6 +160,8 @@ internal sealed class SessionEventQueue {
       return;
     closed = true;
     pending.Clear();
+    transcript.Clear();
+    transcriptBytes = 0;
     byKey.Clear();
     pendingCreations = 0;
     pendingDraftEvents = 0;

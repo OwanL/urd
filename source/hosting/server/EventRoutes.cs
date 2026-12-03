@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.Json;
@@ -15,6 +17,8 @@ internal static class EventRoutes {
     routes.AddRouteExceptionFilter(RouteExceptionPolicy.MissingKey | RouteExceptionPolicy.StorageAndShutdown);
     routes.MapGet("", (Delegate)((HttpContext http) => StreamAsync(http, hub)));
     routes.MapPost("/{streamId:guid}", (HttpContext http, Guid streamId) => UpdateAsync(http, sessions, hub, streamId));
+    routes.MapPost("/{streamId:guid}/transcript", (HttpContext http, Guid streamId) =>
+        UpdateTranscriptAsync(http, hub, streamId));
     return routes;
   }
 
@@ -40,6 +44,8 @@ internal static class EventRoutes {
         if (next.Heartbeat) {
           await http.Response.WriteAsync(": heartbeat\n\n", http.RequestAborted);
           await http.Response.Body.FlushAsync(http.RequestAborted);
+        } else if (next.Transcript is { } transcript) {
+          await WriteTranscriptAsync(http, transcript);
         } else if (next.Event is { } message) {
           await WriteEventAsync(http, message.Name, message.Data, json);
         }
@@ -68,8 +74,39 @@ internal static class EventRoutes {
     if (!hub.TryGet(streamId, out SessionEventPage page))
       return Results.NotFound();
 
+    TranscriptWatchRequest? transcript = null;
+    if (update.Transcript.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)) {
+      JsonSerializerOptions json = http.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+      transcript = update.Transcript.Deserialize<TranscriptWatchRequest>(json);
+      if (transcript is null || !transcript.IsValid() || !update.Watched.Contains(transcript.Session))
+        return Results.BadRequest();
+    }
     await page.UpdateAsync(sessions, update.Open, update.Watched, http.RequestAborted, metrics);
-    return Results.NoContent();
+    return update.Transcript.ValueKind == JsonValueKind.Undefined ? Results.NoContent() : SetTranscript(page, transcript);
+  }
+
+  private static async Task<IResult> UpdateTranscriptAsync(HttpContext http, SessionEventHub hub, Guid streamId) {
+    if (streamId == Guid.Empty)
+      return Results.BadRequest();
+    if (!hub.TryGet(streamId, out SessionEventPage page))
+      return Results.NotFound();
+    TranscriptWatchRequest? request = await http.Request.ReadFromJsonAsync<TranscriptWatchRequest>(http.RequestAborted);
+    return request is not null && !request.IsValid() ? Results.BadRequest() : SetTranscript(page, request);
+  }
+
+  private static IResult SetTranscript(SessionEventPage page, TranscriptWatchRequest? request) =>
+      page.SetTranscript(request) ? Results.NoContent() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+  private static async Task WriteTranscriptAsync(HttpContext http, TranscriptPageFrame message) {
+    var writer = http.Response.BodyWriter;
+    BufferTranscript(writer, message);
+    await writer.FlushAsync(http.RequestAborted);
+  }
+
+  private static void BufferTranscript(IBufferWriter<byte> writer, TranscriptPageFrame message) {
+    writer.Write(Encoding.UTF8.GetBytes($"event: {message.Frame.Name}\ndata: "));
+    writer.Write(message.Frame.Body.AsSpan(0, message.Frame.Body.Length - 1));
+    writer.Write(Encoding.UTF8.GetBytes($",\"requestId\":\"{message.RequestId:D}\"}}\n\n"));
   }
 
   private static async Task WriteEventAsync(HttpContext http, string name, object data, JsonSerializerOptions json) {
@@ -82,5 +119,6 @@ internal static class EventRoutes {
       ids is not null && ids.Length <= SessionEventQueue.MaxOpenSessions
       && !ids.Contains(Guid.Empty) && ids.Distinct().Count() == ids.Length;
 
-  private sealed record SessionSetUpdate(Guid[]? Open, Guid[]? Watched, Guid[]? Metrics = null);
+  private sealed record SessionSetUpdate(Guid[]? Open, Guid[]? Watched, Guid[]? Metrics = null,
+      JsonElement Transcript = default);
 }

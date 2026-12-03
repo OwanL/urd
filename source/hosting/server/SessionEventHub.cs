@@ -8,13 +8,16 @@ internal sealed class SessionEventHub : IDisposable {
   private readonly object gate = new();
   private readonly SessionManager sessions;
   private readonly SessionMetricsPublisher? metrics;
+  private readonly TranscriptSyncPublisher? transcripts;
   private SessionSseEvent? downloading;
   private readonly Dictionary<Guid, SessionEventPage> pages = new();
   private bool disposed;
 
-  internal SessionEventHub(SessionManager sessions, SessionMetricsPublisher? metrics = null) {
+  internal SessionEventHub(SessionManager sessions, SessionMetricsPublisher? metrics = null,
+      TranscriptSyncPublisher? transcripts = null) {
     this.sessions = sessions;
     this.metrics = metrics;
+    this.transcripts = transcripts;
     sessions.Attention += OnAttention;
     sessions.SessionCreated += OnSessionCreated;
     sessions.PrimarySessionClosed += OnPrimarySessionClosed;
@@ -30,7 +33,7 @@ internal sealed class SessionEventHub : IDisposable {
         return false;
       }
 
-      page = new SessionEventPage(sessions.BootId, Remove, metrics);
+      page = new SessionEventPage(sessions.BootId, Remove, metrics, transcripts);
       pages.Add(page.Id, page);
       // Pages opened mid-download learn the still-active provisioning notice.
       if (downloading is { } replay)

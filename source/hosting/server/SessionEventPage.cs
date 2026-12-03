@@ -12,12 +12,16 @@ internal sealed class SessionEventPage : IDisposable {
   private readonly Guid boot;
   private readonly Action<SessionEventPage> remove;
   private readonly SessionMetricsPublisher? metricsPublisher;
+  private readonly TranscriptSyncPublisher? transcriptPublisher;
+  private TranscriptSyncPublisher.Watch? transcript;
   private bool disposed;
 
-  internal SessionEventPage(Guid boot, Action<SessionEventPage> remove, SessionMetricsPublisher? metricsPublisher = null) {
+  internal SessionEventPage(Guid boot, Action<SessionEventPage> remove, SessionMetricsPublisher? metricsPublisher = null,
+      TranscriptSyncPublisher? transcriptPublisher = null) {
     this.boot = boot;
     this.remove = remove;
     this.metricsPublisher = metricsPublisher;
+    this.transcriptPublisher = transcriptPublisher;
   }
 
   internal Guid Id { get; } = Guid.NewGuid();
@@ -120,6 +124,22 @@ internal sealed class SessionEventPage : IDisposable {
     }
   }
 
+  internal bool SetTranscript(TranscriptWatchRequest? request) {
+    lock (gate) {
+      if (disposed || queue.IsClosed)
+        throw new KeyNotFoundException("The event stream is closed.");
+      if (request is null) {
+        transcript?.Dispose();
+        transcript = null;
+        return true;
+      }
+      if (transcriptPublisher is null || !transcriptPublisher.TryWatch(queue, request, transcript, out var next))
+        return false;
+      transcript = next;
+      return true;
+    }
+  }
+
   internal Task<SessionSseRead> ReadNextAsync(CancellationToken cancellation) =>
       queue.ReadNextAsync(HeartbeatInterval, cancellation);
 
@@ -137,6 +157,8 @@ internal sealed class SessionEventPage : IDisposable {
       current = registrations.Values.ToArray();
       registrations.Clear();
       queue.Close();
+      transcript?.Dispose();
+      transcript = null;
     }
 
     MarkdownLeases.Close();

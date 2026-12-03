@@ -240,6 +240,10 @@ public abstract partial class SessionBase {
 
   public async Task<SessionSnapshot> ReadSnapshotAsync(CancellationToken cancellation = default) {
     using var _ = await sessionLock.AcquireAsync(cancellation);
+    return ReadSnapshotLocked();
+  }
+
+  private SessionSnapshot ReadSnapshotLocked() {
     SessionSnapshot snapshot = ReadCurrentSnapshot();
     bool locallyIdle = CanStartWork && CurrentExecution is null
         && snapshot.UnsettledExecutionId is null && !snapshot.AdmissionFenced && !snapshot.StopRequested;

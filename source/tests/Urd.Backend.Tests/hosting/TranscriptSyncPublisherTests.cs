@@ -1,0 +1,105 @@
+using System.Text.Json;
+using Urd.Backend.Tests.Support;
+using Urd.Core.Sessions;
+using Urd.Core.Storage;
+using Urd.Server;
+using Xunit;
+
+namespace Urd.Backend.Tests.Hosting;
+
+public sealed class TranscriptSyncPublisherTests {
+  [Fact]
+  public async Task HeartbeatRepairsSilentDurableAdvanceAndFencesRetractionReplay() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
+    PrimarySession session = await sessions.CreatePrimaryAsync();
+    var run = TranscriptWorkFixture.Begin(store, session.Id);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run), reply = Guid.NewGuid();
+    Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, "committed first", false)));
+
+    await using var publisher = new TranscriptSyncPublisher(store, sessions,
+        (_, error) => throw new InvalidOperationException("Unexpected transcript read failure.", error), TimeSpan.FromMilliseconds(100));
+    using var page = new SessionEventPage(sessions.BootId, _ => { }, transcriptPublisher: publisher);
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    var watch = new TranscriptWatchRequest(1, session.Id, Guid.NewGuid(), TranscriptWatchTarget.Tail);
+    Assert.True(page.SetTranscript(watch));
+    JsonElement initial = await ReadAsync("transcriptSnapshot");
+    long source = initial.GetProperty("window").GetProperty("state").GetProperty("positionVersion").GetInt64();
+    long sequence = initial.GetProperty("sequence").GetInt64();
+
+    // Deliberately write through storage directly so the publisher receives no live hint.
+    Assert.True(store.LlmResponses.Append(run, new(request, reply, 1, " and unannounced final", true)));
+    JsonElement progress = await ReadAsync("transcriptDelta");
+    Assert.Equal(sequence + 1, progress.GetProperty("sequence").GetInt64());
+    Assert.True(progress.GetProperty("window").GetProperty("state").GetProperty("positionVersion").GetInt64() > source);
+    Assert.Contains("unannounced final", progress.GetRawText(), StringComparison.Ordinal);
+    JsonElement heartbeat = await ReadAsync("transcriptHeartbeat");
+    Assert.Equal(progress.GetProperty("sequence").GetInt64(), heartbeat.GetProperty("sequence").GetInt64());
+
+    Assert.Equal((true, true), store.LlmResponses.DiscardProvisionalResponse(run, request));
+    Assert.True(store.LlmResponses.Append(run, new(request, Guid.NewGuid(), 0, "durable replacement", true)));
+    JsonElement retracted = await ReadAsync("transcriptReset");
+    Assert.Equal("historyChanged", retracted.GetProperty("reason").GetString());
+    Guid epoch = retracted.GetProperty("epoch").GetGuid();
+    Assert.NotEqual(initial.GetProperty("epoch").GetGuid(), epoch);
+    Assert.True(page.SetTranscript(watch with { RequestId = Guid.NewGuid(),
+      Resume = new(initial.GetProperty("epoch").GetGuid(), 0, sequence) }));
+    Assert.Equal("replayExpired", (await ReadAsync("transcriptReset")).GetProperty("reason").GetString());
+    Assert.True(page.SetTranscript(watch with { RequestId = Guid.NewGuid() }));
+    JsonElement replaced = await ReadAsync("transcriptSnapshot");
+    Assert.Equal(epoch, replaced.GetProperty("epoch").GetGuid());
+    Assert.Contains("durable replacement", replaced.GetRawText(), StringComparison.Ordinal);
+    Assert.DoesNotContain("unannounced final", replaced.GetRawText(), StringComparison.Ordinal);
+
+    async Task<JsonElement> ReadAsync(string name) {
+      while (true) {
+        var next = await page.ReadNextAsync(deadline.Token);
+        Assert.False(next.Closed);
+        TranscriptPageFrame frame = Assert.IsType<TranscriptPageFrame>(next.Transcript);
+        if (name != "transcriptReset")
+          Assert.NotEqual("transcriptReset", frame.Frame.Name);
+        if (frame.Frame.Name == name) {
+          using JsonDocument data = JsonDocument.Parse(frame.Frame.Body);
+          return data.RootElement.Clone();
+        }
+      }
+    }
+  }
+
+  [Fact]
+  public async Task SlowPageRejectsWholeBatchWithoutEvictingOrdinaryEventsOrReorderingFrames() {
+    var queue = new SessionEventQueue();
+    Guid id = Guid.NewGuid();
+    var small = new TranscriptFrame("transcriptSnapshot", [1]);
+    var large = new TranscriptFrame("transcriptDelta", new byte[TranscriptFrame.MaxBytes - TranscriptFrame.RequestEnvelopeBytes]);
+    Assert.True(queue.EnqueueTranscript(id, [small]));
+    Assert.True(queue.Enqueue(new("status", id, "idle")));
+    Assert.False(queue.EnqueueTranscript(id, Enumerable.Repeat(large, 9).ToArray()));
+    Assert.False(queue.IsClosed);
+    var status = await queue.ReadNextAsync(TimeSpan.Zero, CancellationToken.None);
+    var transcript = await queue.ReadNextAsync(TimeSpan.Zero, CancellationToken.None);
+    Assert.Equal("status", status.Event?.Name);
+    Assert.Same(small, transcript.Transcript?.Frame);
+    Assert.True((await queue.ReadNextAsync(TimeSpan.Zero, CancellationToken.None)).Heartbeat);
+  }
+
+  [Fact]
+  public void SharedReplayExpiresAsAUnitAndNeverCrossesAnEpochOrSession() {
+    var journal = new TranscriptReplayJournal(byteLimit: 1024, batchLimit: 2);
+    Guid session = Guid.NewGuid(), epoch = Guid.NewGuid();
+    var first = new TranscriptFrame("transcriptDelta", [1]);
+    var second = new TranscriptFrame("transcriptDelta", [2]);
+    var third = new TranscriptFrame("transcriptDelta", [3]);
+    var head = new TranscriptFrameCursor(session, epoch, 0, 3);
+    journal.Add(head with { Sequence = 1 }, [first]);
+    journal.Add(head with { Sequence = 2 }, [second]);
+    journal.Add(head, [third]);
+    Assert.Null(journal.Replay(head, new(epoch, 0, 0)));
+    Assert.Equal([second, third], Assert.IsType<TranscriptFrame[]>(journal.Replay(head, new(epoch, 0, 1))));
+    Assert.Null(journal.Replay(head, new(Guid.NewGuid(), 0, 1)));
+    Assert.Null(journal.Replay(head with { Session = Guid.NewGuid() }, new(epoch, 0, 1)));
+    journal.Remove(session);
+    Assert.Null(journal.Replay(head, new(epoch, 0, 2)));
+  }
+}

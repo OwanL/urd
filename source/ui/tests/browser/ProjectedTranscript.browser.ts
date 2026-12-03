@@ -109,7 +109,20 @@ void test(
       if (path.includes("/markdown/")) legacyReads.push(path);
     });
     const endCold = await recordTranscriptFrames(page);
-    await tab(page, id).click();
+    const [watch] = await Promise.all([
+      page.waitForRequest(
+        (request) =>
+          request.method() === "POST" &&
+          /\/api\/events\/[^/]+\/transcript$/.test(new URL(request.url()).pathname) &&
+          request.postDataJSON()?.session === id,
+      ),
+      tab(page, id).click(),
+    ]);
+    const height = watch.postDataJSON()?.viewportHeight;
+    assert.ok(
+      height > 0 && height < page.viewportSize()!.height,
+      "watch geometry should exclude the workspace strip and composer",
+    );
     await visibleTranscriptText(page, tailMarker);
     const firstArchive = (await endCold()).find(({ rows }) =>
       rows.some((row) => /Archive(?:d| paragraph)/.test(row.text)),

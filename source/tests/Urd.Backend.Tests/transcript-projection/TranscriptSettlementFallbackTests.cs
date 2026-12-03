@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 using Urd.Backend.Tests.Support;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
@@ -51,6 +52,75 @@ public sealed class TranscriptSettlementFallbackTests {
         actual[0].Identity).ToArray();
     Assert.All(actual, block => Assert.Equal(TranscriptMarkdownFormatter.Encode(oracle[block.Order]),
         TranscriptMarkdownFormatter.Encode(block)));
+  }
+
+  [Theory]
+  [InlineData(16 * 1024)]
+  [InlineData(32 * 1024)]
+  public async Task RepeatedReferencesInOneLineRebuildExactly(int size) {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    const string use = "[example][shared] ";
+    string suffix = "\n\n[shared]: https://example.test/" + new string('x', 2048) + "\n";
+    var builder = new StringBuilder(size + use.Length);
+    while (builder.Length < size - suffix.Length) builder.Append(use);
+    builder.Length = size - suffix.Length;
+    string source = builder.Append(suffix).ToString();
+    for (int offset = 0, index = 0; offset < source.Length; offset += 16 * 1024, index++) {
+      int length = Math.Min(16 * 1024, source.Length - offset);
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, index, source.Substring(offset, length),
+          offset + length == source.Length)));
+    }
+    var jobs = new ConcurrentQueue<bool>();
+    using var release = new ManualResetEventSlim();
+    var rebuildStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var projection = store.OpenTranscriptProjection((id, background, cancellation) => {
+      if (id != reply) return;
+      jobs.Enqueue(background);
+      if (background) {
+        rebuildStarted.TrySetResult();
+        release.Wait(cancellation);
+      }
+    });
+    var read = projection.ReadAsync(session, 0);
+    TranscriptBlockWindow window;
+    try {
+      var first = await Task.WhenAny(read, rebuildStarted.Task).WaitAsync(TimeSpan.FromSeconds(15));
+      if (first == read) await read; // Preserve a foreground failure instead of masking it as a timeout.
+      Assert.False(read.IsCompleted);
+    } finally {
+      release.Set();
+    }
+    window = await read.WaitAsync(TimeSpan.FromSeconds(15));
+    var actual = window.Blocks.Select(block => block.Markdown).OfType<TranscriptMarkdownBlock>()
+        .Where(block => block.Identity.MessageId == reply).ToArray();
+    Assert.Contains(false, jobs);
+    Assert.Contains(true, jobs);
+    AssertMatchesOracle(actual, source);
+    Assert.Contains(actual, block => block.Contexts.Any(context => context.Kind == MarkdownElementKind.Link));
+  }
+
+  [Fact]
+  public async Task ExactRebuildStillEnforcesDepthLimitOnCompleteSource() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    string source = string.Concat(Enumerable.Repeat("[example][missing] ", 700));
+    Assert.Throws<MarkdownAncestryLimitException>(() => MarkdownParser.ParseRebuild(source, true, CancellationToken.None));
+    Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, source, true)));
+    var jobs = new ConcurrentQueue<bool>();
+    await using var projection = store.OpenTranscriptProjection((id, background, _) => {
+      if (id == reply) jobs.Enqueue(background);
+    });
+    await Assert.ThrowsAsync<MarkdownAncestryLimitException>(() => projection.ReadAsync(session, 0));
+    Assert.Contains(true, jobs);
   }
 
   [Fact]

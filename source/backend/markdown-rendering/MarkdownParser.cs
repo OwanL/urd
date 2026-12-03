@@ -473,7 +473,7 @@ internal sealed class MarkdownParser {
   }
 
   static void CheckDepth(int depth) {
-    if (depth > MaximumDepth) throw new NotSupportedException("Markdown ancestry exceeds 128 levels.");
+    if (depth > MaximumDepth) throw new MarkdownAncestryLimitException();
   }
 
   static NotSupportedException Unsupported(MarkdownObject node) => new($"Unsupported Markdown node: {node.GetType().Name}.");

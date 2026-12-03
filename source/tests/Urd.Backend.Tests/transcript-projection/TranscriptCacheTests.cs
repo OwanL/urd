@@ -31,6 +31,34 @@ public sealed class TranscriptCacheTests {
   }
 
   [Fact]
+  public void ReadingAnOldPackDoesNotWriteUntilTheNextPublication() {
+    string directory = Path.Combine(Path.GetTempPath(), "urd-cache-test-" + Guid.NewGuid());
+    string path = Path.Combine(directory, "cache");
+    var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "revision");
+    try {
+      using var cache = new TranscriptCache(path, 1);
+      TranscriptCacheToken token = cache.BeginMessage(cache.Open(source))!;
+      Assert.True(cache.Publish(token, [Record(0)]));
+      Assert.True(cache.CompleteMessage(token, 1));
+      using var metadata = new SqliteConnection($"Data Source={path}.v1;Pooling=False");
+      metadata.Open();
+      using var access = metadata.CreateCommand();
+      access.CommandText = "UPDATE packs SET accessed=0";
+      Assert.Equal(1, access.ExecuteNonQuery());
+      access.CommandText = "SELECT accessed FROM packs ORDER BY id LIMIT 1";
+
+      Assert.Single(cache.Read(token, null, 1));
+      Assert.Equal(0L, access.ExecuteScalar());
+
+      TranscriptCacheToken next = cache.BeginMessage(cache.Open(source with { EntryId = Guid.NewGuid() }))!;
+      Assert.True(cache.Publish(next, [Record(0)]));
+      Assert.True(Assert.IsType<long>(access.ExecuteScalar()) > 0);
+    } finally {
+      Directory.Delete(directory, recursive: true);
+    }
+  }
+
+  [Fact]
   public void UpgradeRequiresOwnershipAndPrunesOnlyObsoleteCacheFiles() {
     string directory = Path.Combine(Path.GetTempPath(), "urd-cache-test-" + Guid.NewGuid());
     string path = Path.Combine(directory, "cache");

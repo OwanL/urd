@@ -9,6 +9,7 @@ namespace Urd.Server;
 internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewport = false,
     TranscriptSupportDescriptor? Support = null) {
   internal const int MaxBytes = 48 * 1024;
+  internal const int MaxParts = 16;
   // Covers the event line, data prefix, per-page request ID and terminating newlines.
   internal const int RequestEnvelopeBytes = 96;
   internal int Bytes => Body.Length + RequestEnvelopeBytes;
@@ -17,28 +18,34 @@ internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewpor
     Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
   };
 
-  internal static TranscriptFrame Notice(string name, TranscriptFrameCursor cursor, string? reason = null) =>
-      new(name, JsonSerializer.SerializeToUtf8Bytes(new TranscriptFrameData(cursor.Session, cursor.Epoch,
-          cursor.HistoryRevision, TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, Reason: reason), Json));
+  internal static TranscriptFrame Notice(string name, TranscriptFrameCursor cursor, string? reason = null,
+      int? formatter = null) => Encode(name, new(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
+          formatter ?? TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, Reason: reason));
 
-  internal static TranscriptFrame Invalidate(TranscriptFrameCursor cursor, Guid[] sessions) =>
+  internal static TranscriptFrame Invalidate(TranscriptFrameCursor cursor, Guid[] sessions, int? formatter = null) =>
       Encode("transcriptInvalidate", new(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
-          TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, InvalidatedSessions: sessions));
+          formatter ?? TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, InvalidatedSessions: sessions));
 
-  internal static TranscriptFrame Projection(TranscriptFrameCursor cursor, TranscriptProjectionError? error) =>
+  internal static TranscriptFrame Projection(TranscriptFrameCursor cursor, TranscriptProjectionError? error, int? formatter = null) =>
       Encode("transcriptProjection", new(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
-          TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, Projection: new(error?.Reason, error?.Retryable ?? false)));
+          formatter ?? TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, Projection: new(error?.Reason, error?.Retryable ?? false)));
 
-  internal static TranscriptFrame[] Batch(string name, TranscriptFrameCursor cursor,
+  internal static TranscriptFrameData BatchData(TranscriptFrameCursor cursor, int formatterVersion,
       TranscriptViewportUpdate? update, TranscriptControlFrame control, bool includeSnapshot,
       TranscriptSupportDescriptor? support = null) {
     var viewport = update?.Viewport;
-    var data = new TranscriptFrameData(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
-        TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, viewport?.Target,
+    return new(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
+        formatterVersion, cursor.Sequence, viewport?.Target,
         viewport?.Anchor, viewport?.BeforeCursor, viewport?.AfterCursor, 0, 1, update?.Window,
         includeSnapshot ? control.Snapshot : null, control.SnapshotVersion, control.QuestionsVersion,
         control.Status, control.Drafts, control.Metrics, control.PlacedInputIds, ReplaceRange: update?.ReplaceRange,
         Support: update is null ? null : support);
+  }
+
+  internal static TranscriptFrame[] Batch(string name, TranscriptFrameCursor cursor,
+      TranscriptViewportUpdate? update, TranscriptControlFrame control, bool includeSnapshot,
+      TranscriptSupportDescriptor? support = null) {
+    var data = BatchData(cursor, TranscriptMarkdownFormatter.RepresentationVersion, update, control, includeSnapshot, support);
     TranscriptFrame single = Encode(name, data);
     if (single.Bytes <= MaxBytes)
       return [single];
@@ -59,15 +66,15 @@ internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewpor
     AddParts(parts, control.Drafts, empty, (part, drafts) => part with { Drafts = drafts });
     TranscriptFrame[] frames = parts.Select((part, index) => Encode(name,
         part with { PartIndex = index, PartCount = parts.Count })).ToArray();
-    if (frames.Length > 16 || frames.Any(frame => frame.Bytes > MaxBytes))
+    if (frames.Length > MaxParts || frames.Any(frame => frame.Bytes > MaxBytes))
       throw new InvalidDataException("One transcript frame record exceeds the physical frame limit.");
     return frames;
   }
 
-  private static TranscriptFrame Encode(string name, TranscriptFrameData data) =>
+  internal static TranscriptFrame Encode(string name, TranscriptFrameData data) =>
       new(name, JsonSerializer.SerializeToUtf8Bytes(data, Json), data.Window is not null, data.Support);
 
-  private static TranscriptViewportPart? WithoutRecords(TranscriptViewportPart? window) =>
+  internal static TranscriptViewportPart? WithoutRecords(TranscriptViewportPart? window) =>
       window is null ? null : window with { Blocks = [], Rows = [] };
 
   private static void AddParts<T>(List<TranscriptFrameData> parts, IReadOnlyList<T> records,
@@ -104,7 +111,9 @@ internal sealed record TranscriptFrameData(Guid Session, Guid Epoch, long Histor
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptReplaceRange? ReplaceRange = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptProjectionFrame? Projection = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid[]? InvalidatedSessions = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptSupportDescriptor? Support = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptSupportDescriptor? Support = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? BaseSequence = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Watermark = null);
 
 internal sealed record TranscriptControlFrame(SessionSnapshot Snapshot, long SnapshotVersion, long QuestionsVersion,
     TranscriptStatusFrame Status, TranscriptDraftFrame[] Drafts, SessionMetricsUpdate Metrics,

@@ -1,0 +1,31 @@
+.projected-markdown [data-continues-before="true"] {
+  margin-top: 0;
+}
+.projected-markdown [data-continues-after="true"] {
+  margin-bottom: 0;
+}
+.projected-markdown li[data-continues-before="true"] {
+  list-style-type: none;
+}
+.projected-markdown pre[data-continues-before="true"] {
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  padding-top: 0;
+}
+.projected-markdown pre[data-continues-after="true"] {
+  border-bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-bottom: 0;
+}
+.projected-markdown .projected-markdown-image-alt {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -11,18 +11,19 @@ durable-data baseline: supported upgrades run on startup, preserve recoverabilit
 failure and never reset data. Browser-persisted UI state is separately versioned and
 incompatible state is discarded rather than migrated.
 
-## Transcript previews
+## Transcript preview
 
-Add `?transcript=simple` to try the opt-in transcript pilot. It formats whole messages on the
-server and streams bounded, independently renderable Markdown blocks. Very large replies may
-take longer to format; they do not switch to plain text. A tab switch keeps the displayed chat,
-its selected tab and composer aligned until the new viewport is ready. Send during the wait
-still goes to the displayed chat.
+The legacy Markdown workspace remains the default. Add `?transcript=simple` to try the opt-in
+v4 transcript pilot. It formats whole messages on the server and streams bounded, independently
+renderable Markdown blocks over v4 watches. Very large replies may take longer to format; they
+do not switch to plain text. A tab switch keeps the displayed chat, its selected tab and composer
+aligned until the new viewport is ready. Send during the wait still goes to the displayed chat.
 
-`?transcript=projected` still opens the earlier preview. Remove the parameter and reload to
-return to the default Markdown workspace. Both previews use the same durable history;
-render caches are disposable and reading position is local to the browser tab. Neither
-preview has passed desktop acceptance or replaced the default.
+The earlier v3 projected preview has been removed. `?transcript=projected` now falls back to
+the legacy default; reload tabs still running the old projected client. The pilot uses the same
+durable history and a separate disposable render cache; reading position is local to the browser tab. Quantitative
+qualification remains incomplete. Neither the pilot nor removal of v3 is acceptance of v4 or
+approval to replace the legacy default.
 
 ### Simplified desktop pilot
 

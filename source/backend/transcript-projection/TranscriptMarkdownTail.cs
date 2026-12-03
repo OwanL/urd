@@ -6,7 +6,8 @@ namespace Urd.Core.TranscriptProjection;
 // One instance consumes a single committed append-only source identity. The
 // caller serializes Apply and keeps any settled blocks it needs for publication.
 internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity, bool localImages = true,
-    bool stamp = true) {
+    bool stamp = true, bool deferReferenceRebuild = false) {
+  internal const int MaximumRetainedSourceBytes = 64 * 1024;
   static readonly Encoding Utf8 = new UTF8Encoding(false, true);
   readonly TranscriptMarkdownReferences references = new(identity, localImages, stamp);
   string source = "";
@@ -55,6 +56,17 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
         ?? html?.Parse(input, sourceOffset, extent, localImages, cancellation)
         ?? MarkdownParser.ParseProjection(input, localImages, cancellation);
     var dataOffset = syntheticBytes == 0 ? sourceOffset : 0;
+    bool tracksReferences = readRange is not null && syntheticBytes == 0 && paragraph is null && repair is null;
+    int barrier = input.Length;
+    int barrierOffset = syntheticBytes == 0 ? 0 : sourceOffset;
+    if (!complete || deferReferenceRebuild)
+      barrier = tracksReferences ? TranscriptMarkdownReferences.FindBarrier(input, data)
+          : TranscriptMarkdownReferenceGate.FindBarrier(input, data, barrierOffset);
+    // Storage reads ≤16 KiB chunks. Yield before slicing or repairing old
+    // dependents if this unproved suffix has outgrown the retained-source budget.
+    if (deferReferenceRebuild && barrier < input.Length
+        && Utf8.GetByteCount(input.AsSpan(barrier)) > MaximumRetainedSourceBytes)
+      throw new TranscriptReferenceRebuildException();
     var referenceRepairs = readRange is null ? null : references.Observe(data.References, readRange, ref formattedBytes, cancellation);
     int reflow = referenceRepairs?.Sum(item => item.Delta) ?? 0;
     if (reflow != 0) {
@@ -69,10 +81,6 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     var count = complete ? blocks.Length : 0;
     var retained = complete ? "" : input;
     if (!complete) {
-      bool tracksReferences = readRange is not null && syntheticBytes == 0 && paragraph is null && repair is null;
-      int barrierOffset = syntheticBytes == 0 ? 0 : sourceOffset;
-      var barrier = tracksReferences ? TranscriptMarkdownReferences.FindBarrier(input, data)
-          : TranscriptMarkdownReferenceGate.FindBarrier(input, data, barrierOffset);
       var cut = FindCut(input, data, dataOffset, blocks, barrier);
       int throughBytes = Utf8.GetByteCount(input.AsSpan(0, cut.Chars));
       if (cut.Count > 0 && (!tracksReferences || TranscriptMarkdownReferences.CanCommit(data, throughBytes))) {
@@ -90,6 +98,8 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
       }
     }
     var retainedBytes = ReferenceEquals(retained, input) ? extent - sourceOffset : Utf8.GetByteCount(retained);
+    if (deferReferenceRebuild && barrier < input.Length && retainedBytes > MaximumRetainedSourceBytes)
+      throw new TranscriptReferenceRebuildException();
     source = retained;
     sourceOffset = extent - retainedBytes;
     firstOrder = checked(firstOrder + count);

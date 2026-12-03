@@ -1,9 +1,13 @@
+using System.IO.Compression;
+
 namespace Urd.Core.TranscriptProjection.Cache;
 
 // At most one decoded pack is retained per builder. No intermediate pack authorizes a read.
 internal sealed class TranscriptCachePublication(TranscriptCache cache, TranscriptCacheToken token) {
+  // Flush early enough for the final record and Brotli overhead to fit in the pack.
+  private const int PackTarget = 224 * 1024;
   private readonly List<TranscriptCacheRecord> pending = [];
-  private int bytes;
+  private int worstCaseCompressedBytes;
   private int count;
   private bool failed;
 
@@ -13,8 +17,8 @@ internal sealed class TranscriptCachePublication(TranscriptCache cache, Transcri
     pending.Add(new(block.Id, block.Order, block.Source.Start, block.Source.End, block.ContentStamp, body,
         Anchorable: block.Kind == TranscriptMarkdownBlockKind.Markdown));
     count++;
-    bytes += body.Length;
-    if (bytes >= 128 * 1024)
+    worstCaseCompressedBytes += BrotliEncoder.GetMaxCompressedLength(body.Length);
+    if (worstCaseCompressedBytes >= PackTarget)
       Flush();
   }
 
@@ -26,7 +30,7 @@ internal sealed class TranscriptCachePublication(TranscriptCache cache, Transcri
   private bool Flush() {
     failed = pending.Count != 0 && !TranscriptMessageProjection.TryCache(() => cache.Publish(token, pending));
     pending.Clear();
-    bytes = 0;
+    worstCaseCompressedBytes = 0;
     return !failed;
   }
 }

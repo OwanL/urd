@@ -31,19 +31,25 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
       database.Scalar<long>(transaction, VersionSql, ("$session", state.SessionId), ("$revision", state.HistoryRevision));
 
   internal TranscriptPositionWindow Read(SqliteTransaction transaction, TranscriptPositionState state, long workVersion,
-      IReadOnlySet<Guid> openWork, double fraction, TranscriptPosition? exact = null) {
+      IReadOnlySet<Guid> openWork, double fraction, TranscriptPosition? exact = null,
+      int direction = 0, int pageSize = PageSize) {
     var index = new TranscriptFoldIndex(database, transaction, state);
-    Fold last = index.Last(workVersion);
+    Fold? last = workVersion == 0 ? null : index.Last(workVersion);
     var openings = new OpenTranscriptFolds(index.Open(openWork));
     state = state with {
-      EntryCount = state.EntryCount - last.RankRemovedThrough + openings.RankAdded,
-      TotalWeight = state.TotalWeight - last.WeightRemovedThrough + openings.WeightAdded
+      EntryCount = state.EntryCount - (last?.RankRemovedThrough ?? 0) + openings.RankAdded,
+      TotalWeight = state.TotalWeight - (last?.WeightRemovedThrough ?? 0) + openings.WeightAdded
     };
+    if (state.EntryCount == 0)
+      return new(state, null, [], false, false, [], workVersion);
     long target = exact is not null
         ? ProjectRank(exact.Rank, index.ThroughRawRank(exact.Rank), openings)
         : SeekWeight(transaction, state, index, openings, fraction);
-    long first = Math.Max(0, Math.Min(target - (PageSize / 2 - 1), state.EntryCount - PageSize));
-    int count = (int)Math.Min(PageSize, state.EntryCount - first);
+    target += direction;
+    if (target < 0 || target >= state.EntryCount)
+      throw new KeyNotFoundException("There is no transcript neighbor in that direction.");
+    long first = Math.Max(0, Math.Min(target - ((pageSize - 1) / 2), state.EntryCount - pageSize));
+    int count = (int)Math.Min(pageSize, state.EntryCount - first);
     PageRow[] selected = SelectPage(index, openings, first, count);
     var ordinals = new List<long>(count);
     List<TranscriptPosition> positions = database.Query(transaction, PagePositionsSql, row => {

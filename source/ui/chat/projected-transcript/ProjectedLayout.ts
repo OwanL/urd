@@ -166,14 +166,17 @@ export function growBlocks(
   range: BlockRange,
   direction: Direction,
   workBudget: number,
+  blockLimit = Infinity,
 ): BlockRange {
   let { start, end } = range;
   let work = 0;
-  while (direction === "before" ? start > 0 : end < items.length) {
+  let added = 0;
+  while (added < blockLimit && (direction === "before" ? start > 0 : end < items.length)) {
     const index = direction === "before" ? start - 1 : end;
     const cost = blockWork(items[index]!);
     if (work && work + cost > workBudget) break;
     work += cost;
+    added++;
     if (direction === "before") start--;
     else end++;
   }

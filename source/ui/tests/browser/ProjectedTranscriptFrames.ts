@@ -51,12 +51,20 @@ export async function visibleTranscriptText(page: Page, marker: string) {
   }
 }
 
-type VisibleRow = { id: string; text: string; top: number; titles: string[] };
+type VisibleRow = {
+  id: string;
+  block: string;
+  text: string;
+  top: number;
+  height: number;
+  titles: string[];
+};
 type FrameRecord = { positionVersion: string | null; rows: VisibleRow[] };
 
 // Sample the rows that actually intersect the live viewport, not staged candidates or overscan.
-export async function recordTranscriptFrames(page: Page) {
-  await page.evaluate((port) => {
+export async function recordTranscriptFrames(page: Page, options?: { recordMissing?: true }) {
+  const sampleOptions = { port: projectedPort, ...options };
+  await page.evaluate(({ port, recordMissing }) => {
     const state = { frames: [] as FrameRecord[], handle: 0 };
     (window as Window & { projectedTestFrames?: typeof state }).projectedTestFrames = state;
     const sample = () => {
@@ -77,8 +85,10 @@ export async function recordTranscriptFrames(page: Page) {
             return [
               {
                 id: row.dataset.projectedRow!,
+                block: row.dataset.projectedBlock!,
                 text: row.innerText,
                 top: rect.top - bounds.top,
+                height: rect.height,
                 titles: Array.from(row.querySelectorAll<HTMLElement>(".subagent-title"), (title) =>
                   title.innerText.trim(),
                 ),
@@ -86,11 +96,13 @@ export async function recordTranscriptFrames(page: Page) {
             ];
           }),
         });
+      } else if (recordMissing) {
+        state.frames.push({ positionVersion: null, rows: [] });
       }
       if (state.frames.length < 1_200) state.handle = requestAnimationFrame(sample);
     };
     sample();
-  }, projectedPort);
+  }, sampleOptions);
   return async () =>
     page.evaluate(() => {
       const scope = window as Window & {
@@ -101,6 +113,36 @@ export async function recordTranscriptFrames(page: Page) {
       delete scope.projectedTestFrames;
       return state.frames;
     });
+}
+
+export function assertStableRows(frames: FrameRecord[], committedVersion: number) {
+  const baseline = frames[0]?.rows;
+  assert.ok(baseline?.length && frames.length > 2, "expected readable rows across several frames");
+  assert.notEqual(
+    frames[0]?.positionVersion,
+    String(committedVersion),
+    "must sample before the commit",
+  );
+  assert.equal(
+    frames.at(-1)?.positionVersion,
+    String(committedVersion),
+    "must sample the applied commit",
+  );
+  const expectedRows = baseline.map(({ block, text }) => [block, text]);
+  for (const { rows, positionVersion } of frames.slice(1)) {
+    assert.deepEqual(
+      rows.map(({ block, text }) => [block, text]),
+      expectedRows,
+      `visible blocks changed at position version ${positionVersion}`,
+    );
+    for (const [index, row] of rows.entries()) {
+      const prior = baseline[index]!;
+      assert.ok(
+        Math.abs(row.top - prior.top) <= 1 && Math.abs(row.height - prior.height) <= 1,
+        `${row.block} shifted or resized at position version ${positionVersion}`,
+      );
+    }
+  }
 }
 
 export function assertStableAnchor(frames: FrameRecord[], marker: string) {

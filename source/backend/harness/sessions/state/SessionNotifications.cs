@@ -35,7 +35,8 @@ internal sealed class SessionNotifications(Guid sessionId) {
     var subscription = new SessionObserver(observer, watched, snapshotHints, () => observers.TryRemove(observerId, out _));
     lock (ToolDraftGate) {
       observers.TryAdd(observerId, subscription);
-      subscription.Notify(new SessionChange(sessionId, version, status, title, HasPendingUserQuestion: pendingUserQuestion, Pauses: pauses.Count == 0 ? null : pauses));
+      subscription.Notify(new SessionChange(sessionId, version, status, title, HasPendingUserQuestion: pendingUserQuestion,
+          QuestionsVersion: questionsVersion, Pauses: pauses.Count == 0 ? null : pauses));
       if (!watched)
         return subscription;
 
@@ -89,8 +90,9 @@ internal sealed class SessionNotifications(Guid sessionId) {
   // The session gate orders committed state; the draft gate additionally fences tool callbacks.
   internal (long SnapshotVersion, long QuestionsVersion, ToolDraftUpdate[] Drafts) ReadTranscriptSync() {
     lock (ToolDraftGate)
-      return (snapshotVersion, questionsVersion, drafts.Values.Select(value => value.ReadLatest?.Invoke() ?? value.Published)
-          .Where(draft => draft.State is "drafting" or "drafted").OrderBy(draft => draft.Order).ToArray());
+      // The viewport suppresses a promoted draft when its durable row arrives, not when formatting starts.
+      return (snapshotVersion, questionsVersion, drafts.Values.Where(value => value.Published.State != "discarded")
+          .Select(value => value.ReadLatest?.Invoke() ?? value.Published).OrderBy(draft => draft.Order).ToArray());
   }
 
   internal void ClearToolDrafts() {
@@ -151,8 +153,10 @@ internal sealed class SessionNotifications(Guid sessionId) {
     hasPendingUserQuestion = pendingUserQuestion;
     SessionChange? change = null;
     foreach (SessionObserver observer in observers.Values) {
-      if (metadataChanged)
-        observer.Notify(new SessionChange(sessionId, version, status, currentTitle, HasPendingUserQuestion: pendingUserQuestion, Pauses: pauses.Count == 0 ? null : pauses));
+      // An open primary tab still owns the question tray when its child is watched.
+      if (metadataChanged || (questionsChanged && !observer.Watched))
+        observer.Notify(new SessionChange(sessionId, version, status, currentTitle, HasPendingUserQuestion: pendingUserQuestion,
+            QuestionsVersion: questionsVersion, Pauses: pauses.Count == 0 ? null : pauses));
       if (observer.Watched || (observer.SnapshotHints && snapshotChanged))
         observer.Notify(change ??= ReadChange(tailExtent));
     }

@@ -13,6 +13,41 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class TranscriptSyncRoutesTests {
   [Fact]
+  public async Task CombinedRegistrationWatchesChildThroughWatchedPrimary() {
+    using var database = new TemporaryDatabase();
+    Guid root, other, child;
+    using (var store = UrdStore.Open(database.Path)) {
+      root = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+      other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+      child = store.Sessions.CreateSubagent(Guid.NewGuid(), root, "child").Id;
+      TranscriptWorkFixture.Append(store, child, 0).Settle(store);
+    }
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+    using var page = await Page.OpenAsync(server.Client);
+    Guid request = Guid.NewGuid();
+    using var missingWatched = await RequestAsync(server.Client, HttpMethod.Post, $"/api/events/{page.Stream}",
+        JsonContent.Create(new { open = new[] { root }, watched = Array.Empty<Guid>(), transcript = new {
+          version = 4, command = 1, session = child, root, requestId = request, target = new { kind = "tail" }
+        } }));
+    Assert.Equal(HttpStatusCode.BadRequest, missingWatched.StatusCode);
+    using var wrongRoot = await RequestAsync(server.Client, HttpMethod.Post, $"/api/events/{page.Stream}",
+        JsonContent.Create(new { open = new[] { other }, watched = new[] { other }, transcript = new {
+          version = 4, command = 1, session = child, root = other, requestId = request, target = new { kind = "tail" }
+        } }));
+    Assert.Equal(HttpStatusCode.Forbidden, wrongRoot.StatusCode);
+    request = Guid.NewGuid();
+    using var opened = await RequestAsync(server.Client, HttpMethod.Post, $"/api/events/{page.Stream}",
+        JsonContent.Create(new { open = new[] { root }, watched = new[] { root }, transcript = new {
+          version = 4, command = 2, session = child, root, requestId = request, target = new { kind = "tail" }
+        } }));
+    Assert.Equal(HttpStatusCode.NoContent, opened.StatusCode);
+    var snapshot = Assert.Single(await page.BatchAsync("transcriptSnapshot", request));
+    Assert.Equal(child, snapshot.GetProperty("session").GetGuid());
+    Assert.Contains("answer", snapshot.GetRawText(), StringComparison.Ordinal);
+  }
+
+  [Fact]
   public async Task CommandsAreStreamScopedAndReconnectStartsASeparateBoard() {
     using var database = new TemporaryDatabase();
     await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database),

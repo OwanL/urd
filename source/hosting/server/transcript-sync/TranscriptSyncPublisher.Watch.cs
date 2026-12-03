@@ -16,7 +16,8 @@ internal sealed partial class TranscriptSyncPublisher {
     }
   }
 
-  private async Task ProjectWatchAsync(Watch watch, PrimarySession session, Run run, TranscriptSyncSource source) {
+  private async Task ProjectWatchAsync(Watch watch, SessionBase? session, SessionSnapshot? retained,
+      bool sessionChanged, Run run, TranscriptSyncSource source) {
     var chat = watch.Chat;
     var last = watch.Latest;
     var cursor = last?.Cursor ?? new(chat.Session, watch.Epoch, source.HistoryRevision, 0);
@@ -65,14 +66,16 @@ internal sealed partial class TranscriptSyncPublisher {
         }
         viewport = result.Viewport with { Target = watch.Target };
       }
-      var control = await ReadControlAsync(session, source, last, run,
-          readSnapshot: run.Reconcile || (viewport is not null && last?.EntryCount != viewport.Window.State.EntryCount),
+      var control = await ReadControlAsync(chat.Session, session, retained, source, last, run,
+          readSnapshot: sessionChanged || run.Reconcile || (viewport is not null && last?.EntryCount != viewport.Window.State.EntryCount),
           run.Cancellation.Token);
       if (control.Snapshot.HistoryRevision != source.HistoryRevision) {
         Retry(chat, run);
         return;
       }
       Publish(watch, run, cursor, source, last, viewport, control, readVersion);
+    } catch (KeyNotFoundException) when (session is { IsClosed: true } && watch.Request.Root is not null) {
+      Retry(chat, run);
     } catch (Exception error) when ((error is InvalidOperationException or KeyNotFoundException or HistoryRevisionConflictException)
         && !SourceMatches(chat.Session, source)) {
       Retry(chat, run);

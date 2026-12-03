@@ -164,6 +164,37 @@ public sealed class SessionEventRoutesTests {
   }
 
   [Fact]
+  public async Task OpenTabGetsQuestionChangesWhileItsTranscriptIsNotWatched() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
+    PrimarySession root = await sessions.CreatePrimaryAsync();
+    using var page = new SessionEventPage(sessions.BootId, _ => { });
+    using var deadline = new CancellationTokenSource(TestTimeout);
+    await page.UpdateAsync(sessions, [root.Id], [], deadline.Token);
+    Assert.Equal("browser", (await page.ReadNextAsync(deadline.Token)).Event?.Name);
+    Assert.Equal(0, await ReadQuestionsVersion(false));
+
+    Task<string> first = root.AskUserAsync("First question", null, [], false, deadline.Token);
+    long firstVersion = await ReadQuestionsVersion(true);
+    Task<string> second = root.AskUserAsync("Second question", null, [], false, deadline.Token);
+    Assert.True(await ReadQuestionsVersion(true) > firstVersion);
+
+    foreach (PendingUserQuestion question in await root.ReadUserQuestionsAsync(deadline.Token))
+      Assert.True(await root.AnswerUserQuestionAsync(question.Id, "answer", deadline.Token));
+    Assert.Equal("answer", await first);
+    Assert.Equal("answer", await second);
+
+    async Task<long> ReadQuestionsVersion(bool pending) {
+      var message = (await page.ReadNextAsync(deadline.Token)).Event;
+      Assert.Equal("status", message?.Name);
+      JsonElement data = JsonSerializer.SerializeToElement(message!.Data, json);
+      Assert.Equal(pending, data.GetProperty("hasPendingUserQuestion").GetBoolean());
+      return data.GetProperty("questionsVersion").GetInt64();
+    }
+  }
+
+  [Fact]
   public async Task WatchedSessionReplaysLatestToolDraft() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);

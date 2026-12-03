@@ -64,7 +64,7 @@ internal sealed class SessionEventPage : IDisposable {
         }
       }
 
-      if (watch is { ClearsWatch: false } && opened.GetValueOrDefault(watch.Session) is null)
+      if (watch is { ClearsWatch: false } && opened.GetValueOrDefault(watch.Root ?? watch.Session) is null)
         return StatusCodes.Status403Forbidden;
       var refresh = new List<(PrimarySession? Session, Registration Registration)>();
       var watchedIds = watched.ToHashSet();
@@ -73,9 +73,12 @@ internal sealed class SessionEventPage : IDisposable {
         if (disposed || queue.IsClosed)
           throw new KeyNotFoundException("The event stream is closed.");
 
-        if (transcript is not null && opened.GetValueOrDefault(transcript.Request.Session) is null) {
+        if (transcript is not null && opened.GetValueOrDefault(transcript.Request.Root ?? transcript.Request.Session) is null) {
           transcript.Dispose();
           transcript = null;
+        } else if (transcript is not null) {
+          transcriptPublisher!.RetainRegisteredBoards(transcript,
+              opened.Where(item => item.Value is not null).Select(item => item.Key).ToHashSet());
         }
         foreach ((Guid sessionId, Registration registration) in registrations.ToArray()) {
           if (!opened.ContainsKey(sessionId) || registration.Watched != watchedIds.Contains(sessionId)
@@ -129,7 +132,7 @@ internal sealed class SessionEventPage : IDisposable {
         Dispose();
         throw;
       }
-      return watch is null ? StatusCodes.Status204NoContent : SetTranscript(watch);
+      return watch is null ? StatusCodes.Status204NoContent : await SetTranscriptAsyncCore(watch, cancellation);
     } finally {
       updateGate.Release();
     }
@@ -138,14 +141,20 @@ internal sealed class SessionEventPage : IDisposable {
   internal async Task<int> SetTranscriptAsync(TranscriptWatchRequest request, CancellationToken cancellation) {
     await updateGate.WaitAsync(cancellation);
     try {
-      return BeginTranscriptCommand(request) ? SetTranscript(request) : StatusCodes.Status409Conflict;
+      return BeginTranscriptCommand(request) ? await SetTranscriptAsyncCore(request, cancellation) : StatusCodes.Status409Conflict;
     } finally {
       updateGate.Release();
     }
   }
 
-  // The registration gate orders dedicated and combined requests, including clear commands.
-  private int SetTranscript(TranscriptWatchRequest request) {
+  // updateGate keeps registrations stable while durable child lineage is checked.
+  private async Task<int> SetTranscriptAsyncCore(TranscriptWatchRequest request, CancellationToken cancellation) {
+    if (!request.ClearsWatch && !await AuthorizeTranscriptAsync(request.Session, request.Root, cancellation))
+      return StatusCodes.Status403Forbidden;
+    var retained = new List<TranscriptRetainedBoard>();
+    foreach (var board in request.RetainedBoards ?? [])
+      if (await AuthorizeTranscriptAsync(board.Session, board.Root, cancellation))
+        retained.Add(board);
     lock (gate) {
       if (disposed || queue.IsClosed)
         throw new KeyNotFoundException("The event stream is closed.");
@@ -154,17 +163,24 @@ internal sealed class SessionEventPage : IDisposable {
         transcript = null;
         return StatusCodes.Status204NoContent;
       }
-      if (registrations.GetValueOrDefault(request.Session)?.Primary is null)
-        return StatusCodes.Status403Forbidden;
-      var retained = request.RetainedBoards
-          ?.Where(board => registrations.GetValueOrDefault(board.Session)?.Primary is not null).ToArray();
       if (transcriptPublisher is null
-          || !transcriptPublisher.TryWatch(queue, request with { RetainedBoards = retained }, transcript, out var next))
+          || !transcriptPublisher.TryWatch(queue, request with { RetainedBoards = retained.ToArray() }, transcript, out var next))
         return StatusCodes.Status503ServiceUnavailable;
       transcript = next;
       transcriptRequest = request.RequestId;
       return StatusCodes.Status204NoContent;
     }
+  }
+
+  private async Task<bool> AuthorizeTranscriptAsync(Guid session, Guid? root, CancellationToken cancellation) {
+    lock (gate) {
+      if (disposed || queue.IsClosed)
+        throw new KeyNotFoundException("The event stream is closed.");
+      if (registrations.GetValueOrDefault(root ?? session)?.Primary is null)
+        return false;
+    }
+    return root is null || (transcriptPublisher is not null
+        && await transcriptPublisher.IsChildAsync(root.Value, session, cancellation));
   }
 
   // Even a refused newer command supersedes older commands still in flight.
@@ -224,7 +240,8 @@ internal sealed class SessionEventPage : IDisposable {
         var message = new SessionSseEvent("status", change.SessionId,
             new {
               session = change.SessionId, boot, version = change.Version, status, title = change.Title,
-              hasPendingUserQuestion = change.HasPendingUserQuestion, pauses = change.Pauses
+              hasPendingUserQuestion = change.HasPendingUserQuestion, questionsVersion = change.QuestionsVersion,
+              pauses = change.Pauses
             });
         registration.LiveTabStatus = !registration.Watched && status != "unavailable" ? message : null;
         queue.Enqueue(message);

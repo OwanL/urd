@@ -186,7 +186,8 @@ internal sealed partial class SnapshotReader {
         CanContinue: ReadCanContinue(transaction, sessionId, historyRevision),
         Title: database.Scalar<string?>(transaction, PrepassTitleSql, ("$session", sessionId)),
         Pruning: ReadPruningStatuses(transaction, sessionId), PendingResponse: pendingResponse,
-        QueuedInputExecutionId: queuedInputExecution);
+        QueuedInputExecutionId: queuedInputExecution,
+        QueuedInputLlmSelection: ReadLatestSelection(transaction, sessionId, queuedInputExecution));
   }
 
   private long ReadHistoryRevision(SqliteTransaction transaction, Guid sessionId) =>

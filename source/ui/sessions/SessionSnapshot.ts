@@ -98,6 +98,7 @@ export interface SessionSnapshot {
   readonly compactionUnavailableReason?: string | null;
   readonly unsettledExecutionId: string | null;
   readonly queuedInputExecutionId?: string | null;
+  readonly queuedInputLlmSelection?: LlmSelection | null;
   readonly isCompacting?: boolean;
   readonly isWaitingForBackgroundTools?: boolean;
   readonly backgroundTools?: BackgroundTools | null;

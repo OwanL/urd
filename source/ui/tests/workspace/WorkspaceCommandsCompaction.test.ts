@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import type { CompactionReceipt } from "../../sessions/inputs/Compaction.ts";
 import { compactionStatus } from "../../chat/ChatCommands.ts";
 import { editDraft } from "../../chat/ChatState.ts";
@@ -7,6 +8,7 @@ import {
   sessionId,
   firstExecutionId,
   snapshot,
+  selection,
   fixture,
   commands,
   compactionReceipt,
@@ -156,34 +158,44 @@ void test("acknowledged queued compaction allows steering but prevents duplicate
 
 void test("manual compaction admits Send only after its snapshot confirms it", async () => {
   const workspace = fixture();
-  let sends = 0;
+  const submitted: UserMessageSubmission["llmSelection"][] = [];
+  const chosen = { ...selection, modelId: "next-model", reasoningEffort: "low" };
   let operationId = "";
   const coordinator = commands(workspace.access, {
     ...emptyClient(async (_id, submission) => {
-      sends++;
+      submitted.push(submission.llmSelection);
       return receipt(submission);
     }),
     startCompaction: async (_id, submission) => {
+      assert.deepEqual(submission.llmSelection, selection);
       operationId = submission.operationId;
       return compactionReceipt(operationId, null);
     },
   });
   await coordinator.compact(sessionId, snapshot(), true);
   await coordinator.send(sessionId, snapshot(), false, true);
-  assert.equal(sends, 0);
+  assert.deepEqual(submitted, []);
+  workspace.access.updateChat(sessionId, (chat) => ({ ...chat, selection: chosen }));
   const active = snapshot({
     unsettledExecutionId: operationId,
     manualCompactionId: operationId,
     isCompacting: true,
   });
   await coordinator.send(sessionId, active, true, true);
-  assert.equal(sends, 1);
-  const queued = { ...active, queuedInputExecutionId: firstExecutionId };
+  assert.deepEqual(submitted, [chosen]);
+  const queued = {
+    ...active,
+    queuedInputExecutionId: firstExecutionId,
+    queuedInputLlmSelection: chosen,
+  };
   coordinator.observeSnapshot(queued, firstExecutionId);
   assert.equal(workspace.read().chats[sessionId]?.knownExecutionId, firstExecutionId);
-  workspace.access.updateChat(sessionId, (chat) => editDraft(chat, "next prompt"));
+  workspace.access.updateChat(sessionId, (chat) => ({
+    ...editDraft(chat, "next prompt"),
+    selection,
+  }));
   await coordinator.send(sessionId, queued, true, true);
-  assert.equal(sends, 2);
+  assert.deepEqual(submitted, [chosen, chosen]);
 });
 
 void test("queued compaction is not reconciled until it leaves the server queue", async () => {

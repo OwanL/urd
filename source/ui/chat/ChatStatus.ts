@@ -2,7 +2,7 @@ import type { LlmSelection } from "../providers/LlmSelection.ts";
 import { sameContextModel } from "../providers/LlmSelection.ts";
 import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import { submissionTextError } from "../sessions/inputs/UserMessageSubmission.ts";
-import { idleChatSelection, type ChatState } from "./ChatState.ts";
+import { messageSelection, usesSavedMessageSelection, type ChatState } from "./ChatState.ts";
 import type { ChatStopState } from "./ChatCommands.ts";
 
 export type ChatExecutionStatus =
@@ -48,8 +48,9 @@ export function deriveChatStatus(
   const active = Boolean(snapshot?.unsettledExecutionId && !snapshot.admissionFenced);
   const pausedId = pausedExecutionId(snapshot);
   const stopId = stop?.pending ? stop.executionId : undefined;
+  const useSavedSelection = usesSavedMessageSelection(snapshot, active);
   const selectionLocked = Boolean(
-    active ||
+    useSavedSelection ||
     chat.pending ||
     chat.pendingContinuation ||
     chat.messageEdit?.submission ||
@@ -62,9 +63,7 @@ export function deriveChatStatus(
   const selection =
     chat.pending?.original.llmSelection ??
     chat.pendingContinuation?.original.llmSelection ??
-    (active
-      ? (snapshot?.latestLlmSelection ?? null)
-      : idleChatSelection(chat, snapshot, defaultSelection));
+    messageSelection(chat, snapshot, defaultSelection, useSavedSelection);
   // Catalog misses alone do not establish that a saved connection is unavailable.
   const providerUnavailable =
     selection !== null && availableProviderIds?.has(selection.connection.id) === false;
@@ -85,7 +84,7 @@ export function deriveChatStatus(
     !snapshot.admissionFenced &&
     !snapshot.stopRequested &&
     !stopId &&
-    ((active && !pausedId) || !providerUnavailable) &&
+    ((useSavedSelection && !pausedId) || !providerUnavailable) &&
     (!chat.knownExecutionId ||
       snapshot.unsettledExecutionId === chat.knownExecutionId ||
       snapshot.queuedInputExecutionId === chat.knownExecutionId ||
@@ -103,6 +102,7 @@ export function deriveChatStatus(
   const continuationAvailable = Boolean(
     snapshot?.canContinue === true && (pausedId ?? snapshot.lastSettlement?.executionId),
   );
+  const continueSelection = pausedId ? snapshot?.latestLlmSelection : selection;
   const canContinue = Boolean(
     ready &&
     canPersist &&
@@ -111,8 +111,8 @@ export function deriveChatStatus(
     (!snapshot.unsettledExecutionId || pausedId !== null) &&
     !snapshot.admissionFenced &&
     !snapshot.stopRequested &&
-    selection &&
-    !providerUnavailable &&
+    continueSelection &&
+    availableProviderIds?.has(continueSelection.connection.id) !== false &&
     !chat.pending &&
     !chat.pendingContinuation &&
     !chat.messageEdit &&

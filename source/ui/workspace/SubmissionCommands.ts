@@ -8,6 +8,8 @@ import {
   beginContinuation,
   beginSubmission,
   idleChatSelection,
+  messageSelection,
+  usesSavedMessageSelection,
 } from "../chat/ChatState.ts";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import { submissionTextError } from "../sessions/inputs/UserMessageSubmission.ts";
@@ -74,10 +76,8 @@ export class SubmissionCommands {
     )
       return;
     const latest = this.access.read().chats[id];
-    const selection =
-      active || pausedExecutionId(snapshot)
-        ? snapshot.latestLlmSelection
-        : idleChatSelection(latest, snapshot, defaultSelection);
+    const useSavedSelection = usesSavedMessageSelection(snapshot, active);
+    const selection = messageSelection(latest, snapshot, defaultSelection, useSavedSelection);
     if (
       !latest ||
       latest.pending ||
@@ -103,7 +103,7 @@ export class SubmissionCommands {
     const persisted = this.access.updateChat(
       id,
       (previous) => beginSubmission(previous, original),
-      active ? undefined : selection,
+      useSavedSelection ? undefined : selection,
     );
     if (!persisted) {
       this.access.updateChat(id, (previous) =>

@@ -430,23 +430,56 @@ void test("compaction accepts queued input while preserving execution gates", ()
     true,
   );
   assert.equal(compacting.executionStatus, "compacting");
+  assert.equal(compacting.selectionLocked, true);
+  assert.equal(compacting.selection, latestSelection);
   assert.equal(compacting.canSend, true);
   assert.equal(compacting.canResendNotSent, true);
   assert.equal(compacting.canContinue, false);
+});
 
-  const manual = deriveChatStatus(
-    { ...chat, knownExecutionId: otherExecutionId },
-    snapshot({
-      unsettledExecutionId: executionId,
-      isCompacting: true,
+void test("manual compaction allows a new selection until a queued run binds it", () => {
+  const chosen = { ...selection, modelId: "next-model", reasoningEffort: "low" };
+  const nextChat = { ...chat, selection: chosen };
+  const manual = snapshot({
+    unsettledExecutionId: executionId,
+    manualCompactionId: executionId,
+    isCompacting: true,
+  });
+  const unqueued = deriveChatStatus(nextChat, manual, undefined, true, true);
+  assert.equal(unqueued.selectionLocked, false);
+  assert.equal(unqueued.selection, chosen);
+  assert.equal(unqueued.canSend, true);
+  assert.equal(unqueued.canContinue, false);
+
+  const unavailable = deriveChatStatus(
+    nextChat,
+    manual,
+    undefined,
+    true,
+    true,
+    false,
+    null,
+    new Set(),
+  );
+  assert.equal(unavailable.selectedProviderUnavailable, true);
+  assert.equal(unavailable.canSend, false);
+
+  const queued = deriveChatStatus(
+    nextChat,
+    {
+      ...manual,
       queuedInputExecutionId: otherExecutionId,
-    }),
+      queuedInputLlmSelection: { ...chosen, reasoningEffort: "medium" },
+    },
     undefined,
     true,
     true,
   );
-  assert.equal(manual.canSend, true);
-  assert.equal(manual.canContinue, false);
+  assert.equal(queued.selectionLocked, true);
+  assert.equal(queued.selection?.modelId, "next-model");
+  assert.equal(queued.selection?.reasoningEffort, "medium");
+  assert.equal(queued.canSend, true);
+  assert.equal(queued.canContinue, false);
 });
 
 void test("a chat that needs recovery shows only the recovery state", () => {

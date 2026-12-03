@@ -23,7 +23,7 @@ import type { ResponseStatusContext } from "./prepass/PrepassRows.tsx";
 import { unanchoredPrepass, uniqueModelNames } from "./prepass/PrepassPresentation.ts";
 import { compactionBlocksSend, compactionStatus } from "./ChatCommands.ts";
 import type { ChatCommands, ChatStopState } from "./ChatCommands.ts";
-import type { ChatState } from "./ChatState.ts";
+import { isRunningManualCompaction, type ChatState } from "./ChatState.ts";
 import type { ModelOptionsState } from "../providers/models/useModelOptions.ts";
 import { selectModelOption } from "../providers/models/ModelOptions.ts";
 import {
@@ -331,6 +331,8 @@ export function Chat({
     !compactionPending,
   );
   const selection = state.selection;
+  const manualCompaction = state.active && isRunningManualCompaction(snapshot);
+  const contextSelection = manualCompaction ? (snapshot?.latestLlmSelection ?? null) : selection;
   const hasComposerImages = chat.draftImages.length > 0 || composerUploads.images.length > 0;
   const imageBlocked = hasComposerImages && selection?.supportsImages === false;
   const tooManyImages = chat.draftImages.length > maxUserImages;
@@ -577,11 +579,11 @@ export function Chat({
         indicators={
           <SessionIndicators
             contextUsage={
-              sameContextModel(selection, snapshot?.latestLlmSelection ?? null)
+              sameContextModel(contextSelection, snapshot?.latestLlmSelection ?? null)
                 ? (snapshot?.contextUsage ?? null)
                 : null
             }
-            contextWindow={selection?.contextWindow ?? null}
+            contextWindow={contextSelection?.contextWindow ?? null}
             compaction={{
               canCompact,
               status: currentCompactionStatus,
@@ -657,6 +659,7 @@ export function Chat({
         }
         continuationAvailable={state.continuationAvailable}
         working={Boolean(snapshot?.unsettledExecutionId) && !paused}
+        manualCompaction={manualCompaction}
         stopping={state.executionStatus === "stopping"}
         canStop={canStop}
         executionId={paused ? null : (snapshot?.unsettledExecutionId ?? chat.knownExecutionId)}

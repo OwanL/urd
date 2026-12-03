@@ -1,6 +1,6 @@
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { MessageEditDraft } from "../sessions/inputs/MessageEdit.ts";
-import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
+import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
 import type {
   ContinuationReceipt,
@@ -74,6 +74,34 @@ export function idleChatSelection(
   defaultSelection: LlmSelection | null,
 ): LlmSelection | null {
   return chat?.selection ?? snapshot?.latestLlmSelection ?? defaultSelection;
+}
+
+export function isRunningManualCompaction(snapshot: SessionSnapshot | null): boolean {
+  return Boolean(
+    snapshot?.manualCompactionId &&
+    snapshot.manualCompactionId === snapshot.unsettledExecutionId &&
+    !pausedExecutionId(snapshot),
+  );
+}
+
+export function usesSavedMessageSelection(
+  snapshot: SessionSnapshot | null,
+  active: boolean,
+): boolean {
+  return (
+    active && (!isRunningManualCompaction(snapshot) || Boolean(snapshot?.queuedInputExecutionId))
+  );
+}
+
+export function messageSelection(
+  chat: ChatState | undefined,
+  snapshot: SessionSnapshot | null,
+  defaultSelection: LlmSelection | null,
+  useSavedSelection: boolean,
+): LlmSelection | null {
+  if (!useSavedSelection) return idleChatSelection(chat, snapshot, defaultSelection);
+  if (snapshot?.queuedInputExecutionId) return snapshot.queuedInputLlmSelection ?? null;
+  return snapshot?.latestLlmSelection ?? null;
 }
 
 export function newChat(selection: LlmSelection | null): ChatState {

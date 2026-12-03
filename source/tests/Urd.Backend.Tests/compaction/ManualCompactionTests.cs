@@ -140,7 +140,8 @@ public sealed class ManualCompactionTests {
   [InlineData(true)]
   public async Task QueuedPromptWaitsForManualCompactionToSettle(bool summaryFails) {
     using var database = new TemporaryDatabase();
-    LlmSelection selection = Selection with { ContextWindow = 200_000 };
+    LlmSelection selection = Selection with { ContextWindow = 200_000, ModelId = "compaction-model", ReasoningEffort = "low" };
+    LlmSelection nextSelection = selection with { ModelId = "next-model", ReasoningEffort = "high" };
     var entered = Signal();
     var release = Signal();
     var cleanupEntered = Signal();
@@ -186,8 +187,9 @@ public sealed class ManualCompactionTests {
       SessionSnapshot running = await session.ReadSnapshotAsync();
       Assert.Null(running.QueuedCompactionId);
       Assert.Equal(request.OperationId, running.ManualCompactionId);
+      Assert.Null(running.QueuedInputLlmSelection);
 
-      var first = new UserMessageSubmission(Guid.NewGuid(), running.HistoryRevision, "first queued prompt", selection);
+      var first = new UserMessageSubmission(Guid.NewGuid(), running.HistoryRevision, "first queued prompt", nextSelection);
       var removed = first with { SubmissionId = Guid.NewGuid(), Text = "removed prompt" };
       var last = first with { SubmissionId = Guid.NewGuid(), Text = "last queued prompt" };
       UserMessageReceipt accepted = await session.SubmitUserMessageAsync(first);
@@ -197,11 +199,17 @@ public sealed class ManualCompactionTests {
       Assert.Equal(accepted, await session.SubmitUserMessageAsync(first));
       Assert.Equal(nextExecution, (await session.SubmitUserMessageAsync(removed)).ExecutionId);
       Assert.Equal(nextExecution, (await session.SubmitUserMessageAsync(last)).ExecutionId);
+      UserMessageReceipt locked = await session.SubmitUserMessageAsync(first with {
+        SubmissionId = Guid.NewGuid(), Text = "different selection", LlmSelection = selection
+      });
+      Assert.Equal(MessageRefusalReason.SelectionLocked, locked.RefusalReason);
       Assert.False(await session.RemovePendingInputAsync(request.OperationId, removed.SubmissionId));
       Assert.True(await session.RemovePendingInputAsync(nextExecution, removed.SubmissionId));
       SessionSnapshot withQueue = await session.ReadSnapshotAsync();
       Assert.Equal(request.OperationId, withQueue.UnsettledExecutionId);
       Assert.Equal(nextExecution, withQueue.QueuedInputExecutionId);
+      Assert.Equal(selection, withQueue.LatestLlmSelection);
+      Assert.Equal(nextSelection, withQueue.QueuedInputLlmSelection);
       Assert.Equal(new[] { first.SubmissionId, last.SubmissionId }, withQueue.PendingInputs.Select(input => input.SubmissionId));
       Assert.DoesNotContain(client.Requests.SelectMany(messages => messages), message => message.Text == first.Text);
 
@@ -219,6 +227,10 @@ public sealed class ManualCompactionTests {
       Assert.Equal(summaryFails, continuation.Any(text => text?.StartsWith("ancient-turn: ", StringComparison.Ordinal) == true));
       Assert.DoesNotContain("removed prompt", continuation);
       Assert.Equal(new[] { first.Text, last.Text }, continuation[^2..]);
+      Assert.Equal(selection.ModelId, client.Options[3]!.ModelId);
+      Assert.Equal(ReasoningEffort.Low, client.Options[3]!.Reasoning!.Effort);
+      Assert.Equal(nextSelection.ModelId, client.Options[^1]!.ModelId);
+      Assert.Equal(ReasoningEffort.High, client.Options[^1]!.Reasoning!.Effort);
       Assert.Equal(accepted, await session.ReadUserMessageReceiptAsync(first.SubmissionId));
     } finally {
       release.TrySetResult();

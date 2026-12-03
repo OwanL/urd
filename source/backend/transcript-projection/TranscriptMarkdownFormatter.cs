@@ -26,6 +26,11 @@ internal static class TranscriptMarkdownFormatter {
       bool localImages, CancellationToken cancellation) =>
     SliceData(MarkdownParser.ParseRebuild(source, localImages, cancellation), identity, 0, 0, cancellation).Select(Stamp);
 
+  internal static IEnumerable<TranscriptMarkdownBlock> FormatSimplified(string source, TranscriptMarkdownIdentity identity,
+      bool localImages, CancellationToken cancellation) =>
+    SliceData(MarkdownParser.ParseRebuild(source, localImages, cancellation, boundedAttributes: true), identity,
+        0, 0, cancellation).Select(Stamp);
+
   internal static TranscriptStoredMarkdownWindow ReadStored(string source, TranscriptMarkdownIdentity identity,
       int? sourceUtf8Offset, int limit, bool localImages = true, CancellationToken cancellation = default) {
     ArgumentNullException.ThrowIfNull(source);

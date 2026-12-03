@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Markdig;
 using Markdig.Extensions.Tables;
 using Markdig.Helpers;
@@ -11,6 +12,8 @@ namespace Urd.Core.MarkdownRendering;
 internal sealed class MarkdownParser {
   internal const int FragmentChars = 128;
   const int MaximumDepth = 128;
+  const int MaximumLinkBytes = 2048;
+  const int MaximumOtherAttributeBytes = 768;
   // Markdig pipelines own parser instances. Isolate them per calling thread so
   // concurrent scheduler lanes never share mutable extension/parser state.
   [ThreadStatic] static MarkdownPipeline? pipeline;
@@ -19,6 +22,7 @@ internal sealed class MarkdownParser {
   readonly string parserSource;
   readonly bool localImages;
   readonly bool projection;
+  readonly bool boundedAttributes;
   readonly CancellationToken cancellation;
   readonly MarkdownSourceMap sourceMap;
   readonly List<MarkdownContextDraft> contexts = [];
@@ -27,7 +31,8 @@ internal sealed class MarkdownParser {
   readonly List<MarkdownRebuildValue>? rebuildValues;
 
   MarkdownParser(string source, string parserSource, bool localImages, bool projection, bool rebuild,
-      CancellationToken cancellation) {
+      bool boundedAttributes, CancellationToken cancellation) {
+    this.boundedAttributes = boundedAttributes;
     this.source = source;
     this.parserSource = parserSource;
     this.localImages = localImages;
@@ -60,11 +65,12 @@ internal sealed class MarkdownParser {
 
   // The oracle already knows all definitions. It needs neither a dependency
   // index nor one detached copy of a long resolved value for every use.
-  internal static MarkdownRenderData ParseRebuild(string source, bool localImages, CancellationToken cancellation) {
+  internal static MarkdownRenderData ParseRebuild(string source, bool localImages, CancellationToken cancellation,
+      bool boundedAttributes = false) {
     cancellation.ThrowIfCancellationRequested();
     var parserSource = source.Replace('\0', '\uFFFD');
     return ExtractData(source, parserSource, ParseDocument(parserSource), localImages, projection: true,
-        rebuild: true, cancellation: cancellation);
+        rebuild: true, cancellation: cancellation, boundedAttributes: boundedAttributes);
   }
 
   internal static IEnumerable<MarkdownImageTarget> ReadImageTargets(string source) =>
@@ -95,9 +101,10 @@ internal sealed class MarkdownParser {
   }
 
   static MarkdownRenderData ExtractData(string source, string parserSource, MarkdownDocument document, bool localImages,
-      bool projection, MarkdownReferenceSyntax? references = null, bool rebuild = false, CancellationToken cancellation = default) {
+      bool projection, MarkdownReferenceSyntax? references = null, bool rebuild = false, bool boundedAttributes = false,
+      CancellationToken cancellation = default) {
     cancellation.ThrowIfCancellationRequested();
-    var parser = new MarkdownParser(source, parserSource, localImages, projection, rebuild, cancellation);
+    var parser = new MarkdownParser(source, parserSource, localImages, projection, rebuild, boundedAttributes, cancellation);
     var root = parser.AddContext(MarkdownElementKind.Document, -1, new(0, source.Length));
     parser.ParseBlocks(document, root, 0);
     parser.FinishContext(root);
@@ -293,6 +300,8 @@ internal sealed class MarkdownParser {
       case LinkInline link when link.IsImage:
         if (localImages && ImageTarget(link) is { } image)
           ParseImage(link, image, parent, range);
+        else if (boundedAttributes && link.Url is { Length: > MarkdownImageTarget.MaximumDestinationLength })
+          ParseImage(link, null, parent, range);
         else
           AddLiteralSource(parent, range);
         break;
@@ -335,9 +344,9 @@ internal sealed class MarkdownParser {
     return containing;
   }
 
-  void ParseImage(LinkInline link, MarkdownImageTarget image, int parent, MarkdownSourceRange range) {
+  void ParseImage(LinkInline link, MarkdownImageTarget? image, int parent, MarkdownSourceRange range) {
     var id = AddContext(MarkdownElementKind.Image, parent, range);
-    AddValueFragments(MarkdownValueKind.ImageKey, image.Key, id);
+    if (image is not null) AddValueFragments(MarkdownValueKind.ImageKey, image.Key, id);
     var alt = string.Concat(link.Descendants().Select(node => node switch {
       LiteralInline literal => literal.Content.ToString(),
       HtmlEntityInline entity => entity.Transcoded.ToString(),
@@ -392,6 +401,7 @@ internal sealed class MarkdownParser {
   void FinishContext(int id) => contexts[id] = contexts[id] with { PieceCount = pieces.Count - contexts[id].FirstPiece };
 
   void AddValueFragments(MarkdownValueKind kind, string text, int id) {
+    if (boundedAttributes && !FitsAttribute(kind, text)) return;
     if (rebuildValues is not null) {
       rebuildValues.Add(new(kind, text));
       contexts[id] = contexts[id] with { ValueCount = rebuildValues.Count - contexts[id].FirstValue };
@@ -405,6 +415,14 @@ internal sealed class MarkdownParser {
       offset += length;
     }
     contexts[id] = contexts[id] with { ValueCount = values.Count - contexts[id].FirstValue };
+  }
+
+  static bool FitsAttribute(MarkdownValueKind kind, string text) {
+    if (kind is MarkdownValueKind.OrderedStart or MarkdownValueKind.ImageKey) return true;
+    int limit = kind == MarkdownValueKind.Destination ? MaximumLinkBytes : MaximumOtherAttributeBytes;
+    // JSON may escape any UTF-16 unit to six ASCII bytes. Cheap for short
+    // values; measure rather than truncating attributes near the limit.
+    return text.Length <= limit / 6 || (text.Length <= limit && JsonEncodedText.Encode(text).EncodedUtf8Bytes.Length <= limit);
   }
 
   void AddTextPieces(string text, int parent, MarkdownTextKind kind, MarkdownSourceRange range, bool allowExact = true) {
@@ -469,7 +487,7 @@ internal sealed class MarkdownParser {
     var frozen = new MarkdownRenderContext[contexts.Count];
     for (var index = 0; index < frozen.Length; index++)
       frozen[index] = contexts[index].Freeze(index, sourceMap);
-    return new(sourceMap.Length, pieces.ToArray(), frozen, values.ToArray()) { RebuildValues = rebuildValues?.ToArray() };
+    return new(sourceMap.Length, pieces.ToArray(), frozen, values.ToArray()) { RebuildValues = rebuildValues?.ToArray(), InlineAttributes = boundedAttributes };
   }
 
   static void CheckDepth(int depth) {

@@ -60,6 +60,7 @@ internal sealed record MarkdownRenderData(
   internal MarkdownReferenceInfo? References { get; init; }
   // When present, context value ranges index raw values rather than fragments.
   internal MarkdownRebuildValue[]? RebuildValues { get; init; }
+  internal bool InlineAttributes { get; init; }
   // Source-stable packing boundaries for independently replayable reference roots.
   internal IReadOnlySet<int>? ReferencePackingRoots { get; init; }
   // Checkpoint ancestors whose preceding atoms are deliberately absent.

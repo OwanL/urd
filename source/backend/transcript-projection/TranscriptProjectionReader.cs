@@ -14,6 +14,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   private readonly TranscriptProjectionStorage storage;
   private readonly TranscriptMessageProjection messages;
   private readonly TranscriptExactProjection exact;
+  private readonly Lazy<TranscriptSimplifiedMessages> simplified;
   private readonly TranscriptFormatScheduler formats = new();
   private readonly Lock lifetime = new();
   private readonly CancellationTokenSource stopping = new();
@@ -21,13 +22,20 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   private readonly Channel<TranscriptProjectionNotice> changes;
   private readonly Task warming;
   private int sweepCache;
+  private int warmLegacy;
   private int readers;
   private bool disposed;
 
   internal TranscriptProjectionReader(UrdStore store, TranscriptProjectionStorage storage, string cachePath,
-      Action<Guid, bool, CancellationToken>? beforeFormatting, ITranscriptExactRebuild? exactRebuild) {
+      Action<Guid, bool, CancellationToken>? beforeFormatting, ITranscriptExactRebuild? exactRebuild, bool warmLegacy) {
     this.store = store;
     this.storage = storage;
+    this.warmLegacy = warmLegacy ? 1 : 0;
+    simplified = new(() => {
+      var reader = new TranscriptSimplifiedMessages(store.Content, cachePath + ".simple", beforeFormatting);
+      reader.ReadChanged += completion => SimplifiedReadChanged?.Invoke(completion);
+      return reader;
+    });
     exact = new(store.Content, cachePath + ".exact", exactRebuild);
     messages = new(store.Content, cachePath, formats, exact, beforeFormatting);
     changes = Channel.CreateBounded<TranscriptProjectionNotice>(
@@ -52,6 +60,17 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
 
   internal long ExactReadVersion => exact.Queue.Version;
 
+  internal event Action<TranscriptExactCompletion>? SimplifiedReadChanged;
+
+  internal long SimplifiedReadVersion => simplified.IsValueCreated ? simplified.Value.ReadVersion : 0;
+
+  internal void EnableLegacyWarming() => Volatile.Write(ref warmLegacy, 1);
+
+  internal Task<TranscriptWindowResult> ReadSimplifiedWindowAsync(Guid sessionId, long revision,
+      TranscriptProjectionTarget target, TranscriptFoldOptions folds, TranscriptReadTiming? timing,
+      int maximumBlocks, CancellationToken cancellation, bool retry = false) =>
+      ReadProjectedAsync(sessionId, revision, target, folds, timing, maximumBlocks, retry, simplified: true, cancellation);
+
   // Existing shadow/checkpoint callers require immediate coverage and do not
   // manage deferrals. They must never wait for or synthesize exact output.
   internal async Task<TranscriptBlockWindow> ReadAsync(Guid sessionId, long revision,
@@ -68,11 +87,16 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
 
   internal Task<TranscriptWindowResult> ReadWindowAsync(Guid sessionId, long revision,
       TranscriptSourceAnchor? anchor = null, bool retryExact = false, CancellationToken cancellation = default) =>
-      ReadWindowAsync(sessionId, revision, anchor, null, null, null, WindowBlocks, retryExact, cancellation);
+      ReadWindowAsync(sessionId, revision, anchor, null, null, null, WindowBlocks, retryExact, simplified: false, cancellation);
 
   internal Task<TranscriptWindowResult> ReadWindowAsync(Guid sessionId, long revision,
       TranscriptProjectionTarget target, TranscriptFoldOptions folds, TranscriptReadTiming? timing,
-      int maximumBlocks, CancellationToken cancellation, bool retryExact = false) {
+      int maximumBlocks, CancellationToken cancellation, bool retryExact = false) =>
+      ReadProjectedAsync(sessionId, revision, target, folds, timing, maximumBlocks, retryExact, simplified: false, cancellation);
+
+  private Task<TranscriptWindowResult> ReadProjectedAsync(Guid sessionId, long revision,
+      TranscriptProjectionTarget target, TranscriptFoldOptions folds, TranscriptReadTiming? timing,
+      int maximumBlocks, bool retry, bool simplified, CancellationToken cancellation) {
     ArgumentNullException.ThrowIfNull(target);
     ArgumentNullException.ThrowIfNull(folds);
     ArgumentNullException.ThrowIfNull(folds.OpenExecutions);
@@ -83,12 +107,12 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
         || (target.Kind == TranscriptProjectionTargetKind.Neighbor ? target.Direction is not (-1 or 1) : target.Direction != 0))
       throw new ArgumentException("The projected target is invalid.", nameof(target));
     return ReadWindowAsync(sessionId, revision, target.Anchor, target,
-        new TranscriptFoldOptions(folds.OpenExecutions.ToHashSet()), timing, maximumBlocks, retryExact, cancellation);
+        new TranscriptFoldOptions(folds.OpenExecutions.ToHashSet()), timing, maximumBlocks, retry, simplified, cancellation);
   }
 
   private async Task<TranscriptWindowResult> ReadWindowAsync(Guid sessionId, long revision,
       TranscriptSourceAnchor? anchor, TranscriptProjectionTarget? target, TranscriptFoldOptions? folds,
-      TranscriptReadTiming? timing, int maximumBlocks, bool retryExact, CancellationToken cancellation) {
+      TranscriptReadTiming? timing, int maximumBlocks, bool retryExact, bool simplified, CancellationToken cancellation) {
     if (sessionId == Guid.Empty)
       throw new ArgumentException("A transcript window requires a session identity.", nameof(sessionId));
     ArgumentOutOfRangeException.ThrowIfNegative(revision);
@@ -104,7 +128,9 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     }
     try {
       using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, stopping.Token);
-      return await BuildWindowAsync(sessionId, revision, anchor, target, folds, timing, maximumBlocks, retryExact, linked.Token);
+      using var admission = simplified ? await this.simplified.Value.AdmitAsync(linked.Token) : null;
+      return await BuildWindowAsync(sessionId, revision, anchor, target, folds, timing, maximumBlocks, retryExact,
+          simplified ? this.simplified.Value : null, linked.Token);
     } finally {
       lock (lifetime) {
         if (--readers == 0 && disposed)
@@ -117,7 +143,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   // admit formatter work; no viewport can hold a reader-wide permit while it waits.
   private async Task<TranscriptWindowResult> BuildWindowAsync(Guid sessionId, long revision,
       TranscriptSourceAnchor? anchor, TranscriptProjectionTarget? projectionTarget, TranscriptFoldOptions? folds,
-      TranscriptReadTiming? timing, int maximumBlocks, bool retryExact, CancellationToken cancellation) {
+      TranscriptReadTiming? timing, int maximumBlocks, bool retryExact, TranscriptSimplifiedMessages? simple, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     long started = timing is null ? 0 : Stopwatch.GetTimestamp();
     int neighbors = maximumBlocks;
@@ -130,7 +156,8 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     var window = new TranscriptWindowBuilder(maximumBlocks, WindowBytes);
     Dictionary<long, (TranscriptExactKey Source, TranscriptSupportDisk? Disk)>? supportSources = null;
     List<TranscriptExactKey>? exactKeys = null;
-    using var viewport = plan.Entries.Count == 0 ? null : formats.PrioritizeViewport();
+    bool prefixPending = false;
+    using var viewport = plan.Entries.Count == 0 || simple is not null ? null : formats.PrioritizeViewport();
     if (plan.Entries.Count != 0) {
       TranscriptProjectionEntry target = plan.Entries[plan.Target];
       // Position weight includes a fixed row allowance in addition to the committed UTF-8 bytes.
@@ -167,6 +194,8 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     if (supportFailure is not null)
       return supportFailure;
     var result = window.Finish(plan, images, support);
+    if (simple is not null)
+      result = result with { FormatterVersion = TranscriptSimplifiedMessages.RepresentationVersion, ProjectionPending = prefixPending };
     if (timing is not null) timing.StorageMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     return new TranscriptWindowResult.Ready(result);
 
@@ -180,13 +209,15 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
 
     async Task<TranscriptWindowResult?> AddEntryAsync(TranscriptProjectionEntry row, TranscriptSourceAnchor? position,
         Action<TranscriptProjectedEntry> add) {
-      var read = await ReadEntryAsync(sessionId, row, position, timing, retryExact, cancellation);
+      var read = await ReadEntryAsync(sessionId, row, position, timing, retryExact, simple, cancellation);
       if (read.Pending is { } pending)
         return pending;
-      if (read.ExactKey is { } key)
+      if (read.ExactKey is { } key) {
         (exactKeys ??= []).Add(key);
+        prefixPending |= key.AllowAppend;
+      }
       var page = read.Page!;
-      if (row.Entry.Text is { } facts && page.Blocks.Any(piece => piece.Block.Values.Any(value => value.Key is not null))) {
+      if (simple is null && row.Entry.Text is { } facts && page.Blocks.Any(piece => piece.Block.Values.Any(value => value.Key is not null))) {
         var source = read.ExactKey ?? new(sessionId, new(row.Entry.Entry.EntryId, facts.From.Message.MessageId, row.Ordinal), facts);
         (supportSources ??= new()).Add(row.Ordinal, (source, page.SupportDisk));
       }
@@ -242,27 +273,36 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   }
 
   private async Task<TranscriptMessageRead> ReadEntryAsync(Guid sessionId, TranscriptProjectionEntry row,
-      TranscriptSourceAnchor? anchor, TranscriptReadTiming? timing, bool retryExact, CancellationToken cancellation) {
+      TranscriptSourceAnchor? anchor, TranscriptReadTiming? timing, bool retryExact, TranscriptSimplifiedMessages? simple,
+      CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     if (row.Collapsed || row.Entry.Text is null)
       return new(new([], false, false));
     if (timing is null)
-      return await messages.ReadAsync(sessionId, row, anchor, WindowBlocks, cancellation, retryExact: retryExact);
+      return await ReadAsync();
     timing.EntryCount++;
     long started = Stopwatch.GetTimestamp();
-    var pending = messages.ReadAsync(sessionId, row, anchor, WindowBlocks, cancellation, retryExact: retryExact);
+    var pending = ReadAsync();
     timing.CacheMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     started = Stopwatch.GetTimestamp();
     var result = await pending;
     timing.FormatterMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     return result;
+
+    Task<TranscriptMessageRead> ReadAsync() => simple is null
+        ? messages.ReadAsync(sessionId, row, anchor, WindowBlocks, cancellation, retryExact: retryExact)
+        : simple.ReadAsync(sessionId, row, anchor, WindowBlocks, retryExact, cancellation);
   }
 
   // Commit observers enqueue only bounded keys and never wait for formatting, SQLite or compression.
   private void Observe(TranscriptProjectionNotice notice) {
-    if (notice.Invalidate || notice.Closed)
+    if (notice.Invalidate || notice.Closed) {
       exact.Queue.Retract(notice.SessionId);
-    changes.Writer.TryWrite(notice);
+      if (simplified.IsValueCreated)
+        simplified.Value.Retract(notice.SessionId);
+    }
+    if (Volatile.Read(ref warmLegacy) != 0)
+      changes.Writer.TryWrite(notice);
   }
 
   private async Task WarmAsync() {
@@ -350,6 +390,8 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
       } finally {
         try {
           await exact.DisposeAsync();
+          if (simplified.IsValueCreated)
+            await simplified.Value.DisposeAsync();
         } finally {
           try {
             messages.Dispose();

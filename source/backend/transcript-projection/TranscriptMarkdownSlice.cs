@@ -162,7 +162,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     for (var part = 0; part < metadata.Length; part++) {
       var index = context.FirstValue + part;
       var (kind, value) = raw[index];
-      var external = value.Length > MarkdownParser.FragmentChars &&
+      var external = !data.InlineAttributes && value.Length > MarkdownParser.FragmentChars &&
           value.Length > MarkdownParser.FragmentChars + MarkdownParser.FragmentLength(value, 0);
       metadata[part] = external
           ? new(new(0, kind, "", owner, RebuildValueKey(value)), index, 0, value)

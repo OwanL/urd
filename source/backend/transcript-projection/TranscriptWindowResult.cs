@@ -12,7 +12,7 @@ internal readonly record struct TranscriptProjectionError(TranscriptProjectionEr
 
 internal enum TranscriptProjectionErrorReason {
   BudgetExceeded, WorkerUnavailable, WorkerFailed, CacheUnavailable, Stale, Disposed,
-  SupportUnavailable, SupportBudgetExceeded
+  SupportUnavailable, SupportBudgetExceeded, FormatFailed
 }
 
 // A notification is an edge, not a promise that a viewport is now readable.

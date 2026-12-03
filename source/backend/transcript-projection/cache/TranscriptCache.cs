@@ -11,11 +11,13 @@ internal sealed class TranscriptCache : IDisposable {
   private const int MaxPack = 256 * 1024;
   private const long DefaultBudget = 320L * 1024 * 1024;
   private const int PageSize = 4096;
+  private const int MaximumPendingTouches = 192;
   private static readonly string[] databaseSuffixes = ["", "-journal", "-wal", "-shm"];
   private readonly object gate = new();
   private readonly FileStream ownership;
   private readonly SqliteConnection connection;
   private readonly long payloadBudget;
+  private readonly Dictionary<long, long> pendingTouches = new();
 
   internal TranscriptCache(string path, int representationVersion, long budget = DefaultBudget)
       : this(path, representationVersion, budget, recover: false) { }
@@ -249,6 +251,7 @@ internal sealed class TranscriptCache : IDisposable {
       Execute(transaction, "DELETE FROM packs");
       Execute(transaction, "DELETE FROM list_layouts");
       transaction.Commit();
+      pendingTouches.Clear();
     }
   }
 
@@ -355,6 +358,7 @@ internal sealed class TranscriptCache : IDisposable {
       using SqliteCommand valid = Command(transaction, "SELECT generation FROM sources WHERE session=$s AND entry=$e AND identity=$i AND complete=0", token.Source);
       if (valid.ExecuteScalar() is not long generation || generation != token.Generation)
         return false;
+      FlushTouches(transaction);
       // Evict before allocating pages, not after reaching SQLite's hard page limit.
       Evict(transaction, Math.Max(0, payloadBudget - pack.Length));
       using SqliteCommand insertPack = Command(transaction, "INSERT INTO packs(data,accessed) VALUES($data,$time); SELECT last_insert_rowid();");
@@ -391,6 +395,7 @@ internal sealed class TranscriptCache : IDisposable {
         insert.ExecuteNonQuery();
       }
       transaction.Commit();
+      pendingTouches.Clear();
       return true;
     }
   }
@@ -401,14 +406,13 @@ internal sealed class TranscriptCache : IDisposable {
     ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 97);
     var pages = new List<(string Id, int Order, int Start, int End, string Stamp, byte[] Data, int Decoded, byte[] Hash, bool Anchorable)>();
     lock (gate) {
-      using SqliteTransaction transaction = connection.BeginTransaction(deferred: true);
       string position = offset is null ? "" : """
         AND b.ordinal >= COALESCE(
           (SELECT ordinal FROM blocks WHERE session=$s AND entry=$e AND anchorable=1 AND start <= $offset ORDER BY start DESC, ordinal DESC LIMIT 1),
           (SELECT MIN(ordinal) FROM blocks WHERE session=$s AND entry=$e))
         """;
       string order = offset is null ? "DESC" : "ASC";
-      using SqliteCommand query = Command(transaction, $"""
+      using SqliteCommand query = Command(null, $"""
         SELECT b.block,b.ordinal,b.start,b.end,b.stamp,b.offset,b.length,b.decoded,b.hash,
           CASE WHEN b.length BETWEEN 1 AND $pageBytes AND length(p.data) <= $packBytes
               THEN substr(p.data,b.offset+1,b.length) END,p.id,b.anchorable,length(p.data),p.accessed
@@ -423,28 +427,22 @@ internal sealed class TranscriptCache : IDisposable {
       query.Parameters.AddWithValue("$count", count);
       query.Parameters.AddWithValue("$pageBytes", BrotliEncoder.GetMaxCompressedLength(MaxBody));
       query.Parameters.AddWithValue("$packBytes", MaxPack);
-      var packs = new HashSet<long>();
       long now = DateTime.UtcNow.Ticks;
       long refreshBefore = now - 10 * TimeSpan.TicksPerSecond;
-      using (SqliteDataReader reader = query.ExecuteReader()) {
-        while (reader.Read()) {
-          long start = reader.GetInt64(5), length = reader.GetInt64(6), decoded = reader.GetInt64(7);
-          if (start is < 0 or > MaxPack || decoded is <= 0 or > MaxBody || reader[9] is not byte[] data
-              || data.Length != length || start + length > reader.GetInt64(12) || reader[8] is not byte[] hash)
-            return [];
-          pages.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3),
-            reader.GetString(4), data, (int)decoded, hash, reader.GetInt32(11) != 0));
-          if (reader.GetInt64(13) < refreshBefore)
-            packs.Add(reader.GetInt64(10));
+      using SqliteDataReader reader = query.ExecuteReader();
+      while (reader.Read()) {
+        long start = reader.GetInt64(5), length = reader.GetInt64(6), decoded = reader.GetInt64(7);
+        if (start is < 0 or > MaxPack || decoded is <= 0 or > MaxBody || reader[9] is not byte[] data
+            || data.Length != length || start + length > reader.GetInt64(12) || reader[8] is not byte[] hash)
+          return [];
+        pages.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3),
+          reader.GetString(4), data, (int)decoded, hash, reader.GetInt32(11) != 0));
+        if (reader.GetInt64(13) < refreshBefore) {
+          long id = reader.GetInt64(10);
+          if (pendingTouches.Count < MaximumPendingTouches || pendingTouches.ContainsKey(id))
+            pendingTouches[id] = now;
         }
       }
-      foreach (long id in packs) {
-        using SqliteCommand touch = Command(transaction, "UPDATE packs SET accessed=$time WHERE id=$id");
-        touch.Parameters.AddWithValue("$time", now);
-        touch.Parameters.AddWithValue("$id", id);
-        touch.ExecuteNonQuery();
-      }
-      transaction.Commit();
     }
     var result = new List<TranscriptCacheRecord>(pages.Count);
     foreach (var page in pages) {
@@ -457,6 +455,23 @@ internal sealed class TranscriptCache : IDisposable {
     if (offset is null)
       result.Reverse();
     return result;
+  }
+
+  // Recency is a disposable eviction hint. A viewport cache hit should never
+  // wait for a rollback-journal commit just to record an access. Fold bounded
+  // hints into the next pack write (the only operation that needs eviction).
+  private void FlushTouches(SqliteTransaction transaction) {
+    if (pendingTouches.Count == 0)
+      return;
+    using SqliteCommand touch = Command(transaction, "UPDATE packs SET accessed=$time WHERE id=$id AND accessed<$time");
+    SqliteParameter time = touch.Parameters.Add("$time", SqliteType.Integer);
+    SqliteParameter id = touch.Parameters.Add("$id", SqliteType.Integer);
+    touch.Prepare();
+    foreach (var pending in pendingTouches) {
+      id.Value = pending.Key;
+      time.Value = pending.Value;
+      touch.ExecuteNonQuery();
+    }
   }
 
   private void Evict(SqliteTransaction transaction, long target) {

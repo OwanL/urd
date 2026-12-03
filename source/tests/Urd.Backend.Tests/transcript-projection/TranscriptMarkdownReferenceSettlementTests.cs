@@ -115,6 +115,28 @@ public sealed class TranscriptMarkdownReferenceSettlementTests {
   }
 
   [Fact]
+  public void ExpandedReferenceRepairFallsBackBeforeReplay() {
+    var source = new Session(deferUnprovedSettlement: true);
+    const string use = "Follow [destination] for details.\n\n";
+    string prefix = string.Concat(Enumerable.Repeat(use, 256)) + "Unrelated recent paragraph.\n\n";
+    for (int start = 0; start < prefix.Length; start += 4096)
+      source.Append(prefix.Substring(start, Math.Min(4096, prefix.Length - start)));
+    string suffix = "[destination]: /" + new string('q', 48 * 1024) + "\n";
+    bool deferred = false;
+    for (int start = 0; start < suffix.Length; start += 4096) {
+      source.Rereads.Clear();
+      try {
+        source.Append(suffix.Substring(start, Math.Min(4096, suffix.Length - start)), start + 4096 >= suffix.Length);
+      } catch (TranscriptSettlementRebuildException) {
+        Assert.Empty(source.Rereads);
+        deferred = true;
+        break;
+      }
+    }
+    Assert.True(deferred);
+  }
+
+  [Fact]
   public void ExcessiveCommittedDefinitionMetadataFallsBack() {
     var source = new Session(deferUnprovedSettlement: true);
     string destination = "https://example.test/" + new string('x', 2500);

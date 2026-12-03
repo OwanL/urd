@@ -9,6 +9,7 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
   const int MetadataBudget = 1024 * 1024;
   const int RepairBudget = 64 * 1024;
   const int RepairRootBudget = 512;
+  const long ExpandedRepairBudget = 16 * 1024 * 1024;
   const int RootCost = 128;
   const int EdgeCost = 64;
   long committedCost, mutableCost, dependencyCost;
@@ -54,6 +55,14 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
     mutable = next;
     mutableCost = nextCost;
     if (affected.Count == 0) return null;
+
+    // Any source byte may participate in a use, including repeated uses of a
+    // label whose definition is already committed. Count all effective values
+    // for every affected root rather than trying to infer uses from label sets.
+    if (bounded) {
+      long valueBytes = effective.Values.Sum(definition => 2L * ((definition.Url?.Length ?? 0) + (definition.Title?.Length ?? 0)));
+      if (affectedBytes * valueBytes > ExpandedRepairBudget) throw new TranscriptSettlementRebuildException();
+    }
 
     var repairs = new List<TranscriptMarkdownReferenceRepair>(affected.Count);
     var ordered = affected.OrderBy(root => root.Source.Start).ToArray();

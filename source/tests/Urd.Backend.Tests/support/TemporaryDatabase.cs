@@ -55,6 +55,16 @@ internal sealed class TemporaryDatabase : IDisposable {
   // Opens a read-only connection for the shared Stored* evidence readers.
   internal SqliteConnection OpenReadOnlyConnection() => OpenConnection(SqliteOpenMode.ReadOnly);
 
+  // Removes derived usage data before reconstructing a schema 63 or earlier fixture.
+  internal void RemoveUsageRollupSchema() => Execute("""
+      DROP TRIGGER IF EXISTS usage_rollup_insert;
+      DROP TRIGGER IF EXISTS usage_rollup_immutable_attribution;
+      DROP TRIGGER IF EXISTS usage_rollup_update;
+      DROP TRIGGER IF EXISTS usage_rollup_delete;
+      DROP TRIGGER IF EXISTS usage_rollup_attach;
+      DROP TABLE IF EXISTS session_usage_rollups;
+      """);
+
   // Removes current fold facts and timing before reconstructing a schema 60 or earlier fixture.
   internal void RemoveFoldSchema() {
     Execute("DROP TABLE IF EXISTS transcript_fold_positions; DROP TABLE IF EXISTS transcript_folds;");

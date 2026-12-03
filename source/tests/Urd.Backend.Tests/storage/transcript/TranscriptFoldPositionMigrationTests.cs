@@ -25,6 +25,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
     Assert.Equal(expected, ReadPositions(database));
 
     // Reconstruct schema 61 and force failure after the new table is created.
+    database.RemoveUsageRollupSchema();
     database.Execute("""
       DROP TABLE transcript_fold_positions;
       CREATE TABLE migration_witness (value TEXT NOT NULL);
@@ -43,7 +44,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
 
     database.Execute("DROP INDEX transcript_fold_positions_weight;");
     using (UrdStore upgraded = UrdStore.Open(database.Path)) {
-      Assert.Equal(63L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the original database
+      Assert.Equal(64L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the original database
       Assert.Equal(folds, StoredTranscriptFolds.Read(database));
       Assert.Equal(expected, ReadPositions(database));
       Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM pragma_foreign_key_check;")); // raw-sql: migrated relationships remain valid
@@ -60,6 +61,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
       Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       TranscriptWorkFixture.Append(store, session, 2).Settle(store);
     }
+    database.RemoveUsageRollupSchema();
     database.Execute("""
       DROP TABLE transcript_fold_positions;
       DELETE FROM transcript_positions WHERE entry_ordinal = (SELECT answer_entry_ordinal FROM transcript_folds LIMIT 1);

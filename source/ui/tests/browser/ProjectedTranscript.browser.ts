@@ -29,6 +29,14 @@ async function waitForHeldSnapshot(page: Page) {
   });
 }
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
 async function sendFromComposer(page: Page, id: string, text: string) {
   const message = page.getByRole("textbox", { name: "Message" });
   await message.fill(text);
@@ -209,7 +217,48 @@ void test(
     const localInput = "My local Send must restore follow";
     const localReply = "Local send reached the shared tail";
     host.model.enqueue({ text: localReply });
-    const localRun = await sendFromComposer(page, id, localInput);
+    const submitHeld = deferred();
+    const releaseSubmit = deferred();
+    await page.route(
+      `**/api/sessions/${id}/message-submissions`,
+      async (route) => {
+        submitHeld.resolve();
+        await releaseSubmit.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.evaluate(() => {
+      // The button becomes Send when the helper fills the composer.
+      function recordNextFrame(event: MouseEvent) {
+        const button =
+          event.target instanceof Element
+            ? event.target.closest<HTMLButtonElement>('button[aria-label="Send"]')
+            : null;
+        if (!button) return;
+        document.removeEventListener("click", recordNextFrame, true);
+        const form = button.form;
+        requestAnimationFrame(() => {
+          const notice = form?.querySelector("[data-projected-send-ack]");
+          document.documentElement.dataset.sendAckNextFrame = notice?.textContent?.trim() ?? "";
+        });
+      }
+      document.addEventListener("click", recordNextFrame, true);
+    });
+    const sending = sendFromComposer(page, id, localInput);
+    try {
+      await Promise.race([
+        submitHeld.promise,
+        sending.then(() => assert.fail("Send bypassed the network hold")),
+      ]);
+      await page.waitForFunction(
+        () => document.documentElement.dataset.sendAckNextFrame !== undefined,
+      );
+      assert.equal(await page.locator("html").getAttribute("data-send-ack-next-frame"), "Sending…");
+    } finally {
+      releaseSubmit.resolve();
+    }
+    const localRun = await sending;
     await visibleTranscriptText(page, localInput);
     await visibleTranscriptText(page, localReply);
     await visibleTranscriptText(observer, localReply);

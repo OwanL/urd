@@ -113,7 +113,23 @@ internal sealed class TranscriptCache : IDisposable {
   }
 
   internal static TranscriptCache OpenRecovering(string path, int representationVersion) =>
-      new(path, representationVersion, DefaultBudget, recover: true);
+      OpenRecovering(path, representationVersion, DefaultBudget);
+
+  internal static TranscriptCache OpenRecovering(string path, int representationVersion, long budget) =>
+      new(path, representationVersion, budget, recover: true);
+
+  internal bool TryRead<T>(Func<T> read, out T result) {
+    if (!Monitor.TryEnter(gate)) {
+      result = default!;
+      return false;
+    }
+    try {
+      result = read();
+      return true;
+    } finally {
+      Monitor.Exit(gate);
+    }
+  }
 
   private static string VersionedPath(string path, int representationVersion) => $"{path}.v{representationVersion}";
 
@@ -209,6 +225,25 @@ internal sealed class TranscriptCache : IDisposable {
       DeleteEmptyPacks(transaction);
       transaction.Commit();
       return token with { Generation = token.Generation + 1 };
+    }
+  }
+
+  // Fence even a completed generation before deleting its manifest and packs.
+  internal bool AbandonMessage(TranscriptCacheToken token) {
+    lock (gate) {
+      using SqliteTransaction transaction = connection.BeginTransaction();
+      using SqliteCommand update = Command(transaction, """
+        UPDATE sources SET identity='',generation=generation+1,complete=0,total=0
+        WHERE session=$s AND entry=$e AND identity=$i AND generation=$g
+        """, token.Source);
+      update.Parameters.AddWithValue("$g", token.Generation);
+      if (update.ExecuteNonQuery() != 1)
+        return false;
+      Execute(transaction, "DELETE FROM blocks WHERE session=$s AND entry=$e", token.Source);
+      Execute(transaction, "DELETE FROM list_layouts WHERE session=$s AND entry=$e", token.Source);
+      DeleteEmptyPacks(transaction);
+      transaction.Commit();
+      return true;
     }
   }
 

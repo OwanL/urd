@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using System.Text;
+using System.Threading.Channels;
 using Urd.Backend.Tests.Support;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
@@ -38,26 +38,19 @@ public sealed class TranscriptSettlementFallbackTests {
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, opener, false)));
     for (int i = 1; i <= chunks; i++)
       Assert.True(store.LlmResponses.Append(run, new(request, reply, i, chunk, !open && i == chunks)));
-    var jobs = new ConcurrentQueue<bool>();
-    await using var projection = store.OpenTranscriptProjection((id, background, _) => {
-      if (id == reply) jobs.Enqueue(background);
-    });
-
-    var snapshot = await projection.ReadAsync(session, 0);
-    Assert.Contains(true, jobs);
-    TranscriptMarkdownBlock[] actual = snapshot.Blocks.Select(block => block.Markdown).OfType<TranscriptMarkdownBlock>()
-        .Where(block => block.Identity.MessageId == reply).ToArray();
-    Assert.NotEmpty(actual);
-    var oracle = TranscriptMarkdownFormatter.Format(opener + string.Concat(Enumerable.Repeat(chunk, chunks)),
-        actual[0].Identity).ToArray();
-    Assert.All(actual, block => Assert.Equal(TranscriptMarkdownFormatter.Encode(oracle[block.Order]),
-        TranscriptMarkdownFormatter.Encode(block)));
+    string source = opener + string.Concat(Enumerable.Repeat(chunk, chunks));
+    var worker = new KnownSourceRebuild(() => source);
+    await using var projection = store.OpenTranscriptProjection(exactRebuild: worker);
+    using var completions = new CompletionWaiter(projection, session);
+    var snapshot = await ReadReadyAsync(projection, completions, session);
+    Assert.True(worker.Calls > 0);
+    AssertMatchesOracle(Blocks(snapshot, reply), source);
   }
 
   [Theory]
   [InlineData(16 * 1024)]
   [InlineData(32 * 1024)]
-  public async Task RepeatedReferencesInOneLineRebuildExactly(int size) {
+  public async Task RepeatedReferencesInOneLineDoNotBlockOtherReadsDuringExactRebuild(int size) {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
@@ -75,31 +68,33 @@ public sealed class TranscriptSettlementFallbackTests {
       Assert.True(store.LlmResponses.Append(run, new(request, reply, index, source.Substring(offset, length),
           offset + length == source.Length)));
     }
-    var jobs = new ConcurrentQueue<bool>();
-    using var release = new ManualResetEventSlim();
-    var rebuildStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    await using var projection = store.OpenTranscriptProjection((id, background, cancellation) => {
-      if (id != reply) return;
-      jobs.Enqueue(background);
-      if (background) {
-        rebuildStarted.TrySetResult();
-        release.Wait(cancellation);
-      }
-    });
-    var read = projection.ReadAsync(session, 0);
-    TranscriptBlockWindow window;
+    var worker = new KnownSourceRebuild(() => source, parked: true);
+    Guid otherReply = Guid.NewGuid();
+    var otherWarmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var projection = store.OpenTranscriptProjection((id, _, _) => {
+      if (id == otherReply) otherWarmed.TrySetResult();
+    }, exactRebuild: worker);
+    using var completions = new CompletionWaiter(projection, session);
     try {
-      var first = await Task.WhenAny(read, rebuildStarted.Task).WaitAsync(TimeSpan.FromSeconds(15));
-      if (first == read) await read; // Preserve a foreground failure instead of masking it as a timeout.
-      Assert.False(read.IsCompleted);
+      Assert.IsType<TranscriptWindowResult.Deferred>(await projection.ReadWindowAsync(session, 0).WaitAsync(Timeout));
+      await worker.Started.Task.WaitAsync(Timeout);
+      var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
+      Assert.IsType<TranscriptWindowResult.Deferred>(await projection.ReadWindowAsync(session, 0).WaitAsync(Timeout));
+      Assert.IsType<TranscriptWindowResult.Deferred>(await projection.ReadWindowAsync(session, 0, anchor).WaitAsync(Timeout));
+
+      Guid otherSession = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+      var otherRun = TranscriptWorkFixture.Begin(store, otherSession);
+      Guid otherRequest = TranscriptWorkFixture.StartRequest(store, otherRun);
+      Assert.True(store.LlmResponses.Append(otherRun, new(otherRequest, otherReply, 0, "ordinary text", true)));
+      store.PublishTranscriptProjectionChange(otherSession, 0);
+      await otherWarmed.Task.WaitAsync(Timeout);
+      Assert.IsType<TranscriptWindowResult.Ready>(await projection.ReadWindowAsync(otherSession, 0).WaitAsync(Timeout));
+      Assert.IsType<TranscriptWindowResult.Ready>(await projection.ReadWindowAsync(otherSession, 0).WaitAsync(Timeout));
+      Assert.Equal(1, worker.Calls);
     } finally {
-      release.Set();
+      worker.Release.TrySetResult();
     }
-    window = await read.WaitAsync(TimeSpan.FromSeconds(15));
-    var actual = window.Blocks.Select(block => block.Markdown).OfType<TranscriptMarkdownBlock>()
-        .Where(block => block.Identity.MessageId == reply).ToArray();
-    Assert.Contains(false, jobs);
-    Assert.Contains(true, jobs);
+    var actual = Blocks(await ReadReadyAsync(projection, completions, session), reply);
     AssertMatchesOracle(actual, source);
     Assert.Contains(actual, block => block.Contexts.Any(context => context.Kind == MarkdownElementKind.Link));
   }
@@ -115,12 +110,38 @@ public sealed class TranscriptSettlementFallbackTests {
     string source = string.Concat(Enumerable.Repeat("[example][missing] ", 700));
     Assert.Throws<MarkdownAncestryLimitException>(() => MarkdownParser.ParseRebuild(source, true, CancellationToken.None));
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, source, true)));
-    var jobs = new ConcurrentQueue<bool>();
-    await using var projection = store.OpenTranscriptProjection((id, background, _) => {
-      if (id == reply) jobs.Enqueue(background);
-    });
-    await Assert.ThrowsAsync<MarkdownAncestryLimitException>(() => projection.ReadAsync(session, 0));
-    Assert.Contains(true, jobs);
+    var worker = new KnownSourceRebuild(() => source);
+    await using var projection = store.OpenTranscriptProjection(exactRebuild: worker);
+    using var completions = new CompletionWaiter(projection, session);
+    var unavailable = Assert.IsType<TranscriptWindowResult.Unavailable>(await ReadSettledAsync(projection, completions, session));
+    Assert.Equal(TranscriptProjectionErrorReason.WorkerFailed, unavailable.Error.Reason);
+    Assert.True(worker.Calls > 0);
+  }
+
+  [Fact]
+  public async Task BudgetExceededIsSuppressedUntilExplicitRetry() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    string source = string.Concat(Enumerable.Repeat("[example][shared] ", 900)) + "\n\n[shared]: /target\n";
+    Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, source[..8000], false)));
+    Assert.True(store.LlmResponses.Append(run, new(request, reply, 1, source[8000..], true)));
+    var worker = new KnownSourceRebuild(() => source, failFirst: true);
+    await using var projection = store.OpenTranscriptProjection(exactRebuild: worker);
+    using var completions = new CompletionWaiter(projection, session);
+    var failed = Assert.IsType<TranscriptWindowResult.Unavailable>(await ReadSettledAsync(projection, completions, session));
+    Assert.Equal(TranscriptProjectionErrorReason.BudgetExceeded, failed.Error.Reason);
+    Assert.True(failed.Error.Retryable);
+    var repeated = Assert.IsType<TranscriptWindowResult.Unavailable>(await projection.ReadWindowAsync(session, 0).WaitAsync(Timeout));
+    Assert.Equal(TranscriptProjectionErrorReason.BudgetExceeded, repeated.Error.Reason);
+    Assert.Equal(1, worker.Calls);
+    Assert.IsType<TranscriptWindowResult.Deferred>(await projection.ReadWindowAsync(session, 0, retryExact: true).WaitAsync(Timeout));
+    var actual = Blocks(await ReadReadyAsync(projection, completions, session), reply);
+    Assert.Equal(2, worker.Calls);
+    AssertMatchesOracle(actual, source);
   }
 
   [Fact]
@@ -140,27 +161,27 @@ public sealed class TranscriptSettlementFallbackTests {
     const int destinationChunkLength = 15 * 1024;
     string firstDefinitionChunk = $"[KEY]: <{destination[..destinationChunkLength]}";
     string finalDefinitionChunk = $"{destination[destinationChunkLength..]}> \"{title}\"\n";
-    Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, string.Concat(Enumerable.Repeat(use, uses)), false)));
-    var jobs = new ConcurrentQueue<bool>();
-    await using (var projection = store.OpenTranscriptProjection((id, background, _) => {
-      if (id == reply) jobs.Enqueue(background);
-    })) {
-      Assert.NotEmpty((await projection.ReadAsync(session, 0)).Blocks);
-      jobs.Clear();
+    string currentSource = string.Concat(Enumerable.Repeat(use, uses));
+    Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, currentSource, false)));
+    var worker = new KnownSourceRebuild(() => currentSource, sourceForExtent: extent => extent.AvailableThrough.SegmentIndex switch {
+      1 => string.Concat(Enumerable.Repeat(use, uses)),
+      2 => string.Concat(Enumerable.Repeat(use, uses)) + firstDefinitionChunk,
+      _ => source,
+    });
+    await using (var projection = store.OpenTranscriptProjection(exactRebuild: worker)) {
+      using var completions = new CompletionWaiter(projection, session);
+      Assert.NotEmpty((await ReadReadyAsync(projection, completions, session)).Blocks);
       Assert.True(store.LlmResponses.Append(run, new(request, reply, 1, firstDefinitionChunk, false)));
+      currentSource = source;
       Assert.True(store.LlmResponses.Append(run, new(request, reply, 2, finalDefinitionChunk, true)));
-      var finished = (await projection.ReadAsync(session, 0)).Blocks.Select(block => block.Markdown)
-          .OfType<TranscriptMarkdownBlock>().Where(block => block.Identity.MessageId == reply).ToArray();
-      Assert.Contains(true, jobs);
+      var finished = Blocks(await ReadReadyAsync(projection, completions, session), reply);
+      Assert.True(worker.Calls > 0);
       AssertMatchesOracle(finished, source);
       Assert.Contains(finished, block => block.Contexts.Any(context => context.Kind == MarkdownElementKind.Link));
     }
-
-    await using var reopened = store.OpenTranscriptProjection((id, _, _) => {
-      if (id == reply) throw new InvalidOperationException("Expected the published rebuilt projection cache.");
-    });
-    var restored = (await reopened.ReadAsync(session, 0)).Blocks.Select(block => block.Markdown)
-        .OfType<TranscriptMarkdownBlock>().Where(block => block.Identity.MessageId == reply).ToArray();
+    await using var reopened = store.OpenTranscriptProjection();
+    using var reopenedCompletions = new CompletionWaiter(reopened, session);
+    var restored = Blocks(await ReadReadyAsync(reopened, reopenedCompletions, session), reply);
     AssertMatchesOracle(restored, source);
     Assert.Contains(restored, block => block.Contexts.Any(context => context.Kind == MarkdownElementKind.Link));
   }
@@ -180,25 +201,124 @@ public sealed class TranscriptSettlementFallbackTests {
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, use, false)));
     for (int i = 1; i <= chunks; i++)
       Assert.True(store.LlmResponses.Append(run, new(request, reply, i, chunk, false)));
-    var jobs = new ConcurrentQueue<bool>();
-    await using var projection = store.OpenTranscriptProjection((id, background, _) => {
-      if (id == reply) jobs.Enqueue(background);
-    });
-    Assert.Contains((await projection.ReadAsync(session, 0)).Blocks, block => block.Markdown?.Identity.MessageId == reply);
-    Assert.Contains(true, jobs);
-
-    Assert.True(store.LlmResponses.Append(run, new(request, reply, chunks + 1, definition, true)));
+    string initialSource = use + string.Concat(Enumerable.Repeat(chunk, chunks));
+    string source = initialSource + definition;
+    var worker = new KnownSourceRebuild(() => initialSource, parked: true, sourceForExtent: extent =>
+        extent.AvailableThrough.SegmentIndex <= chunks + 1 ? initialSource : source);
+    await using var projection = store.OpenTranscriptProjection(exactRebuild: worker);
+    using var completions = new CompletionWaiter(projection, session);
     var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
-    var reopened = await projection.ReadAsync(session, 0, anchor);
-    TranscriptMarkdownBlock[] actual = reopened.Blocks.Select(block => block.Markdown).OfType<TranscriptMarkdownBlock>()
-        .Where(block => block.Identity.MessageId == reply).ToArray();
-    var head = actual[0];
-    Assert.Contains(head.Contexts, context => context.Kind == MarkdownElementKind.Quote);
-    Assert.Contains(head.Contexts, context => context.Kind == MarkdownElementKind.Link);
-    string source = use + string.Concat(Enumerable.Repeat(chunk, chunks)) + definition;
-    var oracle = TranscriptMarkdownFormatter.Format(source, head.Identity).ToArray();
-    Assert.All(actual, block => Assert.Equal(TranscriptMarkdownFormatter.Encode(oracle[block.Order]),
-        TranscriptMarkdownFormatter.Encode(block)));
+    try {
+      var open = Assert.IsType<TranscriptWindowResult.Deferred>(await projection.ReadWindowAsync(session, 0).WaitAsync(Timeout));
+      await worker.Started.Task.WaitAsync(Timeout);
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, chunks + 1, definition, true)));
+      var closed = Assert.IsType<TranscriptWindowResult.Deferred>(await projection.ReadWindowAsync(session, 0, anchor).WaitAsync(Timeout));
+      Assert.NotEqual(open.Key, closed.Key);
+      Assert.Equal(1, worker.Calls);
+    } finally {
+      worker.Release.TrySetResult();
+    }
+    var actual = Blocks(await ReadReadyAsync(projection, completions, session, anchor), reply);
+    Assert.Equal(2, worker.Calls);
+    Assert.NotEmpty(actual);
+    Assert.Contains(actual[0].Contexts, context => context.Kind == MarkdownElementKind.Quote);
+    Assert.Contains(actual[0].Contexts, context => context.Kind == MarkdownElementKind.Link);
+    AssertMatchesOracle(actual, source);
+  }
+
+  [Fact]
+  public async Task ARebuiltGiantHeadingSurvivesReopeningTheProjectionCache() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    string segment = string.Concat(Enumerable.Repeat("A long paragraph with **emphasis** and Unicode é🌱. ", 140));
+    const int segments = 12;
+    const string suffix = "final word\r\n======\r\n";
+    string source = string.Concat(Enumerable.Repeat(segment, segments)) + suffix;
+    var worker = new KnownSourceRebuild(() => source);
+    await using (var projection = store.OpenTranscriptProjection(exactRebuild: worker)) {
+      using var completions = new CompletionWaiter(projection, session);
+      for (int i = 0; i < segments; i++)
+        Assert.True(store.LlmResponses.Append(run, new(request, reply, i, segment, false)));
+      Assert.NotEmpty(Blocks(await projection.ReadAsync(session, 0), reply));
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, segments, suffix, true)));
+      var rebuilt = Blocks(await ReadReadyAsync(projection, completions, session), reply);
+      Assert.NotEmpty(rebuilt);
+      Assert.All(rebuilt, block => Assert.Equal(MarkdownElementKind.Heading, block.Contexts[0].Kind));
+      Assert.Equal(1, worker.Calls);
+    }
+    await using var reopened = store.OpenTranscriptProjection((id, _, _) => {
+      if (id == reply) throw new InvalidOperationException("The revised message must be served by the completed cache.");
+    });
+    var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
+    AssertMatchesOracle(Blocks(await reopened.ReadAsync(session, 0, anchor), reply), source);
+  }
+
+  private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
+
+  private static TranscriptMarkdownBlock[] Blocks(TranscriptBlockWindow window, Guid reply) =>
+      window.Blocks.Select(block => block.Markdown).OfType<TranscriptMarkdownBlock>()
+          .Where(block => block.Identity.MessageId == reply).ToArray();
+
+  private static async Task<TranscriptBlockWindow> ReadReadyAsync(TranscriptProjectionReader projection,
+      CompletionWaiter completions, Guid session, TranscriptSourceAnchor? anchor = null) {
+    var result = await ReadSettledAsync(projection, completions, session, anchor);
+    return Assert.IsType<TranscriptWindowResult.Ready>(result).Window;
+  }
+
+  private static async Task<TranscriptWindowResult> ReadSettledAsync(TranscriptProjectionReader projection,
+      CompletionWaiter completions, Guid session, TranscriptSourceAnchor? anchor = null) {
+    using var timeout = new CancellationTokenSource(Timeout);
+    while (true) {
+      var result = await projection.ReadWindowAsync(session, 0, anchor, cancellation: timeout.Token).WaitAsync(timeout.Token);
+      if (result is not TranscriptWindowResult.Deferred) return result;
+      await completions.WaitAsync(timeout.Token);
+    }
+  }
+
+  private sealed class CompletionWaiter : IDisposable {
+    private readonly TranscriptProjectionReader projection;
+    private readonly Guid session;
+    private readonly Channel<bool> notices = Channel.CreateUnbounded<bool>();
+
+    internal CompletionWaiter(TranscriptProjectionReader projection, Guid session) {
+      this.projection = projection;
+      this.session = session;
+      projection.ExactCompleted += OnCompleted;
+    }
+
+    private void OnCompleted(TranscriptExactCompletion completion) {
+      if (completion.SessionId == session) notices.Writer.TryWrite(true);
+    }
+
+    internal async Task WaitAsync(CancellationToken cancellation) {
+      await notices.Reader.ReadAsync(cancellation);
+    }
+
+    public void Dispose() => projection.ExactCompleted -= OnCompleted;
+  }
+
+  private sealed class KnownSourceRebuild(Func<string> source, bool parked = false, bool failFirst = false,
+      Func<MessageContentExtent, string>? sourceForExtent = null) : ITranscriptExactRebuild {
+    private int calls;
+    internal int Calls => Volatile.Read(ref calls);
+    internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task<TranscriptExactRebuildResult> RunAsync(MessageContentExtent extent, TranscriptMarkdownIdentity identity,
+        Action<TranscriptMarkdownBlock, byte[]> acceptUnpublished, CancellationToken cancellation) {
+      int call = Interlocked.Increment(ref calls);
+      if (failFirst && call == 1) return TranscriptExactRebuildResult.BudgetExceeded;
+      string captured = sourceForExtent?.Invoke(extent) ?? source();
+      Started.TrySetResult();
+      if (parked) await Release.Task.WaitAsync(cancellation);
+      foreach (var block in TranscriptMarkdownFormatter.FormatRebuild(captured, identity, true, cancellation))
+        acceptUnpublished(block, TranscriptMarkdownFormatter.Encode(block));
+      return TranscriptExactRebuildResult.Succeeded;
+    }
   }
 
   private static void AssertMatchesOracle(TranscriptMarkdownBlock[] actual, string source) {

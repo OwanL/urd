@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Urd.Core.Sessions;
+using Urd.Core.TranscriptProjection;
 
 namespace Urd.Core.Storage;
 
@@ -95,6 +96,30 @@ internal sealed class MessageContentReader {
       ValidateSourceMetadata(extent, metadata);
       return true;
     });
+  }
+
+  internal bool IsExactSourceCurrent(TranscriptExactKey key, MessageContentExtent captured) =>
+      database.Read(transaction => IsExactSourceCurrent(transaction, key, captured));
+
+  // Exact output, unlike checkpointed prefixes, belongs only to one full
+  // extent. A late definition or closure elsewhere in that message can revise
+  // even its first block. Check the same immutable ordinal and current bounds.
+  internal bool IsExactSourceCurrent(SqliteTransaction transaction, TranscriptExactKey key,
+      MessageContentExtent? captured = null) {
+    var message = key.Facts.From.Message;
+    bool exists = database.Scalar<long>(transaction, """
+        SELECT EXISTS(SELECT 1 FROM execution_messages m JOIN sessions s ON s.session_id = m.session_id
+          AND s.history_revision = m.history_revision WHERE m.ordinal = $ordinal AND m.session_id = $session
+          AND m.history_revision = $revision AND m.run_id = $run AND m.message_id = $message AND m.role = $role);
+        """, ("$ordinal", key.EntryOrder), ("$session", key.SessionId), ("$revision", message.HistoryRevision),
+        ("$run", message.ExecutionId), ("$message", message.MessageId), ("$role", (int)message.Role)) != 0;
+    if (!exists)
+      return false;
+    var metadata = ReadMetadata(transaction, key.SessionId, message);
+    return metadata.FirstChunkIndex == key.Facts.From.SegmentIndex
+        && metadata.EndChunkIndex == key.Facts.AvailableThrough.SegmentIndex
+        && metadata.IsClosed == key.Facts.IsClosed && metadata.FinalOutputCommitted == key.Facts.FinalOutputCommitted
+        && (captured is null || (metadata.RequestId == captured.RequestId && metadata.SubmissionId == captured.SubmissionId));
   }
 
   private static void ValidateSourceMetadata(MessageContentExtent extent, MessageMetadata metadata) {

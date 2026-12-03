@@ -11,6 +11,8 @@ internal sealed class TranscriptCachePublication(TranscriptCache cache, Transcri
   private int count;
   private bool failed;
 
+  internal bool Failed => failed;
+
   internal void Add(TranscriptMarkdownBlock block, byte[] body) {
     if (failed)
       return;
@@ -84,15 +86,16 @@ internal sealed class TranscriptCachePublication(TranscriptCache cache, Transcri
     count = firstOrder;
   }
 
-  internal TranscriptCachePublication? Restart() =>
-      TranscriptMessageProjection.TryCache(() => cache.BeginMessage(token)) is { } next ? new(cache, next) : null;
-
-  internal void Complete() {
-    if (!failed && Flush())
-      TranscriptMessageProjection.TryCache(() => cache.CompleteMessage(token, count));
+  internal bool Complete() {
+    if (failed || !Flush())
+      return false;
+    failed = !TranscriptMessageProjection.TryCache(() => cache.CompleteMessage(token, count));
+    return !failed;
   }
 
   private bool Flush() {
+    if (failed)
+      return false;
     failed = pending.Count != 0 && !TranscriptMessageProjection.TryCache(() => cache.Publish(token, pending));
     pending.Clear();
     worstCaseCompressedBytes = 0;

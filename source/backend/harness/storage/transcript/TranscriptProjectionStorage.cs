@@ -7,7 +7,7 @@ namespace Urd.Core.Storage;
 
 // Bounded source windows use the durable position index without opening a live session.
 internal sealed class TranscriptProjectionStorage(Database database, TranscriptHistoryReader history,
-    TranscriptPositionReader positions) {
+    TranscriptPositionReader positions, MessageContentReader content) {
   internal TranscriptProjectionPlan Read(Guid sessionId, long revision, TranscriptEntryRef? anchor, int neighbors) =>
       database.Read<TranscriptProjectionPlan>(transaction => {
         TranscriptPositionState state = positions.State(transaction, sessionId, revision);
@@ -109,18 +109,22 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
 
   // An append may advance the version while an older coherent window is built. The exact identities
   // still authorize it, but an edit, close or same-revision retraction must not expose removed entries.
-  internal bool StillCurrent(TranscriptPositionState state, long[] ordinals, long? workVersion = null) => database.Read(transaction => {
+  internal (bool Current, TranscriptExactKey? StaleExact) ReadWindowFence(TranscriptPositionState state, long[] ordinals,
+      long? workVersion, List<TranscriptExactKey>? exactKeys) => database.Read<(bool, TranscriptExactKey?)>(transaction => {
+    if (exactKeys?.Find(key => !content.IsExactSourceCurrent(transaction, key)) is { } stale)
+      return (false, stale);
     TranscriptPositionState current = positions.State(transaction, state.SessionId, state.HistoryRevision);
     if (workVersion is not null && (current.PositionVersion != state.PositionVersion
         || new FoldedTranscriptPositionReader(database, history).Version(transaction, current) != workVersion))
-      return false;
+      return (false, null);
     if (current.PositionVersion == state.PositionVersion || ordinals.Length == 0)
-      return true;
-    return database.Scalar<long>(transaction, """
+      return (true, null);
+    bool valid = database.Scalar<long>(transaction, """
         SELECT count(*) FROM json_each($ordinals) keys CROSS JOIN execution_messages m ON m.ordinal = keys.value
         WHERE m.session_id = $session AND m.history_revision = $revision;
         """, ("$ordinals", JsonSerializer.Serialize(ordinals)), ("$session", state.SessionId),
         ("$revision", state.HistoryRevision)) == ordinals.Length;
+    return (valid, null);
   });
 
   internal Dictionary<long, TranscriptManagedImage[]> ReadManagedImages(TranscriptImageKey[] keys) {

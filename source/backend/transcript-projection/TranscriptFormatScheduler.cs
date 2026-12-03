@@ -1,7 +1,7 @@
 namespace Urd.Core.TranscriptProjection;
 
 // Cold work shares two workers. Only one off-foreground job may run at once.
-// Viewports can promote queued demand, but exact rebuilds stay off-foreground.
+// Viewports can promote queued demand. Exact rebuilds use a separate queue.
 internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
   internal const int Capacity = 2;
   private readonly Lock gate = new();
@@ -108,11 +108,11 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
 
   private void StartAvailable() {
     if (cacheFill is { } filling && waiting.Any(job => !job.Background &&
-        (job.Request.RebuildSettlement || runningEntries.Count == Capacity ||
+        (runningEntries.Count == Capacity ||
             job.Request.EntryOrder == filling.Request.EntryOrder)))
       _ = filling.Cancellation.CancelAsync();
     while (!stopping && runningEntries.Count < Capacity) {
-      Job? foreground = null, rebuild = null, background = null;
+      Job? foreground = null, background = null;
       for (var node = waiting.First; node is not null && foreground is null; node = node.Next) {
         Job job = node.Value;
         if (runningEntries.Contains(job.Request.EntryOrder))
@@ -120,13 +120,11 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
         if (job.Background) {
           if (!job.Request.CompleteCache || foregroundWindows == 0)
             background ??= job;
-        } else if (job.Request.RebuildSettlement) {
-          rebuild ??= job;
         } else {
           foreground = job;
         }
       }
-      Job? next = foreground ?? (runningEntries.Count == 0 ? rebuild ?? background : null);
+      Job? next = foreground ?? (runningEntries.Count == 0 ? background : null);
       if (next is null)
         return;
       waiting.Remove(next.Queued!);

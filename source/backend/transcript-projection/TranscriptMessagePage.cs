@@ -24,8 +24,11 @@ internal sealed record TranscriptMessageBlock(TranscriptMarkdownBlock Block, int
 
 internal sealed record TranscriptMessagePage(IReadOnlyList<TranscriptMessageBlock> Blocks, bool HasBefore, bool HasAfter);
 
+internal sealed record TranscriptMessageRead(TranscriptMessagePage? Page, TranscriptWindowResult? Pending = null,
+    TranscriptExactKey? ExactKey = null);
+
 internal sealed record TranscriptProjectedEntry(TranscriptProjectionEntry Row, TranscriptMessagePage Page);
 
 // Extents and window coordinates distinguish shareable in-flight requests for the same row.
 internal readonly record struct TranscriptFormatRequest(long EntryOrder, long EndSegment, bool Closed,
-    bool Final, int? Offset, int Limit, bool CompleteCache = false, bool RebuildSettlement = false);
+    bool Final, int? Offset, int Limit, bool CompleteCache = false);

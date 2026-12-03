@@ -14,6 +14,7 @@ internal sealed class TranscriptMessageProjection : IDisposable {
   private readonly MessageContentReader content;
   private readonly TranscriptCache? cache;
   private readonly TranscriptFormatScheduler formats;
+  private readonly TranscriptExactProjection exact;
   private readonly Action<Guid, bool, CancellationToken>? beforeFormatting;
   private readonly Lock liveGate = new();
   private readonly Dictionary<long, TranscriptOpenMessage> open = new();
@@ -21,15 +22,17 @@ internal sealed class TranscriptMessageProjection : IDisposable {
   private int recentBytes;
 
   internal TranscriptMessageProjection(MessageContentReader content, string cachePath,
-      TranscriptFormatScheduler formats, Action<Guid, bool, CancellationToken>? beforeFormatting) {
+      TranscriptFormatScheduler formats, TranscriptExactProjection exact, Action<Guid, bool, CancellationToken>? beforeFormatting) {
     this.content = content;
     this.formats = formats;
+    this.exact = exact;
     this.beforeFormatting = beforeFormatting;
-    cache = TryCache(() => TranscriptCache.OpenRecovering(cachePath, TranscriptMarkdownFormatter.RepresentationVersion));
+    cache = TryCache(() => TranscriptCache.OpenRecovering(cachePath, TranscriptMarkdownFormatter.RepresentationVersion,
+        256L * 1024 * 1024));
   }
 
-  internal Task<TranscriptMessagePage> ReadAsync(Guid sessionId, TranscriptProjectionEntry row,
-      TranscriptSourceAnchor? anchor, int limit, CancellationToken cancellation, bool background = false) {
+  internal async Task<TranscriptMessageRead> ReadAsync(Guid sessionId, TranscriptProjectionEntry row,
+      TranscriptSourceAnchor? anchor, int limit, CancellationToken cancellation, bool background = false, bool retryExact = false) {
     cancellation.ThrowIfCancellationRequested();
     TranscriptTextFacts facts = row.Entry.Text!;
     MessageRef message = facts.From.Message;
@@ -41,23 +44,26 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     var source = new TranscriptCacheSource(sessionId, identity.EntryId, stamp);
     var request = new TranscriptFormatRequest(row.Ordinal, facts.AvailableThrough.SegmentIndex, facts.IsClosed,
         facts.FinalOutputCommitted, Offset(anchor), limit);
-    if (facts.IsClosed && (FindRecent(request) ?? ReadSettled(source, identity, anchor, limit)) is { } warm)
-      return Task.FromResult(warm);
-    return ReadOrRebuildAsync(sessionId, facts, identity, source, request, anchor, background, cancellation);
-  }
-
-  private async Task<TranscriptMessagePage> ReadOrRebuildAsync(Guid sessionId, TranscriptTextFacts facts,
-      TranscriptMarkdownIdentity identity, TranscriptCacheSource source, TranscriptFormatRequest request,
-      TranscriptSourceAnchor? anchor, bool background, CancellationToken cancellation) {
+    if (facts.IsClosed && (FindRecent(request) ?? ReadSettled(cache, source, identity, anchor, limit)) is { } warm)
+      return new(warm);
+    var key = new TranscriptExactKey(sessionId, identity, facts);
+    if (ReadExact(knownOnly: true) is { } exactRead)
+      return exactRead;
     try {
-      return await formats.RunAsync(request, token => Format(sessionId, facts, identity, source, request, anchor, token),
-          background, cancellation);
-    } catch (TranscriptSettlementRebuildException) {
-      // The first job relinquishes the per-entry lane. An exact rebuild
-      // can join or outrank speculative work without using the foreground lane.
-      return await formats.RunAsync(request with { RebuildSettlement = true },
-          token => RebuildSettlement(sessionId, facts, identity, source, request, anchor, token),
-          background, cancellation);
+      return new(await formats.RunAsync(request, token => Format(sessionId, facts, identity, source, request, anchor, token),
+          background, cancellation));
+    } catch (Exception error) when (error is TranscriptSettlementRebuildException or MarkdownAncestryLimitException) {
+      cancellation.ThrowIfCancellationRequested();
+      return ReadExact(knownOnly: false)!;
+    }
+
+    TranscriptMessageRead? ReadExact(bool knownOnly) {
+      long observed = exact.Queue.Version;
+      if (exact.Read(key, anchor, limit, out bool busy) is { } cached)
+        return new(cached, ExactKey: key);
+      if (knownOnly && !exact.Queue.Knows(key))
+        return null;
+      return new(null, exact.Queue.Request(key, background, retryExact, observed, cacheBusy: busy));
     }
   }
 
@@ -66,7 +72,7 @@ internal sealed class TranscriptMessageProjection : IDisposable {
       CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     // Another request for this message may have published while this one was queued.
-    if (facts.IsClosed && (FindRecent(request) ?? ReadSettled(source, identity, anchor, request.Limit)) is { } warm)
+    if (facts.IsClosed && (FindRecent(request) ?? ReadSettled(cache, source, identity, anchor, request.Limit)) is { } warm)
       return warm;
     beforeFormatting?.Invoke(identity.EntryId, false, cancellation);
     if (facts.From.Message.Role == MessageRole.Assistant && anchor is null
@@ -91,15 +97,29 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     Remember(request, sessionId, page);
     if (cache is not null) {
       var complete = request with { Offset = null, Limit = 1, CompleteCache = true };
-      formats.TryWarm(complete, token => WarmCache(sessionId, facts, identity, source, request, token));
+      formats.TryWarm(complete, token => WarmCacheOrRequestExact(sessionId, facts, identity, source, request, token));
     }
     return page;
+  }
+
+  private TranscriptMessagePage WarmCacheOrRequestExact(Guid sessionId, TranscriptTextFacts facts, TranscriptMarkdownIdentity identity,
+      TranscriptCacheSource source, TranscriptFormatRequest request, CancellationToken cancellation) {
+    var key = new TranscriptExactKey(sessionId, identity, facts);
+    long observed = exact.Queue.Version;
+    if (exact.Queue.Knows(key) || exact.Read(key, null, 1, out _) is not null)
+      return new([], false, false);
+    try {
+      return WarmCache(sessionId, facts, identity, source, request, cancellation);
+    } catch (Exception error) when (error is TranscriptSettlementRebuildException or MarkdownAncestryLimitException) {
+      exact.Queue.Request(key, warm: true, retry: false, observed);
+      return new([], false, false);
+    }
   }
 
   private TranscriptMessagePage WarmCache(Guid sessionId, TranscriptTextFacts facts, TranscriptMarkdownIdentity identity,
       TranscriptCacheSource source, TranscriptFormatRequest request, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
-    if (ReadSettled(source, identity, null, 1) is { } warm)
+    if (ReadSettled(cache, source, identity, null, 1) is { } warm)
       return warm;
     beforeFormatting?.Invoke(identity.EntryId, true, cancellation);
     var token = cache is null ? null : TryCache(() => cache.Open(source));
@@ -152,7 +172,7 @@ internal sealed class TranscriptMessageProjection : IDisposable {
         RemoveOpen(order);
       }
       return page;
-    } catch (TranscriptSettlementRebuildException) {
+    } catch (Exception error) when (error is TranscriptSettlementRebuildException or MarkdownAncestryLimitException) {
       throw; // Keep the live marker, not the oversized suffix.
     } catch {
       RemoveOpen(order);
@@ -160,7 +180,7 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     }
   }
 
-  private TranscriptMessagePage? ReadSettled(TranscriptCacheSource source, TranscriptMarkdownIdentity identity,
+  internal static TranscriptMessagePage? ReadSettled(TranscriptCache? cache, TranscriptCacheSource source, TranscriptMarkdownIdentity identity,
       TranscriptSourceAnchor? anchor, int limit) {
     if (cache is null || TryCache(() => cache.Find(source)) is not { } token)
       return null;
@@ -184,39 +204,16 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     bool localImages = facts.From.Message.Role == MessageRole.Assistant;
     var window = new MessageWindowBuilder(Offset(anchor), limit);
     var publication = Begin(token);
-    if (!TryBuildWithCheckpoints()) {
-      if (token is null) throw new TranscriptSettlementRebuildException();
-      // A partial cache generation never authorizes a read. Restart it before
-      // replaying an extent whose dependencies the settler cannot prove.
-      window = new(Offset(anchor), limit);
-      publication = publication?.Restart();
-      var source = TranscriptSourceAppend.ReadWhole(content, extent, cancellation);
-      foreach (var block in TranscriptMarkdownFormatter.FormatRebuild(source, identity, localImages, cancellation))
-        Add(block);
-    }
+    if (!TranscriptMarkdownFormatter.TrySettle(TranscriptSourceAppend.Read(content, extent, cancellation),
+        identity, localImages, block => Add(TranscriptMarkdownFormatter.Stamp(block)), ApplyLayout, cancellation,
+        beginRevision: BeginRevision, deferUnprovedSettlement: true))
+      throw new TranscriptSettlementRebuildException();
     content.ValidateSourceExtent(extent);
-    publication?.Complete();
-    if (window.HasReferenceGap) {
-      if (token is null) throw new TranscriptSettlementRebuildException();
-      if (ReadSettled(token.Source, identity, anchor, limit) is { } cached) return cached;
-      var rebuilt = TranscriptMarkdownFormatter.ReadWholeWindow(TranscriptSourceAppend.ReadWhole(content, extent, cancellation),
-          identity, Offset(anchor), limit, localImages, cancellation);
-      content.ValidateSourceExtent(extent);
-      return new(rebuilt.Blocks.Select(TranscriptMessageBlock.Encode).ToArray(), rebuilt.HasBefore, rebuilt.HasAfter);
-    }
+    bool complete = publication?.Complete() == true;
+    if (window.HasReferenceGap)
+      return (complete && token is not null ? ReadSettled(cache, token.Source, identity, anchor, limit) : null)
+          ?? throw new TranscriptSettlementRebuildException();
     return window.Finish();
-
-    bool TryBuildWithCheckpoints() {
-      try {
-        return TranscriptMarkdownFormatter.TrySettle(TranscriptSourceAppend.Read(content, extent, cancellation),
-            identity, localImages, block => Add(TranscriptMarkdownFormatter.Stamp(block)), ApplyLayout, cancellation,
-            beginRevision: BeginRevision, deferUnprovedSettlement: true);
-      } catch (TranscriptSettlementRebuildException) when (token is not null) {
-        // A speculative cache fill already owns the background lane, but still
-        // must not expand references inside the checkpoint attempt.
-        return false;
-      }
-    }
 
     void BeginRevision(TranscriptMarkdownTailRevision revision) {
       window.BeginRevision(revision, TranscriptMessageBlock.Encode);
@@ -236,44 +233,6 @@ internal sealed class TranscriptMessageProjection : IDisposable {
       window.Add(new(block, body.Length));
       publication?.Add(block, body);
     }
-  }
-
-  private TranscriptMessagePage RebuildSettlement(Guid sessionId, TranscriptTextFacts facts, TranscriptMarkdownIdentity identity,
-      TranscriptCacheSource source, TranscriptFormatRequest request, TranscriptSourceAnchor? anchor, CancellationToken cancellation) {
-    cancellation.ThrowIfCancellationRequested();
-    if ((FindRecent(request) ?? (facts.IsClosed ? ReadSettled(source, identity, anchor, request.Limit) : null)) is { } warm)
-      return warm;
-    beforeFormatting?.Invoke(identity.EntryId, true, cancellation);
-    MessageContentExtent extent = content.CaptureSourceExtent(sessionId, facts.From.Message, facts);
-    bool localImages = facts.From.Message.Role == MessageRole.Assistant;
-    var text = TranscriptSourceAppend.ReadWhole(content, extent, cancellation);
-    var token = facts.IsClosed && cache is not null ? TryCache(() => cache.Open(source)) : null;
-    var publication = Begin(token);
-    var page = publication is null
-        ? ReadWholePage(text, identity, request, localImages, cancellation)
-        : ReplayForPublication(publication, text, identity, request, localImages, cancellation);
-    content.ValidateSourceExtent(extent);
-    publication?.Complete();
-    if (facts.IsClosed) RemoveOpen(identity.EntryOrder);
-    Remember(request, sessionId, page);
-    return page;
-  }
-
-  private static TranscriptMessagePage ReadWholePage(string text, TranscriptMarkdownIdentity identity,
-      TranscriptFormatRequest request, bool localImages, CancellationToken cancellation) {
-    var rebuilt = TranscriptMarkdownFormatter.ReadWholeWindow(text, identity, request.Offset, request.Limit, localImages, cancellation);
-    return new(rebuilt.Blocks.Select(TranscriptMessageBlock.Encode).ToArray(), rebuilt.HasBefore, rebuilt.HasAfter);
-  }
-
-  private static TranscriptMessagePage ReplayForPublication(TranscriptCachePublication publication, string text,
-      TranscriptMarkdownIdentity identity, TranscriptFormatRequest request, bool localImages, CancellationToken cancellation) {
-    var window = new MessageWindowBuilder(request.Offset, request.Limit);
-    foreach (var block in TranscriptMarkdownFormatter.FormatRebuild(text, identity, localImages, cancellation)) {
-      var body = TranscriptMarkdownFormatter.Encode(block);
-      window.Add(new(block, body.Length));
-      publication.Add(block, body);
-    }
-    return window.Finish();
   }
 
   private static TranscriptMessagePage Page(TranscriptMessageBlock[] blocks, TranscriptSourceAnchor? anchor, int limit) {

@@ -592,8 +592,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       """, ("$session", sessionId), ("$revision", revision), ("$claim", unstartedRequest));
   }
 
-  internal SessionExecutionResult? ReadSettlement(Guid sessionId, Guid executionId) => database.RunLocked(() =>
-    database.QuerySingleOrDefault<SessionExecutionResult?>(null, $"""
+  internal SessionExecutionResult? ReadSettlement(Guid sessionId, Guid executionId) => database.Read(transaction =>
+    database.QuerySingleOrDefault<SessionExecutionResult?>(transaction, $"""
       SELECT r.outcome,
           COALESCE((SELECT substr(q.error, 1, 1024) FROM execution_requests q
               WHERE q.run_id = r.run_id AND q.outcome = {(int)ExecutionOutcome.Failed}

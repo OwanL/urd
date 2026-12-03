@@ -66,15 +66,14 @@ internal sealed class UserImageStorage(Database database, string directory, Acti
   internal DataContent? Read(Guid sessionId, Guid imageId) {
     if (imageId == Guid.Empty)
       throw new ArgumentException("An image ID is required.", nameof(imageId));
-    return database.Read(transaction => Read(transaction, sessionId, imageId));
+    // A WAL snapshot cannot keep the backing file alive through concurrent session closure.
+    return database.RunWithWriterLock(() =>
+        ReadReference(null, sessionId, imageId) is { } reference ? LoadFile(reference) : null);
   }
-
-  private DataContent? Read(SqliteTransaction transaction, Guid sessionId, Guid imageId) =>
-      ReadReference(transaction, sessionId, imageId) is { } reference ? LoadFile(reference) : null;
 
   internal DataContent LoadFile(ToolImageReference reference) => files.Read(reference);
 
-  internal ToolImageReference? ReadReference(SqliteTransaction transaction, Guid sessionId, Guid imageId) =>
+  internal ToolImageReference? ReadReference(SqliteTransaction? transaction, Guid sessionId, Guid imageId) =>
       database.QuerySingleOrDefault(transaction, """
         SELECT file_hash, media_type, byte_length FROM user_images WHERE session_id = $session AND image_id = $image;
         """, row => new ToolImageReference(row.String("file_hash"), row.String("media_type"), row.Int("byte_length")),

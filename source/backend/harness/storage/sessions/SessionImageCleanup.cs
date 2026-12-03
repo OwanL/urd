@@ -4,7 +4,7 @@ using Urd.Core.MarkdownRendering;
 namespace Urd.Core.Storage;
 
 // Content-addressed files may be shared. Check references after deleting the owning rows,
-// then unlink only after commit while image publication is still blocked by the database gate.
+// then unlink only after commit while image publication is still blocked by the writer lock.
 internal sealed class SessionImageCleanup(Database database, string toolDirectory, string markdownDirectory, string userDirectory) {
   private const string ToolHash = "json_extract(CASE WHEN j.type = 'object' THEN j.value END, '$.hash')";
   private const string ResultImages = "json_each(CASE WHEN json_valid(t.result_json) THEN t.result_json END, '$.images') j";
@@ -57,7 +57,7 @@ internal sealed class SessionImageCleanup(Database database, string toolDirector
 
   // Startup has the exclusive profile lease and there are no live imports. This also retries
   // unlinks interrupted between a committed database deletion and filesystem cleanup.
-  internal void RemoveUnreferencedFiles() => database.RunLocked(() => {
+  internal void RemoveUnreferencedFiles() => database.RunWithWriterLock(() => {
     DeleteFiles(toolDirectory, null, () => database.Query(null, $"""
         SELECT DISTINCT hash FROM ({ToolHashes}) WHERE hash IS NOT NULL;
         """, row => row.String("hash")).ToHashSet(StringComparer.Ordinal));

@@ -41,6 +41,16 @@ removals. Do not reopen settled decisions without new evidence.
   that bound, but verify the complete production integration. Do not implement both as modes.
   Separate unsent drafts are the working default; cross-client draft handoff is not required.
 
+## Durable storage
+
+The profile database uses WAL: one serialized writer and up to four lazily opened read-only
+connections. A read transaction observes one committed snapshot, including when writes commit
+before the read finishes. Operations that validate and mutate durable state use the same writer
+transaction; session and execution locks still order admission and publication. The writer lock
+also protects queued compaction reservations and reads of image files that session closure could
+unlink. SQLite's automatic checkpoints remain enabled; read transactions must not span network
+work, waits, or unbounded rendering. Shutdown drains storage before closing the connections.
+
 ## Access and delivery
 
 Deliver same-machine browser use first, then LAN, then Tailscale. Local access trusts programs

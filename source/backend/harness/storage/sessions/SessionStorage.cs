@@ -53,14 +53,14 @@ internal sealed partial class SessionStorage(Database database) {
         || boundary <= 0))
       throw new ArgumentException("Session cursor must be a positive Int64 decimal string.", nameof(cursor));
 
-    return database.RunLocked(() => {
-      LlmSelection? latestSelection = cursor is null ? ReadLatestHumanSelection() : null;
+    return database.Read(transaction => {
+      LlmSelection? latestSelection = cursor is null ? ReadLatestHumanSelection(transaction) : null;
       using SqliteCommand command = cursor is null
-          ? database.Command(null, """
+          ? database.Command(transaction, """
               SELECT c.session_id, c.ordinal FROM session_creation c JOIN sessions s ON s.session_id = c.session_id
               WHERE s.kind = $kind ORDER BY c.ordinal DESC LIMIT 61;
               """, ("$kind", (int)SessionKind.Primary))
-          : database.Command(null, """
+          : database.Command(transaction, """
               SELECT c.session_id, c.ordinal FROM session_creation c JOIN sessions s ON s.session_id = c.session_id
               WHERE s.kind = $kind AND c.ordinal < $cursor ORDER BY c.ordinal DESC LIMIT 61;
               """, ("$kind", (int)SessionKind.Primary), ("$cursor", boundary));
@@ -77,7 +77,7 @@ internal sealed partial class SessionStorage(Database database) {
     });
   }
 
-  private LlmSelection? ReadLatestHumanSelection() => LlmSelectionJson.Read(database.Scalar<string?>(null, """
+  private LlmSelection? ReadLatestHumanSelection(SqliteTransaction transaction) => LlmSelectionJson.Read(database.Scalar<string?>(transaction, """
       SELECT COALESCE(r.llm_selection_json, d.llm_selection_json)
       FROM execution_runs r JOIN sessions s ON s.session_id = r.session_id
       LEFT JOIN input_decisions d ON d.session_id = r.session_id AND d.input_id = r.input_id
@@ -90,15 +90,15 @@ internal sealed partial class SessionStorage(Database database) {
       """, ("$primary", (int)SessionKind.Primary), ("$continuation", (int)ExecutionRunKind.Continuation),
       ("$userInput", (int)ExecutionRunKind.UserInput), ("$human", (int)InputProvenance.Human)));
 
-  internal SessionRecord? Read(Guid sessionId) => database.RunLocked(() => database.QuerySingleOrDefault(null,
+  internal SessionRecord? Read(Guid sessionId) => database.Read(transaction => database.QuerySingleOrDefault(transaction,
       """
       SELECT session_id, history_revision, working_directory, kind, parent_session_id, owning_call_id,
           owning_request_id, snoozed_until_ms
       FROM sessions WHERE session_id = $id;
       """, ReadRecord, ("$id", sessionId)));
 
-  internal IReadOnlyList<SnoozedSession> ReadSnoozed(DateTimeOffset now) => database.RunLocked(() =>
-      database.Query(null, """
+  internal IReadOnlyList<SnoozedSession> ReadSnoozed(DateTimeOffset now) => database.Read(transaction =>
+      database.Query(transaction, """
           SELECT s.session_id, s.snoozed_until_ms, t.title
           FROM sessions s LEFT JOIN session_prepass_title t ON t.session_id = s.session_id
           WHERE s.snoozed_until_ms > $now
@@ -116,8 +116,8 @@ internal sealed partial class SessionStorage(Database database) {
   });
 
   // All descendants consult the primary's current policy, not a stale copy taken at delegation.
-  internal Guid[]? ReadSubagentProviders(Guid sessionId) => database.RunLocked(() => {
-    string? json = database.QuerySingleOrDefault(null, """
+  internal Guid[]? ReadSubagentProviders(Guid sessionId) => database.Read(transaction => {
+    string? json = database.QuerySingleOrDefault(transaction, """
         WITH RECURSIVE ancestors (session_id, parent_session_id, subagent_providers_json) AS (
           SELECT session_id, parent_session_id, subagent_providers_json FROM sessions WHERE session_id = $session
           UNION ALL
@@ -140,8 +140,8 @@ internal sealed partial class SessionStorage(Database database) {
   private static string? SerializeProviders(IReadOnlyList<Guid>? ids) => ids is null ? null : JsonSerializer.Serialize(ids);
 
   // Resolve only the ancestry of an attributed request; no sessions are opened by this read.
-  internal (Guid Id, string? Title)? ReadOwningChat(Guid agentId) => database.RunLocked(() =>
-      database.QuerySingleOrDefault<(Guid, string?)?>(null, """
+  internal (Guid Id, string? Title)? ReadOwningChat(Guid agentId) => database.Read(transaction =>
+      database.QuerySingleOrDefault<(Guid, string?)?>(transaction, """
           WITH RECURSIVE ancestry(id, parent, kind) AS (
             SELECT session_id, parent_session_id, kind FROM sessions WHERE session_id = $agent
             UNION
@@ -154,8 +154,8 @@ internal sealed partial class SessionStorage(Database database) {
           ("$primary", (int)SessionKind.Primary)));
 
   // Read title and generation state together so a completed attempt is never shown as a placeholder.
-  internal (string? Title, bool Generating) ReadAgentTitle(Guid sessionId) => database.RunLocked(() =>
-      database.QuerySingleOrDefault(null, """
+  internal (string? Title, bool Generating) ReadAgentTitle(Guid sessionId) => database.Read(transaction =>
+      database.QuerySingleOrDefault(transaction, """
         SELECT t.title, EXISTS(SELECT 1 FROM session_prepass_details d
             WHERE d.session_id = s.session_id AND d.category = 'title' AND d.state = 'running') AS generating
         FROM sessions s LEFT JOIN session_prepass_title t ON t.session_id = s.session_id
@@ -164,9 +164,9 @@ internal sealed partial class SessionStorage(Database database) {
 
   internal IReadOnlyList<SubagentDiscovery> ReadSubagentDiscoveries(IReadOnlyList<Guid> childIds,
       Func<Guid, ModelBucket> readBucket) => childIds.Count == 0
-      ? [] : database.RunLocked(() => {
+      ? [] : database.Read(transaction => {
         DateTimeOffset now = DateTimeOffset.UtcNow;
-        return database.Query(null, """
+        return database.Query(transaction, """
           SELECT s.session_id, s.parent_session_id, t.title, s.completed_working_ms, s.working_time_incomplete,
               r.outcome, r.working_started_at, COALESCE(r.llm_selection_json, d.llm_selection_json) AS selection,
               (SELECT SUM(u.cost_nano_usd) FROM usage_requests u WHERE u.session_id = s.session_id) AS own_cost,
@@ -284,13 +284,13 @@ internal sealed partial class SessionStorage(Database database) {
     return new(row.Guid("session_id"), row.Guid("parent_session_id"), title ?? "Subagent", title is null);
   }
 
-  internal bool HasAcceptedInput(Guid sessionId) => database.RunLocked(() => database.Scalar<bool>(null, """
+  internal bool HasAcceptedInput(Guid sessionId) => database.Read(transaction => database.Scalar<bool>(transaction, """
       SELECT EXISTS(SELECT 1 FROM input_decisions WHERE session_id = $session AND decision = 1);
       """, ("$session", sessionId)));
 
   // Finished children keep their final title in storage; only subagent records match, because
   // primary titles from other runs are not live addresses for this manager.
-  internal IReadOnlyList<Guid> ReadSubagentIdsByTitle(string title) => database.RunLocked(() => database.Query(null,
+  internal IReadOnlyList<Guid> ReadSubagentIdsByTitle(string title) => database.Read(transaction => database.Query(transaction,
       """
       SELECT s.session_id FROM sessions s JOIN session_prepass_title t ON t.session_id = s.session_id
       WHERE s.kind = $kind AND t.title = $title;

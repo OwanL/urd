@@ -98,9 +98,9 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
   }
 
   internal UserMessageReceipt? ReadReceipt(Guid sessionId, Guid submissionId)
-      => database.RunLocked(() => ReadReceipt(sessionId, submissionId, transaction: null));
+      => database.Read(transaction => ReadReceipt(sessionId, submissionId, transaction));
 
-  private UserMessageReceipt? ReadReceipt(Guid sessionId, Guid submissionId, SqliteTransaction? transaction) =>
+  private UserMessageReceipt? ReadReceipt(Guid sessionId, Guid submissionId, SqliteTransaction transaction) =>
       database.QuerySingleOrDefault(transaction, """
         SELECT expected_history_revision, original_text_utf8, decision, run_id, refusal_reason, llm_selection_json,
             superseded, image_ids_json

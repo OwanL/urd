@@ -33,18 +33,18 @@ internal sealed class ExecutionPauseStorage(Database database) {
 
   internal PauseWait Register(ExecutionIdentity identity, PauseCause cause, string purpose) {
     lock (gate) {
-      var wait = new PauseWait(Guid.NewGuid(), FindPrimary(identity.SessionId));
-      database.Write(transaction => {
+      PauseWait wait = database.Write(transaction => {
+        var notice = new PauseWait(Guid.NewGuid(), FindPrimary(transaction, identity.SessionId));
         if (database.Execute(transaction, $"""
           INSERT INTO execution_pauses (pause_id, primary_session_id, run_id, reason, provider_id, provider_name, purpose)
           SELECT $pause, $primary, r.run_id, $reason, $provider, $name, $purpose
           FROM execution_runs r JOIN sessions s ON s.session_id = r.session_id
           WHERE r.session_id = $session AND r.run_id = $run AND {ExecutionSql.CurrentRunCondition};
-          """, ExecutionSql.Parameters(identity, ("$pause", wait.Id), ("$primary", wait.PrimaryId),
+          """, ExecutionSql.Parameters(identity, ("$pause", notice.Id), ("$primary", notice.PrimaryId),
             ("$reason", (int)cause.Reason), ("$provider", cause.ProviderId), ("$name", cause.ProviderName),
             ("$purpose", purpose))) != 1)
           throw new OperationCanceledException("The execution no longer owns the provider wait.");
-        return true;
+        return notice;
       });
       if (!live.TryGetValue(wait.PrimaryId, out var waits)) {
         waits = [];
@@ -99,7 +99,7 @@ internal sealed class ExecutionPauseStorage(Database database) {
     }
   }
 
-  internal SessionPause[] ReadNotices(Guid sessionId) => database.RunLocked(() => database.Query(null, """
+  internal SessionPause[] ReadNotices(Guid sessionId) => database.Read(transaction => database.Query(transaction, """
       SELECT p.reason, p.provider_id, MAX(p.provider_name) AS provider_name, COUNT(DISTINCT r.session_id) AS agents
       FROM execution_pauses p JOIN execution_runs r ON r.run_id = p.run_id
       WHERE p.primary_session_id = $session OR r.session_id = $session
@@ -107,7 +107,7 @@ internal sealed class ExecutionPauseStorage(Database database) {
       """, row => new SessionPause((PauseReason)row.Int("reason"), row.NullableGuid("provider_id"),
         row.NullableString("provider_name"), row.Int("agents")), ("$session", sessionId)).ToArray());
 
-  internal Guid? ReadInterruptId(ExecutionIdentity run) => database.RunLocked(() => database.QuerySingleOrDefault<Guid?>(null, """
+  internal Guid? ReadInterruptId(ExecutionIdentity run) => database.Read(transaction => database.QuerySingleOrDefault<Guid?>(transaction, """
       SELECT p.pause_id FROM execution_pauses p JOIN execution_runs r ON r.run_id = p.run_id
       WHERE p.run_id = $run AND r.session_id = $session AND r.history_revision = $revision AND p.reason = $reason;
       """, row => row.Guid("pause_id"), ExecutionSql.Parameters(run, ("$reason", (int)PauseReason.Interrupted))));
@@ -132,8 +132,8 @@ internal sealed class ExecutionPauseStorage(Database database) {
     return new(id, selection, compaction);
   }
 
-  internal IReadOnlyList<RecoveredDelegation> ReadDelegations(ExecutionIdentity identity) => database.RunLocked(() =>
-      database.Query(null, $"""
+  internal IReadOnlyList<RecoveredDelegation> ReadDelegations(ExecutionIdentity identity) => database.Read(transaction =>
+      database.Query(transaction, $"""
         SELECT tool.request_id, tool.call_id, tool.background, tool.arguments_json, child.session_id,
             r.run_id, r.outcome, r.error
         FROM execution_runs parent {ChildEdges}
@@ -146,12 +146,12 @@ internal sealed class ExecutionPauseStorage(Database database) {
             ? new SessionExecutionResult(row.Guid("run_id"), (ExecutionOutcome)outcome, row.NullableString("error")) : null),
         ExecutionSql.Parameters(identity)));
 
-  private Guid FindPrimary(Guid sessionId) => database.RunLocked(() => database.QuerySingleOrDefault(null, """
+  private Guid FindPrimary(SqliteTransaction transaction, Guid sessionId) => database.QuerySingleOrDefault(transaction, """
       WITH RECURSIVE ancestors(id, parent) AS (
           SELECT session_id, parent_session_id FROM sessions WHERE session_id = $session
           UNION ALL SELECT s.session_id, s.parent_session_id FROM sessions s JOIN ancestors a ON a.parent = s.session_id
       ) SELECT id FROM ancestors WHERE parent IS NULL;
-      """, row => row.Guid("id"), ("$session", sessionId)));
+      """, row => row.Guid("id"), ("$session", sessionId));
 
   internal sealed record PauseWait(Guid Id, Guid PrimaryId) {
     internal TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

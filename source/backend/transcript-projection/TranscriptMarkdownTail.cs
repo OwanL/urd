@@ -54,6 +54,13 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
           }
         }
       }
+      if (count == 0 && fence is null) {
+        var (settledCount, cut) = TranscriptMarkdownTailCheckpoint.Find(input, sourceOffset, data, blocks);
+        if (settledCount > 0) {
+          count = settledCount;
+          retained = input[cut..];
+        }
+      }
     }
     var retainedBytes = ReferenceEquals(retained, input) ? extent - sourceOffset : Utf8.GetByteCount(retained);
     var nextOrder = checked(firstOrder + count);

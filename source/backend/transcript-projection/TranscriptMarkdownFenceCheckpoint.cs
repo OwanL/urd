@@ -1,5 +1,5 @@
-using System.Text;
 using Urd.Core.MarkdownRendering;
+using static Urd.Core.TranscriptProjection.TranscriptMarkdownTailCheckpoint;
 
 namespace Urd.Core.TranscriptProjection;
 
@@ -86,33 +86,5 @@ internal sealed record TranscriptMarkdownFenceCheckpoint(int Start, string Opene
     cut = start;
     line = first.Position;
     return true;
-  }
-
-  static bool StartsLine(string source, int at) => at == 0 || source[at - 1] == '\n'
-      || (source[at - 1] == '\r' && (at == source.Length || source[at] != '\n'));
-
-  // A final CR may be the first half of CRLF, changing exact source mapping.
-  static int CompleteLineEnd(string source, int start) {
-    var length = source.AsSpan(start).IndexOfAny('\r', '\n');
-    if (length < 0) return -1;
-    var end = start + length + 1;
-    if (source[end - 1] == '\n') return end;
-    if (end == source.Length) return -1;
-    return source[end] == '\n' ? end + 1 : end;
-  }
-
-  static int CharacterOffset(string source, int utf8Offset) {
-    int index = 0, bytes = 0;
-    while (bytes < utf8Offset && index < source.Length) {
-      var value = source[index++];
-      if (char.IsHighSurrogate(value)) {
-        index++;
-        bytes += 4;
-      } else {
-        bytes += value switch { < '\x80' => 1, < '\x800' => 2, _ => 3 };
-      }
-    }
-    if (bytes != utf8Offset) throw new InvalidOperationException("A Markdown checkpoint must align to a Unicode scalar.");
-    return index;
   }
 }

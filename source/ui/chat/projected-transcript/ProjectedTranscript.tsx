@@ -108,6 +108,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   const sliceStart = useRef(0);
   const stageBudget = useRef(initialWorkBudget);
   const applied = useRef<ProjectedTranscriptWindow | null>(null);
+  const seekIntent = useRef<ProjectedTranscriptTarget | null>(null);
   const restoreFocus = useRef<FocusPoint | null>(null);
   const surfaceNodes = useRef(new Map<number, HTMLDivElement>());
   const scroll = committed ? (surfaceNodes.current.get(committed.key) ?? null) : null;
@@ -150,10 +151,14 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   }, [visible]);
 
   useLayoutEffect(() => {
-    if (!segment || segment === committed?.segment || segment === staging?.segment || !visible)
+    if (!segment || segment === committed?.segment) {
+      if (staging) setStaging(null);
       return;
+    }
+    if (segment === staging?.segment || !visible) return;
     const preferCanonical =
-      !sameTarget(committed?.target ?? null, target) && target?.kind === "fraction";
+      target?.kind === "fraction" &&
+      (!sameTarget(committed?.target ?? null, target) || sameTarget(seekIntent.current, target));
     const destination = destinationFor(
       segment.items,
       segment.window,
@@ -163,6 +168,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     );
     if (
       committed &&
+      !preferCanonical &&
       sameTarget(committed.target, target) &&
       committed.segment.window.state.historyRevision === segment.window.state.historyRevision
     ) {
@@ -189,7 +195,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       preferCanonical,
       range: initialRange(segment, destination),
     });
-  }, [committed, segment, staging?.segment, target, visible]);
+  }, [committed, segment, staging, target, visible]);
 
   useLayoutEffect(() => {
     if (!staging || staging.segment !== segment || !readyToMeasure || !visible) return;
@@ -266,7 +272,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   }
 
   function align(node: HTMLElement, surface: Surface, fallback?: Destination) {
-    if (reading.current.followsLatest && coversTail(surface)) {
+    if (reading.current.followsLatest && coversTail(surface) && (!fallback || fallback.tail)) {
       programScroll(node, node.scrollHeight);
       return;
     }
@@ -299,6 +305,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     align(scroll, committed, pending ? committed.destination : undefined);
     if (!pending) return;
     applied.current = committed.segment.window;
+    if (sameTarget(seekIntent.current, committed.target)) seekIntent.current = null;
     const focus = restoreFocus.current;
     restoreFocus.current = null;
     if (focus && active) restoreSurfaceFocus(scroll, focus);
@@ -427,17 +434,22 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   function seekLatest() {
     motion.current = { direction: null, through: 0 };
     setSeekingTail(true);
-    report(followLatest);
+    seekIntent.current = latest;
     onSeek(latest);
+    report(followLatest);
   }
 
   function seekFraction(fraction: number) {
     if (fraction >= 1) return seekLatest();
+    const next = { kind: "fraction", fraction } as const;
+    seekIntent.current = next;
+    // Register the explicit seek before saving the old position: leaving follow mode
+    // may otherwise start a redundant watch around the old tail.
+    onSeek(next);
     if (scroll && committed) {
       const saved = remember(scroll, committed);
       if (saved) report(saved);
     }
-    onSeek({ kind: "fraction", fraction });
   }
 
   const shown = committed?.segment.window;

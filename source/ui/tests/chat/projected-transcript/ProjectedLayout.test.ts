@@ -122,7 +122,7 @@ void test("an append to the tail watch preserves a detached reader inside the wi
 void test("an explicit fractional seek starts at the returned source rather than the old reading point", () => {
   const items = [item(64, 100), item(100, 128)];
   const anchor = { kind: "anchor", entry, utf8Offset: 115 } as const;
-  const window = { ...windowFor(items), anchor, hasAfter: true };
+  const window = { ...windowFor(items), anchor };
   const destination = destinationFor(
     items,
     window,
@@ -135,6 +135,14 @@ void test("an explicit fractional seek starts at the returned source rather than
     true,
   );
   assert.deepEqual(destination, { anchor, index: 1, offset: 0, tail: false });
+  const fromTail = destinationFor(
+    items,
+    window,
+    { kind: "fraction", fraction: 0.5 },
+    { target: null, followsLatest: true, viewportOffset: 0 },
+    true,
+  );
+  assert.deepEqual(fromTail, destination);
 });
 
 void test("staging grows from the viewport only and advances by one indivisible large block", () => {

@@ -13,6 +13,9 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
   private const long BackgroundThreshold = 32 * 1024;
   private const long DiskBudget = 256L * 1024 * 1024;
   private const int HotBytes = 2 * 1024 * 1024;
+  private const int PendingBytesLimit = 4 * 1024 * 1024;
+  private const int PendingBlocksLimit = 4096;
+  private const int PendingMessagesLimit = 64;
   private readonly MessageContentReader content;
   private readonly Action<Guid, bool, CancellationToken>? beforeFormatting;
   private readonly TranscriptCache? cache;
@@ -22,6 +25,13 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
   private readonly Lock hotGate = new();
   private readonly LinkedList<(TranscriptExactKey Key, TranscriptMessagePage Page, int Bytes)> hot = new();
   private int hotBytes;
+  private readonly Lock writeGate = new();
+  private readonly Queue<PendingMessage> writes = new();
+  private readonly HashSet<Guid> retractions = new();
+  private Task? writer;
+  private int pendingBytes, pendingBlocks, pendingMessages;
+  private long writeEpoch;
+  private bool retractAll, sweepRunning, cacheDisabled, stopping;
 
   internal TranscriptSimplifiedMessages(MessageContentReader content, string cachePath,
       Action<Guid, bool, CancellationToken>? beforeFormatting) {
@@ -96,7 +106,8 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
     beforeFormatting?.Invoke(key.Identity.EntryId, background, cancellation);
     Validate(fence, extent);
     string source = TranscriptSourceAppend.ReadWhole(content, extent, cancellation);
-    TranscriptCacheToken? generation = cache is null ? null : TranscriptMessageProjection.TryCache(() => cache.BeginMessage(cache.Open(Source(key))));
+    TranscriptCacheToken? generation = !background || cache is null ? null : TranscriptMessageProjection.TryCache(() => cache.BeginMessage(cache.Open(Source(key))));
+    var staged = !background && cache is not null ? ReserveMessage(key, extent) : null;
     try {
       var publication = generation is null ? null : new TranscriptCachePublication(cache!, generation);
       var seek = key.SimplifiedSeek!;
@@ -109,6 +120,10 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
         byte[] body = TranscriptMarkdownFormatter.Encode(block);
         window.Add(new(block, body.Length));
         publication?.Add(block, body);
+        if (staged is not null && !Stage(staged, block, body)) {
+          Release(staged);
+          staged = null;
+        }
       }
       Validate(fence, extent);
       bool published = publication?.Complete() == true;
@@ -118,8 +133,13 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
       var page = window.Finish();
       if (published) generation = null;
       Remember(key, page);
+      if (staged is not null) {
+        Enqueue(staged);
+        staged = null;
+      }
       return page;
     } finally {
+      if (staged is not null) Release(staged);
       if (generation is { } abandoned)
         TranscriptMessageProjection.TryCache(() => cache!.AbandonMessage(abandoned));
     }
@@ -140,6 +160,9 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
       }
     }
     var seek = key.SimplifiedSeek!;
+    lock (writeGate) {
+      if (retractAll || retractions.Count != 0 || sweepRunning || cacheDisabled || pendingMessages != 0) return null;
+    }
     return cache is not null && cache.TryRead(() => TranscriptMessageProjection.ReadCachedPage(cache, Source(key), key.Identity,
         seek.Offset, seek.Limit, selfContained: true), out var cached) ? cached : null;
   }
@@ -189,11 +212,132 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
         node = next;
       }
     }
-    TranscriptMessageProjection.TryCache(() => {
-      if (sessionId is { } session) cache?.RetractSession(session);
-      else cache?.RetractAll();
+    lock (writeGate) {
+      writeEpoch++;
+      if (sessionId is null || retractions.Count >= 16) {
+        retractAll = true;
+        retractions.Clear();
+      } else if (!retractAll) {
+        retractions.Add(sessionId.Value);
+      }
+      StartWriter();
+    }
+  }
+
+  // Include active builders and the writer in the budget, not just the queue.
+  private PendingMessage? ReserveMessage(TranscriptExactKey key, MessageContentExtent extent) {
+    lock (writeGate) {
+      if (stopping || cacheDisabled || pendingMessages == PendingMessagesLimit) return null;
+      pendingMessages++;
+      return new(key, extent, writeEpoch);
+    }
+  }
+
+  private bool Stage(PendingMessage message, TranscriptMarkdownBlock block, byte[] body) {
+    int bytes = checked(body.Length * 3 + 512);
+    lock (writeGate) {
+      if (stopping || message.Epoch != writeEpoch || pendingBlocks == PendingBlocksLimit
+          || bytes > PendingBytesLimit - pendingBytes) return false;
+      pendingBytes += bytes;
+      pendingBlocks++;
+      message.Bytes += bytes;
+      message.Blocks.Add((block, body));
       return true;
-    });
+    }
+  }
+
+  private void Release(PendingMessage message) {
+    lock (writeGate) {
+      pendingBytes -= message.Bytes;
+      pendingBlocks -= message.Blocks.Count;
+      pendingMessages--;
+    }
+  }
+
+  private void Enqueue(PendingMessage message) {
+    lock (writeGate) {
+      if (stopping || message.Epoch != writeEpoch) {
+        Release(message);
+        return;
+      }
+      writes.Enqueue(message);
+      StartWriter();
+    }
+  }
+
+  private void StartWriter() {
+    if (writer is null) writer = Task.Run(WritePending);
+  }
+
+  private void WritePending() {
+    while (true) {
+      PendingMessage? message;
+      Guid?[] sessions;
+      lock (writeGate) {
+        sessions = retractAll ? [null] : retractions.Select(session => (Guid?)session).ToArray();
+        retractAll = false;
+        retractions.Clear();
+        sweepRunning = sessions.Length != 0;
+        message = sessions.Length == 0 && writes.Count > 0 ? writes.Dequeue() : null;
+        if (sessions.Length == 0 && message is null) {
+          writer = null;
+          return;
+        }
+      }
+      if (sessions.Length != 0) {
+        bool swept = TranscriptMessageProjection.TryCache(() => {
+          foreach (Guid? session in sessions) {
+            if (session is { } id) cache?.RetractSession(id);
+            else cache?.RetractAll();
+          }
+          return true;
+        });
+        lock (writeGate) {
+          if (!swept) cacheDisabled = true;
+          sweepRunning = false;
+        }
+        continue;
+      }
+      try {
+        TranscriptMessageProjection.TryCache(() => { Publish(message!); return true; });
+      } finally {
+        Release(message!);
+      }
+    }
+  }
+
+  private void Publish(PendingMessage message) {
+    TranscriptCacheToken? generation = null;
+    try {
+      lock (writeGate) {
+        if (cacheDisabled || message.Epoch != writeEpoch) return;
+      }
+      Validate(message.Key, message.Extent);
+      generation = TranscriptMessageProjection.TryCache(() => cache!.BeginMessage(cache.Open(Source(message.Key))));
+      if (generation is null) return;
+      var publication = new TranscriptCachePublication(cache!, generation);
+      foreach (var (block, body) in message.Blocks) publication.Add(block, body);
+      Validate(message.Key, message.Extent);
+      bool published = publication.Complete();
+      Validate(message.Key, message.Extent);
+      lock (writeGate) {
+        if (message.Epoch != writeEpoch) return;
+      }
+      if (published) generation = null;
+    } catch (Exception error) when (error is KeyNotFoundException or HistoryRevisionConflictException or InvalidOperationException) {
+      // Source changes turn a queued publication into a cache miss.
+    } finally {
+      if (generation is not null)
+        TranscriptMessageProjection.TryCache(() => cache!.AbandonMessage(generation));
+    }
+  }
+
+  private sealed class PendingMessage(TranscriptExactKey key, MessageContentExtent extent, long epoch) {
+    internal TranscriptExactKey Key { get; } = key;
+    internal MessageContentExtent Extent { get; } = extent;
+    internal long Epoch { get; } = epoch;
+    internal List<(TranscriptMarkdownBlock Block, byte[] Body)> Blocks { get; } = [];
+    internal int Bytes { get; set; }
   }
 
   private static TranscriptCacheSource Source(TranscriptExactKey key) {
@@ -210,6 +354,12 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
     try {
       await large.DisposeAsync();
       await formats.DisposeAsync();
+      Task? pending;
+      lock (writeGate) {
+        stopping = true;
+        pending = writer;
+      }
+      if (pending is not null) await pending;
     } finally {
       cache?.Dispose();
       viewports.Dispose();

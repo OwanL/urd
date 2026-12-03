@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Microsoft.Data.Sqlite;
 using Urd.Backend.Tests.Support;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
@@ -95,6 +96,56 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
     await using var rebuilt = store.OpenTranscriptProjection(warmLegacy: false);
     var afterLoss = Blocks(await ReadReady(rebuilt, session, target), reply);
     Assert.Equal(expected, afterLoss.Select(TranscriptMarkdownFormatter.Encode));
+  }
+
+  [Fact]
+  public async Task OrdinaryViewportDoesNotWaitForLockedCacheWriterAndDisposeDrainsIt() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, "**ordinary**", true)));
+    var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor,
+        new(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0));
+    using var connection = new SqliteConnection(new SqliteConnectionStringBuilder {
+      DataSource = database.Path + $".transcript-cache.sqlite.simple.v{TranscriptSimplifiedMessages.RepresentationVersion}",
+      Pooling = false,
+    }.ToString());
+    bool locked = false;
+    byte[][] expected;
+    await using (var reader = store.OpenTranscriptProjection((id, _, _) => {
+      if (id != reply) return;
+      connection.Open();
+      using var command = connection.CreateCommand();
+      command.CommandText = "BEGIN EXCLUSIVE;";
+      command.ExecuteNonQuery();
+      locked = true;
+    }, warmLegacy: false)) {
+      try {
+        var window = await Task.Run(() => ReadReady(reader, session, target)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(locked);
+        var blocks = Blocks(window, reply);
+        Assert.NotEmpty(blocks);
+        expected = blocks.Select(TranscriptMarkdownFormatter.Encode).ToArray();
+      } finally {
+        if (locked) {
+          using var command = connection.CreateCommand();
+          command.CommandText = "ROLLBACK;";
+          await command.ExecuteNonQueryAsync();
+        }
+      }
+    }
+
+    int duplicateFormats = 0;
+    await using (var reopened = store.OpenTranscriptProjection((id, _, _) => {
+      if (id == reply) Interlocked.Increment(ref duplicateFormats);
+    }, warmLegacy: false)) {
+      var blocks = Blocks(await ReadReady(reopened, session, target), reply);
+      Assert.Equal(expected, blocks.Select(TranscriptMarkdownFormatter.Encode));
+    }
+    Assert.Equal(0, Volatile.Read(ref duplicateFormats));
   }
 
   [Fact]

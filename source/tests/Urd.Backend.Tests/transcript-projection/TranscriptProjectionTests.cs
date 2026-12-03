@@ -178,39 +178,6 @@ public sealed class TranscriptProjectionTests {
   }
 
   [Fact]
-  public async Task ARevisedGiantHeadingSurvivesReopeningTheProjectionCache() {
-    using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
-    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    var run = TranscriptWorkFixture.Begin(store, session);
-    Guid request = TranscriptWorkFixture.StartRequest(store, run);
-    Guid reply = Guid.NewGuid();
-    var segment = string.Concat(Enumerable.Repeat("A long paragraph with **emphasis** and Unicode é🌱. ", 140));
-    const int segments = 12;
-    const string suffix = "final word\r\n======\r\n";
-    var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
-    await using (var projection = store.OpenTranscriptProjection()) {
-      for (int i = 0; i < segments; i++)
-        Assert.True(store.LlmResponses.Append(run, new(request, reply, i, segment, false)));
-      Assert.NotEmpty(Blocks(await projection.ReadAsync(session, 0)));
-      Assert.True(store.LlmResponses.Append(run, new(request, reply, segments, suffix, true)));
-      Assert.All(Blocks(await projection.ReadAsync(session, 0)), block =>
-          Assert.Equal(MarkdownElementKind.Heading, block.Contexts[0].Kind));
-      await WaitForCacheAsync(database.Path, reply, TimeSpan.FromSeconds(10));
-    }
-    await using var reopened = store.OpenTranscriptProjection((id, _, _) => {
-      if (id == reply) throw new InvalidOperationException("The revised message must be served by the completed cache.");
-    });
-    var cached = Blocks(await reopened.ReadAsync(session, 0, anchor));
-    Assert.NotEmpty(cached);
-    var oracle = TranscriptMarkdownFormatter.Format(string.Concat(Enumerable.Repeat(segment, segments)) + suffix, cached[0].Identity);
-    Assert.Equal(oracle.Take(cached.Length).Select(block => block.ContentStamp), cached.Select(block => block.ContentStamp));
-
-    TranscriptMarkdownBlock[] Blocks(TranscriptBlockWindow window) => window.Blocks.Select(block => block.Markdown)
-        .OfType<TranscriptMarkdownBlock>().Where(block => block.Identity.MessageId == reply).ToArray();
-  }
-
-  [Fact]
   public async Task ChecksSameRevisionRetractionAndRefusesOldRevisionEvenWithDerivedData() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
@@ -379,48 +346,6 @@ public sealed class TranscriptProjectionTests {
       await cacheStarted.Task.WaitAsync(deadline);
     } finally {
       release.TrySetResult();
-    }
-  }
-
-  [Fact]
-  public async Task RequestedExactRebuildWaitsForTheBackgroundLaneAndPrecedesSpeculation() {
-    await using var scheduler = new TranscriptFormatScheduler();
-    using var releaseViewport = new ManualResetEventSlim();
-    using var releaseRebuild = new ManualResetEventSlim();
-    var rebuildStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    var warmStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    var request = new TranscriptFormatRequest(1, 1, true, true, null, 24);
-    var expected = new TranscriptMessagePage([], false, false);
-    var deadline = TimeSpan.FromSeconds(10);
-    try {
-      var first = scheduler.RunAsync(request, cancellation => {
-        releaseViewport.Wait(cancellation);
-        return expected;
-      }, background: false, CancellationToken.None);
-      scheduler.TryWarm(request with { EntryOrder = 2 }, _ => {
-        warmStarted.TrySetResult();
-        return expected;
-      });
-      var rebuild = scheduler.RunAsync(request with { EntryOrder = 3, RebuildSettlement = true }, cancellation => {
-        rebuildStarted.TrySetResult();
-        releaseRebuild.Wait(cancellation);
-        return expected;
-      }, background: false, CancellationToken.None);
-      var next = scheduler.RunAsync(request with { EntryOrder = 4 }, _ => expected, background: false, CancellationToken.None);
-      Assert.Same(expected, await next.WaitAsync(deadline));
-      Assert.False(rebuildStarted.Task.IsCompleted);
-      releaseViewport.Set();
-      Assert.Same(expected, await first.WaitAsync(deadline));
-      await rebuildStarted.Task.WaitAsync(deadline);
-      Assert.False(warmStarted.Task.IsCompleted);
-      var concurrent = scheduler.RunAsync(request with { EntryOrder = 5 }, _ => expected, background: false, CancellationToken.None);
-      Assert.Same(expected, await concurrent.WaitAsync(deadline));
-      releaseRebuild.Set();
-      Assert.Same(expected, await rebuild.WaitAsync(deadline));
-      await warmStarted.Task.WaitAsync(deadline);
-    } finally {
-      releaseViewport.Set();
-      releaseRebuild.Set();
     }
   }
 

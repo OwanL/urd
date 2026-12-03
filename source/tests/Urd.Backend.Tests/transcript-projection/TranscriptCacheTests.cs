@@ -134,6 +134,37 @@ public sealed class TranscriptCacheTests {
   }
 
   [Fact]
+  public void RejectedExactManifestPreservesPriorExtentAndCannotBeResurrected() {
+    string directory = Path.Combine(Path.GetTempPath(), "urd-cache-test-" + Guid.NewGuid());
+    try {
+      using var cache = new TranscriptCache(Path.Combine(directory, "cache"), 1);
+      var prior = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "prior extent");
+      var ready = cache.BeginMessage(cache.Open(prior))!;
+      Assert.True(cache.Publish(ready, [Record(0)]));
+      Assert.True(cache.CompleteMessage(ready, 1));
+
+      var source = prior with { EntryId = Guid.NewGuid(), Identity = "new extent" };
+      var token = cache.BeginMessage(cache.Open(source))!;
+      var publication = new TranscriptCachePublication(cache, token);
+      var block = Urd.Core.TranscriptProjection.TranscriptMarkdownFormatter.Format("text",
+          new(Guid.NewGuid(), Guid.NewGuid(), 0)).Single();
+      // A successful runner with a missing ordinal cannot certify the manifest.
+      publication.Add(block with { Order = 1 }, Urd.Core.TranscriptProjection.TranscriptMarkdownFormatter.Encode(block));
+      Assert.False(publication.Complete());
+      Assert.True(publication.Failed);
+      Assert.Null(cache.TotalBlocks(token));
+      Assert.True(cache.AbandonMessage(token));
+      var next = cache.BeginMessage(cache.Open(source))!;
+      Assert.True(cache.Publish(next, [Record(0)]));
+      Assert.False(cache.AbandonMessage(token));
+      Assert.True(cache.CompleteMessage(next, 1));
+      Assert.Single(cache.Read(ready, null, 1));
+    } finally {
+      Directory.Delete(directory, recursive: true);
+    }
+  }
+
+  [Fact]
   public void InvalidDatabaseRestartsAsAnEmptyCache() {
     string directory = Path.Combine(Path.GetTempPath(), "urd-cache-test-" + Guid.NewGuid());
     string path = Path.Combine(directory, "cache");

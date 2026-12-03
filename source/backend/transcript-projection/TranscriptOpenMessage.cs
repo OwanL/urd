@@ -1,3 +1,4 @@
+using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.TranscriptProjection.Cache;
@@ -22,7 +23,7 @@ internal sealed class TranscriptOpenMessage(Guid sessionId, MessageContentExtent
     var active = tail ?? throw new TranscriptSettlementRebuildException();
     try {
       return Advance(active, content, source, limit, cancellation);
-    } catch (TranscriptSettlementRebuildException) {
+    } catch (Exception error) when (error is TranscriptSettlementRebuildException or MarkdownAncestryLimitException) {
       // The exact rebuild job reads the committed extent. Keep only a marker
       // here so later appends don't start holding the same unsupported suffix.
       tail = null;

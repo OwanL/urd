@@ -66,14 +66,15 @@ Image bytes live in the profile's content-addressed image directory, not SQLite.
 `source/backend/markdown-rendering/` owns transcript formatting outside the harness, in the `Urd.Core` assembly. The harness supplies bounded content reads, not Markdown types. `MarkdownParser` produces a render index, `MarkdownPageReader` serves bounded forward/backward pages and manifests, and `MessageMarkdownScheduler` coordinates source capture, queued parsing and separate large/small BelowNormal lanes. Leases keep generations readable during handoff and count against explicit cache budgets. `MessageMarkdownService` resolves positioned text and returns independently owned public leases; `MarkdownRenderJson.Options` is the shared immutable wire-size contract. The server composes the page-scoped bridge; SSE disconnect cancels pending opens and releases delivered leases. Shutdown drains the service and HTTP requests before disposing shared storage.
 
 The phase-2 shadow reader is an explicit `UrdStore.OpenTranscriptProjection()` opt-in; the
-host does not open it and existing transcript routes still use the original renderer. A reader
-returns flat blocks around a source anchor or the tail, with row facts separate from cached
-Markdown. Dispose the reader before its store. The position index supplies committed revision,
-order and extent; cache identities alone never authorize a read. The reader warms recent
-committed changes without registering an HTTP watcher. Its versioned `*.transcript-cache.sqlite.*`
-files are disposable; they hold checked, compressed settled records, not authoritative row facts.
-An unfinished message manifest is a miss, including after restart. The cache owns a single
-representation database plus its SQLite journal and reserves journal space within its file cap.
+preview publisher opens it on demand; legacy transcript routes still use the original renderer.
+A read returns a ready window of flat blocks, a deferred exact rebuild key, or an exact rebuild
+error. Ready windows keep row facts separate from cached Markdown. Dispose the reader before
+its store. The position index supplies committed revision, order and extent; cache identities
+alone never authorize a read. The reader warms recent committed changes without registering
+an HTTP watcher. Its versioned `*.transcript-cache.sqlite.*` files are disposable; they hold
+checked, compressed settled records, not authoritative row facts. An unfinished message
+manifest is a miss, including after restart. Each cache partition owns a versioned database
+and reserves space within its file cap for the SQLite journal.
 
 Stored misses and live reads use the same settlement logic over bounded storage reads.
 Checkpoints preserve proven closed roots and some open container ranges: fences,
@@ -144,13 +145,18 @@ flip needs a larger source reread, or a localized reference repair cannot prove 
 coverage, the formatter drops the live parser and queues an exact committed-source rebuild
 outside the foreground lane. The same rule applies to stored viewport misses. This preserves
 rendering and bounded output slices, but is not an incremental proof for those constructs.
-A requested exact rebuild stays off the foreground lane but takes precedence over queued cache
-warming. An ordinary viewport can still use the other formatter lane. Exact rebuilds use
-Markdig's complete document and keep resolved URL, title and other metadata as raw string
-references until the slicer emits each value block. This avoids a detached copy of a long
-reference destination for every use during parsing. The existing owner-specific value records,
-packing, source spans and content stamps do not change. Speculative cache fills use the same
-checkpoint limits before falling back to exact rebuilding.
+Viewport misses and warm fills use the same bounded, separate exact queue. Demand outranks
+hints, and duplicate anchors share work for the same committed extent. The queue has one pending
+descriptor per session and runs just one rebuild at a time. A viewport returns without waiting
+for admission, parsing or publication. Completion triggers reconciliation after reserving the
+next job, so a full queue can be retried on completion or heartbeat. A failed attempt is retained in
+a bounded outcome set. Unchanged demand does not immediately respawn it; explicit Retry
+requests another attempt but does not change the cap.
+
+Exact packs use a separate cache partition within the combined 320 MiB hard disk budget.
+Cache reads never wait for the exact writer. Completion requires a successful manifest and
+strict committed-extent checks: an append, closure, retraction or edit cannot authorize a stale
+key. Failure exposes no partial window.
 
 The Windows exact rebuild runner uses a one-shot child created in a private one-process
 job with a 96 MiB private commit limit and kill-on-close. Before resuming its first thread,

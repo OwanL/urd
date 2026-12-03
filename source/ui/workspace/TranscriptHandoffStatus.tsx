@@ -7,11 +7,11 @@ export function TranscriptHandoffStatus({
   staging,
   visible,
 }: {
-  sync: TranscriptSync | undefined;
+  sync: TranscriptSync;
   staging: string | null;
   visible: string | null;
 }) {
-  const destination = useTranscript(staging ? sync : undefined, staging ?? "");
+  const destination = useTranscript(sync, staging);
   const error = destination?.error ?? null;
   const retryable = !destination?.projection || destination.projection.retryable;
   const lastKnown = Boolean(visible && destination?.projection);
@@ -21,7 +21,7 @@ export function TranscriptHandoffStatus({
         <div class="workspace-error" role="alert">
           {error}{" "}
           {retryable && (
-            <button type="button" onClick={() => sync?.retry(staging)}>
+            <button type="button" onClick={() => sync.retry(staging)}>
               Retry
             </button>
           )}

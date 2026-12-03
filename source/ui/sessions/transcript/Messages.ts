@@ -20,10 +20,6 @@ export interface TranscriptEntryRef {
   readonly historyRevision: number;
 }
 
-export function isTextEntry(entry: TranscriptEntryRef): boolean {
-  return entry.kind === "user" || entry.kind === "text";
-}
-
 export type TranscriptHistoryQuery =
   | { readonly mode: "latest"; readonly expectedHistoryRevision: number }
   | {
@@ -149,35 +145,6 @@ export interface TranscriptWork {
   readonly firstEntry: TranscriptEntryRef;
   readonly first: boolean;
   readonly workingMs: number | null;
-}
-
-export interface TranscriptPositionedEntry {
-  readonly descriptor: TranscriptEntryDescriptor;
-  readonly position: TranscriptPosition;
-  readonly work?: TranscriptWork | null;
-}
-
-export interface TranscriptPositionWindow {
-  readonly workVersion?: number | null;
-  readonly state: TranscriptPositionSummary;
-  readonly target: TranscriptPosition | null;
-  readonly entries: readonly TranscriptPositionedEntry[];
-  readonly toolLabels: Readonly<Record<string, ToolCallLabel>>;
-  readonly hasBefore: boolean;
-  readonly hasAfter: boolean;
-  readonly settlements: readonly SessionExecutionResult[];
-}
-
-export interface TranscriptPromptPage {
-  readonly state: TranscriptPositionSummary;
-  readonly prompts: readonly TranscriptPosition[];
-  readonly nextAfterRank: number | null;
-}
-
-export interface TranscriptPromptPageQuery {
-  readonly expectedHistoryRevision: number;
-  readonly afterRank?: number;
-  readonly limit?: number;
 }
 
 export interface NotSentInput {

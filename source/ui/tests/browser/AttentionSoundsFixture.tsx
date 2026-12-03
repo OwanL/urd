@@ -62,7 +62,7 @@ function Fixture() {
   const state = usePreferences(preferences);
   useMotionPreference(state.ui.alwaysAnimate);
   const playSound = useAttentionSounds(state.ui.attentionSounds);
-  const events = useSessionEvents(access, noop, isClosed, true, open, tab, noop, playSound);
+  const events = useSessionEvents(access, noop, isClosed, true, open, tab, noop, playSound, noop);
   return (
     <>
       <button type="button">Use Urd</button>

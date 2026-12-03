@@ -8,7 +8,6 @@ import { SessionIndicators } from "./composer/SessionIndicators.tsx";
 import { usePromptCache } from "./composer/usePromptCache.ts";
 import { sameContextModel, type LlmSelection } from "../providers/LlmSelection.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
-import type { ToolDraftStore } from "../sessions/ToolDrafts.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import { preferenceSaveBlocks } from "../preferences/usePreferences.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
@@ -19,28 +18,19 @@ import { PendingInputQueue } from "./PendingInputQueue.tsx";
 import { deriveChatStatus, rateLimitRetryTime } from "./ChatStatus.ts";
 import { ChatStatusDisplay } from "./ChatStatusDisplay.tsx";
 import { EmptyChatOverview } from "./EmptyChatOverview.tsx";
-import { Transcript } from "./transcript/Transcript.tsx";
 import { PendingResponseStatus } from "./prepass/PrepassRows.tsx";
 import type { ResponseStatusContext } from "./prepass/PrepassRows.tsx";
 import { unanchoredPrepass, uniqueModelNames } from "./prepass/PrepassPresentation.ts";
-import type { ReadingPosition } from "./transcript/Transcript.tsx";
-import type { TranscriptDisplay } from "./transcript/TranscriptDisplay.ts";
-import type { TranscriptNavigationState } from "./transcript/navigation/TranscriptNavigationStorage.ts";
 import { compactionBlocksSend, compactionStatus } from "./ChatCommands.ts";
 import type { ChatCommands, ChatStopState } from "./ChatCommands.ts";
 import type { ChatState } from "./ChatState.ts";
-import { useSessionSnapshot } from "../sessions/useSessionSnapshot.ts";
 import type { ModelOptionsState } from "../providers/models/useModelOptions.ts";
 import { selectModelOption } from "../providers/models/ModelOptions.ts";
 import {
   preferredReasoningEffort,
   reasoningEffortOptions,
 } from "../providers/models/ReasoningEfforts.ts";
-import type {
-  TranscriptEntryDescriptor,
-  TranscriptTailExtent,
-  UserImage,
-} from "../sessions/transcript/Messages.ts";
+import type { TranscriptEntryDescriptor, UserImage } from "../sessions/transcript/Messages.ts";
 import { DraftImagePreviews } from "./user-images/DraftImagePreviews.tsx";
 import {
   imageLimitError,
@@ -52,8 +42,9 @@ import {
 import { useImageUploads } from "./user-images/useImageUploads.ts";
 import { UserQuestions } from "./ask-user/UserQuestions.tsx";
 import { BrowserViewer } from "./browser/BrowserViewer.tsx";
-import { useTranscriptPane } from "./transcript-viewport/useTranscriptPane.ts";
-import type { TranscriptViewportMode } from "../workspace/TranscriptViewportMode.ts";
+import { useTranscriptPane } from "./transcript/useTranscriptPane.ts";
+import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
+import { TranscriptViewport } from "./transcript/TranscriptViewport.tsx";
 import "./chat.css";
 
 interface ChatProps {
@@ -64,14 +55,12 @@ interface ChatProps {
   onComposerMount?(id: string, input: HTMLTextAreaElement | null): void;
   pasteEnabled: boolean;
   onUploadsPendingChange(id: string, pending: boolean): void;
-  transcript?: TranscriptDisplay | undefined;
-  transcriptViewport?: TranscriptViewportMode | undefined;
+  sync: TranscriptSync;
   staging?: boolean;
   held?: boolean;
   transcriptPaused?: boolean;
   onTranscriptReady?(sessionId: string): void;
   onTranscriptSend?(sessionId: string): void;
-  streamId?: string | null;
   chat: ChatState;
   defaultSelection: LlmSelection | null;
   commands: ChatCommands;
@@ -88,12 +77,7 @@ interface ChatProps {
   canPersist: boolean;
   refresh: number;
   browserRefresh: number;
-  notice: string | null;
-  snapshotNotice?: string | null;
-  transcriptRemoval: { readonly boot: string; readonly version: number } | null;
   questionsNotice: string | null;
-  tailExtent: TranscriptTailExtent | null;
-  draftStore?: ToolDraftStore | undefined;
   provisioning: string | null;
   onRefresh(): void;
   onSetUpProvider(): void;
@@ -102,13 +86,8 @@ interface ChatProps {
   appendDraftImage(id: string, image: UserImage): boolean;
   removeDraftImage(id: string, imageId: string): boolean;
   selectModel(id: string, selection: LlmSelection): boolean;
-  position: ReadingPosition | undefined;
-  onPositionChange(position: ReadingPosition): void;
-  transcriptPosition: TranscriptNavigationState | undefined;
-  onTranscriptPositionChange(position: TranscriptNavigationState): void;
 }
 
-// Normal startup retains three recent chats plus focused or selected views.
 export function Chat({
   client,
   providerClient,
@@ -117,14 +96,12 @@ export function Chat({
   onComposerMount,
   pasteEnabled,
   onUploadsPendingChange,
-  transcript,
-  transcriptViewport,
+  sync,
   staging = false,
   held = false,
   transcriptPaused = false,
   onTranscriptReady,
   onTranscriptSend,
-  streamId = null,
   chat,
   defaultSelection,
   commands,
@@ -141,12 +118,7 @@ export function Chat({
   canPersist,
   refresh,
   browserRefresh,
-  notice: legacyNotice,
-  snapshotNotice = legacyNotice,
-  transcriptRemoval,
   questionsNotice,
-  tailExtent,
-  draftStore,
   provisioning,
   onRefresh,
   onSetUpProvider,
@@ -155,10 +127,6 @@ export function Chat({
   appendDraftImage,
   removeDraftImage,
   selectModel,
-  position,
-  onPositionChange,
-  transcriptPosition,
-  onTranscriptPositionChange,
 }: ChatProps) {
   const ready = connected && !unavailable && !closing;
   const savingSubagentProviders = commands.status.savingSubagentProviders.has(sessionId);
@@ -174,31 +142,16 @@ export function Chat({
     view: live,
     incoming,
     ...pane
-  } = useTranscriptPane(transcriptViewport?.sync, sessionId, staging, onTranscriptReady);
-  const notice = transcriptViewport ? (live?.ready?.snapshotNotice ?? null) : legacyNotice;
-  const legacy = useSessionSnapshot(
-    client,
-    sessionId,
-    refresh,
-    chat.knownExecutionId,
-    chat.pending?.status === "sending",
-    observeSnapshot,
-    snapshotNotice,
-    active && ready && !transcriptViewport,
-    transcript === undefined,
-  );
-  const { history } = legacy;
-  const readError = transcriptViewport ? null : legacy.error;
-  const visible = transcriptViewport ? !transcriptPaused : legacy.visible;
-  const questionCursor = live?.ready?.questionsNotice ?? questionsNotice;
+  } = useTranscriptPane(sync, sessionId, staging, onTranscriptReady);
+  const notice = live.ready?.snapshotNotice ?? null;
+  const visible = !transcriptPaused;
+  const questionCursor = live.ready?.questionsNotice ?? questionsNotice;
   const refreshSession = () => {
     onRefresh();
-    transcriptViewport?.sync.refresh(sessionId);
+    sync.refresh(sessionId);
   };
-  const acceptSnapshot = transcriptViewport
-    ? () => transcriptViewport.sync.refresh(sessionId)
-    : legacy.acceptSnapshot;
-  const observed = live?.current ? live.ready : null;
+  const acceptSnapshot = () => sync.refresh(sessionId);
+  const observed = live.current ? live.ready : null;
   const appliedSnapshot = observed?.snapshot;
   const appliedSnapshotOrder = observed?.snapshotOrder;
   // The displayed chat keeps its applied controls during a held switch. A newly
@@ -206,9 +159,7 @@ export function Chat({
   const displayedSnapshot = useRef<SessionSnapshot | null>(null);
   if (!active || !connected || transcriptPaused) displayedSnapshot.current = null;
   else if (appliedSnapshot) displayedSnapshot.current = appliedSnapshot;
-  const snapshot = transcriptViewport
-    ? (appliedSnapshot ?? (held ? displayedSnapshot.current : null))
-    : legacy.snapshot;
+  const snapshot = appliedSnapshot ?? (held ? displayedSnapshot.current : null);
   useLayoutEffect(() => {
     if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
   }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
@@ -356,7 +307,6 @@ export function Chat({
     visible &&
     ready &&
     notice !== null &&
-    !readError &&
     snapshot?.canCompact === true &&
     (!compaction || compaction.phase === "settled") &&
     canPersist &&
@@ -417,7 +367,7 @@ export function Chat({
     ? []
     : (catalogEfforts ?? (copilot ? [] : reasoningEffortOptions));
   const reasoningEffort = preferredReasoningEffort(reasoningOptions, selection?.reasoningEffort);
-  const error = readError || chat.error || stop?.error;
+  const error = chat.error || stop?.error;
   const canEdit = Boolean(
     ready &&
     canPersist &&
@@ -483,7 +433,7 @@ export function Chat({
         ready={ready}
         onGateChange={updateWorkingDirectoryGate}
         onSnapshot={acceptSnapshot}
-        onRefresh={transcriptViewport ? refreshSession : onRefresh}
+        onRefresh={refreshSession}
         active={active}
         visible={visible}
         refresh={refresh}
@@ -504,8 +454,7 @@ export function Chat({
         workingDirectoryNotice={workingDirectoryNotice}
         showWorkingDirectory={showWorkingDirectory}
         workingDirectoryLocked={workingDirectoryLocked}
-        readError={readError}
-        onRefresh={transcriptViewport ? refreshSession : onRefresh}
+        onRefresh={refreshSession}
         provisioning={provisioning}
         state={state}
         settlementError={snapshot?.lastSettlement?.error}
@@ -539,76 +488,46 @@ export function Chat({
   const renderChat = (browserLauncher: ComponentChildren) => (
     <>
       <MessageEditingContext.Provider value={editingContext}>
-        {transcriptViewport && live ? (
-          (active || staging) &&
-          !transcriptPaused && (
-            <transcriptViewport.Transcript
-              key={live.invalidation}
-              client={client}
-              sessionId={sessionId}
-              window={incoming?.window ?? null}
-              target={incoming?.target ?? { kind: "tail" }}
-              position={live.position}
-              active={active}
-              seekingLatest={live.seekingLatest}
-              drafts={live.ready?.drafts}
-              stagedDrafts={incoming?.drafts}
-              {...pane}
-              responseStatusContext={statusContext}
-              emptyState={renderEmptyState()}
-              renderPrepass={renderPrepass()}
-              notice={
-                active && (
-                  <>
-                    {live.error && (
-                      <div class="chat-status" role="alert">
-                        {live.error}{" "}
-                        {(!live.projection || live.projection.retryable) && (
-                          <button
-                            type="button"
-                            onClick={() => transcriptViewport.sync.retry(sessionId)}
-                          >
-                            Retry
-                          </button>
-                        )}
-                      </div>
-                    )}
-                    {live.projection && live.ready?.window && (
-                      <div class="chat-status" role="status">
-                        Showing last known transcript.
-                      </div>
-                    )}
-                  </>
-                )
-              }
-            >
-              {renderPendingStatus()}
-            </transcriptViewport.Transcript>
-          )
-        ) : (
-          <Transcript
+        {(active || staging) && !transcriptPaused && (
+          <TranscriptViewport
+            key={live.invalidation}
             client={client}
-            display={transcript}
-            streamId={streamId}
-            history={history}
-            historyRevision={snapshot?.historyRevision ?? null}
-            waitingForSnapshot={visible && !snapshot && !readError}
-            notice={notice}
-            transcriptRemoval={transcriptRemoval}
-            tailExtent={tailExtent}
-            draftStore={draftStore}
             sessionId={sessionId}
-            visible={visible && notice !== null}
-            position={position}
-            onPositionChange={onPositionChange}
-            transcriptPosition={transcriptPosition}
-            onTranscriptPositionChange={onTranscriptPositionChange}
-            onChooseModels={chooseModels}
-            renderPrepass={renderPrepass()}
+            window={incoming?.window ?? null}
+            target={incoming?.target ?? { kind: "tail" }}
+            position={live.position}
+            active={active}
+            seekingLatest={live.seekingLatest}
+            drafts={live.ready?.drafts}
+            stagedDrafts={incoming?.drafts}
+            {...pane}
+            responseStatusContext={statusContext}
             emptyState={renderEmptyState()}
+            renderPrepass={renderPrepass()}
+            notice={
+              active && (
+                <>
+                  {live.error && (
+                    <div class="chat-status" role="alert">
+                      {live.error}{" "}
+                      {(!live.projection || live.projection.retryable) && (
+                        <button type="button" onClick={() => sync.retry(sessionId)}>
+                          Retry
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {live.projection && live.ready?.window && (
+                    <div class="chat-status" role="status">
+                      Showing last known transcript.
+                    </div>
+                  )}
+                </>
+              )
+            }
           >
             {renderPendingStatus()}
-          </Transcript>
+          </TranscriptViewport>
         )}
       </MessageEditingContext.Provider>
       {chat.messageEdit &&
@@ -668,12 +587,7 @@ export function Chat({
               status: currentCompactionStatus,
               message: compaction && "message" in compaction ? compaction.message : null,
               unavailableReason: snapshot?.compactionUnavailableReason ?? null,
-              onCheck:
-                compaction?.phase === "uncertain" && ready
-                  ? transcriptViewport
-                    ? refreshSession
-                    : onRefresh
-                  : undefined,
+              onCheck: compaction?.phase === "uncertain" && ready ? refreshSession : undefined,
               onCancel:
                 ready && snapshot && !(compaction?.phase === "observing" && compaction.cancelling)
                   ? () => void commands.cancelCompaction(sessionId, snapshot)
@@ -691,19 +605,17 @@ export function Chat({
             usageActive={active && visible}
             usageBusy={usageBusy}
             usageRefresh={usageRefresh}
-            pushedUsage={transcriptViewport ? (observed?.metrics ?? null) : undefined}
+            pushedUsage={observed?.metrics ?? null}
             promptCache={promptCache}
           />
         }
         text={chat.draft}
         submissionNotice={
-          transcriptViewport
-            ? acknowledged && chat.pending?.status !== "uncertain"
-              ? chat.pending
-                ? "Sending…"
-                : "Input accepted"
-              : null
-            : undefined
+          acknowledged && chat.pending?.status !== "uncertain"
+            ? chat.pending
+              ? "Sending…"
+              : "Input accepted"
+            : null
         }
         hasImages={hasComposerImages}
         imagePreviews={
@@ -777,12 +689,10 @@ export function Chat({
               state.active,
               state.canSend,
               defaultSelection,
-              transcriptViewport
-                ? (submissionId) => {
-                    setLocalSubmission(submissionId);
-                    onTranscriptSend?.(sessionId);
-                  }
-                : undefined,
+              (submissionId) => {
+                setLocalSubmission(submissionId);
+                onTranscriptSend?.(sessionId);
+              },
             );
         }}
         onContinue={() => {
@@ -807,7 +717,7 @@ export function Chat({
       hidden={!active && !staging}
       inert={staging}
       data-chat-session={sessionId}
-      class={staging ? "chat-view projected-chat-candidate" : "chat-view"}
+      class={staging ? "chat-view transcript-chat-candidate" : "chat-view"}
       role="tabpanel"
       aria-labelledby={`tab-${sessionId}`}
     >

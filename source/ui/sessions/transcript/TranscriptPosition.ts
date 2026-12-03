@@ -2,6 +2,7 @@ import type { TranscriptEntryRef } from "./Messages.ts";
 import { isCounter, type TranscriptPosition } from "./TranscriptProtocol.ts";
 
 // Keep saved reading positions from the earlier builds; the stored shape is unchanged.
+// Keep reading positions saved by the v4 preview.
 const positionKey = "urd.projected-transcript.position.v1.";
 export const followLatest: TranscriptPosition = {
   target: null,

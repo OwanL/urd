@@ -1,7 +1,7 @@
 import type {
   ToolCallLabel,
   ToolCallTranscript,
-  TranscriptPositionWindow,
+  TranscriptHistoryPage,
   TranscriptToolFacts,
 } from "../../../sessions/transcript/Messages.ts";
 
@@ -300,16 +300,11 @@ export const sessions: readonly {
   },
 ];
 
-export function positionWindow(
-  sessionId: string,
-  fraction: number,
-  anchorId?: string,
-): TranscriptPositionWindow {
+export function historyPage(sessionId: string): TranscriptHistoryPage {
   const session = sessions.find((item) => item.id === sessionId);
   if (!session) throw new Error(`Unknown session: ${sessionId}`);
-  const weight = 600;
-  const entries = session.turns.flatMap((turn, turnIndex) =>
-    (["user", "text"] as const).map((kind, offset) => {
+  const entries = session.turns.flatMap((turn) =>
+    (["user", "text"] as const).map((kind) => {
       const entryId = `${turn.id}-${kind}`;
       const entry = { executionId: `execution-${turn.id}`, entryId, kind, historyRevision: 1 };
       const cursor = {
@@ -322,56 +317,29 @@ export function positionWindow(
         segmentIndex: 0,
         utf8Offset: 0,
       };
-      const rank = turnIndex * 2 + offset;
       return {
-        position: { ...entry, rank, prefixWeight: rank * weight, weight },
-        descriptor: {
-          entry,
-          createdAt: turn.startedAt,
-          text: {
-            from: cursor,
-            availableThrough: {
-              ...cursor,
-              utf8Offset: new TextEncoder().encode(kind === "user" ? turn.prompt : turn.answer)
-                .length,
-            },
-            isClosed: true,
-            finalOutputCommitted: true,
+        entry,
+        createdAt: turn.startedAt,
+        text: {
+          from: cursor,
+          availableThrough: {
+            ...cursor,
+            utf8Offset: new TextEncoder().encode(kind === "user" ? turn.prompt : turn.answer)
+              .length,
           },
-          tool: null,
-          ...(kind === "user"
-            ? {
-                response: {
-                  modelId: "gpt-5.4",
-                  reasoningEffort: "high",
-                  startedAt: turn.startedAt,
-                },
-              }
-            : {}),
+          isClosed: true,
+          finalOutputCommitted: true,
         },
+        tool: null,
+        ...(kind === "user"
+          ? { response: { modelId: "gpt-5.4", reasoningEffort: "high", startedAt: turn.startedAt } }
+          : {}),
       };
     }),
   );
-  const anchored =
-    anchorId === undefined
-      ? -1
-      : entries.findIndex(({ position }) => position.entryId === anchorId);
-  const rank =
-    anchored >= 0
-      ? anchored
-      : Math.min(
-          entries.length - 1,
-          Math.max(0, Math.floor((Number.isFinite(fraction) ? fraction : 0) * entries.length)),
-        );
   return {
-    state: {
-      sessionId,
-      historyRevision: 1,
-      positionVersion: 1,
-      entryCount: entries.length,
-      totalWeight: entries.length * weight,
-    },
-    target: entries[rank]?.position ?? null,
+    sessionId,
+    historyRevision: 1,
     entries,
     toolLabels: {},
     hasBefore: false,

@@ -3,10 +3,7 @@ import type {
   MessageContentCursor,
   MessageContentPage,
   TranscriptEntryRef,
-  TranscriptPosition,
   TranscriptPositionSummary,
-  TranscriptPositionWindow,
-  TranscriptPromptPage,
 } from "../../sessions/transcript/Messages.ts";
 import type {
   CompactionReceipt,
@@ -110,37 +107,12 @@ export const promptRef: TranscriptEntryRef = {
   kind: "user",
   historyRevision: 7,
 };
-export const position: TranscriptPosition = {
-  ...promptRef,
-  rank: 3,
-  weight: 288,
-  prefixWeight: 900,
-};
 export const positionSummary: TranscriptPositionSummary = {
   sessionId,
   historyRevision: 7,
   positionVersion: 12,
   entryCount: 8,
   totalWeight: 2300,
-};
-export const positionWindow: TranscriptPositionWindow = {
-  state: positionSummary,
-  target: position,
-  entries: [
-    {
-      descriptor: { entry: promptRef, createdAt: null, text: null, tool: null },
-      position,
-    },
-  ],
-  toolLabels: {},
-  hasBefore: true,
-  hasAfter: false,
-  settlements: [],
-};
-export const promptPage: TranscriptPromptPage = {
-  state: positionSummary,
-  prompts: [position],
-  nextAfterRank: 3,
 };
 export const prepassDetails = {
   executionId,

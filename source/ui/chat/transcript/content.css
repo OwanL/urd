@@ -1,0 +1,13 @@
+.transcript-block-content {
+  display: flow-root;
+}
+
+.transcript-block-content > .message,
+.transcript-block-content > .editable-message > .message {
+  margin-bottom: 0;
+}
+
+.transcript-work-summary {
+  color: var(--text-secondary);
+  font-size: 12px;
+}

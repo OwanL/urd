@@ -1,9 +1,9 @@
 import { useId } from "preact/hooks";
-import { ToolRow } from "../../../chat/transcript/tool-calls/ToolRow.tsx";
+import { Icon } from "../../../controls/Icon.tsx";
 import type { WorkDesignProps } from "./WorkDesign.ts";
 import "./footnote.css";
 
-export function Footnote({ turn, root, paused, open, onToggle }: WorkDesignProps) {
+export function Footnote({ turn, open, onToggle }: WorkDesignProps) {
   const panelId = useId();
 
   return (
@@ -32,12 +32,24 @@ export function Footnote({ turn, root, paused, open, onToggle }: WorkDesignProps
         <div id={panelId} class="footnote-notebook" hidden={!open}>
           {open && (
             <ol class="footnote-list" aria-label="Work calls">
-              {turn.work.map(({ tool, label }, index) => (
+              {turn.work.map(({ tool, label, payload }, index) => (
                 <li class="footnote-entry" key={tool.callId}>
                   <span class="footnote-number" aria-hidden="true">
                     {String(index + 1).padStart(2, "0")}
                   </span>
-                  <ToolRow tool={tool} label={label} root={root} paused={paused} />
+                  <details class="tool-row is-call-row">
+                    <summary>
+                      <span class="tool-row-icon" aria-hidden="true">
+                        <Icon name={label.icon === "terminal" ? "terminal" : "file-read"} />
+                      </span>
+                      <span class="tool-row-title">{label.title}</span>
+                      <Icon name="chevron" />
+                    </summary>
+                    <div class="reference-tool-detail">
+                      <pre>{payload.input}</pre>
+                      <pre>{payload.output}</pre>
+                    </div>
+                  </details>
                 </li>
               ))}
             </ol>

@@ -7,17 +7,10 @@ void test("working time can be inspected by hover, keyboard or touch", async (t)
   const server = await createServer({ server: { port: 0 }, appType: "custom" });
   t.after(() => server.close());
   server.middlewares.use((request, response, next) => {
-    const path = request.url?.split("?")[0];
-    const fixture =
-      path === "/working-time"
-        ? "WorkingTimeFixture"
-        : path === "/working-time-workspace"
-          ? "StreamingTranscriptFixture"
-          : null;
-    if (!fixture) return next();
+    if (request.url?.split("?")[0] !== "/working-time") return next();
     response.setHeader("Content-Type", "text/html");
     response.end(
-      `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><script type="module" src="/tests/browser/${fixture}.tsx"></script>`,
+      `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><script type="module" src="/tests/browser/WorkingTimeFixture.tsx"></script>`,
     );
   });
   await server.listen();
@@ -136,28 +129,6 @@ void test("working time can be inspected by hover, keyboard or touch", async (t)
       await page.close();
     },
   );
-
-  await t.test("snapshot-only hints refresh timing without rereading the transcript", async () => {
-    const page = await browser.newPage();
-    await page.goto(`${server.resolvedUrls!.local[0]}working-time-workspace`);
-    await page.getByText("Revision 7 · Segment 1 · open").waitFor();
-    const time = page.getByRole("button", { name: /Agent working time/ });
-    await time.getByText("1m").waitFor();
-    // Let initial snapshot and transcript reads settle before recording the baseline.
-    await page.evaluate(async () => {
-      for (let index = 0; index < 4; index++)
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    });
-    const before = await page.evaluate(() => ({ ...window.streamingTranscript.reads }));
-    await page.evaluate(() => window.streamingTranscript.updateWorkingTime(125_000));
-    await time.getByText("2m").waitFor();
-    const after = await page.evaluate(() => ({ ...window.streamingTranscript.reads }));
-    assert.equal(after.snapshots, before.snapshots + 1);
-    assert.equal(after.positions, before.positions);
-    assert.equal(after.questions, before.questions);
-    assert.equal(await page.getByText("Revision 7 · Segment 1 · open").isVisible(), true);
-    await page.close();
-  });
 
   await t.test("touch drilldown replaces the summary and Back restores it", async () => {
     const page = await browser.newPage({

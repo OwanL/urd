@@ -1,6 +1,3 @@
-import assert from "node:assert/strict";
-import test from "node:test";
-import { SessionClient } from "../../sessions/SessionClient.ts";
 import { testSessionMappings, type MappingCase } from "./SessionClientMapping.ts";
 import {
   sessionId,
@@ -11,8 +8,6 @@ import {
   content,
   promptRef,
   positionSummary,
-  positionWindow,
-  promptPage,
   prepassDetails,
 } from "./SessionClientFixtures.ts";
 
@@ -67,31 +62,6 @@ const mappings: MappingCase[] = [
     response: positionSummary,
   },
   {
-    name: "weighted locate sends a normalized fraction",
-    call: (client) => client.locatePosition(sessionId, 7, 0.625),
-    method: "GET",
-    path: `/api/sessions/${sessionId}/positions/locate`,
-    query: { expectedHistoryRevision: "7", fraction: "0.625" },
-    response: positionWindow,
-  },
-  {
-    name: "prompt pages send a bounded keyset cursor",
-    call: (client) =>
-      client.getPromptMarkers(sessionId, { expectedHistoryRevision: 7, afterRank: 2, limit: 20 }),
-    method: "GET",
-    path: `/api/sessions/${sessionId}/positions/prompts`,
-    query: { expectedHistoryRevision: "7", afterRank: "2", limit: "20" },
-    response: promptPage,
-  },
-  {
-    name: "prompt activation uses exact stable user identity",
-    call: (client) => client.activatePrompt(sessionId, promptRef),
-    method: "GET",
-    path: `/api/sessions/${sessionId}/positions/prompts/${executionId}/${submissionId}`,
-    query: { expectedHistoryRevision: "7" },
-    response: positionWindow,
-  },
-  {
     name: "content flattens every cursor member",
     call: (client) => client.getMessageContent(sessionId, cursor),
     method: "GET",
@@ -124,11 +94,3 @@ const mappings: MappingCase[] = [
 ];
 
 testSessionMappings(mappings);
-
-void test("position client rejects an invalid fraction without sending a request", (t) => {
-  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("null"));
-  const client = new SessionClient(new URL("https://server.example"));
-
-  assert.throws(() => client.locatePosition(sessionId, 7, 1.1), TypeError);
-  assert.equal(fetchMock.mock.callCount(), 0);
-});

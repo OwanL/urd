@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { errors, type Page } from "playwright";
 
-export const transcriptPort = "[data-projected-transcript]";
+export const transcriptPort = "[data-transcript]";
 
 // Locator visibility alone includes elements that are clipped by the scrollport.
 export async function visibleTranscriptText(page: Page, marker: string) {
@@ -71,9 +71,9 @@ export async function recordTranscriptFrames(page: Page, options?: { recordMissi
       const viewport = document.querySelector(port);
       if (viewport?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) {
         const bounds = viewport.getBoundingClientRect();
-        const rows = Array.from(viewport.querySelectorAll<HTMLElement>("[data-projected-row]"));
+        const rows = Array.from(viewport.querySelectorAll<HTMLElement>("[data-transcript-row]"));
         state.frames.push({
-          positionVersion: viewport.getAttribute("data-projected-position-version"),
+          positionVersion: viewport.getAttribute("data-transcript-position-version"),
           rows: rows.flatMap((row) => {
             const rect = row.getBoundingClientRect();
             if (
@@ -84,8 +84,8 @@ export async function recordTranscriptFrames(page: Page, options?: { recordMissi
             if (rect.top >= bounds.bottom) return [];
             return [
               {
-                id: row.dataset.projectedRow!,
-                block: row.dataset.projectedBlock!,
+                id: row.dataset.transcriptRow!,
+                block: row.dataset.transcriptBlock!,
                 text: row.innerText,
                 top: rect.top - bounds.top,
                 height: rect.height,

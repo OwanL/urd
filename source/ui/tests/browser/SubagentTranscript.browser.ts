@@ -5,7 +5,7 @@ import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtoc
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 
 // Run explicitly with a Release Server containing the built production UI.
-const options = { skip: process.env.URD_PROJECTED_BROWSER_TESTS !== "1", timeout: 120_000 };
+const options = { timeout: 120_000 };
 const watchPath = /\/api\/events\/[^/]+\/transcript$/;
 
 async function waitForChildWatch(page: Page, session: string) {
@@ -74,7 +74,7 @@ void test(
       },
     );
     const rootPane = page.locator("#chat-view");
-    const rootTranscript = rootPane.locator("[data-projected-transcript]");
+    const rootTranscript = rootPane.locator("[data-transcript]");
     await rootTranscript.getByText(rootMarker, { exact: true }).waitFor({ state: "visible" });
     const openChild = () =>
       page.locator(
@@ -87,11 +87,11 @@ void test(
 
     const breadcrumb = page.getByRole("navigation", { name: "Conversation path" });
     await breadcrumb.locator('[aria-current="page"]').waitFor({ state: "visible" });
-    const childTranscript = page.locator("#chat-view [data-projected-transcript]");
+    const childTranscript = page.locator("#chat-view [data-transcript]");
     await childTranscript.getByText(childMarker, { exact: true }).waitFor({ state: "visible" });
     assert.equal(
       await childTranscript
-        .locator("[data-projected-row]")
+        .locator("[data-transcript-row]")
         .filter({ hasText: childMarker })
         .count(),
       1,
@@ -103,7 +103,7 @@ void test(
     await childTranscript.getByText(childMarker, { exact: true }).waitFor({ state: "visible" });
     assert.equal(
       await childTranscript
-        .locator("[data-projected-row]")
+        .locator("[data-transcript-row]")
         .filter({ hasText: childMarker })
         .count(),
       1,

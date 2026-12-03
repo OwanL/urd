@@ -1,12 +1,7 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import "../../../base.css";
-import { TranscriptResourceBudget } from "../../../chat/TranscriptResourceBudget.ts";
-import type { TranscriptDisplay } from "../../../chat/transcript/TranscriptDisplay.ts";
-import { MarkdownClient } from "../../../markdown-rendering/MarkdownClient.ts";
-import { ProviderClient } from "../../../providers/ProviderClient.ts";
-import { Workspace } from "../../../workspace/Workspace.tsx";
-import { installPreviewServer } from "../session-fold/PreviewServer.ts";
+import { ChatFrame } from "../transcript-fold/ChatFrame.tsx";
 import { sessions } from "../session-fold/Scenario.ts";
 import { StudyBody, StudyContext, type Design } from "./StudyBody.tsx";
 import "./studio.css";
@@ -19,20 +14,8 @@ const choices = [
 const url = new URL(location.href);
 const initialDesign =
   choices.find(({ id }) => id === url.searchParams.get("design"))?.id ?? "footnote";
-const sample = sessions[1]!; // The short release review fits on one screen in all three studies.
-const client = new ProviderClient(url);
-const display: TranscriptDisplay = {
-  MessageBody: StudyBody,
-  client: new MarkdownClient(url),
-  formattedBodies: new TranscriptResourceBudget({
-    retained: 24,
-    concurrent: 4,
-    estimatedBytes: 4 * 1024 * 1024,
-  }),
-  retainedPieces: 100,
-  retainedTabs: 3,
-  release: (work) => void work,
-};
+const sample = sessions[1]!;
+const owner = "preview.work-studies.v1";
 
 function Studio() {
   const [design, setDesign] = useState<Design>(initialDesign);
@@ -74,15 +57,18 @@ function Studio() {
           ))}
         </div>
       </header>
-      <StudyContext.Provider value={{ design, inspecting, toggle }}>
-        <Workspace providerClient={client} transcript={display} />
-      </StudyContext.Provider>
+      <ChatFrame busy={false} waiting={false}>
+        <StudyContext.Provider value={{ design, inspecting, toggle }}>
+          {sample.turns.map((turn) => (
+            <StudyBody key={turn.id} sessionId={sample.id} turn={turn} />
+          ))}
+        </StudyContext.Provider>
+      </ChatFrame>
     </div>
   );
 }
 
 const root = document.getElementById("app")!;
-const owner = "preview.work-studies.v1";
 if (
   Object.keys(sessionStorage).some((key) => key.startsWith("urd.")) &&
   !sessionStorage.getItem(owner)
@@ -91,6 +77,5 @@ if (
 } else {
   sessionStorage.setItem(owner, "1");
   if (!location.hash) history.replaceState(null, "", `#${sample.id}`);
-  installPreviewServer();
   render(<Studio />, root);
 }

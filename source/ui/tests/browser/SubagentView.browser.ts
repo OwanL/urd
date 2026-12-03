@@ -39,19 +39,6 @@ void test("a subagent view shows its own session details without allowing messag
       },
     }),
   );
-  await page.route(`**/api/sessions/${child}/history?*`, (route) =>
-    route.fulfill({
-      json: {
-        sessionId: child,
-        historyRevision: 0,
-        entries: [],
-        toolLabels: {},
-        settlements: [],
-        hasBefore: false,
-        hasAfter: false,
-      },
-    }),
-  );
   await page.route("**/api/sessions/parent/user-questions", (route) => route.fulfill({ json: [] }));
   const usageRequests: (string | null)[] = [];
   await page.route("**/api/usage?*", (route) => {

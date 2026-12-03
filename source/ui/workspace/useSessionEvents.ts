@@ -2,10 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   SessionEvents,
   type AttentionKind,
-  type SessionChangeDetails,
   type SessionEventCallbacks,
 } from "../sessions/SessionEvents.ts";
-import { ToolDraftStore } from "../sessions/ToolDrafts.ts";
 import { WorkingSessionMetricsStore } from "./WorkingSessionMetricsStore.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
 import { applySessionTitle } from "./WorkspaceState.ts";
@@ -32,15 +30,11 @@ export function useSessionEvents(
   active: string | null,
   refreshSnoozed: () => void,
   playAttention: (kind: AttentionKind) => void,
+  onTranscript: NonNullable<SessionEventCallbacks["transcript"]>,
   refreshWorkspaceTabs?: () => void,
   membership?: { refresh(): void; pause(): void },
   metricsCandidates: readonly string[] = noMetricsCandidates,
-  onTranscript?: SessionEventCallbacks["transcript"],
 ) {
-  const [notices, setNotices] = useState<Record<string, SessionChangeDetails & { notice: string }>>(
-    {},
-  );
-  const [draftStore] = useState(() => new ToolDraftStore());
   const [metricsStore] = useState(() => new WorkingSessionMetricsStore());
   const [browserRefresh, setBrowserRefresh] = useState<Record<string, number>>({});
   const [activity, setActivity] = useState(emptySessionActivity);
@@ -64,7 +58,6 @@ export function useSessionEvents(
   );
   const desired = useRef({ open: observed, active, metricsCandidates });
   desired.current = { open: observed, active, metricsCandidates };
-  const [watched, setWatched] = useState<string | null>(null);
 
   useEffect(() => {
     if (!ready) return;
@@ -95,32 +88,24 @@ export function useSessionEvents(
       setStreamId(null);
       setRegistered(null);
       setActivity(resetSessionTransitionStatuses);
-      setNotices({});
       metricsStore.clear();
     }
     const events = new SessionEvents(new URL(window.location.href), {
-      connected(boot, nextStreamId) {
-        draftStore.boot(boot);
+      connected(_boot, nextStreamId) {
         connectedStream = nextStreamId;
         reconnectView();
       },
       registered(stream, open) {
-        if (onTranscript && visible) setRegistered({ stream, open: new Set(open) });
+        if (visible) setRegistered({ stream, open: new Set(open) });
       },
       attention: playAttention,
-      change(session, notice, details) {
-        if (isClosed(session)) return;
-        setNotices((previous) => ({ ...previous, [session]: { notice, ...details } }));
-      },
       status(session, status, title, hasPendingUserQuestion, questionsNotice) {
         if (!isBusySessionStatus(status) || hasPendingUserQuestion) metricsStore.delete(session);
         if (status === "unavailable") {
-          if (desired.current.active === session) draftStore.clear();
           forget([session]);
           return;
         }
         if (isClosed(session)) return;
-        draftStore.status(session, status);
         setActivity((previous) =>
           recordSessionStatus(
             previous,
@@ -149,11 +134,7 @@ export function useSessionEvents(
         }));
       },
       transcript(name, frame, characters) {
-        if (visible && !isClosed(frame.session)) onTranscript?.(name, frame, characters);
-      },
-      toolDraft(draft) {
-        if (isClosed(draft.session) || desired.current.active !== draft.session) return;
-        draftStore.apply(draft);
+        if (visible && !isClosed(frame.session)) onTranscript(name, frame, characters);
       },
       snoozeChanged() {
         if (visible) refreshSnoozed();
@@ -164,7 +145,6 @@ export function useSessionEvents(
       disconnected() {
         connectedStream = null;
         resetView();
-        draftStore.disconnect();
         setConnectionState(visible ? "disconnected" : "paused");
         // Reconnection replay restores an in-flight download; stale notices are dropped.
         setProvisioning(null);
@@ -185,8 +165,7 @@ export function useSessionEvents(
         : [];
       metricsStore.retain(new Set(candidates));
       // Keep only the host-wide stream when hidden. No tab or transcript subscriptions.
-      const watched = visible && active && !onTranscript ? [active] : [];
-      events.update(visible ? open : [], watched, candidates);
+      events.update(visible ? open : [], [], candidates);
     }
     refreshRegistration.current = updateRegistration;
     function activate() {
@@ -197,7 +176,6 @@ export function useSessionEvents(
         if (!visible) {
           pauseMembership();
           resetView();
-          draftStore.clear();
           setConnectionState("paused");
         } else if (connectedStream === null) {
           setConnectionState("connecting");
@@ -223,10 +201,8 @@ export function useSessionEvents(
       streamStarted = false;
       pauseMembership();
       events.stop();
-      if (onTranscript) {
-        connectedStream = null;
-        resetView();
-      }
+      connectedStream = null;
+      resetView();
       setConnectionState("paused");
     }
     document.addEventListener("visibilitychange", activate);
@@ -240,7 +216,6 @@ export function useSessionEvents(
     return () => {
       streamStarted = false;
       events.stop();
-      draftStore.disconnect();
       metricsStore.clear();
       setConnectionState("disconnected");
       setStreamId(null);
@@ -260,7 +235,6 @@ export function useSessionEvents(
     membership,
     ready,
     refreshSnoozed,
-    draftStore,
     metricsStore,
     playAttention,
     refreshWorkspaceTabs,
@@ -268,24 +242,17 @@ export function useSessionEvents(
   ]);
 
   useEffect(() => {
-    if (watched !== active) {
-      setNotices({});
-      setWatched(active);
-    }
-    draftStore.watch(active && open.includes(active) ? active : null);
     setActivity((previous) => retainOpenSessionActivity(previous, open, observed, active));
     refreshRegistration.current();
-  }, [observed, active, watched, open, draftStore, metricsCandidates]);
+  }, [observed, active, open, metricsCandidates]);
   const connected = connectionState === "connected";
   const observedSessions = new Set(observed);
   return {
-    draftStore,
     metricsStore,
     connected,
     connectionState,
     streamId,
     registered: registered?.stream === streamId ? registered.open : null,
-    change: watched === active && active ? (notices[active] ?? null) : null,
     browserRefresh,
     provisioning,
     unread: activity.unread,

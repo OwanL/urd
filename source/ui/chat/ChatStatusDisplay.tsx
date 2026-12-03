@@ -41,7 +41,6 @@ interface ChatStatusDisplayProps {
   workingDirectoryNotice: string | null;
   showWorkingDirectory: boolean;
   workingDirectoryLocked: boolean;
-  readError: string | null;
   onRefresh(): void;
   provisioning: string | null;
   state: Pick<
@@ -80,7 +79,6 @@ export function ChatStatusDisplay({
   workingDirectoryNotice,
   showWorkingDirectory,
   workingDirectoryLocked,
-  readError,
   onRefresh,
   provisioning,
   state,
@@ -119,7 +117,6 @@ export function ChatStatusDisplay({
           {workingDirectoryNotice}
         </span>
       )}
-      {readError && <button onClick={onRefresh}>Refresh</button>}
       {provisioning && <span>{provisioning} </span>}
       {pauses.map((pause, index) => (
         <ResponseWarningRow key={`${pause.reason}/${pause.providerId ?? ""}`}>
@@ -157,7 +154,7 @@ export function ChatStatusDisplay({
             </span>
           )
         ))}
-      {canCheckStatus && !readError && <button onClick={onRefresh}>Check status</button>}
+      {canCheckStatus && <button onClick={onRefresh}>Check status</button>}
       {state.pendingStatus && (
         <span>
           {state.pendingStatus === "sending"

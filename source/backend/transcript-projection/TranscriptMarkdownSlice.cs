@@ -111,7 +111,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   int Detail(MarkdownRenderContext context) => context.Kind switch {
     MarkdownElementKind.Heading => context.Level,
     MarkdownElementKind.List when context.Ordered => int.Parse(
-        data.RebuildValues?[context.FirstValue].Text ?? data.Values[context.FirstValue].Text, CultureInfo.InvariantCulture),
+        data.Values[context.FirstValue].Text, CultureInfo.InvariantCulture),
     MarkdownElementKind.Table when context.FirstChild >= 0 => data.Contexts[context.FirstChild].ChildCount,
     MarkdownElementKind.Cell => (int)context.Alignment,
     _ => 0
@@ -122,10 +122,9 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     if (prepared.TryGetValue(context.Id, out var result)) return result;
     var owner = Shift(context.Kind == MarkdownElementKind.Code
         ? new(context.Source.Start, context.Source.Start) : context.Source);
-    var raw = data.RebuildValues ?? throw new InvalidDataException("Missing whole-message Markdown metadata.");
     result = new PreparedValue[context.ValueCount];
     for (var part = 0; part < result.Length; part++) {
-      var (kind, value) = raw[context.FirstValue + part];
+      var (kind, value) = data.Values[context.FirstValue + part];
       result[part] = new(new(0, kind, value, owner));
     }
     if (prepared.Count == 256) prepared.Clear();

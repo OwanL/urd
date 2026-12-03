@@ -16,7 +16,7 @@ internal static class TranscriptMarkdownFormatter {
 
   internal static IEnumerable<TranscriptMarkdownBlock> Format(string source, TranscriptMarkdownIdentity identity,
       bool localImages, CancellationToken cancellation) =>
-    SliceData(MarkdownParser.ParseRebuild(source, localImages, cancellation), identity,
+    SliceData(MarkdownParser.Parse(source, localImages, cancellation), identity,
         0, 0, cancellation).Select(Stamp);
 
   internal static IEnumerable<TranscriptMarkdownBlock> SliceData(MarkdownRenderData data,

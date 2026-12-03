@@ -8,7 +8,6 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Console;
-using Urd.Core.MarkdownRendering;
 using Urd.Core.Providers;
 using Urd.Core.Preferences;
 using Urd.Core.Sessions;
@@ -75,7 +74,7 @@ internal static class Program {
   // the run disposes it only after successful drain, never through a session.
   internal static async Task RunServerAsync(ServerOptions options, Action<Uri, LanHosting> onReady, Func<IChatClient>? createClient,
       CancellationToken stopping, Func<UrdStore, Func<Uri>, ProviderManager>? createProviders = null,
-      Func<MessageMarkdownService>? createMarkdown = null, bool warmInstructions = false, bool installBitwarden = false) {
+      bool warmInstructions = false, bool installBitwarden = false) {
     ArgumentNullException.ThrowIfNull(options);
     ArgumentNullException.ThrowIfNull(onReady);
     Directory.CreateDirectory(options.DataRoot);
@@ -92,7 +91,6 @@ internal static class Program {
     SessionEventHub? eventHub = null;
     SessionMetricsPublisher? sessionMetrics = null;
     TranscriptSyncPublisher? transcriptSync = null;
-    MessageMarkdownService? markdown = null;
     WebApplication? app = null;
     LanHosting? lanHosting = null;
     LauncherPipe? launcherPipe = null;
@@ -137,13 +135,8 @@ internal static class Program {
       transcriptSync = new TranscriptSyncPublisher(store, manager,
           (id, failure) => errorLog.Write("transcript-sync-read", new { session = id, error = failure.GetType().Name }));
       eventHub = new SessionEventHub(manager, sessionMetrics, transcriptSync);
-      // Initial local limits reuse the exercised workload; transient parser memory is separate.
-      markdown = createMarkdown?.Invoke() ?? new MessageMarkdownService(new(
-          Entries: 64, RetainedBytes: 384L * 1024 * 1024,
-          PendingKeys: 32, Leases: 64, SmallMessageUtf8Bytes: 16 * 1024));
-      manager.SessionClosed += markdown.CloseSession;
       var lanAccess = new LanAccess();
-      app = CreateApplication([IPAddress.Loopback], options.Port, manager, providers, eventHub, markdown, preferences, store,
+      app = CreateApplication([IPAddress.Loopback], options.Port, manager, providers, eventHub, preferences, store,
           () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, lan: false, logins);
       app.MapMcpConnections(mcp);
       app.MapLanHosting(() => lanHosting, () => Volatile.Read(ref servedOrigin));
@@ -160,7 +153,7 @@ internal static class Program {
         WebApplication? lanApp = null;
         try {
           mcpPause = mcp.PauseAgentToolsForLan();
-          lanApp = CreateApplication(available, origin.Port, manager, providers, eventHub, markdown,
+          lanApp = CreateApplication(available, origin.Port, manager, providers, eventHub,
               preferences, store, () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, lan: true);
           await lanApp.StartAsync(stopping);
           return new LanListener(lanApp, mcpPause);
@@ -211,7 +204,6 @@ internal static class Program {
         providers?.ShutdownAsync() ?? Task.CompletedTask,
         mcp?.ShutdownAsync() ?? Task.CompletedTask,
         prices?.DisposeAsync().AsTask() ?? Task.CompletedTask,
-        markdown?.DisposeAsync().AsTask() ?? Task.CompletedTask,
         launcherPipe?.DisposeAsync().AsTask() ?? Task.CompletedTask,
         app?.StopAsync(CancellationToken.None) ?? Task.CompletedTask);
     try {
@@ -233,9 +225,8 @@ internal static class Program {
   }
 
   private static WebApplication CreateApplication(IReadOnlyList<IPAddress> addresses, int port, SessionManager manager,
-      ProviderManager providers, SessionEventHub eventHub, MessageMarkdownService? markdown,
-      PreferenceManager preferences, UrdStore store, Func<Uri?> servedOrigin, LanAccess lanAccess,
-      ServerErrorLog errorLog, bool lan, IBrowserLoginStore? logins = null) {
+      ProviderManager providers, SessionEventHub eventHub, PreferenceManager preferences, UrdStore store,
+      Func<Uri?> servedOrigin, LanAccess lanAccess, ServerErrorLog errorLog, bool lan, IBrowserLoginStore? logins = null) {
     // No default appsettings/environment/URL providers: Kestrel configuration can otherwise add listeners.
     WebApplicationBuilder builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions {
       ApplicationName = typeof(Program).Assembly.GetName().Name,
@@ -280,8 +271,6 @@ internal static class Program {
     app.MapBrowserViewer(manager, servedOrigin, logins);
     app.MapFiles();
     app.MapEvents(manager, eventHub);
-    if (markdown is not null)
-      app.MapMarkdown(manager, eventHub, markdown);
     app.MapProviders(providers, preferences, store);
     app.MapPreferences(preferences, manager, store);
     app.MapSetup(store);

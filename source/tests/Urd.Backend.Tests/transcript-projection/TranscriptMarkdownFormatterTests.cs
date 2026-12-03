@@ -122,11 +122,11 @@ public sealed class TranscriptMarkdownFormatterTests {
     Assert.True(blocks.Length > 3);
     Assert.All(blocks, block => Assert.Contains(block.Contexts, context => context.Kind == MarkdownElementKind.List
         && context.Detail == 3 && context.Flags.HasFlag(TranscriptMarkdownContextState.Loose)));
-    var index = MarkdownParser.Parse(source);
-    var longItem = Enumerable.Range(0, index.PieceCount).Select(index.Piece).First(piece => piece.Text.Contains('x'));
+    var parsed = MarkdownParser.Parse(source);
+    var longItem = parsed.Pieces.First(piece => piece.Text.Contains('x'));
     var expected = new List<MarkdownElementKind>();
-    for (int id = longItem.Context; id > 0; id = index.Context(id).Parent)
-      expected.Add(index.Context(id).Kind);
+    for (int id = longItem.Context; id > 0; id = parsed.Contexts[id].Parent)
+      expected.Add(parsed.Contexts[id].Kind);
     Assert.True(expected.Count(kind => kind == MarkdownElementKind.List) >= 2);
     Assert.All(blocks.SelectMany(block => block.Text.Where(piece => piece.Text.Contains('x'))
         .Select(piece => Ancestors(block, piece.Context).Select(context => context.Kind))), kinds => Assert.Equal(expected, kinds));
@@ -186,10 +186,8 @@ public sealed class TranscriptMarkdownFormatterTests {
 
   static string Text(TranscriptMarkdownBlock[] blocks) => string.Concat(blocks.SelectMany(block => block.Text).Select(piece => piece.Text));
 
-  static string Oracle(string source) {
-    var index = MarkdownParser.Parse(source);
-    return string.Concat(Enumerable.Range(0, index.PieceCount).Select(piece => index.Piece(piece).Text));
-  }
+  static string Oracle(string source) =>
+    string.Concat(MarkdownParser.Parse(source).Pieces.Select(piece => piece.Text));
 
   static void AssertSourceMaps(string source, TranscriptMarkdownBlock[] blocks, int offset = 0) {
     var utf8 = Encoding.UTF8.GetBytes(source);

@@ -381,7 +381,7 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
     var facts = key.Facts;
     var message = facts.From.Message;
     return new(key.SessionId, key.Identity.EntryId, string.Create(CultureInfo.InvariantCulture,
-        $"{MarkdownRenderIndex.PipelineVersion}:{message.ExecutionId:N}:{message.MessageId:N}:{message.HistoryRevision}:{key.EntryOrder}:{facts.From.SegmentIndex}:{facts.AvailableThrough.SegmentIndex}:{facts.IsClosed}:{facts.FinalOutputCommitted}"));
+        $"{MarkdownParser.PipelineVersion}:{message.ExecutionId:N}:{message.MessageId:N}:{message.HistoryRevision}:{key.EntryOrder}:{facts.From.SegmentIndex}:{facts.AvailableThrough.SegmentIndex}:{facts.IsClosed}:{facts.FinalOutputCommitted}"));
   }
 
   private static TranscriptWindowResult.Unavailable Unavailable(TranscriptProjectionKey key, TranscriptProjectionErrorReason reason) =>

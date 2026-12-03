@@ -3,7 +3,7 @@ using Urd.Core.Storage;
 
 namespace Urd.Core.TranscriptProjection;
 
-// The opt-in watch uses this projection; legacy transcript reads do not.
+// The transcript watch uses this projection; raw history reads do not.
 internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   internal const int WindowBlocks = 24;
   internal const int DenseWindowBlocks = 48;

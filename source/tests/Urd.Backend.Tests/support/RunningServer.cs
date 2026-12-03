@@ -1,5 +1,4 @@
 using Microsoft.Extensions.AI;
-using Urd.Core.MarkdownRendering;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
 using Urd.Core.Storage;
@@ -17,7 +16,7 @@ internal sealed class RunningServer : IAsyncDisposable {
 
   internal RunningServer(ServerOptions options, Action<Uri>? onReady = null,
       Func<IChatClient>? createClient = null, Func<UrdStore, Func<Uri>, ProviderManager>? createProviders = null,
-      Func<MessageMarkdownService>? createMarkdown = null, CancellationToken cancellationToken = default) {
+      CancellationToken cancellationToken = default) {
     stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     Client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TestTimeout };
     Func<IChatClient>? clientFactory = createProviders is not null && createClient is null ? null :
@@ -26,7 +25,7 @@ internal sealed class RunningServer : IAsyncDisposable {
       LanHosting = lanHosting;
       onReady?.Invoke(origin);
       ready.TrySetResult(origin);
-    }, clientFactory, stopping.Token, createProviders, createMarkdown);
+    }, clientFactory, stopping.Token, createProviders);
   }
 
   internal static ServerOptions OptionsFor(TemporaryDatabase database) => new(Path.GetDirectoryName(database.Path)!, 0);

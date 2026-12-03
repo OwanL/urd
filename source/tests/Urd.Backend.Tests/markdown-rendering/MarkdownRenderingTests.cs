@@ -38,9 +38,8 @@ public sealed class MarkdownRenderingTests {
   }
 
   [Fact]
-  public void ChildCountsManifestAndContextJsonMatchTheDetachedIndex() {
+  public void ChildCountsMatchTheDetachedTree() {
     var index = MarkdownParser.Parse("# heading\n\n> quote\n\n| a | b |\n| --- | --- |\n| c | d |\n");
-    Assert.Equal(new MarkdownRenderManifest(index.Generation, index.SourceUtf8Bytes, index.PieceCount, index.ContextCount), index.Manifest);
     foreach (var context in Contexts(index)) {
       var childId = context.FirstChild;
       var count = 0;
@@ -51,15 +50,7 @@ public sealed class MarkdownRenderingTests {
         count++;
       }
       Assert.Equal(context.ChildCount, count);
-      using var json = JsonDocument.Parse(JsonSerializer.Serialize(context, MarkdownRenderJson.Options));
-      Assert.Equal(context.ChildCount, json.RootElement.GetProperty("childCount").GetInt32());
     }
-
-    var root = new MarkdownRenderContext(0, MarkdownElementKind.Document, -1, 1, -1, 0,
-        new(0, 0), 0, 0, 0, 0);
-    var invalidChild = new MarkdownRenderContext(1, MarkdownElementKind.Paragraph, 0, -1, -1, 0,
-        new(0, 0), 0, 0, 0, 0);
-    Assert.Throws<InvalidOperationException>(() => new MarkdownRenderIndex(0, [], [root, invalidChild], []));
   }
 
   [Theory]
@@ -135,8 +126,7 @@ public sealed class MarkdownRenderingTests {
     var index = MarkdownParser.Parse(source);
     var image = Assert.Single(Contexts(index), context => context.Kind == MarkdownElementKind.Image);
     Assert.Equal(target.Key, Metadata(index, image.Id, MarkdownValueKind.ImageKey));
-    Assert.Equal(new(index.Generation, image.FirstPiece), index.Locate(image.Source.Start));
-    Assert.Empty(index.Piece(image.FirstPiece).Text);
+    Assert.Empty(index.Pieces[image.FirstPiece].Text);
   }
 
   [Fact]
@@ -144,7 +134,7 @@ public sealed class MarkdownRenderingTests {
     var index = MarkdownParser.Parse("> <div>\r\n> literal 😀\r\n> </div>\r\n\n![alt][image]\n\n[image]: https://example.test/image\n");
     Assert.Equal("<div>\r\nliteral 😀\r\n</div>\r\n![alt][image]", string.Concat(Pieces(index).Select(p => p.Text)));
     Assert.DoesNotContain(Contexts(index), c => c.Kind == MarkdownElementKind.Link);
-    Assert.Contains(Pieces(index), p => p.Text == "literal 😀" && Context(index, p.Context).Kind == MarkdownElementKind.Quote);
+    Assert.Contains(Pieces(index), p => p.Text == "literal 😀" && Ancestors(index, p.Context).Any(c => c.Kind == MarkdownElementKind.Quote));
   }
 
   [Theory]
@@ -159,9 +149,10 @@ public sealed class MarkdownRenderingTests {
     Assert.Equal(second, ContextText(index, cells[3]));
     Assert.Equal("", ContextText(index, cells[5]));
     Assert.All(cells.Where(c => !c.Header), c => {
-      var header = Context(index, c.HeaderCell);
-      Assert.True(header.Header);
+      var header = Assert.Single(cells, cell => cell.Header && cell.Position == c.Position);
       Assert.Equal(c.Position, header.Position);
+      Assert.True(Context(index, header.Parent).Header);
+      Assert.False(Context(index, c.Parent).Header);
       Assert.Equal(c.Position == 0 ? MarkdownTableAlignment.Left : MarkdownTableAlignment.Right, c.Alignment);
       Assert.Contains(Ancestors(index, c.Id), ancestor => ancestor.Kind == MarkdownElementKind.Table);
     });
@@ -204,193 +195,14 @@ public sealed class MarkdownRenderingTests {
   }
 
   [Fact]
-  public void MiddleReadsUseIndexedWholeDocumentInterpretationAndGenerationCursors() {
+  public void ReferencesResolveAcrossLargeDocuments() {
     var source = string.Join("\n\n", Enumerable.Range(0, 4000).Select(i => $"paragraph {i} é😀 [resolved][ref]")) + "\n\n[ref]: https://example.test/far\n";
     var index = MarkdownParser.Parse(source);
-    var offset = Encoding.UTF8.GetByteCount(source.AsSpan(0, source.IndexOf("paragraph 2500", StringComparison.Ordinal)));
-    var cursor = index.Locate(offset);
-    var page = MarkdownPageReader.Read(index, cursor, new(4096, 2));
-    Assert.StartsWith("paragraph 2500", page.Pieces[0].Text, StringComparison.Ordinal);
-    Assert.Equal("resolved", page.Pieces[1].Text);
-    var link = Context(index, page.Pieces[1].Context);
-    Assert.Equal("https://example.test/far", Metadata(index, link.Id, MarkdownValueKind.Destination));
-    Assert.True(page.Next > cursor.Index);
-    Assert.True(cursor.Index > 4000);
-    Assert.Throws<ArgumentException>(() => MarkdownPageReader.Read(index, new(Guid.NewGuid(), 0)));
-    Assert.Throws<ArgumentOutOfRangeException>(() => MarkdownPageReader.Read(index, new(index.Generation, -1)));
-    Assert.Throws<ArgumentOutOfRangeException>(() => index.Locate(index.SourceUtf8Bytes + 1));
-    var end = MarkdownPageReader.Read(index, new(index.Generation, index.PieceCount));
-    Assert.False(end.HasMore);
-    Assert.Empty(end.Pieces);
-    Assert.Throws<ArgumentOutOfRangeException>(() => MarkdownPageReader.Read(index, cursor, new(100, 2)));
-    Assert.Throws<ArgumentOutOfRangeException>(() => MarkdownPageReader.Read(index, cursor, new(4096, 1)));
-    var empty = MarkdownParser.Parse("");
-    Assert.Empty(MarkdownPageReader.Read(empty, new(empty.Generation, 0)).Pieces);
-  }
-
-  [Fact]
-  public void ReadContextsReturnsRequestedDescriptorsInBoundedContinuations() {
-    var index = MarkdownParser.Parse(string.Join("\n\n", Enumerable.Range(0, 20).Select(i => $"paragraph {i}")));
-    int[] ids = [20, 0, 5, 3, 2];
-    var expected = ids.Select(id => Context(index, id)).ToArray();
-    var contexts = new List<MarkdownRenderContext>();
-    var cursor = new MarkdownRenderCursor(index.Generation, 0);
-    while (true) {
-      var page = MarkdownPageReader.ReadContexts(index, ids, cursor, new(4096, 2));
-      Assert.Equal(cursor.Index, page.From);
-      Assert.Equal(page.From + page.Contexts.Count, page.Next);
-      Assert.Equal(page.Next < ids.Length, page.HasMore);
-      Assert.InRange(page.Contexts.Count, 1, 2);
-      Assert.True(JsonSerializer.SerializeToUtf8Bytes(page, MarkdownRenderJson.Options).Length <= 4096);
-      Assert.Equal(ids.Skip(page.From).Take(page.Contexts.Count), page.Contexts.Select(context => context.Id));
-      contexts.AddRange(page.Contexts);
-      if (!page.HasMore) break;
-      Assert.True(page.Next > cursor.Index);
-      cursor = new(index.Generation, page.Next);
-    }
-    Assert.Equal(expected, contexts);
-  }
-
-  [Fact]
-  public void ReadContextsHonorsByteLimitAndRejectsInvalidRequests() {
-    var index = MarkdownParser.Parse(string.Join("\n\n", Enumerable.Range(0, 300).Select(i => $"paragraph {i}")));
-    int[] ids = Enumerable.Range(0, 256).ToArray();
-    var contexts = new List<MarkdownRenderContext>();
-    var cursor = new MarkdownRenderCursor(index.Generation, 0);
-    while (true) {
-      var page = MarkdownPageReader.ReadContexts(index, ids, cursor, new(4096, 256));
-      Assert.True(JsonSerializer.SerializeToUtf8Bytes(page, MarkdownRenderJson.Options).Length <= 4096);
-      Assert.InRange(page.Contexts.Count, 1, 256);
-      Assert.Equal(page.From + page.Contexts.Count, page.Next);
-      Assert.Equal(ids.Skip(page.From).Take(page.Contexts.Count), page.Contexts.Select(context => context.Id));
-      if (contexts.Count == 0) Assert.True(page.HasMore);
-      contexts.AddRange(page.Contexts);
-      if (!page.HasMore) break;
-      Assert.True(page.Next > cursor.Index);
-      cursor = new(index.Generation, page.Next);
-    }
-    Assert.Equal(ids, contexts.Select(context => context.Id));
-    Assert.Throws<ArgumentOutOfRangeException>(() => MarkdownPageReader.ReadContexts(index, [-1], new(index.Generation, 0)));
-    Assert.Throws<ArgumentOutOfRangeException>(() => MarkdownPageReader.ReadContexts(index, [index.ContextCount], new(index.Generation, 0)));
-    Assert.Throws<ArgumentException>(() => MarkdownPageReader.ReadContexts(index, [0, 0], new(index.Generation, 0)));
-    Assert.Throws<ArgumentOutOfRangeException>(() => MarkdownPageReader.ReadContexts(index,
-        Enumerable.Range(0, 257).ToArray(), new(index.Generation, 0)));
-    Assert.Throws<ArgumentException>(() => MarkdownPageReader.ReadContexts(index, [0], new(Guid.NewGuid(), 0)));
-    Assert.Throws<ArgumentOutOfRangeException>(() => MarkdownPageReader.ReadContexts(index, [0], new(index.Generation, 2)));
-  }
-
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public void PiecePagesBundleVisibleAncestryAndDetachedTableDescriptors(bool reverse) {
-    var source = "| **header** | second | third |\n| --- | --- | --- |\n"
-        + string.Concat(Enumerable.Repeat("| **é😀** | body |\n", 100))
-        + "\n```cs\nhello\n```\n\n" + string.Join("\n\n", Enumerable.Repeat("after", 100));
-    var index = MarkdownParser.Parse(source);
-    var contexts = Contexts(index);
-    var body = contexts.Last(context => context.Kind == MarkdownElementKind.Row && !context.Header);
-    var header = contexts.Single(context => context.Kind == MarkdownElementKind.Row && context.Header);
-    var code = contexts.Single(context => context.Kind == MarkdownElementKind.Code);
-    var cursor = new MarkdownRenderCursor(index.Generation, reverse ? code.FirstPiece + code.PieceCount : body.FirstPiece);
-    var page = reverse ? MarkdownPageReader.ReadBefore(index, cursor) : MarkdownPageReader.Read(index, cursor);
-    byte[] payload = JsonSerializer.SerializeToUtf8Bytes(page, MarkdownRenderJson.Options);
-    Assert.InRange(payload.Length, 1, 16 * 1024);
-    using var wire = JsonDocument.Parse(payload);
-    var descriptors = wire.RootElement.GetProperty("contexts");
-    var bundled = descriptors.Deserialize<MarkdownRenderContext[]>(MarkdownRenderJson.Options)!.ToDictionary(context => context.Id);
-    Assert.InRange(bundled.Count + page.Pieces.Count, 1, 256);
-    Assert.All(descriptors.EnumerateArray(), descriptor => Assert.False(descriptor.TryGetProperty("values", out _)));
-    Assert.All(bundled.Values, context => Assert.Equal(contexts[context.Id], context));
-    Assert.Equal(Enumerable.Range(page.From, page.Next - page.From), page.Pieces.Select(piece => piece.Id));
-    Assert.All(page.Pieces, piece => {
-      Assert.Contains(piece.Context, bundled.Keys);
-      Assert.All(Ancestors(index, piece.Context), ancestor => Assert.Contains(ancestor.Id, bundled.Keys));
-    });
-    Assert.Contains(code.Id, bundled.Keys);
-    Assert.Contains(body.Id, bundled.Keys);
-    Assert.Contains(header.Id, bundled.Keys);
-    Assert.All(contexts.Where(context => context.Parent == body.Id || context.Parent == header.Id),
-        cell => Assert.Contains(cell.Id, bundled.Keys));
-    Assert.Contains(bundled.Values, context => context.Parent == body.Id && context.PieceCount == 0);
-    Assert.True(header.FirstPiece + header.PieceCount <= page.From);
-
-    var narrowCursor = new MarkdownRenderCursor(index.Generation, reverse ? 1 : index.PieceCount - 1);
-    var narrow = reverse ? MarkdownPageReader.ReadBefore(index, narrowCursor, new(4096, 2))
-        : MarkdownPageReader.Read(index, narrowCursor, new(4096, 2));
-    byte[] narrowPayload = JsonSerializer.SerializeToUtf8Bytes(narrow, MarkdownRenderJson.Options);
-    Assert.InRange(narrowPayload.Length, 1, 4096);
-    using var narrowWire = JsonDocument.Parse(narrowPayload);
-    var partial = narrowWire.RootElement.GetProperty("contexts").EnumerateArray()
-        .Select(descriptor => descriptor.GetProperty("id").GetInt32()).ToHashSet();
-    Assert.InRange(narrow.Pieces.Count + partial.Count, 1, 2);
-    var first = Assert.Single(narrow.Pieces);
-    Assert.Equal(reverse ? narrowCursor.Index - 1 : narrowCursor.Index, first.Id);
-    Assert.Equal(first.Context, Assert.Single(partial));
-    var needed = Ancestors(index, first.Context).Select(context => context.Id).Append(first.Context);
-    var missing = needed.Where(id => !partial.Contains(id)).ToArray();
-    Assert.NotEmpty(missing);
-    var fallback = MarkdownPageReader.ReadContexts(index, missing, new(index.Generation, 0));
-    Assert.Equal(missing, fallback.Contexts.Select(context => context.Id));
-  }
-
-  [Fact]
-  public void ReadBeforeReturnsAscendingBoundedContinuationAndHandlesEnds() {
-    var index = MarkdownParser.Parse(string.Join("\n\n", Enumerable.Range(0, 10).Select(i => $"paragraph {i}")));
-    var atStart = MarkdownPageReader.ReadBefore(index, new(index.Generation, 0));
-    Assert.Equal((0, 0, index.PieceCount > 0), (atStart.From, atStart.Next, atStart.HasMore));
-    Assert.Empty(atStart.Pieces);
-
-    var cursor = new MarkdownRenderCursor(index.Generation, index.PieceCount);
-    var backwards = new List<MarkdownTextPiece>();
-    while (true) {
-      var page = MarkdownPageReader.ReadBefore(index, cursor, new(4096, 2));
-      Assert.Equal(cursor.Index, page.Next);
-      Assert.Equal(page.Next < index.PieceCount, page.HasMore);
-      Assert.True(page.Pieces.Count <= 2);
-      Assert.True(JsonSerializer.SerializeToUtf8Bytes(page, MarkdownRenderJson.Options).Length <= 4096);
-      Assert.Equal(Enumerable.Range(page.From, page.Next - page.From), page.Pieces.Select(piece => piece.Id));
-      backwards.InsertRange(0, page.Pieces);
-      if (page.From == 0) break;
-      cursor = new(index.Generation, page.From);
-    }
-    Assert.Equal(Enumerable.Range(0, index.PieceCount), backwards.Select(piece => piece.Id));
-    Assert.Equal(string.Concat(Pieces(index).Select(piece => piece.Text)), string.Concat(backwards.Select(piece => piece.Text)));
-    var empty = MarkdownParser.Parse("");
-    var emptyPage = MarkdownPageReader.ReadBefore(empty, new(empty.Generation, 0));
-    Assert.Empty(emptyPage.Pieces);
-    Assert.False(emptyPage.HasMore);
-    Assert.Throws<ArgumentException>(() => MarkdownPageReader.ReadBefore(index, new(Guid.NewGuid(), index.PieceCount)));
-    Assert.Throws<ArgumentOutOfRangeException>(() => MarkdownPageReader.ReadBefore(index, new(index.Generation, index.PieceCount + 1)));
-  }
-
-  [Fact]
-  public void ReadBeforeHonorsByteBoundaryAndRejectsOneOversizedRecord() {
-    var index = MarkdownParser.Parse(string.Join("\n\n", Enumerable.Range(0, 80).Select(i => new string((char)('a' + i % 20), 128))));
-    var page = MarkdownPageReader.ReadBefore(index, new(index.Generation, index.PieceCount), new(4096, 100));
-    Assert.InRange(page.Pieces.Count, 1, 99);
-    Assert.True(JsonSerializer.SerializeToUtf8Bytes(page, MarkdownRenderJson.Options).Length <= 4096);
-    var previous = index.Piece(page.From - 1);
-    var withPrevious = page with {
-      From = page.From - 1,
-      Pieces = new[] { previous }.Concat(page.Pieces).ToArray(),
-      Contexts = page.Contexts.Append(index.Context(previous.Context)).ToArray()
-    };
-    Assert.True(JsonSerializer.SerializeToUtf8Bytes(withPrevious, MarkdownRenderJson.Options).Length > 4096);
-
-    var context = new MarkdownRenderContext(0, MarkdownElementKind.Document, -1, -1, -1, 0,
-        new(0, 0), 0, 0, 0, 0);
-    var oversizedPiece = new MarkdownTextPiece(0, 0, MarkdownTextKind.Text, new string('x', 5000),
-        new(0, 0), MarkdownSourceMapping.Containing, 0, false);
-    var oversized = new MarkdownRenderIndex(0, [oversizedPiece], [context], []);
-    Assert.Throws<InvalidOperationException>(() => MarkdownPageReader.ReadBefore(oversized,
-        new(oversized.Generation, 1), new(4096, 2)));
-    var trailing = new MarkdownTextPiece(1, 0, MarkdownTextKind.Text, "fits",
-        new(0, 0), MarkdownSourceMapping.Containing, 0, false);
-    var withUnreturnedOversized = new MarkdownRenderIndex(0, [oversizedPiece, trailing], [context], []);
-    var trailingPage = MarkdownPageReader.ReadBefore(withUnreturnedOversized,
-        new(withUnreturnedOversized.Generation, 2), new(4096, 2));
-    Assert.Equal([trailing], trailingPage.Pieces);
-    Assert.Equal(1, trailingPage.From);
+    var paragraph = Assert.Single(Pieces(index), piece => piece.Text.StartsWith("paragraph 2500", StringComparison.Ordinal));
+    var linkPiece = index.Pieces[paragraph.Id + 1];
+    Assert.Equal("resolved", linkPiece.Text);
+    Assert.Equal("https://example.test/far", Metadata(index, linkPiece.Context, MarkdownValueKind.Destination));
+    Assert.True(paragraph.Id > 4000);
   }
 
   [Theory]
@@ -401,7 +213,7 @@ public sealed class MarkdownRenderingTests {
   [InlineData("header")]
   [InlineData("url")]
   [InlineData("fence-info")]
-  public void GiantTextAndMetadataAreFragmentedWithBoundedAdvancingPages(string shape) {
+  public void GiantTextIsScalarSafeAndOversizedMetadataIsOmitted(string shape) {
     var giant = string.Concat(Enumerable.Repeat("é😀<>&\"'", 9000));
     var source = shape switch {
       "paragraph" => giant,
@@ -414,13 +226,7 @@ public sealed class MarkdownRenderingTests {
       _ => throw new InvalidOperationException()
     };
     var index = MarkdownParser.Parse(source);
-    var limits = new MarkdownPageLimits(4096, 3);
-    var pieces = Pieces(index, limits);
-    if (shape == "paragraph") {
-      var page = MarkdownPageReader.Read(index, new(index.Generation, 0), new(16 * 1024, 12));
-      Assert.Equal(10, page.Pieces.Count);
-      Assert.Equal(2, page.Contexts.Count);
-    }
+    var pieces = Pieces(index);
     Assert.All(pieces, p => {
       Assert.True(p.Text.Length <= MarkdownParser.FragmentChars);
       Assert.False(p.Text.Length > 0 && char.IsLowSurrogate(p.Text[0]));
@@ -432,15 +238,15 @@ public sealed class MarkdownRenderingTests {
     }
     if (shape == "url") {
       var link = Assert.Single(Contexts(index), c => c.Kind == MarkdownElementKind.Link);
-      Assert.Equal("https://example.test/" + new string('a', giant.Length), Metadata(index, link.Id, MarkdownValueKind.Destination, limits));
+      Assert.DoesNotContain(ReadValues(index, link.Id), value => value.Kind == MarkdownValueKind.Destination);
     }
     if (shape == "fence-info") {
       var code = Assert.Single(Contexts(index), c => c.Kind == MarkdownElementKind.Code);
-      Assert.Equal(giant, Metadata(index, code.Id, MarkdownValueKind.FenceInfo, limits));
+      Assert.DoesNotContain(ReadValues(index, code.Id), value => value.Kind == MarkdownValueKind.FenceInfo);
     }
     if (shape == "header") {
-      var body = Assert.Single(Contexts(index), c => c.Kind == MarkdownElementKind.Cell && !c.Header);
-      Assert.Equal(giant, ContextText(index, Context(index, body.HeaderCell)));
+      var header = Assert.Single(Contexts(index), c => c.Kind == MarkdownElementKind.Cell && c.Header);
+      Assert.Equal(giant, ContextText(index, header));
     }
   }
 
@@ -448,7 +254,7 @@ public sealed class MarkdownRenderingTests {
   public void UnknownNodesFailAndParserSourceAndTreesAreCollectible() {
     // A nested document is not a supported semantic container.
     var unknown = new MarkdownDocument { new MarkdownDocument() };
-    Assert.Throws<NotSupportedException>(() => MarkdownParser.Extract("x", unknown));
+    Assert.Throws<NotSupportedException>(() => MarkdownParser.Extract("x", "x", unknown));
     var (index, references) = Detached();
     for (var attempt = 0; attempt < 3 && references.Any(r => r.IsAlive); attempt++) {
 #pragma warning disable S1215 // This test explicitly verifies release of parser/source references.
@@ -471,9 +277,8 @@ public sealed class MarkdownRenderingTests {
       "<div>literal</div>\n\n![alt](https://example.test/image)\n",
       string.Concat(Enumerable.Repeat("paragraph *é🙂* [link](../local)\n\n", 512))
     ];
-    string Snapshot(MarkdownRenderIndex index) => JsonSerializer.Serialize(new {
-      index.SourceUtf8Bytes, index.AccountedBytes, Contexts = Contexts(index), Pieces = Pieces(index),
-      Values = Enumerable.Range(0, index.ContextCount).Select(id => ReadValues(index, id)).ToArray()
+    string Snapshot(MarkdownRenderData index) => JsonSerializer.Serialize(new {
+      index.SourceUtf8Bytes, Contexts = Contexts(index), Pieces = Pieces(index), index.Values, index.ReferencePackingRoots
     });
     var expected = corpus.Select(source => Snapshot(MarkdownParser.Parse(source))).ToArray();
     using var start = new Barrier(2);
@@ -489,59 +294,34 @@ public sealed class MarkdownRenderingTests {
   }
 
   [MethodImpl(MethodImplOptions.NoInlining)]
-  static (MarkdownRenderIndex Index, WeakReference[] References) Detached() {
+  static (MarkdownRenderData Index, WeakReference[] References) Detached() {
     var source = "retained é😀 " + new string('a', 4000);
     var pipeline = new MarkdownPipelineBuilder().UsePipeTables(new PipeTableOptions { UseGfmRules = true }).UsePreciseSourceLocation().Build();
     var document = Markdown.Parse(source, pipeline);
     var paragraph = (ParagraphBlock)document[0];
-    return (MarkdownParser.Extract(source, document),
+    return (MarkdownParser.Extract(source, source, document),
       [new(source), new(document), new(paragraph), new(paragraph.Inline!)]);
   }
 
-  static MarkdownRenderContext Context(MarkdownRenderIndex index, int id) =>
-    MarkdownPageReader.ReadContext(index, id, new(index.Generation, 0)).Context;
+  static MarkdownRenderContext Context(MarkdownRenderData index, int id) => index.Contexts[id];
 
-  static MarkdownRenderContext[] Contexts(MarkdownRenderIndex index) =>
-    Enumerable.Range(0, index.ContextCount).Select(id => Context(index, id)).ToArray();
+  static MarkdownRenderContext[] Contexts(MarkdownRenderData index) => index.Contexts;
 
-  static IEnumerable<MarkdownRenderContext> Ancestors(MarkdownRenderIndex index, int id) {
+  static IEnumerable<MarkdownRenderContext> Ancestors(MarkdownRenderData index, int id) {
     for (var context = Context(index, id); context.Parent >= 0; context = Context(index, context.Parent))
       yield return Context(index, context.Parent);
   }
 
-  static string ContextText(MarkdownRenderIndex index, MarkdownRenderContext context) =>
-    string.Concat(Enumerable.Range(context.FirstPiece, context.PieceCount).Select(i => index.Piece(i).Text));
+  static string ContextText(MarkdownRenderData index, MarkdownRenderContext context) =>
+    string.Concat(index.Pieces.Skip(context.FirstPiece).Take(context.PieceCount).Select(piece => piece.Text));
 
-  static MarkdownTextPiece[] Pieces(MarkdownRenderIndex index, MarkdownPageLimits? limits = null) {
-    limits ??= new();
-    var result = new List<MarkdownTextPiece>();
-    var cursor = new MarkdownRenderCursor(index.Generation, 0);
-    while (true) {
-      var page = MarkdownPageReader.Read(index, cursor, limits);
-      Assert.True(JsonSerializer.SerializeToUtf8Bytes(page, MarkdownRenderJson.Options).Length <= limits.Utf8Bytes);
-      Assert.True(page.Pieces.Count + page.Contexts.Count <= limits.Records);
-      result.AddRange(page.Pieces);
-      if (!page.HasMore) return result.ToArray();
-      Assert.True(page.Next > cursor.Index);
-      cursor = new(index.Generation, page.Next);
-    }
+  static MarkdownTextPiece[] Pieces(MarkdownRenderData index) => index.Pieces;
+
+  static MarkdownValue[] ReadValues(MarkdownRenderData index, int id) {
+    var context = Context(index, id);
+    return index.Values.Skip(context.FirstValue).Take(context.ValueCount).ToArray();
   }
 
-  static MarkdownValueFragment[] ReadValues(MarkdownRenderIndex index, int id, MarkdownPageLimits? limits = null) {
-    limits ??= new();
-    var result = new List<MarkdownValueFragment>();
-    var cursor = new MarkdownRenderCursor(index.Generation, 0);
-    while (true) {
-      var page = MarkdownPageReader.ReadContext(index, id, cursor, limits);
-      Assert.True(JsonSerializer.SerializeToUtf8Bytes(page, MarkdownRenderJson.Options).Length <= limits.Utf8Bytes);
-      Assert.True(page.Values.Count + 1 <= limits.Records);
-      result.AddRange(page.Values);
-      if (!page.HasMore) return result.ToArray();
-      Assert.True(page.Next > cursor.Index);
-      cursor = new(index.Generation, page.Next);
-    }
-  }
-
-  static string Metadata(MarkdownRenderIndex index, int id, MarkdownValueKind kind, MarkdownPageLimits? limits = null) =>
-    string.Concat(ReadValues(index, id, limits).Where(v => v.Kind == kind).Select(v => v.Text));
+  static string Metadata(MarkdownRenderData index, int id, MarkdownValueKind kind) =>
+    string.Concat(ReadValues(index, id).Where(value => value.Kind == kind).Select(value => value.Text));
 }

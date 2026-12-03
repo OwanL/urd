@@ -31,11 +31,13 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
     ValidateImages(transaction, sessionId, submission.ImageIds, submission.LlmSelection!);
     long actualRevision = ReadRevision(transaction, sessionId);
     ActiveRun? active = database.QuerySingleOrDefault(transaction, """
-      SELECT r.run_id, r.kind, r.stopping, r.llm_selection_json, q.run_id AS queued_run
+      SELECT r.run_id, r.kind, r.stopping, r.llm_selection_json, q.run_id AS queued_run,
+          q.llm_selection_json AS queued_selection
       FROM execution_runs r LEFT JOIN execution_runs q ON q.queued_after_compaction = r.run_id AND q.outcome IS NULL
       WHERE r.session_id = $session AND r.outcome IS NULL AND r.queued_after_compaction IS NULL;
       """, row => new ActiveRun(row.Guid("run_id"), row.Int("kind") == (int)ExecutionRunKind.Compaction,
-          row.Bool("stopping"), row.NullableString("llm_selection_json"), row.NullableGuid("queued_run")),
+          row.Bool("stopping"), row.NullableString("llm_selection_json"), row.NullableGuid("queued_run"),
+          row.NullableString("queued_selection")),
         ("$session", sessionId));
     Guid? compactionId = active is { IsCompaction: true } ? active.Id : null;
     Guid? deliveryRun = active?.DeliveryId;
@@ -135,11 +137,15 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
     if (active.DeliveryId is { } deliveryRun && database.Scalar<long>(transaction,
         "SELECT COUNT(*) FROM execution_inputs WHERE run_id = $run AND outcome IS NULL;", ("$run", deliveryRun)) >= 8)
       return MessageRefusalReason.Capacity;
-    return LlmSelectionJson.SameOperation(LlmSelectionJson.Read(active.Selection), submission.LlmSelection)
+    if (active.IsCompaction && active.QueuedId is null)
+      return null;
+    string? selection = active.IsCompaction ? active.QueuedSelection : active.Selection;
+    return LlmSelectionJson.SameOperation(LlmSelectionJson.Read(selection), submission.LlmSelection)
         ? null : MessageRefusalReason.SelectionLocked;
   }
 
-  private sealed record ActiveRun(Guid Id, bool IsCompaction, bool Stopping, string? Selection, Guid? QueuedId) {
+  private sealed record ActiveRun(Guid Id, bool IsCompaction, bool Stopping, string? Selection, Guid? QueuedId,
+      string? QueuedSelection) {
     internal Guid? DeliveryId => IsCompaction ? QueuedId : Id;
   }
 

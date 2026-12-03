@@ -40,6 +40,7 @@ interface ComposerProps {
   canContinue: boolean;
   continuationAvailable: boolean;
   working: boolean;
+  manualCompaction?: boolean;
   stopping: boolean;
   canStop: boolean;
   executionId?: string | null;
@@ -84,6 +85,7 @@ export function Composer({
   canContinue,
   continuationAvailable,
   working,
+  manualCompaction = false,
   stopping,
   canStop,
   executionId = null,
@@ -102,7 +104,7 @@ export function Composer({
 }: ComposerProps) {
   const focusInput = useCallback(() => input.current?.focus({ preventScroll: true }), [input]);
   const composing = useRef(false);
-  const locked = selectionLocked || working || stopping || starting;
+  const locked = selectionLocked || (working && !manualCompaction) || stopping || starting;
   const submission = composerSubmissionState(
     text,
     canSend,
@@ -229,26 +231,41 @@ export function Composer({
           </>
         }
         actions={
-          <ComposerAction
-            state={actionState}
-            action={action}
-            executionId={executionId}
-            label={actionLabel}
-            activityEnabled={activityEnabled}
-            activityClient={activityClient}
-            activitySessionId={activitySessionId}
-            backgroundTools={backgroundTools}
-            hint={
-              configurationPending ? (
-                "Saving model settings…"
-              ) : (
-                <>
-                  {submission.label} <kbd>Enter</kbd>
-                </>
-              )
-            }
-            onActivate={working ? onStop : submit}
-          />
+          <>
+            {manualCompaction && working && canSubmit && submission.action === "send" && (
+              <button
+                class="composer-queue"
+                type="button"
+                aria-label="Queue message"
+                onClick={() => {
+                  focusInput();
+                  submit();
+                }}
+              >
+                Queue
+              </button>
+            )}
+            <ComposerAction
+              state={actionState}
+              action={action}
+              executionId={executionId}
+              label={actionLabel}
+              activityEnabled={activityEnabled}
+              activityClient={activityClient}
+              activitySessionId={activitySessionId}
+              backgroundTools={backgroundTools}
+              hint={
+                configurationPending ? (
+                  "Saving model settings…"
+                ) : (
+                  <>
+                    {submission.label} <kbd>Enter</kbd>
+                  </>
+                )
+              }
+              onActivate={working ? onStop : submit}
+            />
+          </>
         }
       />
     </form>

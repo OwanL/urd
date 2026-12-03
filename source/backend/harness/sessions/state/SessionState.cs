@@ -31,7 +31,8 @@ public sealed record SessionSnapshot(
     bool IsWaitingForBackgroundTools = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SessionPause>? Pauses = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? InterruptId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BackgroundToolActivity? BackgroundTools = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BackgroundToolActivity? BackgroundTools = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LlmSelection? QueuedInputLlmSelection = null);
 
 public sealed record StartingResourcePruningStatus(
     string Category, string State, int Total, int Retained, string? Error = null);

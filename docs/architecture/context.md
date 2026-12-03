@@ -182,12 +182,13 @@ a tool.
   revision change invalidates the work. Interrupt preserves a separately queued compaction;
   terminal Stop on a saved tree without a driver invalidates it.
 - **Concurrent input:** Send during automatic compaction uses ordinary steering. During manual
-  compaction, the first accepted prompt reserves one conversation execution with the active model;
-  later prompts join up to eight pending deliveries. Receipts and queue commit together, and
-  compaction settlement activates the reserved run before other admission. A no-op or failure leaves
-  last usable context. Interrupt or normal shutdown preserves the queued prompts with the paused
-  compaction. Terminal Stop retires them as not sent. No queued prompt is sent automatically on
-  reopen. See [session HTTP](../development/server.md#session-http-contract).
+  compaction, the first accepted prompt reserves one conversation execution with its own model and
+  reasoning settings, without changing the compaction. Later prompts use that reserved selection,
+  up to eight pending deliveries. Receipts and queue commit together, and compaction settlement
+  activates the reserved run before other admission. A no-op or failure still starts the queued run
+  with the last usable context. Interrupt or normal shutdown preserves the queued prompts with
+  the paused compaction. Terminal Stop retires them as not sent. No queued prompt is sent
+  automatically on reopen. See [session HTTP](../development/server.md#session-http-contract).
 
 ### Context meter
 

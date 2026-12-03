@@ -76,6 +76,62 @@ void test("active action stops while Enter steers, with newline and IME guards",
   assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop", "send"]);
 });
 
+void test("manual compaction allows selection and queueing without replacing Stop", async () => {
+  const model = page.locator(".model-picker-trigger");
+  const reasoning = page.locator(".reasoning-picker-trigger");
+  const queue = page.getByRole("button", { name: "Queue message", exact: true });
+  await page.evaluate(() =>
+    window.composerFixture.update({ working: true, manualCompaction: true }),
+  );
+  assert.equal(await model.isEnabled(), true);
+  assert.equal(await reasoning.isEnabled(), true);
+  assert.equal(await queue.count(), 0);
+  await input().fill("draft");
+  assert.equal(await queue.isEnabled(), true);
+  assert.equal(await action().getAttribute("aria-label"), "Stop");
+  await queue.click();
+  assert.equal(await input().evaluate((element) => document.activeElement === element), true);
+  await page.evaluate(() => window.composerFixture.update({ selectionLocked: true }));
+  assert.equal(await model.isDisabled(), true);
+  assert.equal(await reasoning.isDisabled(), true);
+  await input().press("Enter");
+  await action().click();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), [
+    "send",
+    "send",
+    "stop",
+  ]);
+});
+
+void test("manual compaction queue and activity are reachable by touch", async () => {
+  const touch = await browser.newPage({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 320, height: 600 },
+  });
+  try {
+    await touch.goto(page.url());
+    await touch.evaluate(() => {
+      const viewport = document.createElement("meta");
+      viewport.name = "viewport";
+      viewport.content = "width=device-width, initial-scale=1";
+      document.head.append(viewport);
+      window.composerFixture.update({ working: true, manualCompaction: true, text: "draft" });
+    });
+    const queue = touch.getByRole("button", { name: "Queue message" });
+    const activity = touch.getByRole("button", { name: "Activity", exact: true });
+    const stop = touch.locator(".composer-action");
+    assert.ok((await queue.boundingBox())!.height >= 38);
+    assert.ok((await stop.boundingBox())!.x + (await stop.boundingBox())!.width <= 320);
+    assert.equal(await activity.isVisible(), true);
+    await queue.tap();
+    await stop.tap();
+    assert.deepEqual(await touch.evaluate(() => window.composerFixture.calls()), ["send", "stop"]);
+  } finally {
+    await touch.close();
+  }
+});
+
 void test("starting, stopping and unavailable stop are disabled", async () => {
   for (const [changes, state, label] of [
     [{ starting: true }, "starting", "Starting…"],

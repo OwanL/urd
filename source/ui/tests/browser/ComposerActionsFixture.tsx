@@ -22,6 +22,8 @@ interface State {
   executionId: string | null;
   activitySessionId: string | null;
   working: boolean;
+  manualCompaction: boolean;
+  selectionLocked: boolean;
   stopping: boolean;
   starting: boolean;
   backgroundWork: boolean;
@@ -52,6 +54,8 @@ const initial: State = {
   executionId: "execution-a",
   activitySessionId: "session-a",
   working: false,
+  manualCompaction: false,
+  selectionLocked: false,
   stopping: false,
   starting: false,
   backgroundWork: false,
@@ -105,7 +109,7 @@ function update(changes: Partial<State>) {
       reasoningEffort={state.reasoningEffort}
       reasoningOptions={["none", "low", "medium", "high", "extraHigh"]}
       onReasoningChange={(reasoningEffort) => update({ reasoningEffort })}
-      selectionLocked={false}
+      selectionLocked={state.selectionLocked}
       configurationPending={false}
       canSend={state.canSend}
       canContinue={state.canContinue}
@@ -115,6 +119,7 @@ function update(changes: Partial<State>) {
       activityClient={activityClient}
       activitySessionId={state.activitySessionId}
       working={state.working}
+      manualCompaction={state.manualCompaction}
       stopping={state.stopping}
       starting={state.starting}
       backgroundWork={state.backgroundWork}

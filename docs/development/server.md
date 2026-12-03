@@ -499,8 +499,10 @@ Idle switching preserves visible history; native-context compatibility remains t
 provider layer's responsibility.
 
 Snapshots include `latestLlmSelection`, taken from the initiating submission of the
-newest execution, independent of the transcript page being viewed. It is not a separate
-mutable preference. Receipt selection JSON is required; an empty session still reports null.
+current or most recently settled execution, independent of the transcript page. During manual
+compaction, the first queued Send freezes the next run’s selection, reported separately as
+`queuedInputLlmSelection`. Subsequent queued Sends must match it. Receipt selection JSON is
+required; an empty session still reports null.
 Exact retries resolve the original decision without replaying work. A reused ID with
 changed text, revision **or any original selection member** remains a 409 conflict.
 

@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { chromium, type Page } from "playwright";
 import type { UserMessageReceipt } from "../../sessions/inputs/UserMessageSubmission.ts";
+import type {
+  ProjectedTranscriptTarget,
+  ProjectedTranscriptWatch,
+  SimpleTranscriptWatch,
+} from "../../sessions/transcript/ProjectedTranscriptProtocol.ts";
 import { installHeldTranscriptSnapshot } from "./HeldTranscriptSnapshot.ts";
 import {
   assertStableAnchor,
+  assertStableRows,
   projectedPort,
   recordTranscriptFrames,
   visibleTranscriptText,
@@ -17,6 +23,38 @@ import { startProjectedTranscriptHost, waitForRun } from "./ProjectedTranscriptH
 const options = { skip: process.env.URD_PROJECTED_BROWSER_TESTS !== "1", timeout: 120_000 };
 const tab = (page: Page, id: string) => page.locator(`#tab-${id}`);
 const jump = (page: Page) => page.getByRole("button", { name: "Jump to latest" });
+const watchPath = /\/api\/events\/[^/]+\/transcript$/;
+type TranscriptMode = "projected" | "simple";
+
+async function waitForWatch(page: Page, session: string, kind: ProjectedTranscriptTarget["kind"]) {
+  const request = await page.waitForRequest((request) => {
+    if (request.method() !== "POST" || !watchPath.test(new URL(request.url()).pathname))
+      return false;
+    const body = request.postDataJSON() as Partial<
+      ProjectedTranscriptWatch | SimpleTranscriptWatch
+    > | null;
+    return body?.session === session && body.target?.kind === kind;
+  });
+  return request.postDataJSON() as ProjectedTranscriptWatch | SimpleTranscriptWatch;
+}
+
+async function afterPaint(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+}
+
+async function waitForParsedSnapshot(page: Page, requestId: string, parts: number) {
+  await page.waitForFunction(
+    ({ requestId, parts }) =>
+      performance.getEntriesByName("urd:transcript:frame-parsed").filter((entry) => {
+        const detail = (entry as PerformanceMark).detail;
+        return detail.requestId === requestId && detail.name === "transcriptSnapshot";
+      }).length === parts,
+    { requestId, parts },
+  );
+}
 
 async function openOlderHistory(page: Page, marker: string) {
   await page.getByRole("region", { name: "Conversation" }).press("Home");
@@ -65,7 +103,16 @@ async function sendFromComposer(page: Page, id: string, text: string) {
 void test(
   "projected workspaces recover the latest view without moving a detached reader",
   options,
-  async (t) => {
+  workspaceReading("projected"),
+);
+void test(
+  "simple v4 workspaces keep independent reading positions through seeks, commits and Send",
+  options,
+  workspaceReading("simple"),
+);
+
+function workspaceReading(mode: TranscriptMode) {
+  return async (t: TestContext) => {
     const host = await startProjectedTranscriptHost(t);
     const id = await host.create();
     const rootMarker = "Archived opening prompt";
@@ -101,6 +148,7 @@ void test(
       }),
       neighbors[0]!,
       installHeldTranscriptSnapshot,
+      mode,
     );
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -108,19 +156,13 @@ void test(
     const legacyReads: string[] = [];
     page.on("request", (request) => {
       const path = new URL(request.url()).pathname;
-      if (path.includes("/markdown/")) legacyReads.push(path);
+      if (path.includes("/markdown/") || (mode === "simple" && path.includes("/support/")))
+        legacyReads.push(path);
     });
     const endCold = await recordTranscriptFrames(page);
-    const [watch] = await Promise.all([
-      page.waitForRequest(
-        (request) =>
-          request.method() === "POST" &&
-          /\/api\/events\/[^/]+\/transcript$/.test(new URL(request.url()).pathname) &&
-          request.postDataJSON()?.session === id,
-      ),
-      tab(page, id).click(),
-    ]);
-    const height = watch.postDataJSON()?.viewportHeight;
+    const [watch] = await Promise.all([waitForWatch(page, id, "tail"), tab(page, id).click()]);
+    if (mode === "simple") assert.equal(watch.version, 4);
+    const height = watch.viewportHeight;
     assert.ok(
       height > 0 && height < page.viewportSize()!.height,
       "watch geometry should exclude the workspace strip and composer",
@@ -134,13 +176,22 @@ void test(
         firstArchive?.rows.some((row) => row.text.includes(paragraph)),
         `${paragraph} is present on the archive's first visible frame`,
       );
-    assert.deepEqual(legacyReads, [], "projected open must not fetch legacy Markdown bodies");
+    assert.deepEqual(legacyReads, [], "open must not fetch Markdown bodies or v4 support data");
     assert.equal(
       await page.locator(projectedPort).getByText(rootMarker, { exact: true }).count(),
       0,
     );
 
-    await openOlderHistory(page, rootMarker);
+    if (mode === "simple") {
+      const [seek] = await Promise.all([
+        waitForWatch(page, id, "fraction"),
+        openOlderHistory(page, rootMarker),
+      ]);
+      assert.equal(seek.version, 4);
+      assert.deepEqual(seek.target, { kind: "fraction", fraction: 0 });
+    } else {
+      await openOlderHistory(page, rootMarker);
+    }
     for (const [index, neighbor] of neighbors.entries()) {
       await tab(page, neighbor).click();
       await visibleTranscriptText(page, `Neighbor ready ${index}`);
@@ -174,10 +225,14 @@ void test(
     const observer = await host.browserPage(
       await browser.newContext({ viewport: { width: 900, height: 680 }, reducedMotion: "reduce" }),
       id,
+      undefined,
+      mode,
     );
     await visibleTranscriptText(observer, tailMarker);
     for (const client of [page, observer])
       assert.equal(await client.evaluate(() => document.visibilityState), "visible");
+    if (mode === "simple") await verifyIndependentAnchors(host, id, page, observer, rootMarker);
+
     const streamEnd = "Streaming section 019";
     const sections = Array.from(
       { length: 20 },
@@ -196,25 +251,31 @@ void test(
 
     // Hold the actual Jump result, then let another client advance the transcript before it arrives.
     await page.evaluate(() => window.projectedSnapshotGate.arm("tail"));
-    await jump(page).click();
+    const [heldJump] = await Promise.all([waitForWatch(page, id, "tail"), jump(page).click()]);
     await waitForHeldSnapshot(page);
+    if (mode === "simple") assert.equal(heldJump.version, 4);
     await visibleTranscriptText(page, rootMarker);
     assert.equal(
       await jump(page).isVisible(),
       true,
       "Jump remains visible until a tail is verified",
     );
+    const endSimpleJump = mode === "simple" ? await recordTranscriptFrames(page) : null;
     const newReply = "The second client moved the latest message";
     host.model.enqueue({ text: newReply });
     const newerRun = await sendFromComposer(observer, id, "Advance beyond the held Jump result");
     await visibleTranscriptText(observer, newReply);
     await waitForRun(host.client, id, newerRun);
-    const endJump = await recordTranscriptFrames(page);
-    const heldVersion = await page.evaluate(() => {
+    const endJump = endSimpleJump ?? (await recordTranscriptFrames(page));
+    const { heldVersion, parts } = await page.evaluate(() => {
       const gate = window.projectedSnapshotGate;
       gate.release();
-      return gate.positionVersion;
+      return { heldVersion: gate.positionVersion, parts: gate.parts };
     });
+    if (mode === "simple") {
+      await waitForParsedSnapshot(page, heldJump.requestId, parts);
+      await afterPaint(page);
+    }
     assert.equal(typeof heldVersion, "number", "held tail has a real durable source version");
     await visibleTranscriptText(page, newReply);
     await jump(page).waitFor({ state: "hidden" });
@@ -223,14 +284,13 @@ void test(
       jumpFrames.at(-1)?.positionVersion,
       "production view exposes its applied position version",
     );
-    const reverted = jumpFrames
-      .slice(1)
-      .some(
-        ({ positionVersion, rows }, index) =>
-          positionVersion === String(heldVersion) &&
-          jumpFrames[index]?.positionVersion !== positionVersion &&
-          rows.some((row) => row.text.includes(streamEnd)),
-      );
+    const reverted = jumpFrames.some(
+      ({ positionVersion, rows }, index) =>
+        positionVersion === String(heldVersion) &&
+        (mode === "simple" ||
+          (index > 0 && jumpFrames[index - 1]?.positionVersion !== positionVersion)) &&
+        rows.some((row) => row.text.includes(streamEnd)),
+    );
     assert.equal(
       reverted,
       false,
@@ -269,6 +329,7 @@ void test(
       }
       document.addEventListener("click", recordNextFrame, true);
     });
+    const tailWatch = mode === "simple" ? waitForWatch(page, id, "tail") : null;
     const sending = sendFromComposer(page, id, localInput);
     try {
       await Promise.race([
@@ -279,6 +340,7 @@ void test(
         () => document.documentElement.dataset.sendAckNextFrame !== undefined,
       );
       assert.equal(await page.locator("html").getAttribute("data-send-ack-next-frame"), "Sending…");
+      if (tailWatch) assert.equal((await tailWatch).version, 4);
     } finally {
       releaseSubmit.resolve();
     }
@@ -294,19 +356,106 @@ void test(
     await waitForRun(host.client, id, localRun);
 
     await page.setViewportSize({ width: 920, height: 700 });
+    if (mode === "simple") {
+      await afterPaint(page);
+      assert.equal(await jump(page).isVisible(), false, "viewport resize must not detach follow");
+    }
     const resizeReply = "Following survives a programmatic viewport resize";
     host.model.enqueue({ text: resizeReply });
     await sendFromComposer(observer, id, "Send after another client's layout changes");
     await visibleTranscriptText(page, resizeReply);
     await jump(page).waitFor({ state: "hidden" });
     assert.deepEqual(pageErrors, []);
-  },
-);
+    if (mode === "simple")
+      assert.deepEqual(legacyReads, [], "v4 must not fetch legacy Markdown or support data");
+  };
+}
+
+async function verifyIndependentAnchors(
+  host: Awaited<ReturnType<typeof startProjectedTranscriptHost>>,
+  session: string,
+  first: Page,
+  second: Page,
+  opening: string,
+) {
+  const head = first.locator(projectedPort).getByText(opening, { exact: true });
+  const firstEntry = await head.evaluate(
+    (node) => node.closest<HTMLElement>("[data-projected-row]")?.dataset.projectedRow,
+  );
+  assert.ok(firstEntry);
+  const port = second.getByRole("region", { name: "Conversation" });
+  // Wait for real scroll room, then detach by wheel rather than setting browser state.
+  await second.waitForFunction(
+    (selector) => (document.querySelector(selector)?.scrollTop ?? 0) > 80,
+    projectedPort,
+  );
+  const commits = await second.evaluate(
+    () => performance.getEntriesByName("urd:transcript:viewport-commit").length,
+  );
+  await port.hover();
+  const [anchor] = await Promise.all([
+    waitForWatch(second, session, "anchor"),
+    second.mouse.wheel(0, -80),
+  ]);
+  assert.equal(anchor.version, 4);
+  assert.ok(anchor.target.kind === "anchor");
+  assert.notEqual(
+    anchor.target.entry.entryId,
+    firstEntry,
+    "the second client chose a different source entry",
+  );
+  await second.waitForFunction(
+    (before) => performance.getEntriesByName("urd:transcript:viewport-commit").length > before,
+    commits,
+  );
+  await jump(second).waitFor();
+  await afterPaint(second);
+
+  const [stopHead, stopArchive] = await Promise.all([
+    recordTranscriptFrames(first, { recordMissing: true }),
+    recordTranscriptFrames(second, { recordMissing: true }),
+  ]);
+  const execution = await host.run(session, "Append while both clients are detached", {
+    text: "Committed beyond both readers",
+  });
+  await waitForRun(host.client, session, execution);
+  const { positionVersion } = await host.client.getPositionSummary(
+    session,
+    0,
+    AbortSignal.timeout(10_000),
+  );
+  await Promise.all(
+    [first, second].map(async (page) => {
+      await page.waitForFunction(
+        ({ selector, version }) =>
+          document.querySelector(selector)?.getAttribute("data-projected-position-version") ===
+          version,
+        { selector: projectedPort, version: String(positionVersion) },
+      );
+      await afterPaint(page);
+      assert.equal(await jump(page).isVisible(), true);
+    }),
+  );
+  const [headFrames, archiveFrames] = await Promise.all([stopHead(), stopArchive()]);
+  assert.ok(headFrames[0]?.rows.some(({ text }) => text.includes(opening)));
+  assert.ok(archiveFrames[0]?.rows.some(({ text }) => /Archive paragraph \d+:/.test(text)));
+  assertStableRows(headFrames, positionVersion);
+  assertStableRows(archiveFrames, positionVersion);
+}
 
 void test(
   "a settled projected subagent row shows the resolved title on its first visible frame",
   options,
-  async (t) => {
+  firstPaintedTitle("projected"),
+);
+void test(
+  "simple v4 paints the resolved subagent title on the first visible row",
+  options,
+  firstPaintedTitle("simple"),
+);
+
+function firstPaintedTitle(mode: TranscriptMode) {
+  return async (t: TestContext) => {
     const host = await startProjectedTranscriptHost(t);
     const parent = await host.create();
     const callId = "projected-child-title";
@@ -354,10 +503,20 @@ void test(
     const page = await host.browserPage(
       await browser.newContext({ reducedMotion: "reduce" }),
       neighbor,
+      undefined,
+      mode,
     );
     await visibleTranscriptText(page, "Neighbor ready");
     const end = await recordTranscriptFrames(page);
-    await tab(page, parent).click();
+    if (mode === "simple") {
+      const [watch] = await Promise.all([
+        waitForWatch(page, parent, "tail"),
+        tab(page, parent).click(),
+      ]);
+      assert.equal(watch.version, 4);
+    } else {
+      await tab(page, parent).click();
+    }
     await visibleTranscriptText(page, final);
     await visibleTranscriptText(page, child.title);
     const rows = (await end()).flatMap((frame) => frame.rows);
@@ -371,8 +530,8 @@ void test(
       !rows.flatMap((row) => row.titles).some((title) => /^subagent(?:\s|$)/i.test(title)),
       "no generic subagent placeholder was painted",
     );
-  },
-);
+  };
+}
 
 void test(
   "projected first reveal waits for exact native Markdown attributes",
@@ -521,7 +680,6 @@ void test(
     const watches: { version?: number; command?: number; requestId?: string; session?: string }[] =
       [];
     const submissions: string[] = [];
-    const watchPath = /\/api\/events\/[^/]+\/transcript$/;
     page.on("request", (request) => {
       if (request.method() !== "POST") return;
       const path = new URL(request.url()).pathname;
@@ -602,20 +760,8 @@ void test(
         window.projectedSnapshotGate.release();
         return window.projectedSnapshotGate.parts;
       });
-      await page.waitForFunction(
-        ({ requestId, parts }) =>
-          performance.getEntriesByName("urd:transcript:frame-parsed").filter((entry) => {
-            const detail = (entry as PerformanceMark).detail;
-            return detail.requestId === requestId && detail.name === "transcriptSnapshot";
-          }).length === parts,
-        { requestId: held.requestId, parts },
-      );
-      await page.evaluate(
-        () =>
-          new Promise<void>((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => done())),
-          ),
-      );
+      await waitForParsedSnapshot(page, held.requestId, parts);
+      await afterPaint(page);
       assert.ok(
         !(await stopRecording()).some(({ rows }) =>
           rows.some((row) => row.text.includes(targetText)),

@@ -595,6 +595,7 @@ export function Chat({
               onToggleFold={toggleProjectedFold}
               onPositionChange={saveProjectedPosition}
               onApplied={projectedApplied}
+              appliedWindow={projected.simple ? currentWindow : undefined}
               validateViewport={projected.simple ? validateProjectedViewport : undefined}
               onIncomplete={projected.simple ? projectedIncomplete : undefined}
               responseStatusContext={statusContext}

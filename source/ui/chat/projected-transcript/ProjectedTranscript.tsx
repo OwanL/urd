@@ -60,6 +60,7 @@ export interface ProjectedTranscriptProps {
   onPositionChange: (position: ProjectedTranscriptPosition) => void;
   onSeek: (target: ProjectedTranscriptTarget) => void;
   onApplied: (window: ProjectedTranscriptWindow) => void;
+  appliedWindow?: ProjectedTranscriptWindow | null | undefined;
   validateViewport?: ((window: ProjectedTranscriptWindow) => boolean) | undefined;
   onIncomplete?: ((window: ProjectedTranscriptWindow) => void) | undefined;
   emptyState?: ComponentChildren;
@@ -103,6 +104,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     onPositionChange,
     onSeek,
     onApplied,
+    appliedWindow,
     validateViewport,
     onIncomplete,
   } = props;
@@ -111,11 +113,29 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     () => (editing?.active ? { ...editing, active: false } : editing),
     [editing],
   );
+  const simple = validateViewport !== undefined;
+  const segment = useMemo<Segment | null>(
+    () => window && { window, items: projectedItems(window) },
+    [window],
+  );
   const area = useRef<HTMLDivElement>(null);
   const id = useRef(0);
   const [surface, setSurface] = useState<Surface | null>(null);
   const appliedSurface = useRef<Surface | null>(null);
-  const [staging, setStaging] = useState<Surface | null>(null);
+  const [staging, setStaging] = useState<Surface | null>(() => {
+    // A newly mounted destination already has its complete offer.
+    if (active || !segment || validateViewport?.(segment.window) !== true) return null;
+    const preferCanonical = target?.kind === "fraction";
+    const destination = destinationFor(
+      segment.items,
+      segment.window,
+      target,
+      position ?? followLatest,
+      preferCanonical,
+    );
+    markTranscript("stage-start");
+    return newSurface(++id.current, segment, target, destination, preferCanonical);
+  });
   const [readyToMeasure, setReadyToMeasure] = useState(false);
   const [visible, setVisible] = useState(() => typeof document === "undefined" || !document.hidden);
   const [layoutVersion, resize] = useState(0);
@@ -129,6 +149,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   const motion = useRef({ direction: null as Direction | null, through: 0 });
   const adjacent = useRef<{ window: ProjectedTranscriptWindow; direction: Direction } | null>(null);
   const frame = useRef(0);
+  const cancelOverscan = useRef<(() => void) | null>(null);
   const markedStage = useRef(0);
   const sliceStart = useRef(0);
   const stageBudget = useRef(initialWorkBudget);
@@ -138,6 +159,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   // A seek can supersede a measured candidate before its promotion renders.
   const committed =
     surface &&
+    appliedWindow !== surface.segment.window &&
     appliedSurface.current?.segment.window !== surface.segment.window &&
     validateViewport?.(surface.segment.window) === false
       ? appliedSurface.current
@@ -150,35 +172,27 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     reading.current = position ?? followLatest;
   }
 
-  const segment = useMemo<Segment | null>(
-    () =>
-      window && {
-        window,
-        items: projectedItems(window),
-      },
-    [window],
-  );
-
   useEffect(() => {
     let mounted = true;
     const update = () => setVisible(!document.hidden);
     document.addEventListener("visibilitychange", update);
-    void document.fonts.ready.then(() => {
-      if (mounted) setReadyToMeasure(true);
-    });
+    if (!simple)
+      void document.fonts.ready.then(() => {
+        if (mounted) setReadyToMeasure(true);
+      });
     return () => {
       mounted = false;
       document.removeEventListener("visibilitychange", update);
     };
-  }, []);
+  }, [simple]);
 
   useLayoutEffect(() => {
     const element = area.current;
-    if (!element || !visible) return;
+    if (!element || !visible || simple) return;
     const observer = new ResizeObserver(() => resize((value) => value + 1));
     observer.observe(element);
     return () => observer.disconnect();
-  }, [visible]);
+  }, [simple, visible]);
 
   useLayoutEffect(() => {
     if (!segment || segment === committed?.segment) {
@@ -217,26 +231,21 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       }
     }
     markTranscript("stage-enqueued");
-    return nextViewportSlice(() => {
+    const start = () => {
       stageBudget.current = initialWorkBudget;
       sliceStart.current = performance.now();
       markTranscript("stage-start");
-      setStaging({
-        key: ++id.current,
-        segment,
-        target,
-        destination,
-        preferCanonical,
-        range: initialRange(segment, destination),
-      });
-    });
-  }, [committed, segment, staging, target, visible, validateViewport]);
+      setStaging(newSurface(++id.current, segment, target, destination, preferCanonical));
+    };
+    if (simple && !committed) start();
+    else return nextViewportSlice(start);
+  }, [committed, segment, staging, target, visible, validateViewport, simple]);
 
   useLayoutEffect(() => {
     if (
       !staging ||
       staging.segment !== segment ||
-      !readyToMeasure ||
+      (!simple && !readyToMeasure) ||
       !visible ||
       validateViewport?.(staging.segment.window) === false
     )
@@ -247,7 +256,27 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       markedStage.current = staging.key;
       markTranscript("first-stage");
     }
-    if (!node.clientHeight || !node.clientWidth) return;
+    const viewportHeight = node.clientHeight;
+    if (!viewportHeight || !node.clientWidth) {
+      if (!simple) return;
+      // Committed rows have their own resize observer. A candidate only needs
+      // another render for size if it cannot be measured yet.
+      const observer = new ResizeObserver(([entry]) => {
+        if (entry?.contentRect.height && entry.contentRect.width) resize((version) => version + 1);
+      });
+      observer.observe(node);
+      return () => observer.disconnect();
+    }
+    // Measuring lays out the real rows and discovers fonts used by this viewport.
+    if (simple && document.fonts.status === "loading") {
+      let canceled = false;
+      void document.fonts.ready.then(() => {
+        if (!canceled) resize((version) => version + 1);
+      });
+      return () => {
+        canceled = true;
+      };
+    }
     const { range, segment: proposed } = staging;
     // The committed viewport is still interactive while a replacement is being measured.
     const destination = destinationFor(
@@ -271,11 +300,13 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     const body = node.firstElementChild;
     if (!body) return;
     const row = findRow(node, destination.index);
-    const point = row
-      ? anchorPoint(row, destination.anchor) - body.getBoundingClientRect().top - destination.offset
-      : 0;
-    const contentHeight = body.getBoundingClientRect().height;
-    const viewportHeight = node.clientHeight;
+    const bounds = body.getBoundingClientRect();
+    const point =
+      row && !destination.tail
+        ? anchorPoint(row, destination.anchor) - bounds.top - destination.offset
+        : 0;
+    const contentHeight = bounds.height;
+    const cold = simple && !committed;
     const need = incompleteViewport(
       range,
       proposed.items.length,
@@ -287,23 +318,32 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     if (measureProjectedTranscript)
       markTranscript("stage-measure", { ...range, contentHeight, viewportHeight, need });
     if (need) {
-      const elapsed = performance.now() - sliceStart.current;
-      // The estimate controls the next slice, not the current one. Keep both the
-      // correction and the budget bounded, including for exceptionally dense blocks.
-      stageBudget.current = Math.round(
-        Math.min(
-          192,
-          Math.max(
-            24,
-            stageBudget.current * Math.max(0.5, Math.min(1.5, stageSliceMs / Math.max(1, elapsed))),
+      if (!cold) {
+        const elapsed = performance.now() - sliceStart.current;
+        // Bound the next slice even for exceptionally dense blocks.
+        stageBudget.current = Math.round(
+          Math.min(
+            192,
+            Math.max(
+              24,
+              stageBudget.current *
+                Math.max(0.5, Math.min(1.5, stageSliceMs / Math.max(1, elapsed))),
+            ),
           ),
-        ),
-      );
+        );
+      }
+      const deficit =
+        need === "before"
+          ? Math.max(-point, viewportHeight - contentHeight)
+          : Math.max(0, point) + viewportHeight - contentHeight;
+      const blockLimit = cold
+        ? Math.max(1, Math.ceil((deficit * (range.end - range.start)) / Math.max(1, contentHeight)))
+        : Infinity;
       markTranscript("stage-grow-enqueued");
       return nextViewportSlice(() => {
         sliceStart.current = performance.now();
         markTranscript("stage-grow-start");
-        const next = growBlocks(proposed.items, range, need, stageBudget.current);
+        const next = growBlocks(proposed.items, range, need, stageBudget.current, blockLimit);
         setStaging({ ...staging, range: next });
       });
     }
@@ -324,8 +364,18 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     }
     markTranscript("stage-promote");
     restoreFocus.current = scroll ? focusPoint(scroll) : null;
-    setSurface({ ...staging, destination });
+    const measured = {
+      ...staging,
+      destination,
+      range: cold ? inViewRange(node, range, destination, bounds, point, viewportHeight) : range,
+    };
+    setSurface(measured);
     setStaging(null);
+    if (cold && !active) {
+      // The first measured destination can adopt its board and switch tabs in the
+      // same render that makes its existing rows live. Never reveal an unfenced offer.
+      onApplied(proposed.window);
+    }
   }, [
     staging,
     segment,
@@ -337,6 +387,10 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     position,
     validateViewport,
     onIncomplete,
+    onApplied,
+    committed,
+    active,
+    simple,
   ]);
 
   const report = useCallback(
@@ -399,7 +453,8 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   useLayoutEffect(() => {
     if (!committed || !scroll || !visible) return;
     const pending = appliedSurface.current?.segment.window !== committed.segment.window;
-    if (pending && validateViewport?.(committed.segment.window) === false) {
+    const accepted = appliedWindow === committed.segment.window;
+    if (pending && !accepted && validateViewport?.(committed.segment.window) === false) {
       setSurface(appliedSurface.current);
       return;
     }
@@ -411,7 +466,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     restoreFocus.current = null;
     if (focus && active) restoreSurfaceFocus(scroll, focus);
     // V4 publishes the measured window before reporting new reading intent.
-    if (validateViewport) onApplied(committed.segment.window);
+    if (validateViewport && !accepted) onApplied(committed.segment.window);
     if (committed.destination.tail && coversTail(committed)) {
       setSeekingTail(false);
       setSlider(null);
@@ -429,6 +484,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     visible,
     active,
     onApplied,
+    appliedWindow,
     validateViewport,
     report,
     position,
@@ -501,6 +557,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
 
   const scheduleGrowth = useCallback(
     (node: HTMLDivElement, surface: Surface, direction: Direction | null) => {
+      cancelOverscan.current?.();
       cancelAnimationFrame(frame.current);
       frame.current = requestAnimationFrame(() => extend(node, surface, direction));
     },
@@ -508,9 +565,15 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   );
 
   useEffect(() => {
-    if (scroll && committed && interactive) scheduleGrowth(scroll, committed, null);
-    return () => cancelAnimationFrame(frame.current);
-  }, [committed, interactive, scroll, scheduleGrowth]);
+    if (!scroll || !committed || !interactive) return;
+    if (simple) cancelOverscan.current = whenIdle(() => extend(scroll, committed, null));
+    else scheduleGrowth(scroll, committed, null);
+    return () => {
+      cancelOverscan.current?.();
+      cancelOverscan.current = null;
+      cancelAnimationFrame(frame.current);
+    };
+  }, [committed, extend, interactive, scroll, scheduleGrowth, simple]);
 
   function intent(direction: Direction | null) {
     if (!interactive || !committed || !scroll) return;
@@ -535,7 +598,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
         if (saved) report(saved);
       }
     }
-    scheduleGrowth(node, surface, user ? direction : null);
+    if (user || !simple) scheduleGrowth(node, surface, user ? direction : null);
   }
 
   function seekLatest() {
@@ -745,6 +808,32 @@ function nextViewportSlice(work: () => void): () => void {
   return () => clearTimeout(task);
 }
 
+function whenIdle(work: () => void): () => void {
+  if (typeof requestIdleCallback === "function") {
+    const idle = requestIdleCallback(work);
+    return () => cancelIdleCallback(idle);
+  }
+  const task = setTimeout(work, 32);
+  return () => clearTimeout(task);
+}
+
+function newSurface(
+  key: number,
+  segment: Segment,
+  target: ProjectedTranscriptTarget | null,
+  destination: Destination,
+  preferCanonical: boolean,
+): Surface {
+  return {
+    key,
+    segment,
+    target,
+    destination,
+    preferCanonical,
+    range: initialRange(segment, destination),
+  };
+}
+
 function initialRange(segment: Segment, destination: Destination): BlockRange {
   if (!segment.items.length) return { start: 0, end: 0 };
   const index = Math.max(0, destination.index);
@@ -767,6 +856,31 @@ function findRow(node: HTMLElement, index: number): HTMLElement | null {
 
 function coversTail({ range, segment }: Surface): boolean {
   return !segment.window.hasAfter && range.end === segment.items.length;
+}
+
+function inViewRange(
+  node: HTMLElement,
+  range: BlockRange,
+  destination: Destination,
+  body: DOMRect,
+  point: number,
+  viewportHeight: number,
+): BlockRange {
+  const maxScroll = Math.max(0, body.height - viewportHeight);
+  const top = body.top + (destination.tail ? maxScroll : Math.min(maxScroll, Math.max(0, point)));
+  const bottom = top + viewportHeight;
+  let { start, end } = range;
+  for (const row of rowsIn(node)) {
+    const index = Number(row.dataset.projectedIndex);
+    if (index === destination.index) continue;
+    const rect = row.getBoundingClientRect();
+    if (index < destination.index && rect.bottom < top - 1) start = index + 1;
+    else if (!destination.tail && index > destination.index && rect.top > bottom + 1) {
+      end = index;
+      break;
+    }
+  }
+  return { start, end };
 }
 
 function trimRange(

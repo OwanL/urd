@@ -85,7 +85,8 @@ interface Surface {
   readonly range: BlockRange;
 }
 
-const initialWorkBudget = 150;
+const initialWorkBudget = 96;
+const stageSliceMs = 8;
 const mountedWorkBudget = 1050;
 const edgeMargin = 160;
 const latest: ProjectedTranscriptTarget = { kind: "tail" };
@@ -206,16 +207,21 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
         }
       }
     }
-    stageBudget.current = initialWorkBudget;
-    sliceStart.current = performance.now();
-    setStaging({
-      key: ++id.current,
-      segment,
-      target,
-      destination,
-      preferCanonical,
-      range: initialRange(segment, destination),
+    // Frame parsing and publication can enqueue this render from the SSE reader's
+    // microtask. Start mounting in a separate task, and measure each mounted slice.
+    const start = requestAnimationFrame(() => {
+      stageBudget.current = initialWorkBudget;
+      sliceStart.current = performance.now();
+      setStaging({
+        key: ++id.current,
+        segment,
+        target,
+        destination,
+        preferCanonical,
+        range: initialRange(segment, destination),
+      });
     });
+    return () => cancelAnimationFrame(start);
   }, [committed, segment, staging, target, visible]);
 
   useLayoutEffect(() => {
@@ -261,8 +267,18 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       destination.tail,
     );
     if (need) {
-      if (performance.now() - sliceStart.current > 8)
-        stageBudget.current = Math.max(48, stageBudget.current - 24);
+      const elapsed = performance.now() - sliceStart.current;
+      // The estimate controls the next slice, not the current one. Keep both the
+      // correction and the budget bounded, including for exceptionally dense blocks.
+      stageBudget.current = Math.round(
+        Math.min(
+          192,
+          Math.max(
+            24,
+            stageBudget.current * Math.max(0.5, Math.min(1.5, stageSliceMs / Math.max(1, elapsed))),
+          ),
+        ),
+      );
       stageFrame.current = requestAnimationFrame(() => {
         sliceStart.current = performance.now();
         const next = growBlocks(proposed.items, range, need, stageBudget.current);

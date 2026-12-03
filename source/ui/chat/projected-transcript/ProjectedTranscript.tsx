@@ -113,7 +113,8 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   );
   const area = useRef<HTMLDivElement>(null);
   const id = useRef(0);
-  const [committed, setCommitted] = useState<Surface | null>(null);
+  const [surface, setSurface] = useState<Surface | null>(null);
+  const appliedSurface = useRef<Surface | null>(null);
   const [staging, setStaging] = useState<Surface | null>(null);
   const [readyToMeasure, setReadyToMeasure] = useState(false);
   const [visible, setVisible] = useState(() => typeof document === "undefined" || !document.hidden);
@@ -131,10 +132,16 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   const markedStage = useRef(0);
   const sliceStart = useRef(0);
   const stageBudget = useRef(initialWorkBudget);
-  const applied = useRef<ProjectedTranscriptWindow | null>(null);
   const seekIntent = useRef<ProjectedTranscriptTarget | null>(null);
   const restoreFocus = useRef<FocusPoint | null>(null);
   const surfaceNodes = useRef(new Map<number, HTMLDivElement>());
+  // A seek can supersede a measured candidate before its promotion renders.
+  const committed =
+    surface &&
+    appliedSurface.current?.segment.window !== surface.segment.window &&
+    validateViewport?.(surface.segment.window) === false
+      ? appliedSurface.current
+      : surface;
   const scroll = committed ? (surfaceNodes.current.get(committed.key) ?? null) : null;
   const interactive = active && visible;
 
@@ -204,7 +211,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       ) {
         const reused = { ...committed, segment, range, target, destination };
         if (coversTail(reused) === coversTail(committed)) {
-          setCommitted(reused);
+          setSurface(reused);
           return;
         }
       }
@@ -317,7 +324,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     }
     markTranscript("stage-promote");
     restoreFocus.current = scroll ? focusPoint(scroll) : null;
-    setCommitted({ ...staging, destination });
+    setSurface({ ...staging, destination });
     setStaging(null);
   }, [
     staging,
@@ -391,11 +398,14 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
 
   useLayoutEffect(() => {
     if (!committed || !scroll || !visible) return;
-    const pending = applied.current !== committed.segment.window;
-    if (pending && validateViewport?.(committed.segment.window) === false) return;
+    const pending = appliedSurface.current?.segment.window !== committed.segment.window;
+    if (pending && validateViewport?.(committed.segment.window) === false) {
+      setSurface(appliedSurface.current);
+      return;
+    }
+    appliedSurface.current = committed;
     align(scroll, committed, pending ? committed.destination : undefined);
     if (!pending) return;
-    applied.current = committed.segment.window;
     if (sameTarget(seekIntent.current, committed.target)) seekIntent.current = null;
     const focus = restoreFocus.current;
     restoreFocus.current = null;
@@ -484,7 +494,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       if (trim.start === range.start && trim.end === range.end) return;
       if (!reading.current.followsLatest)
         reading.current = remember(node, surface) ?? reading.current;
-      setCommitted((shown) => (shown === surface ? { ...surface, range: trim } : shown));
+      setSurface((shown) => (shown === surface ? { ...surface, range: trim } : shown));
     },
     [requestNeighbor, staging],
   );
@@ -509,7 +519,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   }
 
   function onScroll(node: HTMLDivElement, surface: Surface) {
-    if (!interactive || applied.current !== surface.segment.window) return;
+    if (!interactive || appliedSurface.current?.segment.window !== surface.segment.window) return;
     const top = node.scrollTop;
     if (programmatic.current !== null && Math.abs(top - programmatic.current) < 1) return;
     programmatic.current = null;

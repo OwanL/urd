@@ -107,6 +107,24 @@ void test("v4 watches supersede held posts and clear with increasing commands", 
   }
 });
 
+void test("v4 repeated fold changes supersede a pending watch of the same anchor", () => {
+  const { sync, watch } = fixture();
+  const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
+  try {
+    sync.select("chat", "stream");
+    sync.toggleFold("chat", entry, 32);
+    const opening = watch();
+    assert.deepEqual(opening.openWork, [entry.executionId]);
+    sync.toggleFold("chat", entry, 32);
+    assert.deepEqual(watch().target, opening.target);
+    assert.ok(watch().command > opening.command);
+    assert.deepEqual(watch().openWork, []);
+    assert.equal(sync.read("chat").position.viewportOffset, 32);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 void test("v4 multipart frames are atomic and duplicate batches cannot advance placement", () => {
   const { sync, frame, apply } = fixture();
   try {

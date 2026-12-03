@@ -580,9 +580,16 @@ export function createProjectedTranscriptSync(origin: URL): ProjectedTranscriptS
         AbortSignal.timeout(10_000),
       );
     },
-    () => ({
-      width: document.documentElement.clientWidth,
-      height: document.documentElement.clientHeight,
-    }),
+    () => {
+      // An open or seek keeps the old scrollport visible at the width and height
+      // the next transcript will occupy. The area also exists before its first window.
+      const area = document.querySelector(".projected-chat-stack .projected-transcript-area");
+      const viewport = area?.querySelector(".projected-scrollport");
+      return {
+        width: viewport?.clientWidth || area?.clientWidth || document.documentElement.clientWidth,
+        height:
+          viewport?.clientHeight || area?.clientHeight || document.documentElement.clientHeight,
+      };
+    },
   );
 }

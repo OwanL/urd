@@ -24,6 +24,8 @@ import type {
   ProjectedTranscriptWindow,
 } from "./ProjectedTranscriptProtocol.ts";
 
+import { markTranscript, measureProjectedTranscript } from "./ProjectedTranscriptTiming.ts";
+
 const recentChats = 4;
 const byteBudget = 8 * 1024 * 1024;
 const hiddenBudget = 4 * 1024 * 1024;
@@ -127,6 +129,7 @@ export class ProjectedTranscriptSync {
     if (this.selected === session && this.stream === stream) return;
     this.flushPosition();
     const priorStream = this.stream;
+    if (this.selected !== session && session) markTranscript("open");
     if (this.selected !== session) this.deferredSeek = null;
     else if (this.watch?.pending && this.watch.explicit && !this.watch.failed)
       this.deferredSeek = this.watch.request.target;
@@ -418,6 +421,7 @@ export class ProjectedTranscriptSync {
       viewportWidth: Math.max(1, Math.round(size.width)),
       viewportHeight: Math.max(1, Math.round(size.height)),
       ...(previous ? { resume: previous.cursor } : {}),
+      ...(measureProjectedTranscript ? { timing: true } : {}),
     };
     const watch: Watch = {
       request,
@@ -566,13 +570,16 @@ function sameTarget(left: ProjectedTranscriptTarget, right: ProjectedTranscriptT
 
 export function createProjectedTranscriptSync(origin: URL): ProjectedTranscriptSync {
   return new ProjectedTranscriptSync(
-    (stream, watch) =>
-      requestEmpty(
+    (stream, watch) => {
+      if (measureProjectedTranscript && watch)
+        markTranscript("watch-sent", { requestId: watch.requestId, target: watch.target.kind });
+      return requestEmpty(
         new URL(`/api/events/${encodeURIComponent(stream)}/transcript`, origin),
         "POST",
         watch,
         AbortSignal.timeout(10_000),
-      ),
+      );
+    },
     () => ({
       width: document.documentElement.clientWidth,
       height: document.documentElement.clientHeight,

@@ -1,6 +1,10 @@
 import { SessionEventTimers, StreamTimeoutError } from "./SessionEventTimers.ts";
 import { postSessionEventRegistration } from "./SessionEventRegistration.ts";
 import { EventStreamParser, type SessionEventMessage } from "./EventStreamParser.ts";
+import {
+  markTranscript,
+  measureProjectedTranscript,
+} from "./transcript/ProjectedTranscriptTiming.ts";
 import type { TranscriptTailExtent } from "./transcript/Messages.ts";
 import { isSessionMetricsValue, type SessionMetricsValue } from "./SessionMetrics.ts";
 import { isBusySessionStatus } from "./SessionStatus.ts";
@@ -230,7 +234,14 @@ export class SessionEvents {
     const reader = response.body.getReader();
     this.activeReader = reader;
     const decoder = new TextDecoder();
-    const parser = new EventStreamParser((message) => this.handleMessage(message, generation));
+    const parser = new EventStreamParser(
+      (message) => this.handleMessage(message, generation),
+      measureProjectedTranscript
+        ? (name) => {
+            if (isProjectedTranscriptEvent(name)) markTranscript("event-first-byte", { name });
+          }
+        : undefined,
+    );
 
     try {
       while (this.isCurrent(generation)) {
@@ -284,8 +295,19 @@ export class SessionEvents {
 
     const name = message.event;
     if (isProjectedTranscriptEvent(name)) {
-      if (this.callbacks.transcript && isProjectedTranscriptFrame(event))
+      if (this.callbacks.transcript && isProjectedTranscriptFrame(event)) {
+        if (measureProjectedTranscript) {
+          markTranscript("frame-parsed", {
+            name,
+            requestId: event.requestId,
+            sequence: event.sequence,
+            partIndex: event.partIndex,
+            characters: message.data.length,
+          });
+          if (event.timing) markTranscript("server", event.timing);
+        }
         this.call(() => this.callbacks.transcript?.(name, event, message.data.length));
+      }
       return;
     }
 

@@ -1,5 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ProjectedTranscriptSync } from "../sessions/transcript/ProjectedTranscriptSync.ts";
+import {
+  markTranscript,
+  markTranscriptPaint,
+} from "../sessions/transcript/ProjectedTranscriptTiming.ts";
 
 // Navigation owns selection intent. The projected panel owns when that intent can be revealed.
 export function useProjectedTranscriptHandoff(
@@ -19,6 +23,11 @@ export function useProjectedTranscriptHandoff(
   const visible =
     !sync || !selected ? selected : applied && open.includes(applied) ? applied : null;
   const staging = sync && selected !== visible ? selected : null;
+  useLayoutEffect(() => {
+    if (!sync || !visible) return;
+    markTranscript("reveal");
+    markTranscriptPaint();
+  }, [sync, visible]);
   const [failure, setFailure] = useState<{ session: string; message: string } | null>(null);
   useLayoutEffect(() => {
     if (!sync || !staging) {

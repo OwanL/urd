@@ -14,8 +14,11 @@ export class EventStreamParser {
   private dataLines: string[] = [];
   private firstLine = true;
 
-  constructor(dispatch: (message: SessionEventMessage) => void) {
+  private readonly header: ((name: string) => void) | undefined;
+
+  constructor(dispatch: (message: SessionEventMessage) => void, header?: (name: string) => void) {
     this.dispatch = dispatch;
+    this.header = header;
   }
 
   push(text: string): void {
@@ -56,7 +59,10 @@ export class EventStreamParser {
     const field = colon === -1 ? line : line.slice(0, colon);
     let value = colon === -1 ? "" : line.slice(colon + 1);
     if (value.startsWith(" ")) value = value.slice(1);
-    if (field === "event") this.eventName = value;
+    if (field === "event") {
+      this.eventName = value;
+      this.header?.(value);
+    }
     if (field === "data") this.dataLines.push(value);
   }
 

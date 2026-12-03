@@ -475,3 +475,170 @@ void test("projected work disclosure expands and collapses in place", options, a
   assert.equal(await work.getAttribute("aria-expanded"), "false");
   assert.ok(await work.evaluate((button) => button === document.activeElement));
 });
+
+void test(
+  "simple switch superseded by Send keeps the displayed chat and follows its tail",
+  options,
+  async (t) => {
+    const host = await startProjectedTranscriptHost(t);
+    const displayed = await host.create();
+    const target = await host.create();
+    const old = "Displayed chat opening";
+    const targetText = "Superseded target answer";
+    const history = Array.from(
+      { length: 180 },
+      (_, i) => `Displayed paragraph ${i}: ${"synthetic history ".repeat(12)}`,
+    ).join("\n\n");
+    await waitForRun(host.client, displayed, await host.run(displayed, old, { text: history }));
+    await waitForRun(
+      host.client,
+      target,
+      await host.run(target, "Target chat", { text: targetText }),
+    );
+
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await host.browserPage(
+      await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" }),
+      displayed,
+      installHeldTranscriptSnapshot,
+      "simple",
+    );
+    await visibleTranscriptText(page, "Displayed paragraph 179");
+    try {
+      await openOlderHistory(page, old);
+    } catch (cause) {
+      const marks = await page.evaluate(() =>
+        performance
+          .getEntriesByType("mark")
+          .filter(({ name }) => name.startsWith("urd:transcript:"))
+          .map((entry) => ({ name: entry.name, detail: (entry as PerformanceMark).detail })),
+      );
+      throw new Error(`Detached reading setup failed: ${JSON.stringify(marks)}`, { cause });
+    }
+    const submitHeld = deferred();
+    const releaseSubmit = deferred();
+    const watches: { version?: number; command?: number; requestId?: string; session?: string }[] =
+      [];
+    const submissions: string[] = [];
+    const watchPath = /\/api\/events\/[^/]+\/transcript$/;
+    page.on("request", (request) => {
+      if (request.method() !== "POST") return;
+      const path = new URL(request.url()).pathname;
+      if (watchPath.test(path)) watches.push(request.postDataJSON());
+      if (path.endsWith("/message-submissions")) submissions.push(path);
+    });
+    await page.route(
+      `**/api/sessions/${displayed}/message-submissions`,
+      async (route) => {
+        submitHeld.resolve();
+        await releaseSubmit.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.evaluate(() => {
+      document.addEventListener(
+        "click",
+        (event) => {
+          const button =
+            event.target instanceof Element
+              ? event.target.closest<HTMLButtonElement>('button[aria-label="Send"]')
+              : null;
+          if (!button) return;
+          requestAnimationFrame(() => {
+            document.documentElement.dataset.switchSendAck =
+              button.form?.querySelector("[data-projected-send-ack]")?.textContent?.trim() ?? "";
+          });
+        },
+        { capture: true },
+      );
+    });
+    const localInput = "Send belongs to the displayed chat";
+    const localReply = "Displayed chat follows after supersession";
+    host.model.enqueue({ text: localReply });
+    const composer = page.getByRole("textbox", { name: "Message" });
+    await composer.fill(localInput);
+    await page.evaluate(() => window.projectedSnapshotGate.arm("tail"));
+    try {
+      await tab(page, target).click();
+      await waitForHeldSnapshot(page);
+      const held = watches.find((watch) => watch.session === target);
+      assert.equal(held?.version, 4);
+      assert.ok(held?.requestId);
+      assert.equal(await composer.inputValue(), localInput);
+      await visibleTranscriptText(page, old);
+      assert.equal(await tab(page, displayed).getAttribute("aria-selected"), "true");
+      assert.equal(await tab(page, target).getAttribute("aria-selected"), "false");
+      const tailWatch = page.waitForRequest((request) => {
+        if (request.method() !== "POST" || !watchPath.test(new URL(request.url()).pathname))
+          return false;
+        const body = request.postDataJSON();
+        return body?.session === displayed && body?.target?.kind === "tail";
+      });
+      const sending = sendFromComposer(page, displayed, localInput);
+      try {
+        await Promise.race([
+          submitHeld.promise,
+          sending.then(() => assert.fail("Send bypassed the hold")),
+        ]);
+        await page.waitForFunction(
+          () => document.documentElement.dataset.switchSendAck !== undefined,
+        );
+        assert.equal(await page.locator("html").getAttribute("data-switch-send-ack"), "Sending…");
+        await tailWatch;
+      } finally {
+        releaseSubmit.resolve();
+      }
+      const run = await sending;
+      await visibleTranscriptText(page, localInput);
+      await visibleTranscriptText(page, localReply);
+      await jump(page).waitFor({ state: "hidden" });
+      await waitForRun(host.client, displayed, run);
+      assert.deepEqual(submissions, [`/api/sessions/${displayed}/message-submissions`]);
+      // The actual destination snapshot is delivered after the new view, not cancelled en route.
+      const stopRecording = await recordTranscriptFrames(page);
+      const parts = await page.evaluate(() => {
+        window.projectedSnapshotGate.release();
+        return window.projectedSnapshotGate.parts;
+      });
+      await page.waitForFunction(
+        ({ requestId, parts }) =>
+          performance.getEntriesByName("urd:transcript:frame-parsed").filter((entry) => {
+            const detail = (entry as PerformanceMark).detail;
+            return detail.requestId === requestId && detail.name === "transcriptSnapshot";
+          }).length === parts,
+        { requestId: held.requestId, parts },
+      );
+      await page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+      assert.ok(
+        !(await stopRecording()).some(({ rows }) =>
+          rows.some((row) => row.text.includes(targetText)),
+        ),
+      );
+      assert.equal(await tab(page, displayed).getAttribute("aria-selected"), "true");
+      assert.equal(await tab(page, target).getAttribute("aria-selected"), "false");
+      await visibleTranscriptText(page, localReply);
+      assert.equal(
+        await page.locator(projectedPort).getByText(targetText, { exact: true }).count(),
+        0,
+      );
+      const commands = watches
+        .filter((watch) => watch.version === 4)
+        .map((watch) => watch.command!);
+      assert.ok(commands.length >= 2);
+      assert.ok(
+        commands.every(
+          (command, i) => Number.isSafeInteger(command) && command > (commands[i - 1] ?? 0),
+        ),
+      );
+    } finally {
+      releaseSubmit.resolve();
+    }
+  },
+);

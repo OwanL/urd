@@ -16,7 +16,7 @@ internal sealed class MarkdownImageStorage(Database database, string directory) 
 
   internal void SaveImage(ExecutionIdentity execution, Guid responseId, MarkdownImageTarget target,
       string? workingDirectory) {
-    DataContent? image;
+    (DataContent Image, int Width, int Height)? image;
     try {
       image = Capture(target.Destination, workingDirectory);
     } catch (Exception failure) when (UnavailableFile(failure)) {
@@ -36,15 +36,16 @@ internal sealed class MarkdownImageStorage(Database database, string directory) 
 
       ToolImageReference reference;
       try {
-        reference = files.Save(image);
+        reference = files.Save(image.Value.Image);
       } catch (Exception failure) when (UnavailableFile(failure)) {
         return 0;
       }
       return database.Execute(transaction, """
-        INSERT INTO markdown_images (message_ordinal, image_key, file_hash, media_type, byte_length)
-        VALUES ($ordinal, $key, $hash, $media, $length) ON CONFLICT DO NOTHING;
+        INSERT INTO markdown_images (message_ordinal, image_key, file_hash, media_type, byte_length, width, height)
+        VALUES ($ordinal, $key, $hash, $media, $length, $width, $height) ON CONFLICT DO NOTHING;
         """, ("$ordinal", ordinal), ("$key", target.Key), ("$hash", reference.Hash),
-          ("$media", reference.MediaType), ("$length", reference.ByteLength));
+          ("$media", reference.MediaType), ("$length", reference.ByteLength),
+          ("$width", image.Value.Width), ("$height", image.Value.Height));
     });
   }
 
@@ -66,7 +67,7 @@ internal sealed class MarkdownImageStorage(Database database, string directory) 
     }
   }
 
-  private static DataContent? Capture(string destination, string? workingDirectory) {
+  private static (DataContent Image, int Width, int Height)? Capture(string destination, string? workingDirectory) {
     destination = ToolPaths.WindowsDrivePath(destination);
     if (!Path.IsPathFullyQualified(destination) && (workingDirectory is null || Path.IsPathRooted(destination)))
       return null;
@@ -97,7 +98,7 @@ internal sealed class MarkdownImageStorage(Database database, string directory) 
       SKEncodedImageFormat.Webp => "image/webp",
       _ => null
     };
-    return mime is null ? null : new DataContent(bytes, mime);
+    return mime is null ? null : (new DataContent(bytes, mime), codec.Info.Width, codec.Info.Height);
   }
 
   private static bool IsLocal(string path) => !OperatingSystem.IsWindows()

@@ -102,6 +102,8 @@ public sealed class UsageRollupTests {
       globalReport = store.ReadUsage(null, Started, Started);
     }
 
+    database.RemoveMarkdownImageDimensions();
+
     database.RemoveUsageRollupSchema();
     Guid blocker = Guid.NewGuid();
     // This local row fits in Int64, but the ancestor total must fail after the local backfill.
@@ -121,7 +123,7 @@ public sealed class UsageRollupTests {
     database.Execute($"DELETE FROM usage_requests WHERE id = '{blocker:D}';");
 
     using (UrdStore upgraded = UrdStore.Open(database.Path)) {
-      Assert.Equal(64L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry upgrades the original profile
+      Assert.Equal(65L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry upgrades the original profile
       AssertLifetime(upgraded, primary, openReport.Totals);
       AssertLifetime(upgraded, helper, new(0m, 1, 0, 1, 0));
       AssertLifetime(upgraded, nested, new(0.000000002m, 1, 0, 0, 1));

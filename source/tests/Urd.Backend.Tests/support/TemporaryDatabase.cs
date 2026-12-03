@@ -55,6 +55,14 @@ internal sealed class TemporaryDatabase : IDisposable {
   // Opens a read-only connection for the shared Stored* evidence readers.
   internal SqliteConnection OpenReadOnlyConnection() => OpenConnection(SqliteOpenMode.ReadOnly);
 
+  // Removes dimensions before reconstructing a schema 64 or earlier fixture.
+  internal void RemoveMarkdownImageDimensions() {
+    if (Scalar("SELECT 1 FROM pragma_table_info('markdown_images') WHERE name = 'width';") is not null)
+      Execute("ALTER TABLE markdown_images DROP COLUMN width;");
+    if (Scalar("SELECT 1 FROM pragma_table_info('markdown_images') WHERE name = 'height';") is not null)
+      Execute("ALTER TABLE markdown_images DROP COLUMN height;");
+  }
+
   // Removes derived usage data before reconstructing a schema 63 or earlier fixture.
   internal void RemoveUsageRollupSchema() => Execute("""
       DROP TRIGGER IF EXISTS usage_rollup_insert;

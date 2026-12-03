@@ -142,6 +142,7 @@ public sealed class TranscriptFoldStorageTests {
       answer = fold.AnswerEntryOrdinal;
       version = store.Positions.Summary(session, 0).PositionVersion;
     }
+    database.RemoveMarkdownImageDimensions();
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
     database.Execute("""
@@ -162,7 +163,7 @@ public sealed class TranscriptFoldStorageTests {
     Assert.Equal(first, backfilled.FirstEntryOrdinal);
     Assert.Equal(answer, backfilled.AnswerEntryOrdinal);
     Assert.Null(backfilled.WorkingMilliseconds);
-    Assert.Equal(64L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the input schema version
+    Assert.Equal(65L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the input schema version
     Assert.Equal(version + 1, reopened.Positions.Summary(session, 0).PositionVersion);
   }
 

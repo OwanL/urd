@@ -54,6 +54,7 @@ public sealed class WorkspaceTabStorageTests {
     Guid session = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
+    database.RemoveMarkdownImageDimensions();
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
     database.Execute("""
@@ -79,6 +80,6 @@ public sealed class WorkspaceTabStorageTests {
     database.Execute("DROP VIEW workspace_tabs;"); // raw-sql: permit retry
     using UrdStore upgraded = UrdStore.Open(database.Path);
     Assert.Equal(new[] { session }, upgraded.WorkspaceTabs.Read().Tabs);
-    Assert.Equal(64L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
+    Assert.Equal(65L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
   }
 }

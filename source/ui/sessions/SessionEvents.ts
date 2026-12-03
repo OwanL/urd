@@ -1,21 +1,12 @@
 import { SessionEventTimers, StreamTimeoutError } from "./SessionEventTimers.ts";
 import { postSessionEventRegistration } from "./SessionEventRegistration.ts";
 import { EventStreamParser, type SessionEventMessage } from "./EventStreamParser.ts";
-import {
-  markTranscript,
-  measureProjectedTranscript,
-} from "./transcript/ProjectedTranscriptTiming.ts";
+import { markTranscript, measureTranscriptTiming } from "./transcript/TranscriptTiming.ts";
 import type { TranscriptTailExtent } from "./transcript/Messages.ts";
 import { isSessionMetricsValue, type SessionMetricsValue } from "./SessionMetrics.ts";
 import { isBusySessionStatus } from "./SessionStatus.ts";
-import {
-  isProjectedTranscriptEvent,
-  isProjectedTranscriptFrame,
-} from "./transcript/ProjectedTranscriptProtocol.ts";
-import type {
-  ProjectedTranscriptEventName,
-  ProjectedTranscriptFrame,
-} from "./transcript/ProjectedTranscriptProtocol.ts";
+import { isTranscriptEvent, isTranscriptFrame } from "./transcript/TranscriptProtocol.ts";
+import type { TranscriptEventName, TranscriptFrame } from "./transcript/TranscriptProtocol.ts";
 
 export interface ToolDraft {
   session: string;
@@ -64,11 +55,7 @@ export interface SessionEventCallbacks {
   browser?(session: string): void;
   toolDraft?(draft: ToolDraft): void;
   metrics?(session: string, value: SessionMetricsValue): void;
-  transcript?(
-    name: ProjectedTranscriptEventName,
-    frame: ProjectedTranscriptFrame,
-    characters: number,
-  ): void;
+  transcript?(name: TranscriptEventName, frame: TranscriptFrame, characters: number): void;
   disconnected(): void;
   error?(message: string): void;
   provisioning?(stage: BrowserProvisioningStage, detail: string | null): void;
@@ -237,9 +224,9 @@ export class SessionEvents {
     const decoder = new TextDecoder();
     const parser = new EventStreamParser(
       (message) => this.handleMessage(message, generation),
-      measureProjectedTranscript
+      measureTranscriptTiming
         ? (name) => {
-            if (isProjectedTranscriptEvent(name)) markTranscript("event-first-byte", { name });
+            if (isTranscriptEvent(name)) markTranscript("event-first-byte", { name });
           }
         : undefined,
     );
@@ -295,9 +282,9 @@ export class SessionEvents {
     if (!this.connected) return;
 
     const name = message.event;
-    if (isProjectedTranscriptEvent(name)) {
-      if (this.callbacks.transcript && isProjectedTranscriptFrame(event)) {
-        if (measureProjectedTranscript) {
+    if (isTranscriptEvent(name)) {
+      if (this.callbacks.transcript && isTranscriptFrame(event)) {
+        if (measureTranscriptTiming) {
           markTranscript("frame-parsed", {
             name,
             requestId: event.requestId,
@@ -305,7 +292,6 @@ export class SessionEvents {
             partIndex: event.partIndex,
             characters: message.data.length,
           });
-          if (event.timing) markTranscript("server", event.timing);
         }
         this.call(() => this.callbacks.transcript?.(name, event, message.data.length));
       }

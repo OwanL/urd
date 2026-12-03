@@ -1,21 +1,15 @@
-import type { ProjectedTranscriptLayout } from "./ProjectedTranscriptFrames.ts";
 import type {
-  ProjectedTranscriptCursor,
-  ProjectedTranscriptPosition,
-  ProjectedTranscriptTarget,
-} from "./ProjectedTranscriptProtocol.ts";
+  TranscriptCursor,
+  TranscriptPosition,
+  TranscriptTarget,
+  TranscriptWindow,
+} from "./TranscriptProtocol.ts";
 
-export function sameEpoch(
-  left: ProjectedTranscriptCursor,
-  right: ProjectedTranscriptCursor,
-): boolean {
+export function sameEpoch(left: TranscriptCursor, right: TranscriptCursor): boolean {
   return left.epoch === right.epoch && left.historyRevision === right.historyRevision;
 }
 
-export function samePosition(
-  left: ProjectedTranscriptPosition,
-  right: ProjectedTranscriptPosition,
-): boolean {
+export function samePosition(left: TranscriptPosition, right: TranscriptPosition): boolean {
   if (left.followsLatest !== right.followsLatest || left.viewportOffset !== right.viewportOffset)
     return false;
   if (!left.target || !right.target) return left.target === right.target;
@@ -28,9 +22,9 @@ export function samePosition(
 }
 
 export function coversTarget(
-  request: ProjectedTranscriptTarget,
-  target: ProjectedTranscriptTarget,
-  window: ProjectedTranscriptLayout,
+  request: TranscriptTarget,
+  target: TranscriptTarget,
+  window: TranscriptWindow,
 ): boolean {
   if (!sameTarget(request, target)) return false;
   if (request.kind === "tail") return !window.hasAfter;
@@ -50,10 +44,7 @@ export function coversTarget(
   );
 }
 
-export function sameTarget(
-  left: ProjectedTranscriptTarget,
-  right: ProjectedTranscriptTarget,
-): boolean {
+export function sameTarget(left: TranscriptTarget, right: TranscriptTarget): boolean {
   if (left.kind === "tail") return right.kind === "tail";
   if (left.kind === "fraction")
     return right.kind === "fraction" && left.fraction === right.fraction;

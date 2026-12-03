@@ -11,7 +11,7 @@ type SnapshotGate = {
 
 declare global {
   interface Window {
-    projectedSnapshotGate: SnapshotGate;
+    transcriptSnapshotGate: SnapshotGate;
   }
 }
 
@@ -38,7 +38,7 @@ export async function installHeldTranscriptSnapshot(page: Page) {
       parts: 0,
       positionVersion: undefined,
       arm: (kind) => {
-        if (watchKind !== null) throw new Error("Release the previous projected snapshot first");
+        if (watchKind !== null) throw new Error("Release the previous transcript snapshot first");
         watchKind = kind;
         requestId = session = undefined;
         heldSequence = gate.positionVersion = undefined;
@@ -52,7 +52,7 @@ export async function installHeldTranscriptSnapshot(page: Page) {
         for (const frame of held.splice(0)) output!.enqueue(encode.encode(frame));
       },
     };
-    window.projectedSnapshotGate = gate;
+    window.transcriptSnapshotGate = gate;
     const send = window.fetch.bind(window);
     window.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input, location.href);

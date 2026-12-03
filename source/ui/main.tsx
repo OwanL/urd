@@ -7,21 +7,13 @@ if (!root) throw new Error("Missing application root.");
 startMotionPreference();
 const limits = { retainedPieces: 256, retainedTabs: 3 };
 const origin = new URL(location.href);
-const mode = origin.searchParams.get("transcript");
-if (mode === "simple" || mode === "projected") {
-  const [{ ProjectedTranscript }, sync] = await Promise.all([
-    import("./chat/projected-transcript/ProjectedTranscript.tsx"),
-    mode === "simple"
-      ? import("./sessions/transcript/SimpleTranscriptSync.ts").then(
-          ({ createSimpleTranscriptSync }) => createSimpleTranscriptSync(origin),
-        )
-      : import("./sessions/transcript/ProjectedTranscriptSync.ts").then(
-          ({ createProjectedTranscriptSync }) => createProjectedTranscriptSync(origin),
-        ),
+if (origin.searchParams.get("transcript") === "simple") {
+  const [{ TranscriptViewport }, { createTranscriptSync }] = await Promise.all([
+    import("./chat/transcript-viewport/TranscriptViewport.tsx"),
+    import("./sessions/transcript/TranscriptSync.ts"),
   ]);
   mountWorkspace(root, limits, {
-    Transcript: ProjectedTranscript,
-    sync,
-    ...(mode === "simple" ? { simple: true } : {}),
+    Transcript: TranscriptViewport,
+    sync: createTranscriptSync(origin),
   });
 } else mountWorkspace(root, limits);

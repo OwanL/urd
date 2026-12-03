@@ -39,10 +39,10 @@ import { WorkspaceTabSync, type WorkspaceTabView } from "./WorkspaceTabSync.ts";
 import { useSessionEvents } from "./useSessionEvents.ts";
 import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { useWorkspaceRetention } from "./useWorkspaceRetention.ts";
-import { useProjectedTranscriptHandoff } from "./useProjectedTranscriptHandoff.ts";
-import { ProjectedTranscriptHandoffStatus } from "./ProjectedTranscriptHandoffStatus.tsx";
-import { followLatest } from "../sessions/transcript/ProjectedTranscriptPosition.ts";
-import type { ProjectedTranscriptMode } from "./ProjectedTranscriptMode.ts";
+import { useTranscriptHandoff } from "./useTranscriptHandoff.ts";
+import { TranscriptHandoffStatus } from "./TranscriptHandoffStatus.tsx";
+import { followLatest } from "../sessions/transcript/TranscriptPosition.ts";
+import type { TranscriptViewportMode } from "./TranscriptViewportMode.ts";
 import type { SessionEventCallbacks } from "../sessions/SessionEvents.ts";
 import { SnoozeClient } from "./snooze/SnoozeClient.ts";
 import { SnoozedChatsButton } from "./snooze/SnoozedChatsButton.tsx";
@@ -61,14 +61,14 @@ const storageKey = "urd.workspace.v1";
 const noTabs: readonly string[] = [];
 const storageRetryLabels = { read: "Retry read", write: "Retry save", cleanup: "Retry cleanup" };
 
-function ProjectedChatStack({ children }: { children: ComponentChildren }) {
+function TranscriptChatStack({ children }: { children: ComponentChildren }) {
   return <div class="projected-chat-stack">{children}</div>;
 }
 
 export interface WorkspaceProps {
   providerClient: ProviderClient;
   transcript?: TranscriptDisplay;
-  projectedTranscript?: ProjectedTranscriptMode | undefined;
+  transcriptViewport?: TranscriptViewportMode | undefined;
   transcriptError?: string | null;
   // The first Send waits for setup so it starts with the chosen defaults.
   setup?: SetupState;
@@ -77,7 +77,7 @@ export interface WorkspaceProps {
 export function Workspace({
   providerClient: providers,
   transcript,
-  projectedTranscript,
+  transcriptViewport,
   transcriptError,
   setup = "complete",
 }: WorkspaceProps) {
@@ -180,7 +180,7 @@ export function Workspace({
   const selectedId = workspace.state.activeId;
   const activeId = selectedId && openTabs.includes(selectedId) ? selectedId : null;
   const forgetClosed = (id: string) => {
-    projectedTranscript?.sync.forget(id);
+    transcriptViewport?.sync.forget(id);
     navigation.forget([id]);
   };
   const discoveringModels = models.loading || models.refreshing;
@@ -211,8 +211,8 @@ export function Workspace({
     [layout, tabView?.readFailed, openTabs, activeId, pinnedTabs],
   );
   const onTranscript = useMemo<SessionEventCallbacks["transcript"]>(
-    () => projectedTranscript?.sync.receive.bind(projectedTranscript.sync),
-    [projectedTranscript],
+    () => transcriptViewport?.sync.receive.bind(transcriptViewport.sync),
+    [transcriptViewport],
   );
   const events = useSessionEvents(
     workspace.access,
@@ -227,19 +227,18 @@ export function Workspace({
     navigation.membership,
     metricsCandidates,
     onTranscript,
-    projectedTranscript?.simple,
   );
   const transcriptPaused = events.connectionState === "paused";
-  const handoff = useProjectedTranscriptHandoff(
-    projectedTranscript?.sync,
+  const handoff = useTranscriptHandoff(
+    transcriptViewport?.sync,
     activeId,
     openTabs,
     transcriptPaused ? null : events.streamId,
     transcriptPaused,
-    projectedTranscript?.simple ? events.registered : undefined,
+    events.registered,
   );
   const shownActiveId = handoff.visible;
-  const ChatStack = projectedTranscript ? ProjectedChatStack : Fragment;
+  const ChatStack = transcriptViewport ? TranscriptChatStack : Fragment;
   const { visibleTabs, workingTabs } = projectWorkspaceTabs(
     openTabs,
     shownActiveId,
@@ -282,7 +281,7 @@ export function Workspace({
   const retained = useWorkspaceRetention(
     shownActiveId,
     openTabs,
-    projectedTranscript ? null : (transcript?.retainedTabs ?? null),
+    transcriptViewport ? null : (transcript?.retainedTabs ?? null),
     uploading,
   );
   const shown =
@@ -451,8 +450,8 @@ export function Workspace({
           {error}
         </div>
       )}
-      <ProjectedTranscriptHandoffStatus
-        sync={projectedTranscript?.sync}
+      <TranscriptHandoffStatus
+        sync={transcriptViewport?.sync}
         staging={handoff.staging}
         visible={handoff.visible}
       />
@@ -534,19 +533,18 @@ export function Workspace({
                 chat={chats[id]!}
                 defaultSelection={defaultSelection}
                 active={id === shownActiveId && !inspected}
-                projected={projectedTranscript}
+                transcriptViewport={transcriptViewport}
                 staging={id === handoff.staging}
                 held={id === shownActiveId && handoff.staging !== null}
                 transcriptPaused={transcriptPaused}
                 onTranscriptReady={handoff.reveal}
-                onProjectedSend={(session) => {
+                onTranscriptSend={(session) => {
                   // Selection is intent. A journaled Send belongs to the composer that dispatched it.
-                  if (projectedTranscript?.simple) {
-                    if (session !== access.read().activeId) {
-                      projectedTranscript.sync.setPosition(session, followLatest);
-                      inspect(session, []);
-                    } else projectedTranscript.sync.seek(session, { kind: "tail" });
-                  } else if (session !== activeId) inspect(session, []);
+                  if (!transcriptViewport) return;
+                  if (session !== access.read().activeId) {
+                    transcriptViewport.sync.setPosition(session, followLatest);
+                    inspect(session, []);
+                  } else transcriptViewport.sync.seek(session, { kind: "tail" });
                 }}
                 onComposerMount={newChat.focusPromotedComposer}
                 pasteEnabled={!settingsOpen}

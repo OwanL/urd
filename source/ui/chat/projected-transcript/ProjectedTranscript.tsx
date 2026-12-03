@@ -1,5 +1,13 @@
 import type { ComponentChildren } from "preact";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "preact/hooks";
 import { IconButton } from "../../controls/IconButton.tsx";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
@@ -9,6 +17,7 @@ import type {
   ProjectedTranscriptTarget,
   ProjectedTranscriptWindow,
 } from "../../sessions/transcript/ProjectedTranscriptProtocol.ts";
+import { MessageEditingContext } from "../message-editing/EditableMessage.tsx";
 import type { ResponseStatusContext } from "../prepass/PrepassRows.tsx";
 import type { RenderPrepass } from "../transcript/Transcript.tsx";
 import { ToolRowInteractionsProvider } from "../transcript/tool-calls/ToolRowInteractions.tsx";
@@ -18,6 +27,7 @@ import {
   destinationFor,
   growBlocks,
   incompleteViewport,
+  mountedEditorOrder,
   projectedItems,
   reusableBlockRange,
   sameTarget,
@@ -41,6 +51,7 @@ export interface ProjectedTranscriptProps {
   position: ProjectedTranscriptPosition | undefined;
   // A prepared pane must be laid out at its final width even while inactive.
   active: boolean;
+  seekingLatest?: boolean | undefined;
   onPositionChange: (position: ProjectedTranscriptPosition) => void;
   onSeek: (target: ProjectedTranscriptTarget) => void;
   onApplied: (window: ProjectedTranscriptWindow) => void;
@@ -87,6 +98,11 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     onSeek,
     onApplied,
   } = props;
+  const editing = useContext(MessageEditingContext);
+  const pausedEditing = useMemo(
+    () => (editing?.active ? { ...editing, active: false } : editing),
+    [editing],
+  );
   const area = useRef<HTMLDivElement>(null);
   const id = useRef(0);
   const [committed, setCommitted] = useState<Surface | null>(null);
@@ -460,7 +476,9 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       (committed.range.start > 0 || committed.range.end < committed.segment.items.length)),
   );
   const jump = Boolean(
-    interactive && shown && (seekingTail || !reading.current.followsLatest || shown.hasAfter),
+    interactive &&
+    shown &&
+    (props.seekingLatest || seekingTail || !reading.current.followsLatest || shown.hasAfter),
   );
   const relativePosition =
     target?.kind === "fraction" ? target.fraction : shown?.hasAfter ? 0.5 : 1;
@@ -469,6 +487,8 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   function renderSurface(surface: Surface, pending: boolean) {
     const { segment: content, range } = surface;
     const rowActive = interactive && !pending;
+    const items = content.items.slice(range.start, range.end);
+    const editorOrder = mountedEditorOrder(items, editing?.draft?.target);
     return (
       <div
         key={surface.key}
@@ -478,6 +498,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
           else surfaceNodes.current.delete(surface.key);
         }}
         data-projected-transcript={pending ? undefined : ""}
+        data-projected-position-version={pending ? undefined : content.window.state.positionVersion}
         data-projected-staging={pending ? "" : undefined}
         role={pending ? undefined : "region"}
         aria-label={pending ? undefined : "Conversation"}
@@ -546,28 +567,38 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
             historyRevision={content.window.state.historyRevision}
             root={rowActive ? scroll : null}
           >
-            {content.items.slice(range.start, range.end).map((item, relative) => (
-              <div
-                class="projected-block"
-                key={item.block.id}
-                data-projected-block={item.block.id}
-                data-projected-index={range.start + relative}
-                data-projected-row={item.row.entry.entry.entryId}
-                data-projected-kind={item.block.kind}
-              >
-                <ProjectedBlockContent
-                  {...item}
-                  values={content.values}
-                  client={client}
-                  sessionId={sessionId}
-                  root={rowActive ? scroll : null}
-                  active={rowActive}
-                  openWork={props.openWork}
-                  onToggleFold={props.onToggleFold}
-                  responseStatusContext={props.responseStatusContext}
-                />
-              </div>
-            ))}
+            <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>
+              {items.map((item, relative) => {
+                if (
+                  !item.first &&
+                  item.block.kind !== "workedFor" &&
+                  item.row.entryOrder === editorOrder
+                )
+                  return null;
+                return (
+                  <div
+                    class="projected-block"
+                    key={item.block.id}
+                    data-projected-block={item.block.id}
+                    data-projected-index={range.start + relative}
+                    data-projected-row={item.row.entry.entry.entryId}
+                    data-projected-kind={item.block.kind}
+                  >
+                    <ProjectedBlockContent
+                      {...item}
+                      values={content.values}
+                      client={client}
+                      sessionId={sessionId}
+                      root={rowActive ? scroll : null}
+                      active={rowActive}
+                      openWork={props.openWork}
+                      onToggleFold={props.onToggleFold}
+                      responseStatusContext={props.responseStatusContext}
+                    />
+                  </div>
+                );
+              })}
+            </MessageEditingContext.Provider>
             {!pending && coversTail(surface) && (
               <ProjectedTail
                 window={content.window}

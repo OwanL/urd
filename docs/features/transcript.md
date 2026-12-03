@@ -11,15 +11,18 @@ durable-data baseline: supported upgrades run on startup, preserve recoverabilit
 failure and never reset data. Browser-persisted UI state is separately versioned and
 incompatible state is discarded rather than migrated.
 
-## Projected transcript preview
+## Transcript previews
 
-Add `?transcript=projected` to the workspace URL to try the ordered transcript stream and
-new renderer on this browser page. Remove the parameter and reload to return to the default
-Markdown workspace. The preview uses the same chats and history; its reading position is
-stored separately in this browser tab.
+Add `?transcript=simple` to try the opt-in transcript pilot. It formats whole messages on the
+server and streams bounded, independently renderable Markdown blocks. Very large replies may
+take longer to format; they do not switch to plain text. A tab switch keeps the displayed chat,
+its selected tab and composer aligned until the new viewport is ready. Send during the wait
+still goes to the displayed chat.
 
-The preview has not passed cold-open qualification and is not the default. Worked-for
-ranges are shown unfolded; use the default workspace for the existing fold controls.
+`?transcript=projected` still opens the earlier preview. Remove the parameter and reload to
+return to the default Markdown workspace. Both previews use the same durable history;
+render caches are disposable and reading position is local to the browser tab. Neither
+preview has passed desktop acceptance or replaced the default.
 
 ## Current composition
 

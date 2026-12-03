@@ -356,7 +356,7 @@ stream and process-boot IDs. Register a page's open and watched session IDs with
 subscribes before returning success and sends an initial `status` for every registered open
 session, including its published `title` (or null) and `hasPendingUserQuestion`. An unknown ID
 gets `unavailable` without blocking other registrations. A watched session that exists also gets
-an initial `change` hint. The browser waits for both the registration
+an initial `change` hint. For legacy transcript reads, the browser waits for both the registration
 response and that initial status before releasing a racing change, then reads
 a bounded snapshot/history. This subscribe-before-read handshake avoids a gap between
 initial state and live updates. Changes coalesce per session; if more arrive during a
@@ -421,8 +421,35 @@ They are live-only, not replayed on registration or reconnect, and pending event
 may coalesce. A hidden page drops its session subscriptions but keeps the host-wide stream for
 chimes until the browser freezes or closes it. Heartbeats keep the stream active; an unacknowledged
 registration independently times out and reconnects with the latest open/watched set. Events are
-not durable history or message payloads. On reconnect, the browser rereads saved IDs and shared
-layout. The existing local API marker and gates apply.
+not durable history. Legacy change notices do not carry message payloads. On reconnect, the
+browser rereads saved IDs and shared layout. The existing local API marker and gates apply.
+
+#### Projected transcript preview
+
+The browser opts in with `?transcript=projected`. It can include a `transcript` watch in its
+normal event registration for one of its `watched` sessions, then replace the watch with
+`POST /api/events/{streamId}/transcript`. A JSON `null` clears the watch. A version 1 watch
+specifies `session`, a fresh `requestId`, and a `target`: `tail`, a source `anchor`, a `fraction`,
+or `before` / `after` with a server-issued neighbor cursor. A tail watch may supply its last
+applied `resume` cursor on reconnect. The other page events and command routes are unchanged.
+
+`transcriptSnapshot` baselines the requested window; `transcriptDelta` advances it and may
+replace the window or carry just control state. Control state includes a session snapshot when
+needed, question and snapshot versions, drafts, summary metrics, and placed input IDs. The
+browser applies a multipart batch only after all parts arrive. Frames identify the watch and
+carry an epoch, history revision, and sequence, so neither a late seek response nor an older
+revision can replace the current window. A `transcriptHeartbeat` reports the reconciled cursor;
+a `transcriptReset` requires a new watch rather than applying across a gap. An unavailable
+explicit seek is not reported as a successful move to latest.
+
+SQLite is authoritative. The publisher shares tail reads and encoding and retains up to 128
+batches or 4 MiB across chats for tail replay. An unavailable replay or an anchored watch can
+rebaseline from current state. Physical frames are capped at 48 KiB, batches at 16 parts, and a
+page's transcript queue at 32 frames or 384 KiB. A slow page gets a reset rather than retaining
+an unbounded queue. While watched, durable state is checked periodically even if live hints are
+lost. The preview currently sends raw projected windows; it does not reuse client-known block
+references or implement fold projection. See the [transcript architecture](../architecture/transcript.md)
+for the full contract.
 
 Current vocabulary: there are no legacy route/member aliases.
 A submission body is `{submissionId, expectedHistoryRevision, text, llmSelection}`.
@@ -559,8 +586,10 @@ $receipt = Invoke-RestMethod "$origin/api/sessions/$($chat.sessionId)/message-su
 $receipt # A durable admission decision, not a completed answer.
 ```
 
-Status events update tab status; change notices trigger snapshot/history reads. Read transcript
-metadata through `/history` and message bytes through `/content`.
+Status events update tab status. In legacy mode, change notices trigger snapshot/history reads;
+read transcript metadata through `/history` and message bytes through `/content`. The projected
+preview uses the [ordered event stream](#projected-transcript-preview) instead of those reads for
+its active chat.
 A distinct busy Send can receive an Accepted receipt for durable steering in the owned execution,
 up to eight nonterminal input deliveries. At the next safe request boundary, tool results
 precede separate user messages in admission order; pending steering also continues after a

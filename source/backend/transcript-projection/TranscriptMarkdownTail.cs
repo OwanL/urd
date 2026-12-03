@@ -187,6 +187,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     for (var boundary = TranscriptMarkdownParagraphCheckpoint.FindBoundary(input, at); boundary.Chars > 0;
         boundary = TranscriptMarkdownParagraphCheckpoint.FindBoundary(input, at)) {
       var (chars, bytes, probe) = boundary;
+      if (candidate is null && TranscriptMarkdownHtmlCheckpoint.CouldBeUnprovedOpener(input.AsSpan(at, probe))) break;
       var prefixBytes = Utf8.GetByteCount(input.AsSpan(consumed, at - consumed));
       formattedBytes += Utf8.GetByteCount(input.AsSpan(at, probe)) + (long)(candidate?.Prefix.Length ?? 0);
       var fragment = TranscriptMarkdownParagraphCheckpoint.ParseFragment(input, at, chars, probe,
@@ -301,8 +302,8 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     if (!candidate.CanCutBody(data, dataOffset)) return default;
     for (var index = blocks.Length - 1; index > 0; index--) {
       if (candidate.IsBlock(blocks[index]) && candidate.TryBodyCut(
-          blocks[index - 1], blocks[index], input, sourceOffset, out var cut, out var line) && cut <= barrier)
-        return new(index, cut, Fence: candidate.Resume(line, blocks.AsSpan(0, index)));
+          blocks[index - 1], blocks[index], input, sourceOffset, out var cut, out var line, out var fragment) && cut <= barrier)
+        return new(index, cut, Fence: candidate.Resume(line, fragment, blocks.AsSpan(0, index)));
     }
     return default;
   }

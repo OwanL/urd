@@ -99,6 +99,21 @@ not a duplicate of the reread source. Exceptional repair reparses the affected
 range and may scan earlier chunks to reopen it. Anchored reads cannot end within
 a still-provisional range.
 
+A top-level HTML checkpoint restores the original termination rule using a short synthetic
+opener, even when the completed opening line is long. It emits original literal text and
+settles only at complete body lines. A bounded paragraph probe cannot treat an apparent
+HTML opener as prose when it cannot see the full candidate tag line.
+
+Unindented root fences and supported explicit quote chains can replay a completed opener
+of up to 8 KiB, including Unicode and escaped info and arguments. Continued slices refer
+to the original fragmented metadata without publishing it twice. A completed, exactly
+mapped top-level code line can also resume at a render atom, keeping its line number,
+source origin, part numbers and newline mapping. This does not cut an unfinished physical
+line: a later NUL can change all of its exact mappings to containing ranges, and a pending
+CR can become CRLF. Fences with larger openers, still-oversized literal lines and unproved
+nesting remain subject to the exact rebuild path below rather than retaining unbounded
+foreground source.
+
 If a stored parse cannot keep its unsettled source within 64 KiB, it still falls back
 to the whole-message oracle rather than changing the render. This is a checkpoint attempt
 limit, not a scratch memory limit. The reference settler indexes Markdig's normalized labels,

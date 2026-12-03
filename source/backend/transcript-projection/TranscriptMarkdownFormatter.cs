@@ -55,7 +55,7 @@ internal static class TranscriptMarkdownFormatter {
       var update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, cancellation);
       if (update.Work.RetainedUtf8Bytes > maximumUnsettledBytes) return false;
       foreach (var block in update.Settled) emit(block);
-      if (enough?.Invoke(update.SourceUtf8Bytes - update.Work.RetainedUtf8Bytes) == true) return true;
+      if (enough?.Invoke(tail.SettledSeekThrough) == true) return true;
     }
     return true;
   }

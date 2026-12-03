@@ -95,6 +95,10 @@ interface Watch {
 // One watch owns the exact received splice base. Only measured offers update applied chat facts.
 export class TranscriptSync {
   private readonly chats = new Map<string, TranscriptChatView>();
+  private readonly foldStates = new Map<
+    string,
+    Pick<TranscriptChatView, "openWork" | "foldGeneration"> & { root: string }
+  >();
   private readonly listeners = new Map<string, Set<() => void>>();
   private session: string | null = null;
   private stream: string | null = null;
@@ -169,9 +173,14 @@ export class TranscriptSync {
       if (session) {
         const remembered = this.chats.get(session);
         this.chats.delete(session);
+        const folds = this.foldStates.get(session);
         this.publish(
           session,
-          remembered ?? { ...initialView, position: this.readPosition(session) },
+          remembered ?? {
+            ...initialView,
+            ...(folds && { openWork: folds.openWork, foldGeneration: folds.foldGeneration }),
+            position: this.readPosition(session),
+          },
         );
       }
       if (session && stream) {
@@ -192,6 +201,18 @@ export class TranscriptSync {
     if (this.pendingPosition?.session === session) this.flushPosition();
     this.invalidate(session);
     this.chats.delete(session);
+    this.forgetReadingState(session);
+  }
+
+  // Keep a displayed board intact during a remote close handoff, but do not reuse its folds.
+  forgetReadingState(session: string): void {
+    if (this.pendingPosition?.session === session) this.flushPosition();
+    for (const [id, folds] of this.foldStates) {
+      if (id !== session && folds.root !== session) continue;
+      this.foldStates.delete(id);
+      const view = this.chats.get(id);
+      if (view) this.chats.set(id, { ...view, openWork: initialView.openWork, foldGeneration: 0 });
+    }
     forgetTranscriptPosition(session);
   }
 
@@ -220,7 +241,10 @@ export class TranscriptSync {
     }
     const target =
       reading?.target ?? ({ kind: "anchor", entry, utf8Offset: 0, before: true } as const);
-    this.publish(session, { ...view, openWork, foldGeneration: view.foldGeneration + 1 });
+    const folds = { openWork, foldGeneration: view.foldGeneration + 1 };
+    if (openWork.size) this.foldStates.set(session, { ...folds, root: this.root ?? session });
+    else this.foldStates.delete(session);
+    this.publish(session, { ...view, ...folds });
     this.setPosition(
       session,
       {

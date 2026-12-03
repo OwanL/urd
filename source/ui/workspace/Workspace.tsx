@@ -35,10 +35,7 @@ import { useSessionEvents } from "./useSessionEvents.ts";
 import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { conversationId, useTranscriptHandoff, type Conversation } from "./useTranscriptHandoff.ts";
 import { TranscriptHandoffStatus } from "./TranscriptHandoffStatus.tsx";
-import {
-  followLatest,
-  forgetTranscriptPosition,
-} from "../sessions/transcript/TranscriptPosition.ts";
+import { followLatest } from "../sessions/transcript/TranscriptPosition.ts";
 import { createTranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import type { SessionEventCallbacks } from "../sessions/SessionEvents.ts";
 import { SnoozeClient } from "./snooze/SnoozeClient.ts";
@@ -68,7 +65,12 @@ export interface WorkspaceProps {
 export function Workspace({ providerClient: providers, setup = "complete" }: WorkspaceProps) {
   const [sync] = useState(() => createTranscriptSync(new URL(location.href)));
   const [persistence] = useState(
-    () => new WorkspacePersistence(() => sessionStorage, storageKey, forgetTranscriptPosition),
+    () =>
+      new WorkspacePersistence(
+        () => sessionStorage,
+        storageKey,
+        (id) => sync.forgetReadingState(id),
+      ),
   );
   const workspace = usePersistedWorkspace(persistence);
   const { isClosed } = workspace;

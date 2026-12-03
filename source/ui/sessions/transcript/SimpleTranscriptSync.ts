@@ -280,7 +280,7 @@ export class SimpleTranscriptSync implements TranscriptSync {
       this.invalidate(frame.session);
     if (watch.failed) return;
     if (name === "transcriptReset") {
-      this.reset(watch, frame.reason);
+      this.reset(watch, frame);
       return;
     }
     if (name === "transcriptProjection") {
@@ -430,16 +430,26 @@ export class SimpleTranscriptSync implements TranscriptSync {
     return !watch.failed && (!watch.received || !this.read(watch.request.session).current);
   }
 
-  private reset(watch: Watch, reason: string | null | undefined): void {
-    switch (reason) {
-      case "targetUnavailable":
-        if (watch.explicit || watch.request.target.kind === "tail") {
+  private reset(watch: Watch, frame: ProjectedTranscriptFrame): void {
+    switch (frame.reason) {
+      case "targetUnavailable": {
+        const { session, target } = watch.request;
+        if (watch.explicit || target.kind !== "anchor") {
           this.fail(watch, "The requested transcript position no longer exists.");
+        } else if (frame.historyRevision > target.entry.historyRevision) {
+          // An edit can change the revision without removing the reader's entry.
+          const anchor = {
+            ...target,
+            entry: { ...target.entry, historyRevision: frame.historyRevision },
+          };
+          this.setPosition(session, { ...this.read(session).position, target: anchor }, false);
+          this.open(anchor, false, 1);
         } else {
-          this.setPosition(watch.request.session, followLatest, false);
-          this.open(latest, false, 1);
+          // Editing truncates the changed suffix. Stay a reader at its surviving boundary.
+          this.open({ kind: "fraction", fraction: 1 }, false, 1);
         }
         break;
+      }
       case "frameTooLarge":
         this.fail(watch, "The transcript viewport exceeds the transfer limit.");
         break;

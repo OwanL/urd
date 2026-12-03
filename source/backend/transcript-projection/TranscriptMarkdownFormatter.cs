@@ -7,7 +7,7 @@ namespace Urd.Core.TranscriptProjection;
 // Detached whole-message oracle. Parse once so late definitions and GFM block
 // grammar have their normal interpretation, then partition the typed result.
 internal static class TranscriptMarkdownFormatter {
-  internal const int RepresentationVersion = 6;
+  internal const int RepresentationVersion = 7;
   internal const int MaxEncodedBytes = 16 * 1024;
   internal const int MaxRecords = 256;
   internal const int TargetSourceBytes = 4 * 1024;
@@ -18,7 +18,7 @@ internal static class TranscriptMarkdownFormatter {
     ArgumentNullException.ThrowIfNull(source);
     ArgumentOutOfRangeException.ThrowIfNegative(sourceUtf8Offset);
     ArgumentOutOfRangeException.ThrowIfNegative(firstOrder);
-    return SliceData(MarkdownParser.ParseProjection(source, localImages, cancellation), identity,
+    return SliceData(MarkdownParser.ParseProjection(source, localImages, priorDefinitions: null, cancellation), identity,
         sourceUtf8Offset, firstOrder, cancellation).Select(Stamp);
   }
 
@@ -34,7 +34,7 @@ internal static class TranscriptMarkdownFormatter {
     ValidateWindow(sourceUtf8Offset, limit);
     var window = new MessageWindowBuilder(sourceUtf8Offset, limit);
     if (!TrySettle(source, identity, localImages, block => window.Add(new(block, 0)), window.Apply, cancellation,
-        window.CanStopAt, window.BeginRevision))
+        window.CanStopAt, update => window.BeginRevision(update)) || window.HasReferenceGap)
       return null;
     var page = window.Finish();
     return new(page.Blocks.Select(item => Stamp(item.Block)).ToArray(), page.HasBefore, page.HasAfter);
@@ -49,12 +49,13 @@ internal static class TranscriptMarkdownFormatter {
     const int maximumUnsettledBytes = 64 * 1024;
     cancellation.ThrowIfCancellationRequested();
     using var chunks = source.GetEnumerator();
+    using var repair = new TranscriptSourceRanges(source, cancellation);
     var hasChunk = chunks.MoveNext();
     var tail = new TranscriptMarkdownTail(identity, localImages, stamp: false);
     while (hasChunk) {
       var text = chunks.Current;
       hasChunk = chunks.MoveNext();
-      var update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, ReadRange, cancellation);
+      var update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, repair.Read, cancellation);
       if (update.Work.RetainedUtf8Bytes > maximumUnsettledBytes) return false;
       beginRevision?.Invoke(update);
       if (update.ListLayout is { } layout) applyLayout(layout);
@@ -63,7 +64,6 @@ internal static class TranscriptMarkdownFormatter {
     }
     return true;
 
-    string ReadRange(int start, int end) => TranscriptSourceAppend.ReadRange(source, start, end, cancellation);
   }
 
   static IEnumerable<string> Chunk(string source) {
@@ -82,7 +82,7 @@ internal static class TranscriptMarkdownFormatter {
     ArgumentNullException.ThrowIfNull(source);
     ValidateWindow(sourceUtf8Offset, limit);
     cancellation.ThrowIfCancellationRequested();
-    var data = MarkdownParser.ParseProjection(source, localImages, cancellation);
+    var data = MarkdownParser.ParseProjection(source, localImages, priorDefinitions: null, cancellation);
     var blocks = new Queue<TranscriptMarkdownBlock>();
     var closest = -1;
     var hasAfter = false;

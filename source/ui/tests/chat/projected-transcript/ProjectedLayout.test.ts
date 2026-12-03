@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  anchorIndex,
+  destinationFor,
+  growBlocks,
+  incompleteViewport,
+  projectedItems,
+  type ProjectedItem,
+} from "../../../chat/projected-transcript/ProjectedLayout.ts";
+import { utf8Index } from "../../../chat/projected-transcript/ProjectedSourceGeometry.ts";
+import type { ProjectedTranscriptWindow } from "../../../sessions/transcript/ProjectedTranscriptProtocol.ts";
+
+const entry = {
+  entryId: "entry",
+  executionId: "execution",
+  kind: "text",
+  historyRevision: 1,
+} as const;
+const row = {
+  entryOrder: 20,
+  entry: { entry, text: null, tool: null, createdAt: null },
+  child: null,
+  toolLabel: null,
+  fold: null,
+  managedImages: [],
+};
+
+function item(start: number, end: number, work = 0): ProjectedItem {
+  const identity = { entryId: entry.entryId, messageId: "message", entryOrder: row.entryOrder };
+  const id = `block-${start}`;
+  return {
+    row,
+    first: start === 0,
+    last: false,
+    block: {
+      id,
+      entryOrder: row.entryOrder,
+      kind: "markdown",
+      markdown: {
+        id,
+        representationVersion: 2,
+        identity,
+        order: start,
+        kind: "markdown",
+        contentStamp: id,
+        source: { start, end },
+        geometry: { lineBreaks: 0, textUtf8Bytes: end - start },
+        contexts: [],
+        values: [],
+        text: Array.from({ length: work }, () => ({
+          context: 1,
+          kind: "text",
+          text: "x",
+          source: { start, end },
+        })),
+      },
+    },
+  };
+}
+
+function windowFor(items: readonly ProjectedItem[]): ProjectedTranscriptWindow {
+  return {
+    state: {
+      sessionId: "session",
+      historyRevision: 1,
+      positionVersion: 1,
+      entryCount: 40,
+      totalWeight: 1000,
+    },
+    formatterVersion: 2,
+    blocks: items.map(({ block }) => block),
+    rows: [row],
+    hasBefore: true,
+    hasAfter: false,
+    anchor: null,
+    beforeCursor: null,
+    afterCursor: null,
+  };
+}
+
+void test("an entry match without the requested UTF-8 span is not anchor coverage", () => {
+  const items = [item(64, 100), item(100, 128)];
+  const anchor = { kind: "anchor", entry, utf8Offset: 100 } as const;
+  assert.equal(anchorIndex(items, { ...anchor, utf8Offset: 22 }), -1);
+  assert.equal(anchorIndex(items, { ...anchor, utf8Offset: 134 }), -1);
+  assert.equal(anchorIndex(items, anchor), 1);
+  assert.equal(anchorIndex(items, { ...anchor, before: true }), 0);
+});
+
+void test("an append to the tail watch preserves a detached reader inside the window", () => {
+  const items = [item(64, 100), item(100, 128)];
+  const window = windowFor(items);
+  const anchor = { kind: "anchor", entry, utf8Offset: 80 } as const;
+  const destination = destinationFor(
+    items,
+    window,
+    { kind: "tail" },
+    {
+      target: anchor,
+      followsLatest: false,
+      viewportOffset: -18,
+    },
+    false,
+  );
+  assert.deepEqual(destination, { anchor, index: 0, offset: -18, tail: false });
+  const follow = destinationFor(
+    items,
+    window,
+    { kind: "tail" },
+    {
+      target: null,
+      followsLatest: true,
+      viewportOffset: 0,
+    },
+    false,
+  );
+  assert.deepEqual(follow, { anchor: null, index: 1, offset: 0, tail: true });
+});
+
+void test("an explicit fractional seek starts at the returned source rather than the old reading point", () => {
+  const items = [item(64, 100), item(100, 128)];
+  const anchor = { kind: "anchor", entry, utf8Offset: 115 } as const;
+  const window = { ...windowFor(items), anchor, hasAfter: true };
+  const destination = destinationFor(
+    items,
+    window,
+    { kind: "fraction", fraction: 0.5 },
+    {
+      target: { ...anchor, utf8Offset: 80 },
+      followsLatest: false,
+      viewportOffset: -18,
+    },
+    true,
+  );
+  assert.deepEqual(destination, { anchor, index: 1, offset: 0, tail: false });
+});
+
+void test("staging grows from the viewport only and advances by one indivisible large block", () => {
+  const items = [item(0, 100), item(100, 128, 256), item(128, 150), item(150, 200)];
+  const first = { start: 2, end: 3 };
+  assert.equal(incompleteViewport(first, items.length, 100, 160, 200, false), "after");
+  assert.deepEqual(growBlocks(items, first, "after", 100), { start: 2, end: 4 });
+  assert.equal(incompleteViewport(first, items.length, 0, 160, 200, true), "before");
+  assert.deepEqual(growBlocks(items, first, "before", 100), { start: 1, end: 3 });
+  assert.equal(incompleteViewport(first, items.length, 0, 225, 200, true), null);
+});
+
+void test("metadata-only value blocks never create visible rows", () => {
+  const items = [item(0, 20), item(20, 40)];
+  const window = windowFor(items);
+  const valueBlock = { ...items[0]!.block, id: "value", kind: "markdownValue" } as const;
+  assert.deepEqual(
+    projectedItems({ ...window, blocks: [valueBlock, ...window.blocks] }).map(
+      ({ block }) => block.id,
+    ),
+    ["block-0", "block-20"],
+  );
+});
+
+void test("UTF-8 offsets round down to Unicode scalar boundaries for DOM ranges", () => {
+  const text = "a🦆é近b";
+  assert.deepEqual(
+    [0, 1, 2, 5, 6, 7, 8, 10, 11].map((byte) => utf8Index(text, byte)),
+    [0, 1, 1, 3, 3, 4, 4, 5, 6],
+  );
+});

@@ -169,11 +169,10 @@ export function ChatTabs({
         ?.closest(".chat-tab")
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     };
-    revealActive();
-    let width = strip.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (strip.clientWidth === width) return;
-      width = strip.clientWidth;
+    let width: number | undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry || entry.contentRect.width === width) return;
+      width = entry.contentRect.width;
       revealActive();
     });
     observer.observe(strip);

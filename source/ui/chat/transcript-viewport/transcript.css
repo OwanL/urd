@@ -24,6 +24,19 @@
   min-width: 0;
 }
 
+.projected-pinned-work {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: flow-root;
+  background: var(--transcript-surface, #050505);
+  pointer-events: none;
+}
+
+.projected-pinned-work button {
+  pointer-events: auto;
+}
+
 .projected-history-index {
   position: absolute;
   inset: auto 20px 12px auto;

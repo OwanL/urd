@@ -7,6 +7,7 @@ export interface SessionActivityState {
   readonly transitionStatuses: Readonly<Record<string, string>>;
   readonly unread: ReadonlySet<string>;
   readonly pendingQuestions: ReadonlySet<string>;
+  readonly questionNotices: Readonly<Record<string, string>>;
 }
 
 export const emptySessionActivity: SessionActivityState = {
@@ -14,6 +15,7 @@ export const emptySessionActivity: SessionActivityState = {
   transitionStatuses: {},
   unread: new Set(),
   pendingQuestions: new Set(),
+  questionNotices: {},
 };
 
 export type PendingQuestionStatus = "pending" | "last-known";
@@ -33,15 +35,22 @@ export function recordSessionStatus(
   status: string,
   active: string | null,
   hasPendingUserQuestion = false,
+  questionsNotice?: string,
 ): SessionActivityState {
   const clearUnread = session === active || isBusySessionStatus(status);
   const lastStatus = previous.transitionStatuses[session];
+  const questionNotices =
+    questionsNotice !== undefined && questionsNotice !== previous.questionNotices[session]
+      ? { ...previous.questionNotices, [session]: questionsNotice }
+      : previous.questionNotices;
   if (
     lastStatus === status &&
     previous.pendingQuestions.has(session) === hasPendingUserQuestion &&
     !(clearUnread && previous.unread.has(session))
   )
-    return previous;
+    return questionNotices === previous.questionNotices
+      ? previous
+      : { ...previous, questionNotices };
 
   const unread = new Set(previous.unread);
   if (clearUnread) unread.delete(session);
@@ -56,6 +65,7 @@ export function recordSessionStatus(
     transitionStatuses: { ...previous.transitionStatuses, [session]: status },
     unread,
     pendingQuestions,
+    questionNotices,
   };
 }
 
@@ -91,6 +101,9 @@ export function retainOpenSessionActivity(
     ),
     pendingQuestions: new Set(
       [...previous.pendingQuestions].filter((session) => openSessions.has(session)),
+    ),
+    questionNotices: Object.fromEntries(
+      Object.entries(previous.questionNotices).filter(([session]) => observedSessions.has(session)),
     ),
   };
 }

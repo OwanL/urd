@@ -48,6 +48,7 @@ export interface SessionEventCallbacks {
     status: string,
     title: string | null,
     hasPendingUserQuestion: boolean,
+    questionsNotice?: string,
   ): void;
   created?(session: string): void;
   sessionsChanged?(): void;
@@ -462,6 +463,9 @@ export class SessionEvents {
           event.status as string,
           title,
           event.hasPendingUserQuestion === true,
+          Number.isSafeInteger(event.questionsVersion)
+            ? `${event.boot}:${event.questionsVersion}`
+            : undefined,
         ),
       );
       if (registration !== null) this.releasePendingChange(registration, event.session);

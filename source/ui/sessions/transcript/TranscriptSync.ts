@@ -99,6 +99,8 @@ export class TranscriptSync {
   private session: string | null = null;
   private stream: string | null = null;
   private displayed: string | null = null;
+  private root: string | undefined;
+  private displayedRoot: string | undefined;
   private watch: Watch | null = null;
   private deferred: TranscriptTarget | null = null;
   private command = 0;
@@ -145,11 +147,14 @@ export class TranscriptSync {
     stream: string | null,
     displayed: string | null = null,
     paused = false,
+    root?: string,
+    displayedRoot?: string,
   ): void {
     this.displayed = displayed;
+    this.displayedRoot = displayedRoot;
     const priorStream = this.stream;
     if (paused) stream = null;
-    if (this.session !== session || priorStream !== stream) {
+    if (this.session !== session || this.root !== root || priorStream !== stream) {
       if (this.session !== session && session) markTranscript("open");
       const prior = this.watch;
       if (this.session !== session) this.deferred = null;
@@ -157,6 +162,7 @@ export class TranscriptSync {
       this.stop();
       this.flushPosition();
       this.session = session;
+      this.root = root;
       this.stream = stream;
       if (priorStream && (!stream || !session))
         this.post(priorStream, { version: 4, command: ++this.command });
@@ -199,7 +205,12 @@ export class TranscriptSync {
     else this.deferred = target;
   }
 
-  toggleFold(session: string, entry: TranscriptEntryRef, viewportOffset: number): void {
+  toggleFold(
+    session: string,
+    entry: TranscriptEntryRef,
+    viewportOffset: number,
+    reading?: TranscriptPosition,
+  ): void {
     if (session !== this.session) return;
     const view = this.read(session);
     const openWork = new Set(view.openWork);
@@ -207,9 +218,18 @@ export class TranscriptSync {
       if (openWork.size === 128) openWork.delete(openWork.values().next().value!);
       openWork.add(entry.executionId);
     }
-    const target = { kind: "anchor", entry, utf8Offset: 0, before: true } as const;
+    const target =
+      reading?.target ?? ({ kind: "anchor", entry, utf8Offset: 0, before: true } as const);
     this.publish(session, { ...view, openWork, foldGeneration: view.foldGeneration + 1 });
-    this.setPosition(session, { target, viewportOffset, followsLatest: false }, false);
+    this.setPosition(
+      session,
+      {
+        target,
+        viewportOffset: reading?.target ? reading.viewportOffset : viewportOffset,
+        followsLatest: false,
+      },
+      false,
+    );
     if (this.stream) this.open(target, true);
     else this.deferred = target;
   }
@@ -428,8 +448,10 @@ export class TranscriptSync {
     )
       throw new Error("The chat state does not match the transcript.");
     const rowStamp = window ? frame.rowStamp : prior?.rowStamp;
+    // The same blocks can cover a new reading position. Explicit seeks still need layout.
     const confirmed =
       !prior &&
+      !watch.explicit &&
       !watch.rejectedLayout &&
       window &&
       before?.window &&
@@ -610,9 +632,11 @@ export class TranscriptSync {
     const retainedBoards = [...new Set([session, this.displayed])].flatMap((id) => {
       const board = id ? this.read(id).ready : null;
       if (!id || !board?.window) return [];
+      const root = id === session ? this.root : this.displayedRoot;
       return [
         {
           session: id,
+          ...(root ? { root } : {}),
           historyRevision: board.cursor.historyRevision,
           ordinals: board.window.rows.map((row) => row.entryOrder),
         },
@@ -632,6 +656,7 @@ export class TranscriptSync {
       version: 4,
       command: ++this.command,
       session,
+      ...(this.root ? { root: this.root } : {}),
       requestId: this.makeId(),
       target,
       viewportWidth: Math.max(1, Math.round(size.width)),

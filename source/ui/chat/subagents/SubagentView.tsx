@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { RequestError } from "../../http/RequestError.ts";
+import type { TranscriptViewportMode } from "../../workspace/TranscriptViewportMode.ts";
+import { useTranscriptPane } from "../transcript-viewport/useTranscriptPane.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { SubagentViewSnapshot } from "../../sessions/SessionSnapshot.ts";
 import type { TranscriptHistoryPage } from "../../sessions/transcript/Messages.ts";
@@ -18,8 +20,12 @@ interface SubagentViewProps {
   rootId: string;
   rootTitle: string;
   onNavigate: (path: readonly SubagentLink[]) => void;
-  display: TranscriptDisplay | undefined;
-  streamId: string | null;
+  display?: TranscriptDisplay | undefined;
+  streamId?: string | null;
+  transcriptViewport?: TranscriptViewportMode | undefined;
+  active?: boolean;
+  staging?: boolean;
+  onTranscriptReady?(session: string): void;
   connected: boolean;
   questionsNotice: string | null;
 }
@@ -41,12 +47,21 @@ export function SubagentView({
   rootTitle,
   onNavigate,
   display,
-  streamId,
+  streamId = null,
+  transcriptViewport,
+  active = true,
+  staging = false,
+  onTranscriptReady,
   connected,
   questionsNotice,
 }: SubagentViewProps) {
   const child = path[path.length - 1];
   const id = child?.id;
+  const {
+    view: transcript,
+    incoming,
+    ...pane
+  } = useTranscriptPane(transcriptViewport?.sync, id ?? "", staging, onTranscriptReady);
   const [view, setView] = useState<{
     id: string;
     snapshot: SubagentViewSnapshot;
@@ -73,16 +88,17 @@ export function SubagentView({
         const result = await client.getSubagentView(id!, controller.signal);
         if (controller.signal.aborted) return;
         if (result.parentId !== child?.parentId) throw new Error("Subagent parent has changed.");
-        const history = display
-          ? null
-          : await client.getHistory(
-              id!,
-              {
-                mode: "latest",
-                expectedHistoryRevision: result.historyRevision,
-              },
-              controller.signal,
-            );
+        const history =
+          display || transcriptViewport
+            ? null
+            : await client.getHistory(
+                id!,
+                {
+                  mode: "latest",
+                  expectedHistoryRevision: result.historyRevision,
+                },
+                controller.signal,
+              );
         if (controller.signal.aborted) return;
         setView({
           id: id!,
@@ -108,11 +124,17 @@ export function SubagentView({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [client, id, child?.parentId, connected, visible, display]);
+  }, [client, id, child?.parentId, connected, visible, display, transcriptViewport]);
 
   const current = view?.id === id ? view : null;
   return (
-    <section id="chat-view" class="subagent-view" role="tabpanel" aria-labelledby={`tab-${rootId}`}>
+    <section
+      id={active ? "chat-view" : undefined}
+      class={staging ? "subagent-view projected-chat-candidate" : "subagent-view"}
+      inert={staging}
+      role="tabpanel"
+      aria-labelledby={`tab-${rootId}`}
+    >
       <nav class="subagent-breadcrumb" aria-label="Conversation path">
         <button type="button" onClick={() => onNavigate([])}>
           {rootTitle || rootId}
@@ -140,44 +162,77 @@ export function SubagentView({
           {error}
         </p>
       )}
-      {id && current && (
+      {id && (transcriptViewport || current) && (
         <SubagentNavigationContext.Provider
           value={(next) => {
             if (next.parentId === id) onNavigate([...path, next]);
           }}
         >
           <MessageEditingContext.Provider value={null}>
-            <Transcript
-              client={client}
-              sessionId={id}
-              display={display}
-              streamId={streamId}
-              history={current.history}
-              historyRevision={current.snapshot.historyRevision}
-              notice={String(current.notice)}
-              visible={connected && visible}
-              position={positions.get(id)}
-              onPositionChange={(position) => rememberPosition(positions, id, position)}
-              transcriptPosition={transcriptPositions.get(id)}
-              onTranscriptPositionChange={(position) =>
-                rememberPosition(transcriptPositions, id, position)
-              }
-            />
+            {transcriptViewport && transcript ? (
+              visible && (
+                <transcriptViewport.Transcript
+                  key={transcript.invalidation}
+                  client={client}
+                  sessionId={id}
+                  window={incoming?.window ?? null}
+                  target={incoming?.target ?? null}
+                  position={transcript.position}
+                  active={active}
+                  seekingLatest={transcript.seekingLatest}
+                  drafts={transcript.ready?.drafts}
+                  stagedDrafts={incoming?.drafts}
+                  {...pane}
+                  notice={
+                    active &&
+                    transcript.error && (
+                      <div class="chat-status" role="alert">
+                        {transcript.error}{" "}
+                        {(!transcript.projection || transcript.projection.retryable) && (
+                          <button type="button" onClick={() => transcriptViewport.sync.retry(id)}>
+                            Retry
+                          </button>
+                        )}
+                      </div>
+                    )
+                  }
+                />
+              )
+            ) : current ? (
+              <Transcript
+                client={client}
+                sessionId={id}
+                display={display}
+                streamId={streamId}
+                history={current.history}
+                historyRevision={current.snapshot.historyRevision}
+                notice={String(current.notice)}
+                visible={connected && visible}
+                position={positions.get(id)}
+                onPositionChange={(position) => rememberPosition(positions, id, position)}
+                transcriptPosition={transcriptPositions.get(id)}
+                onTranscriptPositionChange={(position) =>
+                  rememberPosition(transcriptPositions, id, position)
+                }
+              />
+            ) : null}
           </MessageEditingContext.Provider>
         </SubagentNavigationContext.Provider>
       )}
-      <UserQuestions
-        client={client}
-        sessionId={rootId}
-        connected={connected}
-        notice={questionsNotice}
-      />
+      {active && (
+        <UserQuestions
+          client={client}
+          sessionId={rootId}
+          connected={connected}
+          notice={questionsNotice}
+        />
+      )}
       {id && (
         <SubagentComposer
           key={id}
           sessionId={id}
           snapshot={current?.snapshot ?? null}
-          active={connected && visible && current !== null}
+          active={active && connected && visible && current !== null}
         />
       )}
     </section>

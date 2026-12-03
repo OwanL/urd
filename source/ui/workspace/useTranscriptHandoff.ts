@@ -1,60 +1,69 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";
+import type { SubagentLink } from "../chat/subagents/SubagentNavigation.ts";
 import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import { markTranscript, markTranscriptPaint } from "../sessions/transcript/TranscriptTiming.ts";
 
-// Navigation owns selection intent. The transcript panel owns when that intent can be revealed.
+export interface Conversation {
+  readonly rootId: string;
+  readonly path: readonly SubagentLink[];
+}
+
+export function conversationId(conversation: Conversation | null): string | null {
+  return conversation?.path.at(-1)?.id ?? conversation?.rootId ?? null;
+}
+
+// Navigation owns selection intent. The transcript pane owns when it can be revealed.
 export function useTranscriptHandoff(
   sync: TranscriptSync | undefined,
-  selected: string | null,
+  selected: Conversation | null,
   open: readonly string[],
   stream: string | null,
   paused: boolean,
   registered: ReadonlySet<string> | null,
 ) {
-  const [applied, setApplied] = useState<string | null>(null);
+  const [applied, setApplied] = useState<Conversation | null>(null);
   const wanted = useRef(selected);
   wanted.current = selected;
   const visible =
-    !sync || !selected ? selected : applied && open.includes(applied) ? applied : null;
-  const staging = sync && selected !== visible ? selected : null;
-  const begin = useCallback(
-    (session: string) => {
-      if (!sync || wanted.current === session) return;
-      // Start the watch against the still-visible pane before mounting the destination.
-      // Keep the layout effect for restore, other navigation and stream changes.
-      wanted.current = session;
-      sync.select(session, watchStream(session, stream, registered), visible, paused);
+    !sync || !selected ? selected : applied && open.includes(applied.rootId) ? applied : null;
+  const visibleId = conversationId(visible);
+  const staging = sync && conversationId(selected) !== visibleId ? selected : null;
+  const watch = useCallback(
+    (conversation: Conversation | null) => {
+      const root = conversation?.rootId;
+      sync?.select(
+        conversationId(conversation),
+        root && registered?.has(root) ? stream : null,
+        visibleId,
+        paused,
+        conversation?.path.length ? root : undefined,
+        visible?.path.length ? visible.rootId : undefined,
+      );
     },
-    [sync, stream, visible, paused, registered],
+    [sync, stream, registered, visibleId, paused, visible],
   );
-  useLayoutEffect(() => {
-    sync?.select(selected, watchStream(selected, stream, registered), visible, paused);
-  }, [sync, selected, stream, visible, paused, registered]);
+  const begin = useCallback(
+    (conversation: Conversation) => {
+      if (!sync || conversationId(wanted.current) === conversationId(conversation)) return;
+      // Start against the still-visible pane, before the destination mounts.
+      wanted.current = conversation;
+      watch(conversation);
+    },
+    [sync, watch],
+  );
+  useLayoutEffect(() => watch(selected), [watch, selected]);
   useLayoutEffect(() => () => sync?.select(null, null), [sync]);
   useLayoutEffect(() => {
-    if (!sync || !visible) return;
+    if (!sync || !visibleId) return;
     markTranscript("reveal");
     markTranscriptPaint();
-  }, [sync, visible]);
+  }, [sync, visibleId]);
   const reveal = useCallback((session: string) => {
-    if (wanted.current === session) setApplied(session);
+    if (conversationId(wanted.current) === session) setApplied(wanted.current);
   }, []);
   // New chat must not bring back a prior composer when another chat is opened.
   useLayoutEffect(() => {
     if (!selected && applied) setApplied(null);
   }, [selected, applied]);
-  return {
-    visible,
-    staging,
-    begin,
-    reveal,
-  };
-}
-
-function watchStream(
-  session: string | null,
-  stream: string | null,
-  registered: ReadonlySet<string> | null,
-) {
-  return session && registered?.has(session) ? stream : null;
+  return { visible, staging, begin, reveal };
 }

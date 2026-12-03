@@ -72,6 +72,22 @@ void test("question indicators follow backend presence, not selection or reconne
   assert.equal(pendingQuestionStatus(activity, "asking", true), undefined);
 });
 
+void test("another pending question refreshes the tray without changing the tab status", () => {
+  const before = recordSessionStatus(
+    emptySessionActivity,
+    "root",
+    "waiting",
+    "root",
+    true,
+    "boot:1",
+  );
+  const after = recordSessionStatus(before, "root", "waiting", "root", true, "boot:2");
+  assert.equal(after.questionNotices.root, "boot:2");
+  assert.equal(after.transitionStatuses, before.transitionStatuses);
+  assert.equal(after.unread, before.unread);
+  assert.deepEqual(retainOpenSessionActivity(after, [], [], null).questionNotices, {});
+});
+
 void test("active completions are not marked unread and existing markers survive other updates", () => {
   let activity = recordSessionStatus(emptySessionActivity, "active", "running", "active");
   activity = recordSessionStatus(activity, "active", "idle", "active");

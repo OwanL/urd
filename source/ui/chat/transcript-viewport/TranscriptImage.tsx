@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useViewport, type ViewportActivity } from "./ViewportActivity.ts";
-import { TranscriptResourceBudget } from "../TranscriptResourceBudget.ts";
-import {
-  hasTranscriptPin,
-  observeTranscriptWarmth,
-  Warmth,
-  type WarmthPriority,
-} from "../TranscriptWarmth.ts";
+import { imageQueue, observeImage } from "./TranscriptImageLoading.ts";
 import { readStoredUserImage } from "../user-images/readStoredUserImage.ts";
 import { userImageUrl } from "../user-images/UserImageClient.ts";
 import "../user-images/stored-user-image.css";
@@ -29,18 +23,10 @@ type ImageSource =
       readonly height: number | null;
     };
 
-// Both image kinds compete for the same decoded-image budget across projected transcripts.
-const images = new TranscriptResourceBudget({
-  retained: 8,
-  concurrent: 2,
-  estimatedBytes: 24 * 1024 * 1024,
-  visibleCeiling: 0,
-});
-
 export function TranscriptImage({
   sessionId,
   source,
-  alt = "Image",
+  alt = "Attached image",
   viewport,
   canOpen = false,
 }: {
@@ -54,9 +40,9 @@ export function TranscriptImage({
   const root = useViewport(viewport);
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [blocked, setBlocked] = useState(false);
   const { width, height } = source;
   const validSize = isDimension(width) && isDimension(height);
-  const withinBudget = validSize && width * height * 4 <= 24 * 1024 * 1024;
   const imageId = source.kind === "user" ? source.imageId : null;
   const key = source.kind === "managed" ? source.key : null;
   const entry = source.kind === "managed" ? source.entry : null;
@@ -67,8 +53,8 @@ export function TranscriptImage({
 
   useEffect(() => {
     const element = host.current;
-    if (!element || !root || !validSize || !withinBudget) return;
-    let priority: WarmthPriority = Warmth.outside;
+    if (!element || !root || !validSize) return;
+    let priority: "outside" | "retained" | "near" | "visible" = "outside";
     let distance = Infinity;
     let stopped = false;
     let objectUrl: string | null = null;
@@ -76,8 +62,18 @@ export function TranscriptImage({
     let controller: AbortController | null = null;
     let loading: Promise<void> | null = null;
     let decoded = false;
-    const pinned = () => decoded && hasTranscriptPin(element);
-    const resource = images.watch({
+    const pinned = () => {
+      if (!decoded) return false;
+      if (element.contains(element.ownerDocument.activeElement)) return true;
+      const selection = element.ownerDocument.getSelection();
+      return Boolean(
+        selection &&
+        !selection.isCollapsed &&
+        selection.rangeCount &&
+        selection.getRangeAt(0).intersectsNode(element),
+      );
+    };
+    const resource = imageQueue.watch({
       start: () => {
         controller = new AbortController();
         loading = load(controller.signal);
@@ -96,8 +92,9 @@ export function TranscriptImage({
         await loading;
         loading = null;
       },
-      estimate: width * height * 4,
+      bytes: width * height * 4,
       pinned,
+      blocked: setBlocked,
     });
     async function load(signal: AbortSignal) {
       try {
@@ -142,23 +139,27 @@ export function TranscriptImage({
       }
     }
     function refresh() {
-      if (pinned()) resource.update(Warmth.pinned);
-      else resource.update(priority, distance);
+      resource.update(priority, distance);
     }
-    function setPriority(next: WarmthPriority, gap: number) {
+    function setPriority(next: typeof priority, gap: number) {
       priority = next;
       distance = gap;
       refresh();
     }
-    const unobserve = observeTranscriptWarmth(root, element, setPriority);
+    const unobserve = observeImage(root, element, setPriority);
     element.ownerDocument.addEventListener("selectionchange", refresh);
+    element.addEventListener("focusin", refresh);
+    element.addEventListener("focusout", refresh);
     return () => {
       stopped = true;
       unobserve();
       element.ownerDocument.removeEventListener("selectionchange", refresh);
+      element.removeEventListener("focusin", refresh);
+      element.removeEventListener("focusout", refresh);
       resource.dispose();
       setUrl(null);
       setFailed(false);
+      setBlocked(false);
     };
   }, [
     root,
@@ -172,7 +173,6 @@ export function TranscriptImage({
     width,
     height,
     validSize,
-    withinBudget,
   ]);
 
   return (
@@ -194,8 +194,10 @@ export function TranscriptImage({
           <img src={url} alt={alt} onError={() => setFailed(true)} />
         )
       ) : null}
-      {failed || !validSize || !withinBudget ? (
+      {failed || !validSize ? (
         <span role="status">{alt ? `${alt} (image unavailable)` : "Image unavailable"}</span>
+      ) : blocked ? (
+        <span role="status">Scroll to load this image.</span>
       ) : null}
     </span>
   );

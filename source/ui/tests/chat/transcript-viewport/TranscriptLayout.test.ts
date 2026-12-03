@@ -200,13 +200,13 @@ void test("viewport coverage does not count clipped-window padding as visible hi
   assert.equal(viewportCoverage(anchor).need, "after");
 });
 
-void test("projected continuations are suppressed only when their matching editor is mounted", () => {
+void test("a mounted continuation can host its matching editor", () => {
   const target = { ...entry, kind: "user" } as const;
   const userRow = { ...row, entry: { ...row.entry, entry: target } };
   const initial = { ...item(0, 100), row: userRow };
   const continuation = { ...item(100, 200), row: userRow };
   assert.equal(mountedEditorOrder([initial, continuation], target), row.entryOrder);
-  assert.equal(mountedEditorOrder([continuation], target), undefined);
+  assert.equal(mountedEditorOrder([continuation], target), row.entryOrder);
   assert.equal(
     mountedEditorOrder([initial, continuation], { ...target, historyRevision: 2 }),
     undefined,

@@ -16,6 +16,7 @@ import {
   isAgentExchange,
 } from "../transcript/tool-calls/AgentExchange.tsx";
 import { ToolRow } from "../transcript/tool-calls/ToolRow.tsx";
+import type { SubagentRowPresentation } from "../transcript/tool-calls/SubagentPresentation.ts";
 import { toolRowStatus } from "../transcript/tool-calls/ToolRowPresentation.ts";
 import { TranscriptImage } from "./TranscriptImage.tsx";
 import { MarkdownContent } from "./TranscriptMarkdown.tsx";
@@ -28,10 +29,13 @@ export const BlockContent = memo(function BlockContent({
   row,
   first,
   last,
+  editable,
+  subagent,
   client,
   sessionId,
   viewport,
   openWork,
+  workPinned,
   onToggleFold,
   responseStatusContext,
 }: {
@@ -39,10 +43,13 @@ export const BlockContent = memo(function BlockContent({
   row: TranscriptRow;
   first: boolean;
   last: boolean;
+  editable: boolean;
+  subagent?: SubagentRowPresentation | undefined;
   client: SessionClient;
   sessionId: string;
   viewport: ViewportActivity;
   openWork?: ReadonlySet<string> | undefined;
+  workPinned?: boolean | undefined;
   onToggleFold?: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
 }) {
@@ -69,6 +76,7 @@ export const BlockContent = memo(function BlockContent({
       <WorkDisclosure
         work={work}
         open={openWork?.has(entry.executionId) ?? false}
+        placeholder={workPinned}
         onToggle={(_, trigger) => {
           const root = viewport.root;
           if (!root) return;
@@ -130,8 +138,12 @@ export const BlockContent = memo(function BlockContent({
     );
     content = descriptor.agentQuestion ? (
       <AgentQuestionExchange senderTitle={descriptor.agentQuestion.senderTitle} body={body} />
-    ) : first && entry.kind === "user" ? (
-      <EditableMessage entry={entry} text={descriptor.text ?? undefined} images={images}>
+    ) : editable ? (
+      <EditableMessage
+        entry={entry}
+        text={descriptor.text ?? undefined}
+        images={descriptor.images ?? []}
+      >
         {imagesView}
         {body}
       </EditableMessage>
@@ -151,21 +163,13 @@ export const BlockContent = memo(function BlockContent({
       />
     );
   } else if (descriptor.tool?.name === "subagent") {
-    const presentation =
-      entry.kind === "toolCompletion"
-        ? {
-            kind: "completion" as const,
-            heading: "Subagent" as const,
-            hasCompletion: true as const,
-          }
-        : { kind: "call" as const, heading: "Subagent" as const, hasCompletion: false };
-    content = (
+    content = subagent && subagent.kind !== "hidden" && (
       <SubagentRow
         row={row}
         sessionId={sessionId}
         client={client}
         viewport={viewport}
-        presentation={presentation}
+        presentation={subagent}
         modelNames={responseStatusContext?.modelNames}
       />
     );

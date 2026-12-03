@@ -112,7 +112,7 @@ export function useSessionEvents(
         if (isClosed(session)) return;
         setNotices((previous) => ({ ...previous, [session]: { notice, ...details } }));
       },
-      status(session, status, title, hasPendingUserQuestion) {
+      status(session, status, title, hasPendingUserQuestion, questionsNotice) {
         if (!isBusySessionStatus(status) || hasPendingUserQuestion) metricsStore.delete(session);
         if (status === "unavailable") {
           if (desired.current.active === session) draftStore.clear();
@@ -128,6 +128,7 @@ export function useSessionEvents(
             status,
             desired.current.active,
             hasPendingUserQuestion,
+            questionsNotice,
           ),
         );
         const state = access.read();
@@ -288,6 +289,7 @@ export function useSessionEvents(
     browserRefresh,
     provisioning,
     unread: activity.unread,
+    questionNotices: activity.questionNotices,
     questionStatuses: Object.fromEntries(
       open.map((session) => [
         session,

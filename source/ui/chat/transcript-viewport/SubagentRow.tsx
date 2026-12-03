@@ -1,6 +1,8 @@
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import { HoverPopover } from "../../controls/HoverPopover.tsx";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
+import { SubagentCostControl } from "../transcript/tool-calls/SubagentCostControl.tsx";
+import { useSubagentCall } from "../transcript/tool-calls/useSubagentCall.ts";
 import { SubagentReport } from "../transcript/tool-calls/SubagentReport.tsx";
 import { subscribeToToolRowClock } from "../transcript/tool-calls/ToolRowClock.ts";
 import { Icon } from "../../controls/Icon.tsx";
@@ -37,16 +39,24 @@ export function SubagentRow({
   const node = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [now, setNow] = useState(Date.now);
-  const running = tool ? subagentElapsed(null, tool, now).running : false;
+  const root = useViewport(viewport);
+  const details = useSubagentCall(
+    client,
+    sessionId,
+    row.entry.entry.historyRevision,
+    tool,
+    visible,
+  );
+  const elapsed = tool ? subagentElapsed(details, tool, now) : null;
+  const running = elapsed?.running ?? false;
   const showReport = Boolean(
     tool &&
     (tool.isClosed || presentation.hasCompletion) &&
-    (!child ||
+    (!(child || details) ||
       !navigate ||
       tool.interrupted ||
       (tool.outcome !== null && tool.outcome !== "completed")),
   );
-  const root = useViewport(viewport, running || showReport);
   useEffect(() => {
     if (!root || !node.current) {
       setVisible(false);
@@ -64,17 +74,17 @@ export function SubagentRow({
     setNow(Date.now());
     return subscribeToToolRowClock(setNow);
   }, [visible, running]);
-  if (!tool) return null;
+  if (!tool || !elapsed) return null;
 
   const title =
+    details?.title?.trim() ||
     child?.title?.trim() ||
     (child
       ? `Subagent ${child.sessionId}`
       : presentation.kind === "completion"
         ? "Subagent result"
         : "Subagent call");
-  const model = modelDisplayName(child?.modelId, modelNames ?? null);
-  const elapsed = subagentElapsed(null, tool, now);
+  const model = modelDisplayName(details?.modelId ?? child?.modelId, modelNames ?? null);
   const cost = child ? { usd: child.costUsd, partial: child.costPartial } : null;
   const costLabel = cost && (cost.usd !== null || cost.partial) ? subagentCostLabel(cost) : "—";
 
@@ -82,12 +92,14 @@ export function SubagentRow({
     <div ref={node} class="subagent-row" data-subagent-row="" data-tool-call-id={tool.callId}>
       {presentation.heading !== null && <h3 class="subagent-heading">{presentation.heading}</h3>}
       <div class="subagent-line">
-        {child && navigate ? (
+        {(child || details) && navigate ? (
           <button
             type="button"
             class="subagent-title"
             title={title}
-            onClick={() => navigate({ id: child.sessionId, parentId: sessionId, title })}
+            onClick={() =>
+              navigate({ id: details?.id ?? child!.sessionId, parentId: sessionId, title })
+            }
           >
             <span>{title}</span>
             <Icon name="chevron" />
@@ -127,21 +139,28 @@ export function SubagentRow({
               <span class="subagent-elapsed-value">{elapsed.text}</span>
             </HoverPopover>
           ) : (
-            <span class="subagent-elapsed-value">{elapsed.text}</span>
+            <span title={elapsed.description}>
+              {elapsed.running && <span class="subagent-running" aria-hidden="true" />}
+              <span class="subagent-elapsed-value">{elapsed.text}</span>
+            </span>
           )}
         </span>
-        <span
-          class={`subagent-cost${costLabel === "—" ? " subagent-cost-missing" : ""}`}
-          title={
-            cost?.partial
-              ? "Subagent cost incomplete"
-              : costLabel === "—"
-                ? "Cost not available"
-                : "Subagent cost"
-          }
-        >
-          {costLabel}
-        </span>
+        {details ? (
+          <SubagentCostControl cost={details.cost} visible={visible} />
+        ) : (
+          <span
+            class={`subagent-cost${costLabel === "—" ? " subagent-cost-missing" : ""}`}
+            title={
+              cost?.partial
+                ? "Subagent cost incomplete"
+                : costLabel === "—"
+                  ? "Cost not available"
+                  : "Subagent cost"
+            }
+          >
+            {costLabel}
+          </span>
+        )}
       </div>
     </div>
   );

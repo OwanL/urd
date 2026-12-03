@@ -92,12 +92,12 @@ public sealed class UrdStore : IDisposable {
   internal event Action<TranscriptProjectionNotice>? TranscriptProjectionChanged;
 
   // The opt-in caller owns the projection and drains it before disposing this store.
-  internal TranscriptProjectionReader OpenTranscriptProjection() {
+  internal TranscriptProjectionReader OpenTranscriptProjection(Action<Guid, bool, CancellationToken>? beforeFormatting = null) {
     ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
     if (Interlocked.Exchange(ref projectionOpen, 1) != 0)
       throw new InvalidOperationException("A shadow transcript reader is already open for this store.");
     try {
-      return new(this, new(database, History, Positions), databasePath + ".transcript-cache.sqlite");
+      return new(this, new(database, History, Positions), databasePath + ".transcript-cache.sqlite", beforeFormatting);
     } catch {
       ReleaseTranscriptProjection();
       throw;

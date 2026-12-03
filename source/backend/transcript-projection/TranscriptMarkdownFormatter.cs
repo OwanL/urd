@@ -79,7 +79,8 @@ internal static class TranscriptMarkdownFormatter {
 
   internal static TranscriptMarkdownBlock Decode(ReadOnlySpan<byte> encoded) {
     CheckLength(encoded.Length);
-    var block = JsonSerializer.Deserialize(encoded, TranscriptMarkdownJson.Default.TranscriptMarkdownBlock)
+    // Cached blocks decode with less allocation using the runtime Web JSON metadata.
+    var block = JsonSerializer.Deserialize<TranscriptMarkdownBlock>(encoded, MarkdownRenderJson.Options)
         ?? throw new InvalidDataException("Missing transcript markdown block.");
     Validate(block);
     return block;

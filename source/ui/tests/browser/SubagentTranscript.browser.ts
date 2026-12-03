@@ -19,7 +19,7 @@ async function waitForChildWatch(page: Page, session: string) {
 }
 
 void test(
-  "completed subagent inspection uses the root's projected transcript watch",
+  "completed subagent inspection uses the root tab's authorized transcript watch",
   options,
   async (t) => {
     const host = await startTranscriptHost(t);

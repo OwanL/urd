@@ -344,7 +344,7 @@ subscribes before returning success and sends an initial `status` for every regi
 session, including its published `title` (or null) and `hasPendingUserQuestion`. An unknown ID
 gets `unavailable` without blocking other registrations. A watched session that exists also gets
 an initial `change` hint for consumers of the bounded read APIs. The browser transcript
-registers open tabs for status, and uses a separate v4 watch on the same stream for ordered
+registers open tabs for status, and uses a separate transcript watch on the same stream for ordered
 transcript data. Later `status` events update tabs when execution status, the published title, or the presence of
 pending user questions changes, even for unwatched tabs. Question text is not included.
 
@@ -381,7 +381,7 @@ even if other questions remain pending. Registration replay forces a fresh read 
 
 A nonempty append to the open text tail can include a `tailExtent` with exact entry
 identity, history revision, exclusive segment index and absolute row weight. This is a hint
-for watched consumers, not a transcript payload. The browser v4 watch reconciles transcript
+for watched consumers, not a transcript payload. The browser transcript watch reconciles transcript
 changes with ordered snapshots and splices instead.
 
 `session-created` hints are emitted at legacy creation or at a prepared chat's first Accepted

@@ -486,7 +486,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     const focus = restoreFocus.current;
     restoreFocus.current = null;
     if (focus && active) restoreSurfaceFocus(scroll, focus);
-    // V4 publishes the measured window before reporting new reading intent.
+    // Publish the measured window before reporting new reading intent.
     if (!accepted) onApplied(committed.segment.window);
     if (committed.destination.tail && coversTail(committed)) {
       setSeekingTail(false);

@@ -67,11 +67,8 @@ Image bytes live in the profile's content-addressed image directory, not SQLite.
 contracts in `Urd.Core`, outside the harness. `source/backend/transcript-projection/`
 projects committed source and row facts into bounded blocks and owns scheduling and the
 versioned disposable render cache. The hosting layer publishes ordered viewport updates
-on the page's v4 watch. Reads finish before formatting; intermediate changes can coalesce,
-and publication checks source identity before exposing derived content.
-
-The page-scoped Markdown leases and piece reads are gone. The cutover changes neither the
-watch protocol nor cache representation version 10 and needs no durable migration. See
+on the page's transcript watch. Reads finish before formatting; intermediate changes can
+coalesce, and publication checks source identity before exposing derived content. See
 [transcript architecture](../architecture/transcript.md) for the read and render contracts.
 
 ## Prerequisite and commands

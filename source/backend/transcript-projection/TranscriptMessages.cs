@@ -6,8 +6,8 @@ using Urd.Core.TranscriptProjection.Cache;
 
 namespace Urd.Core.TranscriptProjection;
 
-// The pilot projects whole committed messages. A large cache miss is admitted to
-// one detached background lane; ordinary viewports never await that lane.
+// Format whole committed messages. A large cache miss uses a serialized background
+// lane so ordinary viewports do not await it.
 internal sealed class TranscriptMessages : IAsyncDisposable {
   internal const int RepresentationVersion = 10;
   private const long BackgroundThreshold = 32 * 1024;

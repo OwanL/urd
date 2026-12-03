@@ -9,24 +9,78 @@ namespace Urd.Core.TranscriptProjection.Cache;
 internal sealed class TranscriptCache : IDisposable {
   private const int MaxBody = 16 * 1024;
   private const int MaxPack = 256 * 1024;
+  private const long DefaultBudget = 320L * 1024 * 1024;
+  private const int PageSize = 4096;
+  private static readonly string[] databaseSuffixes = ["", "-journal", "-wal", "-shm"];
   private readonly object gate = new();
+  private readonly FileStream ownership;
   private readonly SqliteConnection connection;
-  private readonly long budget;
+  private readonly long payloadBudget;
 
-  internal TranscriptCache(string path, int representationVersion, long budget = 256L * 1024 * 1024) {
+  internal TranscriptCache(string path, int representationVersion, long budget = DefaultBudget)
+      : this(path, representationVersion, budget, recover: false) { }
+
+  private TranscriptCache(string path, int representationVersion, long budget, bool recover) {
     ArgumentOutOfRangeException.ThrowIfNegativeOrZero(representationVersion);
     ArgumentOutOfRangeException.ThrowIfLessThan(budget, MaxPack);
-    this.budget = budget;
-    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-    // A version owns its own disposable database, never the authoritative database.
+    path = Path.GetFullPath(path);
+    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    // Reserve a database page, journal page and a 4 KiB journal header per page,
+    // plus fixed overhead. temp_store keeps SQLite sort files off disk.
+    long maxPages = (budget - 64 * 1024) / (3 * PageSize + 16);
+    payloadBudget = maxPages * PageSize * 3 / 4;
     string versionedPath = VersionedPath(path, representationVersion);
-    connection = new(new SqliteConnectionStringBuilder {
-      DataSource = versionedPath, Pooling = false, ForeignKeys = true
+    // Keep the lock file on disk; only the open handle grants ownership. All
+    // representation databases at this path share the same hard budget.
+    ownership = new(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    try {
+      if (ownership.Length != 0)
+        ownership.SetLength(0);
+      PruneOtherVersions(path, versionedPath);
+      if (FileLength(versionedPath) > maxPages * PageSize || File.Exists(versionedPath + "-wal")
+          || File.Exists(versionedPath + "-shm") || databaseSuffixes.Sum(suffix => FileLength(versionedPath + suffix)) > budget)
+        DeleteDatabase(versionedPath);
+      connection = Connect(versionedPath, maxPages, recover);
+    } catch {
+      ownership.Dispose();
+      throw;
+    }
+  }
+
+  private static SqliteConnection Connect(string path, long maxPages, bool recover) {
+    const int sqliteCorrupt = 11, sqliteNotADatabase = 26;
+    try {
+      return Connect(path, maxPages);
+    } catch (Exception error) when (recover && (error is InvalidDataException
+        || error is SqliteException { SqliteErrorCode: sqliteCorrupt or sqliteNotADatabase })) {
+      DeleteDatabase(path);
+      return Connect(path, maxPages);
+    }
+  }
+
+  private static SqliteConnection Connect(string path, long maxPages) {
+    var database = new SqliteConnection(new SqliteConnectionStringBuilder {
+      DataSource = path, Pooling = false, ForeignKeys = true
     }.ToString());
     try {
-      connection.Open();
-      Execute(null, """
-      PRAGMA journal_mode=DELETE;
+      database.Open();
+      using var configure = database.CreateCommand();
+#pragma warning disable S2077 // These PRAGMAs require an integer literal, not a bound parameter.
+      configure.CommandText = $"PRAGMA page_size={PageSize}; PRAGMA temp_store=MEMORY;";
+#pragma warning restore S2077
+      configure.ExecuteNonQuery();
+      configure.CommandText = "PRAGMA page_size;";
+      if (configure.ExecuteScalar() is not long pageSize || pageSize != PageSize)
+        throw new InvalidDataException("Unsupported transcript cache page size.");
+#pragma warning disable S2077 // maxPages is calculated from the numeric disk budget.
+      configure.CommandText = $"PRAGMA max_page_count={maxPages};";
+#pragma warning restore S2077
+      if (configure.ExecuteScalar() is not long pageLimit || pageLimit > maxPages)
+        throw new InvalidDataException("Couldn't set the transcript cache disk limit.");
+      configure.CommandText = "PRAGMA journal_mode=DELETE;";
+      if (!string.Equals(configure.ExecuteScalar() as string, "delete", StringComparison.OrdinalIgnoreCase))
+        throw new InvalidDataException("Couldn't configure the transcript cache journal.");
+      configure.CommandText = """
       CREATE TABLE IF NOT EXISTS sources (
         session TEXT NOT NULL, entry TEXT NOT NULL, identity TEXT NOT NULL,
         generation INTEGER NOT NULL, complete INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session, entry));
@@ -42,26 +96,52 @@ internal sealed class TranscriptCache : IDisposable {
       CREATE INDEX IF NOT EXISTS blocks_anchor ON blocks(session, entry, anchorable, start, ordinal);
       CREATE INDEX IF NOT EXISTS blocks_pack ON blocks(pack);
       CREATE INDEX IF NOT EXISTS packs_lru ON packs(accessed);
-      """);
+      """;
+      configure.ExecuteNonQuery();
+      return database;
     } catch {
-      connection.Dispose();
+      database.Dispose();
       throw;
     }
   }
 
-  internal static TranscriptCache OpenRecovering(string path, int representationVersion) {
-    const int sqliteCorrupt = 11, sqliteNotADatabase = 26;
-    try {
-      return new(path, representationVersion);
-    } catch (SqliteException error) when (error.SqliteErrorCode is sqliteCorrupt or sqliteNotADatabase) {
-      string file = VersionedPath(path, representationVersion);
-      File.Delete(file);
-      File.Delete(file + "-journal");
-      return new(path, representationVersion);
+  internal static TranscriptCache OpenRecovering(string path, int representationVersion) =>
+      new(path, representationVersion, DefaultBudget, recover: true);
+
+  private static string VersionedPath(string path, int representationVersion) => $"{path}.v{representationVersion}";
+
+  private static long FileLength(string path) => File.Exists(path) ? new FileInfo(path).Length : 0;
+
+  private static void DeleteDatabase(string path) {
+    foreach (string suffix in databaseSuffixes)
+      File.Delete(path + suffix);
+  }
+
+  private static void PruneOtherVersions(string path, string current) {
+    string prefix = Path.GetFileName(path) + ".v";
+    string directory = Path.GetDirectoryName(path)!;
+    foreach (string file in Directory.EnumerateFiles(directory, prefix + "*")) {
+      string name = Path.GetFileName(file);
+      if (!name.StartsWith(prefix, StringComparison.Ordinal))
+        continue;
+      var remainder = name.AsSpan(prefix.Length);
+      int dash = remainder.IndexOf('-');
+      var version = dash < 0 ? remainder : remainder[..dash];
+      var suffix = dash < 0 ? "" : remainder[dash..].ToString();
+      if (version.IsEmpty || version.ContainsAnyExceptInRange('0', '9') || !databaseSuffixes.Contains(suffix))
+        continue;
+      if (!file.Equals(current + suffix, StringComparison.Ordinal))
+        File.Delete(file);
     }
   }
 
-  private static string VersionedPath(string path, int representationVersion) => $"{path}.v{representationVersion}";
+  // Look up an existing identity without creating a source or advancing its generation.
+  internal TranscriptCacheToken? Find(TranscriptCacheSource source) {
+    lock (gate) {
+      using SqliteCommand query = Command(null, "SELECT generation FROM sources WHERE session=$s AND entry=$e AND identity=$i", source);
+      return query.ExecuteScalar() is long generation ? new(source, generation) : null;
+    }
+  }
 
   // Starts a new generation only when source identity changes. Tokens from before an
   // invalidation cannot publish, even if an identity is later reused.
@@ -190,34 +270,48 @@ internal sealed class TranscriptCache : IDisposable {
         throw new ArgumentException("Compressed pack exceeds the limit.", nameof(records));
       pages.Add((record, offset, length, SHA256.HashData(record.Body)));
     }
+    if (pack.Length > payloadBudget)
+      return false;
     lock (gate) {
       using SqliteTransaction transaction = connection.BeginTransaction();
       using SqliteCommand valid = Command(transaction, "SELECT generation FROM sources WHERE session=$s AND entry=$e AND identity=$i AND complete=0", token.Source);
       if (valid.ExecuteScalar() is not long generation || generation != token.Generation)
         return false;
+      // Evict before allocating pages, not after reaching SQLite's hard page limit.
+      Evict(transaction, Math.Max(0, payloadBudget - pack.Length));
       using SqliteCommand insertPack = Command(transaction, "INSERT INTO packs(data,accessed) VALUES($data,$time); SELECT last_insert_rowid();");
       insertPack.Parameters.AddWithValue("$data", pack.ToArray());
       insertPack.Parameters.AddWithValue("$time", DateTime.UtcNow.Ticks);
       long packId = (long)insertPack.ExecuteScalar()!;
+      using SqliteCommand insert = Command(transaction, """
+        INSERT INTO blocks(session,entry,block,ordinal,start,end,stamp,anchorable,pack,offset,length,decoded,hash)
+        VALUES($s,$e,$block,$order,$start,$end,$stamp,$anchorable,$pack,$offset,$length,$decoded,$hash)
+        """, token.Source);
+      insert.Parameters.AddWithValue("$pack", packId);
+      SqliteParameter block = insert.Parameters.Add("$block", SqliteType.Text);
+      SqliteParameter order = insert.Parameters.Add("$order", SqliteType.Integer);
+      SqliteParameter start = insert.Parameters.Add("$start", SqliteType.Integer);
+      SqliteParameter end = insert.Parameters.Add("$end", SqliteType.Integer);
+      SqliteParameter stamp = insert.Parameters.Add("$stamp", SqliteType.Text);
+      SqliteParameter anchorable = insert.Parameters.Add("$anchorable", SqliteType.Integer);
+      SqliteParameter offset = insert.Parameters.Add("$offset", SqliteType.Integer);
+      SqliteParameter length = insert.Parameters.Add("$length", SqliteType.Integer);
+      SqliteParameter decoded = insert.Parameters.Add("$decoded", SqliteType.Integer);
+      SqliteParameter hash = insert.Parameters.Add("$hash", SqliteType.Blob);
+      insert.Prepare();
       foreach (var page in pages) {
-        using SqliteCommand insert = Command(transaction, """
-          INSERT INTO blocks(session,entry,block,ordinal,start,end,stamp,anchorable,pack,offset,length,decoded,hash)
-          VALUES($s,$e,$block,$order,$start,$end,$stamp,$anchorable,$pack,$offset,$length,$decoded,$hash)
-          """, token.Source);
-        insert.Parameters.AddWithValue("$block", page.Record.BlockId);
-        insert.Parameters.AddWithValue("$order", page.Record.Order);
-        insert.Parameters.AddWithValue("$start", page.Record.SourceStart);
-        insert.Parameters.AddWithValue("$end", page.Record.SourceEnd);
-        insert.Parameters.AddWithValue("$stamp", page.Record.ContentStamp);
-        insert.Parameters.AddWithValue("$anchorable", page.Record.Anchorable ? 1 : 0);
-        insert.Parameters.AddWithValue("$pack", packId);
-        insert.Parameters.AddWithValue("$offset", page.Offset);
-        insert.Parameters.AddWithValue("$length", page.Length);
-        insert.Parameters.AddWithValue("$decoded", page.Record.Body.Length);
-        insert.Parameters.AddWithValue("$hash", page.Hash);
+        block.Value = page.Record.BlockId;
+        order.Value = page.Record.Order;
+        start.Value = page.Record.SourceStart;
+        end.Value = page.Record.SourceEnd;
+        stamp.Value = page.Record.ContentStamp;
+        anchorable.Value = page.Record.Anchorable ? 1 : 0;
+        offset.Value = page.Offset;
+        length.Value = page.Length;
+        decoded.Value = page.Record.Body.Length;
+        hash.Value = page.Hash;
         insert.ExecuteNonQuery();
       }
-      Evict(transaction);
       transaction.Commit();
       return true;
     }
@@ -227,6 +321,7 @@ internal sealed class TranscriptCache : IDisposable {
   internal IReadOnlyList<TranscriptCacheRecord> Read(TranscriptCacheToken token, int? offset, int count) {
     ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
     ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 97);
+    var pages = new List<(string Id, int Order, int Start, int End, string Stamp, byte[] Data, int Decoded, byte[] Hash, bool Anchorable)>();
     lock (gate) {
       using SqliteTransaction transaction = connection.BeginTransaction(deferred: true);
       string position = offset is null ? "" : """
@@ -250,7 +345,6 @@ internal sealed class TranscriptCache : IDisposable {
       query.Parameters.AddWithValue("$count", count);
       query.Parameters.AddWithValue("$pageBytes", BrotliEncoder.GetMaxCompressedLength(MaxBody));
       query.Parameters.AddWithValue("$packBytes", MaxPack);
-      var result = new List<TranscriptCacheRecord>();
       var packs = new HashSet<long>();
       long now = DateTime.UtcNow.Ticks;
       long refreshBefore = now - 10 * TimeSpan.TicksPerSecond;
@@ -260,11 +354,8 @@ internal sealed class TranscriptCache : IDisposable {
           if (start is < 0 or > MaxPack || decoded is <= 0 or > MaxBody || reader[9] is not byte[] data
               || data.Length != length || start + length > reader.GetInt64(12) || reader[8] is not byte[] hash)
             return [];
-          byte[] body = new byte[(int)decoded];
-          if (!BrotliDecoder.TryDecompress(data, body, out int written) || written != decoded
-              || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(body), hash))
-            return [];
-          result.Add(new(reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3), reader.GetString(4), body, reader.GetInt32(11) != 0));
+          pages.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3),
+            reader.GetString(4), data, (int)decoded, hash, reader.GetInt32(11) != 0));
           if (reader.GetInt64(13) < refreshBefore)
             packs.Add(reader.GetInt64(10));
         }
@@ -276,16 +367,24 @@ internal sealed class TranscriptCache : IDisposable {
         touch.ExecuteNonQuery();
       }
       transaction.Commit();
-      if (offset is null)
-        result.Reverse();
-      return result;
     }
+    var result = new List<TranscriptCacheRecord>(pages.Count);
+    foreach (var page in pages) {
+      byte[] body = new byte[page.Decoded];
+      if (!BrotliDecoder.TryDecompress(page.Data, body, out int written) || written != page.Decoded
+          || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(body), page.Hash))
+        return [];
+      result.Add(new(page.Id, page.Order, page.Start, page.End, page.Stamp, body, page.Anchorable));
+    }
+    if (offset is null)
+      result.Reverse();
+    return result;
   }
 
-  private void Evict(SqliteTransaction transaction) {
+  private void Evict(SqliteTransaction transaction, long target) {
     const string victims = "SELECT id FROM (SELECT id, SUM(length(data)) OVER (ORDER BY accessed DESC, id DESC) AS total FROM packs) WHERE total > $budget";
-    Execute(transaction, $"UPDATE sources SET complete=0 WHERE (session,entry) IN (SELECT session,entry FROM blocks WHERE pack IN ({victims}))", budgetValue: budget);
-    Execute(transaction, $"DELETE FROM packs WHERE id IN ({victims})", budgetValue: budget);
+    Execute(transaction, $"UPDATE sources SET complete=0 WHERE (session,entry) IN (SELECT session,entry FROM blocks WHERE pack IN ({victims}))", budgetValue: target);
+    Execute(transaction, $"DELETE FROM packs WHERE id IN ({victims})", budgetValue: target);
   }
 
   private void DeleteEmptyPacks(SqliteTransaction transaction) =>
@@ -311,7 +410,12 @@ internal sealed class TranscriptCache : IDisposable {
   }
 
   public void Dispose() {
-    lock (gate)
-      connection.Dispose();
+    lock (gate) {
+      try {
+        connection.Dispose();
+      } finally {
+        ownership.Dispose();
+      }
+    }
   }
 }

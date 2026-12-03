@@ -151,6 +151,7 @@ export interface TranscriptWatch {
   readonly version: 4;
   readonly command: number;
   readonly session: string;
+  readonly root?: string;
   readonly requestId: string;
   readonly target: TranscriptTarget;
   readonly viewportHeight: number;
@@ -159,6 +160,7 @@ export interface TranscriptWatch {
   readonly openWork?: readonly string[];
   readonly retainedBoards?: readonly {
     readonly session: string;
+    readonly root?: string;
     readonly historyRevision: number;
     readonly ordinals: readonly number[];
   }[];

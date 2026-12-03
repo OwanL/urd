@@ -38,7 +38,6 @@ import {
 } from "../providers/models/ReasoningEfforts.ts";
 import type {
   TranscriptEntryDescriptor,
-  TranscriptEntryRef,
   TranscriptTailExtent,
   UserImage,
 } from "../sessions/transcript/Messages.ts";
@@ -53,12 +52,7 @@ import {
 import { useImageUploads } from "./user-images/useImageUploads.ts";
 import { UserQuestions } from "./ask-user/UserQuestions.tsx";
 import { BrowserViewer } from "./browser/BrowserViewer.tsx";
-import { useTranscript } from "../sessions/transcript/useTranscript.ts";
-import type {
-  TranscriptPosition,
-  TranscriptTarget,
-  TranscriptWindow,
-} from "../sessions/transcript/TranscriptProtocol.ts";
+import { useTranscriptPane } from "./transcript-viewport/useTranscriptPane.ts";
 import type { TranscriptViewportMode } from "../workspace/TranscriptViewportMode.ts";
 import "./chat.css";
 
@@ -176,8 +170,11 @@ export function Chat({
       commands.observeSnapshot(snapshot, knownWhenRead, readOrder),
     [commands],
   );
-  const live = useTranscript(transcriptViewport?.sync, sessionId);
-  const incoming = live?.staging ?? live?.ready ?? null;
+  const {
+    view: live,
+    incoming,
+    ...pane
+  } = useTranscriptPane(transcriptViewport?.sync, sessionId, staging, onTranscriptReady);
   const notice = transcriptViewport ? (live?.ready?.snapshotNotice ?? null) : legacyNotice;
   const legacy = useSessionSnapshot(
     client,
@@ -215,59 +212,6 @@ export function Chat({
   useLayoutEffect(() => {
     if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
   }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
-  const measured = useRef(new WeakSet<TranscriptWindow>());
-  const currentWindow = live?.current ? live.ready?.window : null;
-  useLayoutEffect(() => {
-    if (
-      staging &&
-      currentWindow &&
-      measured.current.has(currentWindow) &&
-      transcriptViewport?.sync.canApply(sessionId, currentWindow)
-    )
-      onTranscriptReady?.(sessionId);
-  }, [staging, currentWindow, transcriptViewport, onTranscriptReady, sessionId]);
-  const applyTranscript = useCallback(
-    (window: TranscriptWindow) => {
-      if (!transcriptViewport) return;
-      measured.current.add(window);
-      transcriptViewport.sync.apply(sessionId, window);
-      const after = transcriptViewport.sync.read(sessionId);
-      // A measured retained window can release the handoff without confirming its watch.
-      if (
-        staging &&
-        after.ready?.window === window &&
-        transcriptViewport.sync.canApply(sessionId, window)
-      )
-        onTranscriptReady?.(sessionId);
-    },
-    [transcriptViewport, sessionId, staging, onTranscriptReady],
-  );
-  const validateViewport = useCallback(
-    (window: TranscriptWindow) => transcriptViewport?.sync.canApply(sessionId, window) ?? true,
-    [transcriptViewport, sessionId],
-  );
-  const incompleteViewport = useCallback(
-    (window: TranscriptWindow) => transcriptViewport?.sync.failLayout(sessionId, window),
-    [transcriptViewport, sessionId],
-  );
-  const seekTranscript = useCallback(
-    (target: TranscriptTarget) => {
-      transcriptViewport?.sync.seek(sessionId, target);
-    },
-    [transcriptViewport, sessionId],
-  );
-  const toggleFold = useCallback(
-    (entry: TranscriptEntryRef, viewportOffset: number) => {
-      transcriptViewport?.sync.toggleFold(sessionId, entry, viewportOffset);
-    },
-    [transcriptViewport, sessionId],
-  );
-  const savePosition = useCallback(
-    (next: TranscriptPosition) => {
-      transcriptViewport?.sync.setPosition(sessionId, next);
-    },
-    [transcriptViewport, sessionId],
-  );
   const [localSubmission, setLocalSubmission] = useState<string | null>(null);
   const [paintedSubmission, setPaintedSubmission] = useState<string | null>(null);
   const ackMaySettle = localSubmission === paintedSubmission;
@@ -609,13 +553,7 @@ export function Chat({
               seekingLatest={live.seekingLatest}
               drafts={live.ready?.drafts}
               stagedDrafts={incoming?.drafts}
-              onSeek={seekTranscript}
-              onToggleFold={toggleFold}
-              onPositionChange={savePosition}
-              onApplied={applyTranscript}
-              appliedWindow={currentWindow}
-              validateViewport={validateViewport}
-              onIncomplete={incompleteViewport}
+              {...pane}
               responseStatusContext={statusContext}
               emptyState={renderEmptyState()}
               renderPrepass={renderPrepass()}

@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chromium, type Browser } from "playwright";
+import { createServer } from "vite";
+
+void test(
+  "managed and pasted images reserve space and decode on demand, including an oversized visible legacy image",
+  { timeout: 30_000 },
+  async (t) => {
+    const server = await createServer({
+      configFile: false,
+      server: { port: 0 },
+      appType: "custom",
+    });
+    let browser: Browser | undefined;
+    const releases = new Map<string, () => void>();
+    t.after(async () => {
+      for (const release of releases.values()) release();
+      await browser?.close();
+      await server.close();
+    });
+    server.middlewares.use((request, response, next) => {
+      if (request.url !== "/transcript-image-parity") return next();
+      response.setHeader("Content-Type", "text/html");
+      response.end(
+        '<!doctype html><div id="app"></div><script type="module" src="/tests/browser/TranscriptImageParityFixture.tsx"></script>',
+      );
+    });
+    await server.listen();
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
+    page.setDefaultTimeout(5_000);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(String(error)));
+    const images = await page.evaluate(() => {
+      function png(width: number, height: number) {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        return canvas.toDataURL("image/png").split(",")[1]!;
+      }
+      return { small: png(40, 20), large: png(3000, 2200) };
+    });
+    const requests: string[] = [];
+    let managedStarted!: () => void;
+    let pastedStarted!: () => void;
+    const managedRequest = new Promise<void>((resolve) => {
+      managedStarted = resolve;
+    });
+    const pastedRequest = new Promise<void>((resolve) => {
+      pastedStarted = resolve;
+    });
+    await page.route("**/api/sessions/session/**", async (route) => {
+      const url = new URL(route.request().url());
+      const name = url.pathname.includes("markdown-images")
+        ? "managed"
+        : url.pathname.split("/").at(-1)!;
+      requests.push(name);
+      if ((name === "managed" || name === "pasted") && !releases.has(name)) {
+        await new Promise<void>((resolve) => {
+          releases.set(name, resolve);
+          (name === "managed" ? managedStarted : pastedStarted)();
+        });
+      }
+      await route.fulfill({
+        contentType: "image/png",
+        body: Buffer.from(name === "legacy" ? images.large : images.small, "base64"),
+      });
+    });
+    await page.goto(`${server.resolvedUrls!.local[0]}transcript-image-parity`);
+    const root = page.locator("#viewport");
+    const hosts = page.locator(".stored-user-image");
+    await page.waitForFunction(() => document.querySelectorAll(".stored-user-image").length === 3);
+    // Put the managed target inside the root viewport instead of relying on its top edge.
+    await root.evaluate((element) => {
+      element.scrollTop = 100;
+    });
+    try {
+      await waitForRequest(managedRequest, "managed");
+    } catch (cause) {
+      const layout = await root.evaluate((element) => ({
+        scrollTop: element.scrollTop,
+        height: element.clientHeight,
+        images: [...element.querySelectorAll(".stored-user-image")].map((image) => ({
+          bounds: image.getBoundingClientRect().toJSON(),
+          html: image.outerHTML,
+        })),
+      }));
+      throw new Error(
+        `Managed image did not load: ${JSON.stringify({ errors, requests, layout })}`,
+        {
+          cause,
+        },
+      );
+    }
+    const managed = hosts.nth(0);
+    const pasted = hosts.nth(1);
+    const dimensions = async (host: typeof managed) =>
+      host.evaluate((element) => {
+        const { width, height } = element.getBoundingClientRect();
+        return [width, height] as const;
+      });
+    assert.deepEqual(await dimensions(managed), [40, 20]);
+    assert.deepEqual(await dimensions(pasted), [40, 20]);
+    assert.equal(await managed.locator("img").count(), 0);
+    assert.deepEqual(requests, ["managed"], "offscreen images must not be fetched");
+    releases.get("managed")!();
+    await managed.getByAltText("Managed").waitFor();
+    assert.deepEqual(await dimensions(managed), [40, 20]);
+
+    // Keep the second image mounted while removing the first observer target.
+    await page.getByRole("button", { name: "Unmount first image" }).click();
+    const survivor = hosts.nth(0);
+    await root.evaluate((element) => {
+      element.scrollTop = 800;
+    });
+    await waitForRequest(pastedRequest, "pasted");
+    assert.deepEqual(await dimensions(survivor), [40, 20]);
+    assert.equal(await survivor.locator("img").count(), 0);
+    releases.get("pasted")!();
+    await survivor.getByAltText("Pasted").waitFor();
+    assert.deepEqual(await dimensions(survivor), [40, 20]);
+
+    // It exceeds the shared decode budget: near is insufficient, but visible is allowed.
+    await root.evaluate((element) => {
+      element.scrollTop = 1100;
+    });
+    await page.waitForTimeout(200);
+    assert.equal(requests.includes("legacy"), false);
+    const largeHost = hosts.nth(1);
+    const before = await dimensions(largeHost);
+    assert.ok(before[0] > 0 && before[1] > 0);
+    await root.evaluate((element) => {
+      element.scrollTop = 1600;
+    });
+    await largeHost.getByAltText("Oversized legacy").waitFor();
+    const after = await dimensions(largeHost);
+    assert.deepEqual(after, before);
+    assert.ok(requests.includes("legacy"));
+  },
+);
+
+async function waitForRequest(request: Promise<void>, name: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timed out waiting for ${name} image request`)),
+          5_000,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

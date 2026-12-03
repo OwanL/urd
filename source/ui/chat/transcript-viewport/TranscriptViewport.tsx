@@ -27,6 +27,7 @@ import { MessageEditingContext } from "../message-editing/EditableMessage.tsx";
 import type { ResponseStatusContext } from "../prepass/PrepassRows.tsx";
 import type { RenderPrepass } from "../transcript/Transcript.tsx";
 import { ToolRowInteractionsProvider } from "../transcript/tool-calls/ToolRowInteractions.tsx";
+import { WorkDisclosure } from "../transcript/WorkDisclosure.tsx";
 import {
   anchorIndex,
   destinationFor,
@@ -71,7 +72,9 @@ export interface TranscriptViewportProps {
   children?: ComponentChildren;
   renderPrepass?: RenderPrepass | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
-  onToggleFold?: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
+  onToggleFold?:
+    | ((entry: TranscriptEntryRef, viewportOffset: number, reading?: TranscriptPosition) => void)
+    | undefined;
   drafts?: readonly ToolDraft[] | undefined;
   stagedDrafts?: readonly ToolDraft[] | undefined;
 }
@@ -157,12 +160,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const [layoutVersion, resize] = useState(0);
   const [positionChanged, setPositionChanged] = useState(0);
   const [slider, setSlider] = useState<number | null>(null);
+  const [pinnedWork, setPinnedWork] = useState<TranscriptItem | null>(null);
+  const workFocus = useRef<string | null>(null);
   const [seekingTail, setSeekingTail] = useState(false);
   const reading = useRef(position ?? followLatest);
   const incomingPosition = useRef(position);
   const programmatic = useRef<number | null>(null);
   const lastTop = useRef(0);
   const motion = useRef({ direction: null as Direction | null, through: 0 });
+  const scrollbarPointer = useRef<number | null>(null);
   const adjacent = useRef<{ window: TranscriptWindow; direction: Direction } | null>(null);
   const frame = useRef(0);
   const cancelOverscan = useRef<(() => void) | null>(null);
@@ -323,7 +329,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       paddingBottom,
     });
     if (measureTranscriptTiming)
-      markTranscript("stage-measure", { ...range, contentHeight, viewportHeight, need });
+      markTranscript("stage-measure", {
+        ...range,
+        count: proposed.items.length,
+        contentHeight,
+        viewportHeight,
+        point,
+        need,
+        incomplete,
+      });
     const elapsed = performance.now() - sliceStart.current;
     if (need) {
       const count = range.end - range.start;
@@ -561,6 +575,16 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         return;
       }
       const trim = trimRange(node, current.items, next, direction);
+      const selection = node.ownerDocument.getSelection();
+      if (
+        selection &&
+        !selection.isCollapsed &&
+        selection.rangeCount &&
+        node.contains(selection.anchorNode) &&
+        node.contains(selection.focusNode) &&
+        viewportWork(current.items, trim) > mountedWorkBudget
+      )
+        return;
       if (trim.start === range.start && trim.end === range.end) return;
       if (!reading.current.followsLatest)
         reading.current = remember(node, surface) ?? reading.current;
@@ -594,14 +618,81 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (direction) scheduleGrowth(scroll, committed, direction);
   }
 
+  const updatePinnedWork = useCallback(
+    (node: HTMLElement, surface: Surface) => {
+      const top = node.getBoundingClientRect().top;
+      const first = Array.from(node.querySelectorAll<HTMLElement>("[data-projected-index]")).find(
+        (element) => element.getBoundingClientRect().bottom > top,
+      );
+      const index = first ? Number(first.dataset.projectedIndex) : -1;
+      const item = surface.segment.items[index];
+      const fold = item?.row.fold;
+      const execution = item?.row.entry.entry.executionId;
+      const opener =
+        fold &&
+        surface.segment.items.find(
+          (candidate) =>
+            candidate.row.entryOrder === fold.firstOrder && candidate.block.kind === "workedFor",
+        );
+      const openerNode =
+        opener &&
+        node.querySelector<HTMLElement>(`[data-projected-block="${CSS.escape(opener.block.id)}"]`);
+      const pinned =
+        item &&
+        fold &&
+        item.row.entryOrder < fold.answerOrder &&
+        execution &&
+        surface.segment.window.openWork?.has(execution) &&
+        (!openerNode || openerNode.getBoundingClientRect().bottom <= top)
+          ? (opener ?? item)
+          : null;
+      if (pinnedWork?.row.entry.entry.executionId !== pinned?.row.entry.entry.executionId) {
+        const focused = document.activeElement as HTMLElement | null;
+        workFocus.current = focused?.dataset.workTrigger ?? null;
+      }
+      setPinnedWork((previous) => (previous === pinned ? previous : pinned));
+    },
+    [pinnedWork],
+  );
+
+  useLayoutEffect(() => {
+    if (scroll && committed && interactive) updatePinnedWork(scroll, committed);
+    else setPinnedWork(null);
+  }, [scroll, committed, interactive, layoutVersion, updatePinnedWork]);
+
+  useLayoutEffect(() => {
+    const execution = workFocus.current;
+    if (!execution) return;
+    const trigger = area.current?.querySelector<HTMLButtonElement>(
+      `[data-work-trigger="${CSS.escape(execution)}"]`,
+    );
+    if (trigger) {
+      workFocus.current = null;
+      trigger.focus({ preventScroll: true });
+    }
+  }, [pinnedWork, committed]);
+
+  useEffect(() => {
+    const release = (event: PointerEvent) => {
+      if (event.pointerId === scrollbarPointer.current) scrollbarPointer.current = null;
+    };
+    globalThis.addEventListener("pointerup", release);
+    globalThis.addEventListener("pointercancel", release);
+    return () => {
+      globalThis.removeEventListener("pointerup", release);
+      globalThis.removeEventListener("pointercancel", release);
+    };
+  }, []);
+
   function onScroll(node: HTMLDivElement, surface: Surface) {
     if (!interactive || appliedSurface.current?.segment.window !== surface.segment.window) return;
+    updatePinnedWork(node, surface);
     const top = node.scrollTop;
     if (programmatic.current !== null && Math.abs(top - programmatic.current) < 1) return;
     programmatic.current = null;
     const direction = top < lastTop.current ? "before" : "after";
     lastTop.current = top;
-    const user = performance.now() <= motion.current.through;
+    const user = scrollbarPointer.current !== null || performance.now() <= motion.current.through;
     if (user) {
       motion.current = { direction, through: performance.now() + 450 };
       const nearLatest = coversTail(surface) && node.scrollHeight - top - node.clientHeight <= 24;
@@ -695,8 +786,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             event.target === viewport &&
             event.pointerType === "mouse" &&
             viewport.getBoundingClientRect().right - event.clientX <= 18
-          )
+          ) {
+            scrollbarPointer.current = event.pointerId;
             intent(null);
+          }
         }}
         onKeyDown={(event) => {
           if (
@@ -738,7 +831,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                 client={client}
                 sessionId={sessionId}
                 viewport={surface.viewport}
-                onToggleFold={props.onToggleFold}
+                onToggleFold={props.onToggleFold && toggleInlineWork}
+                pinnedWork={!pending ? pinnedWork?.row.entry.entry.executionId : undefined}
                 responseStatusContext={props.responseStatusContext}
               />
             </MessageEditingContext.Provider>
@@ -758,12 +852,39 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     );
   }
 
+  function toggleInlineWork(entry: TranscriptEntryRef, offset: number) {
+    // Seek from the top of the visible conversation, not from a disclosure below it.
+    // The new window spends its bounded lookahead after the seek anchor.
+    const position = offset > 0 && scroll && committed ? remember(scroll, committed) : null;
+    props.onToggleFold?.(entry, offset, position ?? undefined);
+  }
+
   return (
     <>
       {active && props.notice}
       <div class="transcript-area projected-transcript-area" ref={area}>
         {[committed && renderSurface(committed, false), staging && renderSurface(staging, true)]}
         {!committed && !staging && props.children}
+        {interactive && pinnedWork?.row.fold && props.onToggleFold && (
+          <div class="projected-pinned-work">
+            <WorkDisclosure
+              work={{
+                executionId: pinnedWork.row.entry.entry.executionId,
+                firstEntry: pinnedWork.row.entry.entry,
+                first: true,
+                workingMs: pinnedWork.row.fold.workingMs,
+              }}
+              open
+              onToggle={(_, trigger) => {
+                workFocus.current = pinnedWork.row.entry.entry.executionId;
+                props.onToggleFold?.(
+                  pinnedWork.row.entry.entry,
+                  trigger.getBoundingClientRect().top - (scroll?.getBoundingClientRect().top ?? 0),
+                );
+              }}
+            />
+          </div>
+        )}
         {bounded && interactive && (
           <input
             class="projected-history-index"
@@ -897,6 +1018,15 @@ function trimRange(
   if (viewportWork(items, range) <= mountedWorkBudget) return range;
   const viewport = node.getBoundingClientRect();
   const focused = node.ownerDocument.activeElement;
+  const selection = node.ownerDocument.getSelection();
+  const selected =
+    selection &&
+    !selection.isCollapsed &&
+    selection.rangeCount &&
+    node.contains(selection.anchorNode) &&
+    node.contains(selection.focusNode)
+      ? selection.getRangeAt(0)
+      : null;
   let { start, end } = range;
   const rows = rowsIn(node);
   if (grow === "before") rows.reverse();
@@ -904,6 +1034,7 @@ function trimRange(
     const rect = row.getBoundingClientRect();
     if (
       row.contains(focused) ||
+      selected?.intersectsNode(row) ||
       (grow === "before"
         ? rect.top < viewport.bottom + edgeMargin
         : rect.bottom > viewport.top - edgeMargin)

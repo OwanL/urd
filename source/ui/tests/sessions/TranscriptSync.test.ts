@@ -126,6 +126,27 @@ void test("v4 repeated fold changes supersede a pending watch of the same anchor
   }
 });
 
+void test("folding below the reading point preserves the preceding anchor", () => {
+  const { sync, watch } = fixture();
+  const turn = { executionId: "turn", historyRevision: 0 };
+  const entry = { ...turn, entryId: "tool", kind: "tool" } as const;
+  const target = {
+    kind: "anchor",
+    entry: { ...turn, entryId: "user", kind: "user" },
+    utf8Offset: 8,
+  } as const;
+  const reading = { target, viewportOffset: -4, followsLatest: false };
+  try {
+    sync.select("chat", "stream");
+    sync.toggleFold("chat", entry, 75, reading);
+    assert.deepEqual(watch().target, target);
+    assert.deepEqual(watch().openWork, [entry.executionId]);
+    assert.deepEqual(sync.read("chat").position, reading);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 void test("v4 preserves a detached reading point across revision changes", () => {
   const { sync, frame, watch } = fixture();
   const anchor = {
@@ -297,6 +318,42 @@ void test("v4 revisits a last-known board and atomically confirms exact multipar
     assert.equal(sync.read("first").ready?.window, retained, "unchanged layout needs no restaging");
     assert.equal(sync.read("first").staging, null);
     assert.equal(sync.read("first").current, true);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("an explicit jump to latest measures its position even with the same blocks", () => {
+  const { sync, frame, watch, apply } = fixture();
+  const block = body(1);
+  try {
+    sync.select("chat", "stream");
+    sync.receive("transcriptSnapshot", board(frame(1), block), 100);
+    apply("chat");
+    const before = sync.read("chat").ready?.window;
+    assert.ok(before);
+
+    sync.setPosition(
+      "chat",
+      {
+        target: { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 },
+        viewportOffset: 40,
+        followsLatest: false,
+      },
+      false,
+    );
+    sync.seek("chat", { kind: "tail" });
+    assert.equal(watch().target.kind, "tail");
+    sync.receive("transcriptSnapshot", board(frame(1), version(block)), 100);
+    const staged = sync.read("chat").staging?.window;
+    assert.ok(staged);
+    assert.notEqual(staged, before);
+    assert.equal(staged.blocks[0], before.blocks[0]);
+    assert.equal(sync.read("chat").seekingLatest, true);
+
+    apply("chat");
+    assert.equal(sync.read("chat").seekingLatest, false);
+    assert.equal(sync.read("chat").position, followLatest);
   } finally {
     sync.select(null, null);
   }

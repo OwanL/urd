@@ -59,10 +59,10 @@ export function mountedEditorOrder(
   target: TranscriptEntryRef | undefined,
 ): number | undefined {
   if (target?.kind !== "user") return undefined;
-  return items.find(({ row, first }) => {
+  return items.find(({ row, block }) => {
     const entry = row.entry.entry;
     return (
-      first &&
+      block.kind !== "workedFor" &&
       !row.entry.agentQuestion &&
       entry.kind === "user" &&
       entry.entryId === target.entryId &&

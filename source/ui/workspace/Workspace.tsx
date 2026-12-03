@@ -39,7 +39,7 @@ import { WorkspaceTabSync, type WorkspaceTabView } from "./WorkspaceTabSync.ts";
 import { useSessionEvents } from "./useSessionEvents.ts";
 import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { useWorkspaceRetention } from "./useWorkspaceRetention.ts";
-import { useTranscriptHandoff } from "./useTranscriptHandoff.ts";
+import { conversationId, useTranscriptHandoff, type Conversation } from "./useTranscriptHandoff.ts";
 import { TranscriptHandoffStatus } from "./TranscriptHandoffStatus.tsx";
 import { followLatest } from "../sessions/transcript/TranscriptPosition.ts";
 import type { TranscriptViewportMode } from "./TranscriptViewportMode.ts";
@@ -59,6 +59,7 @@ const loadSubagents = (rootId: string, signal: AbortSignal) =>
 const preferencesClient = new PreferencesClient(new URL(window.location.href));
 const storageKey = "urd.workspace.v1";
 const noTabs: readonly string[] = [];
+const rootPath: readonly SubagentLink[] = [];
 const storageRetryLabels = { read: "Retry read", write: "Retry save", cleanup: "Retry cleanup" };
 
 function TranscriptChatStack({ children }: { children: ComponentChildren }) {
@@ -228,16 +229,28 @@ export function Workspace({
     metricsCandidates,
     onTranscript,
   );
+  const [inspection, setInspection] = useState<Conversation | null>(null);
+  const destination = useMemo(
+    () =>
+      activeId === null
+        ? null
+        : transcriptViewport && inspection?.rootId === activeId
+          ? inspection
+          : { rootId: activeId, path: rootPath },
+    [activeId, inspection, transcriptViewport],
+  );
   const transcriptPaused = events.connectionState === "paused";
   const handoff = useTranscriptHandoff(
     transcriptViewport?.sync,
-    activeId,
+    destination,
     openTabs,
     transcriptPaused ? null : events.streamId,
     transcriptPaused,
     events.registered,
   );
-  const shownActiveId = handoff.visible;
+  const shownActiveId = handoff.visible?.rootId ?? null;
+  const visibleSession = conversationId(handoff.visible);
+  const stagingSession = conversationId(handoff.staging);
   const ChatStack = transcriptViewport ? TranscriptChatStack : Fragment;
   const { visibleTabs, workingTabs } = projectWorkspaceTabs(
     openTabs,
@@ -251,18 +264,23 @@ export function Workspace({
     if (tabsReady && selectedId && isSnoozed(selectedId)) selectAfterTabDisappears(selectedId);
     recordVisibleStrip(visibleTabs);
   }, [isSnoozed, recordVisibleStrip, selectAfterTabDisappears, selectedId, tabsReady, visibleTabs]);
-  const [inspection, setInspection] = useState<{
-    rootId: string;
-    path: readonly SubagentLink[];
-  } | null>(null);
-  const inspected = inspection?.rootId === shownActiveId ? inspection : null;
+  const inspected = transcriptViewport
+    ? handoff.visible?.path.length
+      ? handoff.visible
+      : null
+    : inspection?.rootId === shownActiveId
+      ? inspection
+      : null;
+  const stagingChild = handoff.staging?.path.length ? handoff.staging : null;
+  const stagingPrimary = stagingChild ? null : stagingSession;
   const inspect = (rootId: string, path: readonly SubagentLink[]) => {
     if (isClosed(rootId) || isClosing(rootId) || isSnoozed(rootId)) return;
     navigation.open(rootId);
     // Only start ahead of the effect for known visible tabs; the effect handles
     // navigation that must first reconcile tab membership.
-    if (openTabs.includes(rootId) && access.read().activeId === rootId) handoff.begin(rootId);
-    setInspection(path.length ? { rootId, path } : null);
+    const next = { rootId, path };
+    if (openTabs.includes(rootId) && access.read().activeId === rootId) handoff.begin(next);
+    setInspection(path.length ? next : null);
   };
   useEffect(() => {
     if (inspection && !openTabs.includes(inspection.rootId) && !closing.has(inspection.rootId))
@@ -279,15 +297,13 @@ export function Workspace({
     });
   }, []);
   const retained = useWorkspaceRetention(
-    shownActiveId,
+    transcriptViewport && inspected ? null : shownActiveId,
     openTabs,
     transcriptViewport ? null : (transcript?.retainedTabs ?? null),
     uploading,
   );
   const shown =
-    handoff.staging && !retained.includes(handoff.staging)
-      ? [...retained, handoff.staging]
-      : retained;
+    stagingPrimary && !retained.includes(stagingPrimary) ? [...retained, stagingPrimary] : retained;
   useEffect(() => {
     for (const id of readingPositions.current.keys())
       if (isClosed(id)) readingPositions.current.delete(id);
@@ -452,8 +468,8 @@ export function Workspace({
       )}
       <TranscriptHandoffStatus
         sync={transcriptViewport?.sync}
-        staging={handoff.staging}
-        visible={handoff.visible}
+        staging={stagingSession}
+        visible={visibleSession}
       />
       {tabView?.error && (
         <div class="workspace-error" role="alert">
@@ -502,7 +518,7 @@ export function Workspace({
           onSetUpProvider={() => openSettings("providers")}
         />
       )}
-      {inspected && (
+      {!transcriptViewport && inspected && (
         <SubagentView
           key={inspected.path.at(-1)!.id}
           rootId={inspected.rootId}
@@ -522,11 +538,32 @@ export function Workspace({
         }}
       >
         <ChatStack>
+          {transcriptViewport &&
+            [inspected, stagingChild].map((child) => {
+              if (!child) return null;
+              const id = conversationId(child)!;
+              return (
+                <SubagentView
+                  key={id}
+                  client={sessions}
+                  path={child.path}
+                  rootId={child.rootId}
+                  rootTitle={chats[child.rootId]?.title || "Chat"}
+                  connected={connected}
+                  questionsNotice={events.questionNotices[child.rootId] ?? "none"}
+                  onNavigate={(path) => inspect(child.rootId, path)}
+                  transcriptViewport={transcriptViewport}
+                  active={id === visibleSession}
+                  staging={id === stagingSession}
+                  onTranscriptReady={handoff.reveal}
+                />
+              );
+            })}
           {shown.length ? (
             shown.map((id) => (
               <WorkspaceChatPane
                 key={id}
-                waitForWindow={shownActiveId !== null && id === handoff.staging}
+                waitForWindow={shownActiveId !== null && id === stagingPrimary}
                 client={sessions}
                 providerClient={providers}
                 sessionId={id}
@@ -534,14 +571,14 @@ export function Workspace({
                 defaultSelection={defaultSelection}
                 active={id === shownActiveId && !inspected}
                 transcriptViewport={transcriptViewport}
-                staging={id === handoff.staging}
-                held={id === shownActiveId && handoff.staging !== null}
+                staging={id === stagingPrimary}
+                held={id === shownActiveId && stagingSession !== null}
                 transcriptPaused={transcriptPaused}
                 onTranscriptReady={handoff.reveal}
                 onTranscriptSend={(session) => {
                   // Selection is intent. A journaled Send belongs to the composer that dispatched it.
                   if (!transcriptViewport) return;
-                  if (session !== access.read().activeId) {
+                  if (session !== conversationId(destination)) {
                     transcriptViewport.sync.setPosition(session, followLatest);
                     inspect(session, []);
                   } else transcriptViewport.sync.seek(session, { kind: "tail" });
@@ -600,7 +637,7 @@ export function Workspace({
                 }}
               />
             ))
-          ) : showingNewChat ? null : (
+          ) : showingNewChat || inspected ? null : (
             <div class="empty-workspace" />
           )}
         </ChatStack>

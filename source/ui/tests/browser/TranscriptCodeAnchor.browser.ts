@@ -30,22 +30,13 @@ void test(
     const port = page.locator(transcriptPort);
     await port.hover();
     // Detach from the tail with real user input before positioning at the loaded edge.
+    const initialPort = await port.elementHandle();
+    assert.ok(initialPort);
     await page.mouse.wheel(0, -80);
     await page.getByRole("button", { name: "Jump to latest" }).waitFor();
-    await page.waitForFunction(
-      (selector) => (document.querySelector<HTMLElement>(selector)?.scrollTop ?? 0) > 1,
-      transcriptPort,
-    );
-    await port.evaluate((node: HTMLElement) => {
-      node.scrollTop = 1;
-    });
-    // Let the programmatic scroll event settle; the next pixel is a real wheel scroll.
-    await page.evaluate(
-      () =>
-        new Promise<void>((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => done())),
-        ),
-    );
+    // Detaching starts a new watch, whose measured pane replaces the tail pane.
+    await page.waitForFunction((node) => !node.isConnected, initialPort);
+    await port.hover();
     await page.evaluate((selector) => {
       const viewport = document.querySelector<HTMLElement>(selector)!;
       viewport.addEventListener(
@@ -66,7 +57,7 @@ void test(
         { once: true },
       );
     }, transcriptPort);
-    await page.mouse.wheel(0, -1);
+    await page.mouse.wheel(0, -100000);
     await page.waitForFunction(() => Boolean(document.documentElement.dataset.codeAnchor));
     const anchor = JSON.parse((await page.locator("html").getAttribute("data-code-anchor"))!) as {
       number: number;

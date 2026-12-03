@@ -11,7 +11,7 @@ import {
   encodeWorkspace,
 } from "../../workspace/WorkspaceState.ts";
 import { deferred } from "../providers/settings/ProviderSettingsFixtures.ts";
-import { selection, sessionId } from "../workspace/WorkspaceCommandsFixture.ts";
+import { selection, sessionId, snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
 
 void test("Copilot chat and bucket pickers show only sendable efforts without rewriting old choices", async (t) => {
   const savedProvidersRead = deferred<void>();
@@ -31,7 +31,7 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
     if (request.url !== "/copilot-reasoning-test") return next();
     response.setHeader("Content-Type", "text/html");
     response.end(
-      '<!doctype html><script type="module" src="/tests/browser/CopilotReasoningFixture.tsx"></script>',
+      '<!doctype html><script type="module" src="/tests/browser/IdleWorkspaceFixture.tsx"></script>',
     );
   });
   await server.listen();
@@ -130,6 +130,16 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
         return route.fulfill({ json: { revision: 0, tabs: workspace.tabs, pinnedCount: 0 } });
       case "/api/sessions":
         return route.fulfill({ json: { sessionIds: workspace.tabs, nextCursor: null } });
+      case `/api/sessions/${sessionId}/snapshot`:
+        return route.fulfill({ json: snapshot({ latestLlmSelection: stale }) });
+      case `/api/sessions/${frozenId}/snapshot`:
+        return route.fulfill({
+          json: snapshot({
+            sessionId: frozenId,
+            title: "Old protocol",
+            latestLlmSelection: frozen,
+          }),
+        });
       case "/api/sessions/snoozed":
         return route.fulfill({ json: { now: catalog.refreshedAt, sessions: [] } });
       case "/api/providers/model-reference":
@@ -218,6 +228,7 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
   assert.equal(await effort.textContent(), "High");
 
   await page.getByRole("tab", { name: "Old protocol" }).click();
+  await composer.getByRole("button", { name: "Model: Responses First" }).waitFor();
   assert.equal(
     await effort.count(),
     0,

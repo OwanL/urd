@@ -124,18 +124,6 @@ for (const ending of ["continue", "stop"] as const) {
           });
         case `/api/sessions/${sessionId}/snapshot`:
           return route.fulfill({ json: current });
-        case `/api/sessions/${sessionId}/history`:
-          return route.fulfill({
-            json: {
-              sessionId,
-              historyRevision: 7,
-              entries: [],
-              toolLabels: {},
-              settlements: [],
-              hasBefore: false,
-              hasAfter: false,
-            },
-          });
         case `/api/sessions/${sessionId}/user-questions`:
         case `/api/sessions/${sessionId}/subagents/live`:
           return route.fulfill({ json: [] });

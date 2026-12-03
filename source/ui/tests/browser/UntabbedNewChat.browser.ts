@@ -14,7 +14,7 @@ void test("new chat stays local until an accepted first message, including while
     if (request.url !== "/new-chat-test") return next();
     response.setHeader("Content-Type", "text/html");
     response.end(
-      '<!doctype html><script type="module" src="/tests/browser/RemovedProviderFixture.tsx"></script>',
+      '<!doctype html><script type="module" src="/tests/browser/IdleWorkspaceFixture.tsx"></script>',
     );
   });
   await server.listen();
@@ -101,18 +101,6 @@ void test("new chat stays local until an accepted first message, including while
       if (operation === "snapshot")
         return route.fulfill({
           json: snapshot({ sessionId: id, title: id === sessionId ? "Existing chat" : null }),
-        });
-      if (operation === "history")
-        return route.fulfill({
-          json: {
-            sessionId: id,
-            historyRevision: 7,
-            entries: [],
-            toolLabels: {},
-            settlements: [],
-            hasBefore: false,
-            hasAfter: false,
-          },
         });
       if (operation === "user-questions" || operation === "subagents/live")
         return route.fulfill({ json: [] });

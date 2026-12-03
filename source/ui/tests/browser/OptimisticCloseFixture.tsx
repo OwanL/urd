@@ -1,8 +1,8 @@
 import { render } from "preact";
 import { ProviderClient } from "../../providers/ProviderClient.ts";
-import type { TranscriptHistoryPage } from "../../sessions/transcript/Messages.ts";
 import { Workspace } from "../../workspace/Workspace.tsx";
 import { sessionId, snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
+import { FixtureTranscript } from "./FixtureTranscript.ts";
 import "../../base.css";
 
 const otherId = "10000000-0000-0000-0000-000000000002";
@@ -39,6 +39,9 @@ function send(event: string, data: object) {
 }
 
 const fetchFromServer = window.fetch.bind(window);
+const transcript = new FixtureTranscript(send, (id) =>
+  Promise.resolve(sessions.has(id) ? snapshot({ sessionId: id, title: sessions.get(id)! }) : null),
+);
 window.fetch = async (input, init) => {
   const path = new URL(String(input), location.href).pathname;
   if (path === "/api/events") {
@@ -50,6 +53,7 @@ window.fetch = async (input, init) => {
     });
     return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
   }
+  if (path === "/api/events/fixture/transcript") return transcript.register(init?.body);
   if (path === "/api/events/fixture") {
     const { open } = JSON.parse(String(init?.body)) as { open: string[] };
     for (const id of open)
@@ -104,7 +108,7 @@ window.fetch = async (input, init) => {
     return Response.json({ now: new Date().toISOString(), sessions: [] });
   if (path === "/api/providers") return Response.json([]);
   if (path === "/api/preferences") return Response.json(null);
-  const session = /^\/api\/sessions\/([^/]+)\/(close|snapshot|history|user-questions)$/.exec(path);
+  const session = /^\/api\/sessions\/([^/]+)\/(close|snapshot|user-questions)$/.exec(path);
   if (session) {
     const id = session[1]!;
     const operation = session[2];
@@ -128,16 +132,6 @@ window.fetch = async (input, init) => {
       return response;
     }
     if (operation === "snapshot") return Response.json(snapshot({ sessionId: id, title }));
-    if (operation === "history")
-      return Response.json({
-        sessionId: id,
-        historyRevision: snapshot().historyRevision,
-        entries: [],
-        toolLabels: {},
-        hasBefore: false,
-        hasAfter: false,
-        settlements: [],
-      } satisfies TranscriptHistoryPage);
     return Response.json([]);
   }
   return fetchFromServer(input, init);

@@ -269,7 +269,7 @@ for (const { name, ids, active, expected, removal } of [
 }
 
 void test(
-  "unpinning a busy tab waits for its first working metrics push",
+  "unpinning a busy tab exposes it before its first working metrics push",
   { timeout: 20_000 },
   async (t) => {
     const background = chatId(2);
@@ -290,17 +290,55 @@ void test(
     assert.deepEqual(view.metrics, [background]);
     await tab(page, background).waitFor({ state: "detached" });
     const trigger = page.getByRole("button", { name: "Working sessions" });
-    assert.equal(await trigger.count(), 0);
-
-    host.pushMetrics(background, 4.56);
     await trigger.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Working sessions" });
+    const row = dialog.getByRole("button", { name: /Chat 2/ });
+    await row.waitFor();
+    assert.equal(await row.locator(".working-session-metrics").textContent(), "Running");
+    host.pushMetrics(background, 4.56);
     await dialog
       .getByRole("button", { name: /Chat 2/ })
       .getByText("$4.56", { exact: true })
       .waitFor();
   },
 );
+
+void test("pending working rows are navigable", { timeout: 20_000 }, async (t) => {
+  const background = chatId(2);
+  const host = await startMembershipHost(t, [readingId, background]);
+  host.holdMetrics(background);
+  const { page, url } = await host.view(readingId);
+  await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
+  host.status(background, "running");
+  await page.getByRole("button", { name: "Working sessions" }).press("Enter");
+  await page
+    .getByRole("dialog", { name: "Working sessions" })
+    .getByRole("button", { name: /Chat 2/ })
+    .press("Enter");
+  await tab(page, background).waitFor();
+  assert.equal(await tab(page, background).getAttribute("aria-selected"), "true");
+});
+
+void test("working time ticks after delayed metrics arrive", { timeout: 20_000 }, async (t) => {
+  const background = chatId(2);
+  const host = await startMembershipHost(t, [readingId, background]);
+  host.holdMetrics(background);
+  const { page, url } = await host.view(readingId);
+  await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
+  host.status(background, "running");
+  const trigger = page.getByRole("button", { name: "Working sessions" });
+  await trigger.press("Enter");
+  const row = page
+    .getByRole("dialog", { name: "Working sessions" })
+    .getByRole("button", { name: /Chat 2/ });
+  await row.waitFor();
+  host.pushMetrics(background, 1.23, new Date(Date.now() - 58_000).toISOString());
+  await row.getByLabel("Working time: 1m").waitFor();
+  await row.getByLabel("Working time: 2m").waitFor({ timeout: 5_000 });
+  await row.press("Enter");
+  await tab(page, background).waitFor();
+  assert.equal(await tab(page, background).getAttribute("aria-selected"), "true");
+});
 
 void test(
   "working sessions move between the strip and a keyboard-accessible menu without stealing focus",
@@ -328,12 +366,27 @@ void test(
     assert.equal(await tab(page, ids[0]!).count(), 1, "active work stays in the strip");
     assert.equal(await tab(page, ids[4]!).count(), 1, "pinned work stays in the strip");
     assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
-    assert.equal(await trigger.count(), 0, "busy statuses alone do not expose unseeded rows");
+    await trigger.press("Enter");
+    const initialDialog = page.getByRole("dialog", { name: "Working sessions" });
+    assert.equal(await initialDialog.getByRole("button").count(), 3);
+    for (const [number, status] of [
+      [2, "Running"],
+      [3, "Waiting for tools"],
+      [4, "Compacting"],
+    ] as const)
+      assert.equal(
+        await initialDialog
+          .getByRole("button", { name: new RegExp(`Chat ${number}`) })
+          .locator(".working-session-metrics")
+          .textContent(),
+        status,
+      );
+    await page.keyboard.press("Escape");
     for (const id of ids.slice(1, 3)) host.pushMetrics(id, 1.23);
     host.status(ids[4]!, "running", true);
     // This later SSE status confirms both seeds crossed the stream.
     await tab(page, ids[4]!).locator(".tab-question-marker").waitFor();
-    assert.equal(await trigger.count(), 0, "the initial menu waits for the full known set");
+    await trigger.waitFor();
     host.pushMetrics(ids[3]!, 1.23);
     await trigger.waitFor();
     const dropdownReads: string[] = [];
@@ -378,10 +431,11 @@ void test(
     assert.equal(await dialog.getByRole("button").count(), 3);
     const firstRender = await page.locator("html").getAttribute("data-first-metrics");
     assert.ok(firstRender);
-    assert.deepEqual(
-      JSON.parse(firstRender),
-      Array.from({ length: 3 }, () => "1m$1.232k/100k"),
-    );
+    assert.deepEqual(JSON.parse(firstRender), [
+      "Running1m$1.232k/100k",
+      "Waiting for tools1m$1.232k/100k",
+      "Compacting1m$1.232k/100k",
+    ]);
     const duration = Number(await page.locator("html").getAttribute("data-metrics-render-ms"));
     t.diagnostic(
       `Three warm rows contained all values on first render (${duration.toFixed(1)} ms from keydown); metrics reads were blocked.`,
@@ -419,7 +473,7 @@ void test(
     await trigger.press("Enter");
     await dialog.waitFor();
     const pendingRow = dialog.getByRole("button", { name: /Chat 3/ });
-    assert.equal(await pendingRow.count(), 0, "deselected busy tab waits for its new seed");
+    await pendingRow.waitFor();
     host.pushMetrics(ids[2]!, 3.45);
     await pendingRow.getByText("$3.45", { exact: true }).waitFor();
     await page.keyboard.press("Escape");

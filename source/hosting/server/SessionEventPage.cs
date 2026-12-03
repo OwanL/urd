@@ -86,6 +86,7 @@ internal sealed class SessionEventPage : IDisposable {
               queue.Enqueue(metricsReplay);
             continue;
           }
+          registration.Initializing = true;
           refresh.Add((session, registration));
         }
       }
@@ -100,6 +101,15 @@ internal sealed class SessionEventPage : IDisposable {
           IDisposable subscription = await session.SubscribeAsync(registration.Notify, registration.Watched,
               snapshotHints: registration.MetricsCandidate, cancellation);
           registration.Attach(subscription);
+        }
+        lock (gate) {
+          if (disposed || queue.IsClosed)
+            return;
+          // The initial status callbacks are synchronous with SubscribeAsync. Register their
+          // current qualifying interests together after queuing status, without waiting for data.
+          foreach (var (_, registration) in refresh)
+            registration.Initializing = false;
+          StartMetrics(refresh.Select(item => item.Registration).Where(NeedsMetrics).ToArray());
         }
       } catch {
         Dispose();
@@ -176,22 +186,39 @@ internal sealed class SessionEventPage : IDisposable {
   }
 
   private void UpdateMetricsSubscription(Registration registration, string status, bool pendingQuestion) {
-    if (metricsPublisher is null || !registration.MetricsCandidate || registration.Primary is not { } primary)
+    if (metricsPublisher is null || !registration.MetricsCandidate)
       return;
-    if (pendingQuestion || status is not ("running" or "waiting" or "compacting")) {
+    registration.MetricsEligible = !pendingQuestion && status is ("running" or "waiting" or "compacting");
+    if (!registration.MetricsEligible) {
       registration.StopMetrics();
       queue.RemoveMetrics(registration.Session);
-      return;
+    } else if (NeedsMetrics(registration)) {
+      StartMetrics([registration]);
     }
-    if (registration.MetricsSubscription is not null)
-      return;
+  }
 
-    var subscription = new object();
-    registration.MetricsToken = subscription;
-    registration.MetricsSubscription = metricsPublisher.Subscribe(primary,
-        update => PublishMetrics(registration, subscription, update), out SessionMetricsUpdate? replay);
-    if (replay is not null)
-      PublishMetrics(registration, subscription, replay);
+  private static bool NeedsMetrics(Registration registration) => registration.MetricsEligible
+      && !registration.Initializing && registration.Primary is not null && registration.MetricsSubscription is null;
+
+  // Caller holds the page gate. Tokens reject callbacks from interests removed while a read was in flight.
+  private void StartMetrics(Registration[] starting) {
+    if (starting.Length == 0)
+      return;
+    var interests = new (PrimarySession, Action<SessionMetricsUpdate>)[starting.Length];
+    for (int index = 0; index < starting.Length; index++) {
+      Registration registration = starting[index];
+      var token = new object();
+      registration.MetricsToken = token;
+      interests[index] = (registration.Primary!, update => PublishMetrics(registration, token, update));
+    }
+    var subscriptions = metricsPublisher!.SubscribeBatch(interests);
+    for (int index = 0; index < starting.Length; index++) {
+      Registration registration = starting[index];
+      var (subscription, replay) = subscriptions[index];
+      registration.MetricsSubscription = subscription;
+      if (replay is not null)
+        PublishMetrics(registration, registration.MetricsToken!, replay);
+    }
   }
 
   private void PublishMetrics(Registration registration, object subscription, SessionMetricsUpdate update) {
@@ -214,6 +241,8 @@ internal sealed class SessionEventPage : IDisposable {
     internal bool Watched { get; } = watched;
     internal bool MetricsCandidate { get; } = metricsCandidate;
     internal PrimarySession? Primary { get; } = primary;
+    internal bool Initializing { get; set; }
+    internal bool MetricsEligible { get; set; }
     internal object? MetricsToken { get; set; }
     internal IDisposable? MetricsSubscription { get; set; }
     internal SessionSseEvent? LatestMetrics { get; set; }

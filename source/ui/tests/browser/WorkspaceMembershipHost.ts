@@ -270,13 +270,13 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     );
   }
 
-  function metricsFrame(session: string, costUsd: number) {
+  function metricsFrame(session: string, costUsd: number, startedAt: string | null = null) {
     return sse("session-metrics", {
       session,
       boot,
       metrics: {
         admissionFenced: false,
-        workingTime: { completedMilliseconds: 60_000, startedAt: null, hasUnknownDuration: false },
+        workingTime: { completedMilliseconds: 60_000, startedAt, hasUnknownDuration: false },
         contextUsage: { usedTokens: 2_000, source: "measured" },
         contextWindow: 100_000,
       },
@@ -309,10 +309,10 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     holdMetrics(id: string) {
       heldMetrics.add(id);
     },
-    pushMetrics(id: string, costUsd: number) {
+    pushMetrics(id: string, costUsd: number, startedAt: string | null = null) {
       heldMetrics.delete(id);
       for (const view of views.values())
-        if (view.metrics.includes(id)) view.stream?.write(metricsFrame(id, costUsd));
+        if (view.metrics.includes(id)) view.stream?.write(metricsFrame(id, costUsd, startedAt));
     },
     disconnect(view: View) {
       view.holdConnection = true;

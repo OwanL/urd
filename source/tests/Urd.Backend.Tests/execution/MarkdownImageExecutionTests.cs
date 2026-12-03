@@ -29,6 +29,7 @@ public sealed class MarkdownImageExecutionTests {
     await File.WriteAllBytesAsync(Path.Combine(directory, "screen.png"), png);
     await File.WriteAllBytesAsync(Path.Combine(directory, "code.png"), png);
 
+    await using var projection = fixture.Store.OpenTranscriptProjection();
     Guid executionId = await fixture.StartExecutionAsync("Show the screenshot");
     try {
       MessageRef message = await WaitForOpenTextAsync(first);
@@ -39,6 +40,11 @@ public sealed class MarkdownImageExecutionTests {
       var image = Assert.IsType<DataContent>(await ReadImageAsync(message, "screen.png"));
       Assert.Equal("image/png", image.MediaType);
       Assert.Equal(png, image.Data.ToArray());
+      Assert.Equal(1L, fixture.Database.Scalar("SELECT width FROM markdown_images;")); // raw-sql: capture stores probed dimensions
+      Assert.Equal(1L, fixture.Database.Scalar("SELECT height FROM markdown_images;")); // raw-sql: capture stores probed dimensions
+      var window = await projection.ReadAsync(fixture.Session.Id, message.HistoryRevision);
+      var managed = Assert.Single(Assert.Single(window.Rows, row => row.Entry.Entry.EntryId == message.MessageId).ManagedImages);
+      Assert.Equal((png.Length, (int?)1, (int?)1), (managed.ByteLength, managed.Width, managed.Height));
       Assert.Null(await ReadImageAsync(message, "code.png"));
       Assert.Null(await ReadImageAsync(message, "later.png"));
 

@@ -5,7 +5,8 @@ namespace Urd.Core.MarkdownRendering;
 // not this index. IDs/cursors must never be persisted as source anchors.
 public enum MarkdownElementKind {
   Document = 0, Paragraph = 1, Heading = 2, Quote = 3, List = 4, Item = 5, Code = 6, CodeLine = 7,
-  Table = 8, Row = 9, Cell = 10, Emphasis = 11, Strong = 12, InlineCode = 13, Link = 14, ThematicBreak = 15, Image = 16
+  Table = 8, Row = 9, Cell = 10, Emphasis = 11, Strong = 12, InlineCode = 13, Link = 14, ThematicBreak = 15, Image = 16,
+  Html = 17
 }
 
 public enum MarkdownTextKind { Text = 0, Literal = 1, Code = 2, SoftBreak = 3, HardBreak = 4, ThematicBreak = 5 }
@@ -50,6 +51,9 @@ public sealed record MarkdownContextPage(
 public sealed record MarkdownContextDescriptorPage(
     Guid Generation, int From, int Next, bool HasMore,
     IReadOnlyList<MarkdownRenderContext> Contexts);
+
+internal sealed record MarkdownRenderData(
+    int SourceUtf8Bytes, MarkdownTextPiece[] Pieces, MarkdownRenderContext[] Contexts, MarkdownValueFragment[] Values);
 
 internal sealed record MarkdownPageLimits(int Utf8Bytes = 16 * 1024, int Records = 256) {
   internal void Validate() {

@@ -1,0 +1,317 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
+
+namespace Urd.Core.TranscriptProjection.Cache;
+
+// Disposable derived data. The caller must authorize each source against committed facts,
+// and serialize source changes with invalidation/publication at its own boundary.
+internal sealed class TranscriptCache : IDisposable {
+  private const int MaxBody = 16 * 1024;
+  private const int MaxPack = 256 * 1024;
+  private readonly object gate = new();
+  private readonly SqliteConnection connection;
+  private readonly long budget;
+
+  internal TranscriptCache(string path, int representationVersion, long budget = 256L * 1024 * 1024) {
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(representationVersion);
+    ArgumentOutOfRangeException.ThrowIfLessThan(budget, MaxPack);
+    this.budget = budget;
+    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+    // A version owns its own disposable database, never the authoritative database.
+    string versionedPath = VersionedPath(path, representationVersion);
+    connection = new(new SqliteConnectionStringBuilder {
+      DataSource = versionedPath, Pooling = false, ForeignKeys = true
+    }.ToString());
+    try {
+      connection.Open();
+      Execute(null, """
+      PRAGMA journal_mode=DELETE;
+      CREATE TABLE IF NOT EXISTS sources (
+        session TEXT NOT NULL, entry TEXT NOT NULL, identity TEXT NOT NULL,
+        generation INTEGER NOT NULL, complete INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session, entry));
+      CREATE TABLE IF NOT EXISTS packs (
+        id INTEGER PRIMARY KEY, data BLOB NOT NULL, accessed INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS blocks (
+        session TEXT NOT NULL, entry TEXT NOT NULL, block TEXT NOT NULL,
+        ordinal INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL,
+        stamp TEXT NOT NULL, anchorable INTEGER NOT NULL, pack INTEGER NOT NULL REFERENCES packs(id) ON DELETE CASCADE,
+        offset INTEGER NOT NULL, length INTEGER NOT NULL, decoded INTEGER NOT NULL, hash BLOB NOT NULL,
+        PRIMARY KEY(session, entry, block));
+      CREATE INDEX IF NOT EXISTS blocks_order ON blocks(session, entry, ordinal);
+      CREATE INDEX IF NOT EXISTS blocks_anchor ON blocks(session, entry, anchorable, start, ordinal);
+      CREATE INDEX IF NOT EXISTS blocks_pack ON blocks(pack);
+      CREATE INDEX IF NOT EXISTS packs_lru ON packs(accessed);
+      """);
+    } catch {
+      connection.Dispose();
+      throw;
+    }
+  }
+
+  internal static TranscriptCache OpenRecovering(string path, int representationVersion) {
+    const int sqliteCorrupt = 11, sqliteNotADatabase = 26;
+    try {
+      return new(path, representationVersion);
+    } catch (SqliteException error) when (error.SqliteErrorCode is sqliteCorrupt or sqliteNotADatabase) {
+      string file = VersionedPath(path, representationVersion);
+      File.Delete(file);
+      File.Delete(file + "-journal");
+      return new(path, representationVersion);
+    }
+  }
+
+  private static string VersionedPath(string path, int representationVersion) => $"{path}.v{representationVersion}";
+
+  // Starts a new generation only when source identity changes. Tokens from before an
+  // invalidation cannot publish, even if an identity is later reused.
+  internal TranscriptCacheToken Open(TranscriptCacheSource source) {
+    lock (gate) {
+      using SqliteTransaction transaction = connection.BeginTransaction(deferred: true);
+      using SqliteCommand query = Command(transaction, "SELECT identity, generation FROM sources WHERE session=$s AND entry=$e", source);
+      using SqliteDataReader reader = query.ExecuteReader();
+      bool exists = reader.Read();
+      string? identity = exists ? reader.GetString(0) : null;
+      long generation = exists ? reader.GetInt64(1) : 0;
+      reader.Close();
+      if (!exists || identity != source.Identity) {
+        generation++;
+        if (exists) {
+          Execute(transaction, "DELETE FROM blocks WHERE session=$s AND entry=$e", source);
+          DeleteEmptyPacks(transaction);
+        }
+        using SqliteCommand update = Command(transaction, """
+          INSERT INTO sources(session,entry,identity,generation) VALUES($s,$e,$i,$g)
+          ON CONFLICT(session,entry) DO UPDATE SET identity=$i,generation=$g,complete=0
+          """, source);
+        update.Parameters.AddWithValue("$g", generation);
+        update.ExecuteNonQuery();
+      }
+      transaction.Commit();
+      return new(source, generation);
+    }
+  }
+
+  // Retain the generation tombstone so an in-flight writer cannot resurrect data.
+  internal void Retract(Guid sessionId, Guid entryId) {
+    lock (gate) {
+      using SqliteTransaction transaction = connection.BeginTransaction();
+      var source = new TranscriptCacheSource(sessionId, entryId, "");
+      Execute(transaction, "DELETE FROM blocks WHERE session=$s AND entry=$e", source);
+      Execute(transaction, """
+        INSERT INTO sources(session,entry,identity,generation) VALUES($s,$e,'',1)
+        ON CONFLICT(session,entry) DO UPDATE SET identity='',generation=generation+1,complete=0
+        """, source);
+      DeleteEmptyPacks(transaction);
+      transaction.Commit();
+    }
+  }
+
+  // Begin hides the old manifest and fences other builders. A crash before completion is a miss.
+  internal TranscriptCacheToken? BeginMessage(TranscriptCacheToken token) {
+    lock (gate) {
+      using SqliteTransaction transaction = connection.BeginTransaction();
+      using SqliteCommand update = Command(transaction, "UPDATE sources SET generation=generation+1,complete=0 WHERE session=$s AND entry=$e AND identity=$i AND generation=$g", token.Source);
+      update.Parameters.AddWithValue("$g", token.Generation);
+      if (update.ExecuteNonQuery() != 1)
+        return null;
+      Execute(transaction, "DELETE FROM blocks WHERE session=$s AND entry=$e", token.Source);
+      DeleteEmptyPacks(transaction);
+      transaction.Commit();
+      return token with { Generation = token.Generation + 1 };
+    }
+  }
+
+  internal bool CompleteMessage(TranscriptCacheToken token, int expectedCount) {
+    ArgumentOutOfRangeException.ThrowIfNegative(expectedCount);
+    lock (gate) {
+      using SqliteCommand command = Command(null, """
+        UPDATE sources SET complete=1,total=$count WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=0
+        AND (SELECT COUNT(*) FROM blocks WHERE session=$s AND entry=$e)=$count
+        AND (SELECT COUNT(DISTINCT ordinal) FROM blocks WHERE session=$s AND entry=$e)=$count
+        AND NOT EXISTS (SELECT 1 FROM blocks WHERE session=$s AND entry=$e AND (ordinal < 0 OR ordinal >= $count))
+        """, token.Source);
+      command.Parameters.AddWithValue("$g", token.Generation);
+      command.Parameters.AddWithValue("$count", expectedCount);
+      return command.ExecuteNonQuery() == 1;
+    }
+  }
+
+  internal int? TotalBlocks(TranscriptCacheToken token) {
+    lock (gate) {
+      using SqliteCommand command = Command(null, """
+        SELECT total FROM sources
+        WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=1
+        AND (total <> 0 OR NOT EXISTS (SELECT 1 FROM blocks WHERE session=$s AND entry=$e))
+        """, token.Source);
+      command.Parameters.AddWithValue("$g", token.Generation);
+      return command.ExecuteScalar() is long count and >= 0 and <= int.MaxValue ? (int)count : null;
+    }
+  }
+
+  internal void RetractAll() {
+    lock (gate) {
+      using SqliteTransaction transaction = connection.BeginTransaction();
+      Execute(transaction, "UPDATE sources SET identity='',generation=generation+1,complete=0");
+      Execute(transaction, "DELETE FROM packs");
+      transaction.Commit();
+    }
+  }
+
+  internal void RetractSession(Guid sessionId) {
+    lock (gate) {
+      using SqliteTransaction transaction = connection.BeginTransaction();
+      using SqliteCommand update = Command(transaction, "UPDATE sources SET identity='',generation=generation+1,complete=0 WHERE session=$s");
+      update.Parameters.AddWithValue("$s", sessionId.ToString("D"));
+      update.ExecuteNonQuery();
+      using SqliteCommand delete = Command(transaction, "DELETE FROM blocks WHERE session=$s");
+      delete.Parameters.AddWithValue("$s", sessionId.ToString("D"));
+      delete.ExecuteNonQuery();
+      DeleteEmptyPacks(transaction);
+      transaction.Commit();
+    }
+  }
+
+  // A batch is one immutable pack. Compression happens before the cache lock.
+  internal bool Publish(TranscriptCacheToken token, IReadOnlyList<TranscriptCacheRecord> records) {
+    if (records.Count == 0)
+      return true;
+    using var pack = new MemoryStream();
+    Span<byte> compressed = stackalloc byte[BrotliEncoder.GetMaxCompressedLength(MaxBody)];
+    var pages = new List<(TranscriptCacheRecord Record, int Offset, int Length, byte[] Hash)>();
+    foreach (TranscriptCacheRecord record in records) {
+      if (record.Body.Length is 0 or > MaxBody || record.SourceStart < 0 || record.SourceEnd < record.SourceStart)
+        throw new ArgumentException("Invalid bounded transcript record.", nameof(records));
+      int offset = checked((int)pack.Length);
+      if (!BrotliEncoder.TryCompress(record.Body, compressed, out int length, quality: 1, window: 22))
+        throw new InvalidDataException("Couldn't compress a bounded transcript record.");
+      pack.Write(compressed[..length]);
+      if (pack.Length > MaxPack)
+        throw new ArgumentException("Compressed pack exceeds the limit.", nameof(records));
+      pages.Add((record, offset, length, SHA256.HashData(record.Body)));
+    }
+    lock (gate) {
+      using SqliteTransaction transaction = connection.BeginTransaction();
+      using SqliteCommand valid = Command(transaction, "SELECT generation FROM sources WHERE session=$s AND entry=$e AND identity=$i AND complete=0", token.Source);
+      if (valid.ExecuteScalar() is not long generation || generation != token.Generation)
+        return false;
+      using SqliteCommand insertPack = Command(transaction, "INSERT INTO packs(data,accessed) VALUES($data,$time); SELECT last_insert_rowid();");
+      insertPack.Parameters.AddWithValue("$data", pack.ToArray());
+      insertPack.Parameters.AddWithValue("$time", DateTime.UtcNow.Ticks);
+      long packId = (long)insertPack.ExecuteScalar()!;
+      foreach (var page in pages) {
+        using SqliteCommand insert = Command(transaction, """
+          INSERT INTO blocks(session,entry,block,ordinal,start,end,stamp,anchorable,pack,offset,length,decoded,hash)
+          VALUES($s,$e,$block,$order,$start,$end,$stamp,$anchorable,$pack,$offset,$length,$decoded,$hash)
+          """, token.Source);
+        insert.Parameters.AddWithValue("$block", page.Record.BlockId);
+        insert.Parameters.AddWithValue("$order", page.Record.Order);
+        insert.Parameters.AddWithValue("$start", page.Record.SourceStart);
+        insert.Parameters.AddWithValue("$end", page.Record.SourceEnd);
+        insert.Parameters.AddWithValue("$stamp", page.Record.ContentStamp);
+        insert.Parameters.AddWithValue("$anchorable", page.Record.Anchorable ? 1 : 0);
+        insert.Parameters.AddWithValue("$pack", packId);
+        insert.Parameters.AddWithValue("$offset", page.Offset);
+        insert.Parameters.AddWithValue("$length", page.Length);
+        insert.Parameters.AddWithValue("$decoded", page.Record.Body.Length);
+        insert.Parameters.AddWithValue("$hash", page.Hash);
+        insert.ExecuteNonQuery();
+      }
+      Evict(transaction);
+      transaction.Commit();
+      return true;
+    }
+  }
+
+  // Tail when offset is null; otherwise begin at the block containing or preceding it.
+  internal IReadOnlyList<TranscriptCacheRecord> Read(TranscriptCacheToken token, int? offset, int count) {
+    ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
+    ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 97);
+    lock (gate) {
+      using SqliteTransaction transaction = connection.BeginTransaction(deferred: true);
+      string position = offset is null ? "" : """
+        AND b.ordinal >= COALESCE(
+          (SELECT ordinal FROM blocks WHERE session=$s AND entry=$e AND anchorable=1 AND start <= $offset ORDER BY start DESC, ordinal DESC LIMIT 1),
+          (SELECT MIN(ordinal) FROM blocks WHERE session=$s AND entry=$e))
+        """;
+      string order = offset is null ? "DESC" : "ASC";
+      using SqliteCommand query = Command(transaction, $"""
+        SELECT b.block,b.ordinal,b.start,b.end,b.stamp,b.offset,b.length,b.decoded,b.hash,
+          CASE WHEN b.length BETWEEN 1 AND $pageBytes AND length(p.data) <= $packBytes
+              THEN substr(p.data,b.offset+1,b.length) END,p.id,b.anchorable,length(p.data),p.accessed
+        FROM blocks b JOIN sources s ON s.session=b.session AND s.entry=b.entry
+        JOIN packs p ON p.id=b.pack
+        WHERE b.session=$s AND b.entry=$e AND s.identity=$i AND s.generation=$generation AND s.complete=1
+        {position}
+        ORDER BY b.ordinal {order} LIMIT $count
+        """, token.Source);
+      query.Parameters.AddWithValue("$generation", token.Generation);
+      query.Parameters.AddWithValue("$offset", (object?)offset ?? DBNull.Value);
+      query.Parameters.AddWithValue("$count", count);
+      query.Parameters.AddWithValue("$pageBytes", BrotliEncoder.GetMaxCompressedLength(MaxBody));
+      query.Parameters.AddWithValue("$packBytes", MaxPack);
+      var result = new List<TranscriptCacheRecord>();
+      var packs = new HashSet<long>();
+      long now = DateTime.UtcNow.Ticks;
+      long refreshBefore = now - 10 * TimeSpan.TicksPerSecond;
+      using (SqliteDataReader reader = query.ExecuteReader()) {
+        while (reader.Read()) {
+          long start = reader.GetInt64(5), length = reader.GetInt64(6), decoded = reader.GetInt64(7);
+          if (start is < 0 or > MaxPack || decoded is <= 0 or > MaxBody || reader[9] is not byte[] data
+              || data.Length != length || start + length > reader.GetInt64(12) || reader[8] is not byte[] hash)
+            return [];
+          byte[] body = new byte[(int)decoded];
+          if (!BrotliDecoder.TryDecompress(data, body, out int written) || written != decoded
+              || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(body), hash))
+            return [];
+          result.Add(new(reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3), reader.GetString(4), body, reader.GetInt32(11) != 0));
+          if (reader.GetInt64(13) < refreshBefore)
+            packs.Add(reader.GetInt64(10));
+        }
+      }
+      foreach (long id in packs) {
+        using SqliteCommand touch = Command(transaction, "UPDATE packs SET accessed=$time WHERE id=$id");
+        touch.Parameters.AddWithValue("$time", now);
+        touch.Parameters.AddWithValue("$id", id);
+        touch.ExecuteNonQuery();
+      }
+      transaction.Commit();
+      if (offset is null)
+        result.Reverse();
+      return result;
+    }
+  }
+
+  private void Evict(SqliteTransaction transaction) {
+    const string victims = "SELECT id FROM (SELECT id, SUM(length(data)) OVER (ORDER BY accessed DESC, id DESC) AS total FROM packs) WHERE total > $budget";
+    Execute(transaction, $"UPDATE sources SET complete=0 WHERE (session,entry) IN (SELECT session,entry FROM blocks WHERE pack IN ({victims}))", budgetValue: budget);
+    Execute(transaction, $"DELETE FROM packs WHERE id IN ({victims})", budgetValue: budget);
+  }
+
+  private void DeleteEmptyPacks(SqliteTransaction transaction) =>
+      Execute(transaction, "DELETE FROM packs WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE blocks.pack=packs.id)");
+
+  private void Execute(SqliteTransaction? transaction, string sql, TranscriptCacheSource? source = null, long? budgetValue = null) {
+    using SqliteCommand command = Command(transaction, sql, source);
+    if (budgetValue is not null)
+      command.Parameters.AddWithValue("$budget", budgetValue.Value);
+    command.ExecuteNonQuery();
+  }
+
+  private SqliteCommand Command(SqliteTransaction? transaction, string sql, TranscriptCacheSource? source = null) {
+    SqliteCommand command = connection.CreateCommand();
+    command.Transaction = transaction;
+    command.CommandText = sql;
+    if (source is not null) {
+      command.Parameters.AddWithValue("$s", source.SessionId.ToString("D"));
+      command.Parameters.AddWithValue("$e", source.EntryId.ToString("D"));
+      command.Parameters.AddWithValue("$i", source.Identity);
+    }
+    return command;
+  }
+
+  public void Dispose() {
+    lock (gate)
+      connection.Dispose();
+  }
+}

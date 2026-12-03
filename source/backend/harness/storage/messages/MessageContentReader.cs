@@ -59,6 +59,33 @@ internal sealed class MessageContentReader {
     });
   }
 
+  // Shadow projection reads a small contiguous batch of immutable output chunks. Decoding
+  // and formatting remain outside the read transaction, including for a large cold miss.
+  internal List<byte[]> ReadOutputBatch(MessageContentExtent extent, long fromSegment) {
+    const int batchSegments = 8;
+    if (extent.From.Message.Role != MessageRole.Assistant || fromSegment < extent.From.SegmentIndex
+        || fromSegment >= extent.AvailableThrough.SegmentIndex)
+      throw new ArgumentException("An output batch requires a cursor in the captured assistant extent.", nameof(fromSegment));
+    long count = Math.Min(batchSegments, extent.AvailableThrough.SegmentIndex - fromSegment);
+    return database.Read(transaction => {
+      long expected = fromSegment;
+      var rows = database.Query(transaction, """
+          SELECT chunk_index, CASE WHEN length(text_utf8) <= $maximum THEN text_utf8 END AS text_utf8
+          FROM execution_output WHERE request_id = $request AND chunk_index >= $first AND chunk_index < $end
+          ORDER BY chunk_index;
+          """, row => {
+            if (row.Long("chunk_index") != expected++)
+              throw new InvalidDataException("A committed output chunk is missing.");
+            return row.GetValue(row.GetOrdinal("text_utf8")) as byte[]
+                ?? throw new InvalidDataException("A committed output chunk exceeds the storage bound.");
+          }, ("$request", extent.RequestId), ("$first", fromSegment), ("$end", fromSegment + count),
+          ("$maximum", StorageText.MaximumBytes));
+      if (rows.Count != count)
+        throw new InvalidDataException("A committed output range is incomplete.");
+      return rows;
+    });
+  }
+
   // Called under the session gate before publishing the assembled source. Later
   // appends may extend the request, but cannot change the captured identity/bounds.
   internal void ValidateSourceExtent(MessageContentExtent extent) {

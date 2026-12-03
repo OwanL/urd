@@ -1,9 +1,9 @@
 import type { ComponentProps } from "preact";
 import { useLayoutEffect, useState } from "preact/hooks";
 import { Chat } from "../chat/Chat.tsx";
-import type { ProjectedTranscriptSync } from "../sessions/transcript/ProjectedTranscriptSync.ts";
+import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 
-function hasWindow(sync: ProjectedTranscriptSync, session: string): boolean {
+function hasWindow(sync: TranscriptSync, session: string): boolean {
   const view = sync.read(session);
   return Boolean(view.staging?.window ?? view.ready?.window);
 }

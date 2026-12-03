@@ -50,6 +50,7 @@ interface ChangeNotice extends SessionChangeDetails {
 
 export interface SessionEventCallbacks {
   connected(boot: string, streamId: string): void;
+  registered?(streamId: string, open: readonly string[]): void;
   change(session: string, notice: string, details: SessionChangeDetails): void;
   status(
     session: string,
@@ -534,6 +535,7 @@ export class SessionEvents {
 
         if (!this.isCurrent(generation) || this.streamId !== streamId) return;
         this.acknowledgeRegistration(registration, generation);
+        this.call(() => this.callbacks.registered?.(streamId, open));
         if (revision !== this.desiredRevision) this.updatePending = true;
       }
     } finally {

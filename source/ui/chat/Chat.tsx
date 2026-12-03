@@ -225,6 +225,14 @@ export function Chat({
     },
     [projected, sessionId, staging, onTranscriptReady],
   );
+  const validateProjectedViewport = useCallback(
+    (window: ProjectedTranscriptWindow) => projected?.sync.canApply?.(sessionId, window) ?? true,
+    [projected, sessionId],
+  );
+  const projectedIncomplete = useCallback(
+    (window: ProjectedTranscriptWindow) => projected?.sync.failLayout?.(sessionId, window),
+    [projected, sessionId],
+  );
   const seekProjected = useCallback(
     (target: ProjectedTranscriptTarget) => {
       projected?.sync.seek(sessionId, target);
@@ -244,6 +252,21 @@ export function Chat({
     [projected, sessionId],
   );
   const [localSubmission, setLocalSubmission] = useState<string | null>(null);
+  const [paintedSubmission, setPaintedSubmission] = useState<string | null>(null);
+  const ackMaySettle = !projected?.simple || localSubmission === paintedSubmission;
+  // A loopback receipt/placement can arrive before the first paint. Keep feedback beside
+  // this composer for at least that paint, even if the transcript already knows the input.
+  useLayoutEffect(() => {
+    if (!projected?.simple || localSubmission === null) return;
+    let painted = 0;
+    const nextPaint = requestAnimationFrame(() => {
+      painted = requestAnimationFrame(() => setPaintedSubmission(localSubmission));
+    });
+    return () => {
+      cancelAnimationFrame(nextPaint);
+      cancelAnimationFrame(painted);
+    };
+  }, [localSubmission, projected?.simple]);
   const placed =
     localSubmission !== null &&
     (live?.ready?.placedInputIds.includes(localSubmission) ||
@@ -251,13 +274,14 @@ export function Chat({
         ({ entry }) => entry.entry.kind === "user" && entry.entry.entryId === localSubmission,
       ));
   useLayoutEffect(() => {
-    if (placed || (chat.error && !chat.pending)) setLocalSubmission(null);
-  }, [placed, chat.error, chat.pending]);
+    if ((placed && ackMaySettle) || (chat.error && !chat.pending)) setLocalSubmission(null);
+  }, [placed, ackMaySettle, chat.error, chat.pending]);
   const acknowledged =
     localSubmission !== null &&
-    !placed &&
     !chat.error &&
-    !snapshot?.pendingInputs.some((input) => input.submissionId === localSubmission);
+    (!ackMaySettle ||
+      (!placed &&
+        !snapshot?.pendingInputs.some((input) => input.submissionId === localSubmission)));
   const [browserRequest, setBrowserRequest] = useState<{
     ownerId: string;
     sequence: number;
@@ -566,11 +590,13 @@ export function Chat({
               position={live.position}
               active={active}
               seekingLatest={live.seekingLatest}
-              drafts={live.ready?.drafts}
+              drafts={projected.simple && staging ? incoming?.drafts : live.ready?.drafts}
               onSeek={seekProjected}
               onToggleFold={toggleProjectedFold}
               onPositionChange={saveProjectedPosition}
               onApplied={projectedApplied}
+              validateViewport={projected.simple ? validateProjectedViewport : undefined}
+              onIncomplete={projected.simple ? projectedIncomplete : undefined}
               responseStatusContext={statusContext}
               emptyState={renderEmptyState()}
               renderPrepass={renderPrepass()}
@@ -794,7 +820,7 @@ export function Chat({
               projected
                 ? (submissionId) => {
                     setLocalSubmission(submissionId);
-                    projected.sync.seek(sessionId, { kind: "tail" });
+                    if (!projected.simple) projected.sync.seek(sessionId, { kind: "tail" });
                     onProjectedSend?.(sessionId);
                   }
                 : undefined,

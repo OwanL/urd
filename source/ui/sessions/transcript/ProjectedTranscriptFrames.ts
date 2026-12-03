@@ -41,6 +41,12 @@ export class ProjectedTranscriptFrames {
   private bytes = 0;
   private readonly blockBytes = new WeakMap<ProjectedTranscriptBlockBody, number>();
 
+  private readonly bodyOnly: boolean;
+
+  constructor(bodyOnly = false) {
+    this.bodyOnly = bodyOnly;
+  }
+
   get retainedBytes(): number {
     return this.bytes;
   }
@@ -58,7 +64,7 @@ export class ProjectedTranscriptFrames {
     pins: BlockPin | null,
   ): ProjectedTranscriptBatch | null {
     if (frame.support !== undefined) {
-      if (!frame.window) throw new InvalidTranscriptSupport();
+      if (this.bodyOnly || !frame.window) throw new InvalidTranscriptSupport();
       validateSupportManifest(frame.support);
     }
     const index = frame.partIndex ?? 0;
@@ -175,6 +181,8 @@ export class ProjectedTranscriptFrames {
             throw new Error("Invalid transcript layout block.");
           inserted.push(block);
         } else {
+          if (this.bodyOnly)
+            throw new InvalidTranscriptBlockReference("Missing transcript block body.");
           const retained = reusable?.get(block.id);
           if (!retained || retained.contentStamp !== block.contentStamp)
             throw new InvalidTranscriptBlockReference("An exact transcript block body is missing.");
@@ -290,6 +298,8 @@ function sameBatch(first: ProjectedTranscriptFrame, next: ProjectedTranscriptFra
     first.epoch === next.epoch &&
     first.historyRevision === next.historyRevision &&
     first.sequence === next.sequence &&
+    first.baseSequence === next.baseSequence &&
+    first.watermark === next.watermark &&
     first.formatterVersion === next.formatterVersion &&
     first.partCount === next.partCount &&
     Boolean(first.window) === Boolean(next.window) &&

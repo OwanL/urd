@@ -41,6 +41,7 @@ import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { useWorkspaceRetention } from "./useWorkspaceRetention.ts";
 import { useProjectedTranscriptHandoff } from "./useProjectedTranscriptHandoff.ts";
 import { ProjectedTranscriptHandoffStatus } from "./ProjectedTranscriptHandoffStatus.tsx";
+import { followLatest } from "../sessions/transcript/ProjectedTranscriptPosition.ts";
 import type { ProjectedTranscriptMode } from "./ProjectedTranscriptMode.ts";
 import type { SessionEventCallbacks } from "../sessions/SessionEvents.ts";
 import { SnoozeClient } from "./snooze/SnoozeClient.ts";
@@ -226,6 +227,7 @@ export function Workspace({
     navigation.membership,
     metricsCandidates,
     onTranscript,
+    projectedTranscript?.simple,
   );
   const transcriptPaused = events.connectionState === "paused";
   const handoff = useProjectedTranscriptHandoff(
@@ -234,6 +236,7 @@ export function Workspace({
     openTabs,
     transcriptPaused ? null : events.streamId,
     transcriptPaused,
+    projectedTranscript?.simple ? events.registered : undefined,
   );
   const shownActiveId = handoff.visible;
   const ChatStack = projectedTranscript ? ProjectedChatStack : Fragment;
@@ -536,8 +539,13 @@ export function Workspace({
                 transcriptPaused={transcriptPaused}
                 onTranscriptReady={handoff.reveal}
                 onProjectedSend={(session) => {
-                  // A send from the still-visible composer supersedes a pending tab switch.
-                  if (session !== activeId) inspect(session, []);
+                  // Selection is intent. A journaled Send belongs to the composer that dispatched it.
+                  if (projectedTranscript?.simple) {
+                    if (session !== access.read().activeId) {
+                      projectedTranscript.sync.setPosition(session, followLatest);
+                      inspect(session, []);
+                    } else projectedTranscript.sync.seek(session, { kind: "tail" });
+                  } else if (session !== activeId) inspect(session, []);
                 }}
                 onComposerMount={newChat.focusPromotedComposer}
                 pasteEnabled={!settingsOpen}

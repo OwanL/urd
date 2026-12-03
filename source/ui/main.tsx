@@ -6,13 +6,22 @@ const root = document.getElementById("app");
 if (!root) throw new Error("Missing application root.");
 startMotionPreference();
 const limits = { retainedPieces: 256, retainedTabs: 3 };
-if (new URL(location.href).searchParams.get("transcript") === "projected") {
-  const [{ ProjectedTranscript }, { createProjectedTranscriptSync }] = await Promise.all([
+const origin = new URL(location.href);
+const mode = origin.searchParams.get("transcript");
+if (mode === "simple" || mode === "projected") {
+  const [{ ProjectedTranscript }, sync] = await Promise.all([
     import("./chat/projected-transcript/ProjectedTranscript.tsx"),
-    import("./sessions/transcript/ProjectedTranscriptSync.ts"),
+    mode === "simple"
+      ? import("./sessions/transcript/SimpleTranscriptSync.ts").then(
+          ({ createSimpleTranscriptSync }) => createSimpleTranscriptSync(origin),
+        )
+      : import("./sessions/transcript/ProjectedTranscriptSync.ts").then(
+          ({ createProjectedTranscriptSync }) => createProjectedTranscriptSync(origin),
+        ),
   ]);
   mountWorkspace(root, limits, {
     Transcript: ProjectedTranscript,
-    sync: createProjectedTranscriptSync(new URL(location.href)),
+    sync,
+    ...(mode === "simple" ? { simple: true } : {}),
   });
 } else mountWorkspace(root, limits);

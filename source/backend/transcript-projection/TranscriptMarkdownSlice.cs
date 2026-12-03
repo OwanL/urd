@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Urd.Core.MarkdownRendering;
 
 namespace Urd.Core.TranscriptProjection;
@@ -58,7 +59,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     if (original is not null) {
       var piece = new TranscriptMarkdownText(localContext, original.Kind, original.Text, Shift(original.Source),
           original.Mapping, original.Part, original.Continued);
-      if (!Reserve(piece)) return false;
+      if (!Reserve(piece, TranscriptMarkdownJson.Default.TranscriptMarkdownText)) return false;
       text.Add(piece);
       textBytes += length;
       lineBreaks += original.Text.AsSpan().Count('\n');
@@ -98,13 +99,13 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     // their largest wire representation so that sealing never overflows.
     var reserveFlags = atoms[id].First == atoms[id].Last ? flags
         : flags | TranscriptMarkdownContextState.ContinuesBefore | TranscriptMarkdownContextState.ContinuesAfter;
-    if (!Reserve(descriptor with { Flags = reserveFlags })) return -1;
+    if (!Reserve(descriptor with { Flags = reserveFlags }, TranscriptMarkdownJson.Default.TranscriptMarkdownContext)) return -1;
     contexts.Add((id, descriptor));
     local = contexts.Count;
     contextIds.Add(id, local);
     foreach (var metadata in Metadata(original)) {
       var value = metadata.Value with { Context = local };
-      if (!Reserve(value)) return -1;
+      if (!Reserve(value, TranscriptMarkdownJson.Default.TranscriptMarkdownValue)) return -1;
       values.Add(value);
       if (metadata.FragmentCount > 0) dependencies.Add(metadata);
     }
@@ -154,18 +155,18 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     return Convert.ToHexString(hash.GetHashAndReset());
   }
 
-  bool Reserve<T>(T record) {
+  bool Reserve<T>(T record, JsonTypeInfo<T> type) {
     if (contexts.Count + text.Count + values.Count >= TranscriptMarkdownFormatter.MaxRecords) return false;
-    var size = Measure(record) + 1; // Includes a conservative array separator.
+    var size = Measure(record, type) + 1; // Includes a conservative array separator.
     if (bytes + size > TranscriptMarkdownFormatter.MaxEncodedBytes) return false;
     bytes += size;
     return true;
   }
 
-  internal int Measure<T>(T record) {
+  internal int Measure<T>(T record, JsonTypeInfo<T> type) {
     scratch.ResetWrittenCount();
     writer.Reset(scratch);
-    JsonSerializer.Serialize(writer, record, MarkdownRenderJson.Options);
+    JsonSerializer.Serialize(writer, record, type);
     writer.Flush();
     return scratch.WrittenCount;
   }

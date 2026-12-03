@@ -7,25 +7,67 @@ namespace Urd.Core.TranscriptProjection;
 // Detached whole-message oracle. Parse once so late definitions and GFM block
 // grammar have their normal interpretation, then partition the typed result.
 internal static class TranscriptMarkdownFormatter {
-  internal const int RepresentationVersion = 1;
+  internal const int RepresentationVersion = 2;
   internal const int MaxEncodedBytes = 16 * 1024;
   internal const int MaxRecords = 256;
   internal const int TargetSourceBytes = 4 * 1024;
   internal static int HeaderBytes { get; } = MeasureHeader();
 
   internal static IEnumerable<TranscriptMarkdownBlock> Format(string source, TranscriptMarkdownIdentity identity,
-      bool localImages = true, int sourceUtf8Offset = 0, int firstOrder = 0) {
+      bool localImages = true, int sourceUtf8Offset = 0, int firstOrder = 0, CancellationToken cancellation = default) {
     ArgumentNullException.ThrowIfNull(source);
     ArgumentOutOfRangeException.ThrowIfNegative(sourceUtf8Offset);
     ArgumentOutOfRangeException.ThrowIfNegative(firstOrder);
-    return FormatData(MarkdownParser.ParseProjection(source, localImages), identity, sourceUtf8Offset, firstOrder);
+    return SliceData(MarkdownParser.ParseProjection(source, localImages, cancellation), identity,
+        sourceUtf8Offset, firstOrder, cancellation).Select(Stamp);
   }
 
   internal static IEnumerable<TranscriptMarkdownBlock> FormatData(MarkdownRenderData data,
-      TranscriptMarkdownIdentity identity, int sourceUtf8Offset, int firstOrder) {
+      TranscriptMarkdownIdentity identity, int sourceUtf8Offset, int firstOrder) =>
+    SliceData(data, identity, sourceUtf8Offset, firstOrder).Select(Stamp);
+
+  // Preserve late definitions and GFM grammar with a whole-message parse.
+  // Do not seal offscreen blocks or retain the parse tree after the request.
+  internal static TranscriptStoredMarkdownWindow ReadStored(string source, TranscriptMarkdownIdentity identity,
+      int? sourceUtf8Offset, int limit, bool localImages = true, CancellationToken cancellation = default) {
+    ArgumentNullException.ThrowIfNull(source);
+    // -1 requests the first block even if multiple blocks start at offset zero.
+    if (sourceUtf8Offset is int offset) ArgumentOutOfRangeException.ThrowIfLessThan(offset, -1);
+    ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+    cancellation.ThrowIfCancellationRequested();
+    var data = MarkdownParser.ParseProjection(source, localImages, cancellation);
+    var blocks = new Queue<TranscriptMarkdownBlock>();
+    var closest = -1;
+    var hasAfter = false;
+    foreach (var block in SliceData(data, identity, 0, 0, cancellation)) {
+      if (sourceUtf8Offset is null) {
+        if (blocks.Count == limit) blocks.Dequeue();
+      } else if (block.Kind == TranscriptMarkdownBlockKind.Markdown && block.Source.Start <= sourceUtf8Offset.Value
+          && block.Source.Start >= closest) {
+        closest = block.Source.Start;
+        blocks.Clear();
+        hasAfter = false;
+      }
+      if (blocks.Count < limit) {
+        blocks.Enqueue(block);
+      } else {
+        hasAfter = true;
+        if (sourceUtf8Offset == -1) break;
+      }
+    }
+    cancellation.ThrowIfCancellationRequested();
+    return new(blocks.Select(Stamp).ToArray(), blocks.TryPeek(out var first) && first.Order > 0, hasAfter);
+  }
+
+  static IEnumerable<TranscriptMarkdownBlock> SliceData(MarkdownRenderData data,
+      TranscriptMarkdownIdentity identity, int sourceUtf8Offset, int firstOrder, CancellationToken cancellation = default) {
+    cancellation.ThrowIfCancellationRequested();
     _ = checked(data.SourceUtf8Bytes + sourceUtf8Offset);
     using var slicer = new TranscriptMarkdownSlicer(data, identity, sourceUtf8Offset, firstOrder);
-    foreach (var block in slicer.Slice()) yield return block;
+    foreach (var block in slicer.Slice()) {
+      cancellation.ThrowIfCancellationRequested();
+      yield return block;
+    }
   }
 
   internal static byte[] Encode(TranscriptMarkdownBlock block) {
@@ -37,7 +79,7 @@ internal static class TranscriptMarkdownFormatter {
 
   internal static TranscriptMarkdownBlock Decode(ReadOnlySpan<byte> encoded) {
     CheckLength(encoded.Length);
-    var block = JsonSerializer.Deserialize<TranscriptMarkdownBlock>(encoded, MarkdownRenderJson.Options)
+    var block = JsonSerializer.Deserialize(encoded, TranscriptMarkdownJson.Default.TranscriptMarkdownBlock)
         ?? throw new InvalidDataException("Missing transcript markdown block.");
     Validate(block);
     return block;
@@ -51,7 +93,7 @@ internal static class TranscriptMarkdownFormatter {
   }
 
   static byte[] Serialize(TranscriptMarkdownBlock block) =>
-    JsonSerializer.SerializeToUtf8Bytes(block, MarkdownRenderJson.Options);
+    JsonSerializer.SerializeToUtf8Bytes(block, TranscriptMarkdownJson.Default.TranscriptMarkdownBlock);
 
   static int MeasureHeader() => Serialize(new(new('F', 64), int.MaxValue,
       new(Guid.Empty, Guid.Empty, long.MinValue), int.MaxValue, TranscriptMarkdownBlockKind.Value,

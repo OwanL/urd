@@ -15,24 +15,35 @@ internal sealed class MarkdownParser {
   // concurrent scheduler lanes never share mutable extension/parser state.
   [ThreadStatic] static MarkdownPipeline? pipeline;
   readonly string source;
+  readonly string parserSource;
   readonly bool localImages;
   readonly bool projection;
-  readonly List<MarkdownRenderContext> contexts = [];
+  readonly CancellationToken cancellation;
+  readonly MarkdownSourceMap sourceMap;
+  readonly List<MarkdownContextDraft> contexts = [];
   readonly List<MarkdownTextPiece> pieces = [];
   readonly List<MarkdownValueFragment> values = [];
-  readonly Dictionary<int, int> lastChildren = [];
 
-  MarkdownParser(string source, bool localImages, bool projection) {
+  MarkdownParser(string source, string parserSource, bool localImages, bool projection, CancellationToken cancellation) {
     this.source = source;
+    this.parserSource = parserSource;
     this.localImages = localImages;
     this.projection = projection;
+    this.cancellation = cancellation;
+    sourceMap = new(source);
   }
 
   internal static MarkdownRenderIndex Parse(string source, bool localImages = true) =>
     Extract(source, ParseDocument(source), localImages);
 
-  internal static MarkdownRenderData ParseProjection(string source, bool localImages) =>
-    ExtractData(source, ParseDocument(source), localImages, projection: true);
+  internal static MarkdownRenderData ParseProjection(string source, bool localImages, CancellationToken cancellation = default) {
+    ArgumentNullException.ThrowIfNull(source);
+    cancellation.ThrowIfCancellationRequested();
+    // Match Markdig's same-length NUL fixup ourselves. Otherwise a NUL in a
+    // later block strips exact source mapping from every earlier code/HTML line.
+    var parserSource = source.Replace('\0', '\uFFFD');
+    return ExtractData(source, parserSource, ParseDocument(parserSource), localImages, projection: true, cancellation);
+  }
 
   internal static IEnumerable<MarkdownImageTarget> ReadImageTargets(string source) =>
     ParseDocument(source).Descendants<LinkInline>().Select(ImageTarget).OfType<MarkdownImageTarget>();
@@ -57,17 +68,18 @@ internal sealed class MarkdownParser {
   // Internal extraction boundary also permits checking unknown-node rejection.
   // Supplied parser locations must refer to this exact, unnormalized source.
   internal static MarkdownRenderIndex Extract(string source, MarkdownDocument document, bool localImages = true) {
-    var data = ExtractData(source, document, localImages, projection: false);
+    var data = ExtractData(source, source, document, localImages, projection: false);
     return new(data.SourceUtf8Bytes, data.Pieces, data.Contexts, data.Values);
   }
 
-  static MarkdownRenderData ExtractData(string source, MarkdownDocument document, bool localImages, bool projection) {
-    var extent = MarkdownSourceMap.Convert(source, [0, source.Length])[source.Length];
-    var parser = new MarkdownParser(source, localImages, projection);
+  static MarkdownRenderData ExtractData(string source, string parserSource, MarkdownDocument document, bool localImages,
+      bool projection, CancellationToken cancellation = default) {
+    cancellation.ThrowIfCancellationRequested();
+    var parser = new MarkdownParser(source, parserSource, localImages, projection, cancellation);
     var root = parser.AddContext(MarkdownElementKind.Document, -1, new(0, source.Length));
     parser.ParseBlocks(document, root, 0);
     parser.FinishContext(root);
-    return parser.Finish(extent);
+    return parser.Finish();
   }
 
   void ParseBlocks(ContainerBlock blocks, int parent, int depth) {
@@ -148,9 +160,10 @@ internal sealed class MarkdownParser {
     // Parser line slices exclude quote/list markers. A contiguous block source
     // substring would incorrectly render those markers on subsequent lines.
     for (var index = 0; index < html.Lines.Count; index++) {
+      cancellation.ThrowIfCancellationRequested();
       var line = html.Lines.Lines[index];
       var slice = line.Slice;
-      var original = ReferenceEquals(slice.Text, source);
+      var original = ReferenceEquals(slice.Text, parserSource);
       var range = original ? new MarkdownSourceRange(slice.Start, slice.End + 1) : Range(html, parent);
       AddTextPieces(slice.ToString(), parent, MarkdownTextKind.Literal, range, original);
       var newline = line.NewLine.AsString();
@@ -169,9 +182,10 @@ internal sealed class MarkdownParser {
       AddValueFragments(MarkdownValueKind.FenceInfo, fenced.Arguments ?? "", id);
     }
     for (var index = 0; index < code.Lines.Count; index++) {
+      cancellation.ThrowIfCancellationRequested();
       var line = code.Lines.Lines[index];
       var slice = line.Slice;
-      var original = ReferenceEquals(slice.Text, source);
+      var original = ReferenceEquals(slice.Text, parserSource);
       var lineRange = original ? new MarkdownSourceRange(slice.Start, slice.End + 1) : contexts[id].Source;
       var lineId = AddContext(MarkdownElementKind.CodeLine, id, lineRange);
       contexts[lineId] = contexts[lineId] with { Position = index };
@@ -198,6 +212,7 @@ internal sealed class MarkdownParser {
     var tableId = AddContext(MarkdownElementKind.Table, parent, Range(table, parent));
     var headers = new Dictionary<int, int>();
     for (var rowIndex = 0; rowIndex < table.Count; rowIndex++) {
+      cancellation.ThrowIfCancellationRequested();
       if (table[rowIndex] is not TableRow row) throw Unsupported(table[rowIndex]);
       var rowId = AddContext(MarkdownElementKind.Row, tableId, Range(row, tableId));
       contexts[rowId] = contexts[rowId] with { Position = rowIndex, Header = row.IsHeader };
@@ -332,17 +347,18 @@ internal sealed class MarkdownParser {
     AddTextPieces(source.Substring(range.Start, range.End - range.Start), parent, MarkdownTextKind.Literal, range);
 
   int AddContext(MarkdownElementKind kind, int parent, MarkdownSourceRange range) {
+    cancellation.ThrowIfCancellationRequested();
     var id = contexts.Count;
-    contexts.Add(new(id, kind, parent, -1, -1, 0, range, pieces.Count, 0, values.Count, 0));
+    contexts.Add(new(kind, parent, range, pieces.Count, values.Count));
     if (parent < 0) return id;
     var parentContext = contexts[parent];
-    if (lastChildren.TryGetValue(parent, out var previous))
+    if (parentContext.LastChild is var previous and >= 0)
       contexts[previous] = contexts[previous] with { NextSibling = id };
     contexts[parent] = parentContext with {
       FirstChild = parentContext.ChildCount == 0 ? id : parentContext.FirstChild,
+      LastChild = id,
       ChildCount = checked(parentContext.ChildCount + 1)
     };
-    lastChildren[parent] = id;
     return id;
   }
 
@@ -379,7 +395,7 @@ internal sealed class MarkdownParser {
   }
 
   void AddPiece(int parent, MarkdownTextKind kind, string text, MarkdownSourceRange range, MarkdownSourceMapping mapping, int part, bool continued) =>
-    pieces.Add(new(pieces.Count, parent, kind, text, range, mapping, part, continued));
+    pieces.Add(new(pieces.Count, parent, kind, text, sourceMap.Convert(range), mapping, part, continued));
 
   static int FragmentLength(string text, int offset) {
     var length = Math.Min(FragmentChars, text.Length - offset);
@@ -400,13 +416,11 @@ internal sealed class MarkdownParser {
     return contexts[parent].Source;
   }
 
-  MarkdownRenderData Finish(int extent) {
-    var boundaries = contexts.SelectMany(c => new[] { c.Source.Start, c.Source.End })
-      .Concat(pieces.SelectMany(p => new[] { p.Source.Start, p.Source.End }));
-    var map = MarkdownSourceMap.Convert(source, boundaries);
-    MarkdownSourceRange Convert(MarkdownSourceRange range) => new(map[range.Start], map[range.End]);
-    return new(extent, pieces.Select(p => p with { Source = Convert(p.Source) }).ToArray(),
-      contexts.Select(c => c with { Source = Convert(c.Source) }).ToArray(), values.ToArray());
+  MarkdownRenderData Finish() {
+    var frozen = new MarkdownRenderContext[contexts.Count];
+    for (var index = 0; index < frozen.Length; index++)
+      frozen[index] = contexts[index].Freeze(index, sourceMap);
+    return new(sourceMap.Length, pieces.ToArray(), frozen, values.ToArray());
   }
 
   static void CheckDepth(int depth) {

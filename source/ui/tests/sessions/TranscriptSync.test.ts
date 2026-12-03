@@ -126,6 +126,81 @@ void test("Transcript repeated fold changes supersede a pending watch of the sam
   }
 });
 
+void test("fold state survives transcript eviction and is forgotten with the chat", () => {
+  const { sync, watch } = fixture();
+  const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
+  const evictAndReturn = () => {
+    for (const id of ["one", "two", "three", "four"]) sync.select(id, "stream");
+    assert.equal(sync.read("chat").foldGeneration, 0, "the chat view was evicted");
+    sync.select("chat", "stream");
+  };
+  try {
+    sync.select("chat", "stream");
+    sync.toggleFold("chat", entry, 32);
+    evictAndReturn();
+    assert.deepEqual(watch().openWork, [entry.executionId]);
+    assert.equal(watch().foldGeneration, 1);
+    assert.ok(sync.read("chat").openWork.has(entry.executionId));
+
+    for (let index = 0; index < 129; index++) {
+      const id = `neighbor-${index}`;
+      sync.select(id, "stream");
+      sync.toggleFold(id, entry, 32);
+    }
+    sync.select("chat", "stream");
+    assert.deepEqual(watch().openWork, [entry.executionId], "other tabs must not evict fold state");
+
+    sync.toggleFold("chat", entry, 32);
+    evictAndReturn();
+    assert.equal(watch().openWork, undefined, "closed work returns to the default after eviction");
+    assert.equal(watch().foldGeneration, undefined);
+    assert.equal(sync.read("chat").openWork.size, 0);
+
+    sync.forget("chat");
+    sync.select("chat", "stream");
+    assert.equal(watch().openWork, undefined);
+    assert.equal(watch().foldGeneration, undefined);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("forgetting a root also forgets its child fold states", () => {
+  const { sync, watch } = fixture();
+  const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
+  try {
+    sync.select("child", "stream", null, false, "root");
+    sync.toggleFold("child", entry, 32);
+    sync.select("other", "stream");
+    sync.forget("root");
+    sync.select("child", "stream", null, false, "root");
+    assert.equal(watch().openWork, undefined);
+    assert.equal(sync.read("child").openWork.size, 0);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("forgetting reading state leaves the displayed board in place for handoff", () => {
+  const { sync, watch, frame, apply } = fixture();
+  const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
+  try {
+    sync.select("child", "stream", null, false, "root");
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("child");
+    sync.toggleFold("child", entry, 32);
+    const board = sync.read("child").ready;
+    sync.forgetReadingState("root");
+    assert.equal(sync.read("child").ready, board);
+    assert.equal(sync.read("child").openWork.size, 0);
+    sync.select("other", "stream");
+    sync.select("child", "stream", null, false, "root");
+    assert.equal(watch().openWork, undefined);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 void test("folding below the reading point preserves the preceding anchor", () => {
   const { sync, watch } = fixture();
   const turn = { executionId: "turn", historyRevision: 0 };

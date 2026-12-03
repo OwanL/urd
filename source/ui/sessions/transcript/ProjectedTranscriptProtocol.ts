@@ -146,6 +146,7 @@ export interface ProjectedTranscriptWatch {
   readonly viewportHeight: number;
   readonly viewportWidth: number;
   readonly resume?: ProjectedTranscriptCursor;
+  readonly timing?: true;
 }
 
 export type ProjectedTranscriptEventName =

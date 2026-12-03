@@ -11,6 +11,10 @@ import {
 import { IconButton } from "../../controls/IconButton.tsx";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
+import {
+  markTranscript,
+  markTranscriptPaint,
+} from "../../sessions/transcript/ProjectedTranscriptTiming.ts";
 import { followLatest } from "../../sessions/transcript/ProjectedTranscriptPosition.ts";
 import type {
   ProjectedTranscriptPosition,
@@ -121,6 +125,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   const adjacent = useRef<{ window: ProjectedTranscriptWindow; direction: Direction } | null>(null);
   const frame = useRef(0);
   const stageFrame = useRef(0);
+  const markedStage = useRef(0);
   const sliceStart = useRef(0);
   const stageBudget = useRef(initialWorkBudget);
   const applied = useRef<ProjectedTranscriptWindow | null>(null);
@@ -216,7 +221,12 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   useLayoutEffect(() => {
     if (!staging || staging.segment !== segment || !readyToMeasure || !visible) return;
     const node = surfaceNodes.current.get(staging.key);
-    if (!node?.clientHeight || !node.clientWidth) return;
+    if (!node) return;
+    if (markedStage.current !== staging.key) {
+      markedStage.current = staging.key;
+      markTranscript("first-stage");
+    }
+    if (!node.clientHeight || !node.clientWidth) return;
     const { range, segment: proposed } = staging;
     // The committed viewport is still interactive while a replacement is being measured.
     const destination = destinationFor(
@@ -333,6 +343,8 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       const saved = remember(scroll, committed);
       if (saved) report(saved);
     }
+    markTranscript("viewport-commit");
+    if (active) markTranscriptPaint();
     onApplied(committed.segment.window);
   }, [
     committed,

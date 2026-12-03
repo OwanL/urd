@@ -7,7 +7,7 @@ namespace Urd.Core.TranscriptProjection;
 // Detached whole-message oracle. Parse once so late definitions and GFM block
 // grammar have their normal interpretation, then partition the typed result.
 internal static class TranscriptMarkdownFormatter {
-  internal const int RepresentationVersion = 7;
+  internal const int RepresentationVersion = 8;
   internal const int MaxEncodedBytes = 16 * 1024;
   internal const int MaxRecords = 256;
   internal const int TargetSourceBytes = 4 * 1024;

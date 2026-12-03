@@ -1,0 +1,581 @@
+import { errorMessage } from "../../http/ErrorMessages.ts";
+import { requestEmpty } from "../../http/Requests.ts";
+import { newUuid } from "../../Uuid.ts";
+import type { ToolDraft } from "../SessionEvents.ts";
+import type { SessionMetricsValue } from "../SessionMetrics.ts";
+import { nextSnapshotOrder, type SessionSnapshot } from "../SessionSnapshot.ts";
+import {
+  ProjectedTranscriptFrames,
+  type ProjectedTranscriptBatch,
+} from "./ProjectedTranscriptFrames.ts";
+import {
+  followLatest,
+  forgetProjectedPosition,
+  readProjectedPosition,
+  saveProjectedPosition,
+} from "./ProjectedTranscriptPosition.ts";
+import type {
+  ProjectedTranscriptCursor,
+  ProjectedTranscriptEventName,
+  ProjectedTranscriptFrame,
+  ProjectedTranscriptPosition,
+  ProjectedTranscriptTarget,
+  ProjectedTranscriptWatch,
+  ProjectedTranscriptWindow,
+} from "./ProjectedTranscriptProtocol.ts";
+
+const recentChats = 4;
+const byteBudget = 8 * 1024 * 1024;
+const hiddenBudget = 4 * 1024 * 1024;
+const responseTimeout = 25_000;
+
+interface TranscriptView {
+  readonly cursor: ProjectedTranscriptCursor;
+  readonly window: ProjectedTranscriptWindow | null;
+  readonly snapshot: SessionSnapshot | null;
+  readonly snapshotOrder: number;
+  readonly drafts: readonly ToolDraft[];
+  readonly metrics: SessionMetricsValue | null;
+  readonly placedInputIds: readonly string[];
+  readonly questionsNotice: string | null;
+  readonly snapshotNotice: string;
+  readonly target: ProjectedTranscriptTarget;
+  readonly bytes: number;
+}
+
+interface ChatView {
+  readonly ready: TranscriptView | null;
+  readonly staging: TranscriptView | null;
+  readonly position: ProjectedTranscriptPosition;
+  readonly current: boolean;
+  readonly seekingLatest: boolean;
+  readonly error: string | null;
+}
+
+interface Watch {
+  readonly request: ProjectedTranscriptWatch;
+  readonly explicit: boolean;
+  readonly confirming: boolean;
+  certified: boolean;
+  repairs: number;
+  pending: boolean;
+  failed: boolean;
+  received: TranscriptView | null;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const initialView: ChatView = {
+  ready: null,
+  staging: null,
+  position: followLatest,
+  current: false,
+  seekingLatest: false,
+  error: null,
+};
+
+const latest: ProjectedTranscriptTarget = { kind: "tail" };
+type RegisterWatch = (stream: string, request: ProjectedTranscriptWatch | null) => Promise<void>;
+
+// A page watches one target at a time. Only measured layout earns a resume cursor.
+export class ProjectedTranscriptSync {
+  private readonly frames = new ProjectedTranscriptFrames();
+  private readonly chats = new Map<string, ChatView>();
+  private readonly listeners = new Map<string, Set<() => void>>();
+  private stream: string | null = null;
+  private selected: string | null = null;
+  private watch: Watch | null = null;
+  private deferredSeek: ProjectedTranscriptTarget | null = null;
+  private registering = false;
+  private pendingRegistration: { stream: string; watch: Watch | null } | null = null;
+  private writingPosition: ReturnType<typeof setTimeout> | null = null;
+  private pendingPosition: { session: string; position: ProjectedTranscriptPosition } | null = null;
+  private readonly register: RegisterWatch;
+  private readonly measure: () => { width: number; height: number };
+  private readonly readPosition: typeof readProjectedPosition;
+  private readonly writePosition: typeof saveProjectedPosition;
+  private readonly makeId: () => string;
+
+  constructor(
+    register: RegisterWatch,
+    measure: () => { width: number; height: number },
+    readPosition = readProjectedPosition,
+    writePosition = saveProjectedPosition,
+    makeId = newUuid,
+  ) {
+    this.register = register;
+    this.measure = measure;
+    this.readPosition = readPosition;
+    this.writePosition = writePosition;
+    this.makeId = makeId;
+  }
+
+  read(session: string): ChatView {
+    return this.chats.get(session) ?? initialView;
+  }
+
+  listen(session: string, listener: () => void): () => void {
+    const waiting = this.listeners.get(session) ?? new Set<() => void>();
+    this.listeners.set(session, waiting);
+    waiting.add(listener);
+    return () => {
+      waiting.delete(listener);
+      if (!waiting.size) this.listeners.delete(session);
+    };
+  }
+
+  select(session: string | null, stream: string | null): void {
+    if (this.selected === session && this.stream === stream) return;
+    this.flushPosition();
+    const priorStream = this.stream;
+    if (this.selected !== session) this.deferredSeek = null;
+    else if (this.watch?.pending && this.watch.explicit && !this.watch.failed)
+      this.deferredSeek = this.watch.request.target;
+    this.stopWatch();
+    this.selected = session;
+    this.stream = stream;
+    if (session) {
+      const existing = this.chats.get(session);
+      this.chats.delete(session); // Most recently used, including a retained applied window.
+      this.publish(session, existing ?? { ...initialView, position: this.readPosition(session) });
+      if (stream) {
+        const deferred = this.deferredSeek;
+        this.deferredSeek = null;
+        this.open(deferred ?? this.readingTarget(session), deferred !== null, deferred === null);
+      }
+    }
+    if (priorStream && (!session || !stream)) this.sendRegistration(priorStream, null);
+    this.trim(stream ? byteBudget : hiddenBudget);
+  }
+
+  forget(session: string): void {
+    if (this.selected === session) this.select(null, this.stream);
+    if (this.pendingPosition?.session === session) this.flushPosition();
+    this.chats.delete(session);
+    forgetProjectedPosition(session);
+  }
+
+  seek(session: string, target: ProjectedTranscriptTarget): void {
+    if (target.kind === "tail") this.setPosition(session, followLatest);
+    if (this.selected !== session) return;
+    if (!this.stream) {
+      this.deferredSeek = target;
+      return;
+    }
+    if (
+      this.watch?.pending &&
+      this.watch.explicit &&
+      !this.watch.failed &&
+      sameTarget(this.watch.request.target, target)
+    )
+      return;
+    this.open(target, true, false);
+  }
+
+  retry(session: string): void {
+    if (this.selected !== session) return;
+    this.open(
+      this.watch?.request.target ?? this.readingTarget(session),
+      this.watch?.explicit ?? false,
+      false,
+    );
+  }
+
+  setPosition(session: string, position: ProjectedTranscriptPosition): void {
+    const view = this.read(session);
+    if (samePosition(view.position, position)) return;
+    this.publish(session, { ...view, position });
+    if (this.pendingPosition?.session !== session) this.flushPosition();
+    this.pendingPosition = { session, position };
+    this.writingPosition ??= setTimeout(() => this.flushPosition(), 250);
+    if (
+      this.selected === session &&
+      view.position.followsLatest &&
+      !position.followsLatest &&
+      position.target &&
+      this.watch?.request.target.kind === "tail"
+    )
+      this.open(position.target, false, false);
+  }
+
+  flushPosition(): void {
+    if (this.writingPosition !== null) clearTimeout(this.writingPosition);
+    this.writingPosition = null;
+    if (this.pendingPosition)
+      this.writePosition(this.pendingPosition.session, this.pendingPosition.position);
+    this.pendingPosition = null;
+  }
+
+  apply(session: string, window: ProjectedTranscriptWindow): void {
+    const view = this.read(session);
+    if (view.staging?.window !== window) return;
+    const watch = this.watch;
+    this.publish(session, {
+      ...view,
+      ready: view.staging,
+      staging: null,
+      current: watch?.received === view.staging,
+      seekingLatest: false,
+    });
+    if (watch?.request.session === session) {
+      watch.pending = false;
+      watch.repairs = 0;
+      if (watch.received !== view.staging) this.offer(watch);
+    }
+    this.trim(this.stream ? byteBudget : hiddenBudget);
+  }
+
+  receive(
+    name: ProjectedTranscriptEventName,
+    frame: ProjectedTranscriptFrame,
+    characters: number,
+  ): void {
+    const watch = this.watch;
+    if (
+      !watch ||
+      watch.failed ||
+      watch.request.session !== frame.session ||
+      watch.request.requestId !== frame.requestId
+    )
+      return;
+    const prior = watch.received;
+    if (name === "transcriptReset") {
+      if (frame.reason === "targetUnavailable") {
+        if (!watch.explicit && watch.request.target.kind !== "tail") {
+          this.setPosition(frame.session, followLatest);
+          this.open(latest, false, false, 1);
+        } else this.fail(watch, "The requested transcript position no longer exists.");
+      } else this.repair(watch, "The transcript changed. Reload the requested position.");
+      return;
+    }
+    if (name === "transcriptHeartbeat") {
+      if (!prior || !sameEpoch(frame, prior.cursor) || frame.sequence !== prior.cursor.sequence)
+        this.repair(watch, "The transcript stream missed an update.");
+      else if (watch.confirming && !watch.certified) {
+        watch.certified = true;
+        this.stopTimer(watch);
+        this.offer(watch);
+      } else if (this.read(frame.session).ready === prior) {
+        watch.pending = false;
+        watch.repairs = 0;
+        this.stopTimer(watch);
+        this.publish(frame.session, { ...this.read(frame.session), current: true });
+      }
+      return;
+    }
+    if (
+      name === "transcriptDelta" &&
+      prior &&
+      sameEpoch(frame, prior.cursor) &&
+      frame.sequence <= prior.cursor.sequence
+    )
+      return; // Retransmitted batch; it cannot advance layout or replace input facts.
+    if (
+      name === "transcriptDelta" &&
+      (!prior || !sameEpoch(frame, prior.cursor) || frame.sequence !== prior.cursor.sequence + 1)
+    ) {
+      this.repair(watch, "The transcript stream missed an update.");
+      return;
+    }
+    if (
+      name === "transcriptSnapshot" &&
+      prior &&
+      sameEpoch(frame, prior.cursor) &&
+      frame.sequence < prior.cursor.sequence
+    ) {
+      this.repair(watch, "A stale transcript viewport was returned.");
+      return;
+    }
+    try {
+      const batch = this.frames.read(frame, characters);
+      if (batch) this.accept(watch, batch, name === "transcriptSnapshot");
+    } catch (cause) {
+      this.repair(watch, errorMessage(cause, "Invalid transcript update."));
+    }
+  }
+
+  private accept(
+    watch: Watch,
+    { frame, window, bytes }: ProjectedTranscriptBatch,
+    baseline: boolean,
+  ): void {
+    const prior = watch.received;
+    const target = frame.target ?? prior?.target ?? watch.request.target;
+    if ((baseline && !window) || (window && !coversTarget(watch.request.target, target, window)))
+      throw new Error("The requested transcript position was not reached.");
+    const retained = this.read(frame.session).ready;
+    if (retained && sameEpoch(frame, retained.cursor) && retained.cursor.sequence > frame.sequence)
+      throw new Error("A stale transcript viewport was returned.");
+    if (
+      frame.snapshot &&
+      (frame.snapshot.sessionId !== frame.session ||
+        frame.snapshot.historyRevision !== frame.historyRevision)
+    )
+      throw new Error("The chat state does not match the transcript.");
+    const cursor = {
+      epoch: frame.epoch,
+      historyRevision: frame.historyRevision,
+      sequence: frame.sequence,
+    };
+    watch.received = {
+      cursor,
+      window: window ?? prior?.window ?? null,
+      snapshot: frame.snapshot ?? (baseline ? null : prior?.snapshot) ?? null,
+      snapshotOrder: frame.snapshot ? nextSnapshotOrder() : (prior?.snapshotOrder ?? 0),
+      drafts: frame.drafts ?? (baseline ? [] : prior?.drafts) ?? [],
+      metrics: frame.metrics ?? (baseline ? null : prior?.metrics) ?? null,
+      placedInputIds: frame.placedInputIds ?? (baseline ? [] : prior?.placedInputIds) ?? [],
+      questionsNotice:
+        frame.questionsVersion === undefined
+          ? (prior?.questionsNotice ?? null)
+          : `${frame.epoch}:${frame.questionsVersion}`,
+      snapshotNotice: `${frame.epoch}:${frame.snapshotVersion ?? frame.sequence}`,
+      target,
+      bytes: window ? bytes * 3 : (prior?.bytes ?? 0),
+    };
+    if (
+      baseline &&
+      watch.explicit &&
+      watch.pending &&
+      target.kind === "tail" &&
+      !watch.confirming
+    ) {
+      // A successful snapshot can have spent an arbitrary time in transit. Certify it against
+      // current durable source via ordered replay + heartbeat before letting a Jump reveal it.
+      this.open(target, true, false, watch.repairs, watch.received);
+      return;
+    }
+    if (watch.confirming && !watch.certified) return;
+    this.stopTimer(watch);
+    this.offer(watch);
+  }
+
+  private offer(watch: Watch): void {
+    const next = watch.received;
+    const session = watch.request.session;
+    const view = this.read(session);
+    if (!next || (view.staging && (!watch.pending || !watch.explicit))) return;
+    if (next.window !== view.ready?.window && next.window) {
+      this.publish(session, { ...view, staging: next, error: null });
+      return;
+    }
+    watch.pending = false;
+    watch.repairs = 0;
+    this.publish(session, {
+      ...view,
+      ready: next,
+      staging: null,
+      current: true,
+      seekingLatest: false,
+    });
+  }
+
+  private repair(watch: Watch, reason: string): void {
+    if (watch.repairs >= 1) {
+      this.fail(watch, reason);
+      return;
+    }
+    const explicit = watch.explicit && watch.pending;
+    const recoverTarget = explicit
+      ? watch.request.target
+      : this.readingTarget(watch.request.session);
+    this.open(recoverTarget, explicit, false, watch.repairs + 1);
+  }
+
+  private fail(watch: Watch, reason: string): void {
+    this.stopTimer(watch);
+    watch.failed = true;
+    this.frames.clear();
+    const session = watch.request.session;
+    this.publish(session, { ...this.read(session), staging: null, current: false, error: reason });
+  }
+
+  private readingTarget(session: string): ProjectedTranscriptTarget {
+    const position = this.read(session).position;
+    return position.followsLatest ? latest : (position.target ?? latest);
+  }
+
+  private open(
+    target: ProjectedTranscriptTarget,
+    explicit: boolean,
+    resume: boolean,
+    repairs = 0,
+    checkTail?: TranscriptView,
+  ): void {
+    const session = this.selected;
+    const stream = this.stream;
+    if (!session || !stream) return;
+    this.stopWatch();
+    const view = this.read(session);
+    const previous =
+      checkTail ??
+      (resume && target.kind === "tail" && view.ready?.target.kind === "tail" ? view.ready : null);
+    const size = this.measure();
+    const request: ProjectedTranscriptWatch = {
+      version: 1,
+      session,
+      requestId: this.makeId(),
+      target,
+      viewportWidth: Math.max(1, Math.round(size.width)),
+      viewportHeight: Math.max(1, Math.round(size.height)),
+      ...(previous ? { resume: previous.cursor } : {}),
+    };
+    const watch: Watch = {
+      request,
+      explicit,
+      confirming: checkTail !== undefined,
+      certified: false,
+      repairs,
+      received: previous,
+      timer: null,
+      pending: true,
+      failed: false,
+    };
+    this.watch = watch;
+    watch.timer = setTimeout(
+      () => this.fail(watch, "The transcript viewport did not arrive."),
+      responseTimeout,
+    );
+    this.publish(session, {
+      ...view,
+      seekingLatest: explicit && target.kind === "tail",
+      error: null,
+    });
+    this.sendRegistration(stream, watch);
+  }
+
+  private sendRegistration(stream: string, watch: Watch | null): void {
+    this.pendingRegistration = { stream, watch };
+    if (!this.registering) void this.registerPending();
+  }
+
+  private async registerPending(): Promise<void> {
+    this.registering = true;
+    try {
+      while (this.pendingRegistration) {
+        const { stream, watch } = this.pendingRegistration;
+        this.pendingRegistration = null;
+        try {
+          await this.register(stream, watch?.request ?? null);
+        } catch (cause) {
+          if (watch && this.watch === watch)
+            this.fail(watch, errorMessage(cause, "Could not watch the transcript."));
+        }
+      }
+    } finally {
+      this.registering = false;
+    }
+  }
+
+  private stopWatch(): void {
+    this.frames.clear();
+    const watch = this.watch;
+    if (!watch) return;
+    this.stopTimer(watch);
+    this.watch = null;
+    const session = watch.request.session;
+    this.publish(session, {
+      ...this.read(session),
+      staging: null,
+      current: false,
+      seekingLatest: false,
+    });
+  }
+
+  private stopTimer(watch: Watch): void {
+    if (watch.timer !== null) clearTimeout(watch.timer);
+    watch.timer = null;
+  }
+
+  private trim(budget: number): void {
+    let used = 0;
+    let count = 0;
+    for (const [session, view] of [...this.chats].reverse()) {
+      used += view.ready?.bytes ?? 0;
+      if (++count <= recentChats && used <= budget) continue;
+      if (session !== this.selected) this.chats.delete(session);
+    }
+  }
+
+  private publish(session: string, view: ChatView): void {
+    this.chats.set(session, view);
+    for (const listener of this.listeners.get(session) ?? []) listener();
+  }
+}
+
+function sameEpoch(left: ProjectedTranscriptCursor, right: ProjectedTranscriptCursor): boolean {
+  return left.epoch === right.epoch && left.historyRevision === right.historyRevision;
+}
+
+function samePosition(
+  left: ProjectedTranscriptPosition,
+  right: ProjectedTranscriptPosition,
+): boolean {
+  if (left.followsLatest !== right.followsLatest || left.viewportOffset !== right.viewportOffset)
+    return false;
+  if (!left.target || !right.target) return left.target === right.target;
+  return (
+    left.target.utf8Offset === right.target.utf8Offset &&
+    left.target.before === right.target.before &&
+    left.target.entry.entryId === right.target.entry.entryId &&
+    left.target.entry.historyRevision === right.target.entry.historyRevision
+  );
+}
+
+function coversTarget(
+  request: ProjectedTranscriptTarget,
+  target: ProjectedTranscriptTarget,
+  window: ProjectedTranscriptWindow,
+): boolean {
+  if (!sameTarget(request, target)) return false;
+  if (request.kind === "tail") return !window.hasAfter;
+  const resolved = window.anchor;
+  if (!resolved) return request.kind === "fraction" && window.state.entryCount === 0;
+  const row = window.rows.find(({ entry }) => entry.entry.entryId === resolved.entry.entryId);
+  return Boolean(
+    row &&
+    window.blocks.some(
+      (block) =>
+        block.entryOrder === row.entryOrder &&
+        (block.kind !== "markdown" ||
+          (block.markdown &&
+            block.markdown.source.start <= resolved.utf8Offset &&
+            resolved.utf8Offset <= block.markdown.source.end)),
+    ),
+  );
+}
+
+function sameTarget(left: ProjectedTranscriptTarget, right: ProjectedTranscriptTarget): boolean {
+  if (left.kind === "tail") return right.kind === "tail";
+  if (left.kind === "fraction")
+    return right.kind === "fraction" && left.fraction === right.fraction;
+  if (left.kind === "anchor")
+    return (
+      right.kind === "anchor" &&
+      left.utf8Offset === right.utf8Offset &&
+      Boolean(left.before) === Boolean(right.before) &&
+      left.entry.entryId === right.entry.entryId &&
+      left.entry.executionId === right.entry.executionId &&
+      left.entry.historyRevision === right.entry.historyRevision
+    );
+  return (
+    (right.kind === "before" || right.kind === "after") &&
+    left.kind === right.kind &&
+    left.cursor === right.cursor
+  );
+}
+
+export function createProjectedTranscriptSync(origin: URL): ProjectedTranscriptSync {
+  return new ProjectedTranscriptSync(
+    (stream, watch) =>
+      requestEmpty(
+        new URL(`/api/events/${encodeURIComponent(stream)}/transcript`, origin),
+        "POST",
+        watch,
+        AbortSignal.timeout(10_000),
+      ),
+    () => ({
+      width: document.documentElement.clientWidth,
+      height: document.documentElement.clientHeight,
+    }),
+  );
+}

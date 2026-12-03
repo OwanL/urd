@@ -4,6 +4,14 @@ import { EventStreamParser, type SessionEventMessage } from "./EventStreamParser
 import type { TranscriptTailExtent } from "./transcript/Messages.ts";
 import { isSessionMetricsValue, type SessionMetricsValue } from "./SessionMetrics.ts";
 import { isBusySessionStatus } from "./SessionStatus.ts";
+import {
+  isProjectedTranscriptEvent,
+  isProjectedTranscriptFrame,
+} from "./transcript/ProjectedTranscriptProtocol.ts";
+import type {
+  ProjectedTranscriptEventName,
+  ProjectedTranscriptFrame,
+} from "./transcript/ProjectedTranscriptProtocol.ts";
 
 export interface ToolDraft {
   session: string;
@@ -51,6 +59,11 @@ export interface SessionEventCallbacks {
   browser?(session: string): void;
   toolDraft?(draft: ToolDraft): void;
   metrics?(session: string, value: SessionMetricsValue): void;
+  transcript?(
+    name: ProjectedTranscriptEventName,
+    frame: ProjectedTranscriptFrame,
+    characters: number,
+  ): void;
   disconnected(): void;
   error?(message: string): void;
   provisioning?(stage: BrowserProvisioningStage, detail: string | null): void;
@@ -268,6 +281,13 @@ export class SessionEvents {
     }
 
     if (!this.connected) return;
+
+    const name = message.event;
+    if (isProjectedTranscriptEvent(name)) {
+      if (this.callbacks.transcript && isProjectedTranscriptFrame(event))
+        this.call(() => this.callbacks.transcript?.(name, event, message.data.length));
+      return;
+    }
 
     if (message.event === "attention") {
       const { kind } = event;

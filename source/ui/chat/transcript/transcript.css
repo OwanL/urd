@@ -111,11 +111,32 @@
 .transcript-scrollport {
   position: absolute;
   inset: 0;
+  container-type: size;
   scrollbar-gutter: stable;
   overscroll-behavior-y: contain;
 }
 
+.transcript-canvas {
+  min-height: 100%;
+}
+
+.transcript-presentation {
+  position: sticky;
+  top: 0;
+  height: 100cqh;
+  overflow: clip;
+}
+
+.transcript-empty .transcript-presentation {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+}
+
 .transcript-stage {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
   visibility: hidden;
   pointer-events: none;
 }
@@ -141,19 +162,4 @@
 
 .transcript-pinned-work button {
   pointer-events: auto;
-}
-
-.transcript-history-index {
-  position: absolute;
-  inset: auto 20px 12px auto;
-  width: 86px;
-  margin: 0;
-  accent-color: var(--text-secondary);
-}
-
-@media (pointer: coarse) {
-  .transcript-history-index {
-    min-height: 34px;
-    width: 100px;
-  }
 }

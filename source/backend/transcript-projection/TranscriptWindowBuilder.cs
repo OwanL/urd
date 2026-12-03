@@ -11,36 +11,43 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
   private LinkedList<TranscriptProjectionEntry> Rows { get; } = new();
   internal bool HasBefore { get; private set; }
   internal bool HasAfter { get; private set; }
-  internal bool IsFull => blocks.Count >= maximumBlocks || markdownBytes >= maximumMarkdownBytes;
+  internal int MaximumBlocks { get; set; } = maximumBlocks;
+  internal int MaximumMarkdownBytes { get; set; } = maximumMarkdownBytes;
+  internal int BlockCount => blocks.Count;
+  internal bool IsFull => blocks.Count >= MaximumBlocks || markdownBytes >= MaximumMarkdownBytes;
 
-  internal void AddTarget(TranscriptWindowEntry entry, bool fromTail) {
+  internal void AddTarget(TranscriptWindowEntry entry, bool fromTail, bool preferMarker = false) {
     if (fromTail)
       AddPrevious(entry);
     else {
-      HasBefore = entry.Page.HasBefore;
-      AddNext(entry);
+      bool omitMarker = !preferMarker && MaximumBlocks == 1 && entry.Page.Blocks.Count > 0 && !entry.Page.HasBefore
+          && entry.Row.Fold?.FirstOrder == entry.Row.Ordinal;
+      HasBefore = entry.Page.HasBefore || omitMarker;
+      AddNext(entry, omitMarker);
     }
   }
 
   internal void AddPrevious(TranscriptWindowEntry entry) {
     int prior = blocks.Count;
     HasBefore = !AddEntry(entry, reverse: true) || entry.Page.HasBefore;
-    if (blocks.Count != prior)
+    if (blocks.Count != prior && Rows.First?.Value.Ordinal != entry.Row.Ordinal)
       Rows.AddFirst(entry.Row);
   }
 
-  internal void AddNext(TranscriptWindowEntry entry) {
+  internal void AddNext(TranscriptWindowEntry entry) => AddNext(entry, omitMarker: false);
+
+  private void AddNext(TranscriptWindowEntry entry, bool omitMarker) {
     int prior = blocks.Count;
-    HasAfter = !AddEntry(entry, reverse: false) || entry.Page.HasAfter;
+    HasAfter = !AddEntry(entry, reverse: false, omitMarker) || entry.Page.HasAfter;
     if (blocks.Count != prior)
       Rows.AddLast(entry.Row);
   }
 
-  private bool AddEntry(TranscriptWindowEntry entry, bool reverse) {
+  private bool AddEntry(TranscriptWindowEntry entry, bool reverse, bool omitMarker = false) {
     if (entry.Row.Collapsed)
       return AddMarker(entry.Row, reverse);
     IReadOnlyList<TranscriptMessageBlock> pieces = entry.Page.Blocks;
-    bool hasMarker = entry.Row.Fold?.FirstOrder == entry.Row.Ordinal && !entry.Page.HasBefore;
+    bool hasMarker = !omitMarker && entry.Row.Fold?.FirstOrder == entry.Row.Ordinal && !entry.Page.HasBefore;
     if (hasMarker && !reverse && !AddMarker(entry.Row, reverse))
       return false;
     if (pieces.Count == 0)
@@ -70,7 +77,7 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
       Add(new($"{row.Entry.Entry.EntryId:N}:work", row.Ordinal, TranscriptBlockKind.WorkedFor), 0, reverse);
 
   private bool Add(TranscriptBlock block, int bytes, bool reverse) {
-    if (blocks.Count == maximumBlocks || markdownBytes + bytes > maximumMarkdownBytes)
+    if (blocks.Count >= MaximumBlocks || markdownBytes + bytes > MaximumMarkdownBytes)
       return false;
     if (reverse)
       blocks.AddFirst(block);
@@ -90,7 +97,8 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
   internal TranscriptBlockWindow Finish(TranscriptProjectionPlan plan,
       IReadOnlyDictionary<long, TranscriptManagedImage[]> images, bool pending) {
     TranscriptRowFacts[] rows = Rows.Select(row => new TranscriptRowFacts(row.Ordinal, row.Entry,
-        ToolLabel(row, plan.WorkingDirectory), row.Child, row.Fold, images.GetValueOrDefault(row.Ordinal) ?? [])).ToArray();
+        ToolLabel(row, plan.WorkingDirectory), row.Child, row.Fold, images.GetValueOrDefault(row.Ordinal) ?? [],
+        row.PrefixWeight, row.ProjectedWeight)).ToArray();
     long count = plan.Projection.State.EntryCount;
     return new(plan.State, TranscriptMessages.RepresentationVersion, blocks.ToArray(), rows,
         HasBefore || Rows.First?.Value.Rank > 0, HasAfter || Rows.Last?.Value.Rank < count - 1, plan.Projection, pending);

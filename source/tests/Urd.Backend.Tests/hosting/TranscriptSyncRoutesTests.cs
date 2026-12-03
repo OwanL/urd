@@ -164,6 +164,12 @@ public sealed class TranscriptSyncRoutesTests {
     Assert.Equal(reply, anchor.GetProperty("entry").GetProperty("entryId").GetGuid());
     Assert.Equal(placed, Assert.Single(parts[0].GetProperty("placedInputIds").EnumerateArray()).GetGuid());
     Assert.InRange(anchor.GetProperty("utf8Offset").GetInt32(), 80_000, 95_000);
+    var rows = parts.SelectMany(part => part.GetProperty("window").GetProperty("rows").EnumerateArray()).ToArray();
+    var replyRow = Assert.Single(rows, row => row.GetProperty("entry").GetProperty("entry").GetProperty("entryId").GetGuid() == reply);
+    Assert.Equal(263, replyRow.GetProperty("prefixWeight").GetInt64());
+    long replyBytes = Enumerable.Range(0, 75).Sum(index => (long)System.Text.Encoding.UTF8.GetByteCount(
+        $"## Part {index}\n\n{new string('x', 2900)}🙂\n\n"));
+    Assert.Equal(replyBytes + 256, replyRow.GetProperty("weight").GetInt64());
     var blocks = parts.SelectMany(part => part.GetProperty("window").GetProperty("blocks").EnumerateArray()).ToArray();
     Assert.InRange(blocks.Length, 1, 24);
     Assert.Equal(blocks.Length, blocks.Select(block => block.GetProperty("id").GetString()).Distinct().Count());

@@ -32,18 +32,33 @@ void test(
     // Detach from the tail with real user input before positioning at the loaded edge.
     const initialPort = await port.elementHandle();
     assert.ok(initialPort);
+    const commitCount = () =>
+      page.evaluate(() => performance.getEntriesByName("urd:transcript:viewport-commit").length);
+    const waitForCommit = (count: number) =>
+      page.waitForFunction(
+        (before) => performance.getEntriesByName("urd:transcript:viewport-commit").length > before,
+        count,
+      );
+    const commits = await commitCount();
     await page.mouse.wheel(0, -80);
     await page.getByRole("button", { name: "Jump to latest" }).waitFor();
-    // Detaching starts a new watch, whose measured pane replaces the tail pane.
-    await page.waitForFunction((node) => !node.isConnected, initialPort);
-    await port.hover();
-    await page.evaluate((selector) => {
-      const viewport = document.querySelector<HTMLElement>(selector)!;
+    await waitForCommit(commits);
+    const detachedCommits = await commitCount();
+    const codeSelector =
+      '.transcript-surface:not([data-transcript-staging]) [data-kind="codeLine"]';
+    const distance = await port.evaluate((viewport, selector) => {
+      const first = viewport.querySelector(selector)!;
+      return Math.max(
+        24,
+        viewport.getBoundingClientRect().top - first.getBoundingClientRect().top - 40,
+      );
+    }, codeSelector);
+    await port.evaluate((viewport, selector) => {
       viewport.addEventListener(
         "scroll",
         () => {
           const top = viewport.getBoundingClientRect().top;
-          const codeLines = [...viewport.querySelectorAll<HTMLElement>('[data-kind="codeLine"]')];
+          const codeLines = [...viewport.querySelectorAll<HTMLElement>(selector)];
           const number = (node: HTMLElement) =>
             Number(node.textContent?.match(/code-line-(\d+)/)?.[1]);
           const visible = codeLines.find((node) => node.getBoundingClientRect().bottom > top);
@@ -56,8 +71,9 @@ void test(
         },
         { once: true },
       );
-    }, transcriptPort);
-    await page.mouse.wheel(0, -100000);
+    }, codeSelector);
+    // Approach the measured edge; a history-wide wheel jump would be a distant seek.
+    await page.mouse.wheel(0, -distance);
     await page.waitForFunction(() => Boolean(document.documentElement.dataset.codeAnchor));
     const anchor = JSON.parse((await page.locator("html").getAttribute("data-code-anchor"))!) as {
       number: number;
@@ -68,18 +84,9 @@ void test(
       Number.isInteger(anchor.first) && anchor.first > 0,
       "earlier code must initially be unloaded",
     );
-    await page.waitForFunction(
-      ({ selector, first }) => {
-        const lines = document.querySelectorAll<HTMLElement>(`${selector} [data-kind="codeLine"]`);
-        return [...lines].some((line) => {
-          const match = line.textContent?.match(/code-line-(\d+)/);
-          return match && Number(match[1]) < first;
-        });
-      },
-      { selector: transcriptPort, first: anchor.first },
-    );
-    await page.waitForTimeout(250);
-    const line = port.locator('[data-kind="codeLine"]').filter({ hasText: lines[anchor.number]! });
+    await waitForCommit(detachedCommits);
+    assert.equal(await port.evaluate((node, original) => node === original, initialPort), true);
+    const line = port.locator(codeSelector).filter({ hasText: lines[anchor.number]! });
     assert.equal(await line.count(), 1, "the original anchor remains mounted exactly once");
     const offset = await line.evaluate(
       (node, selector) =>
@@ -88,5 +95,28 @@ void test(
       transcriptPort,
     );
     assert.ok(Math.abs(offset - anchor.offset) <= 1, `${anchor.offset} became ${offset}`);
+
+    // Cross the old mounted edge with ordinary wheel steps, letting each one paint.
+    for (let step = 0; step < 3; step++) {
+      await page.mouse.wheel(0, -120);
+      await page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+    }
+    await page.waitForFunction(
+      ({ port, code, first }) => {
+        const viewport = document.querySelector(port)!;
+        const bounds = viewport.getBoundingClientRect();
+        return [...viewport.querySelectorAll(code)].some((line) => {
+          const number = Number(line.textContent?.match(/code-line-(\d+)/)?.[1]);
+          const rect = line.getBoundingClientRect();
+          return number < first && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+        });
+      },
+      { port: transcriptPort, code: codeSelector, first: anchor.first },
+    );
   },
 );

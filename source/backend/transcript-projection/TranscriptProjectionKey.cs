@@ -8,4 +8,4 @@ internal sealed record TranscriptProjectionKey(Guid SessionId, TranscriptMarkdow
   internal long EntryOrder => Identity.EntryOrder;
 }
 
-internal readonly record struct TranscriptMessageSeek(int? Offset, int Limit);
+internal readonly record struct TranscriptMessageSeek(int? Offset, int Limit, int Before = 0);

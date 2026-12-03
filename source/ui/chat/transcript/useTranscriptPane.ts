@@ -5,7 +5,10 @@ import type {
   TranscriptTarget,
   TranscriptWindow,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
-import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
+import type {
+  TranscriptSync,
+  TranscriptUnderfill,
+} from "../../sessions/transcript/TranscriptSync.ts";
 import { useTranscript } from "../../sessions/transcript/useTranscript.ts";
 
 // A pane reveals only after it has measured the board it will display.
@@ -33,6 +36,8 @@ export function useTranscriptPane(
     view,
     incoming,
     appliedWindow,
+    placement: view.staging?.placement,
+    failedSeek: Boolean(view.error),
     onApplied: useCallback(
       (window: TranscriptWindow) => {
         measured.current.add(window);
@@ -52,7 +57,8 @@ export function useTranscriptPane(
       [sync, session],
     ),
     onIncomplete: useCallback(
-      (window: TranscriptWindow) => sync.failLayout(session, window),
+      (window: TranscriptWindow, underfill?: TranscriptUnderfill) =>
+        sync.failLayout(session, window, underfill),
       [sync, session],
     ),
     onSeek: useCallback((target: TranscriptTarget) => sync.seek(session, target), [sync, session]),

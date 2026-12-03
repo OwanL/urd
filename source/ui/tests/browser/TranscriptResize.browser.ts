@@ -2,6 +2,57 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium, type Page } from "playwright";
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
+import { visibleTranscriptText } from "./TranscriptFrames.ts";
+
+void test(
+  "a tall transcript measures past the reuse limit before revealing",
+  { timeout: 120_000 },
+  async (t) => {
+    const host = await startTranscriptHost(t);
+    const session = await host.create();
+    for (let index = 0; index < 80; index++) {
+      const execution = await host.run(session, `Compact prompt ${index}`, {
+        text: `Compact answer ${index}.`,
+      });
+      await waitForRun(host.client, session, execution);
+    }
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const repairs: number[] = [];
+    const page = await host.browserPage(
+      await browser.newContext({ viewport: { width: 1700, height: 8400 } }),
+      session,
+      async (page) => {
+        page.on("request", (request) => {
+          if (
+            request.method() !== "POST" ||
+            !new URL(request.url()).pathname.endsWith("/transcript")
+          )
+            return;
+          const maximum = request.postDataJSON()?.coverage?.maximumBlocks;
+          if (typeof maximum === "number") repairs.push(maximum);
+        });
+      },
+    );
+    await visibleTranscriptText(page, "Compact answer 79.");
+    await visibleTranscriptText(page, "Compact answer 16.");
+    const distanceFromTop = await page
+      .getByRole("region", { name: "Conversation" })
+      .evaluate((port) => {
+        const top = port.getBoundingClientRect().top;
+        const rows = Array.from(port.querySelectorAll("[data-transcript-row]"), (row) =>
+          row.getBoundingClientRect(),
+        );
+        return (rows.find((row) => row.bottom > top)?.top ?? Infinity) - top;
+      });
+    assert.ok(distanceFromTop < 60, `covered rows start ${distanceFromTop}px below the port`);
+    assert.ok(
+      repairs.some((maximum) => maximum > 96),
+      `expected measured retry: ${repairs}`,
+    );
+    assert.equal(await page.getByRole("alert").filter({ hasText: "viewport" }).count(), 0);
+  },
+);
 
 async function frames(page: Page) {
   await page.evaluate(async () => {

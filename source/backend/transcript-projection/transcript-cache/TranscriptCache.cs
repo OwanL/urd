@@ -404,18 +404,18 @@ internal sealed class TranscriptCache : IDisposable {
   internal IReadOnlyList<TranscriptCacheRecord> Read(TranscriptCacheToken token, int? offset, int count) =>
       ReadPages(token, offset, count, layoutOnly: false) ?? [];
 
-  internal IReadOnlyList<TranscriptCacheRecord> ReadLayout(TranscriptCacheToken token, int? offset, int count) =>
-      ReadPages(token, offset, count, layoutOnly: true) ?? [];
+  internal IReadOnlyList<TranscriptCacheRecord> ReadLayout(TranscriptCacheToken token, int? offset, int count, int before = 0) =>
+      ReadPages(token, offset, count, layoutOnly: true, before) ?? [];
 
-  private List<TranscriptCacheRecord>? ReadPages(TranscriptCacheToken token, int? offset, int count, bool layoutOnly) {
+  private List<TranscriptCacheRecord>? ReadPages(TranscriptCacheToken token, int? offset, int count, bool layoutOnly, int before = 0) {
     ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
-    ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 97);
+    ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 193);
     var pages = new List<(string Id, int Order, int Start, int End, string Stamp, byte[] Data, int Decoded, byte[] Hash, bool Anchorable, int? LayoutOrder)>();
     bool tail = offset is null;
     lock (gate) {
       string position = layoutOnly ? """
-        AND b.layout_order >= COALESCE(
-          (SELECT layout_order FROM blocks WHERE session=$s AND entry=$e AND anchorable=1 AND start <= $offset ORDER BY start DESC, ordinal DESC LIMIT 1), 0)
+        AND b.layout_order >= MAX(0, COALESCE(
+          (SELECT layout_order FROM blocks WHERE session=$s AND entry=$e AND anchorable=1 AND start <= $offset ORDER BY start DESC, ordinal DESC LIMIT 1), 0) - $before)
         """ : """
         AND b.ordinal >= COALESCE(
           (SELECT ordinal FROM blocks WHERE session=$s AND entry=$e AND anchorable=1 AND start <= $offset ORDER BY start DESC, ordinal DESC LIMIT 1),
@@ -440,6 +440,7 @@ internal sealed class TranscriptCache : IDisposable {
       query.Parameters.AddWithValue("$offset", (object?)offset ?? DBNull.Value);
       query.Parameters.AddWithValue("$layoutOnly", layoutOnly ? 1 : 0);
       query.Parameters.AddWithValue("$count", count);
+      query.Parameters.AddWithValue("$before", before);
       query.Parameters.AddWithValue("$pageBytes", BrotliEncoder.GetMaxCompressedLength(MaxBody));
       query.Parameters.AddWithValue("$packBytes", MaxPack);
       long now = DateTime.UtcNow.Ticks;

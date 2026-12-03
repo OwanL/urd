@@ -54,8 +54,8 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
       var row = rows[index];
       var entry = selected.Entries[index];
       bool collapsed = entry.Work is { First: true } && !folds.OpenExecutions.Contains(entry.Work.ExecutionId);
-      entries[index] = new(row.Ordinal, entry.Position.Rank, row.Weight, entry.Descriptor,
-          children.GetValueOrDefault(row.Ordinal), row.Fold, collapsed);
+      entries[index] = new(row.Ordinal, entry.Position.Rank, row.Weight, entry.Position.PrefixWeight,
+          entry.Position.Weight, entry.Descriptor, children.GetValueOrDefault(row.Ordinal), row.Fold, collapsed);
     }
     int targetIndex = (int)(selected.Target.Rank - selected.Entries[0].Position.Rank);
     var canonical = target.Anchor;

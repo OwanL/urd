@@ -12,4 +12,4 @@ internal sealed record TranscriptWindowEntry(TranscriptProjectionEntry Row, Tran
 
 // Extents and window coordinates distinguish shareable in-flight requests for the same row.
 internal readonly record struct TranscriptFormatRequest(long EntryOrder, long EndSegment, bool Closed,
-    bool Final, int? Offset, int Limit);
+    bool Final, int? Offset, int Limit, int Before = 0);

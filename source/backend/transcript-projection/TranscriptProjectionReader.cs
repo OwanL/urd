@@ -7,6 +7,7 @@ namespace Urd.Core.TranscriptProjection;
 internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   internal const int WindowBlocks = 24;
   internal const int DenseWindowBlocks = 48;
+  internal const int MaximumWindowBlocks = 192;
   private const int WindowBytes = 128 * 1024;
   private readonly UrdStore store;
   private readonly TranscriptProjectionStorage storage;
@@ -34,7 +35,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
 
   internal async Task<TranscriptWindowResult> ReadWindowAsync(Guid sessionId, long revision,
       TranscriptProjectionTarget target, TranscriptFoldOptions folds, int maximumBlocks, CancellationToken cancellation,
-      bool retry = false) {
+      bool retry = false, int beforeBlocks = 0) {
     ArgumentNullException.ThrowIfNull(target);
     ArgumentNullException.ThrowIfNull(folds);
     ArgumentNullException.ThrowIfNull(folds.OpenExecutions);
@@ -47,8 +48,10 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     if (sessionId == Guid.Empty)
       throw new ArgumentException("A transcript window requires a session identity.", nameof(sessionId));
     ArgumentOutOfRangeException.ThrowIfNegative(revision);
-    if (maximumBlocks < 1 || maximumBlocks > DenseWindowBlocks)
+    if (maximumBlocks < 1 || maximumBlocks > MaximumWindowBlocks)
       throw new ArgumentOutOfRangeException(nameof(maximumBlocks));
+    if (beforeBlocks < 0 || beforeBlocks >= maximumBlocks)
+      throw new ArgumentOutOfRangeException(nameof(beforeBlocks));
     if (target.Anchor is { } anchor && (anchor.Entry.HistoryRevision != revision || anchor.Utf8Offset < 0
         || anchor.Entry.ExecutionId == Guid.Empty || anchor.Entry.EntryId == Guid.Empty || !Enum.IsDefined(anchor.Entry.Kind)))
       throw new ArgumentException("The source anchor must identify an entry in the requested revision.", nameof(target));
@@ -61,7 +64,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
       using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, stopping.Token);
       using var admission = await messages.AdmitAsync(linked.Token);
       return await BuildWindowAsync(sessionId, revision, target, new(folds.OpenExecutions.ToHashSet()),
-          maximumBlocks, retry, linked.Token);
+          maximumBlocks, retry, beforeBlocks, linked.Token);
     } finally {
       lock (lifetime) {
         if (--readers == 0 && disposed)
@@ -72,7 +75,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
 
   private async Task<TranscriptWindowResult> BuildWindowAsync(Guid sessionId, long revision,
       TranscriptProjectionTarget target, TranscriptFoldOptions folds, int maximumBlocks, bool retry,
-      CancellationToken cancellation) {
+      int beforeBlocks, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     var plan = storage.ReadProjected(sessionId, revision, target, folds, maximumBlocks);
     var anchor = target.Kind == TranscriptProjectionTargetKind.Tail ? null : plan.Projection.Anchor;
@@ -80,10 +83,45 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     var sources = new List<TranscriptProjectionKey>();
     if (plan.Entries.Count != 0) {
       bool backwards = target is { Kind: TranscriptProjectionTargetKind.Neighbor, Direction: < 0 };
-      var pending = await AddEntryAsync(plan.Entries[plan.Target], anchor,
-          entry => window.AddTarget(entry, fromTail: anchor is null || backwards));
+      bool reserveBefore = beforeBlocks > 0 && anchor is not null && !backwards;
+      int targetBlocks = 0;
+      var pending = await AddEntryAsync(plan.Entries[plan.Target], anchor, entry => {
+        int split = 0;
+        if (reserveBefore && entry.Page.Blocks.Count > 0) {
+          int offset = anchor!.Before && anchor.Utf8Offset > 0 ? anchor.Utf8Offset - 1 : anchor.Utf8Offset;
+          for (int index = 0; index < entry.Page.Blocks.Count; index++) {
+            if (entry.Page.Blocks[index].Block.Source.Start <= offset)
+              split = index;
+          }
+        }
+        reserveBefore &= split > 0 || (!entry.Page.HasBefore && plan.Target > 0);
+        if (reserveBefore) {
+          bool markerBeforeText = split == 0 && !entry.Page.HasBefore && entry.Page.Blocks.Count > 0
+              && entry.Row.Fold?.FirstOrder == entry.Row.Ordinal;
+          window.MaximumBlocks = Math.Min(maximumBlocks, Math.Max(markerBeforeText ? 2 : 1, maximumBlocks - beforeBlocks));
+          int firstBytes = entry.Page.Blocks.Count > split ? entry.Page.Blocks[split].Bytes : 0;
+          window.MaximumMarkdownBytes = Math.Max(firstBytes, WindowBytes * window.MaximumBlocks / maximumBlocks);
+        }
+        var targetPage = split == 0 ? entry.Page : new TranscriptMessagePage(
+            entry.Page.Blocks.Skip(split).ToArray(), true, entry.Page.HasAfter);
+        window.AddTarget(entry with { Page = targetPage }, fromTail: anchor is null || backwards,
+            preferMarker: anchor is { Before: true, Utf8Offset: 0 });
+        targetBlocks = window.BlockCount;
+        window.MaximumMarkdownBytes = WindowBytes;
+        if (split > 0) {
+          window.MaximumBlocks = Math.Min(maximumBlocks, targetBlocks + beforeBlocks);
+          var prefix = new TranscriptMessagePage(entry.Page.Blocks.Take(split).ToArray(), entry.Page.HasBefore, true);
+          window.AddPrevious(entry with { Page = prefix });
+        }
+      }, reserveBefore ? beforeBlocks : 0);
       if (pending is not null)
         return pending;
+      if (reserveBefore) {
+        window.MaximumBlocks = Math.Min(maximumBlocks, targetBlocks + beforeBlocks);
+        if (!window.HasBefore && await AddPreviousAsync() is { } reserved)
+          return reserved;
+        window.MaximumBlocks = maximumBlocks;
+      }
       if (backwards && await AddPreviousAsync() is { } before)
         return before;
       for (int index = plan.Target + 1; !window.IsFull && !window.HasAfter && index < plan.Entries.Count; index++) {
@@ -91,7 +129,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
         if (await AddEntryAsync(row, new(row.Entry.Entry, -1), window.AddNext) is { } after)
           return after;
       }
-      if (!backwards && await AddPreviousAsync() is { } previous)
+      if (!backwards && !reserveBefore && await AddPreviousAsync() is { } previous)
         return previous;
     }
 
@@ -113,10 +151,10 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     }
 
     async Task<TranscriptWindowResult?> AddEntryAsync(TranscriptProjectionEntry row, TranscriptSourceAnchor? position,
-        Action<TranscriptWindowEntry> add) {
+        Action<TranscriptWindowEntry> add, int before = 0) {
       cancellation.ThrowIfCancellationRequested();
       var read = row.Collapsed || row.Entry.Text is null ? new TranscriptMessageRead(new([], false, false))
-          : await messages.ReadAsync(sessionId, row, position, WindowBlocks, retry, cancellation);
+          : await messages.ReadAsync(sessionId, row, position, maximumBlocks, retry, cancellation, before);
       if (read.Pending is { } pending)
         return pending;
       if (read.Source is { } source)

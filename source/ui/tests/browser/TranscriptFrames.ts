@@ -87,11 +87,15 @@ export async function recordTranscriptFrames(page: Page, options?: { recordMissi
             )
               return [];
             if (rect.top >= bounds.bottom) return [];
+            // Appending can disable edit actions without changing the transcript content.
+            const text = row.querySelector(".message-edit-action")
+              ? row.innerText.replace(/\n{2}Edit message(?=\n|$)/, "")
+              : row.innerText;
             return [
               {
                 id: row.dataset.transcriptRow!,
                 block: row.dataset.transcriptBlock!,
-                text: row.innerText,
+                text,
                 top: rect.top - bounds.top,
                 height: rect.height,
                 titles: Array.from(row.querySelectorAll<HTMLElement>(".subagent-title"), (title) =>
@@ -159,10 +163,11 @@ export function assertStableRows(frames: FrameRecord[], committedVersion: number
     );
     for (const [index, row] of rows.entries()) {
       const prior = expected[index]!;
+      const shift = after.viewport!.top + row.top - (before.viewport!.top + prior.top);
+      const resize = row.height - prior.height;
       assert.ok(
-        Math.abs(after.viewport!.top + row.top - (before.viewport!.top + prior.top)) <= 1 &&
-          Math.abs(row.height - prior.height) <= 1,
-        `${row.block} shifted or resized at position version ${after.positionVersion}`,
+        Math.abs(shift) <= 1 && Math.abs(resize) <= 1,
+        `${row.block} shifted ${shift}px and resized ${resize}px at position version ${after.positionVersion}`,
       );
     }
   };

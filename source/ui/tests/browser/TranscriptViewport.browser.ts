@@ -173,6 +173,18 @@ function workspaceReading() {
       0,
     );
 
+    await verifySustainedScrolling(page, "wheel");
+    const mobileContext = await browser.newContext({
+      viewport: { width: 390, height: 700 },
+      isMobile: true,
+      hasTouch: true,
+      reducedMotion: "reduce",
+    });
+    const mobile = await host.browserPage(mobileContext, id);
+    await visibleTranscriptText(mobile, tailMarker);
+    await verifySustainedScrolling(mobile, "touch");
+    await mobileContext.close();
+
     const [seek] = await Promise.all([
       waitForWatch(page, id, "fraction"),
       openOlderHistory(page, rootMarker),
@@ -351,6 +363,58 @@ function workspaceReading() {
   };
 }
 
+async function verifySustainedScrolling(page: Page, input: "wheel" | "touch") {
+  const port = page.getByRole("region", { name: "Conversation" });
+  const box = await port.boundingBox();
+  assert.ok(box);
+  const cdp = input === "touch" ? await page.context().newCDPSession(page) : null;
+  const visibleParagraph = () =>
+    port.evaluate((node) => {
+      const bounds = node.getBoundingClientRect();
+      return [...node.querySelectorAll("p")].flatMap((paragraph) => {
+        const rect = paragraph.getBoundingClientRect();
+        const number = /Archive paragraph (\d+):/.exec(paragraph.textContent ?? "")?.[1];
+        return number && rect.bottom > bounds.top && rect.top < bounds.bottom ? [+number] : [];
+      });
+    });
+  const initial = await visibleParagraph();
+  assert.ok(initial.length, `${input}: expected archive paragraphs at the tail`);
+  const commits = await page.evaluate(
+    () => performance.getEntriesByName("urd:transcript:viewport-commit").length,
+  );
+  const seen = [...initial];
+  await port.hover();
+  for (let step = 0; step < 24; step++) {
+    if (cdp) {
+      const x = box.x + box.width / 2;
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x, y: box.y + box.height * 0.3 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x, y: box.y + box.height * 0.7 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      await page.mouse.wheel(0, -240);
+    }
+    await page.waitForTimeout(60);
+    seen.push(...(await visibleParagraph()));
+  }
+  await jump(page).waitFor();
+  const replacements = await page.evaluate(
+    (before) => performance.getEntriesByName("urd:transcript:viewport-commit").length - before,
+    commits,
+  );
+  assert.ok(replacements >= 1, `${input}: expected a bounded window commit`);
+  assert.ok(
+    Math.min(...seen) <= Math.min(...initial) - 20,
+    `${input}: sustained upward input must reach substantially older paragraphs: ${seen.join(", ")}`,
+  );
+  await cdp?.detach();
+}
+
 async function verifyIndependentAnchors(
   host: Awaited<ReturnType<typeof startTranscriptHost>>,
   session: string,
@@ -406,12 +470,23 @@ async function verifyIndependentAnchors(
   );
   await Promise.all(
     [first, second].map(async (page) => {
-      await page.waitForFunction(
-        ({ selector, version }) =>
-          document.querySelector(selector)?.getAttribute("data-transcript-position-version") ===
-          version,
-        { selector: transcriptPort, version: String(positionVersion) },
-      );
+      try {
+        await page.waitForFunction(
+          ({ selector, version }) =>
+            document.querySelector(selector)?.getAttribute("data-transcript-position-version") ===
+            version,
+          { selector: transcriptPort, version: String(positionVersion) },
+        );
+      } catch (cause) {
+        const alerts = await page.getByRole("alert").allTextContents();
+        const current = await page
+          .locator(transcriptPort)
+          .getAttribute("data-transcript-position-version");
+        throw new Error(
+          `Expected position version ${positionVersion}, got ${current}. ${alerts.join(" ")}`,
+          { cause },
+        );
+      }
       await afterPaint(page);
       assert.equal(await jump(page).isVisible(), true);
     }),

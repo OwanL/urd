@@ -9,9 +9,9 @@ internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProject
   private const string EntryNeighborPrefix = "n:";
 
   internal async Task<TranscriptViewportResult> ReadFoldedAsync(Guid session, long revision, TranscriptWatchTarget target,
-      TranscriptFoldOptions folds, int maximumBlocks, bool retry, CancellationToken cancellation) {
+      TranscriptFoldOptions folds, int maximumBlocks, bool retry, CancellationToken cancellation, int beforeBlocks = 0) {
     TranscriptProjectionTarget requested = ResolveFolded(target, revision);
-    TranscriptWindowResult result = await projection.ReadWindowAsync(session, revision, requested, folds, maximumBlocks, cancellation, retry);
+    TranscriptWindowResult result = await projection.ReadWindowAsync(session, revision, requested, folds, maximumBlocks, cancellation, retry, beforeBlocks);
     if (result is TranscriptWindowResult.Deferred)
       return new(null, null);
     if (result is TranscriptWindowResult.Unavailable unavailable)
@@ -77,6 +77,9 @@ internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProject
     var edge = (before ? blocks.FirstOrDefault() : blocks.LastOrDefault())?.Markdown;
     if (before && edge?.Source.Start > 0)
       return FormatCursor(new(row.Entry.Entry, edge.Source.Start, Before: true), before);
+    if (before && edge is not null && row.Fold?.FirstOrder == row.EntryOrder
+        && !window.Blocks.Any(block => block.EntryOrder == row.EntryOrder && block.Kind == TranscriptBlockKind.WorkedFor))
+      return FormatCursor(new(row.Entry.Entry, 0, Before: true), before);
 
     if (!before && edge is not null && edge.Source.End < store.ReadTranscriptSyncSourceExtent(window.State.SessionId, row.Entry.Entry))
       return FormatCursor(new(row.Entry.Entry, edge.Source.End), before);

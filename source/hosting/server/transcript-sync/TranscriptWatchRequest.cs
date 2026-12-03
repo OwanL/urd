@@ -9,7 +9,7 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session = defaul
     TranscriptWatchTarget? Target = null, double? ViewportHeight = null, double? ViewportWidth = null,
     long? FoldGeneration = null, Guid[]? OpenWork = null, TranscriptRetainedBoard[]? RetainedBoards = null,
     long Command = 0, bool Retry = false,
-    TranscriptRetainedBlocks? RetainedBlocks = null, Guid? Root = null) {
+    TranscriptRetainedBlocks? RetainedBlocks = null, Guid? Root = null, TranscriptWatchCoverage? Coverage = null) {
   internal const int CurrentVersion = 4;
   internal bool ClearsWatch => Target is null && Session == Guid.Empty && RequestId == Guid.Empty;
 
@@ -17,7 +17,7 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session = defaul
     if (Version != CurrentVersion || Command is not (> 0 and <= 9_007_199_254_740_991))
       return false;
     return ClearsWatch ? RetainedBoards is null && OpenWork is null && FoldGeneration is null
-        && ViewportHeight is null && ViewportWidth is null && !Retry && RetainedBlocks is null && Root is null
+        && ViewportHeight is null && ViewportWidth is null && !Retry && RetainedBlocks is null && Root is null && Coverage is null
         : ValidWatch() && (RetainedBlocks is null || RetainedBlocks.IsValid());
   }
 
@@ -27,9 +27,16 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session = defaul
           && !OpenWork.Contains(Guid.Empty) && OpenWork.Distinct().Count() == OpenWork.Length))
       && (RetainedBoards is null || (RetainedBoards.Length <= 2 && RetainedBoards.All(board => board is not null && board.IsValid())
           && RetainedBoards.Select(board => board.Session).Distinct().Count() == RetainedBoards.Length))
-      && ValidViewport(ViewportHeight) && ValidViewport(ViewportWidth) && FoldGeneration is not < 0;
+      && ValidViewport(ViewportHeight) && ValidViewport(ViewportWidth) && FoldGeneration is not < 0
+      && (Coverage is null || Coverage.IsValid());
 
   private static bool ValidViewport(double? size) => size is null || (double.IsFinite(size.Value) && size is > 0 and <= 32768);
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record TranscriptWatchCoverage([property: JsonRequired] int MaximumBlocks, [property: JsonRequired] int BeforeBlocks) {
+  internal bool IsValid() => MaximumBlocks is > 0 and <= TranscriptProjectionReader.MaximumWindowBlocks
+      && BeforeBlocks >= 0 && BeforeBlocks < MaximumBlocks;
 }
 
 // A bandwidth hint for the freshly projected board, never a grant or a cursor.
@@ -46,7 +53,7 @@ internal sealed record TranscriptRetainedBlocks(long HistoryRevision, int Format
 // Authorize the boards already on screen while the replacement is being resolved.
 internal sealed record TranscriptRetainedBoard(Guid Session, long HistoryRevision, long[] Ordinals, Guid? Root = null) {
   internal bool IsValid() => Session != Guid.Empty && Root != Guid.Empty && HistoryRevision >= 0
-      && Ordinals is { Length: <= 96 } && Ordinals.All(ordinal => ordinal > 0)
+      && Ordinals is { Length: <= 192 } && Ordinals.All(ordinal => ordinal > 0)
       && Ordinals.Distinct().Count() == Ordinals.Length;
 }
 

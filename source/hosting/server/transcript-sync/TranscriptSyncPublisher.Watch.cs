@@ -46,13 +46,13 @@ internal sealed partial class TranscriptSyncPublisher {
         }
         var target = !watch.Target.IsTail && last?.Anchor is { } anchor ? anchor : watch.Target;
         // A tall port can need more small rows; the window still has the same byte budget.
-        int maximumBlocks = watch.Request.ViewportHeight > TallViewportHeight
-            ? TranscriptProjectionReader.DenseWindowBlocks : TranscriptProjectionReader.WindowBlocks;
+        int maximumBlocks = watch.Request.Coverage?.MaximumBlocks ?? (watch.Request.ViewportHeight > TallViewportHeight
+            ? TranscriptProjectionReader.DenseWindowBlocks : TranscriptProjectionReader.WindowBlocks);
         bool shareTail = !retry && target.IsTail && watch.Folds.OpenExecutions.Count == 0;
         var shared = shareTail && run.SharedTail?.MaximumBlocks == maximumBlocks ? run.SharedTail : null;
         readVersion = shared?.ReadVersion ?? projection!.ReadVersion;
         var result = shared?.Result ?? await viewports!.ReadFoldedAsync(chat.Session, source.HistoryRevision, target, watch.Folds,
-            maximumBlocks, retry, run.Cancellation.Token);
+            maximumBlocks, retry, run.Cancellation.Token, watch.Request.Coverage?.BeforeBlocks ?? 0);
         if (shareTail && shared is null)
           run.SharedTail = new(maximumBlocks, readVersion.Value, result);
         if (!SourceMatches(chat.Session, source) || (result.Viewport is { } candidate

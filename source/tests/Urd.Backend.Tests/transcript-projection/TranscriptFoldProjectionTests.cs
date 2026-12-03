@@ -124,7 +124,7 @@ public sealed class TranscriptFoldProjectionTests {
 
     await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.ReadWindowAsync(session, 0, tail, closed, 0, default));
     await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.ReadWindowAsync(session, 0, tail, closed,
-        TranscriptProjectionReader.DenseWindowBlocks + 1, default));
+        TranscriptProjectionReader.MaximumWindowBlocks + 1, default));
     await Assert.ThrowsAsync<ArgumentException>(() => Read(reader, session,
         new(TranscriptProjectionTargetKind.Fraction, Fraction: double.NaN), []));
     await Assert.ThrowsAsync<ArgumentException>(() => Read(reader, session,

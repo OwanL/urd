@@ -135,6 +135,12 @@ for (const reduced of [false, true]) {
       ["one\ntwo\nthree\nfour\nfive", "Delete", ""],
     ] as const) {
       await input().fill(draft);
+      // Measure a single resize from rest, not a retarget of the fixture's fill animation.
+      await input().evaluate(async (field) => {
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        await Promise.allSettled(field.getAnimations().map((animation) => animation.finished));
+      });
       if (key === "Delete") await input().press("ControlOrMeta+a");
       const { before, frames } = await resizeFrames(key, expected);
       const final = frames.at(-1)!;

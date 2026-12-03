@@ -158,9 +158,9 @@ public sealed class TranscriptProjectionTests {
     turn.Settle(store, workingMs: 123);
     await using var projection = store.OpenTranscriptProjection();
     TranscriptBlockWindow window = await Read(projection, session, open: [turn.Run.ExecutionId]);
-    TranscriptProjectedBlock marker = Assert.Single(window.Blocks, block => block.Kind == TranscriptProjectedKind.WorkedFor);
+    TranscriptBlock marker = Assert.Single(window.Blocks, block => block.Kind == TranscriptBlockKind.WorkedFor);
     Assert.Equal(123, Assert.Single(window.Rows, row => row.EntryOrder == marker.EntryOrder).Fold!.WorkingMs);
-    Assert.Equal(2, window.Blocks.Count(block => block.Kind == TranscriptProjectedKind.Tool));
+    Assert.Equal(2, window.Blocks.Count(block => block.Kind == TranscriptBlockKind.Tool));
     Assert.All(window.Rows.Where(row => row.Entry.Tool is not null), row => Assert.Equal("fake", row.ToolLabel!.Title));
     Assert.Equal(window.Blocks.Select(block => block.EntryOrder).Order(), window.Blocks.Select(block => block.EntryOrder));
   }

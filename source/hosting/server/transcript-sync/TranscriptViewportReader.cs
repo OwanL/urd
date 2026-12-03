@@ -49,10 +49,10 @@ internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProject
         ?? throw new KeyNotFoundException("The sought entry is not covered by the viewport.");
     int offset = anchor.Utf8Offset;
     if (anchor.Before && offset == 0 && window.Blocks.Any(block => block.EntryOrder == row.EntryOrder
-        && block.Kind == TranscriptProjectedKind.WorkedFor))
+        && block.Kind == TranscriptBlockKind.WorkedFor))
       return ToTarget(anchor);
     // Separators not represented by a layout block take the nearest visible point in this entry.
-    int? visible = window.Blocks.Where(block => block.EntryOrder == row.EntryOrder && block.Kind == TranscriptProjectedKind.Markdown)
+    int? visible = window.Blocks.Where(block => block.EntryOrder == row.EntryOrder && block.Kind == TranscriptBlockKind.Markdown)
         .Select(block => (int?)Math.Clamp(offset, block.Markdown!.Source.Start, block.Markdown.Source.End))
         .MinBy(point => Math.Abs((long)point!.Value - offset));
     return ToTarget(anchor with { Utf8Offset = visible ?? offset });
@@ -63,7 +63,7 @@ internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProject
       return null;
     TranscriptRowFacts row = window.Rows[^1];
     int offset = window.Blocks.LastOrDefault(block => block.EntryOrder == row.EntryOrder
-        && block.Kind == TranscriptProjectedKind.Markdown)?.Markdown?.Source.End ?? 0;
+        && block.Kind == TranscriptBlockKind.Markdown)?.Markdown?.Source.End ?? 0;
     return ToTarget(new(row.Entry.Entry, offset, Before: true));
   }
 
@@ -73,7 +73,7 @@ internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProject
     if (window.Rows.Count == 0)
       return null;
     TranscriptRowFacts row = before ? window.Rows[0] : window.Rows[^1];
-    var blocks = window.Blocks.Where(block => block.EntryOrder == row.EntryOrder && block.Kind == TranscriptProjectedKind.Markdown);
+    var blocks = window.Blocks.Where(block => block.EntryOrder == row.EntryOrder && block.Kind == TranscriptBlockKind.Markdown);
     var edge = (before ? blocks.FirstOrDefault() : blocks.LastOrDefault())?.Markdown;
     if (before && edge?.Source.Start > 0)
       return FormatCursor(new(row.Entry.Entry, edge.Source.Start, Before: true), before);

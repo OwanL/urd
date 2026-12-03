@@ -11,7 +11,7 @@ using Xunit.Abstractions;
 
 namespace Urd.Backend.Tests.TranscriptProjection;
 
-public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output) {
+public sealed class TranscriptWholeMessageTests(ITestOutputHelper output) {
   private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
   private static readonly TranscriptFoldOptions Closed = new(new HashSet<Guid>());
 

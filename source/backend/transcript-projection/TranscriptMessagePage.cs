@@ -8,7 +8,7 @@ internal sealed record TranscriptMessagePage(IReadOnlyList<TranscriptMessageBloc
 internal sealed record TranscriptMessageRead(TranscriptMessagePage? Page, TranscriptWindowResult? Pending = null,
     TranscriptProjectionKey? Source = null);
 
-internal sealed record TranscriptProjectedEntry(TranscriptProjectionEntry Row, TranscriptMessagePage Page);
+internal sealed record TranscriptWindowEntry(TranscriptProjectionEntry Row, TranscriptMessagePage Page);
 
 // Extents and window coordinates distinguish shareable in-flight requests for the same row.
 internal readonly record struct TranscriptFormatRequest(long EntryOrder, long EndSegment, bool Closed,

@@ -113,7 +113,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     }
 
     async Task<TranscriptWindowResult?> AddEntryAsync(TranscriptProjectionEntry row, TranscriptSourceAnchor? position,
-        Action<TranscriptProjectedEntry> add) {
+        Action<TranscriptWindowEntry> add) {
       cancellation.ThrowIfCancellationRequested();
       var read = row.Collapsed || row.Entry.Text is null ? new TranscriptMessageRead(new([], false, false))
           : await messages.ReadAsync(sessionId, row, position, WindowBlocks, retry, cancellation);

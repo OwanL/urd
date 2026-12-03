@@ -6,14 +6,14 @@ namespace Urd.Core.TranscriptProjection;
 
 // Adds only contiguous blocks; a truncated entry never looks like the edge of the transcript.
 internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMarkdownBytes) {
-  private readonly LinkedList<TranscriptProjectedBlock> blocks = new();
+  private readonly LinkedList<TranscriptBlock> blocks = new();
   private int markdownBytes;
   private LinkedList<TranscriptProjectionEntry> Rows { get; } = new();
   internal bool HasBefore { get; private set; }
   internal bool HasAfter { get; private set; }
   internal bool IsFull => blocks.Count >= maximumBlocks || markdownBytes >= maximumMarkdownBytes;
 
-  internal void AddTarget(TranscriptProjectedEntry entry, bool fromTail) {
+  internal void AddTarget(TranscriptWindowEntry entry, bool fromTail) {
     if (fromTail)
       AddPrevious(entry);
     else {
@@ -22,21 +22,21 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
     }
   }
 
-  internal void AddPrevious(TranscriptProjectedEntry entry) {
+  internal void AddPrevious(TranscriptWindowEntry entry) {
     int prior = blocks.Count;
     HasBefore = !AddEntry(entry, reverse: true) || entry.Page.HasBefore;
     if (blocks.Count != prior)
       Rows.AddFirst(entry.Row);
   }
 
-  internal void AddNext(TranscriptProjectedEntry entry) {
+  internal void AddNext(TranscriptWindowEntry entry) {
     int prior = blocks.Count;
     HasAfter = !AddEntry(entry, reverse: false) || entry.Page.HasAfter;
     if (blocks.Count != prior)
       Rows.AddLast(entry.Row);
   }
 
-  private bool AddEntry(TranscriptProjectedEntry entry, bool reverse) {
+  private bool AddEntry(TranscriptWindowEntry entry, bool reverse) {
     if (entry.Row.Collapsed)
       return AddMarker(entry.Row, reverse);
     IReadOnlyList<TranscriptMessageBlock> pieces = entry.Page.Blocks;
@@ -48,7 +48,7 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
     for (int offset = 0; offset < pieces.Count; offset++) {
       TranscriptMessageBlock piece = pieces[reverse ? pieces.Count - offset - 1 : offset];
       var host = piece.Block;
-      var block = new TranscriptProjectedBlock(host.Id, entry.Row.Ordinal, TranscriptProjectedKind.Markdown, host);
+      var block = new TranscriptBlock(host.Id, entry.Row.Ordinal, TranscriptBlockKind.Markdown, host);
       if (!Add(block, piece.Bytes, reverse))
         return false;
     }
@@ -57,19 +57,19 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
 
   private bool AddRow(TranscriptProjectionEntry row, bool reverse) {
     var kind = row.Entry.Entry.Kind switch {
-      TranscriptEntryKind.User => TranscriptProjectedKind.User,
-      TranscriptEntryKind.Text => TranscriptProjectedKind.Text,
-      TranscriptEntryKind.Tool => TranscriptProjectedKind.Tool,
-      TranscriptEntryKind.ToolCompletion => TranscriptProjectedKind.ToolCompletion,
-      _ => TranscriptProjectedKind.Compaction
+      TranscriptEntryKind.User => TranscriptBlockKind.User,
+      TranscriptEntryKind.Text => TranscriptBlockKind.Text,
+      TranscriptEntryKind.Tool => TranscriptBlockKind.Tool,
+      TranscriptEntryKind.ToolCompletion => TranscriptBlockKind.ToolCompletion,
+      _ => TranscriptBlockKind.Compaction
     };
     return Add(new($"{row.Entry.Entry.EntryId:N}:row", row.Ordinal, kind), 0, reverse);
   }
 
   private bool AddMarker(TranscriptProjectionEntry row, bool reverse) =>
-      Add(new($"{row.Entry.Entry.EntryId:N}:work", row.Ordinal, TranscriptProjectedKind.WorkedFor), 0, reverse);
+      Add(new($"{row.Entry.Entry.EntryId:N}:work", row.Ordinal, TranscriptBlockKind.WorkedFor), 0, reverse);
 
-  private bool Add(TranscriptProjectedBlock block, int bytes, bool reverse) {
+  private bool Add(TranscriptBlock block, int bytes, bool reverse) {
     if (blocks.Count == maximumBlocks || markdownBytes + bytes > maximumMarkdownBytes)
       return false;
     if (reverse)

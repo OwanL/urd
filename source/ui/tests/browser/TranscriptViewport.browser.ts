@@ -17,7 +17,7 @@ import {
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 
 // Run explicitly with a Release Server containing the built production UI.
-const options = { skip: process.env.URD_PROJECTED_BROWSER_TESTS !== "1", timeout: 120_000 };
+const options = { timeout: 120_000 };
 const tab = (page: Page, id: string) => page.locator(`#tab-${id}`);
 const jump = (page: Page) => page.getByRole("button", { name: "Jump to latest" });
 const watchPath = /\/api\/events\/[^/]+\/transcript$/;
@@ -95,7 +95,7 @@ async function sendFromComposer(page: Page, id: string, text: string) {
 }
 
 void test(
-  "simple v4 workspaces keep independent reading positions through seeks, commits and Send",
+  "v4 workspaces keep independent reading positions through seeks, commits and Send",
   options,
   workspaceReading(),
 );
@@ -298,7 +298,7 @@ function workspaceReading() {
         document.removeEventListener("click", recordNextFrame, true);
         const form = button.form;
         requestAnimationFrame(() => {
-          const notice = form?.querySelector("[data-projected-send-ack]");
+          const notice = form?.querySelector("[data-transcript-send-ack]");
           document.documentElement.dataset.sendAckNextFrame = notice?.textContent?.trim() ?? "";
         });
       }
@@ -352,7 +352,7 @@ async function verifyIndependentAnchors(
 ) {
   const head = first.locator(transcriptPort).getByText(opening, { exact: true });
   const firstEntry = await head.evaluate(
-    (node) => node.closest<HTMLElement>("[data-projected-row]")?.dataset.projectedRow,
+    (node) => node.closest<HTMLElement>("[data-transcript-row]")?.dataset.transcriptRow,
   );
   assert.ok(firstEntry);
   const port = second.getByRole("region", { name: "Conversation" });
@@ -400,7 +400,7 @@ async function verifyIndependentAnchors(
     [first, second].map(async (page) => {
       await page.waitForFunction(
         ({ selector, version }) =>
-          document.querySelector(selector)?.getAttribute("data-projected-position-version") ===
+          document.querySelector(selector)?.getAttribute("data-transcript-position-version") ===
           version,
         { selector: transcriptPort, version: String(positionVersion) },
       );
@@ -416,7 +416,7 @@ async function verifyIndependentAnchors(
 }
 
 void test(
-  "simple v4 paints the resolved subagent title on the first visible row",
+  "v4 paints the resolved subagent title on the first visible row",
   options,
   firstPaintedTitle(),
 );
@@ -494,7 +494,7 @@ function firstPaintedTitle() {
   };
 }
 
-void test("simple retained return waits for current control facts", options, async (t) => {
+void test("retained return waits for current control facts", options, async (t) => {
   const host = await startTranscriptHost(t);
   const target = await host.create();
   const other = await host.create();
@@ -541,7 +541,7 @@ void test("simple retained return waits for current control facts", options, asy
 });
 
 void test(
-  "simple switch superseded by Send keeps the displayed chat and follows its tail",
+  "switch superseded by Send keeps the displayed chat and follows its tail",
   options,
   async (t) => {
     const host = await startTranscriptHost(t);
@@ -610,7 +610,7 @@ void test(
           if (!button) return;
           requestAnimationFrame(() => {
             document.documentElement.dataset.switchSendAck =
-              button.form?.querySelector("[data-projected-send-ack]")?.textContent?.trim() ?? "";
+              button.form?.querySelector("[data-transcript-send-ack]")?.textContent?.trim() ?? "";
           });
         },
         { capture: true },

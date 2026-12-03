@@ -5,9 +5,9 @@ import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 import { visibleTranscriptText } from "./TranscriptFrames.ts";
 
 // Run explicitly with a Release Server containing the built production UI.
-const options = { skip: process.env.URD_PROJECTED_BROWSER_TESTS !== "1", timeout: 120_000 };
+const options = { timeout: 120_000 };
 
-void test("simple transcript supports keyboard and touch navigation", options, async (t) => {
+void test("transcript supports keyboard and touch navigation", options, async (t) => {
   const host = await startTranscriptHost(t);
   const session = await host.create();
   const opening = "Navigation opening";
@@ -110,7 +110,7 @@ void test("expanded work keeps one keyboard-operable pinned disclosure", options
   }
   try {
     await page.waitForFunction(
-      () => document.querySelectorAll("[data-projected-kind=tool]").length > 5,
+      () => document.querySelectorAll("[data-transcript-kind=tool]").length > 5,
     );
   } catch (cause) {
     const state = await page.evaluate(() => ({
@@ -131,11 +131,11 @@ void test("expanded work keeps one keyboard-operable pinned disclosure", options
   await port.hover();
   for (
     let index = 0;
-    index < 12 && !(await page.locator(".projected-pinned-work").isVisible());
+    index < 12 && !(await page.locator(".transcript-pinned-work").isVisible());
     index++
   )
     await page.mouse.wheel(0, 160);
-  const pinned = page.locator(".projected-pinned-work [data-work-trigger]");
+  const pinned = page.locator(".transcript-pinned-work [data-work-trigger]");
   try {
     await pinned.waitFor();
   } catch (cause) {
@@ -144,10 +144,10 @@ void test("expanded work keeps one keyboard-operable pinned disclosure", options
       height: node.scrollHeight,
       clientHeight: node.clientHeight,
       bounds: node.getBoundingClientRect().toJSON(),
-      blocks: [...node.querySelectorAll<HTMLElement>("[data-projected-index]")].map((block) => ({
-        index: block.dataset.projectedIndex,
-        kind: block.dataset.projectedKind,
-        row: block.dataset.projectedRow,
+      blocks: [...node.querySelectorAll<HTMLElement>("[data-transcript-index]")].map((block) => ({
+        index: block.dataset.transcriptIndex,
+        kind: block.dataset.transcriptKind,
+        row: block.dataset.transcriptRow,
         bounds: block.getBoundingClientRect().toJSON(),
       })),
     }));

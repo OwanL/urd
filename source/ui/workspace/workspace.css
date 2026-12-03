@@ -23,7 +23,7 @@
   flex: 1;
 }
 
-.projected-chat-stack {
+.transcript-chat-stack {
   position: relative;
   display: flex;
   flex: 1;
@@ -31,7 +31,7 @@
   min-width: 0;
 }
 
-.projected-chat-stack .projected-chat-candidate {
+.transcript-chat-stack .transcript-chat-candidate {
   position: absolute;
   inset: 0;
   visibility: hidden;

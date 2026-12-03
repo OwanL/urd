@@ -1,4 +1,3 @@
-import { Fragment, type ComponentChildren } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { IconButton } from "../controls/IconButton.tsx";
 import { Settings } from "../settings/Settings.tsx";
@@ -22,10 +21,6 @@ import {
   type SubagentLink,
 } from "../chat/subagents/SubagentNavigation.ts";
 import { SubagentView } from "../chat/subagents/SubagentView.tsx";
-import type { ReadingPosition } from "../chat/transcript/Transcript.tsx";
-import type { TranscriptDisplay } from "../chat/transcript/TranscriptDisplay.ts";
-import type { TranscriptNavigationState } from "../chat/transcript/navigation/TranscriptNavigationStorage.ts";
-import { forgetTranscriptNavigation } from "../chat/transcript/navigation/useTranscriptNavigation.ts";
 import { usePersistedWorkspace } from "./usePersistedWorkspace.ts";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
 import { defaultModelSelection } from "./DefaultModelSelection.ts";
@@ -38,11 +33,13 @@ import { WorkspaceTabsClient } from "./WorkspaceTabsClient.ts";
 import { WorkspaceTabSync, type WorkspaceTabView } from "./WorkspaceTabSync.ts";
 import { useSessionEvents } from "./useSessionEvents.ts";
 import { useAttentionSounds } from "./useAttentionSounds.ts";
-import { useWorkspaceRetention } from "./useWorkspaceRetention.ts";
 import { conversationId, useTranscriptHandoff, type Conversation } from "./useTranscriptHandoff.ts";
 import { TranscriptHandoffStatus } from "./TranscriptHandoffStatus.tsx";
-import { followLatest } from "../sessions/transcript/TranscriptPosition.ts";
-import type { TranscriptViewportMode } from "./TranscriptViewportMode.ts";
+import {
+  followLatest,
+  forgetTranscriptPosition,
+} from "../sessions/transcript/TranscriptPosition.ts";
+import { createTranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import type { SessionEventCallbacks } from "../sessions/SessionEvents.ts";
 import { SnoozeClient } from "./snooze/SnoozeClient.ts";
 import { SnoozedChatsButton } from "./snooze/SnoozedChatsButton.tsx";
@@ -62,28 +59,16 @@ const noTabs: readonly string[] = [];
 const rootPath: readonly SubagentLink[] = [];
 const storageRetryLabels = { read: "Retry read", write: "Retry save", cleanup: "Retry cleanup" };
 
-function TranscriptChatStack({ children }: { children: ComponentChildren }) {
-  return <div class="projected-chat-stack">{children}</div>;
-}
-
 export interface WorkspaceProps {
   providerClient: ProviderClient;
-  transcript?: TranscriptDisplay;
-  transcriptViewport?: TranscriptViewportMode | undefined;
-  transcriptError?: string | null;
   // The first Send waits for setup so it starts with the chosen defaults.
   setup?: SetupState;
 }
 
-export function Workspace({
-  providerClient: providers,
-  transcript,
-  transcriptViewport,
-  transcriptError,
-  setup = "complete",
-}: WorkspaceProps) {
+export function Workspace({ providerClient: providers, setup = "complete" }: WorkspaceProps) {
+  const [sync] = useState(() => createTranscriptSync(new URL(location.href)));
   const [persistence] = useState(
-    () => new WorkspacePersistence(() => sessionStorage, storageKey, forgetTranscriptNavigation),
+    () => new WorkspacePersistence(() => sessionStorage, storageKey, forgetTranscriptPosition),
   );
   const workspace = usePersistedWorkspace(persistence);
   const { isClosed } = workspace;
@@ -152,8 +137,6 @@ export function Workspace({
       stopCommandWatch();
     };
   }, [commands, messageEditing, navigation.ready]);
-  const readingPositions = useRef(new Map<string, ReadingPosition>());
-  const transcriptPositions = useRef(new Map<string, TranscriptNavigationState>());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
   const openSettings = (tab?: SettingsTab) => {
@@ -181,7 +164,7 @@ export function Workspace({
   const selectedId = workspace.state.activeId;
   const activeId = selectedId && openTabs.includes(selectedId) ? selectedId : null;
   const forgetClosed = (id: string) => {
-    transcriptViewport?.sync.forget(id);
+    sync.forget(id);
     navigation.forget([id]);
   };
   const discoveringModels = models.loading || models.refreshing;
@@ -211,9 +194,9 @@ export function Workspace({
         : noTabs,
     [layout, tabView?.readFailed, openTabs, activeId, pinnedTabs],
   );
-  const onTranscript = useMemo<SessionEventCallbacks["transcript"]>(
-    () => transcriptViewport?.sync.receive.bind(transcriptViewport.sync),
-    [transcriptViewport],
+  const onTranscript = useMemo<NonNullable<SessionEventCallbacks["transcript"]>>(
+    () => sync.receive.bind(sync),
+    [sync],
   );
   const events = useSessionEvents(
     workspace.access,
@@ -224,24 +207,24 @@ export function Workspace({
     activeId,
     requestSnoozeRefresh,
     playAttentionSound,
+    onTranscript,
     tabSync.refresh,
     navigation.membership,
     metricsCandidates,
-    onTranscript,
   );
   const [inspection, setInspection] = useState<Conversation | null>(null);
   const destination = useMemo(
     () =>
       activeId === null
         ? null
-        : transcriptViewport && inspection?.rootId === activeId
+        : inspection?.rootId === activeId
           ? inspection
           : { rootId: activeId, path: rootPath },
-    [activeId, inspection, transcriptViewport],
+    [activeId, inspection],
   );
   const transcriptPaused = events.connectionState === "paused";
   const handoff = useTranscriptHandoff(
-    transcriptViewport?.sync,
+    sync,
     destination,
     openTabs,
     transcriptPaused ? null : events.streamId,
@@ -251,7 +234,6 @@ export function Workspace({
   const shownActiveId = handoff.visible?.rootId ?? null;
   const visibleSession = conversationId(handoff.visible);
   const stagingSession = conversationId(handoff.staging);
-  const ChatStack = transcriptViewport ? TranscriptChatStack : Fragment;
   const { visibleTabs, workingTabs } = projectWorkspaceTabs(
     openTabs,
     shownActiveId,
@@ -264,13 +246,7 @@ export function Workspace({
     if (tabsReady && selectedId && isSnoozed(selectedId)) selectAfterTabDisappears(selectedId);
     recordVisibleStrip(visibleTabs);
   }, [isSnoozed, recordVisibleStrip, selectAfterTabDisappears, selectedId, tabsReady, visibleTabs]);
-  const inspected = transcriptViewport
-    ? handoff.visible?.path.length
-      ? handoff.visible
-      : null
-    : inspection?.rootId === shownActiveId
-      ? inspection
-      : null;
+  const inspected = handoff.visible?.path.length ? handoff.visible : null;
   const stagingChild = handoff.staging?.path.length ? handoff.staging : null;
   const stagingPrimary = stagingChild ? null : stagingSession;
   const inspect = (rootId: string, path: readonly SubagentLink[]) => {
@@ -296,20 +272,11 @@ export function Workspace({
       return next;
     });
   }, []);
-  const retained = useWorkspaceRetention(
-    transcriptViewport && inspected ? null : shownActiveId,
-    openTabs,
-    transcriptViewport ? null : (transcript?.retainedTabs ?? null),
-    uploading,
+  const retained = openTabs.filter(
+    (id) => (id === shownActiveId && !inspected) || uploading.has(id),
   );
   const shown =
     stagingPrimary && !retained.includes(stagingPrimary) ? [...retained, stagingPrimary] : retained;
-  useEffect(() => {
-    for (const id of readingPositions.current.keys())
-      if (isClosed(id)) readingPositions.current.delete(id);
-    for (const id of transcriptPositions.current.keys())
-      if (isClosed(id)) transcriptPositions.current.delete(id);
-  }, [openTabs, isClosed]);
   const canPersist = workspace.access.canPersist();
   const connected = tabsReady && events.connected;
   const canCheckFirstSend = connected && canPersist && newChat.view.storageIssue === null;
@@ -345,8 +312,7 @@ export function Workspace({
   const error =
     (closeError && chats[closeError.sessionId] ? closeError.message : null) ||
     navigation.error ||
-    (events.connected ? events.error : null) ||
-    transcriptError;
+    (events.connected ? events.error : null);
 
   const view = (
     <main class="workspace">
@@ -466,11 +432,7 @@ export function Workspace({
           {error}
         </div>
       )}
-      <TranscriptHandoffStatus
-        sync={transcriptViewport?.sync}
-        staging={stagingSession}
-        visible={visibleSession}
-      />
+      <TranscriptHandoffStatus sync={sync} staging={stagingSession} visible={visibleSession} />
       {tabView?.error && (
         <div class="workspace-error" role="alert">
           {tabView.error}{" "}
@@ -518,47 +480,32 @@ export function Workspace({
           onSetUpProvider={() => openSettings("providers")}
         />
       )}
-      {!transcriptViewport && inspected && (
-        <SubagentView
-          key={inspected.path.at(-1)!.id}
-          rootId={inspected.rootId}
-          rootTitle={chats[inspected.rootId]?.title || "Chat"}
-          path={inspected.path}
-          client={sessions}
-          display={transcript}
-          streamId={events.streamId}
-          connected={connected}
-          questionsNotice={events.change?.questionsNotice ?? null}
-          onNavigate={(path) => inspect(inspected.rootId, path)}
-        />
-      )}
       <SubagentNavigationContext.Provider
         value={(child) => {
           if (child.parentId === shownActiveId) inspect(shownActiveId, [child]);
         }}
       >
-        <ChatStack>
-          {transcriptViewport &&
-            [inspected, stagingChild].map((child) => {
-              if (!child) return null;
-              const id = conversationId(child)!;
-              return (
-                <SubagentView
-                  key={id}
-                  client={sessions}
-                  path={child.path}
-                  rootId={child.rootId}
-                  rootTitle={chats[child.rootId]?.title || "Chat"}
-                  connected={connected}
-                  questionsNotice={events.questionNotices[child.rootId] ?? "none"}
-                  onNavigate={(path) => inspect(child.rootId, path)}
-                  transcriptViewport={transcriptViewport}
-                  active={id === visibleSession}
-                  staging={id === stagingSession}
-                  onTranscriptReady={handoff.reveal}
-                />
-              );
-            })}
+        <div class="transcript-chat-stack">
+          {[inspected, stagingChild].map((child) => {
+            if (!child) return null;
+            const id = conversationId(child)!;
+            return (
+              <SubagentView
+                key={id}
+                client={sessions}
+                path={child.path}
+                rootId={child.rootId}
+                rootTitle={chats[child.rootId]?.title || "Chat"}
+                connected={connected}
+                questionsNotice={events.questionNotices[child.rootId] ?? "none"}
+                onNavigate={(path) => inspect(child.rootId, path)}
+                sync={sync}
+                active={id === visibleSession}
+                staging={id === stagingSession}
+                onTranscriptReady={handoff.reveal}
+              />
+            );
+          })}
           {shown.length ? (
             shown.map((id) => (
               <WorkspaceChatPane
@@ -570,24 +517,21 @@ export function Workspace({
                 chat={chats[id]!}
                 defaultSelection={defaultSelection}
                 active={id === shownActiveId && !inspected}
-                transcriptViewport={transcriptViewport}
+                sync={sync}
                 staging={id === stagingPrimary}
                 held={id === shownActiveId && stagingSession !== null}
                 transcriptPaused={transcriptPaused}
                 onTranscriptReady={handoff.reveal}
                 onTranscriptSend={(session) => {
                   // Selection is intent. A journaled Send belongs to the composer that dispatched it.
-                  if (!transcriptViewport) return;
                   if (session !== conversationId(destination)) {
-                    transcriptViewport.sync.setPosition(session, followLatest);
+                    sync.setPosition(session, followLatest);
                     inspect(session, []);
-                  } else transcriptViewport.sync.seek(session, { kind: "tail" });
+                  } else sync.seek(session, { kind: "tail" });
                 }}
                 onComposerMount={newChat.focusPromotedComposer}
                 pasteEnabled={!settingsOpen}
                 onUploadsPendingChange={onUploadsPendingChange}
-                transcript={transcript}
-                streamId={events.streamId}
                 commands={commands}
                 messageEditing={messageEditing}
                 stop={commandState.stopping[id]}
@@ -600,23 +544,7 @@ export function Workspace({
                 closing={commandState.closing.has(id)}
                 providerHealth={id === activeId && !inspected ? providerHealth : noProviderHealth}
                 canPersist={canPersist}
-                notice={
-                  id === activeId
-                    ? ((transcript ? events.change?.structureNotice : events.change?.notice) ??
-                      null)
-                    : null
-                }
-                snapshotNotice={
-                  id === activeId
-                    ? ((transcript ? events.change?.snapshotNotice : events.change?.notice) ?? null)
-                    : null
-                }
-                transcriptRemoval={
-                  id === activeId ? (events.change?.transcriptRemoval ?? null) : null
-                }
-                questionsNotice={id === activeId ? (events.change?.questionsNotice ?? null) : null}
-                tailExtent={id === activeId ? (events.change?.tailExtent ?? null) : null}
-                draftStore={id === activeId && !inspected ? events.draftStore : undefined}
+                questionsNotice={events.questionNotices[id] ?? null}
                 provisioning={id === activeId ? events.provisioning : null}
                 refresh={refresh}
                 browserRefresh={events.browserRefresh[id] ?? 0}
@@ -627,20 +555,12 @@ export function Workspace({
                 appendDraftImage={workspace.appendDraftImage}
                 removeDraftImage={workspace.removeDraftImage}
                 selectModel={workspace.selectModel}
-                position={readingPositions.current.get(id)}
-                onPositionChange={(position) => {
-                  if (!isClosed(id)) readingPositions.current.set(id, position);
-                }}
-                transcriptPosition={transcriptPositions.current.get(id)}
-                onTranscriptPositionChange={(position) => {
-                  if (!isClosed(id)) transcriptPositions.current.set(id, position);
-                }}
               />
             ))
           ) : showingNewChat || inspected ? null : (
             <div class="empty-workspace" />
           )}
-        </ChatStack>
+        </div>
       </SubagentNavigationContext.Provider>
     </main>
   );

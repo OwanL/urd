@@ -2,9 +2,12 @@ import { render } from "preact";
 import { useState } from "preact/hooks";
 import { SubagentView } from "../../chat/subagents/SubagentView.tsx";
 import { SessionClient } from "../../sessions/SessionClient.ts";
+import { createTranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
 import "../../base.css";
 
-const client = new SessionClient(new URL(location.href));
+const origin = new URL(location.href);
+const client = new SessionClient(origin);
+const sync = createTranscriptSync(origin);
 const child = { id: "00000000-0000-4000-8000-000000000002", parentId: "parent", title: "Child" };
 
 function Fixture() {
@@ -16,8 +19,7 @@ function Fixture() {
       rootId={child.parentId}
       rootTitle="Parent chat"
       onNavigate={(path) => setOpen(path.length > 0)}
-      display={undefined}
-      streamId={null}
+      sync={sync}
       connected
       questionsNotice="1"
     />

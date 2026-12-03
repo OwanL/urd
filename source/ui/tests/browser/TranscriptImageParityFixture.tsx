@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
-import { TranscriptImage } from "../../chat/transcript-viewport/TranscriptImage.tsx";
-import { ViewportActivity } from "../../chat/transcript-viewport/ViewportActivity.ts";
+import { TranscriptImage } from "../../chat/transcript/TranscriptImage.tsx";
+import { ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
 
 const viewport = new ViewportActivity();
 const attachRoot = (root: HTMLDivElement | null) => viewport.setRoot(root);

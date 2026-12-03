@@ -42,7 +42,7 @@ interface ChangeNotice extends SessionChangeDetails {
 export interface SessionEventCallbacks {
   connected(boot: string, streamId: string): void;
   registered?(streamId: string, open: readonly string[]): void;
-  change(session: string, notice: string, details: SessionChangeDetails): void;
+  change?(session: string, notice: string, details: SessionChangeDetails): void;
   status(
     session: string,
     status: string,
@@ -568,7 +568,7 @@ export class SessionEvents {
   }
 
   private deliverChange(session: string, { notice, ...details }: ChangeNotice): void {
-    this.call(() => this.callbacks.change(session, notice, details));
+    this.call(() => this.callbacks.change?.(session, notice, details));
   }
 
   private disconnectStream(): void {

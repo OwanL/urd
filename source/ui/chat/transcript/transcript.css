@@ -27,78 +27,11 @@
   padding: 16px 0 28px;
 }
 
-.messages-virtual {
-  position: relative;
-  min-height: 0;
-}
-
-.transcript-entry {
-  position: absolute;
-  right: 0;
-  left: 0;
-  padding-bottom: 24px;
-}
-
-.transcript-entry.transcript-entry-draft {
-  position: relative;
-  margin-bottom: 0;
-}
-
-.transcript-pinned-work {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: 1;
-  pointer-events: none;
-}
-
-.transcript-pinned-work > div {
-  position: sticky;
-  top: 0;
-  display: flow-root;
-  background: var(--transcript-surface, #050505);
-}
-
-.transcript-pinned-work button {
-  pointer-events: auto;
-}
-
 .transcript-tail {
   display: flow-root;
 }
 
-.transcript-loading {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-}
-
-.transcript-loading-wheel {
-  width: 44px;
-  height: 44px;
-  border: 3px solid var(--border-subtle);
-  border-top-color: var(--text-secondary);
-  border-radius: 50%;
-  animation: transcript-loading-spin 1s linear infinite;
-}
-
-@keyframes transcript-loading-spin {
-  to {
-    transform: rotate(1turn);
-  }
-}
-
-:where(:root[data-reduced-motion]) .transcript-loading-wheel {
-  animation: none;
-}
-
-.transcript-read-error {
-  margin: 0;
-  padding: 4px 20px;
-}
-
-.transcript-entry > .message {
+.message {
   margin-bottom: 0;
 }
 
@@ -135,12 +68,6 @@
   padding: 1px 0;
 }
 
-.history-note {
-  margin: 0 0 20px;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-
 .quiet-action,
 .inline-error button {
   padding: 3px 5px;
@@ -174,5 +101,59 @@
 
   .message-user {
     max-width: 90%;
+  }
+}
+
+.transcript-viewport {
+  isolation: isolate;
+}
+
+.transcript-scrollport {
+  position: absolute;
+  inset: 0;
+  scrollbar-gutter: stable;
+  overscroll-behavior-y: contain;
+}
+
+.transcript-stage {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.transcript-messages {
+  display: flow-root;
+  padding: 16px 0 28px;
+}
+
+.transcript-block {
+  display: flow-root;
+  min-width: 0;
+}
+
+.transcript-pinned-work {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: flow-root;
+  background: var(--transcript-surface, #050505);
+  pointer-events: none;
+}
+
+.transcript-pinned-work button {
+  pointer-events: auto;
+}
+
+.transcript-history-index {
+  position: absolute;
+  inset: auto 20px 12px auto;
+  width: 86px;
+  margin: 0;
+  accent-color: var(--text-secondary);
+}
+
+@media (pointer: coarse) {
+  .transcript-history-index {
+    min-height: 34px;
+    width: 100px;
   }
 }

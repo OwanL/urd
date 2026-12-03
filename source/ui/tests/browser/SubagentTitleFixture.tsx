@@ -2,41 +2,52 @@ import { render } from "preact";
 import { useState } from "preact/hooks";
 import "../../base.css";
 import { SubagentNavigationContext } from "../../chat/subagents/SubagentNavigation.ts";
-import { SubagentRow } from "../../chat/transcript/tool-calls/SubagentRow.tsx";
+import { SubagentRow } from "../../chat/transcript/SubagentRow.tsx";
+import { ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
 import { SessionClient } from "../../sessions/SessionClient.ts";
-import type { TranscriptToolFacts } from "../../sessions/transcript/Messages.ts";
+import type { TranscriptRow } from "../../sessions/transcript/TranscriptProtocol.ts";
 
 const client = new SessionClient(new URL(location.href));
+const viewport = new ViewportActivity();
 const failed = new URLSearchParams(location.search).has("failed");
-const tool: TranscriptToolFacts = {
-  requestId: "request",
-  callId: "call",
-  name: "subagent",
-  started: true,
-  interrupted: false,
-  background: false,
-  batchedWithPrevious: false,
-  batchedWithNext: false,
-  outcome: failed ? "failed" : null,
-  isClosed: failed,
-  startedAt: null,
-  endedAt: null,
+const row: TranscriptRow = {
+  entryOrder: 1,
+  entry: {
+    entry: { executionId: "execution", entryId: "entry", kind: "tool", historyRevision: 0 },
+    createdAt: null,
+    text: null,
+    tool: {
+      requestId: "request",
+      callId: "call",
+      name: "subagent",
+      started: true,
+      interrupted: false,
+      background: false,
+      batchedWithPrevious: false,
+      batchedWithNext: false,
+      outcome: failed ? "failed" : null,
+      isClosed: failed,
+      startedAt: null,
+      endedAt: null,
+    },
+  },
+  child: null,
+  toolLabel: null,
+  fold: null,
+  managedImages: [],
 };
 
 function Fixture() {
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [opened, setOpened] = useState("");
   return (
-    <div ref={setRoot} style={{ height: 120, overflow: "auto" }}>
+    <div ref={(node) => viewport.setRoot(node)} style={{ height: 120, overflow: "auto" }}>
       <SubagentNavigationContext.Provider value={(child) => setOpened(child.id)}>
         <SubagentRow
+          row={row}
           client={client}
           sessionId="parent"
-          historyRevision={0}
-          tool={tool}
+          viewport={viewport}
           presentation={{ kind: "call", heading: "Subagent", hasCompletion: false }}
-          root={root}
-          paused={false}
           modelNames={new Map([["fixture-model", "Claude Sonnet 4.6"]])}
         />
       </SubagentNavigationContext.Provider>

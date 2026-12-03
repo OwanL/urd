@@ -12,13 +12,10 @@ export function WorkspaceChatPane({
   waitForWindow,
   ...props
 }: ComponentProps<typeof Chat> & { waitForWindow: boolean }) {
-  const { transcriptViewport, sessionId } = props;
-  const sync = transcriptViewport?.sync;
-  const [started, setStarted] = useState(
-    () => !waitForWindow || !sync || hasWindow(sync, sessionId),
-  );
+  const { sync, sessionId } = props;
+  const [started, setStarted] = useState(() => !waitForWindow || hasWindow(sync, sessionId));
   useLayoutEffect(() => {
-    if (started || !sync) return;
+    if (started) return;
     const start = () => {
       if (!waitForWindow || hasWindow(sync, sessionId)) setStarted(true);
     };

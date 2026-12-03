@@ -38,19 +38,6 @@ void test("a qualified prompt-cache warning shows its measured details for the s
       },
     }),
   );
-  await page.route(`**/api/sessions/${child}/history?*`, (route) =>
-    route.fulfill({
-      json: {
-        sessionId: child,
-        historyRevision: 0,
-        entries: [],
-        toolLabels: {},
-        settlements: [],
-        hasBefore: false,
-        hasAfter: false,
-      },
-    }),
-  );
   await page.route("**/api/sessions/parent/user-questions", (route) => route.fulfill({ json: [] }));
   let promptCacheReads = 0;
   await page.route("**/api/usage/prompt-cache*", async (route) => {

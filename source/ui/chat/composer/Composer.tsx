@@ -159,7 +159,7 @@ export function Composer({
     >
       {browserLauncher && <div class="browser-launcher-slot">{browserLauncher}</div>}
       {submissionNotice !== undefined && (
-        <div class="composer-submission-notice" role="status" data-projected-send-ack>
+        <div class="composer-submission-notice" role="status" data-transcript-send-ack>
           {submissionNotice}
         </div>
       )}

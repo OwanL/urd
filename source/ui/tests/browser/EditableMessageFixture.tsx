@@ -30,7 +30,7 @@ function Fixture() {
     () => {},
   );
   return (
-    <div class="transcript-entry">
+    <div style={{ position: "absolute", insetInline: 0, paddingBottom: 24 }}>
       <MessageEditingContext.Provider
         value={{
           controller,
@@ -43,7 +43,9 @@ function Fixture() {
         }}
       >
         <EditableMessage entry={entry}>
-          <div class="message message-user">Example prompt</div>
+          <div class="message message-user" style={{ marginBottom: 0 }}>
+            Example prompt
+          </div>
         </EditableMessage>
       </MessageEditingContext.Provider>
     </div>

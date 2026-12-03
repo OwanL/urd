@@ -101,27 +101,6 @@
   display: block;
   min-height: 1lh;
 }
-.markdown-renderer-gap {
-  user-select: none;
-  pointer-events: none;
-}
-.markdown-renderer [data-markdown-gap="ordinary"] {
-  display: block;
-  box-sizing: border-box;
-}
-.markdown-renderer li[data-markdown-gap="ordinary"] {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.markdown-renderer code > .markdown-renderer-gap {
-  display: block;
-}
-.markdown-renderer .markdown-renderer-gap > td {
-  padding: 0;
-  border: 0;
-  line-height: 0;
-}
 .markdown-renderer a {
   color: inherit;
   text-underline-offset: 3px;
@@ -130,21 +109,6 @@
 .markdown-renderer :is(pre, .markdown-renderer-table):focus-visible {
   outline: var(--focus-outline);
   outline-offset: 2px;
-}
-
-.markdown-renderer [data-markdown-image-piece] {
-  display: inline-block;
-  max-inline-size: 100%;
-  vertical-align: middle;
-}
-.markdown-renderer-image,
-.markdown-renderer-image > a {
-  display: block;
-}
-.markdown-renderer-image img {
-  display: block;
-  max-inline-size: min(100%, calc(var(--markdown-image-ratio) * min(28rem, 50vh)));
-  block-size: auto;
 }
 
 .markdown-renderer hr {

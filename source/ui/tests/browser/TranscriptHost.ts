@@ -96,7 +96,7 @@ export async function startTranscriptHost(t: Pick<TestContext, "after">) {
           : route.abort("blockedbyclient"),
       );
       await beforeNavigation?.(page);
-      await page.goto(new URL(`/?transcript=simple&transcriptTiming=1#${id}`, server.origin).href);
+      await page.goto(new URL(`/?transcriptTiming=1#${id}`, server.origin).href);
       await page.getByRole("textbox", { name: "Message" }).waitFor();
       return page;
     },

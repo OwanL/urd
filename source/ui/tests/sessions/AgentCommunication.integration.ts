@@ -299,13 +299,10 @@ void test(
       history.entries.find((entry) => entry.entry.executionId === recipientBoot)?.agentQuestion,
       null,
     );
-    const promptPage = await f.client.getPromptMarkers(
-      recipient,
-      { expectedHistoryRevision: 0 },
-      f.signal,
-    );
     assert.deepEqual(
-      promptPage.prompts.map((prompt) => prompt.executionId),
+      history.entries
+        .filter((entry) => entry.entry.kind === "user" && entry.agentQuestion === null)
+        .map((entry) => entry.entry.executionId),
       [recipientBoot],
     );
     assertToolResult(

@@ -767,11 +767,11 @@ export function createTranscriptSync(origin: URL): TranscriptSync {
 
 function measureTranscriptViewport() {
   // Use the dimensions that the keyed candidate will occupy, including scrollbar gutter.
-  const stack = document.querySelector(".projected-chat-stack");
+  const stack = document.querySelector(".transcript-chat-stack");
   const area =
-    stack?.querySelector("#chat-view .projected-transcript-area") ??
-    stack?.querySelector(".projected-transcript-area");
-  const viewport = area?.querySelector(".projected-scrollport");
+    stack?.querySelector("#chat-view .transcript-viewport") ??
+    stack?.querySelector(".transcript-viewport");
+  const viewport = area?.querySelector(".transcript-scrollport");
   return {
     width:
       viewport?.clientWidth ||

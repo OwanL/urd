@@ -4,10 +4,10 @@ import { chromium } from "playwright";
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 
 // Requires the Release server and production UI bundle; no external provider is used.
-const options = { skip: process.env.URD_PROJECTED_BROWSER_TESTS !== "1", timeout: 120_000 };
+const options = { timeout: 120_000 };
 
 void test(
-  "simple transcript preserves mounted selection, Markdown and link privacy",
+  "transcript preserves mounted selection, Markdown and link privacy",
   options,
   async (t) => {
     const host = await startTranscriptHost(t);
@@ -65,72 +65,62 @@ void test(
   },
 );
 
-void test(
-  "simple transcript continuation supports cancel and retrying an edit",
-  options,
-  async (t) => {
-    const host = await startTranscriptHost(t);
-    const id = await host.create();
-    const prompt =
-      Array.from(
-        { length: 100 },
-        (_, i) => `Prompt paragraph ${i}: ${"synthetic content ".repeat(12)}`,
-      ).join("\n\n") + "\n\nContinuation edit marker";
-    await waitForRun(host.client, id, await host.run(id, prompt, { text: "Original answer" }));
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const page = await host.browserPage(
-      await browser.newContext({ viewport: { width: 900, height: 600 } }),
-      id,
-    );
-    const marker = page.getByText("Continuation edit marker", { exact: true });
-    await marker.waitFor();
-    const block = marker.locator("xpath=ancestor::*[@data-projected-block][1]");
-    await marker.hover();
-    await block.getByRole("button", { name: "Edit message" }).click();
-    const editor = page.getByRole("textbox", { name: "Edit message" });
-    await editor.waitFor();
-    await page.waitForFunction(
-      (text) =>
-        (
-          document.querySelector(
-            'textarea[aria-label="Edit message"]',
-          ) as HTMLTextAreaElement | null
-        )?.value === text,
-      prompt,
-    );
-    await editor.fill("Discarded edit");
-    await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await marker.waitFor();
-    await marker.hover();
-    await block.getByRole("button", { name: "Edit message" }).click();
-    await page.waitForFunction(
-      (text) =>
-        (
-          document.querySelector(
-            'textarea[aria-label="Edit message"]',
-          ) as HTMLTextAreaElement | null
-        )?.value === text,
-      prompt,
-    );
-    await editor.fill("Saved synthetic edit");
-    let attempts = 0;
-    const submissions: string[] = [];
-    await page.route(`**/api/sessions/${id}/message-edits`, async (route) => {
-      submissions.push(route.request().postData()!);
-      if (++attempts === 1) await route.abort("failed");
-      else await route.continue();
-    });
-    host.model.enqueue({ text: "Edited answer" });
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await page.getByRole("button", { name: "Retry save" }).click();
-    await page.getByText("Saved synthetic edit", { exact: true }).waitFor();
-    await page.getByText("Edited answer", { exact: true }).waitFor();
-    assert.equal(attempts, 2);
-    assert.equal(
-      submissions[0],
-      submissions[1],
-      "retry must reuse the original journaled submission",
-    );
-  },
-);
+void test("transcript continuation supports cancel and retrying an edit", options, async (t) => {
+  const host = await startTranscriptHost(t);
+  const id = await host.create();
+  const prompt =
+    Array.from(
+      { length: 100 },
+      (_, i) => `Prompt paragraph ${i}: ${"synthetic content ".repeat(12)}`,
+    ).join("\n\n") + "\n\nContinuation edit marker";
+  await waitForRun(host.client, id, await host.run(id, prompt, { text: "Original answer" }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await host.browserPage(
+    await browser.newContext({ viewport: { width: 900, height: 600 } }),
+    id,
+  );
+  const marker = page.getByText("Continuation edit marker", { exact: true });
+  await marker.waitFor();
+  const block = marker.locator("xpath=ancestor::*[@data-transcript-block][1]");
+  await marker.hover();
+  await block.getByRole("button", { name: "Edit message" }).click();
+  const editor = page.getByRole("textbox", { name: "Edit message" });
+  await editor.waitFor();
+  await page.waitForFunction(
+    (text) =>
+      (document.querySelector('textarea[aria-label="Edit message"]') as HTMLTextAreaElement | null)
+        ?.value === text,
+    prompt,
+  );
+  await editor.fill("Discarded edit");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await marker.waitFor();
+  await marker.hover();
+  await block.getByRole("button", { name: "Edit message" }).click();
+  await page.waitForFunction(
+    (text) =>
+      (document.querySelector('textarea[aria-label="Edit message"]') as HTMLTextAreaElement | null)
+        ?.value === text,
+    prompt,
+  );
+  await editor.fill("Saved synthetic edit");
+  let attempts = 0;
+  const submissions: string[] = [];
+  await page.route(`**/api/sessions/${id}/message-edits`, async (route) => {
+    submissions.push(route.request().postData()!);
+    if (++attempts === 1) await route.abort("failed");
+    else await route.continue();
+  });
+  host.model.enqueue({ text: "Edited answer" });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Retry save" }).click();
+  await page.getByText("Saved synthetic edit", { exact: true }).waitFor();
+  await page.getByText("Edited answer", { exact: true }).waitFor();
+  assert.equal(attempts, 2);
+  assert.equal(
+    submissions[0],
+    submissions[1],
+    "retry must reuse the original journaled submission",
+  );
+});

@@ -34,7 +34,7 @@ async function settleLayout(page: Page) {
 }
 
 void test(
-  "prompt and user image warm ahead, survive short reversals and panel suspension",
+  "user images warm ahead, survive short reversals and panel suspension",
   { timeout: 15000 },
   async (t) => {
     const server = await createServer({
@@ -67,23 +67,17 @@ void test(
 
     const bottomDistance = await positionPrompt(page, "bottom", 220);
     assert.ok(Math.abs(bottomDistance - 220) < 1, `bottom distance: ${bottomDistance}`);
-    const prompt = page.getByText("Example user prompt");
     const image = page.getByRole("img", { name: "Attached image" });
-    await prompt.waitFor({ state: "attached", timeout: 3000 });
     await image.waitFor({ state: "attached", timeout: 3000 });
     const originalImage = await image.getAttribute("src");
-    assert.equal(await page.locator("body").getAttribute("data-opens"), "1");
     assert.equal(imageRequests, 1);
 
     assert.ok(Math.abs((await positionPrompt(page, "top", 210)) - 210) < 1);
     // Cross the former unload threshold before returning.
     await settleLayout(page);
-    assert.equal(await page.locator("body").getAttribute("data-disposals"), null);
-    assert.equal(await prompt.count(), 1);
     assert.equal(await image.getAttribute("src"), originalImage);
 
     await positionPrompt(page, "top", -80);
-    assert.equal(await prompt.count(), 1);
     assert.equal(await image.getAttribute("src"), originalImage);
     assert.equal(imageRequests, 1);
 
@@ -105,8 +99,6 @@ void test(
     }, savedTop);
     await page.locator("[data-scrollport]").waitFor({ state: "visible" });
     await settleLayout(page);
-    assert.equal(await page.locator("body").getAttribute("data-opens"), "1");
-    assert.equal(await page.locator("body").getAttribute("data-disposals"), null);
     assert.equal(await image.getAttribute("src"), originalImage);
     assert.equal(imageRequests, 1);
 
@@ -118,75 +110,12 @@ void test(
     });
     assert.ok(Math.abs((await positionPrompt(page, "top", 500)) - 500) < 1);
     await settleLayout(page);
-    assert.equal(await prompt.count(), 1);
     assert.equal(await image.getAttribute("src"), originalImage);
     await page.evaluate(() => document.getSelection()!.removeAllRanges());
-    await page.waitForFunction(() => document.body.dataset.disposals === "1", undefined, {
-      timeout: 3000,
-    });
-    await prompt.waitFor({ state: "detached", timeout: 3000 });
     await image.waitFor({ state: "detached", timeout: 3000 });
 
     assert.ok(Math.abs((await positionPrompt(page, "top", 40)) - 40) < 1);
-    await prompt.waitFor({ state: "attached", timeout: 3000 });
     await image.waitFor({ state: "attached", timeout: 3000 });
-    assert.equal(await page.locator("body").getAttribute("data-opens"), "2");
     assert.equal(imageRequests, 2);
-
-    await t.test(
-      "long code window loads an approaching gap without moving its visible anchor",
-      async () => {
-        const longPage = await browser.newPage({ viewport: { width: 800, height: 600 } });
-        await longPage.goto(
-          `${server.resolvedUrls!.local[0]}transcript-visibility-test#long-reply`,
-        );
-        await longPage.locator("[data-prompt]").waitFor();
-        await positionPrompt(longPage, "bottom", 40);
-        await longPage.locator('[data-piece="319"]').waitFor({ state: "attached" });
-        await longPage.locator('[data-piece="319"]').evaluate((node) => {
-          const port = document.querySelector<HTMLElement>("[data-scrollport]")!;
-          port.scrollTop +=
-            node.getBoundingClientRect().bottom - port.getBoundingClientRect().bottom;
-        });
-        await settleLayout(longPage);
-        assert.equal(await longPage.locator('[data-piece="219"]').count(), 0);
-        const forwardReads = await longPage.locator("body").getAttribute("data-forward-reads");
-        const anchor = await longPage.evaluate(() => {
-          const port = document.querySelector<HTMLElement>("[data-scrollport]")!;
-          const gap = port.querySelector('[data-markdown-gap="code"]')!;
-          const top = port.getBoundingClientRect().top;
-          port.scrollTop += gap.getBoundingClientRect().bottom - top + 80;
-          const piece = Array.from(port.querySelectorAll<HTMLElement>("[data-piece]")).find(
-            (node) => node.getBoundingClientRect().bottom > top,
-          )!;
-          return {
-            id: piece.dataset.piece,
-            offset: piece.getBoundingClientRect().top - top,
-            gapDistance: top - gap.getBoundingClientRect().bottom,
-            pieceBottom: piece.getBoundingClientRect().bottom - top,
-            portHeight: port.clientHeight,
-          };
-        });
-        assert.ok(Math.abs(anchor.gapDistance - 80) <= 1, `gap distance: ${anchor.gapDistance}`);
-        assert.ok(anchor.pieceBottom > 0 && anchor.offset < anchor.portHeight);
-        await longPage.locator('[data-piece="219"]').waitFor({ state: "attached", timeout: 3000 });
-        // Give the restoration's scroll and resize notifications time to trigger a reverse read.
-        await longPage.waitForTimeout(250);
-        assert.equal(
-          await longPage.locator("body").getAttribute("data-forward-reads"),
-          forwardReads,
-        );
-        assert.equal(await longPage.locator('[data-piece="219"]').count(), 1);
-        const newOffset = await longPage
-          .locator(`[data-piece="${anchor.id}"]`)
-          .evaluate(
-            (node) =>
-              node.getBoundingClientRect().top -
-              document.querySelector("[data-scrollport]")!.getBoundingClientRect().top,
-          );
-        assert.ok(Math.abs(newOffset - anchor.offset) <= 1, `${anchor.offset} became ${newOffset}`);
-        assert.equal(await longPage.locator("body").getAttribute("data-opens"), "1");
-      },
-    );
   },
 );

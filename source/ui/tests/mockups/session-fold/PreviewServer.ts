@@ -3,7 +3,7 @@ import {
   type WorkspaceTabChange,
   type WorkspaceTabLayout,
 } from "../../../workspace/WorkspaceTabs.ts";
-import { positionWindow, sessions, toolPayload } from "./Scenario.ts";
+import { historyPage, sessions, toolPayload } from "./Scenario.ts";
 
 const connection = {
   id: "50000000-0000-0000-0000-000000000001",
@@ -203,11 +203,11 @@ export function installPreviewServer(): void {
     const session = sessions.find((s) => s.id === match?.[1]);
     if (session && match) {
       const operation = match[2]!;
-      const latest = () => positionWindow(session.id, 1);
+      const latest = () => historyPage(session.id);
       if (operation === "snapshot")
         return json({
           sessionId: session.id,
-          historyRevision: latest().state.historyRevision,
+          historyRevision: latest().historyRevision,
           workingDirectory: preferences.workingDirectory,
           canChangeWorkingDirectory: false,
           admissionFenced: false,
@@ -231,25 +231,15 @@ export function installPreviewServer(): void {
           pruning: null,
           pendingInputs: [],
         });
-      if (operation === "positions") return json(latest().state);
-      if (operation === "positions/locate")
-        return json(positionWindow(session.id, Number(url.searchParams.get("fraction") ?? 1)));
-      const anchor = /^positions\/(?:entries|prompts)\/[^/]+\/([^/]+)$/.exec(operation);
-      if (anchor) return json(positionWindow(session.id, 1, decodeURIComponent(anchor[1]!)));
-      if (operation === "positions/prompts")
-        return json({ state: latest().state, prompts: [], nextAfterRank: null });
-      if (operation === "history") {
-        const window = positionWindow(session.id, 1, url.searchParams.get("entryId") ?? undefined);
+      if (operation === "positions")
         return json({
           sessionId: session.id,
-          historyRevision: window.state.historyRevision,
-          entries: window.entries.map((entry) => entry.descriptor),
-          toolLabels: window.toolLabels,
-          hasBefore: window.hasBefore,
-          hasAfter: window.hasAfter,
-          settlements: window.settlements,
+          historyRevision: latest().historyRevision,
+          positionVersion: 1,
+          entryCount: latest().entries.length,
+          totalWeight: latest().entries.length * 600,
         });
-      }
+      if (operation === "history") return json(latest());
       const tool = /^tool-calls\/[^/]+\/([^/]+)$/.exec(operation);
       if (tool) return json(toolPayload(session.id, decodeURIComponent(tool[1]!)));
       if (operation === "user-questions" || operation === "subagents/live") return json([]);

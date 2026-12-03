@@ -113,7 +113,8 @@ internal sealed record TranscriptFrameData(Guid Session, Guid Epoch, long Histor
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid[]? InvalidatedSessions = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptSupportDescriptor? Support = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? BaseSequence = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Watermark = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Watermark = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RowStamp = null);
 
 internal sealed record TranscriptControlFrame(SessionSnapshot Snapshot, long SnapshotVersion, long QuestionsVersion,
     TranscriptStatusFrame Status, TranscriptDraftFrame[] Drafts, SessionMetricsUpdate Metrics,

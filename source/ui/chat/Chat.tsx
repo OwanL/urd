@@ -73,6 +73,7 @@ interface ChatProps {
   transcript?: TranscriptDisplay | undefined;
   projected?: ProjectedTranscriptMode | undefined;
   staging?: boolean;
+  held?: boolean;
   transcriptPaused?: boolean;
   onTranscriptReady?(sessionId: string): void;
   onProjectedSend?(sessionId: string): void;
@@ -125,6 +126,7 @@ export function Chat({
   transcript,
   projected,
   staging = false,
+  held = false,
   transcriptPaused = false,
   onTranscriptReady,
   onProjectedSend,
@@ -188,9 +190,6 @@ export function Chat({
     active && ready && !projected,
     transcript === undefined,
   );
-  const snapshot = projected
-    ? (live?.ready?.snapshot ?? (staging ? incoming?.snapshot : null) ?? null)
-    : legacy.snapshot;
   const { history } = legacy;
   const readError = projected ? null : legacy.error;
   const visible = projected ? !transcriptPaused : legacy.visible;
@@ -205,22 +204,42 @@ export function Chat({
   const observed = live?.current ? live.ready : null;
   const appliedSnapshot = observed?.snapshot;
   const appliedSnapshotOrder = observed?.snapshotOrder;
+  // The displayed chat keeps its applied controls during a held switch. A newly
+  // staged retained board must not supply control facts before its watch applies.
+  const displayedSnapshot = useRef<SessionSnapshot | null>(null);
+  if (!active || !connected || transcriptPaused) displayedSnapshot.current = null;
+  else if (appliedSnapshot) displayedSnapshot.current = appliedSnapshot;
+  const snapshot = projected
+    ? projected.simple
+      ? (appliedSnapshot ?? (held ? displayedSnapshot.current : null))
+      : (live?.ready?.snapshot ?? (staging ? incoming?.snapshot : null) ?? null)
+    : legacy.snapshot;
   useLayoutEffect(() => {
     if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
   }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
   const measured = useRef(new WeakSet<ProjectedTranscriptWindow>());
   const currentWindow = live?.current ? live.ready?.window : null;
   useLayoutEffect(() => {
-    if (staging && currentWindow && measured.current.has(currentWindow))
+    if (
+      staging &&
+      currentWindow &&
+      measured.current.has(currentWindow) &&
+      (!projected?.simple || projected.sync.canApply?.(sessionId, currentWindow))
+    )
       onTranscriptReady?.(sessionId);
-  }, [staging, currentWindow, onTranscriptReady, sessionId]);
+  }, [staging, currentWindow, projected, onTranscriptReady, sessionId]);
   const projectedApplied = useCallback(
     (window: ProjectedTranscriptWindow) => {
       if (!projected) return;
       measured.current.add(window);
       projected.sync.apply(sessionId, window);
       const after = projected.sync.read(sessionId);
-      if (staging && after.current && after.ready?.window === window)
+      // A measured retained window can release the handoff without confirming its watch.
+      if (
+        staging &&
+        after.ready?.window === window &&
+        (projected.simple ? projected.sync.canApply?.(sessionId, window) : after.current)
+      )
         onTranscriptReady?.(sessionId);
     },
     [projected, sessionId, staging, onTranscriptReady],
@@ -267,21 +286,23 @@ export function Chat({
       cancelAnimationFrame(painted);
     };
   }, [localSubmission, projected?.simple]);
+  const appliedBoard = projected?.simple ? observed : live?.ready;
   const placed =
     localSubmission !== null &&
-    (live?.ready?.placedInputIds.includes(localSubmission) ||
-      live?.ready?.window?.rows.some(
+    (appliedBoard?.placedInputIds.includes(localSubmission) ||
+      appliedBoard?.window?.rows.some(
         ({ entry }) => entry.entry.kind === "user" && entry.entry.entryId === localSubmission,
       ));
   useLayoutEffect(() => {
     if ((placed && ackMaySettle) || (chat.error && !chat.pending)) setLocalSubmission(null);
   }, [placed, ackMaySettle, chat.error, chat.pending]);
+  const inputSnapshot = projected?.simple ? appliedSnapshot : snapshot;
   const acknowledged =
     localSubmission !== null &&
     !chat.error &&
     (!ackMaySettle ||
       (!placed &&
-        !snapshot?.pendingInputs.some((input) => input.submissionId === localSubmission)));
+        !inputSnapshot?.pendingInputs.some((input) => input.submissionId === localSubmission)));
   const [browserRequest, setBrowserRequest] = useState<{
     ownerId: string;
     sequence: number;
@@ -431,7 +452,7 @@ export function Chat({
     watching && (state.executionStatus === "running" || state.executionStatus === "compacting");
   const providerWait =
     retrying || (watching && paused) ? providerWaitRows(providerHealth, sessionId, Date.now()) : [];
-  const canStop = ready && state.active && !snapshot?.requiresRecovery;
+  const canStop = ready && Boolean(snapshot) && state.active && !snapshot?.requiresRecovery;
   const stopRun = () => {
     if (snapshot && canStop) void commands.stop(sessionId, snapshot, state.stopId);
   };
@@ -590,7 +611,8 @@ export function Chat({
               position={live.position}
               active={active}
               seekingLatest={live.seekingLatest}
-              drafts={projected.simple && staging ? incoming?.drafts : live.ready?.drafts}
+              drafts={live.ready?.drafts}
+              stagedDrafts={projected.simple ? incoming?.drafts : undefined}
               onSeek={seekProjected}
               onToggleFold={toggleProjectedFold}
               onPositionChange={saveProjectedPosition}
@@ -732,7 +754,7 @@ export function Chat({
             usageActive={active && visible}
             usageBusy={usageBusy}
             usageRefresh={usageRefresh}
-            pushedUsage={projected ? (live?.ready?.metrics ?? null) : undefined}
+            pushedUsage={projected ? (appliedBoard?.metrics ?? null) : undefined}
             promptCache={promptCache}
           />
         }

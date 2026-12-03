@@ -13,6 +13,10 @@ import {
 } from "../subagents/SubagentMetrics.ts";
 import { SubagentNavigationContext } from "../subagents/SubagentNavigation.ts";
 import type { SubagentRowPresentation } from "../transcript/tool-calls/SubagentPresentation.ts";
+import {
+  useProjectedViewport,
+  type ProjectedViewportActivity,
+} from "./ProjectedViewportActivity.ts";
 import "../transcript/tool-calls/subagent-row.css";
 
 export function ProjectedSubagentRow({
@@ -21,16 +25,14 @@ export function ProjectedSubagentRow({
   presentation,
   modelNames,
   client,
-  root,
-  paused,
+  viewport,
 }: {
   row: ProjectedTranscriptRow;
   sessionId: string;
   presentation: Exclude<SubagentRowPresentation, { kind: "hidden" }>;
   modelNames?: ReadonlyMap<string, string> | undefined;
   client: SessionClient;
-  root: HTMLElement | null;
-  paused: boolean;
+  viewport: ProjectedViewportActivity;
 }) {
   const navigate = useContext(SubagentNavigationContext);
   const { child } = row;
@@ -38,8 +40,18 @@ export function ProjectedSubagentRow({
   const node = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const running = tool ? subagentElapsed(null, tool, now).running : false;
+  const showReport = Boolean(
+    tool &&
+    (tool.isClosed || presentation.hasCompletion) &&
+    (!child ||
+      !navigate ||
+      tool.interrupted ||
+      (tool.outcome !== null && tool.outcome !== "completed")),
+  );
+  const root = useProjectedViewport(viewport, running || showReport);
   useEffect(() => {
-    if (!root || paused || !node.current) {
+    if (!root || !node.current) {
       setVisible(false);
       return;
     }
@@ -49,8 +61,7 @@ export function ProjectedSubagentRow({
     );
     observer.observe(node.current);
     return () => observer.disconnect();
-  }, [root, paused]);
-  const running = tool ? subagentElapsed(null, tool, now).running : false;
+  }, [root]);
   useEffect(() => {
     if (!visible || !running) return;
     setNow(Date.now());
@@ -67,12 +78,6 @@ export function ProjectedSubagentRow({
         : "Subagent call");
   const model = modelDisplayName(child?.modelId, modelNames ?? null);
   const elapsed = subagentElapsed(null, tool, now);
-  const showReport =
-    (tool.isClosed || presentation.hasCompletion) &&
-    (!child ||
-      !navigate ||
-      tool.interrupted ||
-      (tool.outcome !== null && tool.outcome !== "completed"));
   const cost = child ? { usd: child.costUsd, partial: child.costPartial } : null;
   const costLabel = cost && (cost.usd !== null || cost.partial) ? subagentCostLabel(cost) : "—";
 

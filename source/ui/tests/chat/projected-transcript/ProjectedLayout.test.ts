@@ -8,6 +8,8 @@ import {
   mountedEditorOrder,
   projectedItems,
   reusableBlockRange,
+  viewportCoverage,
+  viewportSlice,
   type ProjectedItem,
 } from "../../../chat/projected-transcript/ProjectedLayout.ts";
 import { utf8Index } from "../../../chat/projected-transcript/ProjectedSourceGeometry.ts";
@@ -155,6 +157,48 @@ void test("staging grows from the viewport only and advances by one indivisible 
   assert.equal(incompleteViewport(first, items.length, 0, 160, 200, true), "before");
   assert.deepEqual(growBlocks(items, first, "before", 100), { start: 1, end: 3 });
   assert.equal(incompleteViewport(first, items.length, 0, 225, 200, true), null);
+});
+
+void test("the first cold growth uses measured row density without pacing from pane mount", () => {
+  assert.deepEqual(viewportSlice(96, null, 190, 300, 6), { work: 96, blocks: 4 });
+  assert.deepEqual(viewportSlice(96, 16, 70, 120, 3), { work: 48, blocks: 2 });
+});
+
+void test("viewport slices yield after slow work and stop growing at measured coverage", () => {
+  assert.deepEqual(viewportSlice(96, 16, 120, 80, 4), { work: 48, blocks: 6 });
+  assert.deepEqual(viewportSlice(96, 4, 20, 120, 3), { work: 144, blocks: 1 });
+  assert.deepEqual(viewportSlice(32, 40, 800, 0, 0), { work: 24, blocks: 1 });
+});
+
+void test("viewport coverage does not count clipped-window padding as visible history", () => {
+  const tail = {
+    range: { start: 0, end: 3 },
+    count: 3,
+    point: 0,
+    contentHeight: 112,
+    viewportHeight: 100,
+    tail: true,
+    hasBefore: true,
+    hasAfter: false,
+    paddingTop: 16,
+    paddingBottom: 28,
+  };
+  assert.deepEqual(viewportCoverage({ ...tail, range: { start: 1, end: 3 } }), {
+    need: "before",
+    incomplete: false,
+    deficit: 4,
+  });
+  assert.equal(viewportCoverage(tail).incomplete, true);
+  assert.equal(viewportCoverage({ ...tail, hasBefore: false }).incomplete, false);
+  const anchor = {
+    ...tail,
+    range: { start: 0, end: 2 },
+    point: 10,
+    tail: false,
+    hasBefore: false,
+    hasAfter: true,
+  };
+  assert.equal(viewportCoverage(anchor).need, "after");
 });
 
 void test("projected continuations are suppressed only when their matching editor is mounted", () => {

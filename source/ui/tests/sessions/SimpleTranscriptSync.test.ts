@@ -7,6 +7,7 @@ import type {
   SimpleTranscriptWatch,
 } from "../../sessions/transcript/ProjectedTranscriptProtocol.ts";
 import { SimpleTranscriptSync } from "../../sessions/transcript/SimpleTranscriptSync.ts";
+import { body, row, version } from "./ProjectedTranscriptFixture.ts";
 
 type Request = SimpleTranscriptWatch | SimpleTranscriptClear;
 
@@ -33,7 +34,6 @@ function fixture(register?: (request: Request) => Promise<void>) {
     request = watch(),
   ): ProjectedTranscriptFrame & {
     watermark: string;
-    baseSequence: number;
   } {
     return {
       session: request.session,
@@ -42,7 +42,7 @@ function fixture(register?: (request: Request) => Promise<void>) {
       historyRevision: 0,
       formatterVersion: 2,
       sequence,
-      baseSequence: sequence - 1,
+      ...(sequence > 1 ? { baseSequence: sequence - 1 } : {}),
       watermark: `watermark-${sequence}`,
       target: request.target,
       window: {
@@ -229,6 +229,251 @@ void test("v4 heartbeat watermark mismatch repairs even without a sequence gap",
     assert.equal("resume" in watch(), false);
     assert.equal(sync.read("chat").ready?.cursor.sequence, 1);
     assert.equal(sync.read("chat").staging, null);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+const firstStamp = "A".repeat(64);
+const nextStamp = "B".repeat(64);
+
+type WindowPart = NonNullable<ProjectedTranscriptFrame["window"]>;
+
+function board(frame: ProjectedTranscriptFrame, ...blocks: WindowPart["blocks"]) {
+  assert.ok(frame.window);
+  return {
+    ...frame,
+    rowStamp: firstStamp,
+    window: {
+      ...frame.window,
+      state: { ...frame.window.state, entryCount: blocks.length, totalWeight: blocks.length },
+      blocks,
+      blockCount: blocks.length,
+      rows: blocks.map((_, index) => row(index + 1)),
+    },
+  };
+}
+
+void test("v4 revisits a last-known board and atomically confirms exact multipart references", () => {
+  const { sync, frame, watch, apply } = fixture();
+  const block = body(1);
+  try {
+    sync.select("first", "stream");
+    sync.receive("transcriptSnapshot", board(frame(1), block), 100);
+    apply("first");
+    const retained = sync.read("first").ready?.window;
+    assert.ok(retained);
+    sync.select("second", "stream", "first");
+    assert.equal(watch().retainedBlocks, undefined, "different sessions cannot share client pins");
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("second");
+    sync.select("second", "stream", "second");
+    sync.select("first", "stream", "second");
+    assert.equal(sync.read("first").ready?.window, retained);
+    assert.equal(sync.read("first").current, false);
+    assert.equal(sync.canApply("first", retained), true);
+    sync.apply("first", retained);
+    assert.equal(sync.read("first").current, false, "local layout cannot confirm freshness");
+    assert.deepEqual(watch().retainedBlocks, {
+      historyRevision: 0,
+      formatterVersion: 2,
+      blocks: [version(block)],
+    });
+    const fresh = { ...board(frame(1), version(block)), epoch: "fresh" };
+    sync.receive("transcriptSnapshot", { ...fresh, partIndex: 0, partCount: 2 }, 100);
+    assert.equal(sync.read("first").current, false);
+    sync.receive(
+      "transcriptSnapshot",
+      {
+        ...fresh,
+        partIndex: 1,
+        partCount: 2,
+        window: { ...fresh.window, rows: [], blocks: [] },
+      },
+      100,
+    );
+    assert.equal(sync.read("first").ready?.cursor.epoch, "fresh");
+    assert.equal(sync.read("first").ready?.window, retained, "unchanged layout needs no restaging");
+    assert.equal(sync.read("first").staging, null);
+    assert.equal(sync.read("first").current, true);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("v4 stages fresh row facts and misses together, preserving exact reused bodies", () => {
+  const { sync, frame, apply } = fixture();
+  const block = body(1);
+  const miss = body(2, "new");
+  try {
+    sync.select("chat", "one");
+    sync.receive("transcriptSnapshot", board(frame(1), block, body(2)), 100);
+    apply("chat");
+    const retained = sync.read("chat").ready;
+    sync.select("chat", "two");
+    const update = board(frame(1), version(block), miss);
+    sync.receive("transcriptSnapshot", { ...update, rowStamp: nextStamp }, 100);
+    assert.equal(sync.read("chat").ready, retained);
+    assert.equal(sync.read("chat").staging?.window?.blocks[0], block);
+    assert.equal(sync.read("chat").staging?.window?.blocks[1], miss);
+    assert.ok((sync.read("chat").staging?.bytes ?? 0) > 100 * 6, "charge reused body bytes");
+    apply("chat");
+    assert.equal(sync.read("chat").current, true);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("v4 rejects missing, stale and unadvertised references and retries once body-only", () => {
+  for (const variant of ["unknown", "stamp", "formatter", "revision"] as const) {
+    const { sync, watch, frame, apply } = fixture();
+    const block = body(1);
+    try {
+      sync.select("chat", "one");
+      sync.receive("transcriptSnapshot", board(frame(1), block), 100);
+      apply("chat");
+      sync.select("chat", "two");
+      const request = watch();
+      const hit = variant === "unknown" ? body(2) : variant === "stamp" ? body(1, "wrong") : block;
+      const next = board(frame(1), version(hit));
+      const formatterVersion = variant === "formatter" ? 3 : next.formatterVersion;
+      const historyRevision = variant === "revision" ? 1 : next.historyRevision;
+      sync.receive(
+        "transcriptSnapshot",
+        {
+          ...next,
+          formatterVersion,
+          historyRevision,
+          window: {
+            ...next.window,
+            formatterVersion,
+            state: { ...next.window.state, historyRevision },
+          },
+        },
+        100,
+      );
+      assert.notEqual(watch().requestId, request.requestId, variant);
+      assert.equal(watch().retainedBlocks, undefined, variant);
+      assert.equal(sync.read("chat").staging, null, variant);
+      assert.equal(sync.read("chat").current, false, variant);
+      const repair = watch();
+      sync.receive("transcriptSnapshot", board(frame(1), version(block)), 100);
+      assert.equal(watch().requestId, repair.requestId, variant);
+      assert.match(sync.read("chat").error ?? "", /exact transcript block body/, variant);
+    } finally {
+      sync.select(null, null);
+    }
+  }
+});
+
+void test("v4 failed retained layout waits for and measures the authoritative board", () => {
+  const { sync, frame, watch, apply } = fixture();
+  const block = body(1);
+  try {
+    sync.select("chat", "one");
+    sync.receive("transcriptSnapshot", board(frame(1), block), 100);
+    apply("chat");
+    const retained = sync.read("chat").ready?.window;
+    assert.ok(retained);
+    sync.select("chat", "two");
+    const request = watch();
+    sync.failLayout("chat", retained);
+    assert.equal(sync.canApply("chat", retained), false);
+    assert.equal(sync.read("chat").error, null);
+    assert.equal(watch(), request);
+    sync.receive("transcriptSnapshot", board(frame(1), version(block)), 100);
+    assert.notEqual(sync.read("chat").staging?.window, retained);
+    apply("chat");
+    assert.equal(sync.read("chat").current, true);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("v4 hidden-budget eviction drops old bodies and stops the watch", () => {
+  const { sync, posted, frame, watch, apply } = fixture();
+  try {
+    for (const id of ["old", "recent"]) {
+      sync.select(id, "stream");
+      const fresh = board(frame(1), body(1));
+      for (let index = 0; index < 8; index++) {
+        sync.receive(
+          "transcriptSnapshot",
+          {
+            ...fresh,
+            partIndex: index,
+            partCount: 8,
+            window: index === 0 ? fresh.window : { ...fresh.window, blocks: [], rows: [] },
+          },
+          48 * 1024,
+        );
+      }
+      apply(id);
+    }
+    assert.ok(sync.read("old").ready);
+    sync.select("recent", "stream", "recent", true);
+    assert.deepEqual(Object.keys(posted.at(-1)!).sort(), ["command", "version"]);
+    assert.equal(sync.read("old").ready, null);
+    assert.ok(sync.read("recent").ready);
+    assert.equal(sync.read("recent").current, false);
+    sync.select("old", "resumed", "recent");
+    assert.equal(watch().retainedBlocks, undefined);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("v4 admission counts shared warm and spliced bodies once but retains their settled cost", () => {
+  const { sync, frame, apply, watch } = fixture();
+  const source = { start: 0, end: 1_300_000 };
+  const block = {
+    ...body(1),
+    kind: "markdown" as const,
+    markdown: {
+      id: "markdown-1",
+      representationVersion: 1,
+      identity: { entryId: "entry-1", messageId: "message-1", entryOrder: 1 },
+      order: 1,
+      kind: "markdown" as const,
+      source,
+      contentStamp: "stable",
+      geometry: { textUtf8Bytes: source.end, lineBreaks: 0 },
+      contexts: [],
+      text: [],
+      values: [{ context: 0, kind: "title" as const, text: "x".repeat(source.end), source }],
+    },
+  };
+  const receiveParts = (event: "transcriptSnapshot", value: ReturnType<typeof board>) => {
+    for (let index = 0; index < 15; index++)
+      sync.receive(
+        event,
+        {
+          ...value,
+          partIndex: index,
+          partCount: 15,
+          window: index ? { ...value.window, blocks: [], rows: [] } : value.window,
+        },
+        48 * 1024,
+      );
+  };
+  try {
+    sync.select("chat", "one");
+    receiveParts("transcriptSnapshot", board(frame(1), block));
+    apply("chat");
+    sync.select("chat", "two");
+    receiveParts("transcriptSnapshot", { ...board(frame(1), version(block)), rowStamp: nextStamp });
+    assert.ok(sync.read("chat").staging);
+    const request = watch();
+    const delta = { ...board(frame(2)), replaceRange: { start: 1, deleteCount: 0 } };
+    delta.window = { ...delta.window, blockCount: 1, rows: [row(1)] };
+    sync.receive("transcriptDelta", delta, 100);
+    assert.equal(watch(), request, "shared splice bodies must not trigger a repair");
+    apply("chat");
+    const staged = sync.read("chat").staging;
+    assert.equal(staged?.window?.blocks[0], block);
+    assert.ok((staged?.bytes ?? 0) > 2_600_000, "the copied-out splice keeps its own estimate");
+    apply("chat");
+    assert.ok((sync.read("chat").ready?.bytes ?? 0) > 2_600_000);
   } finally {
     sync.select(null, null);
   }

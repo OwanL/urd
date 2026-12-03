@@ -27,16 +27,16 @@ import { MessageEditingContext } from "../message-editing/EditableMessage.tsx";
 import type { ResponseStatusContext } from "../prepass/PrepassRows.tsx";
 import type { RenderPrepass } from "../transcript/Transcript.tsx";
 import { ToolRowInteractionsProvider } from "../transcript/tool-calls/ToolRowInteractions.tsx";
-import { ProjectedBlockContent } from "./ProjectedBlockContent.tsx";
 import {
   anchorIndex,
   destinationFor,
   growBlocks,
-  incompleteViewport,
-  mountedEditorOrder,
   projectedItems,
   reusableBlockRange,
   sameTarget,
+  stageSliceMs,
+  viewportCoverage,
+  viewportSlice,
   viewportWork,
   type BlockRange,
   type Destination,
@@ -44,6 +44,8 @@ import {
   type ProjectedItem,
 } from "./ProjectedLayout.ts";
 import { anchorPoint, captureReadingPoint } from "./ProjectedSourceGeometry.ts";
+import { ProjectedRows } from "./ProjectedRows.tsx";
+import { ProjectedViewportActivity } from "./ProjectedViewportActivity.ts";
 import { ProjectedTail } from "./ProjectedTail.tsx";
 import "../transcript/transcript.css";
 import "./projected-transcript.css";
@@ -71,6 +73,7 @@ export interface ProjectedTranscriptProps {
   responseStatusContext?: ResponseStatusContext | undefined;
   onToggleFold?: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
   drafts?: readonly ToolDraft[] | undefined;
+  stagedDrafts?: readonly ToolDraft[] | undefined;
 }
 
 interface Segment {
@@ -80,6 +83,7 @@ interface Segment {
 
 interface Surface {
   readonly key: number;
+  readonly viewport: ProjectedViewportActivity;
   readonly segment: Segment;
   readonly target: ProjectedTranscriptTarget | null;
   readonly destination: Destination;
@@ -88,7 +92,6 @@ interface Surface {
 }
 
 const initialWorkBudget = 96;
-const stageSliceMs = 8;
 const mountedWorkBudget = 1050;
 const edgeMargin = 160;
 const latest: ProjectedTranscriptTarget = { kind: "tail" };
@@ -107,6 +110,8 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     appliedWindow,
     validateViewport,
     onIncomplete,
+    drafts,
+    stagedDrafts,
   } = props;
   const editing = useContext(MessageEditingContext);
   const pausedEditing = useMemo(
@@ -114,6 +119,11 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     [editing],
   );
   const simple = validateViewport !== undefined;
+  const tailDraftsChanged =
+    simple &&
+    stagedDrafts !== undefined &&
+    stagedDrafts !== drafts &&
+    Boolean(stagedDrafts.length || drafts?.length);
   const segment = useMemo<Segment | null>(
     () => window && { window, items: projectedItems(window) },
     [window],
@@ -122,6 +132,14 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   const id = useRef(0);
   const [surface, setSurface] = useState<Surface | null>(null);
   const appliedSurface = useRef<Surface | null>(null);
+  const sliceStart = useRef(0);
+  const stageBudget = useRef(initialWorkBudget);
+  const sample = useRef<{
+    key: number;
+    direction: Direction;
+    height: number;
+    count: number;
+  } | null>(null);
   const [staging, setStaging] = useState<Surface | null>(() => {
     // A newly mounted destination already has its complete offer.
     if (active || !segment || validateViewport?.(segment.window) !== true) return null;
@@ -133,8 +151,9 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       position ?? followLatest,
       preferCanonical,
     );
+    sliceStart.current = performance.now();
     markTranscript("stage-start");
-    return newSurface(++id.current, segment, target, destination, preferCanonical);
+    return newSurface(++id.current, segment, target, destination, preferCanonical, true);
   });
   const [readyToMeasure, setReadyToMeasure] = useState(false);
   const [visible, setVisible] = useState(() => typeof document === "undefined" || !document.hidden);
@@ -151,11 +170,8 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   const frame = useRef(0);
   const cancelOverscan = useRef<(() => void) | null>(null);
   const markedStage = useRef(0);
-  const sliceStart = useRef(0);
-  const stageBudget = useRef(initialWorkBudget);
   const seekIntent = useRef<ProjectedTranscriptTarget | null>(null);
   const restoreFocus = useRef<FocusPoint | null>(null);
-  const surfaceNodes = useRef(new Map<number, HTMLDivElement>());
   // A seek can supersede a measured candidate before its promotion renders.
   const committed =
     surface &&
@@ -164,7 +180,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     validateViewport?.(surface.segment.window) === false
       ? appliedSurface.current
       : surface;
-  const scroll = committed ? (surfaceNodes.current.get(committed.key) ?? null) : null;
+  const scroll = committed?.viewport.node ?? null;
   const interactive = active && visible;
 
   if (incomingPosition.current !== position) {
@@ -224,7 +240,8 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
           (range.start <= destination.index && destination.index < range.end))
       ) {
         const reused = { ...committed, segment, range, target, destination };
-        if (coversTail(reused) === coversTail(committed)) {
+        const atTail = coversTail(reused);
+        if (atTail === coversTail(committed) && (!atTail || !tailDraftsChanged)) {
           setSurface(reused);
           return;
         }
@@ -235,11 +252,11 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       stageBudget.current = initialWorkBudget;
       sliceStart.current = performance.now();
       markTranscript("stage-start");
-      setStaging(newSurface(++id.current, segment, target, destination, preferCanonical));
+      setStaging(newSurface(++id.current, segment, target, destination, preferCanonical, simple));
     };
     if (simple && !committed) start();
     else return nextViewportSlice(start);
-  }, [committed, segment, staging, target, visible, validateViewport, simple]);
+  }, [committed, segment, staging, target, visible, validateViewport, simple, tailDraftsChanged]);
 
   useLayoutEffect(() => {
     if (
@@ -250,7 +267,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       validateViewport?.(staging.segment.window) === false
     )
       return;
-    const node = surfaceNodes.current.get(staging.key);
+    const node = staging.viewport.node;
     if (!node) return;
     if (markedStage.current !== staging.key) {
       markedStage.current = staging.key;
@@ -267,7 +284,10 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       observer.observe(node);
       return () => observer.disconnect();
     }
-    // Measuring lays out the real rows and discovers fonts used by this viewport.
+    const body = node.firstElementChild;
+    if (!body) return;
+    // The real content width and row layout discover fonts used by this viewport.
+    const bounds = body.getBoundingClientRect();
     if (simple && document.fonts.status === "loading") {
       let canceled = false;
       void document.fonts.ready.then(() => {
@@ -293,89 +313,103 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       markTranscript("stage-grow-enqueued");
       return nextViewportSlice(() => {
         sliceStart.current = performance.now();
+        sample.current = null;
+        if (simple) stageBudget.current = initialWorkBudget;
         markTranscript("stage-grow-start");
         setStaging({ ...staging, destination, range: initialRange(proposed, destination) });
       });
     }
-    const body = node.firstElementChild;
-    if (!body) return;
     const row = findRow(node, destination.index);
-    const bounds = body.getBoundingClientRect();
     const point =
       row && !destination.tail
         ? anchorPoint(row, destination.anchor) - bounds.top - destination.offset
         : 0;
     const contentHeight = bounds.height;
     const cold = simple && !committed;
-    const need = incompleteViewport(
+    const padding = simple ? getComputedStyle(body) : null;
+    const paddingTop = parseFloat(padding?.paddingTop ?? "0");
+    const paddingBottom = parseFloat(padding?.paddingBottom ?? "0");
+    const { need, incomplete, deficit } = viewportCoverage({
       range,
-      proposed.items.length,
+      count: proposed.items.length,
       point,
       contentHeight,
       viewportHeight,
-      destination.tail,
-    );
+      tail: destination.tail,
+      hasBefore: proposed.window.hasBefore,
+      hasAfter: proposed.window.hasAfter,
+      paddingTop,
+      paddingBottom,
+    });
     if (measureProjectedTranscript)
       markTranscript("stage-measure", { ...range, contentHeight, viewportHeight, need });
+    const elapsed = performance.now() - sliceStart.current;
     if (need) {
-      if (!cold) {
-        const elapsed = performance.now() - sliceStart.current;
-        // Bound the next slice even for exceptionally dense blocks.
-        stageBudget.current = Math.round(
-          Math.min(
-            192,
-            Math.max(
-              24,
-              stageBudget.current *
-                Math.max(0.5, Math.min(1.5, stageSliceMs / Math.max(1, elapsed))),
-            ),
-          ),
-        );
-      }
-      const deficit =
-        need === "before"
-          ? Math.max(-point, viewportHeight - contentHeight)
-          : Math.max(0, point) + viewportHeight - contentHeight;
-      const blockLimit = cold
-        ? Math.max(1, Math.ceil((deficit * (range.end - range.start)) / Math.max(1, contentHeight)))
-        : Infinity;
+      const count = range.end - range.start;
+      const height = contentHeight - paddingTop - paddingBottom;
+      const previous = sample.current?.key === staging.key ? sample.current : null;
+      const sameEdge = previous?.direction === need ? previous : null;
+      // Initial elapsed time can include mounting the destination pane or waiting for fonts.
+      // Pace subsequent growth from a real growth slice instead.
+      const next = viewportSlice(
+        stageBudget.current,
+        cold && !previous ? null : elapsed,
+        deficit,
+        height - (sameEdge?.height ?? 0),
+        count - (sameEdge?.count ?? 0),
+      );
       markTranscript("stage-grow-enqueued");
       return nextViewportSlice(() => {
+        sample.current = { key: staging.key, direction: need, height, count };
+        stageBudget.current = next.work;
         sliceStart.current = performance.now();
         markTranscript("stage-grow-start");
-        const next = growBlocks(proposed.items, range, need, stageBudget.current, blockLimit);
-        setStaging({ ...staging, range: next });
+        const more = growBlocks(
+          proposed.items,
+          range,
+          need,
+          next.work,
+          simple ? next.blocks : Infinity,
+        );
+        setStaging({ ...staging, range: more });
       });
     }
-    if (
-      onIncomplete &&
-      ((destination.index >= 0 && !row) ||
-        (proposed.window.hasBefore &&
-          range.start === 0 &&
-          (destination.tail ? contentHeight + 1 < viewportHeight : point < -1)) ||
-        (!destination.tail &&
-          proposed.window.hasAfter &&
-          range.end === proposed.items.length &&
-          contentHeight + 1 < Math.max(0, point) + viewportHeight))
-    ) {
+    if (onIncomplete && ((destination.index >= 0 && !row) || incomplete)) {
       onIncomplete(proposed.window);
       setStaging(null);
       return;
     }
-    markTranscript("stage-promote");
-    restoreFocus.current = scroll ? focusPoint(scroll) : null;
-    const measured = {
-      ...staging,
-      destination,
-      range: cold ? inViewRange(node, range, destination, bounds, point, viewportHeight) : range,
+    const yieldForHandoff = simple && elapsed >= stageSliceMs;
+    const promote = () => {
+      if (validateViewport?.(proposed.window) === false || document.hidden) return;
+      if (yieldForHandoff) {
+        const current = body.getBoundingClientRect();
+        if (
+          node.clientHeight !== viewportHeight ||
+          current.width !== bounds.width ||
+          current.height !== contentHeight ||
+          document.fonts.status === "loading"
+        ) {
+          resize((value) => value + 1);
+          return;
+        }
+      }
+      markTranscript("stage-promote");
+      restoreFocus.current = scroll ? focusPoint(scroll) : null;
+      // Keep the exact measured rows through reveal: trimming can expose padding at a
+      // clipped edge and forces a second row diff during the held workspace switch.
+      const measured = { ...staging, destination };
+      if (simple) rememberRange(proposed.window, destination, range);
+      setSurface(measured);
+      setStaging(null);
+      if (cold && !active) {
+        // Commit the held switch with the same measured host, not a newly rendered list.
+        onApplied(proposed.window);
+      }
     };
-    setSurface(measured);
-    setStaging(null);
-    if (cold && !active) {
-      // The first measured destination can adopt its board and switch tabs in the
-      // same render that makes its existing rows live. Never reveal an unfenced offer.
-      onApplied(proposed.window);
-    }
+    // Workspace handoff gets its own task when mounting and measuring used the slice.
+    if (yieldForHandoff) return nextViewportSlice(promote);
+    promote();
   }, [
     staging,
     segment,
@@ -391,6 +425,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     committed,
     active,
     simple,
+    stagedDrafts,
   ]);
 
   const report = useCallback(
@@ -493,6 +528,13 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     props.children,
     props.drafts,
   ]);
+
+  const liveViewport = committed?.viewport;
+  useLayoutEffect(() => {
+    if (!liveViewport || !scroll || !interactive) return;
+    liveViewport.setRoot(scroll);
+    return () => liveViewport.setRoot(null);
+  }, [liveViewport, scroll, interactive]);
 
   useLayoutEffect(() => {
     if (!scroll || !interactive || !committed) return;
@@ -641,16 +683,11 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   function renderSurface(surface: Surface, pending: boolean) {
     const { segment: content, range } = surface;
     const rowActive = interactive && !pending;
-    const items = content.items.slice(range.start, range.end);
-    const editorOrder = mountedEditorOrder(items, editing?.draft?.target);
     return (
       <div
         key={surface.key}
-        class={`transcript projected-scrollport${pending ? " projected-stage" : ""}${!pending && content.window.state.entryCount === 0 ? " transcript-empty" : ""}`}
-        ref={(node) => {
-          if (node) surfaceNodes.current.set(surface.key, node);
-          else surfaceNodes.current.delete(surface.key);
-        }}
+        class={`transcript projected-scrollport${pending ? " projected-stage" : ""}${content.window.state.entryCount === 0 && (simple || !pending) ? " transcript-empty" : ""}`}
+        ref={surface.viewport.attach}
         data-projected-transcript={pending ? undefined : ""}
         data-projected-position-version={pending ? undefined : content.window.state.positionVersion}
         data-projected-staging={pending ? "" : undefined}
@@ -722,41 +759,22 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
             root={rowActive ? scroll : null}
           >
             <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>
-              {items.map((item, relative) => {
-                if (
-                  !item.first &&
-                  item.block.kind !== "workedFor" &&
-                  item.row.entryOrder === editorOrder
-                )
-                  return null;
-                return (
-                  <div
-                    class="projected-block"
-                    key={item.block.id}
-                    data-projected-block={item.block.id}
-                    data-projected-index={range.start + relative}
-                    data-projected-row={item.row.entry.entry.entryId}
-                    data-projected-kind={item.block.kind}
-                  >
-                    <ProjectedBlockContent
-                      {...item}
-                      values={content.window.supportValues}
-                      client={client}
-                      sessionId={sessionId}
-                      root={rowActive ? scroll : null}
-                      active={rowActive}
-                      openWork={content.window.openWork}
-                      onToggleFold={props.onToggleFold}
-                      responseStatusContext={props.responseStatusContext}
-                    />
-                  </div>
-                );
-              })}
+              <ProjectedRows
+                window={content.window}
+                items={content.items}
+                range={range}
+                editTarget={editing?.draft?.target}
+                client={client}
+                sessionId={sessionId}
+                viewport={surface.viewport}
+                onToggleFold={props.onToggleFold}
+                responseStatusContext={props.responseStatusContext}
+              />
             </MessageEditingContext.Provider>
             {(!pending || validateViewport) && coversTail(surface) && (
               <ProjectedTail
                 window={content.window}
-                drafts={props.drafts}
+                drafts={pending ? (stagedDrafts ?? drafts) : drafts}
                 renderPrepass={props.renderPrepass}
                 emptyState={props.emptyState}
               >
@@ -801,11 +819,24 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   );
 }
 
-// Hidden mounting has no paint dependency. Yield to input between measured slices,
-// but don't spend an animation frame waiting to do work that cannot be seen yet.
+const viewportTasks = new Map<number, () => void>();
+let viewportChannel: MessageChannel | undefined;
+let taskId = 0;
+
+// Yield between hidden layout tasks without paying a frame or nested timer delay.
 function nextViewportSlice(work: () => void): () => void {
-  const task = setTimeout(work, 0);
-  return () => clearTimeout(task);
+  if (!viewportChannel) {
+    viewportChannel = new MessageChannel();
+    viewportChannel.port1.onmessage = ({ data }: MessageEvent<number>) => {
+      const work = viewportTasks.get(data);
+      viewportTasks.delete(data);
+      work?.();
+    };
+  }
+  const task = ++taskId;
+  viewportTasks.set(task, work);
+  viewportChannel.port2.postMessage(task);
+  return () => viewportTasks.delete(task);
 }
 
 function whenIdle(work: () => void): () => void {
@@ -823,14 +854,17 @@ function newSurface(
   target: ProjectedTranscriptTarget | null,
   destination: Destination,
   preferCanonical: boolean,
+  simple: boolean,
 ): Surface {
   return {
     key,
+    viewport: new ProjectedViewportActivity(),
     segment,
     target,
     destination,
     preferCanonical,
-    range: initialRange(segment, destination),
+    range:
+      (simple && recentRange(segment.window, destination)) || initialRange(segment, destination),
   };
 }
 
@@ -846,6 +880,40 @@ function initialRange(segment: Segment, destination: Destination): BlockRange {
   );
 }
 
+// A seed is only a mounting hint; even the same board and position remeasure at
+// the candidate's real width and height before the workspace can reveal it.
+const recentRanges = new WeakMap<
+  ProjectedTranscriptWindow,
+  { destination: Destination; range: BlockRange; viewport: string }
+>();
+
+function browserGeometry(): string {
+  return `${globalThis.innerWidth}:${globalThis.innerHeight}:${globalThis.devicePixelRatio}`;
+}
+
+function rememberRange(
+  window: ProjectedTranscriptWindow,
+  destination: Destination,
+  range: BlockRange,
+) {
+  recentRanges.set(window, { destination, range, viewport: browserGeometry() });
+}
+
+function recentRange(
+  window: ProjectedTranscriptWindow,
+  destination: Destination,
+): BlockRange | null {
+  const seed = recentRanges.get(window);
+  return seed &&
+    seed.viewport === browserGeometry() &&
+    seed.destination.index === destination.index &&
+    seed.destination.tail === destination.tail &&
+    seed.destination.offset === destination.offset &&
+    sameTarget(seed.destination.anchor, destination.anchor)
+    ? seed.range
+    : null;
+}
+
 function rowsIn(node: HTMLElement): HTMLElement[] {
   return [...node.querySelectorAll<HTMLElement>("[data-projected-index]")];
 }
@@ -856,31 +924,6 @@ function findRow(node: HTMLElement, index: number): HTMLElement | null {
 
 function coversTail({ range, segment }: Surface): boolean {
   return !segment.window.hasAfter && range.end === segment.items.length;
-}
-
-function inViewRange(
-  node: HTMLElement,
-  range: BlockRange,
-  destination: Destination,
-  body: DOMRect,
-  point: number,
-  viewportHeight: number,
-): BlockRange {
-  const maxScroll = Math.max(0, body.height - viewportHeight);
-  const top = body.top + (destination.tail ? maxScroll : Math.min(maxScroll, Math.max(0, point)));
-  const bottom = top + viewportHeight;
-  let { start, end } = range;
-  for (const row of rowsIn(node)) {
-    const index = Number(row.dataset.projectedIndex);
-    if (index === destination.index) continue;
-    const rect = row.getBoundingClientRect();
-    if (index < destination.index && rect.bottom < top - 1) start = index + 1;
-    else if (!destination.tail && index > destination.index && rect.top > bottom + 1) {
-      end = index;
-      break;
-    }
-  }
-  return { start, end };
 }
 
 function trimRange(

@@ -5,7 +5,9 @@ import type {
 } from "./ProjectedTranscriptSync.ts";
 import type { ProjectedTranscriptWindow } from "./ProjectedTranscriptProtocol.ts";
 
-export type TranscriptPublication = Omit<TranscriptView, "support">;
+export interface TranscriptPublication extends Omit<TranscriptView, "support"> {
+  readonly rowStamp?: string;
+}
 
 export interface TranscriptChatView extends Omit<ChatView, "ready" | "staging"> {
   readonly ready: TranscriptPublication | null;

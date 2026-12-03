@@ -9,7 +9,7 @@ internal sealed record TranscriptSourceAnchor(TranscriptEntryRef Entry, int Utf8
 // Render rows and their separately resolved, mutable facts form one flat window.
 internal sealed record TranscriptBlockWindow(TranscriptPositionState State, int FormatterVersion,
     IReadOnlyList<TranscriptProjectedBlock> Blocks, IReadOnlyList<TranscriptRowFacts> Rows,
-    bool HasBefore, bool HasAfter);
+    bool HasBefore, bool HasAfter, TranscriptFoldProjection? Projection = null);
 
 internal enum TranscriptProjectedKind { Markdown, MarkdownValue, User, Text, Tool, ToolCompletion, Compaction, WorkedFor }
 

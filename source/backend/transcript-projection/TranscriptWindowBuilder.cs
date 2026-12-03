@@ -37,6 +37,8 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
   }
 
   private bool AddEntry(TranscriptProjectedEntry entry, bool reverse) {
+    if (entry.Row.Collapsed)
+      return AddMarker(entry.Row, reverse);
     IReadOnlyList<TranscriptMessageBlock> pieces = entry.Page.Blocks;
     bool hasMarker = entry.Row.Fold?.FirstOrder == entry.Row.Ordinal && !entry.Page.HasBefore;
     if (hasMarker && !reverse && !AddMarker(entry.Row, reverse))
@@ -90,8 +92,9 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
       IReadOnlyDictionary<long, TranscriptManagedImage[]> images) {
     TranscriptRowFacts[] rows = Rows.Select(row => new TranscriptRowFacts(row.Ordinal, row.Entry,
         ToolLabel(row, plan.WorkingDirectory), row.Child, row.Fold, images.GetValueOrDefault(row.Ordinal) ?? [])).ToArray();
+    long count = plan.Projection?.State.EntryCount ?? plan.State.EntryCount;
     return new(plan.State, TranscriptMarkdownFormatter.RepresentationVersion, blocks.ToArray(), rows,
-        HasBefore || Rows.First?.Value.Rank > 0, HasAfter || Rows.Last?.Value.Rank < plan.State.EntryCount - 1);
+        HasBefore || Rows.First?.Value.Rank > 0, HasAfter || Rows.Last?.Value.Rank < count - 1, plan.Projection);
   }
 
   private static ToolCallLabel? ToolLabel(TranscriptProjectionEntry row, string? directory) {

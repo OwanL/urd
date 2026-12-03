@@ -42,13 +42,36 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
       TranscriptSourceAnchor? anchor = null, CancellationToken cancellation = default) =>
       ReadAsync(sessionId, revision, anchor, timing: null, cancellation);
 
-  internal async Task<TranscriptBlockWindow> ReadAsync(Guid sessionId, long revision,
-      TranscriptSourceAnchor? anchor, TranscriptReadTiming? timing, CancellationToken cancellation) {
+  internal Task<TranscriptBlockWindow> ReadAsync(Guid sessionId, long revision,
+      TranscriptSourceAnchor? anchor, TranscriptReadTiming? timing, CancellationToken cancellation) =>
+      ReadWindowAsync(sessionId, revision, anchor, null, null, timing, WindowBlocks, cancellation);
+
+  internal Task<TranscriptBlockWindow> ReadAsync(Guid sessionId, long revision,
+      TranscriptProjectionTarget target, TranscriptFoldOptions folds, TranscriptReadTiming? timing,
+      int maximumBlocks, CancellationToken cancellation) {
+    ArgumentNullException.ThrowIfNull(target);
+    ArgumentNullException.ThrowIfNull(folds);
+    ArgumentNullException.ThrowIfNull(folds.OpenExecutions);
+    if (folds.OpenExecutions.Count > TranscriptFoldOptions.MaximumOpenExecutions || folds.OpenExecutions.Contains(Guid.Empty))
+      throw new ArgumentException("Open executions must be bounded and nonempty identities.", nameof(folds));
+    if (!Enum.IsDefined(target.Kind) || !double.IsFinite(target.Fraction) || target.Fraction is < 0 or > 1
+        || (target.Kind is TranscriptProjectionTargetKind.Anchor or TranscriptProjectionTargetKind.Neighbor) != (target.Anchor is not null)
+        || (target.Kind == TranscriptProjectionTargetKind.Neighbor ? target.Direction is not (-1 or 1) : target.Direction != 0))
+      throw new ArgumentException("The projected target is invalid.", nameof(target));
+    return ReadWindowAsync(sessionId, revision, target.Anchor, target,
+        new TranscriptFoldOptions(folds.OpenExecutions.ToHashSet()), timing, maximumBlocks, cancellation);
+  }
+
+  private async Task<TranscriptBlockWindow> ReadWindowAsync(Guid sessionId, long revision,
+      TranscriptSourceAnchor? anchor, TranscriptProjectionTarget? target, TranscriptFoldOptions? folds,
+      TranscriptReadTiming? timing, int maximumBlocks, CancellationToken cancellation) {
     if (sessionId == Guid.Empty)
       throw new ArgumentException("A transcript window requires a session identity.", nameof(sessionId));
     ArgumentOutOfRangeException.ThrowIfNegative(revision);
-    if (anchor is { } target && (target.Entry.HistoryRevision != revision || target.Utf8Offset < 0
-        || target.Entry.ExecutionId == Guid.Empty || target.Entry.EntryId == Guid.Empty || !Enum.IsDefined(target.Entry.Kind)))
+    if (maximumBlocks is < 1 or > WindowBlocks)
+      throw new ArgumentOutOfRangeException(nameof(maximumBlocks));
+    if (anchor is { } requested && (requested.Entry.HistoryRevision != revision || requested.Utf8Offset < 0
+        || requested.Entry.ExecutionId == Guid.Empty || requested.Entry.EntryId == Guid.Empty || !Enum.IsDefined(requested.Entry.Kind)))
       throw new ArgumentException("The source anchor must identify an entry in the requested revision.", nameof(anchor));
 
     lock (lifetime) {
@@ -57,7 +80,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     }
     try {
       using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, stopping.Token);
-      return await BuildWindowAsync(sessionId, revision, anchor, timing, linked.Token);
+      return await BuildWindowAsync(sessionId, revision, anchor, target, folds, timing, maximumBlocks, linked.Token);
     } finally {
       lock (lifetime) {
         if (--readers == 0 && disposed)
@@ -69,14 +92,18 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   // Read authoritative facts and cached pages on the request path. Only cache misses
   // admit formatter work; no viewport can hold a reader-wide permit while it waits.
   private async Task<TranscriptBlockWindow> BuildWindowAsync(Guid sessionId, long revision,
-      TranscriptSourceAnchor? anchor, TranscriptReadTiming? timing, CancellationToken cancellation) {
+      TranscriptSourceAnchor? anchor, TranscriptProjectionTarget? projectionTarget, TranscriptFoldOptions? folds,
+      TranscriptReadTiming? timing, int maximumBlocks, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     long started = timing is null ? 0 : Stopwatch.GetTimestamp();
-    const int neighbors = WindowBlocks;
-    var plan = storage.Read(sessionId, revision, anchor?.Entry, neighbors);
+    int neighbors = maximumBlocks;
+    var plan = projectionTarget is null ? storage.Read(sessionId, revision, anchor?.Entry, neighbors)
+        : storage.ReadProjected(sessionId, revision, projectionTarget, folds!, neighbors);
+    if (plan.Projection is not null)
+      anchor = projectionTarget!.Kind == TranscriptProjectionTargetKind.Tail ? null : plan.Projection.Anchor;
     if (timing is not null) timing.StorageMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     started = timing is null ? 0 : Stopwatch.GetTimestamp();
-    var window = new TranscriptWindowBuilder(WindowBlocks, WindowBytes);
+    var window = new TranscriptWindowBuilder(maximumBlocks, WindowBytes);
     if (plan.Entries.Count != 0) {
       using var viewport = formats.PrioritizeViewport();
       TranscriptProjectionEntry target = plan.Entries[plan.Target];
@@ -85,10 +112,15 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
       if (anchor is { } requested && requested.Utf8Offset > (target.Entry.Text is null ? 0 : target.Weight - entryAllowance))
         throw new ArgumentOutOfRangeException(nameof(anchor), "The anchor lies outside the committed source extent.");
       var selected = await ReadEntryAsync(sessionId, target, anchor, timing, cancellation);
-      window.AddTarget(selected, fromTail: anchor is null);
+      bool backwards = projectionTarget is { Kind: TranscriptProjectionTargetKind.Neighbor, Direction: < 0 };
+      window.AddTarget(selected, fromTail: anchor is null || backwards);
+      if (backwards) {
+        for (int index = plan.Target - 1; !window.IsFull && !window.HasBefore && index >= 0; index--)
+          window.AddPrevious(await ReadEntryAsync(sessionId, plan.Entries[index], null, timing, cancellation));
+      }
       for (int index = plan.Target + 1; !window.IsFull && !window.HasAfter && index < plan.Entries.Count; index++)
         window.AddNext(await ReadEntryAsync(sessionId, plan.Entries[index], null, timing, cancellation, fromStart: true));
-      for (int index = plan.Target - 1; !window.IsFull && !window.HasBefore && index >= 0; index--)
+      for (int index = plan.Target - 1; !backwards && !window.IsFull && !window.HasBefore && index >= 0; index--)
         window.AddPrevious(await ReadEntryAsync(sessionId, plan.Entries[index], null, timing, cancellation));
     }
 
@@ -97,7 +129,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     cancellation.ThrowIfCancellationRequested();
     long[] ordinals = window.Rows.Select(item => item.Ordinal).ToArray();
     var images = storage.ReadManagedImages(window.ImageKeys());
-    if (!storage.StillCurrent(plan.State, ordinals))
+    if (!storage.StillCurrent(plan.State, ordinals, plan.Projection?.WorkVersion))
       throw new InvalidOperationException("The projected transcript window was retracted. Read it again.");
     var result = window.Finish(plan, images);
     if (timing is not null) timing.StorageMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -107,7 +139,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   private async Task<TranscriptProjectedEntry> ReadEntryAsync(Guid sessionId, TranscriptProjectionEntry row,
       TranscriptSourceAnchor? anchor, TranscriptReadTiming? timing, CancellationToken cancellation, bool fromStart = false) {
     cancellation.ThrowIfCancellationRequested();
-    if (row.Entry.Text is null)
+    if (row.Collapsed || row.Entry.Text is null)
       return new(row, new([], false, false));
     if (fromStart)
       anchor = new(row.Entry.Entry, -1); // Before even zero-width records at the start.

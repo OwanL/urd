@@ -45,6 +45,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     int originalOrder = firstOrder;
     long formattedBytes = 0;
     using var definitions = references.BeginParse();
+    using var referenceWork = deferUnprovedSettlement ? new TranscriptMarkdownReferenceParseBudget().Enter() : (MarkdownReferenceWorkScope?)null;
     var forced = new List<TranscriptMarkdownBlock>();
     var input = paragraph is { Replaying: true } ? original : CutParagraph(original, forced, ref formattedBytes, cancellation);
     var (resumed, replacing, repair) = PrepareParagraph(ref input, original, originalOffset, originalOrder,

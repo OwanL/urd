@@ -83,6 +83,11 @@ internal sealed class MarkdownReferenceSyntax(IReadOnlyDictionary<string, Markdo
       var links = processor.Document.GetLinkReferenceDefinitions(true).Links;
       links[label] = new LinkReferenceDefinition(definition.Label, definition.Url, definition.Title);
     }
+    if (MarkdownReferenceWorkScope.IsActive) {
+      var group = processor.Document.GetLinkReferenceDefinitions(false);
+      if (group is not null && group.Links.TryGetValue(label, out var resolved))
+        MarkdownReferenceWorkScope.Observe(resolved.Url, resolved.Title);
+    }
   }
 
   sealed class Observer : LinkInlineParser {

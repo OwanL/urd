@@ -19,6 +19,7 @@ import {
   growBlocks,
   incompleteViewport,
   projectedItems,
+  reusableBlockRange,
   sameTarget,
   viewportWork,
   type BlockRange,
@@ -158,6 +159,24 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       reading.current,
       preferCanonical,
     );
+    if (
+      committed &&
+      sameTarget(committed.target, target) &&
+      committed.segment.window.state.historyRevision === segment.window.state.historyRevision
+    ) {
+      const range = reusableBlockRange(committed.segment.items, committed.range, segment.items);
+      if (
+        range &&
+        (destination.index < 0 ||
+          (range.start <= destination.index && destination.index < range.end))
+      ) {
+        const reused = { ...committed, segment, range, target, destination };
+        if (coversTail(reused) === coversTail(committed)) {
+          setCommitted(reused);
+          return;
+        }
+      }
+    }
     stageBudget.current = initialWorkBudget;
     sliceStart.current = performance.now();
     setStaging({
@@ -168,7 +187,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       preferCanonical,
       range: initialRange(segment, destination),
     });
-  }, [committed?.segment, committed?.target, segment, staging?.segment, target, visible]);
+  }, [committed, segment, staging?.segment, target, visible]);
 
   useLayoutEffect(() => {
     if (!staging || staging.segment !== segment || !readyToMeasure || !visible) return;
@@ -232,7 +251,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   );
 
   function programScroll(node: HTMLElement, top: number) {
-    node.scrollTop = top;
+    if (Math.abs(node.scrollTop - top) > 0.25) node.scrollTop = top;
     lastTop.current = node.scrollTop;
     programmatic.current = node.scrollTop;
   }

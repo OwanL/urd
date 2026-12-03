@@ -180,3 +180,37 @@ export function incompleteViewport(
   if (contentHeight < viewportHeight && range.start > 0) return "before";
   return null;
 }
+
+// Revalidate a mounted slice without replacing its DOM when publication changed only
+// offscreen. A separate metadata fragment can change layout without changing the slice stamp.
+export function reusableBlockRange(
+  previous: readonly ProjectedItem[],
+  range: BlockRange,
+  next: readonly ProjectedItem[],
+): BlockRange | null {
+  const first = previous[range.start];
+  if (!first) return next.length === 0 ? { start: 0, end: 0 } : null;
+  const start = next.findIndex((item) => item.block.id === first.block.id);
+  const size = range.end - range.start;
+  if (start < 0 || start + size > next.length) return null;
+  const checkedRows = new Set<ProjectedTranscriptRow>();
+  for (let offset = 0; offset < size; offset++) {
+    const left = previous[range.start + offset]!;
+    const right = next[start + offset]!;
+    if (
+      left.block.id !== right.block.id ||
+      left.block.kind !== right.block.kind ||
+      left.block.markdown?.contentStamp !== right.block.markdown?.contentStamp ||
+      left.first !== right.first ||
+      left.last !== right.last ||
+      right.block.markdown?.values.some(({ key }) => Boolean(key))
+    )
+      return null;
+    if (!checkedRows.has(right.row)) {
+      if (left.row !== right.row && JSON.stringify(left.row) !== JSON.stringify(right.row))
+        return null;
+      checkedRows.add(right.row);
+    }
+  }
+  return { start, end: start + size };
+}

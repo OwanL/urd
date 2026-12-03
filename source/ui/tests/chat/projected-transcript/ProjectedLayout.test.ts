@@ -6,6 +6,7 @@ import {
   growBlocks,
   incompleteViewport,
   projectedItems,
+  reusableBlockRange,
   type ProjectedItem,
 } from "../../../chat/projected-transcript/ProjectedLayout.ts";
 import { utf8Index } from "../../../chat/projected-transcript/ProjectedSourceGeometry.ts";
@@ -164,4 +165,17 @@ void test("UTF-8 offsets round down to Unicode scalar boundaries for DOM ranges"
     [0, 1, 2, 5, 6, 7, 8, 10, 11].map((byte) => utf8Index(text, byte)),
     [0, 1, 1, 3, 3, 4, 4, 5, 6],
   );
+});
+
+void test("an offscreen version keeps the mounted slice, but changed visible content must stage", () => {
+  const items = [item(0, 24), item(24, 48), item(48, 72)];
+  const range = { start: 1, end: 2 };
+  const next = [item(24, 48), item(48, 72), item(72, 96)];
+  assert.deepEqual(reusableBlockRange(items, range, next), { start: 0, end: 1 });
+  const changed = next[0]!;
+  next[0] = {
+    ...changed,
+    block: { ...changed.block, markdown: { ...changed.block.markdown!, contentStamp: "edited" } },
+  };
+  assert.equal(reusableBlockRange(items, range, next), null);
 });

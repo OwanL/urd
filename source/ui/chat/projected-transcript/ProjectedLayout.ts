@@ -1,3 +1,4 @@
+import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import type {
   ProjectedTranscriptAnchor,
   ProjectedTranscriptBlock,
@@ -51,6 +52,24 @@ export function projectedItems(window: ProjectedTranscriptWindow): readonly Proj
       },
     ];
   });
+}
+
+export function mountedEditorOrder(
+  items: readonly ProjectedItem[],
+  target: TranscriptEntryRef | undefined,
+): number | undefined {
+  if (target?.kind !== "user") return undefined;
+  return items.find(({ row, first }) => {
+    const entry = row.entry.entry;
+    return (
+      first &&
+      !row.entry.agentQuestion &&
+      entry.kind === "user" &&
+      entry.entryId === target.entryId &&
+      entry.executionId === target.executionId &&
+      entry.historyRevision === target.historyRevision
+    );
+  })?.row.entryOrder;
 }
 
 export function sourceStart(item: ProjectedItem): number {

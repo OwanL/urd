@@ -5,6 +5,7 @@ import {
   destinationFor,
   growBlocks,
   incompleteViewport,
+  mountedEditorOrder,
   projectedItems,
   reusableBlockRange,
   type ProjectedItem,
@@ -153,6 +154,19 @@ void test("staging grows from the viewport only and advances by one indivisible 
   assert.equal(incompleteViewport(first, items.length, 0, 160, 200, true), "before");
   assert.deepEqual(growBlocks(items, first, "before", 100), { start: 1, end: 3 });
   assert.equal(incompleteViewport(first, items.length, 0, 225, 200, true), null);
+});
+
+void test("projected continuations are suppressed only when their matching editor is mounted", () => {
+  const target = { ...entry, kind: "user" } as const;
+  const userRow = { ...row, entry: { ...row.entry, entry: target } };
+  const initial = { ...item(0, 100), row: userRow };
+  const continuation = { ...item(100, 200), row: userRow };
+  assert.equal(mountedEditorOrder([initial, continuation], target), row.entryOrder);
+  assert.equal(mountedEditorOrder([continuation], target), undefined);
+  assert.equal(
+    mountedEditorOrder([initial, continuation], { ...target, historyRevision: 2 }),
+    undefined,
+  );
 });
 
 void test("metadata-only value blocks never create visible rows", () => {

@@ -125,6 +125,8 @@ export class ProjectedTranscriptFrames {
         page.state.positionVersion !== base.state.positionVersion ||
         page.state.entryCount !== base.state.entryCount ||
         page.state.totalWeight !== base.state.totalWeight ||
+        page.workVersion !== base.workVersion ||
+        (page.workVersion != null && !isCounter(page.workVersion)) ||
         page.formatterVersion !== frame.formatterVersion ||
         page.hasBefore !== base.hasBefore ||
         page.hasAfter !== base.hasAfter ||
@@ -183,6 +185,7 @@ export class ProjectedTranscriptFrames {
 
     return {
       state: base.state,
+      workVersion: base.workVersion ?? null,
       formatterVersion: base.formatterVersion,
       hasBefore: base.hasBefore,
       hasAfter: base.hasAfter,

@@ -232,6 +232,45 @@ function row(entryOrder: number): ProjectedTranscriptRow {
   };
 }
 
+void test("fold choices belong to the applied window, not an outstanding watch", async () => {
+  const { sync, posted, frame, apply, postedTask } = fixture();
+  try {
+    sync.select("chat", "stream");
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("chat");
+    const marker = row(1);
+    const entry = marker.entry.entry;
+    sync.toggleFold("chat", entry, 24);
+    await postedTask();
+    const watch = posted.at(-1)!;
+    assert.deepEqual(watch.openWork, [entry.executionId]);
+    assert.equal(watch.foldGeneration, 1);
+    assert.equal(watch.resume, undefined);
+    assert.deepEqual(watch.target, { kind: "anchor", entry, utf8Offset: 0, before: true });
+    assert.equal(sync.read("chat").position.viewportOffset, 24);
+    const next = frame(1);
+    sync.receive(
+      "transcriptSnapshot",
+      {
+        ...next,
+        anchor: watch.target.kind === "anchor" ? watch.target : null,
+        window: { ...next.window!, blockCount: 1, blocks: [body(1)], rows: [marker] },
+      },
+      100,
+    );
+    assert.equal(sync.read("chat").ready?.window?.openWork?.size, 0);
+    assert.ok(sync.read("chat").staging?.window?.openWork?.has(entry.executionId));
+    apply("chat");
+    sync.toggleFold("chat", entry, 24);
+    await postedTask();
+    assert.deepEqual(posted.at(-1)?.openWork, []);
+    assert.equal(posted.at(-1)?.foldGeneration, 2);
+    assert.ok(sync.read("chat").ready?.window?.openWork?.has(entry.executionId));
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 void test("a sliding multipart range uses the previous received board, not the older laid-out board", () => {
   const { sync, frame, apply } = fixture();
   try {

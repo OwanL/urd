@@ -90,6 +90,8 @@ export function anchorIndex(items: readonly ProjectedItem[], anchor: ProjectedTr
     if (entry.entryId !== anchor.entry.entryId || entry.executionId !== anchor.entry.executionId)
       continue;
     if (item.block.kind === "workedFor") {
+      // Before-affinity at zero names the disclosure, even when its source row is open.
+      if (anchor.before && anchor.utf8Offset === 0) return index;
       if (first < 0) first = index;
       continue;
     }

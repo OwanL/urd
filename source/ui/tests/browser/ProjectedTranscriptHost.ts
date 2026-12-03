@@ -59,6 +59,7 @@ export async function startProjectedTranscriptHost(t: Pick<TestContext, "after">
   );
   assert.equal(setup.required, false);
   return {
+    directory,
     origin: server.origin,
     client,
     model,

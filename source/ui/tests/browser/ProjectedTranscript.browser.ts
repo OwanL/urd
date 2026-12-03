@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import test from "node:test";
 import { chromium, type Page } from "playwright";
 import type { UserMessageReceipt } from "../../sessions/inputs/UserMessageSubmission.ts";
@@ -348,8 +350,6 @@ void test(
     const end = await recordTranscriptFrames(page);
     await tab(page, parent).click();
     await visibleTranscriptText(page, final);
-    const disclosure = page.getByRole("button", { name: /worked for|finished work/i });
-    if (await disclosure.isVisible()) await disclosure.click();
     await visibleTranscriptText(page, child.title);
     const rows = (await end()).flatMap((frame) => frame.rows);
     const titled = rows.find((row) => row.titles.includes(child.title!));
@@ -364,3 +364,45 @@ void test(
     );
   },
 );
+
+void test("projected work disclosure expands and collapses in place", options, async (t) => {
+  const host = await startProjectedTranscriptHost(t);
+  const session = await host.create();
+  const hidden = "Inspecting a synthetic fixture";
+  const answer = "The fixture check completed";
+  const path = "fold-fixture.txt";
+  await writeFile(join(host.directory, path), "synthetic fixture\n");
+  host.model.enqueue({
+    text: hidden,
+    toolCall: { id: "read-fold-fixture", name: "read", arguments: { path } },
+  });
+  host.model.enqueue({ text: answer });
+  await waitForRun(host.client, session, await host.run(session, "Inspect one synthetic file"));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await host.browserPage(
+    await browser.newContext({ reducedMotion: "reduce" }),
+    session,
+  );
+  await visibleTranscriptText(page, answer);
+  const work = page
+    .locator(projectedPort)
+    .getByRole("button", { name: /worked for|finished work/i });
+  const commentary = page.locator(projectedPort).getByText(hidden, { exact: true });
+  await work.waitFor();
+  const markerTop = await work.evaluate((button) => button.getBoundingClientRect().top);
+  assert.equal(await work.getAttribute("aria-expanded"), "false");
+  assert.equal(await commentary.count(), 0);
+  await work.click();
+  await visibleTranscriptText(page, hidden);
+  assert.equal(await work.getAttribute("aria-expanded"), "true");
+  assert.ok(await work.evaluate((button) => button === document.activeElement));
+  assert.ok(
+    Math.abs((await work.evaluate((button) => button.getBoundingClientRect().top)) - markerTop) <=
+      1,
+  );
+  await work.press("Enter");
+  await commentary.waitFor({ state: "detached" });
+  assert.equal(await work.getAttribute("aria-expanded"), "false");
+  assert.ok(await work.evaluate((button) => button === document.activeElement));
+});

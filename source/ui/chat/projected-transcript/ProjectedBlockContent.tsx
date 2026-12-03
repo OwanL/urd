@@ -1,5 +1,6 @@
 import { memo } from "preact/compat";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
+import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import type {
   ProjectedTranscriptBlock,
   ProjectedTranscriptRow,
@@ -44,7 +45,7 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
   root: HTMLElement | null;
   active: boolean;
   openWork?: ReadonlySet<string> | undefined;
-  onToggleFold?: ((executionId: string) => void) | undefined;
+  onToggleFold?: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
   values: ReturnType<typeof projectedMarkdownValues>;
 }) {
@@ -72,7 +73,14 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
       <WorkDisclosure
         work={work}
         open={openWork?.has(entry.executionId) ?? false}
-        onToggle={onToggleFold}
+        onToggle={(_, trigger) => {
+          if (!root) return;
+          const blockTop = trigger.closest("[data-projected-block]")?.getBoundingClientRect().top;
+          onToggleFold(
+            entry,
+            (blockTop ?? trigger.getBoundingClientRect().top) - root.getBoundingClientRect().top,
+          );
+        }}
       />
     ) : (
       <div class="projected-work-summary">{workDisclosureLabel(row.fold.workingMs)}</div>

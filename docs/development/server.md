@@ -433,8 +433,12 @@ specifies `session`, a fresh `requestId`, and a `target`: `tail`, a source `anch
 or `before` / `after` with a server-issued neighbor cursor. A tail watch may supply its last
 applied `resume` cursor on reconnect. Other watches can advertise up to 96 unique exact
 `knownBlocks` versions: `{id, contentStamp}`. The browser pins those bodies for the initial
-snapshot. The server sends the full body for any unmatched version. The other page events and
-command routes are unchanged.
+snapshot. The server sends the full body for any unmatched version. A watch may supply a
+`foldGeneration` and up to 128 unique execution IDs in `openWork`. The default projection
+collapses settled, eligible work. Window counts and weights are in the resulting projected
+coordinates; `window.workVersion` identifies the indexed fold facts. A hidden source anchor
+resolves to its fold marker, and projected neighbor cursors skip hidden entries. The other
+page events and command routes are unchanged.
 
 `transcriptSnapshot` baselines the requested window; its `window.blocks` contains the complete
 ordered list of bodies or advertised exact references. A `transcriptDelta` with a window uses
@@ -455,11 +459,12 @@ A `transcriptHeartbeat` reports the reconciled cursor; a `transcriptReset` requi
 rather than applying across a gap. An unavailable explicit seek is not reported as a successful
 move to latest.
 
-SQLite is authoritative. Tail snapshots at one cursor represent the same ordered board, whether
-encoded with or without request-specific references. The publisher shares tail reads and delta
-encoding; unchanged edges may be omitted and the last 128 batches or 4 MiB are retained across
-chats for replay. Replay has no dependency on request-specific pins. Anchored watches keep their
-own baseline and can rebaseline from a current snapshot rather than replaying the tail board.
+SQLite is authoritative. Default-fold tail snapshots at one cursor represent the same ordered
+board, whether encoded with or without request-specific references. The publisher shares these
+tail reads and delta encoding; unchanged edges may be omitted and the last 128 batches or 4 MiB
+are retained across chats for replay. Replay has no dependency on request-specific pins. Anchored
+watches and tails with open folds keep their own baseline and can rebaseline from a current
+snapshot rather than replaying the shared board.
 Physical frames are capped at 48 KiB, batches at 16 parts, and a page's transcript queue at 32
 frames or 384 KiB. A slow page gets a reset rather than retaining an unbounded queue. While
 watched, durable state is checked periodically even if live hints are lost. See the

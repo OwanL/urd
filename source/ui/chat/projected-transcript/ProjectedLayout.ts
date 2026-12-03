@@ -96,7 +96,7 @@ export function destinationFor(
   position: ProjectedTranscriptPosition,
   preferCanonical: boolean,
 ): Destination {
-  if (!window.hasAfter && position.followsLatest)
+  if (!preferCanonical && !window.hasAfter && position.followsLatest)
     return { index: items.length - 1, anchor: null, offset: 0, tail: true };
   if (!preferCanonical && position.target) {
     const index = anchorIndex(items, position.target);

@@ -94,6 +94,67 @@ public sealed class TranscriptMarkdownReferenceSettlementTests {
   }
 
   [Fact]
+  public void BoundedReferenceRepairPreservesOracle() {
+    var source = new Session(deferUnprovedSettlement: true);
+    source.Append("See [destination].\n\n" + string.Concat(Enumerable.Repeat(Filler, 120)));
+    var final = source.Append("[destination]: https://example.test/ \"title\"\n", complete: true);
+    Assert.NotEmpty(final.ReferenceRepairs!);
+    source.AssertOracle(final);
+  }
+
+  [Fact]
+  public void ExcessiveReferenceRepairFallsBackBeforeRereadingAllDependentRoots() {
+    var source = new Session(deferUnprovedSettlement: true);
+    const string use = "Resolve it when [destination] is defined.\n\n";
+    for (int batch = 0; batch < 25; batch++)
+      source.Append(string.Concat(Enumerable.Repeat(use, 160)));
+    source.Rereads.Clear();
+
+    Assert.Throws<TranscriptSettlementRebuildException>(() => source.Append("[destination]: https://example.test/\n", complete: true));
+    Assert.True(source.Rereads.Sum(range => range.End - range.Start) <= 64 * 1024);
+  }
+
+  [Fact]
+  public void ExcessiveCommittedDefinitionMetadataFallsBack() {
+    var source = new Session(deferUnprovedSettlement: true);
+    string destination = "https://example.test/" + new string('x', 2500);
+    bool rebuilt = false;
+    for (int batch = 0; batch < 250 && !rebuilt; batch++) {
+      string definitions = string.Concat(Enumerable.Range(batch * 4, 4).Select(index => $"[label{index}]: {destination}\n\n"));
+      try {
+        source.Append(definitions + Filler);
+      } catch (TranscriptSettlementRebuildException) {
+        rebuilt = true;
+      }
+    }
+    Assert.True(rebuilt, "Retained definition payloads exceeding 1 MiB must request an exceptional rebuild.");
+  }
+
+  [Fact]
+  public void ExcessiveUnresolvedReferenceMetadataFallsBack() {
+    var source = new Session(deferUnprovedSettlement: true);
+    bool rebuilt = false;
+    for (int batch = 0; batch < 100 && !rebuilt; batch++) {
+      string uses = string.Concat(Enumerable.Range(batch * 400, 400).Select(index => $"Unresolved [label{index}].\n\n"));
+      try {
+        source.Append(uses);
+      } catch (TranscriptSettlementRebuildException) {
+        rebuilt = true;
+      }
+    }
+    Assert.True(rebuilt, "Unresolved roots and distinct labels exceeding 1 MiB must request an exceptional rebuild.");
+  }
+
+  [Fact]
+  public void LongIndependentMessageDoesNotExhaustReferenceBudget() {
+    var source = new Session(deferUnprovedSettlement: true);
+    for (int batch = 0; batch < 200; batch++)
+      source.Append(string.Concat(Enumerable.Repeat(Filler, 120)));
+    Assert.True(source.SourceBytes > 1024 * 1024);
+    source.AssertOracle(source.Append("", complete: true));
+  }
+
+  [Fact]
   public void ColdSeekAcrossAReferenceWaitsForTheFinalDefinition() {
     string[] chunks = ["![alt][fig]\n\n", .. Enumerable.Repeat(string.Concat(Enumerable.Repeat(Filler, 120)), 20),
       "[FIG]: ./figure.png\n"];
@@ -104,9 +165,9 @@ public sealed class TranscriptMarkdownReferenceSettlementTests {
     Assert.Equal(oracle.Select(block => block.ContentStamp), window.Blocks.Select(block => block.ContentStamp));
   }
 
-  sealed class Session {
+  sealed class Session(bool deferUnprovedSettlement = false) {
     readonly StringBuilder source = new();
-    readonly TranscriptMarkdownTail tail = new(Identity);
+    readonly TranscriptMarkdownTail tail = new(Identity, deferUnprovedSettlement: deferUnprovedSettlement);
     internal List<TranscriptMarkdownBlock> Settled { get; } = [];
     internal List<MarkdownSourceRange> Rereads { get; } = [];
     internal int SourceBytes => tail.SourceUtf8Bytes;

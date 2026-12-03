@@ -121,9 +121,13 @@ including unresolved ones, for top-level paragraphs and headings that start at a
 boundary, use no pipe syntax, and fit within 4 KiB of source. Completed definitions survive source
 cuts; the first valid definition wins. A definition at the mutable end can change until its syntax
 closes. Refresh affected groups of up to 8 KiB and the frontier together, including any separate
-destination records, without reparsing intervening roots. The cache repairs only an unpublished
-generation. If the number of records changes, the cache also reranks later manifest entries without
-rewriting their immutable bodies.
+destination records, without reparsing intervening roots. Foreground checkpointing accounts for
+committed and mutable definition strings and unresolved label/root edges, with a 1 MiB weighted
+metadata budget (not a managed-heap measurement). A single reference update is limited to 512
+affected roots and 64 KiB of their source including replay gaps. Exceeding either budget requests
+the exact off-foreground rebuild before replay; it does not limit message length or discard
+references. The cache repairs only an unpublished generation. If the number of records changes,
+the cache also reranks later manifest entries without rewriting their immutable bodies.
 
 Reference-dependent roots whose structure cannot be proved (including pipe grammar and
 unbounded open constructs) use the conservative gate. An unproved open construct cannot keep

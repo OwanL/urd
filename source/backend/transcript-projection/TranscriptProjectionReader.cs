@@ -78,6 +78,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     started = timing is null ? 0 : Stopwatch.GetTimestamp();
     var window = new TranscriptWindowBuilder(WindowBlocks, WindowBytes);
     if (plan.Entries.Count != 0) {
+      using var viewport = formats.PrioritizeViewport();
       TranscriptProjectionEntry target = plan.Entries[plan.Target];
       // Position weight includes a fixed row allowance in addition to the committed UTF-8 bytes.
       const int entryAllowance = 256;

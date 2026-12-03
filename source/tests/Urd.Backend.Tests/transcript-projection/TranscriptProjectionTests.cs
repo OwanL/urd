@@ -130,6 +130,39 @@ public sealed class TranscriptProjectionTests {
   }
 
   [Fact]
+  public async Task ARevisedGiantHeadingSurvivesReopeningTheProjectionCache() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    var segment = string.Concat(Enumerable.Repeat("A long paragraph with **emphasis** and Unicode é🌱. ", 140));
+    const int segments = 12;
+    const string suffix = "final word\r\n======\r\n";
+    var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
+    await using (var projection = store.OpenTranscriptProjection()) {
+      for (int i = 0; i < segments; i++)
+        Assert.True(store.LlmResponses.Append(run, new(request, reply, i, segment, false)));
+      Assert.NotEmpty(Blocks(await projection.ReadAsync(session, 0)));
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, segments, suffix, true)));
+      Assert.All(Blocks(await projection.ReadAsync(session, 0)), block =>
+          Assert.Equal(MarkdownElementKind.Heading, block.Contexts[0].Kind));
+      await WaitForCacheAsync(database.Path, reply, TimeSpan.FromSeconds(10));
+    }
+    await using var reopened = store.OpenTranscriptProjection((id, _, _) => {
+      if (id == reply) throw new InvalidOperationException("The revised message must be served by the completed cache.");
+    });
+    var cached = Blocks(await reopened.ReadAsync(session, 0, anchor));
+    Assert.NotEmpty(cached);
+    var oracle = TranscriptMarkdownFormatter.Format(string.Concat(Enumerable.Repeat(segment, segments)) + suffix, cached[0].Identity);
+    Assert.Equal(oracle.Take(cached.Length).Select(block => block.ContentStamp), cached.Select(block => block.ContentStamp));
+
+    TranscriptMarkdownBlock[] Blocks(TranscriptBlockWindow window) => window.Blocks.Select(block => block.Markdown)
+        .OfType<TranscriptMarkdownBlock>().Where(block => block.Identity.MessageId == reply).ToArray();
+  }
+
+  [Fact]
   public async Task ChecksSameRevisionRetractionAndRefusesOldRevisionEvenWithDerivedData() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);

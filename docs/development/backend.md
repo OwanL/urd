@@ -76,8 +76,8 @@ An unfinished message manifest is a miss, including after restart. The cache own
 representation database plus its SQLite journal and reserves journal space within its file cap.
 
 Stored misses and live reads use the same settlement logic over bounded storage reads.
-Checkpoints preserve proven closed roots and certain open container ranges, including
-explicit quote chains around fences and lists. At a proven item boundary a tight list
+Checkpoints preserve proven closed roots and some open container ranges: fences,
+lists and closed inner blocks in explicit quote chains. At a proven item boundary a tight list
 can release its source without fixing its final spacing. One formatter revision changes
 its layout descriptor over the prior block range, appends new slices and replaces the
 frontier. The reader applies this before returning a window. Disk cache packs stay
@@ -86,13 +86,24 @@ before the message manifest completes. An anchored cold read cannot stop inside 
 whose layout is still provisional. Phase 3 publishes this as a coherent window, not a
 separate range-delta wire operation.
 
+A supported giant root or quoted paragraph cuts at a word boundary in an 8 KiB
+UTF-8 source budget, with fixed source lookahead. A single long word can cut at a
+Unicode scalar. Each fragment preserves its original paragraph and quote origins and
+starts a new packing group. Only inline syntax spanning a forced cut may render
+differently. Setext and GFM can still reinterpret the open paragraph. A late flip
+rereads its committed source, revises the affected suffix and frontier together,
+and updates only the unpublished cache manifest. The mutable tail keeps the suffix,
+not a duplicate of the reread source. Exceptional repair reparses the affected
+range and may scan earlier chunks to reopen it. Anchored reads cannot end within
+a still-provisional range.
+
 If a stored parse cannot keep its unsettled source within 64 KiB, it still falls back
 to the whole-message oracle rather than changing the render. This is a checkpoint attempt
-limit, not a scratch memory limit. Giant open paragraphs (including uninterrupted quotes),
-unresolved references and unsupported nesting can still retain unbounded live source.
-The fallback and live paths are not qualified against general streaming, transient memory
-or end-to-end latency budgets. Oversized inline values remain separate bounded records
-that must resolve before reveal.
+limit, not a scratch memory limit. References are still held by the conservative
+barrier; they have no reverse dependency index. Paragraphs without provable cuts
+and unsupported nesting can also retain unbounded live source. These paths are not
+qualified against general streaming, transient memory or end-to-end latency budgets.
+Oversized inline values remain separate bounded records that must resolve before reveal.
 
 ## Prerequisite and commands
 

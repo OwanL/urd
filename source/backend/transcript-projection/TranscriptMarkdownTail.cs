@@ -15,6 +15,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
   TranscriptMarkdownTableCheckpoint? table;
   TranscriptMarkdownContainerCheckpoint? container;
   TranscriptMarkdownHtmlCheckpoint? html;
+  TranscriptMarkdownParagraphCheckpoint? paragraph;
   OpenList? openList;
   long revision;
   bool complete;
@@ -25,7 +26,10 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
   // A committed append may split line endings but must start/end on Unicode
   // scalar boundaries. An edited or replaced message needs a new instance.
   internal TranscriptMarkdownTailRevision Apply(int expectedUtf8Offset, string text, bool complete = false,
-      CancellationToken cancellation = default) {
+      CancellationToken cancellation = default) => Apply(expectedUtf8Offset, text, complete, null, cancellation);
+
+  internal TranscriptMarkdownTailRevision Apply(int expectedUtf8Offset, string text, bool complete,
+      Func<int, int, string>? readRange, CancellationToken cancellation = default) {
     if (this.complete)
       throw new InvalidOperationException("The Markdown tail is complete.");
     if (expectedUtf8Offset != SourceUtf8Bytes)
@@ -34,19 +38,24 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     cancellation.ThrowIfCancellationRequested();
     var addedBytes = Utf8.GetByteCount(text);
     var extent = checked(SourceUtf8Bytes + addedBytes);
-    var input = string.Concat(source, text);
+    var original = string.Concat(source, text);
+    int originalOffset = sourceOffset;
+    int originalOrder = firstOrder;
+    long formattedBytes = 0;
+    var forced = new List<TranscriptMarkdownBlock>();
+    var input = paragraph is { Replaying: true } ? original : CutParagraph(original, forced, ref formattedBytes, cancellation);
+    var (resumed, replacing, repair) = PrepareParagraph(ref input, original, originalOffset, originalOrder,
+        extent, forced, readRange, ref formattedBytes, cancellation);
     var syntheticBytes = fence?.SyntheticBytes ?? table?.SyntheticBytes ?? container?.SyntheticBytes ?? html?.SyntheticBytes ?? 0;
-    var data = fence?.Parse(input, localImages, sourceOffset, extent)
+    var data = resumed ?? fence?.Parse(input, localImages, sourceOffset, extent)
         ?? table?.Parse(input, localImages, sourceOffset, extent)
         ?? container?.Parse(input, localImages, sourceOffset, extent)
         ?? html?.Parse(input, sourceOffset, extent, localImages, cancellation)
         ?? MarkdownParser.ParseProjection(input, localImages, cancellation);
     var dataOffset = syntheticBytes == 0 ? sourceOffset : 0;
     var layout = ObserveListLayout(data, dataOffset);
-    var blocks = TranscriptMarkdownFormatter.SliceData(data, identity, dataOffset, firstOrder, cancellation).ToArray();
-    if (stamp)
-      for (var i = 0; i < blocks.Length; i++) blocks[i] = TranscriptMarkdownFormatter.Stamp(blocks[i]);
-    var formattedBytes = extent - sourceOffset + (long)syntheticBytes;
+    var blocks = Slice(data, dataOffset, firstOrder, cancellation).ToArray();
+    formattedBytes += extent - sourceOffset + (long)syntheticBytes;
     var count = complete ? blocks.Length : 0;
     var retained = complete ? "" : input;
     if (!complete) {
@@ -56,7 +65,13 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
         count = cut.Count;
         retained = input[cut.Chars..];
         (fence, table, container, html) = (cut.Fence, cut.Table, cut.Container, cut.Html);
+        paragraph = null;
         TrackList(data, dataOffset);
+      } else if (repair is { } provisional) {
+        // A partial underline or delimiter can still reverse the flip. Keep
+        // just the existing suffix; reread the affected range if it changes.
+        retained = provisional.Tail;
+        paragraph = provisional.Checkpoint with { Replaying = true };
       }
     }
     var retainedBytes = ReferenceEquals(retained, input) ? extent - sourceOffset : Utf8.GetByteCount(retained);
@@ -65,10 +80,105 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     firstOrder = checked(firstOrder + count);
     SourceUtf8Bytes = extent;
     this.complete = complete;
-    return new(++revision, extent, complete, count == 0 ? [] : blocks[..count], count == blocks.Length ? [] : blocks[count..],
+    var settled = forced.Count == 0 ? blocks[..count] : [.. forced, .. blocks.AsSpan(0, count)];
+    return new(++revision, extent, complete, settled, blocks[count..],
       new(addedBytes, formattedBytes, retainedBytes), layout,
-      complete ? null : openList?.FirstOrder);
+      complete ? null : paragraph?.FirstOrder ?? openList?.FirstOrder, replacing,
+      complete ? null : paragraph?.FirstOrder);
   }
+
+  (MarkdownRenderData? Data, int? Replacing, ParagraphRepair? Repair) PrepareParagraph(ref string input, string original,
+      int originalOffset, int originalOrder, int extent, List<TranscriptMarkdownBlock> forced, Func<int, int, string>? readRange,
+      ref long formattedBytes, CancellationToken cancellation) {
+    if (paragraph is not { } checkpoint) return default;
+    var resumed = checkpoint.ParseResumed(input, localImages, cancellation);
+    formattedBytes += extent - sourceOffset + (long)checkpoint.Prefix.Length;
+    bool needsRepair = checkpoint.NeedsRepair(input, resumed);
+    if (!needsRepair && !checkpoint.Replaying) {
+      // Apply counts the real suffix when slicing this parse.
+      formattedBytes -= extent - sourceOffset;
+      return (checkpoint.RemovePrefix(resumed, sourceOffset), null, null);
+    }
+
+    var repair = new ParagraphRepair(checkpoint, input);
+    int? replacing = checkpoint.FirstOrder < originalOrder ? checkpoint.FirstOrder : null;
+    var replay = checkpoint.Start >= originalOffset ? "" : (readRange ?? throw new InvalidOperationException(
+        "Reinterpreting a settled paragraph requires access to the committed source."))(checkpoint.Start, originalOffset);
+    int skip = checkpoint.Start > originalOffset
+        ? TranscriptMarkdownTailCheckpoint.CharacterOffset(original, checkpoint.Start - originalOffset) : 0;
+    input = string.Concat(replay, original.AsSpan(skip));
+    sourceOffset = checkpoint.Start;
+    firstOrder = checkpoint.FirstOrder;
+    int preserve = Math.Max(0, checkpoint.FirstOrder - originalOrder);
+    forced.RemoveRange(preserve, forced.Count - preserve);
+    paragraph = null;
+    if (needsRepair) return (null, replacing, repair);
+
+    // The previously published shape was provisional, e.g. `=` became `=x`.
+    // Recreate the same cuts from their original source anchor.
+    string restoredSource = input;
+    input = CutParagraph(input, forced, ref formattedBytes, cancellation);
+    if (paragraph is not { } restored) return (null, replacing, null);
+    var restoredData = restored.ParseResumed(input, localImages, cancellation);
+    formattedBytes += restored.Prefix.Length;
+    if (!restored.NeedsRepair(input, restoredData))
+      return (restored.RemovePrefix(restoredData, sourceOffset), replacing, null);
+    // A single append can undo one flip and introduce another. The parser
+    // checks the full affected source before publishing either shape.
+    input = restoredSource;
+    sourceOffset = checkpoint.Start;
+    firstOrder = checkpoint.FirstOrder;
+    forced.RemoveRange(preserve, forced.Count - preserve);
+    paragraph = null;
+    return (null, replacing, repair);
+  }
+
+  string CutParagraph(string input, List<TranscriptMarkdownBlock> forced, ref long formattedBytes, CancellationToken cancellation) {
+    if (fence is not null || table is not null || container is not null || html is not null) return input;
+    int consumed = 0, at = 0;
+    var candidate = paragraph;
+    for (var boundary = TranscriptMarkdownParagraphCheckpoint.FindBoundary(input, at); boundary.Chars > 0;
+        boundary = TranscriptMarkdownParagraphCheckpoint.FindBoundary(input, at)) {
+      var (chars, bytes, probe) = boundary;
+      var prefixBytes = Utf8.GetByteCount(input.AsSpan(consumed, at - consumed));
+      formattedBytes += Utf8.GetByteCount(input.AsSpan(at, probe)) + (long)(candidate?.Prefix.Length ?? 0);
+      var fragment = TranscriptMarkdownParagraphCheckpoint.ParseFragment(input, at, chars, probe,
+          candidate, sourceOffset + prefixBytes, firstOrder, localImages, cancellation);
+      if (fragment.FollowingStart > 0 && at == consumed) {
+        at += fragment.FollowingStart;
+        candidate = null;
+        continue;
+      }
+      if (fragment.Data is not { } data || fragment.Checkpoint is not { } checkpoint) break;
+      if (at > consumed) {
+        var before = input[consumed..at];
+        var preceding = paragraph is { } previous
+            ? previous.RemovePrefix(previous.ParseResumed(before, localImages, cancellation), sourceOffset)
+            : MarkdownParser.ParseProjection(before, localImages, cancellation);
+        AddForced(forced, preceding, cancellation);
+        sourceOffset += prefixBytes;
+        formattedBytes += prefixBytes + (long)(paragraph?.Prefix.Length ?? 0);
+        checkpoint = checkpoint with { FirstOrder = firstOrder };
+      }
+      formattedBytes += bytes + (long)(candidate?.Prefix.Length ?? 0);
+      AddForced(forced, data, cancellation);
+      paragraph = candidate = checkpoint.Advance(input.AsSpan(at, chars));
+      sourceOffset += bytes;
+      consumed = at += chars;
+    }
+    return input[consumed..];
+  }
+
+  void AddForced(List<TranscriptMarkdownBlock> forced, MarkdownRenderData data, CancellationToken cancellation) {
+    foreach (var block in Slice(data, sourceOffset, firstOrder, cancellation)) {
+      forced.Add(block);
+      firstOrder++;
+    }
+  }
+
+  IEnumerable<TranscriptMarkdownBlock> Slice(MarkdownRenderData data, int offset, int order, CancellationToken cancellation) =>
+      TranscriptMarkdownFormatter.SliceData(data, identity, offset, order, cancellation)
+        .Select(block => stamp ? TranscriptMarkdownFormatter.Stamp(block) : block);
 
   TranscriptMarkdownListLayout? ObserveListLayout(MarkdownRenderData data, int dataOffset) {
     if (openList is not { } list) return null;
@@ -94,6 +204,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
 
   Cut FindCut(string input, MarkdownRenderData data, int dataOffset, TranscriptMarkdownBlock[] blocks, int barrier) {
     if (html is not null) return HtmlCut(html, input, data, dataOffset, blocks, barrier);
+    if (paragraph is not null) return CloseParagraph(input, data, blocks, barrier);
     Cut result = default;
     if (fence is null && table is null && container is null) {
       var root = TranscriptMarkdownTailCheckpoint.Find(input, sourceOffset, data, blocks, barrier);
@@ -108,6 +219,20 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     if (fence is null && table is null && (container ?? TranscriptMarkdownContainerCheckpoint.Find(input, sourceOffset, data)) is { } group)
       result = Later(result, ContainerCut(group, input, data, dataOffset, blocks, barrier));
     return result;
+  }
+
+  Cut CloseParagraph(string input, MarkdownRenderData data, TranscriptMarkdownBlock[] blocks, int barrier) {
+    int root = data.Contexts[0].FirstChild;
+    int next = data.Contexts[root].NextSibling;
+    if (next < 0) return default;
+    var sibling = data.Contexts[next];
+    int start = TranscriptMarkdownTailCheckpoint.CharacterOffset(input, sibling.Source.Start);
+    if (start <= 0 || start >= input.Length || start > barrier || !TranscriptMarkdownTailCheckpoint.StartsLine(input, start)
+        || !(TranscriptMarkdownTailCheckpoint.FollowsBlankLine(input, start) || TranscriptMarkdownTailCheckpoint.Standalone(sibling.Kind, input[start]))
+        || TranscriptMarkdownTailCheckpoint.CompleteLineEnd(input, start) < 0) return default;
+    int absolute = sourceOffset + sibling.Source.Start;
+    int count = Array.FindIndex(blocks, block => block.Source.Start >= absolute);
+    return count > 0 ? new(count, start) : default;
   }
 
   Cut FenceCut(TranscriptMarkdownFenceCheckpoint candidate, string input, MarkdownRenderData data, int dataOffset,
@@ -159,6 +284,8 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
   }
 
   static Cut Later(Cut current, Cut candidate) => candidate.Count > 0 && candidate.Chars > current.Chars ? candidate : current;
+
+  readonly record struct ParagraphRepair(TranscriptMarkdownParagraphCheckpoint Checkpoint, string Tail);
 
   readonly record struct OpenList(int Start, int FirstOrder, bool Loose);
 

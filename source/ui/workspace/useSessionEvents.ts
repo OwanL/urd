@@ -3,6 +3,7 @@ import {
   SessionEvents,
   type AttentionKind,
   type SessionChangeDetails,
+  type SessionEventCallbacks,
 } from "../sessions/SessionEvents.ts";
 import { ToolDraftStore } from "../sessions/ToolDrafts.ts";
 import { WorkingSessionMetricsStore } from "./WorkingSessionMetricsStore.ts";
@@ -34,6 +35,7 @@ export function useSessionEvents(
   refreshWorkspaceTabs?: () => void,
   membership?: { refresh(): void; pause(): void },
   metricsCandidates: readonly string[] = noMetricsCandidates,
+  onTranscript?: SessionEventCallbacks["transcript"],
 ) {
   const [notices, setNotices] = useState<Record<string, SessionChangeDetails & { notice: string }>>(
     {},
@@ -137,6 +139,9 @@ export function useSessionEvents(
           [session]: (previous[session] ?? 0) + 1,
         }));
       },
+      transcript(name, frame, characters) {
+        if (visible && !isClosed(frame.session)) onTranscript?.(name, frame, characters);
+      },
       toolDraft(draft) {
         if (isClosed(draft.session) || desired.current.active !== draft.session) return;
         draftStore.apply(draft);
@@ -171,7 +176,8 @@ export function useSessionEvents(
         : [];
       metricsStore.retain(new Set(candidates));
       // Keep only the host-wide stream when hidden. No tab or transcript subscriptions.
-      events.update(visible ? open : [], visible && active ? [active] : [], candidates);
+      const watched = visible && active && !onTranscript ? [active] : [];
+      events.update(visible ? open : [], watched, candidates);
     }
     refreshRegistration.current = updateRegistration;
     function activate() {
@@ -208,6 +214,10 @@ export function useSessionEvents(
       streamStarted = false;
       pauseMembership();
       events.stop();
+      if (onTranscript) {
+        connectedStream = null;
+        resetView();
+      }
       setConnectionState("paused");
     }
     document.addEventListener("visibilitychange", activate);
@@ -245,6 +255,7 @@ export function useSessionEvents(
     metricsStore,
     playAttention,
     refreshWorkspaceTabs,
+    onTranscript,
   ]);
 
   useEffect(() => {

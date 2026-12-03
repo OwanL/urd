@@ -18,6 +18,7 @@ interface ComposerProps {
   text: string;
   hasImages: boolean;
   imagePreviews: ComponentChildren;
+  submissionNotice?: string | null | undefined;
   onTextChange: (text: string) => void;
   readOnly?: boolean;
   models: readonly ModelPickerOption[];
@@ -61,6 +62,7 @@ export function Composer({
   text,
   hasImages,
   imagePreviews,
+  submissionNotice,
   onTextChange,
   readOnly = false,
   models,
@@ -156,6 +158,11 @@ export function Composer({
       }}
     >
       {browserLauncher && <div class="browser-launcher-slot">{browserLauncher}</div>}
+      {submissionNotice !== undefined && (
+        <div class="composer-submission-notice" role="status" data-projected-send-ack>
+          {submissionNotice}
+        </div>
+      )}
       {imagePreviews}
       <textarea
         class="composer-input"

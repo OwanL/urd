@@ -64,6 +64,7 @@ export class SubmissionCommands {
     active: boolean,
     canSend: boolean,
     defaultSelection: LlmSelection | null,
+    onJournaled?: (submissionId: string) => void,
   ): Promise<void> {
     if (
       !canSend ||
@@ -116,6 +117,7 @@ export class SubmissionCommands {
       );
       return;
     }
+    onJournaled?.(original.submissionId);
     await this.reconcile(id, true, true);
   }
 

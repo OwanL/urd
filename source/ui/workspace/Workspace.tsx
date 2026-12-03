@@ -1,3 +1,4 @@
+import { Fragment, type ComponentChildren } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { IconButton } from "../controls/IconButton.tsx";
 import { Settings } from "../settings/Settings.tsx";
@@ -38,6 +39,9 @@ import { WorkspaceTabSync, type WorkspaceTabView } from "./WorkspaceTabSync.ts";
 import { useSessionEvents } from "./useSessionEvents.ts";
 import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { useWorkspaceRetention } from "./useWorkspaceRetention.ts";
+import { useProjectedTranscriptHandoff } from "./useProjectedTranscriptHandoff.ts";
+import type { ProjectedTranscriptMode } from "./ProjectedTranscriptMode.ts";
+import type { SessionEventCallbacks } from "../sessions/SessionEvents.ts";
 import { SnoozeClient } from "./snooze/SnoozeClient.ts";
 import { SnoozedChatsButton } from "./snooze/SnoozedChatsButton.tsx";
 import { rememberSnoozedChats } from "./snooze/SnoozedWorkspace.ts";
@@ -55,9 +59,14 @@ const storageKey = "urd.workspace.v1";
 const noTabs: readonly string[] = [];
 const storageRetryLabels = { read: "Retry read", write: "Retry save", cleanup: "Retry cleanup" };
 
+function ProjectedChatStack({ children }: { children: ComponentChildren }) {
+  return <div class="projected-chat-stack">{children}</div>;
+}
+
 export interface WorkspaceProps {
   providerClient: ProviderClient;
   transcript?: TranscriptDisplay;
+  projectedTranscript?: ProjectedTranscriptMode | undefined;
   transcriptError?: string | null;
   // The first Send waits for setup so it starts with the chosen defaults.
   setup?: SetupState;
@@ -66,6 +75,7 @@ export interface WorkspaceProps {
 export function Workspace({
   providerClient: providers,
   transcript,
+  projectedTranscript,
   transcriptError,
   setup = "complete",
 }: WorkspaceProps) {
@@ -167,7 +177,10 @@ export function Workspace({
   }, [tabsReady, closing, snoozedChats, orderedTabs]);
   const selectedId = workspace.state.activeId;
   const activeId = selectedId && openTabs.includes(selectedId) ? selectedId : null;
-  const forgetClosed = (id: string) => navigation.forget([id]);
+  const forgetClosed = (id: string) => {
+    projectedTranscript?.sync.forget(id);
+    navigation.forget([id]);
+  };
   const discoveringModels = models.loading || models.refreshing;
   const defaultSelection = useMemo(
     () =>
@@ -195,6 +208,10 @@ export function Workspace({
         : noTabs,
     [layout, tabView?.readFailed, openTabs, activeId, pinnedTabs],
   );
+  const onTranscript = useMemo<SessionEventCallbacks["transcript"]>(
+    () => projectedTranscript?.sync.receive.bind(projectedTranscript.sync),
+    [projectedTranscript],
+  );
   const events = useSessionEvents(
     workspace.access,
     navigation.forget,
@@ -207,10 +224,19 @@ export function Workspace({
     tabSync.refresh,
     navigation.membership,
     metricsCandidates,
+    onTranscript,
   );
+  const handoff = useProjectedTranscriptHandoff(
+    projectedTranscript?.sync,
+    activeId,
+    openTabs,
+    events.connectionState === "paused" ? null : events.streamId,
+  );
+  const shownActiveId = handoff.visible;
+  const ChatStack = projectedTranscript ? ProjectedChatStack : Fragment;
   const { visibleTabs, workingTabs } = projectWorkspaceTabs(
     openTabs,
-    activeId,
+    shownActiveId,
     pinnedTabs,
     layout !== null && !tabView?.readFailed,
     events,
@@ -224,7 +250,7 @@ export function Workspace({
     rootId: string;
     path: readonly SubagentLink[];
   } | null>(null);
-  const inspected = inspection?.rootId === activeId ? inspection : null;
+  const inspected = inspection?.rootId === shownActiveId ? inspection : null;
   const inspect = (rootId: string, path: readonly SubagentLink[]) => {
     if (isClosed(rootId) || isClosing(rootId) || isSnoozed(rootId)) return;
     navigation.open(rootId);
@@ -244,12 +270,16 @@ export function Workspace({
       return next;
     });
   }, []);
-  const shown = useWorkspaceRetention(
-    activeId,
+  const retained = useWorkspaceRetention(
+    shownActiveId,
     openTabs,
-    transcript?.retainedTabs ?? null,
+    projectedTranscript ? null : (transcript?.retainedTabs ?? null),
     uploading,
   );
+  const shown =
+    handoff.staging && !retained.includes(handoff.staging)
+      ? [...retained, handoff.staging]
+      : retained;
   useEffect(() => {
     for (const id of readingPositions.current.keys())
       if (isClosed(id)) readingPositions.current.delete(id);
@@ -319,7 +349,7 @@ export function Workspace({
             status: events.statuses[id],
           }))}
           metricsStore={events.metricsStore}
-          activeId={activeId}
+          activeId={shownActiveId}
           unread={events.unread}
           onOpen={(id) => inspect(id, [])}
           modelOptions={models.options}
@@ -412,6 +442,14 @@ export function Workspace({
           {error}
         </div>
       )}
+      {handoff.error && handoff.staging && (
+        <div class="workspace-error" role="alert">
+          {handoff.error}{" "}
+          <button type="button" onClick={() => projectedTranscript?.sync.retry(handoff.staging!)}>
+            Retry
+          </button>
+        </div>
+      )}
       {tabView?.error && (
         <div class="workspace-error" role="alert">
           {tabView.error}{" "}
@@ -475,75 +513,86 @@ export function Workspace({
       )}
       <SubagentNavigationContext.Provider
         value={(child) => {
-          if (child.parentId === activeId) inspect(activeId, [child]);
+          if (child.parentId === shownActiveId) inspect(shownActiveId, [child]);
         }}
       >
-        {shown.length ? (
-          shown.map((id) => (
-            <Chat
-              key={id}
-              client={sessions}
-              providerClient={providers}
-              sessionId={id}
-              chat={chats[id]!}
-              defaultSelection={defaultSelection}
-              active={id === activeId && !inspected}
-              onComposerMount={newChat.focusPromotedComposer}
-              pasteEnabled={!settingsOpen}
-              onUploadsPendingChange={onUploadsPendingChange}
-              transcript={transcript}
-              streamId={events.streamId}
-              commands={commands}
-              messageEditing={messageEditing}
-              stop={commandState.stopping[id]}
-              checking={commandState.checking[id] ?? false}
-              checkingContinuation={commandState.checkingContinuations[id] ?? false}
-              models={models}
-              preferences={preferences}
-              connected={connected}
-              unavailable={events.knownStatuses[id] === "unavailable"}
-              closing={commandState.closing.has(id)}
-              providerHealth={id === activeId && !inspected ? providerHealth : noProviderHealth}
-              canPersist={canPersist}
-              notice={
-                id === activeId
-                  ? ((transcript ? events.change?.structureNotice : events.change?.notice) ?? null)
-                  : null
-              }
-              snapshotNotice={
-                id === activeId
-                  ? ((transcript ? events.change?.snapshotNotice : events.change?.notice) ?? null)
-                  : null
-              }
-              transcriptRemoval={
-                id === activeId ? (events.change?.transcriptRemoval ?? null) : null
-              }
-              questionsNotice={id === activeId ? (events.change?.questionsNotice ?? null) : null}
-              tailExtent={id === activeId ? (events.change?.tailExtent ?? null) : null}
-              draftStore={id === activeId && !inspected ? events.draftStore : undefined}
-              provisioning={id === activeId ? events.provisioning : null}
-              refresh={refresh}
-              browserRefresh={events.browserRefresh[id] ?? 0}
-              onRefresh={refreshSnapshot}
-              onSetUpProvider={() => openSettings("providers")}
-              onChooseModels={() => openSettings("model-buckets")}
-              editDraft={workspace.editDraft}
-              appendDraftImage={workspace.appendDraftImage}
-              removeDraftImage={workspace.removeDraftImage}
-              selectModel={workspace.selectModel}
-              position={readingPositions.current.get(id)}
-              onPositionChange={(position) => {
-                if (!isClosed(id)) readingPositions.current.set(id, position);
-              }}
-              transcriptPosition={transcriptPositions.current.get(id)}
-              onTranscriptPositionChange={(position) => {
-                if (!isClosed(id)) transcriptPositions.current.set(id, position);
-              }}
-            />
-          ))
-        ) : showingNewChat ? null : (
-          <div class="empty-workspace" />
-        )}
+        <ChatStack>
+          {shown.length ? (
+            shown.map((id) => (
+              <Chat
+                key={id}
+                client={sessions}
+                providerClient={providers}
+                sessionId={id}
+                chat={chats[id]!}
+                defaultSelection={defaultSelection}
+                active={id === shownActiveId && !inspected}
+                projected={projectedTranscript}
+                staging={id === handoff.staging}
+                transcriptPaused={events.connectionState === "paused"}
+                onTranscriptReady={handoff.reveal}
+                onProjectedSend={(session) => {
+                  // A send from the still-visible composer supersedes a pending tab switch.
+                  if (session !== activeId) inspect(session, []);
+                }}
+                onComposerMount={newChat.focusPromotedComposer}
+                pasteEnabled={!settingsOpen}
+                onUploadsPendingChange={onUploadsPendingChange}
+                transcript={transcript}
+                streamId={events.streamId}
+                commands={commands}
+                messageEditing={messageEditing}
+                stop={commandState.stopping[id]}
+                checking={commandState.checking[id] ?? false}
+                checkingContinuation={commandState.checkingContinuations[id] ?? false}
+                models={models}
+                preferences={preferences}
+                connected={connected}
+                unavailable={events.knownStatuses[id] === "unavailable"}
+                closing={commandState.closing.has(id)}
+                providerHealth={id === activeId && !inspected ? providerHealth : noProviderHealth}
+                canPersist={canPersist}
+                notice={
+                  id === activeId
+                    ? ((transcript ? events.change?.structureNotice : events.change?.notice) ??
+                      null)
+                    : null
+                }
+                snapshotNotice={
+                  id === activeId
+                    ? ((transcript ? events.change?.snapshotNotice : events.change?.notice) ?? null)
+                    : null
+                }
+                transcriptRemoval={
+                  id === activeId ? (events.change?.transcriptRemoval ?? null) : null
+                }
+                questionsNotice={id === activeId ? (events.change?.questionsNotice ?? null) : null}
+                tailExtent={id === activeId ? (events.change?.tailExtent ?? null) : null}
+                draftStore={id === activeId && !inspected ? events.draftStore : undefined}
+                provisioning={id === activeId ? events.provisioning : null}
+                refresh={refresh}
+                browserRefresh={events.browserRefresh[id] ?? 0}
+                onRefresh={refreshSnapshot}
+                onSetUpProvider={() => openSettings("providers")}
+                onChooseModels={() => openSettings("model-buckets")}
+                editDraft={workspace.editDraft}
+                appendDraftImage={workspace.appendDraftImage}
+                removeDraftImage={workspace.removeDraftImage}
+                selectModel={workspace.selectModel}
+                position={readingPositions.current.get(id)}
+                onPositionChange={(position) => {
+                  if (!isClosed(id)) readingPositions.current.set(id, position);
+                }}
+                transcriptPosition={transcriptPositions.current.get(id)}
+                onTranscriptPositionChange={(position) => {
+                  if (!isClosed(id)) transcriptPositions.current.set(id, position);
+                }}
+              />
+            ))
+          ) : showingNewChat ? null : (
+            <div class="empty-workspace" />
+          )}
+        </ChatStack>
       </SubagentNavigationContext.Provider>
     </main>
   );

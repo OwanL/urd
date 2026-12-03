@@ -287,8 +287,11 @@ public abstract partial class SessionBase {
     }
   }
 
-  public async Task<IDisposable> SubscribeAsync(Action<SessionChange> observer, bool watched,
-      CancellationToken cancellation = default) {
+  public Task<IDisposable> SubscribeAsync(Action<SessionChange> observer, bool watched,
+      CancellationToken cancellation = default) => SubscribeAsync(observer, watched, snapshotHints: false, cancellation);
+
+  internal async Task<IDisposable> SubscribeAsync(Action<SessionChange> observer, bool watched, bool snapshotHints,
+      CancellationToken cancellation) {
     ArgumentNullException.ThrowIfNull(observer);
     using var _ = await sessionLock.AcquireAsync(cancellation);
     if (closed)
@@ -297,7 +300,7 @@ public abstract partial class SessionBase {
     status.Update(stored, CurrentExecution);
     return notifications.Subscribe(observer, watched,
         status.CurrentStatus(stored, IsAcceptingWork, needsAttention, CurrentExecution), stored.Title,
-        HasPendingUserQuestion, pauses);
+        HasPendingUserQuestion, pauses, snapshotHints);
   }
 
   private protected Task<ContinuationReceipt?> AdmitContinuationAsync(ContinuationSubmission submission) =>
@@ -412,6 +415,13 @@ public abstract partial class SessionBase {
   internal async Task<T> ReadUnderLockAsync<T>(Func<T> read, CancellationToken cancellation = default) {
     using var _ = await sessionLock.AcquireAsync(cancellation);
     return read();
+  }
+
+  internal async Task<SessionMetrics> ReadMetricsAsync(CancellationToken cancellation) {
+    using var _ = await sessionLock.AcquireAsync(cancellation);
+    ThrowIfClosed();
+    return status.WithLiveMetrics(store.Snapshots.ReadMetrics(Id), IsAcceptingWork, CurrentExecution,
+        pauses.Length != 0);
   }
 
   // Caller holds the session lock.

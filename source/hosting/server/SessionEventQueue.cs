@@ -9,7 +9,7 @@ internal sealed class SessionEventQueue {
   internal const int MaxOpenSessions = 128;
   internal const int MaxCreations = 128;
   private const int MaxDraftEvents = MaxOpenSessions * Urd.Core.Execution.ToolDraftBuffer.CallLimit;
-  // Status, change and browser updates coalesce per session; retain one extra slot per session as headroom.
+  // Status, browser, and either change or metrics coalesce per session, plus one slot of headroom.
   private const int MaxPendingEvents = MaxOpenSessions * 4 + MaxCreations + MaxDraftEvents;
   private readonly object gate = new();
   private readonly LinkedList<SessionSseEvent> pending = new();
@@ -64,7 +64,7 @@ internal sealed class SessionEventQueue {
       LinkedListNode<SessionSseEvent>? node = pending.First;
       while (node is not null) {
         LinkedListNode<SessionSseEvent>? next = node.Next;
-        if (node.Value.Session == sessionId && node.Value.Name is "status" or "change" or "browser" or "tool-draft") {
+        if (node.Value.Session == sessionId && node.Value.Name is "status" or "change" or "browser" or "tool-draft" or "session-metrics") {
           byKey.Remove(new EventKey(node.Value.Name, sessionId, node.Value.CoalesceKey));
           if (node.Value.Name == "tool-draft")
             pendingDraftEvents--;
@@ -77,6 +77,13 @@ internal sealed class SessionEventQueue {
         changed.TrySetResult();
         changed = NewSignal();
       }
+    }
+  }
+
+  internal void RemoveMetrics(Guid sessionId) {
+    lock (gate) {
+      if (byKey.Remove(new EventKey("session-metrics", sessionId, null), out var node))
+        pending.Remove(node);
     }
   }
 

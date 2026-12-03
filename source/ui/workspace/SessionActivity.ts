@@ -1,3 +1,7 @@
+import { isBusySessionStatus } from "../sessions/SessionStatus.ts";
+
+export { isBusySessionStatus };
+
 export interface SessionActivityState {
   readonly statuses: Readonly<Record<string, string>>;
   readonly transitionStatuses: Readonly<Record<string, string>>;
@@ -11,10 +15,6 @@ export const emptySessionActivity: SessionActivityState = {
   unread: new Set(),
   pendingQuestions: new Set(),
 };
-
-export function isBusySessionStatus(status: string | undefined): boolean {
-  return status === "running" || status === "waiting" || status === "compacting";
-}
 
 export type PendingQuestionStatus = "pending" | "last-known";
 

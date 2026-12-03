@@ -244,11 +244,21 @@ time without measured phases shows as **Breakdown unavailable** rather than bein
 its own phases. The parent popover loads their combined Agent time on demand, separately
 from Wall time: concurrent descendants can each contribute, and their time is not added
 to the headline.
-The far-left **Working sessions** chevron appears while an unselected, unpinned chat is running,
-waiting for tools or compacting. Open it for session titles, working time, cost and context, or
-select a row to return to that chat. Metrics are loaded only while the menu is open. Chats with
-an unanswered question, a finished run or unconfirmed activity return to their place in the strip
+Unselected, unpinned chats that are running, waiting for tools or compacting move out of the tab
+strip. The far-left **Working sessions** chevron first appears when the existing event stream has
+seeded the currently known working rows. Later rows join as their metrics arrive, without hiding
+an available menu. Rows join with working time, cost and context, not loading placeholders.
+Opening the menu does not fetch snapshots or usage reports. A single local clock updates live time
+only while its rows are visible. Failed reads label a retained value stale or show Unavailable.
+Chats with an unanswered question, a finished run or unconfirmed activity return to the strip
 without switching chats or moving focus out of the composer.
+
+The Chromium workspace fixture checks first render with three busy rows and rejects any dropdown
+snapshot or usage requests. In a controlled loopback comparison, the former menu issued six
+requests and showed values after 453 ms with a 400 ms response delay. With metrics already pushed,
+the same three rows showed all values on the first render (8 ms from the keypress, zero reads).
+These are fixture observations, not a cold-server or LAN benchmark.
+
 Visible busy tabs replace Close with a pulsing activity dot and ignore Delete. A background completion
 gets a checkmark until opened; hovering or focusing a completed tab reveals Close. Disconnected updates
 do not create false completion markers or add tab icons. Completion markers last for this page lifetime.

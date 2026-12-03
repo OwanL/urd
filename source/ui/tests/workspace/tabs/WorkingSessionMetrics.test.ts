@@ -1,10 +1,10 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import type { SessionSnapshot } from "../../../sessions/SessionSnapshot.ts";
-import type { UsageSummary } from "../../../usage/Usage.ts";
+import type { SessionMetricsValue } from "../../../sessions/SessionMetrics.ts";
+import { WorkingSessionMetricsStore } from "../../../workspace/WorkingSessionMetricsStore.ts";
 import { workingSessionMetrics } from "../../../workspace/tabs/WorkingSessionMetricsPresentation.ts";
 
-function snapshot(fenced: boolean): SessionSnapshot {
+function snapshot(fenced: boolean): NonNullable<SessionMetricsValue["metrics"]> {
   return {
     admissionFenced: fenced,
     workingTime: {
@@ -13,16 +13,14 @@ function snapshot(fenced: boolean): SessionSnapshot {
       hasUnknownDuration: false,
     },
     contextUsage: { usedTokens: 2500, source: "estimated" },
-    latestLlmSelection: { contextWindow: 100_000 },
-  } as SessionSnapshot;
+    contextWindow: 100_000,
+  };
 }
 
-function usage(unknownRequests: number): UsageSummary {
+function usage(unknownRequests: number): NonNullable<SessionMetricsValue["usage"]> {
   return {
     totals: { costUsd: 1.5, requests: 2, unknownRequests, estimatedRequests: 1, activeRequests: 0 },
-    breakdown: [],
-    history: [],
-    recent: [],
+    totalsComplete: true,
   };
 }
 
@@ -45,4 +43,30 @@ void test("unknown and incomplete totals are not presented as zero", () => {
   assert.equal(workingSessionMetrics(null, unknown, 0).cost, "—");
   assert.equal(workingSessionMetrics(null, { ...usage(0), totalsComplete: false }, 0).cost, "—");
   assert.equal(workingSessionMetrics(null, null, 0).contextValue, "?/?");
+});
+
+void test("values received before the menu opens are scoped to their registered session", () => {
+  const store = new WorkingSessionMetricsStore();
+  const pushed = {
+    metrics: snapshot(false),
+    usage: usage(0),
+    snapshotFailed: false,
+    usageFailed: false,
+  };
+  store.set("a", pushed);
+  assert.equal(store.get("a"), pushed);
+  assert.equal(store.get("b"), null);
+  let updates = 0;
+  const unsubscribe = store.subscribe("a", () => updates++);
+  store.set("b", pushed);
+  assert.equal(updates, 0);
+  store.retain(new Set(["b"]));
+  assert.equal(store.get("a"), null);
+  assert.equal(updates, 1);
+  unsubscribe();
+  store.set("a", pushed);
+  store.clear();
+  assert.equal(store.get("a"), null);
+  assert.equal(store.get("b"), null);
+  assert.equal(updates, 1);
 });

@@ -1,9 +1,10 @@
 namespace Urd.Core.Sessions;
 
-internal sealed class SessionObserver(Action<SessionChange> callback, bool watched, Action unsubscribe) : IDisposable {
+internal sealed class SessionObserver(Action<SessionChange> callback, bool watched, bool snapshotHints, Action unsubscribe) : IDisposable {
   private int disposed;
 
   internal bool Watched { get; } = watched;
+  internal bool SnapshotHints { get; } = snapshotHints;
 
   internal void Notify(SessionChange change) {
     if (Volatile.Read(ref disposed) != 0)

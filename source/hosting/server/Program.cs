@@ -90,6 +90,7 @@ internal static class Program {
     McpConnections? mcp = null;
     ModelPriceCatalog? prices = null;
     SessionEventHub? eventHub = null;
+    SessionMetricsPublisher? sessionMetrics = null;
     MessageMarkdownService? markdown = null;
     WebApplication? app = null;
     LanHosting? lanHosting = null;
@@ -127,7 +128,11 @@ internal static class Program {
         await bitwarden.InitializeAsync(stopping);
       IBrowserLoginStore? logins = OperatingSystem.IsWindows() ? new WindowsBrowserLoginStore(options.DataRoot) : null;
       manager.ConfigureBrowser(options.DataRoot, bitwarden.ActiveExtensionPath, logins is null ? null : new BrowserLoginFill(logins));
-      eventHub = new SessionEventHub(manager);
+      sessionMetrics = new SessionMetricsPublisher((session, cancellation) => session.ReadMetricsAsync(cancellation),
+          id => store.ReadUsage(id, detail: false),
+          (id, failure) => errorLog.Write("session-metrics-read", new { session = id, error = failure.GetType().Name }));
+      store.Usage.Changed += sessionMetrics.InvalidateUsage;
+      eventHub = new SessionEventHub(manager, sessionMetrics);
       // Initial local limits reuse the exercised workload; transient parser memory is separate.
       markdown = createMarkdown?.Invoke() ?? new MessageMarkdownService(new(
           Entries: 64, RetainedBytes: 384L * 1024 * 1024,
@@ -194,7 +199,10 @@ internal static class Program {
     }
     Volatile.Write(ref servedOrigin, null);
     eventHub?.Dispose();
+    if (sessionMetrics is not null && store is not null)
+      store.Usage.Changed -= sessionMetrics.InvalidateUsage;
     Task drained = Task.WhenAll(manager?.ShutdownSessionsAsync(CancellationToken.None) ?? Task.CompletedTask,
+        sessionMetrics?.DisposeAsync().AsTask() ?? Task.CompletedTask,
         providers?.ShutdownAsync() ?? Task.CompletedTask,
         mcp?.ShutdownAsync() ?? Task.CompletedTask,
         prices?.DisposeAsync().AsTask() ?? Task.CompletedTask,

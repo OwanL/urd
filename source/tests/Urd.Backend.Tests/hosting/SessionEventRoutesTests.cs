@@ -197,6 +197,68 @@ public sealed class SessionEventRoutesTests {
   }
 
   [Fact]
+  public async Task WorkingMetricsPushMatchesTheLiveSnapshotWithoutATranscriptWatch() {
+    using var database = new TemporaryDatabase();
+    var waiting = Signal();
+    var release = Signal();
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database),
+        createClient: () => new ScriptedChatClient(token => Paused(waiting, release, token)));
+    await server.WaitForReadyAsync();
+    using HttpResponseMessage created = await RequestAsync(server.Client, HttpMethod.Post, "/api/sessions", JsonBody("{}"));
+    Guid session = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sessionId").GetGuid();
+    using HttpResponseMessage stream = await OpenStreamAsync(server.Client);
+    using var reader = new StreamReader(await stream.Content.ReadAsStreamAsync());
+    JsonElement connected = await ReadEventAsync(reader, "connected");
+    Guid streamId = connected.GetProperty("stream").GetGuid();
+    Guid[] open = [session];
+    using HttpResponseMessage registered = await UpdateAsync(server.Client, streamId,
+        JsonSerializer.Serialize(new { open, watched = Array.Empty<Guid>(), metrics = open }, json));
+    Assert.Equal(HttpStatusCode.NoContent, registered.StatusCode);
+    await ReadEventAsync(reader, "browser");
+    Assert.Equal("idle", (await ReadEventAsync(reader, "status")).GetProperty("status").GetString());
+
+    try {
+      var submission = new UserMessageSubmission(Guid.NewGuid(), 0, "start", TestLlmSelection.Default with { ContextWindow = 100_000 });
+      using HttpResponseMessage started = await RequestAsync(server.Client, HttpMethod.Post,
+          $"/api/sessions/{session}/message-submissions", JsonContent.Create(submission, options: json));
+      Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+      await waiting.Task.WaitAsync(TestTimeout);
+      Assert.Equal("running", (await ReadEventAsync(reader, "status")).GetProperty("status").GetString());
+      JsonElement pushed = await ReadMetricsAsync();
+      Assert.Equal(session, pushed.GetProperty("session").GetGuid());
+      Assert.Equal(connected.GetProperty("boot").GetGuid(), pushed.GetProperty("boot").GetGuid());
+      Assert.False(pushed.GetProperty("snapshotFailed").GetBoolean());
+      Assert.False(pushed.GetProperty("usageFailed").GetBoolean());
+      Assert.Equal(2, pushed.GetProperty("usage").EnumerateObject().Count());
+      Assert.Equal(100_000, pushed.GetProperty("metrics").GetProperty("contextWindow").GetInt32());
+      // Re-register after the provider entered its wait to compare a fully settled phase anchor.
+      using HttpResponseMessage replay = await UpdateAsync(server.Client, streamId,
+          JsonSerializer.Serialize(new { open, watched = Array.Empty<Guid>(), metrics = open }, json));
+      Assert.Equal(HttpStatusCode.NoContent, replay.StatusCode);
+      using HttpResponseMessage snapshot = await RequestAsync(server.Client, HttpMethod.Get, $"/api/sessions/{session}/snapshot");
+      JsonElement full = await snapshot.Content.ReadFromJsonAsync<JsonElement>();
+      while (!Compare(CompareTime(pushed), full.GetProperty("workingTime")))
+        pushed = await ReadMetricsAsync();
+      Assert.True(JsonElement.DeepEquals(full.GetProperty("contextUsage"), pushed.GetProperty("metrics").GetProperty("contextUsage")));
+    } finally {
+      release.TrySetResult();
+    }
+
+    async Task<JsonElement> ReadMetricsAsync() {
+      while (true) {
+        var (name, data) = await ReadEventAsync(reader);
+        if (name == "session-metrics")
+          return data;
+        Assert.Equal("status", name);
+      }
+    }
+
+    static JsonElement CompareTime(JsonElement notice) => notice.GetProperty("metrics").GetProperty("workingTime");
+    static bool Compare(JsonElement metrics, JsonElement full) =>
+        metrics.EnumerateObject().All(value => JsonElement.DeepEquals(value.Value, full.GetProperty(value.Name)));
+  }
+
+  [Fact]
   public async Task EventRoutesKeepTheBrowserGateAndBoundRegistrationSets() {
     using var database = new TemporaryDatabase();
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
@@ -222,6 +284,16 @@ public sealed class SessionEventRoutesTests {
     using HttpResponseMessage rejected = await UpdateAsync(server.Client, streamId, tooMany);
     Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
     AssertPrivateResponse(rejected);
+
+    Guid id = Guid.NewGuid();
+    foreach (var invalid in new[] {
+      new { open = Array.Empty<Guid>(), watched = Array.Empty<Guid>(), metrics = new[] { id } },
+      new { open = new[] { id }, watched = new[] { id }, metrics = new[] { id } },
+      new { open = new[] { id }, watched = Array.Empty<Guid>(), metrics = new[] { id, id } }
+    }) {
+      using HttpResponseMessage invalidMetrics = await UpdateAsync(server.Client, streamId, JsonSerializer.Serialize(invalid, json));
+      Assert.Equal(HttpStatusCode.BadRequest, invalidMetrics.StatusCode);
+    }
   }
 
   private static Task<HttpResponseMessage> OpenStreamAsync(HttpClient client) =>

@@ -13,6 +13,8 @@ public sealed class SessionEventQueueTests {
     queue.Enqueue(Message("change", session, 1));
     queue.Enqueue(Message("change", session, 2));
     queue.Enqueue(Message("status", session, 2));
+    queue.Enqueue(Message("session-metrics", session, 1));
+    queue.Enqueue(Message("session-metrics", session, 2));
 
     SessionSseRead status = await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
     SessionSseRead change = await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
@@ -20,6 +22,10 @@ public sealed class SessionEventQueueTests {
     Assert.Equal(2, ReadVersion(status.Event!.Data));
     Assert.Equal("change", change.Event?.Name);
     Assert.Equal(2, ReadVersion(change.Event!.Data));
+    SessionSseRead metrics = await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
+    Assert.Equal("session-metrics", metrics.Event?.Name);
+    Assert.Equal(2, ReadVersion(metrics.Event!.Data));
+    Assert.True((await queue.ReadNextAsync(TimeSpan.FromMilliseconds(20), CancellationToken.None)).Heartbeat);
   }
 
   [Fact]
@@ -82,6 +88,7 @@ public sealed class SessionEventQueueTests {
     Guid session = Guid.NewGuid();
     queue.Enqueue(Message("change", session, 1));
     queue.Enqueue(Message("browser", session, 1));
+    queue.Enqueue(Message("session-metrics", session, 1));
     queue.RemoveSessionUpdates(session);
 
     SessionSseRead heartbeat = await queue.ReadNextAsync(TimeSpan.FromMilliseconds(20), CancellationToken.None);

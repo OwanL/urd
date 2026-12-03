@@ -46,7 +46,9 @@ export function formatUsageCost(totals: UsageTotals): string {
 }
 
 // A closed session keeps only lifetime totals, so a partly overlapping range has no cost to show.
-export function formatSummaryCost(summary: UsageSummary): string {
+export function formatSummaryCost(
+  summary: Pick<UsageSummary, "totals" | "totalsComplete">,
+): string {
   return summary.totalsComplete === false ? "—" : formatUsageCost(summary.totals);
 }
 

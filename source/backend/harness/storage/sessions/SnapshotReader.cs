@@ -133,6 +133,17 @@ internal sealed class SnapshotReader {
     return database.Read(transaction => Read(transaction, sessionId));
   }
 
+  // Working-menu facts only: no transcript previews, pending inputs, prepass or time buckets.
+  internal StoredSessionMetrics ReadMetrics(Guid sessionId) => database.Read(transaction => {
+    long historyRevision = ReadHistoryRevision(transaction, sessionId);
+    var (unsettled, stopping, _, _) = ReadUnsettledExecution(transaction, sessionId);
+    Guid? latest = unsettled ?? ReadLastSettlement(transaction, sessionId)?.ExecutionId;
+    LlmSelection? selection = ReadLatestSelection(transaction, sessionId, latest);
+    return new StoredSessionMetrics(historyRevision, unsettled, stopping,
+        ReadWorkingTimeTotals(transaction, sessionId, startedAt: null),
+        ReadContextUsage(transaction, sessionId, historyRevision, latest, selection), selection?.ContextWindow);
+  });
+
   // Child footer facts only: no transcript previews, pending inputs or prepass reads.
   internal (SubagentView? View, Guid? Unsettled, bool Stopping) ReadSubagentView(Guid sessionId, bool live) =>
       database.Read(transaction => {
@@ -264,10 +275,8 @@ internal sealed class SnapshotReader {
       WorkingTimeBuckets.ReadAgentTime(database, transaction, sessionId, sample, cancellation));
 
   private SessionWorkingTime ReadWorkingTime(SqliteTransaction transaction, Guid sessionId, DateTimeOffset? startedAt) {
-    SessionWorkingTime time = database.QuerySingleOrDefault(transaction, """
-        SELECT completed_working_ms, working_time_incomplete FROM sessions WHERE session_id = $session;
-        """, row => new SessionWorkingTime(row.Long("completed_working_ms"), startedAt, row.Bool("working_time_incomplete")),
-          ("$session", sessionId)) ?? throw new KeyNotFoundException($"Session {sessionId} does not exist.");
+    SessionMetricsTime totals = ReadWorkingTimeTotals(transaction, sessionId, startedAt);
+    var time = new SessionWorkingTime(totals.CompletedMilliseconds, totals.StartedAt, totals.HasUnknownDuration);
     var buckets = WorkingTimeBuckets.Read(database, transaction, sessionId).ToList();
     long unattributed = time.CompletedMilliseconds - buckets.Sum(bucket => bucket.Milliseconds);
     if (unattributed < 0)
@@ -276,6 +285,12 @@ internal sealed class SnapshotReader {
       buckets.Add(new(SessionWorkingTimeCategory.Unattributed, null, null, unattributed));
     return buckets.Count == 0 ? time : time with { Breakdown = new(buckets, Active: null) };
   }
+
+  private SessionMetricsTime ReadWorkingTimeTotals(SqliteTransaction transaction, Guid sessionId, DateTimeOffset? startedAt) =>
+      database.QuerySingleOrDefault<SessionMetricsTime?>(transaction, """
+          SELECT completed_working_ms, working_time_incomplete FROM sessions WHERE session_id = $session;
+          """, row => new SessionMetricsTime(row.Long("completed_working_ms"), startedAt, row.Bool("working_time_incomplete")),
+          ("$session", sessionId)) ?? throw new KeyNotFoundException($"Session {sessionId} does not exist.");
 
   private SessionExecutionResult? ReadLastSettlement(SqliteTransaction transaction, Guid sessionId) =>
       database.QuerySingleOrDefault(transaction, SnapshotSettlementSql,

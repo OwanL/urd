@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
-import { useId, useLayoutEffect, useRef } from "preact/hooks";
+import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.ts";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import { Popover } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
@@ -9,6 +10,7 @@ import "./working-sessions.css";
 export function WorkingSessionsMenu({
   anchor,
   tabs,
+  metricsStore,
   open,
   setOpen,
   onOpen,
@@ -16,11 +18,26 @@ export function WorkingSessionsMenu({
 }: {
   anchor: RefObject<HTMLButtonElement | null>;
   tabs: readonly { id: string; title: string }[];
+  metricsStore?: WorkingSessionMetricsStore | undefined;
   open: boolean;
   setOpen(open: boolean): void;
   onOpen(id: string): void;
   focusFallback(): void;
 }) {
+  const [, updateAvailability] = useState(0);
+  useLayoutEffect(
+    () => metricsStore?.subscribeAvailability(() => updateAvailability((value) => value + 1)),
+    [metricsStore],
+  );
+  // Show the initial known set together, then admit new rows as their first sample arrives
+  // without hiding an already available menu or changing logical tab membership.
+  const ready = metricsStore ? tabs.filter(({ id }) => metricsStore.get(id) !== null) : tabs;
+  const wasAvailable = useRef(false);
+  const available = ready.length > 0 && (wasAvailable.current || ready.length === tabs.length);
+  useLayoutEffect(() => {
+    wasAvailable.current = available;
+    if (open && !available) setOpen(false);
+  }, [open, available, setOpen]);
   const menuId = useId();
   const first = useRef<HTMLButtonElement>(null);
   const rows = useRef<HTMLDivElement>(null);
@@ -33,7 +50,7 @@ export function WorkingSessionsMenu({
     if (target) target.focus({ preventScroll: true });
     else focusFallback();
   });
-  if (!tabs.length) return null;
+  if (!available) return null;
   return (
     <>
       <Tooltip content="Working sessions" disabled={open}>
@@ -76,7 +93,7 @@ export function WorkingSessionsMenu({
               buttons[next]?.focus();
             }}
           >
-            {tabs.map(({ id, title }, index) => (
+            {ready.map(({ id, title }, index) => (
               <button
                 key={id}
                 ref={index === 0 ? first : null}
@@ -88,7 +105,7 @@ export function WorkingSessionsMenu({
                 }}
               >
                 <span class="working-session-title">{title}</span>
-                <WorkingSessionMetrics sessionId={id} />
+                <WorkingSessionMetrics sessionId={id} store={metricsStore} />
               </button>
             ))}
           </div>

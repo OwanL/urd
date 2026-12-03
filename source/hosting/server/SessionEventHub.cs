@@ -7,12 +7,14 @@ internal sealed class SessionEventHub : IDisposable {
   internal const int MaxPages = 128;
   private readonly object gate = new();
   private readonly SessionManager sessions;
+  private readonly SessionMetricsPublisher? metrics;
   private SessionSseEvent? downloading;
   private readonly Dictionary<Guid, SessionEventPage> pages = new();
   private bool disposed;
 
-  internal SessionEventHub(SessionManager sessions) {
+  internal SessionEventHub(SessionManager sessions, SessionMetricsPublisher? metrics = null) {
     this.sessions = sessions;
+    this.metrics = metrics;
     sessions.Attention += OnAttention;
     sessions.SessionCreated += OnSessionCreated;
     sessions.PrimarySessionClosed += OnPrimarySessionClosed;
@@ -28,7 +30,7 @@ internal sealed class SessionEventHub : IDisposable {
         return false;
       }
 
-      page = new SessionEventPage(sessions.BootId, Remove);
+      page = new SessionEventPage(sessions.BootId, Remove, metrics);
       pages.Add(page.Id, page);
       // Pages opened mid-download learn the still-active provisioning notice.
       if (downloading is { } replay)

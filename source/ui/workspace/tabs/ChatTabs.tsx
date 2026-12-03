@@ -1,4 +1,5 @@
 import type { RefObject, TargetedWheelEvent } from "preact";
+import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.ts";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
 import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
@@ -45,6 +46,7 @@ export interface ChatTabsProps {
   tabs: readonly ChatTab[];
   activeId: string | null;
   workingTabs?: readonly { id: string; title: string }[];
+  metricsStore?: WorkingSessionMetricsStore;
   unread: ReadonlySet<string>;
   emptyFocusTarget: RefObject<HTMLButtonElement | null>;
   onOpen(id: string): void;
@@ -82,6 +84,7 @@ export function ChatTabs({
   tabs,
   activeId,
   workingTabs = noWorkingTabs,
+  metricsStore,
   unread,
   emptyFocusTarget,
   onOpen,
@@ -129,9 +132,6 @@ export function ChatTabs({
   useLayoutEffect(() => {
     if (dragging || menuUnavailable || workingOpen) closeMenu();
   }, [dragging, menuUnavailable, workingOpen, closeMenu]);
-  useLayoutEffect(() => {
-    if (!workingTabs.length) setWorkingOpen(false);
-  }, [workingTabs.length]);
   useLayoutEffect(() => {
     if (context && (dragging || !contextTab || !context.anchor.current?.isConnected))
       setContext(null);
@@ -492,6 +492,7 @@ export function ChatTabs({
       <WorkingSessionsMenu
         anchor={workingToggle}
         tabs={workingTabs}
+        metricsStore={metricsStore}
         open={workingOpen}
         setOpen={setWorkingOpen}
         onOpen={(id) => {

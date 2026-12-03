@@ -363,6 +363,23 @@ initial state and live updates. Changes coalesce per session; if more arrive dur
 snapshot/history read, the client performs a trailing read rather than overlapping reads.
 Later `status` events update tabs when execution status, the published title, or the presence of
 pending user questions changes, even for unwatched tabs. Question text is not included.
+
+The optional `metrics` registration set is a subset of `open` and cannot overlap `watched`.
+It identifies background tabs eligible for the Working sessions menu. A candidate receives
+`session-metrics` only while running, waiting, or compacting without a pending user question.
+The push carries `session`, `boot`, a compact `metrics` projection (working-time anchor, admission
+fence, context count/source and window), `usage` (totals and completeness), and independent
+`snapshotFailed` / `usageFailed` flags. A failed source retains its last value if one was read;
+the next invalidation or a new subscriber retries it. Neither transcript state nor usage detail
+is included. Pure text appends do not invalidate these metrics.
+
+One host reader shares results across pages. It coalesces a burst of snapshot hints and committed
+usage changes before reading, retains a trailing invalidation if a read is in progress, and queues
+only the latest update per session on each page. Reading usage uses the unbounded session
+summary (`detail: false`), preserving its attribution, estimate and completeness semantics.
+The host drops queued work and cached values when the last interested page unsubscribes. The
+stream also drops pending metrics when the tab stops qualifying.
+
 Each watched `change` carries cumulative `structureVersion`, `snapshotVersion`, `questionsVersion`, and
 `transcriptRemovalVersion` watermarks, so coalescing cannot hide a change to the
 transcript, snapshot or question list, or a removal of transcript rows. `snapshotVersion`

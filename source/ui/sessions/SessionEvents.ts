@@ -2,6 +2,8 @@ import { SessionEventTimers, StreamTimeoutError } from "./SessionEventTimers.ts"
 import { postSessionEventRegistration } from "./SessionEventRegistration.ts";
 import { EventStreamParser, type SessionEventMessage } from "./EventStreamParser.ts";
 import type { TranscriptTailExtent } from "./transcript/Messages.ts";
+import { isSessionMetricsValue, type SessionMetricsValue } from "./SessionMetrics.ts";
+import { isBusySessionStatus } from "./SessionStatus.ts";
 
 export interface ToolDraft {
   session: string;
@@ -48,6 +50,7 @@ export interface SessionEventCallbacks {
   attention?(kind: AttentionKind): void;
   browser?(session: string): void;
   toolDraft?(draft: ToolDraft): void;
+  metrics?(session: string, value: SessionMetricsValue): void;
   disconnected(): void;
   error?(message: string): void;
   provisioning?(stage: BrowserProvisioningStage, detail: string | null): void;
@@ -64,6 +67,7 @@ interface RegistrationHandshake {
   readonly streamId: string;
   readonly number: number;
   readonly watched: Set<string>;
+  readonly metrics: Set<string>;
   readonly statuses: Set<string>;
   readonly pendingChanges: Map<string, ChangeNotice>;
   acknowledged: boolean;
@@ -86,10 +90,13 @@ export class SessionEvents {
   private readonly timers = new SessionEventTimers();
   private streamId: string | null = null;
   private connected = false;
+  private boot: string | null = null;
+  private readonly metricsEligible = new Set<string>();
   private connectionNumber = 0;
   private registrationNumber = 0;
   private desiredOpen: string[] = [];
   private desiredWatched: string[] = [];
+  private desiredMetrics: string[] = [];
   private registration: RegistrationHandshake | null = null;
   private desiredRevision = 0;
   private updatePending = false;
@@ -128,14 +135,30 @@ export class SessionEvents {
     this.updatePending = false;
   }
 
-  update(open: readonly string[], watched: readonly string[]): void {
+  update(
+    open: readonly string[],
+    watched: readonly string[],
+    metrics: readonly string[] = [],
+  ): void {
     const nextOpen = [...new Set(open)];
     const openSet = new Set(nextOpen);
     const nextWatched = [...new Set(watched)].filter((session) => openSet.has(session));
-    if (sameSet(this.desiredOpen, nextOpen) && sameSet(this.desiredWatched, nextWatched)) return;
+    const watchedSet = new Set(nextWatched);
+    const nextMetrics = [...new Set(metrics)].filter(
+      (session) => openSet.has(session) && !watchedSet.has(session),
+    );
+    if (
+      sameSet(this.desiredOpen, nextOpen) &&
+      sameSet(this.desiredWatched, nextWatched) &&
+      sameSet(this.desiredMetrics, nextMetrics)
+    )
+      return;
 
     this.desiredOpen = nextOpen;
     this.desiredWatched = nextWatched;
+    this.desiredMetrics = nextMetrics;
+    for (const session of this.metricsEligible)
+      if (!nextMetrics.includes(session)) this.metricsEligible.delete(session);
     this.desiredRevision++;
     if (this.running && this.streamId !== null) {
       this.updatePending = true;
@@ -234,6 +257,7 @@ export class SessionEvents {
         return;
 
       this.streamId = event.stream;
+      this.boot = event.boot;
       this.connected = true;
       this.connectionNumber++;
       this.registration = null;
@@ -291,6 +315,23 @@ export class SessionEvents {
     // Browser page metadata for one session changed; viewers re-read the page list.
     if (message.event === "browser") {
       this.call(() => this.callbacks.browser?.(event.session as string));
+      return;
+    }
+
+    if (message.event === "session-metrics") {
+      const registration = this.registration;
+      if (
+        registration === null ||
+        registration.generation !== generation ||
+        registration.streamId !== this.streamId ||
+        event.boot !== this.boot ||
+        !registration.metrics.has(event.session) ||
+        !this.desiredMetrics.includes(event.session) ||
+        !this.metricsEligible.has(event.session) ||
+        !isSessionMetricsValue(event)
+      )
+        return;
+      this.call(() => this.callbacks.metrics?.(event.session as string, event));
       return;
     }
 
@@ -376,6 +417,15 @@ export class SessionEvents {
       )
         registration.statuses.add(event.session);
       if (!this.desiredOpen.includes(event.session)) return;
+      if (
+        event.boot === this.boot &&
+        this.desiredMetrics.includes(event.session) &&
+        registration?.metrics.has(event.session) &&
+        event.hasPendingUserQuestion !== true &&
+        isBusySessionStatus(event.status)
+      )
+        this.metricsEligible.add(event.session);
+      else this.metricsEligible.delete(event.session);
       const title = typeof event.title === "string" && event.title ? event.title : null;
       this.call(() =>
         this.callbacks.status(
@@ -401,6 +451,7 @@ export class SessionEvents {
         const revision = this.desiredRevision;
         const open = [...this.desiredOpen];
         const watched = [...this.desiredWatched];
+        const metrics = [...this.desiredMetrics];
         const controller = new AbortController();
         this.updateController = controller;
         const registration: RegistrationHandshake = {
@@ -408,6 +459,7 @@ export class SessionEvents {
           streamId,
           number: ++this.registrationNumber,
           watched: new Set(watched),
+          metrics: new Set(metrics),
           statuses: new Set(),
           pendingChanges: new Map(),
           acknowledged: false,
@@ -425,6 +477,7 @@ export class SessionEvents {
             open,
             watched,
             controller.signal,
+            metrics,
           );
         } catch (error) {
           if (this.isCurrent(generation) && this.updateController === controller) {
@@ -495,6 +548,8 @@ export class SessionEvents {
 
     this.streamController = null;
     this.streamId = null;
+    this.boot = null;
+    this.metricsEligible.clear();
     this.updatePending = false;
     this.registration = null;
     this.timers.clearWatchdogTimer();

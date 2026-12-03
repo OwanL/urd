@@ -1,12 +1,11 @@
-import type { SessionSnapshot } from "../../sessions/SessionSnapshot.ts";
-import type { UsageSummary } from "../../usage/Usage.ts";
+import type { SessionMetricsValue } from "../../sessions/SessionMetrics.ts";
 import { formatSummaryCost } from "../../usage/UsagePresentation.ts";
 import { formatTokenCount } from "../../chat/TokenCountFormatting.ts";
 import { formatWorkingTime, workingMilliseconds } from "../../chat/composer/SessionWorkingTime.ts";
 
 export function workingSessionMetrics(
-  snapshot: SessionSnapshot | null,
-  usage: UsageSummary | null,
+  snapshot: SessionMetricsValue["metrics"],
+  usage: SessionMetricsValue["usage"],
   now: number,
 ) {
   const time = snapshot?.workingTime;
@@ -23,7 +22,7 @@ export function workingSessionMetrics(
   const estimatedCost = Boolean(usage && usage.totals.estimatedRequests > 0);
   const activeCost = Boolean(usage && usage.totals.activeRequests > 0);
   const context = snapshot?.contextUsage;
-  const contextValue = `${context?.source === "estimated" ? "~" : ""}${formatTokenCount(context?.usedTokens)}/${formatTokenCount(snapshot?.latestLlmSelection?.contextWindow)}`;
+  const contextValue = `${context?.source === "estimated" ? "~" : ""}${formatTokenCount(context?.usedTokens)}/${formatTokenCount(snapshot?.contextWindow)}`;
   return {
     duration,
     incompleteTime,

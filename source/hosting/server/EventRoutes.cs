@@ -60,18 +60,15 @@ internal static class EventRoutes {
     if (streamId == Guid.Empty)
       return Results.BadRequest();
     SessionSetUpdate? update = await http.Request.ReadFromJsonAsync<SessionSetUpdate>(http.RequestAborted);
-    if (update?.Open is null || update.Watched is null
-        || update.Open.Length > SessionEventQueue.MaxOpenSessions
-        || update.Watched.Length > SessionEventQueue.MaxOpenSessions
-        || update.Open.Any(id => id == Guid.Empty) || update.Watched.Any(id => id == Guid.Empty)
-        || update.Open.Distinct().Count() != update.Open.Length
-        || update.Watched.Distinct().Count() != update.Watched.Length
-        || update.Watched.Except(update.Open).Any())
+    Guid[] metrics = update?.Metrics ?? [];
+    if (!IsSessionSet(update?.Open) || !IsSessionSet(update.Watched) || !IsSessionSet(metrics)
+        || update.Watched.Except(update.Open).Any() || metrics.Except(update.Open).Any()
+        || metrics.Intersect(update.Watched).Any())
       return Results.BadRequest();
     if (!hub.TryGet(streamId, out SessionEventPage page))
       return Results.NotFound();
 
-    await page.UpdateAsync(sessions, update.Open, update.Watched, http.RequestAborted);
+    await page.UpdateAsync(sessions, update.Open, update.Watched, http.RequestAborted, metrics);
     return Results.NoContent();
   }
 
@@ -81,5 +78,9 @@ internal static class EventRoutes {
     await http.Response.Body.FlushAsync(http.RequestAborted);
   }
 
-  private sealed record SessionSetUpdate(Guid[]? Open, Guid[]? Watched);
+  private static bool IsSessionSet([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Guid[]? ids) =>
+      ids is not null && ids.Length <= SessionEventQueue.MaxOpenSessions
+      && !ids.Contains(Guid.Empty) && ids.Distinct().Count() == ids.Length;
+
+  private sealed record SessionSetUpdate(Guid[]? Open, Guid[]? Watched, Guid[]? Metrics = null);
 }

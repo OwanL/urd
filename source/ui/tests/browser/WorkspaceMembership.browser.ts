@@ -269,6 +269,40 @@ for (const { name, ids, active, expected, removal } of [
 }
 
 void test(
+  "unpinning a busy tab waits for its first working metrics push",
+  { timeout: 20_000 },
+  async (t) => {
+    const background = chatId(2);
+    const host = await startMembershipHost(t, [readingId, background]);
+    host.pin(background);
+    const { page, url, view } = await host.view(readingId);
+    await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
+    const pinned = page.locator(`.is-pinned #tab-${background}`);
+    await pinned.waitFor();
+    host.status(background, "running");
+    await pinned.locator(".tab-activity-dot").waitFor();
+    assert.deepEqual(view.metrics, []);
+
+    host.holdMetrics(background);
+    const registered = waitForRegistration(page, readingId);
+    host.pin(null);
+    await registered;
+    assert.deepEqual(view.metrics, [background]);
+    await tab(page, background).waitFor({ state: "detached" });
+    const trigger = page.getByRole("button", { name: "Working sessions" });
+    assert.equal(await trigger.count(), 0);
+
+    host.pushMetrics(background, 4.56);
+    await trigger.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Working sessions" });
+    await dialog
+      .getByRole("button", { name: /Chat 2/ })
+      .getByText("$4.56", { exact: true })
+      .waitFor();
+  },
+);
+
+void test(
   "working sessions move between the strip and a keyboard-accessible menu without stealing focus",
   { timeout: 20_000 },
   async (t) => {
@@ -278,7 +312,9 @@ void test(
     const { page, url, view } = await host.view(readingId);
     await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
     await tab(page, ids[4]!).waitFor();
+    assert.deepEqual([...view.metrics].sort(), ids.slice(1, 4));
     await draft(page).fill("Keep focus during status changes");
+    for (const id of ids.slice(1, 4)) host.holdMetrics(id);
 
     host.status(ids[0]!, "running");
     host.status(ids[1]!, "running");
@@ -286,36 +322,85 @@ void test(
     host.status(ids[3]!, "compacting");
     host.status(ids[4]!, "running");
     const trigger = page.getByRole("button", { name: "Working sessions" });
-    await trigger.waitFor();
     await tab(page, ids[1]!).waitFor({ state: "detached" });
     await tab(page, ids[2]!).waitFor({ state: "detached" });
     await tab(page, ids[3]!).waitFor({ state: "detached" });
     assert.equal(await tab(page, ids[0]!).count(), 1, "active work stays in the strip");
     assert.equal(await tab(page, ids[4]!).count(), 1, "pinned work stays in the strip");
     assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
-    assert.ok(!view.usageReads.some((id) => ids.slice(1, 4).includes(id)));
-
+    assert.equal(await trigger.count(), 0, "busy statuses alone do not expose unseeded rows");
+    for (const id of ids.slice(1, 3)) host.pushMetrics(id, 1.23);
+    host.status(ids[4]!, "running", true);
+    // This later SSE status confirms both seeds crossed the stream.
+    await tab(page, ids[4]!).locator(".tab-question-marker").waitFor();
+    assert.equal(await trigger.count(), 0, "the initial menu waits for the full known set");
+    host.pushMetrics(ids[3]!, 1.23);
+    await trigger.waitFor();
+    const dropdownReads: string[] = [];
+    const isDropdownRead = (url: URL) =>
+      ids
+        .slice(1, 4)
+        .some(
+          (id) =>
+            url.pathname === `/api/sessions/${id}/snapshot` ||
+            (url.pathname === "/api/usage" && url.searchParams.get("sessionId") === id),
+        );
+    await page.route(isDropdownRead, async (route) => {
+      dropdownReads.push(route.request().url());
+      await route.abort();
+    });
     await trigger.focus();
+    await page.evaluate(() => {
+      let start = 0;
+      document.addEventListener(
+        "keydown",
+        () => {
+          start = performance.now();
+        },
+        { capture: true, once: true },
+      );
+      const observer = new MutationObserver(() => {
+        const rows = [...document.querySelectorAll(".working-session-metrics")];
+        if (rows.length !== 3) return;
+        observer.disconnect();
+        document.documentElement.dataset.firstMetrics = JSON.stringify(
+          rows.map((row) => row.textContent),
+        );
+        document.documentElement.dataset.metricsRenderMs = String(performance.now() - start);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Working sessions" });
     await dialog.waitFor();
     for (const number of [2, 3, 4])
       await dialog.getByRole("button", { name: new RegExp(`Chat ${number}`) }).waitFor();
     assert.equal(await dialog.getByRole("button").count(), 3);
-    await page.waitForFunction(() => {
-      const metrics = [...document.querySelectorAll(".working-session-metrics")];
-      return (
-        metrics.length === 3 && metrics.every((element) => element.textContent?.includes("$1.23"))
-      );
-    });
-    assert.ok(ids.slice(1, 4).every((id) => view.usageReads.includes(id)));
-    assert.match(await dialog.innerText(), /\$1\.23/);
+    const firstRender = await page.locator("html").getAttribute("data-first-metrics");
+    assert.ok(firstRender);
+    assert.deepEqual(
+      JSON.parse(firstRender),
+      Array.from({ length: 3 }, () => "1m$1.232k/100k"),
+    );
+    const duration = Number(await page.locator("html").getAttribute("data-metrics-render-ms"));
+    t.diagnostic(
+      `Three warm rows contained all values on first render (${duration.toFixed(1)} ms from keydown); metrics reads were blocked.`,
+    );
+    host.pushMetrics(ids[2]!, 2.34);
+    await dialog
+      .getByRole("button", { name: /Chat 3/ })
+      .getByText("$2.34", { exact: true })
+      .waitFor();
+    assert.deepEqual(dropdownReads, []);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await trigger.evaluate((element) => element === document.activeElement), true);
 
     await trigger.press("Enter");
     await dialog.getByRole("button", { name: /Chat 2/ }).waitFor();
+    assert.match(await dialog.innerText(), /\$2\.34/);
+    assert.deepEqual(dropdownReads, []);
+    await page.unroute(isDropdownRead);
     await page.keyboard.press("ArrowDown");
     assert.equal(
       await dialog
@@ -328,9 +413,17 @@ void test(
     assert.equal(await tab(page, ids[2]!).getAttribute("aria-selected"), "true");
     host.status(readingId, "idle");
     await tab(page, readingId).waitFor();
-    await tab(page, readingId).click();
-    await draft(page).focus();
+    host.holdMetrics(ids[2]!);
+    await Promise.all([tab(page, readingId).click(), waitForRegistration(page, readingId)]);
     await tab(page, ids[2]!).waitFor({ state: "detached" });
+    await trigger.press("Enter");
+    await dialog.waitFor();
+    const pendingRow = dialog.getByRole("button", { name: /Chat 3/ });
+    assert.equal(await pendingRow.count(), 0, "deselected busy tab waits for its new seed");
+    host.pushMetrics(ids[2]!, 3.45);
+    await pendingRow.getByText("$3.45", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await draft(page).focus();
 
     host.status(ids[1]!, "idle");
     host.status(ids[2]!, "waiting", true);

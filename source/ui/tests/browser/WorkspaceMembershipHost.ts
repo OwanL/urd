@@ -24,7 +24,7 @@ class View {
   connections = 0;
   open: string[] = [];
   listReads = 0;
-  usageReads: string[] = [];
+  metrics: string[] = [];
   holdConnection = false;
   rejectFirstList = false;
   listGate: { started: () => void; released: Promise<void> } | null = null;
@@ -79,6 +79,7 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
   const releaseOnCleanup = new Set<() => void>();
   const closed: string[] = [];
   const statuses = new Map<string, { status: string; question: boolean }>();
+  const heldMetrics = new Set<string>();
   let version = 0;
   let revision = 0;
   let pinned: string | null = null;
@@ -136,26 +137,22 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       return;
     }
     if (path === `/api/events/${boot}-${view.connections}` && request.method === "POST") {
-      const { open, watched } = (await json(request)) as { open: string[]; watched: string[] };
+      const {
+        open,
+        watched,
+        metrics = [],
+      } = (await json(request)) as {
+        open: string[];
+        watched: string[];
+        metrics?: string[];
+      };
       if (open.length > registrationLimit) {
         response.writeHead(400).end();
         return;
       }
       view.open = open;
-      for (const session of open) {
-        view.stream?.write(
-          sse("status", {
-            session,
-            boot,
-            version: ++version,
-            status: sessions.has(session)
-              ? (statuses.get(session)?.status ?? "idle")
-              : "unavailable",
-            hasPendingUserQuestion: statuses.get(session)?.question ?? false,
-            title: title(session),
-          }),
-        );
-      }
+      view.metrics = metrics;
+      for (const session of open) writeStatus(view, session);
       for (const session of watched)
         view.stream?.write(sse("change", { session, boot, version: ++version }));
       response.writeHead(204).end();
@@ -194,8 +191,6 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       return sendJson(response, { now: new Date().toISOString(), sessions: [] });
     if (path === "/api/preferences") return sendJson(response, null);
     if (path === "/api/usage") {
-      if (url.searchParams.get("detail") === "false")
-        view.usageReads.push(url.searchParams.get("sessionId") ?? "");
       return sendJson(response, {
         totals: {
           costUsd: 1.23,
@@ -252,6 +247,54 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     response.writeHead(404).end();
   }
 
+  function writeStatus(view: View, session: string) {
+    const activity = statuses.get(session);
+    const status = sessions.has(session) ? (activity?.status ?? "idle") : "unavailable";
+    const question = activity?.question ?? false;
+    const metrics =
+      !question &&
+      !heldMetrics.has(session) &&
+      view.metrics.includes(session) &&
+      ["running", "waiting", "compacting"].includes(status)
+        ? metricsFrame(session, 1.23)
+        : "";
+    view.stream?.write(
+      sse("status", {
+        session,
+        boot,
+        version: ++version,
+        status,
+        hasPendingUserQuestion: question,
+        title: title(session),
+      }) + metrics,
+    );
+  }
+
+  function metricsFrame(session: string, costUsd: number) {
+    return sse("session-metrics", {
+      session,
+      boot,
+      metrics: {
+        admissionFenced: false,
+        workingTime: { completedMilliseconds: 60_000, startedAt: null, hasUnknownDuration: false },
+        contextUsage: { usedTokens: 2_000, source: "measured" },
+        contextWindow: 100_000,
+      },
+      usage: {
+        totals: {
+          costUsd,
+          requests: 1,
+          estimatedRequests: 0,
+          unknownRequests: 0,
+          activeRequests: 0,
+        },
+        totalsComplete: true,
+      },
+      snapshotFailed: false,
+      usageFailed: false,
+    });
+  }
+
   function emit(view: View, events: Invalidation[]) {
     view.stream?.write(events.map((event) => sse(event)).join(""));
   }
@@ -261,24 +304,21 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     closed,
     status(id: string, status: string, question = false) {
       statuses.set(id, { status, question });
+      for (const view of views.values()) if (view.open.includes(id)) writeStatus(view, id);
+    },
+    holdMetrics(id: string) {
+      heldMetrics.add(id);
+    },
+    pushMetrics(id: string, costUsd: number) {
+      heldMetrics.delete(id);
       for (const view of views.values())
-        if (view.open.includes(id))
-          view.stream?.write(
-            sse("status", {
-              session: id,
-              boot,
-              version: ++version,
-              status,
-              title: title(id),
-              hasPendingUserQuestion: question,
-            }),
-          );
+        if (view.metrics.includes(id)) view.stream?.write(metricsFrame(id, costUsd));
     },
     disconnect(view: View) {
       view.holdConnection = true;
       view.stream?.end();
     },
-    pin(id: string) {
+    pin(id: string | null) {
       pinned = id;
       revision++;
       for (const view of views.values()) emit(view, ["workspace-tabs-changed"]);

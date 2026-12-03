@@ -5,6 +5,7 @@ export async function postSessionEventRegistration(
   open: string[],
   watched: string[],
   signal: AbortSignal,
+  metrics: string[] = [],
 ): Promise<void> {
   const response = await fetch(new URL(`/api/events/${encodeURIComponent(streamId)}`, origin), {
     method: "POST",
@@ -12,7 +13,7 @@ export async function postSessionEventRegistration(
       "X-Urd-Client": "browser",
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ open, watched }),
+    body: JSON.stringify({ open, watched, ...(metrics.length ? { metrics } : {}) }),
     cache: "no-store",
     credentials: "omit",
     redirect: "error",

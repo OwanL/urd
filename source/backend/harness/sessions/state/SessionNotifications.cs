@@ -26,13 +26,13 @@ internal sealed class SessionNotifications(Guid sessionId) {
   private IReadOnlyList<SessionPause> currentPauses = [];
 
   internal IDisposable Subscribe(Action<SessionChange> observer, bool watched, string status, string? title,
-      bool pendingUserQuestion, IReadOnlyList<SessionPause> pauses) {
+      bool pendingUserQuestion, IReadOnlyList<SessionPause> pauses, bool snapshotHints = false) {
     currentStatus = status;
     currentTitle = title;
     currentPauses = pauses;
     hasPendingUserQuestion = pendingUserQuestion;
     long observerId = Interlocked.Increment(ref nextObserverId);
-    var subscription = new SessionObserver(observer, watched, () => observers.TryRemove(observerId, out _));
+    var subscription = new SessionObserver(observer, watched, snapshotHints, () => observers.TryRemove(observerId, out _));
     lock (ToolDraftGate) {
       observers.TryAdd(observerId, subscription);
       subscription.Notify(new SessionChange(sessionId, version, status, title, HasPendingUserQuestion: pendingUserQuestion, Pauses: pauses.Count == 0 ? null : pauses));
@@ -48,7 +48,7 @@ internal sealed class SessionNotifications(Guid sessionId) {
   }
 
   internal IDisposable SubscribeClosed(Action<SessionChange> observer) {
-    var subscription = new SessionObserver(observer, watched: false, () => { });
+    var subscription = new SessionObserver(observer, watched: false, snapshotHints: false, () => { });
     subscription.Notify(new SessionChange(sessionId, version, "unavailable"));
     subscription.Dispose();
     return subscription;
@@ -130,7 +130,8 @@ internal sealed class SessionNotifications(Guid sessionId) {
       questionsVersion = version;
     if (transcriptRemoved)
       transcriptRemovalVersion = version;
-    if (tailExtent is null || metadataChanged || questionsChanged) {
+    bool snapshotChanged = tailExtent is null || metadataChanged || questionsChanged;
+    if (snapshotChanged) {
       structureVersion = version;
       snapshotVersion = version;
     }
@@ -145,7 +146,7 @@ internal sealed class SessionNotifications(Guid sessionId) {
     foreach (SessionObserver observer in observers.Values) {
       if (metadataChanged)
         observer.Notify(new SessionChange(sessionId, version, status, currentTitle, HasPendingUserQuestion: pendingUserQuestion, Pauses: pauses.Count == 0 ? null : pauses));
-      if (observer.Watched)
+      if (observer.Watched || (observer.SnapshotHints && snapshotChanged))
         observer.Notify(change ??= ReadChange(tailExtent));
     }
   }
@@ -157,7 +158,7 @@ internal sealed class SessionNotifications(Guid sessionId) {
     snapshotVersion = version;
     SessionChange? change = null;
     foreach (SessionObserver observer in observers.Values) {
-      if (observer.Watched)
+      if (observer.Watched || observer.SnapshotHints)
         observer.Notify(change ??= ReadChange(latestTailExtent));
     }
   }

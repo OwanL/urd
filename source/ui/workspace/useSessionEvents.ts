@@ -5,10 +5,12 @@ import {
   type SessionChangeDetails,
 } from "../sessions/SessionEvents.ts";
 import { ToolDraftStore } from "../sessions/ToolDrafts.ts";
+import { WorkingSessionMetricsStore } from "./WorkingSessionMetricsStore.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
 import { applySessionTitle } from "./WorkspaceState.ts";
 import {
   emptySessionActivity,
+  isBusySessionStatus,
   pendingQuestionStatus,
   recordSessionStatus,
   resetSessionTransitionStatuses,
@@ -16,6 +18,7 @@ import {
 } from "./SessionActivity.ts";
 
 const maxObservedSessions = 128;
+const noMetricsCandidates: readonly string[] = [];
 type SessionConnectionState = "connecting" | "connected" | "disconnected" | "paused";
 
 // Page lifetime owns the stream; mounted conversations only consume handshakes.
@@ -30,11 +33,13 @@ export function useSessionEvents(
   playAttention: (kind: AttentionKind) => void,
   refreshWorkspaceTabs?: () => void,
   membership?: { refresh(): void; pause(): void },
+  metricsCandidates: readonly string[] = noMetricsCandidates,
 ) {
   const [notices, setNotices] = useState<Record<string, SessionChangeDetails & { notice: string }>>(
     {},
   );
   const [draftStore] = useState(() => new ToolDraftStore());
+  const [metricsStore] = useState(() => new WorkingSessionMetricsStore());
   const [browserRefresh, setBrowserRefresh] = useState<Record<string, number>>({});
   const [activity, setActivity] = useState(emptySessionActivity);
   const [provisioning, setProvisioning] = useState<string | null>(null);
@@ -51,8 +56,8 @@ export function useSessionEvents(
         : [...new Set([...(active ? [active] : []), ...open])].slice(0, maxObservedSessions),
     [open, active],
   );
-  const desired = useRef({ open: observed, active });
-  desired.current = { open: observed, active };
+  const desired = useRef({ open: observed, active, metricsCandidates });
+  desired.current = { open: observed, active, metricsCandidates };
   const [watched, setWatched] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,6 +89,7 @@ export function useSessionEvents(
       setStreamId(null);
       setActivity(resetSessionTransitionStatuses);
       setNotices({});
+      metricsStore.clear();
     }
     const events = new SessionEvents(new URL(window.location.href), {
       connected(boot, nextStreamId) {
@@ -97,6 +103,7 @@ export function useSessionEvents(
         setNotices((previous) => ({ ...previous, [session]: { notice, ...details } }));
       },
       status(session, status, title, hasPendingUserQuestion) {
+        if (!isBusySessionStatus(status) || hasPendingUserQuestion) metricsStore.delete(session);
         if (status === "unavailable") {
           if (desired.current.active === session) draftStore.clear();
           forget([session]);
@@ -116,6 +123,9 @@ export function useSessionEvents(
         const state = access.read();
         const titled = applySessionTitle(state, session, title);
         if (titled !== state) access.save(titled);
+      },
+      metrics(session, value) {
+        if (visible && !isClosed(session)) metricsStore.set(session, value);
       },
       sessionsChanged() {
         if (visible) membership?.refresh();
@@ -155,9 +165,13 @@ export function useSessionEvents(
       },
     });
     function updateRegistration() {
-      const { open, active } = desired.current;
+      const { open, active, metricsCandidates } = desired.current;
+      const candidates = visible
+        ? metricsCandidates.filter((id) => open.includes(id) && id !== active)
+        : [];
+      metricsStore.retain(new Set(candidates));
       // Keep only the host-wide stream when hidden. No tab or transcript subscriptions.
-      events.update(visible ? open : [], visible && active ? [active] : []);
+      events.update(visible ? open : [], visible && active ? [active] : [], candidates);
     }
     refreshRegistration.current = updateRegistration;
     function activate() {
@@ -208,6 +222,7 @@ export function useSessionEvents(
       streamStarted = false;
       events.stop();
       draftStore.disconnect();
+      metricsStore.clear();
       setConnectionState("disconnected");
       setStreamId(null);
       refreshRegistration.current = () => {};
@@ -227,6 +242,7 @@ export function useSessionEvents(
     ready,
     refreshSnoozed,
     draftStore,
+    metricsStore,
     playAttention,
     refreshWorkspaceTabs,
   ]);
@@ -239,11 +255,12 @@ export function useSessionEvents(
     draftStore.watch(active && open.includes(active) ? active : null);
     setActivity((previous) => retainOpenSessionActivity(previous, open, observed, active));
     refreshRegistration.current();
-  }, [observed, active, watched, open, draftStore]);
+  }, [observed, active, watched, open, draftStore, metricsCandidates]);
   const connected = connectionState === "connected";
   const observedSessions = new Set(observed);
   return {
     draftStore,
+    metricsStore,
     connected,
     connectionState,
     streamId,

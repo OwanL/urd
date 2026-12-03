@@ -188,6 +188,13 @@ export function Workspace({
     ],
   );
   const playAttentionSound = useAttentionSounds(preferences.ui.attentionSounds);
+  const metricsCandidates = useMemo(
+    () =>
+      layout !== null && !tabView?.readFailed
+        ? openTabs.filter((id) => id !== activeId && !pinnedTabs.has(id))
+        : noTabs,
+    [layout, tabView?.readFailed, openTabs, activeId, pinnedTabs],
+  );
   const events = useSessionEvents(
     workspace.access,
     navigation.forget,
@@ -199,6 +206,7 @@ export function Workspace({
     playAttentionSound,
     tabSync.refresh,
     navigation.membership,
+    metricsCandidates,
   );
   const { visibleTabs, workingTabs } = projectWorkspaceTabs(
     openTabs,
@@ -306,6 +314,7 @@ export function Workspace({
             closing: commandState.closing.has(id),
           }))}
           workingTabs={workingTabs.map((id) => ({ id, title: chats[id]?.title ?? "Chat" }))}
+          metricsStore={events.metricsStore}
           activeId={activeId}
           unread={events.unread}
           onOpen={(id) => inspect(id, [])}

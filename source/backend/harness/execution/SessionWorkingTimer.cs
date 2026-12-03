@@ -136,6 +136,14 @@ internal sealed class SessionWorkingTimer(TimeProvider clock, Action? hintChange
     }
   }
 
+  internal SessionMetricsTime OverlayMetrics(SessionMetricsTime saved) {
+    lock (gate)
+      return saved with {
+        CompletedMilliseconds = saved.CompletedMilliseconds + completedMilliseconds,
+        StartedAt = current is null ? null : startedAt
+      };
+  }
+
   internal SessionWorkingTime Overlay(SessionWorkingTime? saved) {
     lock (gate) {
       SessionWorkingTimeActive? active = current is { } bucket

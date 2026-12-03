@@ -1,5 +1,6 @@
 import { useMemo } from "preact/hooks";
 import type { UsageRange } from "./Usage.ts";
+import type { SessionMetricsValue } from "../sessions/SessionMetrics.ts";
 import { UsageClient } from "./UsageClient.ts";
 import { UsageDetails } from "./UsageDetails.tsx";
 import { HoverPopover } from "../controls/HoverPopover.tsx";
@@ -14,6 +15,7 @@ export function UsageControl({
   active = true,
   busy = false,
   refreshKey = 0,
+  pushed,
   class: className,
 }: {
   label: string;
@@ -22,23 +24,22 @@ export function UsageControl({
   active?: boolean;
   busy?: boolean;
   refreshKey?: number | string;
+  pushed?: SessionMetricsValue | null | undefined;
   class?: string;
 }) {
   const client = useMemo(() => new UsageClient(new URL(window.location.href)), []);
   const state = useUsageSummary({
     client,
-    enabled: active,
+    enabled: active && pushed === undefined,
     pollMilliseconds: busy ? 1_000 : 15_000,
     refreshKey,
     ...(sessionId ? { sessionId } : { range: range ?? "day" }),
     detail: false,
   });
-  const value = state.summary
-    ? formatSummaryCost(state.summary)
-    : state.stale
-      ? "Unavailable"
-      : "…";
-  const staleLabel = state.stale ? (state.summary ? ", stale" : ", unavailable") : "";
+  const summary = pushed === undefined ? state.summary : pushed?.usage;
+  const stale = pushed === undefined ? state.stale : pushed?.usageFailed;
+  const value = summary ? formatSummaryCost(summary) : stale ? "Unavailable" : "…";
+  const staleLabel = stale ? (summary ? ", stale" : ", unavailable") : "";
   const scope = sessionId ? "Session" : label;
   return (
     <HoverPopover
@@ -56,7 +57,7 @@ export function UsageControl({
       }
     >
       <span class="usage-control-value">{value}</span>
-      {state.stale && (
+      {stale && (
         <span class="usage-stale-mark" aria-hidden="true">
           · stale
         </span>

@@ -2,6 +2,7 @@ import { Tooltip } from "../../controls/Tooltip.tsx";
 import { UsageControl } from "../../usage/UsageControl.tsx";
 import type { SessionContextUsage, SessionWorkingTime } from "../../sessions/SessionSnapshot.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
+import type { SessionMetricsValue } from "../../sessions/SessionMetrics.ts";
 import { formatTokenCount } from "../TokenCountFormatting.ts";
 import type { PromptCacheState } from "./usePromptCache.ts";
 import { PromptCacheDetails } from "./PromptCacheDetails.tsx";
@@ -20,6 +21,7 @@ interface SessionIndicatorsProps {
   usageActive: boolean;
   usageBusy: boolean;
   usageRefresh: number | string;
+  pushedUsage?: SessionMetricsValue | null | undefined;
   promptCache: PromptCacheState;
   compaction?: {
     canCompact: boolean;
@@ -43,6 +45,7 @@ export function SessionIndicators({
   usageActive,
   usageBusy,
   usageRefresh,
+  pushedUsage,
   promptCache,
   compaction,
 }: SessionIndicatorsProps) {
@@ -119,6 +122,7 @@ export function SessionIndicators({
           active={usageActive}
           busy={usageBusy}
           refreshKey={usageRefresh}
+          pushed={pushedUsage}
           class="session-usage-control"
         />
       </div>

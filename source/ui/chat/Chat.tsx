@@ -48,6 +48,14 @@ import {
 import { useImageUploads } from "./user-images/useImageUploads.ts";
 import { UserQuestions } from "./ask-user/UserQuestions.tsx";
 import { BrowserViewer } from "./browser/BrowserViewer.tsx";
+import { useProjectedTranscript } from "../sessions/transcript/useProjectedTranscript.ts";
+import type {
+  ProjectedTranscriptPosition,
+  ProjectedTranscriptTarget,
+  ProjectedTranscriptWindow,
+} from "../sessions/transcript/ProjectedTranscriptProtocol.ts";
+import type { ProjectedTranscriptMode } from "../workspace/ProjectedTranscriptMode.ts";
+import type { TranscriptEntryDescriptor } from "../sessions/transcript/Messages.ts";
 import "./chat.css";
 
 interface ChatProps {
@@ -59,6 +67,11 @@ interface ChatProps {
   pasteEnabled: boolean;
   onUploadsPendingChange(id: string, pending: boolean): void;
   transcript?: TranscriptDisplay | undefined;
+  projected?: ProjectedTranscriptMode | undefined;
+  staging?: boolean;
+  transcriptPaused?: boolean;
+  onTranscriptReady?(sessionId: string): void;
+  onProjectedSend?(sessionId: string): void;
   streamId?: string | null;
   chat: ChatState;
   defaultSelection: LlmSelection | null;
@@ -106,6 +119,11 @@ export function Chat({
   pasteEnabled,
   onUploadsPendingChange,
   transcript,
+  projected,
+  staging = false,
+  transcriptPaused = false,
+  onTranscriptReady,
+  onProjectedSend,
   streamId = null,
   chat,
   defaultSelection,
@@ -123,8 +141,8 @@ export function Chat({
   canPersist,
   refresh,
   browserRefresh,
-  notice,
-  snapshotNotice = notice,
+  notice: legacyNotice,
+  snapshotNotice = legacyNotice,
   transcriptRemoval,
   questionsNotice,
   tailExtent,
@@ -152,13 +170,10 @@ export function Chat({
       commands.observeSnapshot(snapshot, knownWhenRead, readOrder),
     [commands],
   );
-  const {
-    snapshot,
-    history,
-    error: readError,
-    visible,
-    acceptSnapshot,
-  } = useSessionSnapshot(
+  const live = useProjectedTranscript(projected?.sync, sessionId);
+  const incoming = live?.staging ?? live?.ready ?? null;
+  const notice = projected ? (live?.ready?.snapshotNotice ?? null) : legacyNotice;
+  const legacy = useSessionSnapshot(
     client,
     sessionId,
     refresh,
@@ -166,9 +181,62 @@ export function Chat({
     chat.pending?.status === "sending",
     observeSnapshot,
     snapshotNotice,
-    active && ready,
+    active && ready && !projected,
     transcript === undefined,
   );
+  const snapshot = projected
+    ? (live?.ready?.snapshot ?? (staging ? incoming?.snapshot : null) ?? null)
+    : legacy.snapshot;
+  const { history } = legacy;
+  const readError = projected ? null : legacy.error;
+  const visible = projected ? !transcriptPaused : legacy.visible;
+  const questionCursor = live?.ready?.questionsNotice ?? questionsNotice;
+  const refreshSession = () => {
+    onRefresh();
+    projected?.sync.retry(sessionId);
+  };
+  const acceptSnapshot = projected ? () => projected.sync.retry(sessionId) : legacy.acceptSnapshot;
+  const observed = live?.current ? live.ready : null;
+  const appliedSnapshot = observed?.snapshot;
+  const appliedSnapshotOrder = observed?.snapshotOrder;
+  useLayoutEffect(() => {
+    if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
+  }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
+  const projectedApplied = useCallback(
+    (window: ProjectedTranscriptWindow) => {
+      if (!projected) return;
+      projected.sync.apply(sessionId, window);
+      if (projected.sync.read(sessionId).ready?.window === window) onTranscriptReady?.(sessionId);
+    },
+    [projected, sessionId, onTranscriptReady],
+  );
+  const seekProjected = useCallback(
+    (target: ProjectedTranscriptTarget) => {
+      projected?.sync.seek(sessionId, target);
+    },
+    [projected, sessionId],
+  );
+  const saveProjectedPosition = useCallback(
+    (next: ProjectedTranscriptPosition) => {
+      projected?.sync.setPosition(sessionId, next);
+    },
+    [projected, sessionId],
+  );
+  const [localSubmission, setLocalSubmission] = useState<string | null>(null);
+  const placed =
+    localSubmission !== null &&
+    (live?.ready?.placedInputIds.includes(localSubmission) ||
+      live?.ready?.window?.rows.some(
+        ({ entry }) => entry.entry.kind === "user" && entry.entry.entryId === localSubmission,
+      ));
+  useLayoutEffect(() => {
+    if (placed || (chat.error && !chat.pending)) setLocalSubmission(null);
+  }, [placed, chat.error, chat.pending]);
+  const acknowledged =
+    localSubmission !== null &&
+    !placed &&
+    !chat.error &&
+    !snapshot?.pendingInputs.some((input) => input.submissionId === localSubmission);
   const [browserRequest, setBrowserRequest] = useState<{
     ownerId: string;
     sequence: number;
@@ -370,120 +438,159 @@ export function Chat({
     if (!state.selectionLocked) selectModel(sessionId, next);
   }
 
+  const renderPrepass = () =>
+    snapshot?.pendingInputs.some((input) => input.isClaimed) || pendingResponse
+      ? (entries: readonly TranscriptEntryDescriptor[]) => (
+          <>
+            <PendingInputQueue
+              placement="preparing"
+              client={client}
+              sessionId={sessionId}
+              snapshot={snapshot}
+              commands={commands}
+              ready={ready}
+            />
+            {snapshot && pendingResponse && (
+              <PendingResponseStatus
+                header={pendingResponse.header}
+                preparation={unanchoredPrepass(
+                  pendingResponse.preparation,
+                  entries,
+                  snapshot.historyRevision,
+                )}
+                context={statusContext}
+                historyRevision={snapshot.historyRevision}
+              />
+            )}
+          </>
+        )
+      : undefined;
+  const renderEmptyState = () =>
+    unavailable ? (
+      <p>Session unavailable on this server.</p>
+    ) : (showWorkingDirectory || workingDirectoryLocked) && snapshot ? (
+      <EmptyChatOverview
+        client={client}
+        sessionId={sessionId}
+        snapshot={snapshot}
+        preferences={preferences}
+        ready={ready}
+        onGateChange={updateWorkingDirectoryGate}
+        onSnapshot={acceptSnapshot}
+        onRefresh={projected ? refreshSession : onRefresh}
+        active={active}
+        visible={visible}
+        refresh={refresh}
+      />
+    ) : null;
+  const renderPendingStatus = () => (
+    <>
+      <PendingInputQueue
+        placement="queued"
+        client={client}
+        sessionId={sessionId}
+        snapshot={snapshot}
+        commands={commands}
+        ready={ready}
+      />
+      <ChatStatusDisplay
+        error={error}
+        workingDirectoryNotice={workingDirectoryNotice}
+        showWorkingDirectory={showWorkingDirectory}
+        workingDirectoryLocked={workingDirectoryLocked}
+        readError={readError}
+        onRefresh={projected ? refreshSession : onRefresh}
+        provisioning={provisioning}
+        state={state}
+        settlementError={snapshot?.lastSettlement?.error}
+        providerWait={providerWait}
+        pauses={paused ? (snapshot?.pauses ?? []) : []}
+        canResume={state.canContinue && !workingDirectoryLocked && !executionSettingsSaving}
+        onStopPaused={stopPaused}
+        rateLimitRetryTime={
+          retrying ? rateLimitRetryTime(state.executionStatus, snapshot?.rateLimitRetryAt) : null
+        }
+        continuationStatus={chat.pendingContinuation?.status ?? null}
+        editStatus={
+          chat.messageEdit?.submission
+            ? { status: chat.messageEdit.status, error: chat.messageEdit.error }
+            : null
+        }
+        checking={checking}
+        checkingContinuation={checkingContinuation}
+        canPersist={canPersist}
+        executionSettingsSaving={executionSettingsSaving}
+        onCheckReceipt={() => void commands.checkReceipt(sessionId)}
+        onRetrySubmission={() => void commands.retryOriginalSubmission(sessionId)}
+        onCheckContinuation={() => void commands.checkContinuationReceipt(sessionId)}
+        onRetryContinuation={() => void commands.retryOriginalContinuation(sessionId)}
+        onCheckEdit={() => void messageEditing.reconcile(sessionId)}
+        onRetryEdit={() => void messageEditing.reconcile(sessionId, true)}
+      />
+    </>
+  );
+
   const renderChat = (browserLauncher: ComponentChildren) => (
     <>
       <MessageEditingContext.Provider value={editingContext}>
-        <Transcript
-          client={client}
-          display={transcript}
-          streamId={streamId}
-          history={history}
-          historyRevision={snapshot?.historyRevision ?? null}
-          waitingForSnapshot={visible && !snapshot && !readError}
-          notice={notice}
-          transcriptRemoval={transcriptRemoval}
-          tailExtent={tailExtent}
-          draftStore={draftStore}
-          sessionId={sessionId}
-          visible={visible && notice !== null}
-          position={position}
-          onPositionChange={onPositionChange}
-          transcriptPosition={transcriptPosition}
-          onTranscriptPositionChange={onTranscriptPositionChange}
-          onChooseModels={chooseModels}
-          renderPrepass={
-            snapshot?.pendingInputs.some((input) => input.isClaimed) || pendingResponse
-              ? (entries) => (
-                  <>
-                    <PendingInputQueue
-                      placement="preparing"
-                      client={client}
-                      sessionId={sessionId}
-                      snapshot={snapshot}
-                      commands={commands}
-                      ready={ready}
-                    />
-                    {snapshot && pendingResponse && (
-                      <PendingResponseStatus
-                        header={pendingResponse.header}
-                        preparation={unanchoredPrepass(
-                          pendingResponse.preparation,
-                          entries,
-                          snapshot.historyRevision,
-                        )}
-                        context={statusContext}
-                        historyRevision={snapshot.historyRevision}
-                      />
-                    )}
-                  </>
+        {projected && live ? (
+          (active || staging) &&
+          !transcriptPaused && (
+            <projected.Transcript
+              client={client}
+              sessionId={sessionId}
+              window={incoming?.window ?? null}
+              target={incoming?.target ?? { kind: "tail" }}
+              position={live.position}
+              active={active}
+              seekingLatest={live.seekingLatest}
+              drafts={live.ready?.drafts}
+              onSeek={seekProjected}
+              onPositionChange={saveProjectedPosition}
+              onApplied={projectedApplied}
+              responseStatusContext={statusContext}
+              emptyState={renderEmptyState()}
+              renderPrepass={renderPrepass()}
+              notice={
+                active &&
+                live.error && (
+                  <div class="chat-status" role="alert">
+                    {live.error}{" "}
+                    <button type="button" onClick={() => projected.sync.retry(sessionId)}>
+                      Retry
+                    </button>
+                  </div>
                 )
-              : undefined
-          }
-          emptyState={
-            unavailable ? (
-              <p>Session unavailable on this server.</p>
-            ) : (showWorkingDirectory || workingDirectoryLocked) && snapshot ? (
-              <EmptyChatOverview
-                client={client}
-                sessionId={sessionId}
-                snapshot={snapshot}
-                preferences={preferences}
-                ready={ready}
-                onGateChange={updateWorkingDirectoryGate}
-                onSnapshot={acceptSnapshot}
-                onRefresh={onRefresh}
-                active={active}
-                visible={visible}
-                refresh={refresh}
-              />
-            ) : null
-          }
-        >
-          <PendingInputQueue
-            placement="queued"
+              }
+            >
+              {renderPendingStatus()}
+            </projected.Transcript>
+          )
+        ) : (
+          <Transcript
             client={client}
+            display={transcript}
+            streamId={streamId}
+            history={history}
+            historyRevision={snapshot?.historyRevision ?? null}
+            waitingForSnapshot={visible && !snapshot && !readError}
+            notice={notice}
+            transcriptRemoval={transcriptRemoval}
+            tailExtent={tailExtent}
+            draftStore={draftStore}
             sessionId={sessionId}
-            snapshot={snapshot}
-            commands={commands}
-            ready={ready}
-          />
-          <ChatStatusDisplay
-            error={error}
-            workingDirectoryNotice={workingDirectoryNotice}
-            showWorkingDirectory={showWorkingDirectory}
-            workingDirectoryLocked={workingDirectoryLocked}
-            readError={readError}
-            onRefresh={onRefresh}
-            provisioning={provisioning}
-            state={state}
-            settlementError={snapshot?.lastSettlement?.error}
-            providerWait={providerWait}
-            pauses={paused ? (snapshot?.pauses ?? []) : []}
-            canResume={state.canContinue && !workingDirectoryLocked && !executionSettingsSaving}
-            onStopPaused={stopPaused}
-            rateLimitRetryTime={
-              retrying
-                ? rateLimitRetryTime(state.executionStatus, snapshot?.rateLimitRetryAt)
-                : null
-            }
-            continuationStatus={chat.pendingContinuation?.status ?? null}
-            editStatus={
-              chat.messageEdit?.submission
-                ? { status: chat.messageEdit.status, error: chat.messageEdit.error }
-                : null
-            }
-            checking={checking}
-            checkingContinuation={checkingContinuation}
-            canPersist={canPersist}
-            executionSettingsSaving={executionSettingsSaving}
-            onCheckReceipt={() => void commands.checkReceipt(sessionId)}
-            onRetrySubmission={() => void commands.retryOriginalSubmission(sessionId)}
-            onCheckContinuation={() => void commands.checkContinuationReceipt(sessionId)}
-            onRetryContinuation={() => void commands.retryOriginalContinuation(sessionId)}
-            onCheckEdit={() => void messageEditing.reconcile(sessionId)}
-            onRetryEdit={() => void messageEditing.reconcile(sessionId, true)}
-          />
-        </Transcript>
+            visible={visible && notice !== null}
+            position={position}
+            onPositionChange={onPositionChange}
+            transcriptPosition={transcriptPosition}
+            onTranscriptPositionChange={onTranscriptPositionChange}
+            onChooseModels={chooseModels}
+            renderPrepass={renderPrepass()}
+            emptyState={renderEmptyState()}
+          >
+            {renderPendingStatus()}
+          </Transcript>
+        )}
       </MessageEditingContext.Provider>
       {chat.messageEdit &&
         snapshot &&
@@ -500,7 +607,7 @@ export function Chat({
           client={client}
           sessionId={sessionId}
           connected={ready}
-          notice={questionsNotice}
+          notice={questionCursor}
           browserOwners={browserOwners}
           panelRef={questionPanel}
           onQuestionAvailability={setHasQuestion}
@@ -542,7 +649,12 @@ export function Chat({
               status: currentCompactionStatus,
               message: compaction && "message" in compaction ? compaction.message : null,
               unavailableReason: snapshot?.compactionUnavailableReason ?? null,
-              onCheck: compaction?.phase === "uncertain" && ready ? onRefresh : undefined,
+              onCheck:
+                compaction?.phase === "uncertain" && ready
+                  ? projected
+                    ? refreshSession
+                    : onRefresh
+                  : undefined,
               onCancel:
                 ready && snapshot && !(compaction?.phase === "observing" && compaction.cancelling)
                   ? () => void commands.cancelCompaction(sessionId, snapshot)
@@ -560,10 +672,20 @@ export function Chat({
             usageActive={active && visible}
             usageBusy={usageBusy}
             usageRefresh={usageRefresh}
+            pushedUsage={projected ? (live?.ready?.metrics ?? null) : undefined}
             promptCache={promptCache}
           />
         }
         text={chat.draft}
+        submissionNotice={
+          projected
+            ? acknowledged && chat.pending?.status !== "uncertain"
+              ? chat.pending
+                ? "Sending…"
+                : "Input accepted"
+              : null
+            : undefined
+        }
         hasImages={hasComposerImages}
         imagePreviews={
           <DraftImagePreviews
@@ -630,7 +752,20 @@ export function Chat({
             !composerUploads.pending() &&
             snapshot
           )
-            void commands.send(sessionId, snapshot, state.active, state.canSend, defaultSelection);
+            void commands.send(
+              sessionId,
+              snapshot,
+              state.active,
+              state.canSend,
+              defaultSelection,
+              projected
+                ? (submissionId) => {
+                    setLocalSubmission(submissionId);
+                    projected.sync.seek(sessionId, { kind: "tail" });
+                    onProjectedSend?.(sessionId);
+                  }
+                : undefined,
+            );
         }}
         onContinue={() => {
           if (!workingDirectoryGate.current && !composerUploads.pending() && snapshot)
@@ -651,9 +786,10 @@ export function Chat({
     <section
       ref={panel}
       id={active ? "chat-view" : undefined}
-      hidden={!active}
+      hidden={!active && !staging}
+      inert={staging}
       data-chat-session={sessionId}
-      class="chat-view"
+      class={staging ? "chat-view projected-chat-candidate" : "chat-view"}
       role="tabpanel"
       aria-labelledby={`tab-${sessionId}`}
     >

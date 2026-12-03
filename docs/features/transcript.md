@@ -11,6 +11,16 @@ durable-data baseline: supported upgrades run on startup, preserve recoverabilit
 failure and never reset data. Browser-persisted UI state is separately versioned and
 incompatible state is discarded rather than migrated.
 
+## Projected transcript preview
+
+Add `?transcript=projected` to the workspace URL to try the ordered transcript stream and
+new renderer on this browser page. Remove the parameter and reload to return to the default
+Markdown workspace. The preview uses the same chats and history; its reading position is
+stored separately in this browser tab.
+
+The preview has not passed cold-open qualification and is not the default. Worked-for
+ranges are shown unfolded; use the default workspace for the existing fold controls.
+
 ## Current composition
 
 The normal application mounts the Markdown workspace and composes the backend Markdown

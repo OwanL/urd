@@ -5,7 +5,7 @@ namespace Urd.Core.Storage;
 
 // Called only after the manager has fenced and joined all work owned by the session.
 internal sealed class SessionClosureStorage(Database database, SessionImageCleanup images) {
-  internal IReadOnlyList<Guid>? DeletePrimary(Guid sessionId, Guid? drainedRun, CancellationToken cancellationToken) => database.RunLocked(() => {
+  internal IReadOnlyList<Guid>? DeletePrimary(Guid sessionId, Guid? drainedRun, CancellationToken cancellationToken) => database.RunWithWriterLock(() => {
     cancellationToken.ThrowIfCancellationRequested();
     var deleted = database.Write(transaction => DeletePrimary(transaction, sessionId, drainedRun, cancellationToken));
     if (deleted is not { } orphaned)

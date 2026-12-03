@@ -100,7 +100,8 @@ internal sealed class CompactionStorage(Database database, ToolResultCodec toolR
     });
   }
 
-  internal void ReserveQueuedOperation(Guid operationId) => database.RunLocked(() => {
+  // Keep queue IDs ordered with durable admission, including release after its commit.
+  internal void ReserveQueuedOperation(Guid operationId) => database.RunWithWriterLock(() => {
     if (reservedQueueIds.Contains(operationId) || database.Scalar<bool>(null, """
         SELECT EXISTS (SELECT 1 FROM execution_runs WHERE run_id = $operation
             UNION ALL SELECT 1 FROM execution_resume_receipts WHERE operation_id = $operation);
@@ -109,12 +110,12 @@ internal sealed class CompactionStorage(Database database, ToolResultCodec toolR
     return reservedQueueIds.Add(operationId);
   });
 
-  internal bool HasQueuedOperationReservation(Guid operationId) => database.RunLocked(() => reservedQueueIds.Contains(operationId));
+  internal bool HasQueuedOperationReservation(Guid operationId) => database.RunWithWriterLock(() => reservedQueueIds.Contains(operationId));
 
-  internal void ReleaseQueuedOperation(Guid operationId) => database.RunLocked(() => reservedQueueIds.Remove(operationId));
+  internal void ReleaseQueuedOperation(Guid operationId) => database.RunWithWriterLock(() => reservedQueueIds.Remove(operationId));
 
   internal (CompactionReceipt Receipt, bool New)? StartQueued(Guid sessionId, ManualCompactionRequest submission) =>
-      database.RunLocked(() => {
+      database.RunWithWriterLock(() => {
         var admission = Start(sessionId, submission, accepting: true, fromQueue: true);
         if (admission is not null)
           reservedQueueIds.Remove(submission.OperationId);
@@ -169,7 +170,7 @@ internal sealed class CompactionStorage(Database database, ToolResultCodec toolR
         """, row => new CompactionReceipt(operationId, (ExecutionOutcome?)row.NullableInt("outcome"), row.NullableString("error")),
           ("$run", operationId), ("$session", sessionId), ("$kind", (int)ExecutionRunKind.Compaction)));
 
-  internal bool HasSavedSummary(Guid runId) => database.RunLocked(() => database.Scalar<bool>(null, """
+  internal bool HasSavedSummary(Guid runId) => database.Read(transaction => database.Scalar<bool>(transaction, """
       SELECT EXISTS (SELECT 1 FROM session_compactions WHERE run_id = $run);
       """, ("$run", runId)));
 

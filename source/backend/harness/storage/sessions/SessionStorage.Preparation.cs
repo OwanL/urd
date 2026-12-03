@@ -13,7 +13,7 @@ internal sealed partial class SessionStorage {
       workingDirectory = requestedDirectory,
       connectionIds = subagentProviders
     }));
-    if (database.RunLocked(() => ComparePreparation(null, sessionId, fingerprint)) is { } retained)
+    if (database.Read(transaction => ComparePreparation(transaction, sessionId, fingerprint)) is { } retained)
       return retained;
 
     // Resolve and validate the filesystem path without holding the SQLite gate.
@@ -29,7 +29,7 @@ internal sealed partial class SessionStorage {
     });
   }
 
-  private SessionPreparationStatus? ComparePreparation(SqliteTransaction? transaction, Guid sessionId, byte[] fingerprint) {
+  private SessionPreparationStatus? ComparePreparation(SqliteTransaction transaction, Guid sessionId, byte[] fingerprint) {
     if (ReadPreparation(transaction, sessionId) is { } retained) {
       SessionPreparationStatus status = retained.Status;
       return status == SessionPreparationStatus.Closed || fingerprint.AsSpan().SequenceEqual(retained.Fingerprint)
@@ -41,12 +41,12 @@ internal sealed partial class SessionStorage {
   }
 
   internal SessionPreparationStatus? ReadPreparation(Guid sessionId) =>
-      database.RunLocked(() => ReadPreparation(null, sessionId)?.Status);
+      database.Read(transaction => ReadPreparation(transaction, sessionId)?.Status);
 
   // An unaccepted preparation has no entry in discovery or the shared tab arrangement.
   internal bool IsPendingPreparation(Guid sessionId) => ReadPreparation(sessionId) == SessionPreparationStatus.Prepared;
 
-  private PreparationEntry? ReadPreparation(SqliteTransaction? transaction, Guid sessionId) =>
+  private PreparationEntry? ReadPreparation(SqliteTransaction transaction, Guid sessionId) =>
       database.QuerySingleOrDefault(transaction, """
         SELECT p.fingerprint, c.session_id IS NOT NULL AS visible
         FROM session_preparations p LEFT JOIN session_creation c ON c.session_id = p.session_id

@@ -8,8 +8,8 @@ namespace Urd.Core.Storage;
 
 // Claims authorized calls before invocation and retains actual results without replay.
 internal sealed class ToolStorage(Database database, ToolResultCodec results) {
-  // Original output is available for inspection regardless of the next model's capabilities.
-  internal ToolOutput? ReadOutput(Guid sessionId, Guid requestId, string callId) => database.RunLocked(() =>
+  // Full inspection loads image files that session closure must not unlink mid-read.
+  internal ToolOutput? ReadOutput(Guid sessionId, Guid requestId, string callId) => database.RunWithWriterLock(() =>
       database.Scalar<string?>(null, """
         SELECT t.result_json FROM execution_tools t JOIN execution_runs r ON r.run_id = t.run_id
         WHERE r.session_id = $session AND t.request_id = $request AND t.call_id = $call;

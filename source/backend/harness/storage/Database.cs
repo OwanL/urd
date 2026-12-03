@@ -3,20 +3,33 @@ using Microsoft.Data.Sqlite;
 
 namespace Urd.Core.Storage;
 
-// Serializes access to the connection and owns transaction lifetimes.
-internal sealed class Database(SqliteConnection connection) : IDisposable {
-  private readonly object gate = new();
+// Owns SQLite transaction lifetimes: one serialized writer and independent WAL snapshots.
+internal sealed class Database : IDisposable {
+  private readonly SqliteConnection writer;
+  private readonly DatabaseReadPool readers;
+  private readonly object writerGate = new();
   private bool disposed;
 
-  internal T Write<T>(Func<SqliteTransaction, T> operation)
-      => RunInTransaction(operation, deferred: false);
+  internal Database(SqliteConnection writer) {
+    this.writer = writer;
+    readers = new(new SqliteConnectionStringBuilder {
+      DataSource = writer.DataSource,
+      Mode = SqliteOpenMode.ReadOnly,
+      Pooling = false,
+      ForeignKeys = true,
+      DefaultTimeout = writer.DefaultTimeout
+    }.ToString());
+  }
 
-  internal T Read<T>(Func<SqliteTransaction, T> operation)
-      => RunInTransaction(operation, deferred: true);
+  internal T Write<T>(Func<SqliteTransaction, T> operation) =>
+      RunWithWriterLock(() => RunInTransaction(writer, operation, deferred: false));
 
-  // Runs the operation under the gate, refusing work after disposal.
-  internal T RunLocked<T>(Func<T> operation) {
-    lock (gate) {
+  internal T Read<T>(Func<SqliteTransaction, T> operation) =>
+      readers.Use(connection => RunInTransaction(connection, operation, deferred: true));
+
+  // Use only for work that must remain ordered with writes, including associated memory or files.
+  internal T RunWithWriterLock<T>(Func<T> operation) {
+    lock (writerGate) {
       ObjectDisposedException.ThrowIf(disposed, this);
       return operation();
     }
@@ -24,6 +37,8 @@ internal sealed class Database(SqliteConnection connection) : IDisposable {
 
   internal SqliteCommand Command(
       SqliteTransaction? transaction, string sql, params (string Name, object? Value)[] parameters) {
+    SqliteConnection connection = transaction is null ? WriterUnderLock()
+        : transaction.Connection ?? throw new InvalidOperationException("The transaction has ended.");
     SqliteCommand command = connection.CreateCommand();
     command.Transaction = transaction;
     command.CommandText = sql;
@@ -63,21 +78,29 @@ internal sealed class Database(SqliteConnection connection) : IDisposable {
   }
 
   public void Dispose() {
-    lock (gate) {
+    lock (writerGate) {
       if (disposed)
         return;
-
-      connection.Dispose();
       disposed = true;
+    }
+
+    try {
+      readers.Dispose();
+    } finally {
+      writer.Dispose();
     }
   }
 
-  private T RunInTransaction<T>(Func<SqliteTransaction, T> operation, bool deferred) {
-    return RunLocked(() => {
-      using SqliteTransaction transaction = connection.BeginTransaction(deferred);
-      T result = operation(transaction);
-      transaction.Commit();
-      return result;
-    });
+  private SqliteConnection WriterUnderLock() {
+    if (!Monitor.IsEntered(writerGate))
+      throw new InvalidOperationException("A command without a transaction requires the writer lock.");
+    return writer;
+  }
+
+  private static T RunInTransaction<T>(SqliteConnection connection, Func<SqliteTransaction, T> operation, bool deferred) {
+    using SqliteTransaction transaction = connection.BeginTransaction(deferred);
+    T result = operation(transaction);
+    transaction.Commit();
+    return result;
   }
 }

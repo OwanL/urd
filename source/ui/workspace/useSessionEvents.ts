@@ -36,6 +36,7 @@ export function useSessionEvents(
   membership?: { refresh(): void; pause(): void },
   metricsCandidates: readonly string[] = noMetricsCandidates,
   onTranscript?: SessionEventCallbacks["transcript"],
+  trackRegistration = false,
 ) {
   const [notices, setNotices] = useState<Record<string, SessionChangeDetails & { notice: string }>>(
     {},
@@ -49,6 +50,10 @@ export function useSessionEvents(
   const [hasConnected, setHasConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [streamId, setStreamId] = useState<string | null>(null);
+  const [registered, setRegistered] = useState<{
+    stream: string;
+    open: ReadonlySet<string>;
+  } | null>(null);
   const refreshRegistration = useRef<() => void>(() => {});
   // Match the server's per-page bound without dropping tabs, drafts or the active view.
   const observed = useMemo(
@@ -89,6 +94,7 @@ export function useSessionEvents(
     }
     function resetView() {
       setStreamId(null);
+      setRegistered(null);
       setActivity(resetSessionTransitionStatuses);
       setNotices({});
       metricsStore.clear();
@@ -98,6 +104,9 @@ export function useSessionEvents(
         draftStore.boot(boot);
         connectedStream = nextStreamId;
         reconnectView();
+      },
+      registered(stream, open) {
+        if (trackRegistration && visible) setRegistered({ stream, open: new Set(open) });
       },
       attention: playAttention,
       change(session, notice, details) {
@@ -256,6 +265,7 @@ export function useSessionEvents(
     playAttention,
     refreshWorkspaceTabs,
     onTranscript,
+    trackRegistration,
   ]);
 
   useEffect(() => {
@@ -275,6 +285,7 @@ export function useSessionEvents(
     connected,
     connectionState,
     streamId,
+    registered: registered?.stream === streamId ? registered.open : null,
     change: watched === active && active ? (notices[active] ?? null) : null,
     browserRefresh,
     provisioning,

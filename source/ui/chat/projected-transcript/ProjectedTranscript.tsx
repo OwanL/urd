@@ -60,6 +60,8 @@ export interface ProjectedTranscriptProps {
   onPositionChange: (position: ProjectedTranscriptPosition) => void;
   onSeek: (target: ProjectedTranscriptTarget) => void;
   onApplied: (window: ProjectedTranscriptWindow) => void;
+  validateViewport?: ((window: ProjectedTranscriptWindow) => boolean) | undefined;
+  onIncomplete?: ((window: ProjectedTranscriptWindow) => void) | undefined;
   emptyState?: ComponentChildren;
   // Seek/read failures must remain visible while reading away from the durable tail.
   notice?: ComponentChildren;
@@ -101,6 +103,8 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     onPositionChange,
     onSeek,
     onApplied,
+    validateViewport,
+    onIncomplete,
   } = props;
   const editing = useContext(MessageEditingContext);
   const pausedEditing = useMemo(
@@ -174,7 +178,8 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       if (staging) setStaging(null);
       return;
     }
-    if (segment === staging?.segment || !visible) return;
+    if (segment === staging?.segment || !visible || validateViewport?.(segment.window) === false)
+      return;
     const preferCanonical =
       target?.kind === "fraction" &&
       (!sameTarget(committed?.target ?? null, target) || sameTarget(seekIntent.current, target));
@@ -218,10 +223,17 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
         range: initialRange(segment, destination),
       });
     });
-  }, [committed, segment, staging, target, visible]);
+  }, [committed, segment, staging, target, visible, validateViewport]);
 
   useLayoutEffect(() => {
-    if (!staging || staging.segment !== segment || !readyToMeasure || !visible) return;
+    if (
+      !staging ||
+      staging.segment !== segment ||
+      !readyToMeasure ||
+      !visible ||
+      validateViewport?.(staging.segment.window) === false
+    )
+      return;
     const node = surfaceNodes.current.get(staging.key);
     if (!node) return;
     if (markedStage.current !== staging.key) {
@@ -288,11 +300,37 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
         setStaging({ ...staging, range: next });
       });
     }
+    if (
+      onIncomplete &&
+      ((destination.index >= 0 && !row) ||
+        (proposed.window.hasBefore &&
+          range.start === 0 &&
+          (destination.tail ? contentHeight + 1 < viewportHeight : point < -1)) ||
+        (!destination.tail &&
+          proposed.window.hasAfter &&
+          range.end === proposed.items.length &&
+          contentHeight + 1 < Math.max(0, point) + viewportHeight))
+    ) {
+      onIncomplete(proposed.window);
+      setStaging(null);
+      return;
+    }
     markTranscript("stage-promote");
     restoreFocus.current = scroll ? focusPoint(scroll) : null;
     setCommitted({ ...staging, destination });
     setStaging(null);
-  }, [staging, segment, readyToMeasure, visible, scroll, layoutVersion, positionChanged, position]);
+  }, [
+    staging,
+    segment,
+    readyToMeasure,
+    visible,
+    scroll,
+    layoutVersion,
+    positionChanged,
+    position,
+    validateViewport,
+    onIncomplete,
+  ]);
 
   const report = useCallback(
     (next: ProjectedTranscriptPosition) => {
@@ -354,6 +392,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   useLayoutEffect(() => {
     if (!committed || !scroll || !visible) return;
     const pending = applied.current !== committed.segment.window;
+    if (pending && validateViewport?.(committed.segment.window) === false) return;
     align(scroll, committed, pending ? committed.destination : undefined);
     if (!pending) return;
     applied.current = committed.segment.window;
@@ -361,6 +400,8 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     const focus = restoreFocus.current;
     restoreFocus.current = null;
     if (focus && active) restoreSurfaceFocus(scroll, focus);
+    // V4 publishes the measured window before reporting new reading intent.
+    if (validateViewport) onApplied(committed.segment.window);
     if (committed.destination.tail && coversTail(committed)) {
       setSeekingTail(false);
       setSlider(null);
@@ -371,13 +412,14 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     }
     markTranscript("viewport-commit");
     if (active) markTranscriptPaint();
-    onApplied(committed.segment.window);
+    if (!validateViewport) onApplied(committed.segment.window);
   }, [
     committed,
     scroll,
     visible,
     active,
     onApplied,
+    validateViewport,
     report,
     position,
     positionChanged,
@@ -638,7 +680,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
                 );
               })}
             </MessageEditingContext.Provider>
-            {!pending && coversTail(surface) && (
+            {(!pending || validateViewport) && coversTail(surface) && (
               <ProjectedTail
                 window={content.window}
                 drafts={props.drafts}

@@ -171,6 +171,20 @@ export interface ProjectedTranscriptWatch {
   readonly timing?: true;
 }
 
+export interface SimpleTranscriptWatch extends Omit<
+  ProjectedTranscriptWatch,
+  "version" | "resume" | "knownBlocks" | "retryExact" | "timing"
+> {
+  readonly version: 4;
+  readonly command: number;
+  readonly retry?: true;
+}
+
+export interface SimpleTranscriptClear {
+  readonly version: 4;
+  readonly command: number;
+}
+
 export type ProjectedTranscriptEventName =
   | "transcriptSnapshot"
   | "transcriptDelta"
@@ -201,6 +215,8 @@ export interface ProjectedTranscriptFrame extends ProjectedTranscriptCursor {
   readonly partCount?: number;
   readonly window?: ProjectedWindowPart | null;
   readonly support?: ProjectedTranscriptSupportManifest;
+  readonly baseSequence?: number;
+  readonly watermark?: string;
   readonly replaceRange?: { readonly start: number; readonly deleteCount: number };
   readonly snapshot?: SessionSnapshot | null;
   readonly snapshotVersion?: number;

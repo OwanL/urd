@@ -1,4 +1,4 @@
-import type { ProjectedTranscriptSync } from "../sessions/transcript/ProjectedTranscriptSync.ts";
+import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import { useProjectedTranscript } from "../sessions/transcript/useProjectedTranscript.ts";
 
 // Observe the pending destination without rerendering the workspace on every projection update.
@@ -7,7 +7,7 @@ export function ProjectedTranscriptHandoffStatus({
   staging,
   visible,
 }: {
-  sync: ProjectedTranscriptSync | undefined;
+  sync: TranscriptSync | undefined;
   staging: string | null;
   visible: string | null;
 }) {

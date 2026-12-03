@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "preact/hooks";
-import type { ProjectedTranscriptSync } from "./ProjectedTranscriptSync.ts";
+import type { TranscriptSync } from "./TranscriptSync.ts";
 
-export function useProjectedTranscript(sync: ProjectedTranscriptSync | undefined, session: string) {
+export function useProjectedTranscript(sync: TranscriptSync | undefined, session: string) {
   const [, invalidate] = useState(0);
   useLayoutEffect(() => {
     if (!sync) return;

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.TranscriptProjection;
 using Xunit;
@@ -186,6 +187,77 @@ public sealed class TranscriptMarkdownFormatterTests {
     Assert.NotEqual(actual.ContentStamp, edited.ContentStamp);
   }
 
+  [Fact]
+  public void StoredWindowsMatchOrderedWholeMessageBlocksAndFlags() {
+    var source = "[late][ref] and ![local][img]\n\n" + new string('x', 14000) + "\n\n"
+        + string.Concat(Enumerable.Repeat("| name | value |\n| --- | --- |\n| α😀 | **yes** |\n\n```txt\nline\n```\n\n", 12))
+        + "[ref]: https://example.test/references\n[img]: ./local.png\n";
+    var all = Format(source);
+    const int limit = 4;
+    var tail = TranscriptMarkdownFormatter.ReadStored(source, Identity, null, limit);
+    AssertWindow(tail, all, all.Length - limit, limit);
+    foreach (var offset in new[] { -1, 0, all[2].Source.Start - 1, all[2].Source.Start, all[^2].Source.End }) {
+      var first = Math.Max(0, Array.FindLastIndex(all, block => block.Kind == TranscriptMarkdownBlockKind.Markdown
+          && block.Source.Start <= offset));
+      AssertWindow(TranscriptMarkdownFormatter.ReadStored(source, Identity, offset, limit), all, first, limit);
+    }
+  }
+
+  [Fact]
+  public void StoredStartAndAnchorAreDistinctWhenAValuePrecedesItsLayout() {
+    var source = "[link](https://example.test/" + new string('a', 18000) + ")\n\n[unused]: /example\n";
+    var all = Format(source);
+    Assert.Equal(0, all[0].Source.Start);
+    Assert.Equal(TranscriptMarkdownBlockKind.Value, all[0].Kind);
+    Assert.Equal(0, all[^1].Source.Start);
+    Assert.Equal(TranscriptMarkdownBlockKind.Markdown, all[^1].Kind);
+    AssertWindow(TranscriptMarkdownFormatter.ReadStored(source, Identity, -1, 1), all, 0, 1);
+    AssertWindow(TranscriptMarkdownFormatter.ReadStored(source, Identity, 0, 1), all, all.Length - 1, 1);
+  }
+
+  [Fact]
+  public void StoredReadOfNonRenderingInputHasNoNeighborsAndObservesCancellation() {
+    var empty = TranscriptMarkdownFormatter.ReadStored("[ref]: /example\n", Identity, null, 1);
+    Assert.Empty(empty.Blocks);
+    Assert.False(empty.HasBefore);
+    Assert.False(empty.HasAfter);
+    Assert.Throws<OperationCanceledException>(() => TranscriptMarkdownFormatter.ReadStored("test", Identity, null, 1,
+        cancellation: new CancellationToken(canceled: true)));
+  }
+
+  [Fact]
+  public void LaterNulDoesNotChangeSettledMapsAndReplacementIsNotAnExactMatch() {
+    const string prefix = "```cs\r\nα😀 and x\r\n```\r\n\r\n<div>é😀</div>\r\n\r\n";
+    var source = prefix + "```\na\0b\n```\n\n<div>a\0b</div>\n";
+    var blocks = Format(source);
+    var settled = Format(prefix);
+    for (var index = 0; index < settled.Length; index++)
+      Assert.Equal(TranscriptMarkdownFormatter.Encode(settled[index]), TranscriptMarkdownFormatter.Encode(blocks[index]));
+    Assert.Contains("a\uFFFDb", Text(blocks), StringComparison.Ordinal);
+    Assert.All(blocks.SelectMany(block => block.Text).Where(piece => piece.Text.Contains('\uFFFD')),
+        piece => Assert.NotEqual(MarkdownSourceMapping.Exact, piece.Mapping));
+    AssertSourceMaps(source, blocks);
+  }
+
+  [Fact]
+  public void SparseSourceMapHandlesASurrogatePairAcrossACheckpoint() {
+    var source = new string('x', 63) + "😀 [label](https://example.test) é";
+    var blocks = Format(source);
+    AssertSourceMaps(source, blocks);
+    Assert.Contains(blocks.SelectMany(block => block.Contexts),
+        context => context.Kind == MarkdownElementKind.Link && context.SourceStart == 68);
+    Assert.Throws<ArgumentException>(() => Format("bad \uD800"));
+  }
+
+  static void AssertWindow(TranscriptStoredMarkdownWindow window, TranscriptMarkdownBlock[] all, int start, int limit) {
+    var expected = all.Skip(start).Take(limit).ToArray();
+    Assert.Equal(expected.Length, window.Blocks.Count);
+    for (var index = 0; index < expected.Length; index++)
+      Assert.Equal(TranscriptMarkdownFormatter.Encode(expected[index]), TranscriptMarkdownFormatter.Encode(window.Blocks[index]));
+    Assert.Equal(start > 0, window.HasBefore);
+    Assert.Equal(start + expected.Length < all.Length, window.HasAfter);
+  }
+
   static TranscriptMarkdownBlock[] Format(string source, int offset = 0, int firstOrder = 0, bool localImages = true) {
     var blocks = TranscriptMarkdownFormatter.Format(source, Identity, localImages, offset, firstOrder).ToArray();
     Assert.Equal(blocks.Length, blocks.Select(block => block.Id).Distinct().Count());
@@ -196,6 +268,7 @@ public sealed class TranscriptMarkdownFormatterTests {
       Assert.InRange(block.RecordCount, 1, TranscriptMarkdownFormatter.MaxRecords);
       var bytes = TranscriptMarkdownFormatter.Encode(block);
       Assert.InRange(bytes.Length, 1, TranscriptMarkdownFormatter.MaxEncodedBytes);
+      Assert.Equal(JsonSerializer.SerializeToUtf8Bytes(block, MarkdownRenderJson.Options), bytes);
       Assert.Equal(bytes, TranscriptMarkdownFormatter.Encode(TranscriptMarkdownFormatter.Decode(bytes)));
     }
     return blocks;

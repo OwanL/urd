@@ -104,7 +104,7 @@ internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, Transcri
     for (var offset = 0; offset < dependency.FragmentCount; offset++) {
       var fragment = data.Values[dependency.FirstFragment + offset];
       var value = dependency.Value with { Context = 0, Text = fragment.Text, Part = fragment.Part, Continued = fragment.Continued };
-      var size = layout.Measure(value) + 1;
+      var size = layout.Measure(value, TranscriptMarkdownJson.Default.TranscriptMarkdownValue) + 1;
       if (fragments.Count == TranscriptMarkdownFormatter.MaxRecords || bytes + size > TranscriptMarkdownFormatter.MaxEncodedBytes) {
         yield return Block(TranscriptMarkdownBlockKind.Value, value.Source, default, [], [], fragments.ToArray());
         fragments.Clear();
@@ -124,8 +124,8 @@ internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, Transcri
     var occurrence = anchorOccurrences.GetValueOrDefault(source.Start);
     anchorOccurrences[source.Start] = occurrence + 1;
     var id = $"{identity.EntryId:N}:md:{source.Start:x8}:{occurrence:x8}";
-    return TranscriptMarkdownFormatter.Stamp(new(id, TranscriptMarkdownFormatter.RepresentationVersion,
-        identity, checked(order++), kind, source, "", geometry, contexts, text, values));
+    return new(id, TranscriptMarkdownFormatter.RepresentationVersion,
+        identity, checked(order++), kind, source, "", geometry, contexts, text, values);
   }
 
   public void Dispose() => layout.Dispose();

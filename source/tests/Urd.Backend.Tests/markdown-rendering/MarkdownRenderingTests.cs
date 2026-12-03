@@ -200,7 +200,7 @@ public sealed class MarkdownRenderingTests {
     Assert.Equal("last\n", string.Concat(Pieces(unclosed).Select(p => p.Text)));
     Assert.Equal(MarkdownSourceMapping.Container, Pieces(unclosed)[^1].Mapping);
     Assert.Throws<ArgumentException>(() => MarkdownParser.Parse("invalid \ud800"));
-    Assert.Throws<InvalidOperationException>(() => MarkdownSourceMap.Convert("😀", [1]));
+    Assert.Throws<InvalidOperationException>(() => new MarkdownSourceMap("😀").Convert(new(1, 2)));
   }
 
   [Fact]

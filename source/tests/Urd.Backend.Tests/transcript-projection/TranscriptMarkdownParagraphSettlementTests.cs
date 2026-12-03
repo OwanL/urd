@@ -38,6 +38,30 @@ public sealed class TranscriptMarkdownParagraphSettlementTests {
   }
 
   [Theory]
+  [InlineData("*styled* `code` **strong** &amp; ", 850)]
+  [InlineData("🌱", 8000)]
+  [InlineData("a🙂🦊-", 3200)]
+  [InlineData("!", 32000)]
+  public void WordAndLiteralRunCutsDoNotDependOnAsciiLetters(string pattern, int count) {
+    string source = "Opening: " + string.Concat(Enumerable.Repeat(pattern, count)) + " end";
+    var together = Replay(source, [source.Length]);
+    var streamed = Replay(source, Enumerable.Range(1, source.Length / 503).Select(i => i * 503).Append(source.Length).ToArray());
+    Assert.Equal(Atoms(TranscriptMarkdownFormatter.Format(source, Identity).ToArray()), Atoms(together));
+    Assert.Equal(together.Select(block => block.ContentStamp), streamed.Select(block => block.ContentStamp));
+  }
+
+  [Theory]
+  [InlineData("\r\n")]
+  [InlineData("  \r\n")]
+  [InlineData("\\\n")]
+  public void CutBeforeAQuotedContinuationDoesNotConsumeItsMappedBreak(string lineEnd) {
+    int budget = TranscriptMarkdownParagraphCheckpoint.SourceBudget;
+    string source = "> " + new string('a', budget - 19) + " end" + lineEnd + "> " + new string('b', 12000);
+    var actual = Replay(source, [budget - 1, budget + 1, source.Length]);
+    Assert.Equal(Atoms(TranscriptMarkdownFormatter.Format(source, Identity).ToArray()), Atoms(actual));
+  }
+
+  [Theory]
   [InlineData(572, "")]
   [InlineData(850, "> > ")]
   public void ConsecutiveGiantParagraphsHaveIndependentSourceAnchors(int count, string quote) {

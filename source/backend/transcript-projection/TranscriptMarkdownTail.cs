@@ -204,7 +204,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
 
   Cut FindCut(string input, MarkdownRenderData data, int dataOffset, TranscriptMarkdownBlock[] blocks, int barrier) {
     if (html is not null) return HtmlCut(html, input, data, dataOffset, blocks, barrier);
-    if (paragraph is not null) return CloseParagraph(input, data, blocks, barrier);
+    if (paragraph is { } prose) return CloseParagraph(prose, input, data, blocks, barrier);
     Cut result = default;
     if (fence is null && table is null && container is null) {
       var root = TranscriptMarkdownTailCheckpoint.Find(input, sourceOffset, data, blocks, barrier);
@@ -221,18 +221,25 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     return result;
   }
 
-  Cut CloseParagraph(string input, MarkdownRenderData data, TranscriptMarkdownBlock[] blocks, int barrier) {
-    int root = data.Contexts[0].FirstChild;
-    int next = data.Contexts[root].NextSibling;
-    if (next < 0) return default;
+  Cut CloseParagraph(TranscriptMarkdownParagraphCheckpoint prose, string input, MarkdownRenderData data,
+      TranscriptMarkdownBlock[] blocks, int barrier) {
+    var root = TranscriptMarkdownTailCheckpoint.Find(input, sourceOffset, data, blocks, barrier);
+    var later = new Cut(root.Count, root.Cut);
+    if (prose.Origins.Length > 1) {
+      var quote = TranscriptMarkdownContainerCheckpoint.QuotedParagraph(prose.Origins[0]);
+      later = Later(later, ContainerCut(quote, input, data, sourceOffset, blocks, barrier));
+    }
+    int next = data.Contexts[data.Contexts[0].FirstChild].NextSibling;
+    if (next < 0) return later;
     var sibling = data.Contexts[next];
-    int start = TranscriptMarkdownTailCheckpoint.CharacterOffset(input, sibling.Source.Start);
-    if (start <= 0 || start >= input.Length || start > barrier || !TranscriptMarkdownTailCheckpoint.StartsLine(input, start)
-        || !(TranscriptMarkdownTailCheckpoint.FollowsBlankLine(input, start) || TranscriptMarkdownTailCheckpoint.Standalone(sibling.Kind, input[start]))
-        || TranscriptMarkdownTailCheckpoint.CompleteLineEnd(input, start) < 0) return default;
+    int body = TranscriptMarkdownTailCheckpoint.CharacterOffset(input, sibling.Source.Start);
+    int start = TranscriptMarkdownTailCheckpoint.IndentedLineStart(input, body);
+    if (start <= later.Chars || body >= input.Length || start > barrier
+        || !(TranscriptMarkdownTailCheckpoint.FollowsBlankLine(input, start) || TranscriptMarkdownTailCheckpoint.Standalone(sibling.Kind, input[body]))
+        || TranscriptMarkdownTailCheckpoint.CompleteLineEnd(input, body) < 0) return later;
     int absolute = sourceOffset + sibling.Source.Start;
     int count = Array.FindIndex(blocks, block => block.Source.Start >= absolute);
-    return count > 0 ? new(count, start) : default;
+    return count > 0 ? new(count, start) : later;
   }
 
   Cut FenceCut(TranscriptMarkdownFenceCheckpoint candidate, string input, MarkdownRenderData data, int dataOffset,

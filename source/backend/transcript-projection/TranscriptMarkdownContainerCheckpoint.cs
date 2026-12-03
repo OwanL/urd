@@ -24,6 +24,9 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
   internal int? ProvisionalListStart => groups.Length > 0 && groups[^1] is { Kind: MarkdownElementKind.List, Loose: false }
       ? groups[^1].Start : null;
 
+  internal static TranscriptMarkdownContainerCheckpoint QuotedParagraph(int quoteStart) =>
+      new(MarkdownElementKind.Quote, quoteStart, "", []);
+
   internal static TranscriptMarkdownContainerCheckpoint? Find(string source, int offset, MarkdownRenderData data) {
     // A preceding root has its ordinary root seam; prefer the rightmost root
     // which can otherwise keep the parser frontier open indefinitely.
@@ -172,10 +175,11 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
       var next = data.Contexts[root.NextSibling];
       var bytes = checked(next.Source.Start + dataOffset - offset);
       if (bytes <= 0) return -1;
-      var at = CharacterOffset(source, bytes);
-      if (at >= source.Length || !StartsLine(source, at) || CompleteLineEnd(source, at) < 0
+      var body = CharacterOffset(source, bytes);
+      var at = IndentedLineStart(source, body);
+      if (at < 0 || body >= source.Length || CompleteLineEnd(source, body) < 0
           || source.AsSpan(0, at).Contains('[')) return -1;
-      return FollowsBlank(source, at, "") || IsStandalone(source, at, next.Kind) ? at : -1;
+      return FollowsBlank(source, at, "") || IsStandalone(source, body, next.Kind) ? at : -1;
     }
     return -1;
   }
@@ -211,13 +215,12 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
     return QuoteMarkers(source.AsSpan(at, body - at), quotePrefix.Length / 2) ? at : -1;
   }
 
-  // The real opener may use different spacing from our canonical synthetic
-  // prefix, including adjacent markers in nested quotes. Tabs need column
-  // expansion, so leave those lines in the mutable frontier instead.
+  // The AST already established the body and quote depth. Allow the original
+  // marker spacing: the real line (including tab columns) is retained intact.
   static bool QuoteMarkers(ReadOnlySpan<char> prefix, int depth) {
     foreach (var character in prefix) {
       if (character == '>') depth--;
-      else if (character != ' ') return false;
+      else if (character is not (' ' or '\t')) return false;
       if (depth < 0) return false;
     }
     return depth == 0;

@@ -459,12 +459,28 @@ A `transcriptHeartbeat` reports the reconciled cursor; a `transcriptReset` requi
 rather than applying across a gap. An unavailable explicit seek is not reported as a successful
 move to latest.
 
+An exact Markdown rebuild does not delay watch registration or hold a publisher worker. While
+its window is deferred, `transcriptProjection` carries `projection: {error: null, retryable: false}`.
+This is neither a viewport nor a heartbeat; it does not advance the applied cursor or advertise
+coverage. A terminal outcome carries a reason (`budgetExceeded`, `workerUnavailable`,
+`workerFailed`, `cacheUnavailable`, `stale`, or `disposed`) and says whether manual Retry is
+allowed. An explicit Retry registers the same destination with a fresh request ID and
+`retryExact: true`. Ordinary watches, reconnect and reconciliation do not repeat a failed
+attempt for unchanged source. Completion wakes outstanding watches even if no further
+source writes arrive. Only a ready, authorized window can apply a pending seek.
+
+A browser can advertise up to two `retainedBoards` (session, history revision and up to 96
+unique source ordinals each) for boards it may keep displaying during the handoff. These
+hints do not grant access to a body or serve as a resume cursor. `transcriptInvalidate` lists
+retained session IDs whose advertised rows no longer exist in that revision. The browser
+removes those bodies immediately but does not treat invalidation as arrival of the destination.
+
 SQLite is authoritative. Default-fold tail snapshots at one cursor represent the same ordered
 board, whether encoded with or without request-specific references. The publisher shares these
 tail reads and delta encoding; unchanged edges may be omitted and the last 128 batches or 4 MiB
 are retained across chats for replay. Replay has no dependency on request-specific pins. Anchored
-watches and tails with open folds keep their own baseline and can rebaseline from a current
-snapshot rather than replaying the shared board.
+watches and tails with open folds keep their own epoch and sequence, independent of the
+shared tail. They can rebaseline from a current snapshot rather than replaying the shared board.
 Physical frames are capped at 48 KiB, batches at 16 parts, and a page's transcript queue at 32
 frames or 384 KiB. A slow page gets a reset rather than retaining an unbounded queue. While
 watched, durable state is checked periodically even if live hints are lost. See the

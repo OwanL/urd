@@ -164,6 +164,12 @@ export interface ProjectedTranscriptWatch {
   readonly openWork?: readonly string[];
   readonly resume?: ProjectedTranscriptCursor;
   readonly knownBlocks?: readonly ProjectedTranscriptBlockVersion[];
+  readonly retainedBoards?: readonly {
+    readonly session: string;
+    readonly historyRevision: number;
+    readonly ordinals: readonly number[];
+  }[];
+  readonly retryExact?: true;
   readonly timing?: true;
 }
 
@@ -171,7 +177,14 @@ export type ProjectedTranscriptEventName =
   | "transcriptSnapshot"
   | "transcriptDelta"
   | "transcriptHeartbeat"
+  | "transcriptProjection"
+  | "transcriptInvalidate"
   | "transcriptReset";
+
+export interface ProjectedTranscriptRebuild {
+  readonly error: string | null;
+  readonly retryable: boolean;
+}
 
 export interface ProjectedTranscriptFrame extends ProjectedTranscriptCursor {
   readonly session: string;
@@ -192,6 +205,8 @@ export interface ProjectedTranscriptFrame extends ProjectedTranscriptCursor {
   readonly metrics?: SessionMetricsValue | null;
   readonly placedInputIds?: readonly string[];
   readonly reason?: string | null;
+  readonly projection?: ProjectedTranscriptRebuild;
+  readonly invalidatedSessions?: readonly string[];
 }
 
 export function isProjectedTranscriptEvent(name: string): name is ProjectedTranscriptEventName {
@@ -199,6 +214,8 @@ export function isProjectedTranscriptEvent(name: string): name is ProjectedTrans
     name === "transcriptSnapshot" ||
     name === "transcriptDelta" ||
     name === "transcriptHeartbeat" ||
+    name === "transcriptProjection" ||
+    name === "transcriptInvalidate" ||
     name === "transcriptReset"
   );
 }
@@ -213,10 +230,26 @@ export function isProjectedTranscriptFrame(
     isCounter(data.sequence) &&
     isCounter(data.historyRevision) &&
     isCounter(data.formatterVersion) &&
+    (data.projection === undefined || isRebuild(data.projection)) &&
+    (data.invalidatedSessions === undefined ||
+      (Array.isArray(data.invalidatedSessions) &&
+        data.invalidatedSessions.length <= 2 &&
+        data.invalidatedSessions.every((id) => typeof id === "string" && id.length === 36))) &&
     (data.placedInputIds === undefined ||
       (Array.isArray(data.placedInputIds) &&
         data.placedInputIds.length <= 32 &&
         data.placedInputIds.every((id) => typeof id === "string" && id.length === 36)))
+  );
+}
+
+function isRebuild(value: unknown): value is ProjectedTranscriptRebuild {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "error" in value &&
+    (value.error === null || typeof value.error === "string") &&
+    "retryable" in value &&
+    typeof value.retryable === "boolean"
   );
 }
 

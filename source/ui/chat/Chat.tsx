@@ -197,22 +197,33 @@ export function Chat({
   const questionCursor = live?.ready?.questionsNotice ?? questionsNotice;
   const refreshSession = () => {
     onRefresh();
-    projected?.sync.retry(sessionId);
+    projected?.sync.refresh(sessionId);
   };
-  const acceptSnapshot = projected ? () => projected.sync.retry(sessionId) : legacy.acceptSnapshot;
+  const acceptSnapshot = projected
+    ? () => projected.sync.refresh(sessionId)
+    : legacy.acceptSnapshot;
   const observed = live?.current ? live.ready : null;
   const appliedSnapshot = observed?.snapshot;
   const appliedSnapshotOrder = observed?.snapshotOrder;
   useLayoutEffect(() => {
     if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
   }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
+  const measured = useRef(new WeakSet<ProjectedTranscriptWindow>());
+  const currentWindow = live?.current ? live.ready?.window : null;
+  useLayoutEffect(() => {
+    if (staging && currentWindow && measured.current.has(currentWindow))
+      onTranscriptReady?.(sessionId);
+  }, [staging, currentWindow, onTranscriptReady, sessionId]);
   const projectedApplied = useCallback(
     (window: ProjectedTranscriptWindow) => {
       if (!projected) return;
+      measured.current.add(window);
       projected.sync.apply(sessionId, window);
-      if (projected.sync.read(sessionId).ready?.window === window) onTranscriptReady?.(sessionId);
+      const after = projected.sync.read(sessionId);
+      if (staging && after.current && after.ready?.window === window)
+        onTranscriptReady?.(sessionId);
     },
-    [projected, sessionId, onTranscriptReady],
+    [projected, sessionId, staging, onTranscriptReady],
   );
   const seekProjected = useCallback(
     (target: ProjectedTranscriptTarget) => {
@@ -547,6 +558,7 @@ export function Chat({
           (active || staging) &&
           !transcriptPaused && (
             <projected.Transcript
+              key={live.invalidation}
               client={client}
               sessionId={sessionId}
               window={incoming?.window ?? null}
@@ -563,14 +575,24 @@ export function Chat({
               emptyState={renderEmptyState()}
               renderPrepass={renderPrepass()}
               notice={
-                active &&
-                live.error && (
-                  <div class="chat-status" role="alert">
-                    {live.error}{" "}
-                    <button type="button" onClick={() => projected.sync.retry(sessionId)}>
-                      Retry
-                    </button>
-                  </div>
+                active && (
+                  <>
+                    {live.error && (
+                      <div class="chat-status" role="alert">
+                        {live.error}{" "}
+                        {(!live.projection || live.projection.retryable) && (
+                          <button type="button" onClick={() => projected.sync.retry(sessionId)}>
+                            Retry
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {live.projection && live.ready?.window && (
+                      <div class="chat-status" role="status">
+                        Showing last known transcript.
+                      </div>
+                    )}
+                  </>
                 )
               }
             >

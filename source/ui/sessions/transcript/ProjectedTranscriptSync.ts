@@ -24,6 +24,7 @@ import type {
   ProjectedTranscriptEventName,
   ProjectedTranscriptFrame,
   ProjectedTranscriptPosition,
+  ProjectedTranscriptRebuild,
   ProjectedTranscriptTarget,
   ProjectedTranscriptWatch,
   ProjectedTranscriptWindow,
@@ -60,6 +61,8 @@ interface ChatView {
   readonly current: boolean;
   readonly seekingLatest: boolean;
   readonly error: string | null;
+  readonly projection: ProjectedTranscriptRebuild | null;
+  readonly invalidation: number;
 }
 
 interface Watch {
@@ -84,6 +87,8 @@ const initialView: ChatView = {
   current: false,
   seekingLatest: false,
   error: null,
+  projection: null,
+  invalidation: 0,
 };
 
 const latest: ProjectedTranscriptTarget = { kind: "tail" };
@@ -98,6 +103,7 @@ export class ProjectedTranscriptSync {
   private stream: string | null = null;
   private selected: string | null = null;
   private watch: Watch | null = null;
+  private retainedSession: string | null = null;
   private deferredSeek: ProjectedTranscriptTarget | null = null;
   private registering = false;
   private pendingRegistration: { stream: string; watch: Watch | null } | null = null;
@@ -137,7 +143,8 @@ export class ProjectedTranscriptSync {
     };
   }
 
-  select(session: string | null, stream: string | null): void {
+  select(session: string | null, stream: string | null, visible: string | null = null): void {
+    this.retainedSession = visible !== session ? visible : null;
     if (this.selected === session && this.stream === stream) return;
     this.flushPosition();
     const priorStream = this.stream;
@@ -209,11 +216,20 @@ export class ProjectedTranscriptSync {
 
   retry(session: string): void {
     if (this.selected !== session) return;
+    const projection = this.read(session).projection;
+    if (projection && !projection.retryable) return;
     this.open(
       this.watch?.request.target ?? this.readingTarget(session),
       this.watch?.explicit ?? false,
       false,
+      0,
+      undefined,
+      projection?.retryable === true,
     );
+  }
+
+  refresh(session: string): void {
+    if (!this.read(session).projection) this.retry(session);
   }
 
   setPosition(session: string, position: ProjectedTranscriptPosition): void {
@@ -254,6 +270,7 @@ export class ProjectedTranscriptSync {
       ready: view.staging,
       staging: null,
       current: watch?.received === view.staging,
+      projection: null,
       seekingLatest: false,
     });
     if (watch?.request.session === session) {
@@ -272,11 +289,43 @@ export class ProjectedTranscriptSync {
     const watch = this.watch;
     if (
       !watch ||
-      watch.failed ||
       watch.request.session !== frame.session ||
       watch.request.requestId !== frame.requestId
     )
       return;
+    if (name === "transcriptInvalidate") {
+      for (const board of watch.request.retainedBoards ?? []) {
+        if (!frame.invalidatedSessions?.includes(board.session)) continue;
+        const ready = this.read(board.session).ready;
+        const rows = ready?.window?.rows;
+        if (
+          ready?.cursor.historyRevision === board.historyRevision &&
+          rows?.length === board.ordinals.length &&
+          rows.every((row, index) => row.entryOrder === board.ordinals[index])
+        )
+          this.invalidate(board.session);
+      }
+      return;
+    }
+    if (name === "transcriptReset" && frame.reason === "historyChanged")
+      this.invalidate(frame.session);
+    if (watch.failed) return;
+    if (name === "transcriptProjection") {
+      const projection = frame.projection;
+      if (!projection) return;
+      this.stopTimer(watch);
+      this.frames.clear();
+      watch.pending = true;
+      const view = this.read(frame.session);
+      this.publish(frame.session, {
+        ...view,
+        staging: null,
+        current: false,
+        projection,
+        error: projection.error === null ? null : rebuildError(projection.error),
+      });
+      return;
+    }
     const prior = watch.received;
     if (name === "transcriptReset") {
       if (frame.reason === "targetUnavailable") {
@@ -288,6 +337,7 @@ export class ProjectedTranscriptSync {
       return;
     }
     if (name === "transcriptHeartbeat") {
+      if (this.read(frame.session).projection) return;
       if (!prior || !sameEpoch(frame, prior.cursor) || frame.sequence !== prior.cursor.sequence)
         this.repair(watch, "The transcript stream missed an update.");
       else if (watch.confirming && !watch.certified) {
@@ -354,7 +404,14 @@ export class ProjectedTranscriptSync {
     if ((baseline && !window) || (window && !coversTarget(watch.request.target, target, window)))
       throw new Error("The requested transcript position was not reached.");
     const retained = this.read(frame.session).ready;
-    if (retained && sameEpoch(frame, retained.cursor) && retained.cursor.sequence > frame.sequence)
+    if (
+      retained &&
+      ((sameEpoch(frame, retained.cursor) && retained.cursor.sequence > frame.sequence) ||
+        (window &&
+          retained.window &&
+          frame.historyRevision === retained.cursor.historyRevision &&
+          window.state.positionVersion < retained.window.state.positionVersion))
+    )
       throw new Error("A stale transcript viewport was returned.");
     if (
       frame.snapshot &&
@@ -409,7 +466,7 @@ export class ProjectedTranscriptSync {
     const view = this.read(session);
     if (!next || (view.staging && (!watch.pending || !watch.explicit))) return;
     if (next.window !== view.ready?.window && next.window) {
-      this.publish(session, { ...view, staging: next, error: null });
+      this.publish(session, { ...view, staging: next, projection: null, error: null });
       return;
     }
     watch.pending = false;
@@ -418,6 +475,8 @@ export class ProjectedTranscriptSync {
       ...view,
       ready: next,
       staging: null,
+      projection: null,
+      error: null,
       current: true,
       seekingLatest: false,
     });
@@ -442,7 +501,24 @@ export class ProjectedTranscriptSync {
     watch.received = null;
     this.frames.clear();
     const session = watch.request.session;
-    this.publish(session, { ...this.read(session), staging: null, current: false, error: reason });
+    this.publish(session, {
+      ...this.read(session),
+      staging: null,
+      current: false,
+      projection: null,
+      error: reason,
+    });
+  }
+
+  private invalidate(session: string): void {
+    const view = this.read(session);
+    this.publish(session, {
+      ...view,
+      ready: null,
+      staging: null,
+      current: false,
+      invalidation: view.invalidation + 1,
+    });
   }
 
   private readingTarget(session: string): ProjectedTranscriptTarget {
@@ -456,6 +532,7 @@ export class ProjectedTranscriptSync {
     resume: boolean,
     repairs = 0,
     checkTail?: TranscriptView,
+    retryExact = false,
   ): void {
     const session = this.selected;
     const stream = this.stream;
@@ -476,6 +553,19 @@ export class ProjectedTranscriptSync {
     const canReference = repairs === 0 && (!previous || view.openWork.size > 0);
     const known = canReference ? (previous ?? retained)?.window?.blocks : undefined;
     const size = this.measure();
+    const retainedBoards = [session, this.retainedSession].flatMap((id) => {
+      if (!id) return [];
+      const ready = this.read(id).ready;
+      return ready?.window
+        ? [
+            {
+              session: id,
+              historyRevision: ready.cursor.historyRevision,
+              ordinals: ready.window.rows.map((row) => row.entryOrder),
+            },
+          ]
+        : [];
+    });
     const request: ProjectedTranscriptWatch = {
       version: 2,
       session,
@@ -490,6 +580,8 @@ export class ProjectedTranscriptSync {
       ...(known?.length
         ? { knownBlocks: known.map(({ id, contentStamp }) => ({ id, contentStamp })) }
         : {}),
+      ...(retainedBoards.length ? { retainedBoards } : {}),
+      ...(retryExact ? { retryExact: true } : {}),
       ...(measureProjectedTranscript ? { timing: true } : {}),
     };
     const watch: Watch = {
@@ -511,7 +603,10 @@ export class ProjectedTranscriptSync {
     );
     this.publish(session, {
       ...view,
+      staging: null,
+      current: false,
       seekingLatest: explicit && target.kind === "tail",
+      projection: null,
       error: null,
     });
     this.sendRegistration(stream, watch);
@@ -574,6 +669,20 @@ export class ProjectedTranscriptSync {
   private publish(session: string, view: ChatView): void {
     this.chats.set(session, view);
     for (const listener of this.listeners.get(session) ?? []) listener();
+  }
+}
+
+function rebuildError(reason: string): string {
+  switch (reason) {
+    case "budgetExceeded":
+      return "This transcript exceeds the rebuild memory limit. Retrying may hit the same limit.";
+    case "workerUnavailable":
+    case "disposed":
+      return "Exact transcript rebuilding is unavailable on this host.";
+    case "cacheUnavailable":
+      return "The rebuilt transcript could not be saved. Check available disk space or retry.";
+    default:
+      return "The requested transcript could not be rebuilt.";
   }
 }
 

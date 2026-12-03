@@ -172,7 +172,11 @@ void test("a tail seek supersedes an in-flight historical seek and rejects incom
     sync.seek("chat", { kind: "fraction", fraction: 0.5 });
     await postedTask();
     const historic = frame(2);
+    sync.receive("transcriptSnapshot", historic, 100);
+    assert.equal(sync.read("chat").staging?.cursor.sequence, 2);
     sync.seek("chat", { kind: "tail" });
+    assert.equal(sync.read("chat").staging, null, "discard the superseded unmeasured seek");
+    assert.equal(sync.read("chat").ready?.cursor.sequence, 1);
     await postedTask();
     assert.equal(posted.at(-1)?.target.kind, "tail");
     sync.receive("transcriptSnapshot", historic, 100);
@@ -392,6 +396,92 @@ void test("seeks pin advertised bodies; a bad reference repairs with no pins or 
     sync.retry("chat");
     await postedTask();
     assert.equal(posted.at(-1)?.knownBlocks, undefined, "retry must not resurrect invalid pins");
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("exact rebuild state is not coverage; only explicit Retry and the latest seek apply", async () => {
+  const { sync, posted, frame, apply, postedTask } = fixture();
+  try {
+    sync.select("chat", "stream");
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("chat");
+    const previous = sync.read("chat").ready;
+    const destination = { kind: "fraction", fraction: 0.25 } as const;
+    sync.seek("chat", destination);
+    await postedTask();
+    const pending = frame(1);
+    sync.receive(
+      "transcriptProjection",
+      { ...pending, projection: { error: null, retryable: false } },
+      100,
+    );
+    sync.receive("transcriptHeartbeat", pending, 100);
+    assert.equal(sync.read("chat").ready, previous);
+    assert.equal(sync.read("chat").staging, null);
+    assert.equal(sync.read("chat").current, false);
+    assert.equal(sync.read("chat").error, null);
+
+    sync.receive(
+      "transcriptProjection",
+      {
+        ...pending,
+        projection: { error: "budgetExceeded", retryable: true },
+      },
+      100,
+    );
+    assert.match(sync.read("chat").error ?? "", /memory limit/);
+    sync.refresh("chat");
+    await postedTask();
+    assert.equal(posted.at(-1)?.requestId, pending.requestId);
+    sync.retry("chat");
+    await postedTask();
+    assert.deepEqual(posted.at(-1)?.target, destination);
+    assert.equal(posted.at(-1)?.retryExact, true);
+    const superseded = frame(2);
+    const latest = { kind: "fraction", fraction: 0.75 } as const;
+    sync.seek("chat", latest);
+    await postedTask();
+    assert.equal(posted.at(-1)?.retryExact, undefined);
+    sync.receive("transcriptSnapshot", superseded, 100);
+    assert.equal(sync.read("chat").staging, null);
+    assert.equal(sync.read("chat").ready, previous);
+    sync.receive("transcriptSnapshot", frame(3), 100);
+    assert.equal(sync.read("chat").current, false);
+    apply("chat");
+    assert.deepEqual(sync.read("chat").ready?.target, latest);
+    assert.equal(sync.read("chat").current, true);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("a cold open cannot claim coverage, and a retained chat discards retracted content", async () => {
+  const { sync, posted, frame, apply, postedTask } = fixture();
+  try {
+    sync.select("old", "stream");
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("old");
+    sync.select("cold", "stream", "old");
+    await postedTask();
+    assert.equal(posted.at(-1)?.retainedBoards?.[0]?.session, "old");
+    const cold = frame(0);
+    sync.receive(
+      "transcriptProjection",
+      { ...cold, projection: { error: null, retryable: false } },
+      100,
+    );
+    assert.equal(sync.read("cold").ready, null);
+    assert.equal(sync.read("cold").current, false);
+    assert.ok(sync.read("old").ready);
+    sync.receive("transcriptInvalidate", { ...cold, invalidatedSessions: ["old"] }, 100);
+    assert.equal(sync.read("old").ready, null);
+    assert.equal(sync.read("cold").staging, null);
+    assert.equal(posted.at(-1)?.requestId, cold.requestId);
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("cold");
+    assert.equal(sync.read("cold").current, true);
   } finally {
     sync.select(null, null);
   }

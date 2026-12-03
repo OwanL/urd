@@ -52,7 +52,7 @@ internal sealed class AgentRecipients(UrdStore store, AgentQuestions questions, 
 
     SessionBase? target = await registry.FindOpenAsync(pinned, cancellation);
     // A racing disposal or shutdown closes the mailbox after the handle is captured.
-    return target is null ? new(null, FinishedMessage(recipient))
+    return target is null ? new(null, AgentQuestions.RecipientFinished)
         : await target.Questions.QueueQuestionAsync(caller, prompt, wake, cancellation);
   }
 
@@ -82,7 +82,7 @@ internal sealed class AgentRecipients(UrdStore store, AgentQuestions questions, 
       return (null, PlaceholderMessage(recipient));
 
     IReadOnlyList<Guid> finished = store.Sessions.ReadSubagentIdsByTitle(recipient);
-    return (null, finished.Count > 0 ? FinishedMessage(recipient) : UnknownMessage(recipient));
+    return (null, finished.Count > 0 ? AgentQuestions.RecipientFinished : UnknownMessage(recipient));
   }
 
   private async Task<(Guid? RecipientId, string? Error)> ResolveParentAsync(Guid callerId, CancellationToken cancellation) {
@@ -91,7 +91,7 @@ internal sealed class AgentRecipients(UrdStore store, AgentQuestions questions, 
       return (null, "The calling agent has no parent.");
 
     if (!await registry.IsLiveAsync(parentId, cancellation))
-      return (null, "The parent agent has finished and cannot answer questions.");
+      return (null, AgentQuestions.RecipientFinished);
 
     if (store.Sessions.ReadAgentTitle(parentId).Title is null)
       return (null, "The parent agent has no final title yet; wait a few seconds and try again.");
@@ -102,9 +102,6 @@ internal sealed class AgentRecipients(UrdStore store, AgentQuestions questions, 
 
   private static string PlaceholderMessage(string recipient) =>
       $"The agent '{recipient}' has no final title yet; wait a few seconds and try again.";
-
-  private static string FinishedMessage(string recipient) =>
-      $"The agent '{recipient}' has finished and cannot answer questions.";
 
   private static string UnknownMessage(string recipient) =>
       $"No live agent has the title '{recipient}'; use list_agents for current titles.";

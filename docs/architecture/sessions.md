@@ -165,9 +165,13 @@ for model settings and opt-in setup suggestions.
 A foreground or background invocation owns its child and descendants until the child's final
 response and pending background calls are finished. The tool returns that report or a failure, not
 intermediate activity or a structured workflow result. Waiting children stay owned; an intentional
-background call can keep a child live, delaying the report. Disposed children are no longer
-listed/wakeable and cannot receive another task, but their transcripts remain inspectable. No peer
-registry, polling, broadcasts, direct sibling messaging or shared task board is selected.
+background call can keep a child live, delaying the report. A successful tool-free reply seals the
+report once no task work requires continuation, including pending tool results. Under the same
+guard as question admission, close the child's mailbox: queued and new questions fail with
+`The agent has finished.` and cannot start another model turn, even during remaining auxiliary
+cleanup. Primary-chat wake behavior is unchanged. Disposed children are no longer listed/wakeable
+and cannot receive another task, but their transcripts remain inspectable. No peer registry,
+polling, broadcasts, direct sibling messaging or shared task board is selected.
 
 ## Agent communication
 

@@ -224,7 +224,8 @@ public sealed class LiveTreeInterruptionTests {
     using var providers = await CreateProvidersAsync(store);
     ProviderConnection connection = Assert.Single(await providers.ListAsync());
     using var client = new ScriptedChatClient((request, cancellation) => PrepassOr(request, () => {
-      if (request.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>().Any())
+      if (request.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
+          .Any(result => result.CallId != "ready"))
         return Complete(cancellation);
       if (request.Messages.Any(message => message.Text.Contains(newPrompt, StringComparison.Ordinal))) {
         Assert.DoesNotContain(request.Messages, message => message.Text.Contains(oldPrompt, StringComparison.Ordinal));
@@ -232,7 +233,7 @@ public sealed class LiveTreeInterruptionTests {
             new Dictionary<string, object?> { ["answer"] = answer }));
       }
       if (request.LastUserText == childTask)
-        return Paused(Interlocked.Increment(ref childRequests) == 1 ? initial : resumed, release, cancellation);
+        return WaitForQuestion(cancellation);
       return ToolBatch(cancellation, Delegate("child", childTask));
     }, cancellation));
     var manager = new SessionManager(store, _ => client, [], Path.GetDirectoryName(database.Path)!,
@@ -280,6 +281,16 @@ public sealed class LiveTreeInterruptionTests {
 
     HarnessToolContext Caller(string callId) => new(asker.Id, Guid.NewGuid(), callId,
         new ToolSessionServices(store.Sessions, manager, manager)) { RequestId = Guid.NewGuid() };
+
+    async IAsyncEnumerable<ChatResponseUpdate> WaitForQuestion([EnumeratorCancellation] CancellationToken cancellation) {
+      yield return Text("waiting for a question");
+      (Interlocked.Increment(ref childRequests) == 1 ? initial : resumed).TrySetResult();
+      await release.Task.WaitAsync(cancellation);
+      // Keep task work after this reply; a tool-free final would close the bounded child.
+      yield return new() {
+        Contents = [new FunctionCallContent("ready", "list_agents")], FinishReason = ChatFinishReason.ToolCalls
+      };
+    }
   }
 
   private static async Task<ProviderManager> CreateProvidersAsync(UrdStore store) {

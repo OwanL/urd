@@ -75,7 +75,7 @@ internal static class EventRoutes {
       return Results.NotFound();
 
     if (update.Transcript is { } watch && (!watch.IsValid()
-        || (!watch.ClearsWatch && !update.Watched.Contains(watch.Session))))
+        || (!watch.ClearsWatch && !update.Watched.Contains(watch.Root ?? watch.Session))))
       return Results.BadRequest();
     return Results.StatusCode(await page.UpdateAsync(sessions, update.Open, update.Watched, http.RequestAborted,
         metrics, update.Transcript));

@@ -25,6 +25,9 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
   private int watches;
   private bool disposed;
 
+  internal Task<bool> IsChildAsync(Guid root, Guid session, CancellationToken cancellation) =>
+      sessions.IsChildTranscriptAsync(root, session, cancellation);
+
   internal bool TryWatch(SessionEventQueue queue, TranscriptWatchRequest request, Watch? replacing, out Watch? watch) {
     lock (gate) {
       watch = null;
@@ -44,6 +47,11 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
       Mark(chat, reconcile: chat.Subscription is null);
       return true;
     }
+  }
+
+  internal void RetainRegisteredBoards(Watch watch, IReadOnlySet<Guid> registered) {
+    lock (gate)
+      watch.Retained = watch.Retained.Where(board => registered.Contains(board.Root ?? board.Session)).ToArray();
   }
 
   private void Start() {
@@ -203,14 +211,14 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
 
   private async Task ProjectAsync(Chat chat, Run run) {
     CancellationToken token = run.Cancellation.Token;
-    PrimarySession session = await SessionAsync(chat, token);
+    var (session, retained, changed) = await SessionAsync(chat, token);
     TranscriptSyncSource source = store.ReadTranscriptSyncSource(chat.Session)
         ?? throw new KeyNotFoundException("The transcript no longer exists.");
     Watch[] current;
     lock (gate)
       current = chat.Watches.Where(watch => watch.NeedsReconciliation).ToArray();
     foreach (Watch watch in current)
-      await ProjectWatchAsync(watch, session, run, source);
+      await ProjectWatchAsync(watch, session, retained, changed, run, source);
   }
 
   private void CheckRetained(Watch watch, TranscriptSyncSource source) {
@@ -246,37 +254,61 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
     }
   }
 
-  private async Task<PrimarySession> SessionAsync(Chat chat, CancellationToken token) {
-    if (chat.Primary is { } existing)
-      return existing;
-    PrimarySession session = await sessions.FindPrimaryAsync(chat.Session, token)
-        ?? throw new KeyNotFoundException("The primary transcript no longer exists.");
-    IDisposable subscription = await session.SubscribeAsync(change => OnLiveChange(chat, change), watched: true, token);
+  private async Task<(SessionBase? Live, SessionSnapshot? Retained, bool Changed)> SessionAsync(Chat chat, CancellationToken token) {
+    Guid? root;
+    lock (gate)
+      root = chat.Watches.FirstOrDefault()?.Request.Root;
+    SessionBase? session;
+    SessionSnapshot? retained = null;
+    if (root is { } primary) {
+      var child = await sessions.FindChildTranscriptAsync(primary, chat.Session, token)
+          ?? throw new KeyNotFoundException("The child transcript no longer exists.");
+      session = child.Live;
+      retained = child.RetainedSnapshot;
+    } else {
+      session = chat.LiveSession ?? await sessions.FindPrimaryAsync(chat.Session, token)
+          ?? throw new KeyNotFoundException("The primary transcript no longer exists.");
+    }
+    if (ReferenceEquals(session, chat.LiveSession))
+      return (session, retained, false);
+    IDisposable? subscription;
+    try {
+      subscription = session is null ? null
+          : await session.SubscribeAsync(change => OnLiveChange(chat, change), watched: true, token);
+    } catch (KeyNotFoundException) when (root is not null && session is { IsClosed: true }) {
+      // A finishing child can leave the live registry between lookup and subscription.
+      return await SessionAsync(chat, token);
+    }
     lock (gate) {
       if (disposed || token.IsCancellationRequested) {
-        subscription.Dispose();
+        subscription?.Dispose();
         token.ThrowIfCancellationRequested();
         throw new OperationCanceledException(token);
       }
-      chat.Primary = session;
+      chat.Subscription?.Dispose();
+      chat.LiveSession = session;
       chat.Subscription = subscription;
-      return session;
+      return (session, retained, true);
     }
   }
 
-  private async Task<TranscriptControlFrame> ReadControlAsync(PrimarySession session, TranscriptSyncSource source,
-      Publication? previous, Run run, bool readSnapshot, CancellationToken token) {
+  private async Task<TranscriptControlFrame> ReadControlAsync(Guid id, SessionBase? session, SessionSnapshot? retained,
+      TranscriptSyncSource source, Publication? previous, Run run, bool readSnapshot, CancellationToken token) {
     TranscriptControlFrame? last = previous?.Control;
-    TranscriptSyncControl current = await session.ReadTranscriptSyncAsync(readSnapshot ? null : last?.SnapshotVersion, token);
+    long? knownVersion = readSnapshot ? null : last?.SnapshotVersion;
+    TranscriptSyncControl current = session is null
+        ? new(retained ?? throw new KeyNotFoundException("The child transcript no longer exists."),
+            source.PositionVersion, 0, "fenced", false, [])
+        : await session.ReadTranscriptSyncAsync(knownVersion, token);
     SessionSnapshot snapshot = current.Snapshot ?? last!.Snapshot;
-    var status = new TranscriptStatusFrame(session.Id, sessions.BootId, current.SnapshotVersion, current.Status,
+    var status = new TranscriptStatusFrame(id, sessions.BootId, current.SnapshotVersion, current.Status,
         snapshot.Title, current.HasPendingUserQuestion, snapshot.Pauses);
-    TranscriptDraftFrame[] drafts = current.Drafts.Select(draft => new TranscriptDraftFrame(session.Id, sessions.BootId,
+    TranscriptDraftFrame[] drafts = current.Drafts.Select(draft => new TranscriptDraftFrame(id, sessions.BootId,
         current.SnapshotVersion, draft.ExecutionId, draft.RequestId, draft.EntryId, draft.CallId, draft.Name,
         draft.Order, draft.State, draft.ArgumentBytes, draft.Head, draft.Tail, draft.Field)).ToArray();
-    SessionMetricsUpdate metrics = ReadMetrics(session.Id, snapshot, last?.Metrics, run);
+    SessionMetricsUpdate metrics = ReadMetrics(id, snapshot, last?.Metrics, run);
     IReadOnlyList<Guid> placements = previous?.Source == source && last is not null ? last.PlacedInputIds
-        : store.ReadTranscriptSyncPlacements(session.Id, source.HistoryRevision);
+        : store.ReadTranscriptSyncPlacements(id, source.HistoryRevision);
     string snapshotStamp;
     if (current.Snapshot is null)
       snapshotStamp = last!.SnapshotStamp;
@@ -355,7 +387,7 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
   private static void ReleaseIdle(Chat chat) {
     chat.Subscription?.Dispose();
     chat.Subscription = null;
-    chat.Primary = null;
+    chat.LiveSession = null;
     chat.Children.Clear();
   }
 
@@ -423,7 +455,7 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
     internal List<Watch> Watches { get; } = [];
     internal bool HasListeners => Watches.Any(watch => watch.NeedsReconciliation);
     internal HashSet<Guid> Children { get; set; } = [];
-    internal PrimarySession? Primary { get; set; }
+    internal SessionBase? LiveSession { get; set; }
     internal IDisposable? Subscription { get; set; }
     internal CancellationTokenSource? ActiveWork { get; set; }
     internal Task? CancellationDrain { get; set; }

@@ -9,7 +9,7 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session = defaul
     TranscriptWatchTarget? Target = null, double? ViewportHeight = null, double? ViewportWidth = null,
     long? FoldGeneration = null, Guid[]? OpenWork = null, TranscriptRetainedBoard[]? RetainedBoards = null,
     long Command = 0, bool Retry = false,
-    TranscriptRetainedBlocks? RetainedBlocks = null) {
+    TranscriptRetainedBlocks? RetainedBlocks = null, Guid? Root = null) {
   internal const int CurrentVersion = 4;
   internal bool ClearsWatch => Target is null && Session == Guid.Empty && RequestId == Guid.Empty;
 
@@ -17,11 +17,12 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session = defaul
     if (Version != CurrentVersion || Command is not (> 0 and <= 9_007_199_254_740_991))
       return false;
     return ClearsWatch ? RetainedBoards is null && OpenWork is null && FoldGeneration is null
-        && ViewportHeight is null && ViewportWidth is null && !Retry && RetainedBlocks is null
+        && ViewportHeight is null && ViewportWidth is null && !Retry && RetainedBlocks is null && Root is null
         : ValidWatch() && (RetainedBlocks is null || RetainedBlocks.IsValid());
   }
 
-  private bool ValidWatch() => Session != Guid.Empty && RequestId != Guid.Empty && Target is not null && Target.IsValid()
+  private bool ValidWatch() => Session != Guid.Empty && RequestId != Guid.Empty && Root != Guid.Empty
+      && Target is not null && Target.IsValid()
       && (OpenWork is null || (OpenWork.Length <= TranscriptFoldOptions.MaximumOpenExecutions
           && !OpenWork.Contains(Guid.Empty) && OpenWork.Distinct().Count() == OpenWork.Length))
       && (RetainedBoards is null || (RetainedBoards.Length <= 2 && RetainedBoards.All(board => board is not null && board.IsValid())
@@ -43,8 +44,8 @@ internal sealed record TranscriptRetainedBlocks(long HistoryRevision, int Format
 }
 
 // Authorize the boards already on screen while the replacement is being resolved.
-internal sealed record TranscriptRetainedBoard(Guid Session, long HistoryRevision, long[] Ordinals) {
-  internal bool IsValid() => Session != Guid.Empty && HistoryRevision >= 0
+internal sealed record TranscriptRetainedBoard(Guid Session, long HistoryRevision, long[] Ordinals, Guid? Root = null) {
+  internal bool IsValid() => Session != Guid.Empty && Root != Guid.Empty && HistoryRevision >= 0
       && Ordinals is { Length: <= 96 } && Ordinals.All(ordinal => ordinal > 0)
       && Ordinals.Distinct().Count() == Ordinals.Length;
 }

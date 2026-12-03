@@ -21,6 +21,52 @@ public sealed partial class SessionManager {
         return (primary.Transcript, primary.WorkingDirectory);
       }, cancellation);
 
+  internal Task<bool> IsChildTranscriptAsync(Guid primaryId, Guid childId, CancellationToken cancellation) =>
+      registry.RunOpenAsync(() => FindChildRecord(primaryId, childId, cancellation) is not null, cancellation);
+
+  // A retained child is read directly from storage and is never opened for execution.
+  internal async Task<(SubagentSession? Live, SessionSnapshot? RetainedSnapshot)?> FindChildTranscriptAsync(
+      Guid primaryId, Guid childId, CancellationToken cancellation = default) {
+    var (record, live) = await registry.RunOpenAsync(() =>
+        (FindChildRecord(primaryId, childId, cancellation), registry.FindChild(childId)), cancellation);
+    if (record is null)
+      return null;
+    if (live is { IsClosed: false })
+      return (live, null);
+
+    SessionSnapshot stored = store.Snapshots.ReadPersisted(childId);
+    SessionWorkingTime? workingTime = stored.WorkingTime;
+    if (workingTime is { StartedAt: not null }) {
+      SessionWorkingTimeBreakdown? breakdown = workingTime.Breakdown;
+      workingTime = workingTime with { StartedAt = null, Breakdown = breakdown is null ? null : breakdown with { Active = null } };
+    }
+    return (null, stored with {
+      WorkingDirectory = record.WorkingDirectory,
+      CanContinue = false,
+      WorkingTime = workingTime,
+      PendingInputs = stored.PendingInputs.Select(input => input with { CanRemove = false }).ToArray()
+    });
+  }
+
+  // Authorization follows durable parent links, not the potentially stale live registry tree.
+  private SessionRecord? FindChildRecord(Guid primaryId, Guid childId, CancellationToken cancellation) {
+    if (primaryId == childId || store.Sessions.Read(primaryId) is not { Kind: SessionKind.Primary })
+      return null;
+
+    var seen = new HashSet<Guid>();
+    Guid current = childId;
+    SessionRecord? child = null;
+    while (current != primaryId) {
+      cancellation.ThrowIfCancellationRequested();
+      if (!seen.Add(current) || store.Sessions.Read(current) is not {
+          Kind: SessionKind.Subagent, ParentSessionId: Guid parent } record)
+        return null;
+      child ??= record;
+      current = parent;
+    }
+    return child;
+  }
+
   // HTTP operations that require a primary treat child IDs as absent.
   public Task<PrimarySession?> FindPrimaryAsync(Guid sessionId, CancellationToken cancellation = default) =>
       registry.RunOpenAsync(() => FindPrimary(sessionId, rejectChild: false), cancellation);

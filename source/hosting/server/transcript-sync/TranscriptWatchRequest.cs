@@ -3,14 +3,26 @@ using Urd.Core.TranscriptProjection;
 
 namespace Urd.Server;
 
-internal sealed record TranscriptWatchRequest(int Version, Guid Session, Guid RequestId, TranscriptWatchTarget Target,
-    TranscriptResumeCursor? Resume = null, TranscriptBlockVersion[]? KnownBlocks = null,
+internal sealed record TranscriptWatchRequest(int Version, Guid Session = default, Guid RequestId = default,
+    TranscriptWatchTarget? Target = null, TranscriptResumeCursor? Resume = null, TranscriptBlockVersion[]? KnownBlocks = null,
     double? ViewportHeight = null, double? ViewportWidth = null, long? FoldGeneration = null, Guid[]? OpenWork = null, bool Timing = false,
-    bool RetryExact = false, TranscriptRetainedBoard[]? RetainedBoards = null) {
+    bool RetryExact = false, TranscriptRetainedBoard[]? RetainedBoards = null, long? Command = null, bool Retry = false) {
   internal const int CurrentVersion = 3;
 
-  internal bool IsValid() => Version == CurrentVersion && Session != Guid.Empty && RequestId != Guid.Empty
-      && Target is not null && Target.IsValid()
+  internal const int SimpleVersion = 4;
+  internal bool IsSimple => Version == SimpleVersion;
+  internal bool ClearsSimple => IsSimple && Target is null && Session == Guid.Empty && RequestId == Guid.Empty;
+
+  internal bool IsValid() {
+    if (!IsSimple)
+      return Version == CurrentVersion && ValidWatch();
+    if (Command is not (> 0 and <= 9_007_199_254_740_991) || Resume is not null || KnownBlocks is not null || Timing || RetryExact)
+      return false;
+    return ClearsSimple ? RetainedBoards is null && OpenWork is null && FoldGeneration is null
+        && ViewportHeight is null && ViewportWidth is null && !Retry : ValidWatch();
+  }
+
+  private bool ValidWatch() => Session != Guid.Empty && RequestId != Guid.Empty && Target is not null && Target.IsValid()
       && (Resume is null || (Resume.Epoch != Guid.Empty && Resume.HistoryRevision >= 0 && Resume.Sequence >= 0))
       && (KnownBlocks is null || (KnownBlocks.Length <= 96 && KnownBlocks.All(block => block is not null
           && block.Id is { Length: > 0 and <= 160 } && block.ContentStamp is { Length: > 0 and <= 160 })

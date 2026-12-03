@@ -9,10 +9,12 @@ internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProject
   private const string EntryNeighborPrefix = "n:";
 
   internal async Task<TranscriptViewportResult> ReadFoldedAsync(Guid session, long revision, TranscriptWatchTarget target,
-      TranscriptFoldOptions folds, int maximumBlocks, TranscriptReadTiming? timing, bool retryExact, CancellationToken cancellation) {
+      TranscriptFoldOptions folds, int maximumBlocks, TranscriptReadTiming? timing, bool retryExact, CancellationToken cancellation,
+      bool simple = false) {
     TranscriptProjectionTarget requested = ResolveFolded(target, revision);
-    TranscriptWindowResult result = await projection.ReadWindowAsync(session, revision, requested, folds, timing,
-        maximumBlocks, cancellation, retryExact);
+    TranscriptWindowResult result = simple
+        ? await projection.ReadSimplifiedWindowAsync(session, revision, requested, folds, timing, maximumBlocks, cancellation, retryExact)
+        : await projection.ReadWindowAsync(session, revision, requested, folds, timing, maximumBlocks, cancellation, retryExact);
     if (result is TranscriptWindowResult.Deferred)
       return new(null, null);
     if (result is TranscriptWindowResult.Unavailable unavailable)

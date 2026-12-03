@@ -11,9 +11,9 @@ namespace Urd.Server;
 
 // One producer per chat, at most two producers executing. Notices only mark work; neither writers
 // nor session callbacks read, format, serialize, or await an SSE subscriber.
-internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager sessions,
+internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionManager sessions,
     Action<Guid, Exception> reportFailure, TimeSpan? reconciliationInterval = null,
-    ITranscriptExactRebuild? exactRebuild = null) : IAsyncDisposable {
+    ITranscriptExactRebuild? exactRebuild = null, Action<Guid, bool, CancellationToken>? beforeFormatting = null) : IAsyncDisposable {
   private static readonly TranscriptFoldOptions ClosedFolds = new(new HashSet<Guid>());
   private const int MaxWatches = 32;
   private const int MaxIdleChats = 32;
@@ -23,6 +23,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
   private readonly CancellationTokenSource stopping = new();
   private readonly TranscriptReplayJournal journal = new();
   private readonly TranscriptSupportVault support = new();
+  private readonly Action<Guid, Exception> onFailure = reportFailure;
   private TranscriptProjectionReader? projection;
   private TranscriptViewportReader? viewports;
   private Task[] tasks = [];
@@ -35,6 +36,8 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       if (disposed || (watches >= MaxWatches && replacing is null))
         return false;
       Start();
+      if (!request.IsSimple)
+        projection!.EnableLegacyWarming();
       if (!chats.TryGetValue(request.Session, out Chat? chat)) {
         TrimIdle(MaxIdleChats - 1);
         chat = new(request.Session);
@@ -107,8 +110,10 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
   private void Start() {
     if (projection is not null)
       return;
-    projection = store.OpenTranscriptProjection(exactRebuild: exactRebuild);
+    // A simple-only host must not speculatively start the old exact worker.
+    projection = store.OpenTranscriptProjection(beforeFormatting: beforeFormatting, exactRebuild: exactRebuild, warmLegacy: false);
     projection.ExactReadChanged += ObserveExactReadChange;
+    projection.SimplifiedReadChanged += ObserveSimpleReadChange;
     viewports = new(store, projection);
     store.TranscriptProjectionChanged += Observe;
     store.Usage.Changed += ObserveUsage;
@@ -136,8 +141,11 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     journal.Remove(chat.Session);
     RevokeSupport(chat);
     foreach (Watch watch in chat.Watches) {
-      watch.Queue.RemoveTranscript(watch.Request.RequestId);
-      watch.Retained = watch.Request.RetainedBoards ?? [];
+      // A blocked simple watch has only notices queued, not stale bodies.
+      if (!watch.Request.IsSimple || !watch.Blocked)
+        watch.Queue.RemoveTranscript(watch.Request.RequestId, keepInvalidations: watch.Request.IsSimple);
+      if (!watch.Request.IsSimple)
+        watch.Retained = watch.Request.RetainedBoards ?? [];
       watch.ProjectionPending = false;
       watch.SupportBudgetSource = null;
     }
@@ -154,7 +162,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     lock (gate) {
       // Any completion can free admission; a cache turn can make published data readable.
       // Read level state; neither edge is coverage.
-      foreach (Chat chat in chats.Values.Where(chat => chat.Watches.Any(watch => watch.IsActive
+      foreach (Chat chat in chats.Values.Where(chat => chat.Watches.Any(watch => watch.IsActive && !watch.Request.IsSimple
           && (watch.WaitingForExact || (chat.Session == completion.SessionId && watch.ProjectionPending)))))
         Mark(chat, reconcile: true);
     }
@@ -252,7 +260,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
           ResetChat(chat, "historyChanged");
       }
     } catch (Exception error) when (error is SqliteException or InvalidDataException or ArgumentException or InvalidOperationException) {
-      reportFailure(chat.Session, error);
+      onFailure(chat.Session, error);
       lock (gate) {
         if (!run.Cancellation.IsCancellationRequested)
           ResetChat(chat, error is InvalidDataException ? "frameTooLarge" : "readFailed");
@@ -289,11 +297,15 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     if (run.Timing is not null) run.Timing.SourceMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 
     Watch[] current;
+    Watch[] simple;
     Publication? tail;
     lock (gate) {
-      current = chat.Watches.Where(watch => watch.IsActive).ToArray();
+      current = chat.Watches.Where(watch => watch.IsActive && !watch.Request.IsSimple).ToArray();
+      simple = chat.Watches.Where(watch => watch.Request.IsSimple && watch.NeedsReconciliation).ToArray();
       tail = chat.Latest;
     }
+    foreach (Watch watch in simple)
+      await ProjectSimpleAsync(watch, session, run, source);
     if (run.Invalidated || (tail is not null && Retracted(chat.Session, tail, source))
         || current.Any(watch => watch.Latest is { } latest && Retracted(chat.Session, latest, source))) {
       lock (gate) {
@@ -340,12 +352,11 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     var cursor = new TranscriptFrameCursor(chat.Session, epoch, source.HistoryRevision, last?.Cursor.Sequence ?? 0);
     bool missingSupport = !support.Contains(last?.Support);
     bool readWindow = run.Reconcile || source != last?.Source || (sharedTail && last?.Viewport is null)
-        || interested.Any(watch => watch.ProjectionPending || watch.RetryExact
+        || interested.Any(watch => watch.ProjectionPending || watch.RetryFormatting
             || (missingSupport && watch.Applied < 0 && watch.Request.Resume is null));
     TranscriptViewport? viewport = last?.Viewport;
     if (readWindow) {
-      var request = first.Request;
-      TranscriptWatchTarget target = !request.Target.IsTail && last?.Anchor is { } anchor ? anchor : request.Target;
+      TranscriptWatchTarget target = !first.Target.IsTail && last?.Anchor is { } anchor ? anchor : first.Target;
       long started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
       long versionBeforeRead = projection!.ExactReadVersion;
       bool retryExact = TakeExactRetry(interested);
@@ -368,7 +379,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
         ReportExactState(interested, cursor, result.Error, versionBeforeRead, source);
         return;
       }
-      viewport = viewport with { Target = request.Target };
+      viewport = viewport with { Target = first.Target };
     }
 
     bool readSnapshot = run.Reconcile || (readWindow && last?.EntryCount != viewport!.Window.State.EntryCount);
@@ -432,9 +443,9 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
 
   private bool TakeExactRetry(Watch[] interested) {
     lock (gate) {
-      bool retry = interested.Any(watch => watch.IsActive && watch.RetryExact);
+      bool retry = interested.Any(watch => watch.IsActive && watch.RetryFormatting);
       foreach (Watch watch in interested)
-        watch.RetryExact = false;
+        watch.RetryFormatting = false;
       return retry;
     }
   }
@@ -445,9 +456,9 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       foreach (Watch watch in interested.Where(watch => watch.IsActive && !watch.Chat.Invalidated)) {
         watch.WaitingForExact = error is null;
         watch.SupportBudgetSource = error?.Reason == TranscriptProjectionErrorReason.SupportBudgetExceeded ? source : null;
-        if (!watch.ProjectionPending || watch.ExactError != error) {
+        if (!watch.ProjectionPending || watch.ProjectionError != error) {
           watch.ProjectionPending = true;
-          watch.ExactError = error;
+          watch.ProjectionError = error;
           SendNotice(watch, cursor, TranscriptFrame.Projection(cursor, error));
         }
         // Completion may have landed before this watch recorded its exact interest.
@@ -466,11 +477,16 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     if (discarded.Length == 0)
       return;
     lock (gate) {
-      if (!watch.IsActive || watch.Chat.Invalidated)
+      if (!watch.IsRegistered || !watch.NeedsReconciliation || watch.Chat.Invalidated)
         return;
       watch.Retained = watch.Retained.Where(board => !discarded.Contains(board.Session)).ToArray();
-      var cursor = new TranscriptFrameCursor(watch.Chat.Session, watch.Chat.Epoch, source.HistoryRevision, 0);
-      SendNotice(watch, cursor, TranscriptFrame.Invalidate(cursor, discarded));
+      var cursor = new TranscriptFrameCursor(watch.Chat.Session,
+          watch.Request.IsSimple ? watch.Epoch : watch.Chat.Epoch, source.HistoryRevision, 0);
+      var notice = TranscriptFrame.Invalidate(cursor, discarded, watch.SimpleFormatter);
+      if (!watch.Request.IsSimple)
+        SendNotice(watch, cursor, notice);
+      else if (!watch.Queue.EnqueueTranscript(watch.Request.RequestId, [notice]))
+        watch.Queue.Close(); // Reconnect must revalidate the retained boards before reuse.
     }
   }
 
@@ -518,7 +534,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
   }
 
   private async Task<TranscriptControlFrame> ReadControlAsync(PrimarySession session, TranscriptSyncSource source,
-      Publication? previous, Run run, bool readSnapshot, CancellationToken token) {
+      Publication? previous, Run run, bool readSnapshot, CancellationToken token, bool simple = false) {
     TranscriptControlFrame? last = previous?.Control;
     TranscriptSyncControl current = await session.ReadTranscriptSyncAsync(readSnapshot ? null : last?.SnapshotVersion, token);
     SessionSnapshot snapshot = current.Snapshot ?? last!.Snapshot;
@@ -530,8 +546,12 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     SessionMetricsUpdate metrics = ReadMetrics(session.Id, snapshot, last?.Metrics, run);
     IReadOnlyList<Guid> placements = previous?.Source == source && last is not null ? last.PlacedInputIds
         : store.ReadTranscriptSyncPlacements(session.Id, source.HistoryRevision);
-    return new(snapshot, current.SnapshotVersion, current.QuestionsVersion, status, drafts, metrics, placements,
-        current.Snapshot is null ? last!.SnapshotStamp : Stamp(snapshot));
+    string snapshotStamp;
+    if (current.Snapshot is null)
+      snapshotStamp = last!.SnapshotStamp;
+    else
+      snapshotStamp = simple ? SimpleTranscriptFrames.Stamp([snapshot]) : Stamp(snapshot);
+    return new(snapshot, current.SnapshotVersion, current.QuestionsVersion, status, drafts, metrics, placements, snapshotStamp);
   }
 
   private SessionMetricsUpdate ReadMetrics(Guid session, SessionSnapshot snapshot, SessionMetricsUpdate? last, Run run) {
@@ -634,7 +654,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       if (run.Timing is not null) run.Timing.EncodeMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
     // A folded tail confirms a Jump against its own newly read board, never shared replay.
-    if (run.Heartbeat || (initial && watch.Request.Target.IsTail && watch.Request.Resume is not null))
+    if (run.Heartbeat || (initial && watch.Target.IsTail && watch.Request.Resume is not null))
       frames = [.. frames, TranscriptFrame.Notice("transcriptHeartbeat", cursor)];
     if (watch.Timing is { } timing && run.Timing is { } measured && measured.Started >= timing.Started)
       timing.Run = measured.Copy();
@@ -680,25 +700,29 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     watch.Applied = cursor.Sequence;
     watch.SupportRetracted = false;
     watch.ProjectionPending = watch.WaitingForExact = false;
-    watch.ExactError = null;
+    watch.ProjectionError = null;
     watch.SupportBudgetSource = null;
   }
 
   private void Reset(Watch watch, TranscriptFrameCursor cursor, string reason) {
-    if (!watch.IsActive)
+    bool retractSimple = watch.Request.IsSimple && reason == "historyChanged";
+    if (!watch.IsRegistered || (watch.Blocked && !(retractSimple && watch.Latest is not null)))
       return;
+    if (retractSimple)
+      watch.Latest = null;
     watch.Blocked = true;
     watch.SupportRetracted = reason == "historyChanged";
     support.RevokeWatch(watch.Scope);
-    watch.Queue.RemoveTranscript(watch.Request.RequestId);
-    watch.Queue.EnqueueTranscript(watch.Request.RequestId, [TranscriptFrame.Notice("transcriptReset", cursor, reason)]);
+    watch.Queue.RemoveTranscript(watch.Request.RequestId, keepInvalidations: watch.Request.IsSimple);
+    watch.Queue.EnqueueTranscript(watch.Request.RequestId,
+        [TranscriptFrame.Notice("transcriptReset", cursor, reason, watch.SimpleFormatter)]);
   }
 
   private void ResetChat(Chat chat, string reason) {
     chat.Epoch = Guid.NewGuid();
     var cursor = new TranscriptFrameCursor(chat.Session, chat.Epoch, chat.Latest?.Source.HistoryRevision ?? 0, 0);
     foreach (Watch watch in chat.Watches)
-      Reset(watch, cursor, reason);
+      Reset(watch, watch.Request.IsSimple ? watch.Latest?.Cursor ?? cursor with { Epoch = watch.Epoch } : cursor, reason);
     chat.Latest = null;
     chat.Children.Clear();
     journal.Remove(chat.Session);
@@ -748,8 +772,10 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       disposed = true;
       store.TranscriptProjectionChanged -= Observe;
       store.Usage.Changed -= ObserveUsage;
-      if (projection is not null)
+      if (projection is not null) {
         projection.ExactReadChanged -= ObserveExactReadChange;
+        projection.SimplifiedReadChanged -= ObserveSimpleReadChange;
+      }
       foreach (Chat chat in chats.Values)
         ReleaseIdle(chat);
       support.Clear();
@@ -776,7 +802,8 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     internal Chat Chat { get; } = chat;
     internal SessionEventQueue Queue { get; } = queue;
     internal TranscriptWatchRequest Request { get; } = request;
-    internal bool SharedTail => Request.Target.IsTail && Folds.OpenExecutions.Count == 0;
+    internal TranscriptWatchTarget Target { get; } = request.Target ?? throw new ArgumentException("A watch needs a target.");
+    internal bool SharedTail => !Request.IsSimple && Target.IsTail && Folds.OpenExecutions.Count == 0;
     internal TranscriptFoldOptions Folds { get; } = request.OpenWork is { Length: > 0 } openWork
         ? new(openWork.ToHashSet()) : ClosedFolds;
     internal long Applied { get; set; } = -1;
@@ -784,14 +811,17 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     internal bool Blocked { get; set; }
     internal Guid Scope { get; } = Guid.NewGuid();
     internal bool SupportRetracted { get; set; }
-    internal bool IsActive => !Blocked && Chat.Watches.Contains(this);
+    internal bool IsRegistered => Chat.Watches.Contains(this);
+    internal bool IsActive => !Blocked && IsRegistered;
     internal Guid Epoch { get; } = Guid.NewGuid();
     internal Publication? Latest { get; set; }
     internal TranscriptRetainedBoard[] Retained { get; set; } = request.RetainedBoards ?? [];
-    internal bool RetryExact { get; set; } = request.RetryExact;
+    internal bool NeedsReconciliation => !Blocked || (Request.IsSimple && (Latest is not null || Retained.Length != 0));
+    internal bool RetryFormatting { get; set; } = request.IsSimple ? request.Retry : request.RetryExact;
+    internal int? SimpleFormatter { get; set; } = request.IsSimple ? 0 : null;
     internal bool ProjectionPending { get; set; }
     internal bool WaitingForExact { get; set; }
-    internal TranscriptProjectionError? ExactError { get; set; }
+    internal TranscriptProjectionError? ProjectionError { get; set; }
     internal TranscriptSyncSource? SupportBudgetSource { get; set; }
     public void Dispose() => owner.Remove(this);
   }
@@ -800,7 +830,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     internal Guid Session { get; } = session;
     internal Guid Epoch { get; set; } = Guid.NewGuid();
     internal List<Watch> Watches { get; } = [];
-    internal bool HasListeners => Watches.Any(watch => !watch.Blocked);
+    internal bool HasListeners => Watches.Any(watch => watch.NeedsReconciliation);
     internal HashSet<Guid> Children { get; set; } = [];
     internal PrimarySession? Primary { get; set; }
     internal IDisposable? Subscription { get; set; }
@@ -823,5 +853,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       HashSet<Guid> Children, TranscriptSupportDescriptor? Support);
 
   private sealed record Run(long Fence, bool Invalidated, bool Reconcile, bool UsageDirty,
-      bool Heartbeat, CancellationTokenSource Cancellation, TranscriptRunTiming? Timing);
+      bool Heartbeat, CancellationTokenSource Cancellation, TranscriptRunTiming? Timing) {
+    internal SimpleRead? SharedSimpleTail { get; set; }
+  }
 }

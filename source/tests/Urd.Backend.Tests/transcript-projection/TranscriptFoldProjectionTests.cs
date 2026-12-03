@@ -22,17 +22,17 @@ public sealed class TranscriptFoldProjectionTests {
     var closed = await Read(reader, session, target, []);
     Assert.Equal(turn.First, closed.Projection.Target!.Entry);
     Assert.Equal(new TranscriptSourceAnchor(turn.First, 0), closed.Projection.Anchor);
-    var marker = Assert.Single(closed.Blocks, block => block.Kind == TranscriptProjectedKind.WorkedFor);
+    var marker = Assert.Single(closed.Blocks, block => block.Kind == TranscriptBlockKind.WorkedFor);
     Assert.Equal(turn.First, Assert.Single(closed.Rows, row => row.EntryOrder == marker.EntryOrder).Entry.Entry);
     Assert.DoesNotContain(closed.Rows, row => row.Entry.Entry == hidden);
-    Assert.DoesNotContain(closed.Blocks, block => block.Kind == TranscriptProjectedKind.Tool);
+    Assert.DoesNotContain(closed.Blocks, block => block.Kind == TranscriptBlockKind.Tool);
 
     var opened = await Read(reader, session, target, [turn.Run.ExecutionId]);
     Assert.Equal(hidden, opened.Projection.Target!.Entry);
     Assert.Equal(new TranscriptSourceAnchor(hidden, 0), opened.Projection.Anchor);
     Assert.Contains(opened.Rows, row => row.Entry.Entry == hidden);
-    Assert.Equal(2, opened.Blocks.Count(block => block.Kind == TranscriptProjectedKind.Tool));
-    Assert.Contains(opened.Blocks, block => block.Kind == TranscriptProjectedKind.WorkedFor);
+    Assert.Equal(2, opened.Blocks.Count(block => block.Kind == TranscriptBlockKind.Tool));
+    Assert.Contains(opened.Blocks, block => block.Kind == TranscriptBlockKind.WorkedFor);
   }
 
   [Fact]
@@ -74,7 +74,7 @@ public sealed class TranscriptFoldProjectionTests {
         new(TranscriptProjectionTargetKind.Neighbor, new(secondPrompt, 0), Direction: -1), [], maximumBlocks: 2);
     Assert.Equal(new TranscriptSourceAnchor(first.Answer, 6, Before: true), window.Projection.Anchor);
     Assert.Equal(first.Answer, window.Projection.Target!.Entry);
-    Assert.Contains(window.Blocks, block => block.Kind == TranscriptProjectedKind.WorkedFor);
+    Assert.Contains(window.Blocks, block => block.Kind == TranscriptBlockKind.WorkedFor);
     Assert.DoesNotContain(window.Rows, row => row.Entry.Entry == secondPrompt);
     Assert.True(window.HasAfter);
   }
@@ -110,7 +110,7 @@ public sealed class TranscriptFoldProjectionTests {
     Assert.Equal(2, legacy.Entries.Count(row => row.Position.Entry.Kind == TranscriptEntryKind.Tool));
     var folded = await Read(reader, session, new(TranscriptProjectionTargetKind.Tail), []);
     Assert.NotNull(folded.Projection);
-    Assert.DoesNotContain(folded.Blocks, block => block.Kind == TranscriptProjectedKind.Tool);
+    Assert.DoesNotContain(folded.Blocks, block => block.Kind == TranscriptBlockKind.Tool);
   }
 
   [Fact]

@@ -11,7 +11,7 @@ internal sealed record TranscriptViewportUpdate(TranscriptViewport Viewport, Tra
   internal static TranscriptBlockVersion[] Versions(TranscriptViewport viewport) =>
       viewport.Window.Blocks.Select(Version).ToArray();
 
-  private static TranscriptBlockVersion Version(TranscriptProjectedBlock block) {
+  private static TranscriptBlockVersion Version(TranscriptBlock block) {
     // Markdown stamps omit order and entry rank. The wire stamp is for the *entire* block body.
     string stamp = block.Markdown is { } markdown
         ? string.Create(CultureInfo.InvariantCulture,
@@ -56,7 +56,7 @@ internal sealed record TranscriptViewportUpdate(TranscriptViewport Viewport, Tra
 [JsonDerivedType(typeof(TranscriptBlockBody))]
 internal record TranscriptBlockVersion(string Id, string ContentStamp);
 
-internal sealed record TranscriptBlockBody(string Id, string ContentStamp, long EntryOrder, TranscriptProjectedKind Kind,
+internal sealed record TranscriptBlockBody(string Id, string ContentStamp, long EntryOrder, TranscriptBlockKind Kind,
     TranscriptMarkdownBlock? Markdown) : TranscriptBlockVersion(Id, ContentStamp);
 
 internal sealed record TranscriptReplaceRange(int Start, int DeleteCount);

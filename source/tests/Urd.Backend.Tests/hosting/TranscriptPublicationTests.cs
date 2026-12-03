@@ -25,10 +25,10 @@ public sealed class TranscriptPublicationTests {
 
   [Fact]
   public void RangeRetainsExactEdgesAndSendsBodiesForNewSplice() {
-    var a = new TranscriptProjectedBlock("a", 1, TranscriptProjectedKind.User);
-    var b = new TranscriptProjectedBlock("b", 2, TranscriptProjectedKind.User);
-    var c = new TranscriptProjectedBlock("c", 3, TranscriptProjectedKind.User);
-    var d = new TranscriptProjectedBlock("d", 4, TranscriptProjectedKind.User);
+    var a = new TranscriptBlock("a", 1, TranscriptBlockKind.User);
+    var b = new TranscriptBlock("b", 2, TranscriptBlockKind.User);
+    var c = new TranscriptBlock("c", 3, TranscriptBlockKind.User);
+    var d = new TranscriptBlock("d", 4, TranscriptBlockKind.User);
     var original = TranscriptViewportUpdate.Versions(Viewport(a, b, c));
 
     // A reused ID with different placement must carry the new full body.
@@ -44,7 +44,7 @@ public sealed class TranscriptPublicationTests {
     Assert.All(edge.Window.Blocks, block => Assert.IsType<TranscriptBlockBody>(block));
     Assert.Equal(new[] { "b", "c", "d" }, edge.Window.Blocks.Select(block => block.Id));
 
-    static TranscriptViewport Viewport(params TranscriptProjectedBlock[] blocks) {
+    static TranscriptViewport Viewport(params TranscriptBlock[] blocks) {
       var state = new TranscriptPositionState(Guid.Empty, 0, 0, 0, 0);
       var window = new TranscriptBlockWindow(state, TranscriptMessages.RepresentationVersion, blocks, [], false, false,
           new(state, 0, null, null));

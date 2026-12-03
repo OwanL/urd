@@ -25,7 +25,7 @@ public sealed class TranscriptFoldViewportTests {
 
     var marker = await ReadReadyAsync(target, closed);
     Assert.Equal(turn.First, marker.Anchor!.Entry);
-    Assert.Equal(TranscriptProjectedKind.WorkedFor, Assert.Single(marker.Window.Blocks).Kind);
+    Assert.Equal(TranscriptBlockKind.WorkedFor, Assert.Single(marker.Window.Blocks).Kind);
 
     var answer = await ReadReadyAsync(new("after", Cursor: marker.AfterCursor), closed);
     Assert.Equal(turn.Answer, answer.Anchor!.Entry);
@@ -35,7 +35,7 @@ public sealed class TranscriptFoldViewportTests {
 
     var original = await ReadReadyAsync(target, opened);
     Assert.Equal(hidden, original.Anchor!.Entry);
-    Assert.Equal(TranscriptProjectedKind.Tool, Assert.Single(original.Window.Blocks).Kind);
+    Assert.Equal(TranscriptBlockKind.Tool, Assert.Single(original.Window.Blocks).Kind);
 
     async Task<TranscriptViewport> ReadReadyAsync(TranscriptWatchTarget requested, TranscriptFoldOptions folds) =>
         Assert.IsType<TranscriptViewport>((await viewports.ReadFoldedAsync(session, 0, requested, folds, 1,

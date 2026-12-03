@@ -52,9 +52,39 @@ phone or the layer-specific memory budgets.
 In separate navigation probes at 1×, 4× and 6×, indexed Jump to latest took 60.7, 115.6
 and 172.6 ms p95. Return to a chat whose transcript DOM was absent took 31.5, 69.4 and
 160.8 ms p95 (20 trials per condition and rate). Server and disk caches could already
-be warm. In a separate wire check the returning watch advertised no block versions and
-the snapshot sent 24 full block bodies. The 33 ms warm-return target also requires
-avoiding unchanged block-body downloads; the 1× latency alone does not qualify it.
+be warm. In that pilot's wire check the returning watch advertised no block versions and
+the snapshot sent 24 full block bodies. Those measurements predate the reuse update below.
+
+### Retained block reuse update
+
+The current opt-in can reveal a retained viewport at the saved position while its fresh watch
+reconciles. It shows last-known content, not current session facts. The draft remains editable;
+Send waits for current control facts on the returning chat. A held switch still allows sending
+from the displayed chat. The focused Chromium checks verified both behaviors.
+
+On the same synthetic transcript and loopback viewport, a new Release run recovered both cold
+markers in all 120 trials (20 per cell). Only the 1× valid-disk cell passed the 100 ms p95 target.
+The misses above 100 ms at 1× were not attributed; no task over 50 ms was observed in those trials.
+
+| Browser CPU / derived cache | Cold p50 / p95 / max (ms) | Longest observed task over 50 ms |
+| --- | ---: | ---: |
+| 1× / valid disk | 56.7 / 88.4 / 89.1 | None |
+| 1× / ordinary miss | 72.3 / 137.4 / 163.3 | None |
+| 4× / valid disk | 151.5 / 173.7 / 182.9 | None |
+| 4× / ordinary miss | 175.0 / 186.2 / 190.1 | None |
+| 6× / valid disk | 264.4 / 289.8 / 293.9 | 68 ms |
+| 6× / ordinary miss | 301.2 / 331.9 / 336.6 | 69 ms |
+
+Warm return to a saved marker took p50/p95 of 13.1/14.8 ms at 1×, 75.8/89.3 ms at 4× and
+156.0/206.1 ms at 6× (20 per rate). The longest observed warm task was 78 ms at 6×. These are
+times to visible content in the selected tab, not current Send readiness. In a separate held-watch
+check the saved marker appeared before reconciliation at every rate, so waiting for the fresh
+watch cannot explain that check's slower throttled reveals.
+
+All nine audited warm watches used 24 exact references and sent no unchanged bodies or retries.
+The uncompressed SSE event was 28,653 bytes instead of 46,038 bytes on first open; the returning
+watch also sent 4,557 bytes of JSON. This verifies reuse in the exercised wire case. It does not
+qualify the 33 ms return target, resident memory, or a physical phone.
 
 ## Current composition
 

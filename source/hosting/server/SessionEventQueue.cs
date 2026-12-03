@@ -18,7 +18,7 @@ internal sealed class SessionEventQueue {
   private int transcriptBytes;
   private bool preferTranscript;
   private const int MaxTranscriptFrames = 32;
-  private const int MaxTranscriptBytes = 384 * 1024;
+  internal const int MaxTranscriptBytes = 384 * 1024;
   private readonly Dictionary<EventKey, LinkedListNode<SessionSseEvent>> byKey = new();
   private TaskCompletionSource changed = NewSignal();
   private int pendingCreations;

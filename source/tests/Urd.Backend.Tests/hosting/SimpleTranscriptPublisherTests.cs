@@ -118,7 +118,9 @@ public sealed class SimpleTranscriptPublisherTests {
         TranscriptWatchTarget.Tail, Command: 1, RetainedBlocks: new(0, 1, [block]));
     Assert.True(request.IsValid());
     Assert.False((request with { Version = TranscriptWatchRequest.CurrentVersion }).IsValid());
-    Assert.False((request with { Session = default, RequestId = default, Target = null }).IsValid());
+    var clear = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, Command: 2);
+    Assert.True(clear.IsValid());
+    Assert.False((clear with { RetainedBlocks = request.RetainedBlocks }).IsValid());
     Assert.False((request with { RetainedBlocks = new(0, 1, [block, block]) }).IsValid());
     Assert.False((request with { RetainedBlocks = new(0, 1, Enumerable.Range(0, 97)
         .Select(index => block with { Id = index.ToString(System.Globalization.CultureInfo.InvariantCulture) }).ToArray()) }).IsValid());

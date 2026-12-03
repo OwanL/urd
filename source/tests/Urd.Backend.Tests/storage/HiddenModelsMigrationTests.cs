@@ -14,6 +14,8 @@ public sealed class HiddenModelsMigrationTests {
     using (UrdStore store = UrdStore.Open(database.Path))
       new PreferenceManager(store).SetModelFavorites([favorite]);
 
+    database.RemoveMarkdownImageDimensions();
+
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
     database.Execute("ALTER TABLE preferences DROP COLUMN hidden_models_json; DROP INDEX execution_messages_run_history_order; PRAGMA user_version = 57;"); // raw-sql: leave the later column to obstruct the second migration
@@ -23,7 +25,7 @@ public sealed class HiddenModelsMigrationTests {
     database.Execute("ALTER TABLE preferences DROP COLUMN ui_preferences_json;");
 
     using UrdStore upgraded = UrdStore.Open(database.Path);
-    Assert.Equal(64L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry applies the remaining migrations
+    Assert.Equal(65L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry applies the remaining migrations
     Assert.Equal(new[] { favorite }, new PreferenceManager(upgraded).Read().ModelFavorites);
     Assert.Empty(new PreferenceManager(upgraded).Read().HiddenModels);
     Assert.Equal(1L, database.Scalar("SELECT ui_preferences_json IS NULL FROM preferences;")); // raw-sql: existing row gets a null default
@@ -39,6 +41,8 @@ public sealed class HiddenModelsMigrationTests {
       preferences.SetCompactionTriggerTokenCount(4096);
     }
 
+    database.RemoveMarkdownImageDimensions();
+
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
     // Leave the new column in place to force the schema 57 migration to fail.
@@ -50,7 +54,7 @@ public sealed class HiddenModelsMigrationTests {
     database.Execute("ALTER TABLE preferences DROP COLUMN hidden_models_json;");
     using (UrdStore store = UrdStore.Open(database.Path)) {
       var preferences = new PreferenceManager(store);
-      Assert.Equal(64L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry must advance the original profile
+      Assert.Equal(65L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry must advance the original profile
       Assert.Empty(preferences.Read().HiddenModels);
       Assert.Equal(new[] { favorite }, preferences.Read().ModelFavorites);
       Assert.Equal(4096, preferences.Read().CompactionTriggerTokenCount);

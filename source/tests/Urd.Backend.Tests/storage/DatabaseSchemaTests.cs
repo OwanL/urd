@@ -9,7 +9,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 64;
+  private const long CurrentSchemaVersion = 65;
   private const string RemoveSessionPreparations = """
       DROP TRIGGER IF EXISTS session_preparation_closed;
       DROP TRIGGER IF EXISTS session_preparation_id_reserved;
@@ -58,6 +58,37 @@ public sealed class DatabaseSchemaTests {
   }
 
   [Fact]
+  public void Schema64ImageDimensionsMigrationRollsBackAndPreservesUnknownImages() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid(), run = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(session);
+      Assert.True(store.UserMessages.Submit(session, 0,
+          new(Guid.NewGuid(), 0, "retained prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
+      var execution = new ExecutionIdentity(session, run, 0);
+      Guid request = store.Executions.CreateNextRequest(execution)!.RequestId;
+      Assert.True(store.Executions.StartRequest(execution, request));
+    }
+    database.Execute("""
+      INSERT INTO markdown_images (message_ordinal, image_key, file_hash, media_type, byte_length)
+      SELECT ordinal, 'legacy-key', 'legacy-hash', 'image/png', 123 FROM execution_messages LIMIT 1;
+      ALTER TABLE markdown_images DROP COLUMN width;
+      PRAGMA user_version = 64;
+      """); // raw-sql: retain height to fail the second migration step
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM markdown_images;")); // raw-sql: verify the legacy fixture contains an image
+    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Equal(64L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade retains the source version
+    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM pragma_table_info('markdown_images') WHERE name = 'width';")); // raw-sql: first column addition rolled back
+    Assert.Equal("legacy-hash", database.Scalar("SELECT file_hash FROM markdown_images;")); // raw-sql: the image reference survives failure
+    database.Execute("ALTER TABLE markdown_images DROP COLUMN height;");
+
+    using UrdStore upgraded = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry applies the migration
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM markdown_images WHERE image_key = 'legacy-key' AND file_hash = 'legacy-hash' AND byte_length = 123 AND width IS NULL AND height IS NULL;")); // raw-sql: unknown dimensions stay unknown on retry
+    Assert.Equal(session, Assert.Single(upgraded.Sessions.ListPrimaryIds(null).SessionIds));
+  }
+
+  [Fact]
   public void Schema62UpgradePreservesSavedReasoningChoices() {
     using var database = new TemporaryDatabase();
     Guid session = Guid.NewGuid();
@@ -70,6 +101,7 @@ public sealed class DatabaseSchemaTests {
           new(Guid.NewGuid(), 0, "preserved prompt", selection), true, Guid.NewGuid()).NewlyAccepted);
     }
     // Schema 62 lacks the usage rollups and doesn't recognize the new reasoning values.
+    database.RemoveMarkdownImageDimensions();
     database.RemoveUsageRollupSchema();
     database.Execute("PRAGMA user_version = 62;");
 
@@ -92,6 +124,7 @@ public sealed class DatabaseSchemaTests {
       Guid request = store.Executions.CreateNextRequest(execution)!.RequestId;
       Assert.True(store.Executions.StartRequest(execution, request));
       entry = Assert.Single(store.History.Read(session, new(TranscriptHistoryMode.Latest, 0)).Entries).Entry;
+      database.RemoveMarkdownImageDimensions();
       database.RemoveUsageRollupSchema();
       database.RemoveFoldSchema();
       database.Execute("""
@@ -123,6 +156,7 @@ public sealed class DatabaseSchemaTests {
       store.Sessions.CreatePrimary(session);
       new PreferenceManager(store).SetCompactionTriggerTokenCount(4096);
     }
+    database.RemoveMarkdownImageDimensions();
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
     database.Execute("DROP INDEX execution_messages_run_history_order; PRAGMA user_version = 58;"); // raw-sql: retain the new column to obstruct the migration
@@ -1045,6 +1079,7 @@ public sealed class DatabaseSchemaTests {
   }
 
   private static void RemoveSchemaAdditionsAfter57(TemporaryDatabase database) {
+    database.RemoveMarkdownImageDimensions();
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
     database.Execute("DROP INDEX IF EXISTS execution_messages_run_history_order;");

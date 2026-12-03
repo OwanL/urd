@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 64;
+  private const int SchemaVersion = 65;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
 
@@ -358,7 +358,9 @@ internal static class DatabaseSchema {
     [61] = [TranscriptFoldPositions.Schema, TranscriptFoldPositions.Backfill],
     // New reasoning effort strings use the existing JSON fields but aren't readable by older builds.
     [62] = [],
-    [63] = [UsageRollups.Schema, UsageRollups.Backfill]
+    [63] = [UsageRollups.Schema, UsageRollups.Backfill],
+    [64] = ["ALTER TABLE markdown_images ADD COLUMN width INTEGER CHECK (width > 0);",
+        "ALTER TABLE markdown_images ADD COLUMN height INTEGER CHECK (height > 0);"]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -621,6 +623,8 @@ internal static class DatabaseSchema {
           file_hash TEXT NOT NULL,
           media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg', 'image/webp')),
           byte_length INTEGER NOT NULL CHECK (byte_length > 0),
+          width INTEGER CHECK (width > 0),
+          height INTEGER CHECK (height > 0),
           PRIMARY KEY (message_ordinal, image_key)
       ) STRICT;
       CREATE INDEX markdown_images_file ON markdown_images(file_hash);

@@ -299,6 +299,19 @@ public sealed class TranscriptMarkdownFormatterTests {
   }
 
   [Fact]
+  public void ExactRebuildKeepsValueEncodingAtUnicodeFragmentBoundaries() {
+    string inline = new string('x', 128) + "😀" + new string('y', 126);
+    string external = new string('x', 127) + "😀" + new string('y', 127);
+    string source = "3. [first][a] and [second][b] and [again][b]\r\n\r\n"
+        + $"[a]: /a \"{inline}\"\r\n[b]: /b \"{external}\"\r\n[b]: /ignored\r\n";
+    var expected = Format(source);
+    Assert.Contains(expected.SelectMany(block => block.Values), value => value.Text == inline && value.Key is null);
+    Assert.Contains(expected, block => block.Kind == TranscriptMarkdownBlockKind.Value);
+    var actual = TranscriptMarkdownFormatter.FormatRebuild(source, Identity, true, CancellationToken.None).ToArray();
+    Assert.Equal(expected.Select(TranscriptMarkdownFormatter.Encode), actual.Select(TranscriptMarkdownFormatter.Encode));
+  }
+
+  [Fact]
   public void StoredReadOfNonRenderingInputHasNoNeighborsAndObservesCancellation() {
     var empty = TranscriptMarkdownFormatter.ReadStored("[ref]: /example\n", Identity, null, 1);
     Assert.Empty(empty.Blocks);

@@ -383,6 +383,48 @@ public sealed class TranscriptProjectionTests {
   }
 
   [Fact]
+  public async Task RequestedExactRebuildWaitsForTheBackgroundLaneAndPrecedesSpeculation() {
+    await using var scheduler = new TranscriptFormatScheduler();
+    using var releaseViewport = new ManualResetEventSlim();
+    using var releaseRebuild = new ManualResetEventSlim();
+    var rebuildStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var warmStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var request = new TranscriptFormatRequest(1, 1, true, true, null, 24);
+    var expected = new TranscriptMessagePage([], false, false);
+    var deadline = TimeSpan.FromSeconds(10);
+    try {
+      var first = scheduler.RunAsync(request, cancellation => {
+        releaseViewport.Wait(cancellation);
+        return expected;
+      }, background: false, CancellationToken.None);
+      scheduler.TryWarm(request with { EntryOrder = 2 }, _ => {
+        warmStarted.TrySetResult();
+        return expected;
+      });
+      var rebuild = scheduler.RunAsync(request with { EntryOrder = 3, RebuildSettlement = true }, cancellation => {
+        rebuildStarted.TrySetResult();
+        releaseRebuild.Wait(cancellation);
+        return expected;
+      }, background: false, CancellationToken.None);
+      var next = scheduler.RunAsync(request with { EntryOrder = 4 }, _ => expected, background: false, CancellationToken.None);
+      Assert.Same(expected, await next.WaitAsync(deadline));
+      Assert.False(rebuildStarted.Task.IsCompleted);
+      releaseViewport.Set();
+      Assert.Same(expected, await first.WaitAsync(deadline));
+      await rebuildStarted.Task.WaitAsync(deadline);
+      Assert.False(warmStarted.Task.IsCompleted);
+      var concurrent = scheduler.RunAsync(request with { EntryOrder = 5 }, _ => expected, background: false, CancellationToken.None);
+      Assert.Same(expected, await concurrent.WaitAsync(deadline));
+      releaseRebuild.Set();
+      Assert.Same(expected, await rebuild.WaitAsync(deadline));
+      await warmStarted.Task.WaitAsync(deadline);
+    } finally {
+      releaseViewport.Set();
+      releaseRebuild.Set();
+    }
+  }
+
+  [Fact]
   public async Task FirstViewportIsUsableWhileItsCompleteCacheBuildIsParked() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);

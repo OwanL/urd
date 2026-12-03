@@ -22,6 +22,10 @@ internal static class TranscriptMarkdownFormatter {
         sourceUtf8Offset, firstOrder, cancellation).Select(Stamp);
   }
 
+  internal static IEnumerable<TranscriptMarkdownBlock> FormatRebuild(string source, TranscriptMarkdownIdentity identity,
+      bool localImages, CancellationToken cancellation) =>
+    SliceData(MarkdownParser.ParseRebuild(source, localImages, cancellation), identity, 0, 0, cancellation).Select(Stamp);
+
   internal static TranscriptStoredMarkdownWindow ReadStored(string source, TranscriptMarkdownIdentity identity,
       int? sourceUtf8Offset, int limit, bool localImages = true, CancellationToken cancellation = default) {
     ArgumentNullException.ThrowIfNull(source);
@@ -91,7 +95,7 @@ internal static class TranscriptMarkdownFormatter {
     ArgumentNullException.ThrowIfNull(source);
     ValidateWindow(sourceUtf8Offset, limit);
     cancellation.ThrowIfCancellationRequested();
-    var data = MarkdownParser.ParseProjection(source, localImages, priorDefinitions: null, cancellation);
+    var data = MarkdownParser.ParseRebuild(source, localImages, cancellation);
     var blocks = new Queue<TranscriptMarkdownBlock>();
     var closest = -1;
     var hasAfter = false;
@@ -125,7 +129,7 @@ internal static class TranscriptMarkdownFormatter {
       TranscriptMarkdownIdentity identity, int sourceUtf8Offset, int firstOrder, CancellationToken cancellation = default) {
     cancellation.ThrowIfCancellationRequested();
     _ = checked(data.SourceUtf8Bytes + sourceUtf8Offset);
-    using var slicer = new TranscriptMarkdownSlicer(data, identity, sourceUtf8Offset, firstOrder);
+    using var slicer = new TranscriptMarkdownSlicer(data, identity, sourceUtf8Offset, firstOrder, cancellation);
     foreach (var block in slicer.Slice()) {
       cancellation.ThrowIfCancellationRequested();
       yield return block;

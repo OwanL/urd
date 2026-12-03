@@ -24,14 +24,17 @@ internal sealed class MarkdownParser {
   readonly List<MarkdownContextDraft> contexts = [];
   readonly List<MarkdownTextPiece> pieces = [];
   readonly List<MarkdownValueFragment> values = [];
+  readonly List<MarkdownRebuildValue>? rebuildValues;
 
-  MarkdownParser(string source, string parserSource, bool localImages, bool projection, CancellationToken cancellation) {
+  MarkdownParser(string source, string parserSource, bool localImages, bool projection, bool rebuild,
+      CancellationToken cancellation) {
     this.source = source;
     this.parserSource = parserSource;
     this.localImages = localImages;
     this.projection = projection;
     this.cancellation = cancellation;
     sourceMap = new(source);
+    if (rebuild) rebuildValues = [];
   }
 
   internal static MarkdownRenderIndex Parse(string source, bool localImages = true) =>
@@ -52,7 +55,16 @@ internal sealed class MarkdownParser {
     var references = new MarkdownReferenceSyntax(priorDefinitions);
     referencePipeline ??= MarkdownReferenceSyntax.BuildPipeline();
     var document = Markdown.Parse(parserSource, referencePipeline, references.CreateContext());
-    return ExtractData(source, parserSource, document, localImages, projection: true, references, cancellation);
+    return ExtractData(source, parserSource, document, localImages, projection: true, references, cancellation: cancellation);
+  }
+
+  // The oracle already knows all definitions. It needs neither a dependency
+  // index nor one detached copy of a long resolved value for every use.
+  internal static MarkdownRenderData ParseRebuild(string source, bool localImages, CancellationToken cancellation) {
+    cancellation.ThrowIfCancellationRequested();
+    var parserSource = source.Replace('\0', '\uFFFD');
+    return ExtractData(source, parserSource, ParseDocument(parserSource), localImages, projection: true,
+        rebuild: true, cancellation: cancellation);
   }
 
   internal static IEnumerable<MarkdownImageTarget> ReadImageTargets(string source) =>
@@ -83,15 +95,16 @@ internal sealed class MarkdownParser {
   }
 
   static MarkdownRenderData ExtractData(string source, string parserSource, MarkdownDocument document, bool localImages,
-      bool projection, MarkdownReferenceSyntax? references = null, CancellationToken cancellation = default) {
+      bool projection, MarkdownReferenceSyntax? references = null, bool rebuild = false, CancellationToken cancellation = default) {
     cancellation.ThrowIfCancellationRequested();
-    var parser = new MarkdownParser(source, parserSource, localImages, projection, cancellation);
+    var parser = new MarkdownParser(source, parserSource, localImages, projection, rebuild, cancellation);
     var root = parser.AddContext(MarkdownElementKind.Document, -1, new(0, source.Length));
     parser.ParseBlocks(document, root, 0);
     parser.FinishContext(root);
     var data = parser.Finish();
-    return references is null ? data : data with {
-      References = references.Detach(document, parser.sourceMap),
+    if (references is null && !(rebuild && source.Contains('['))) return data;
+    return data with {
+      References = references?.Detach(document, parser.sourceMap),
       ReferencePackingRoots = parser.ReferencePackingRoots(data)
     };
   }
@@ -363,7 +376,7 @@ internal sealed class MarkdownParser {
   int AddContext(MarkdownElementKind kind, int parent, MarkdownSourceRange range) {
     cancellation.ThrowIfCancellationRequested();
     var id = contexts.Count;
-    contexts.Add(new(kind, parent, range, pieces.Count, values.Count));
+    contexts.Add(new(kind, parent, range, pieces.Count, rebuildValues?.Count ?? values.Count));
     if (parent < 0) return id;
     var parentContext = contexts[parent];
     if (parentContext.LastChild is var previous and >= 0)
@@ -379,6 +392,11 @@ internal sealed class MarkdownParser {
   void FinishContext(int id) => contexts[id] = contexts[id] with { PieceCount = pieces.Count - contexts[id].FirstPiece };
 
   void AddValueFragments(MarkdownValueKind kind, string text, int id) {
+    if (rebuildValues is not null) {
+      rebuildValues.Add(new(kind, text));
+      contexts[id] = contexts[id] with { ValueCount = rebuildValues.Count - contexts[id].FirstValue };
+      return;
+    }
     var part = 0;
     if (text.Length == 0) values.Add(new(kind, "", 0, false));
     for (var offset = 0; offset < text.Length;) {
@@ -411,7 +429,7 @@ internal sealed class MarkdownParser {
   void AddPiece(int parent, MarkdownTextKind kind, string text, MarkdownSourceRange range, MarkdownSourceMapping mapping, int part, bool continued) =>
     pieces.Add(new(pieces.Count, parent, kind, text, sourceMap.Convert(range), mapping, part, continued));
 
-  static int FragmentLength(string text, int offset) {
+  internal static int FragmentLength(string text, int offset) {
     var length = Math.Min(FragmentChars, text.Length - offset);
     if (char.IsHighSurrogate(text[offset + length - 1])) length--;
     return length;
@@ -451,7 +469,7 @@ internal sealed class MarkdownParser {
     var frozen = new MarkdownRenderContext[contexts.Count];
     for (var index = 0; index < frozen.Length; index++)
       frozen[index] = contexts[index].Freeze(index, sourceMap);
-    return new(sourceMap.Length, pieces.ToArray(), frozen, values.ToArray());
+    return new(sourceMap.Length, pieces.ToArray(), frozen, values.ToArray()) { RebuildValues = rebuildValues?.ToArray() };
   }
 
   static void CheckDepth(int depth) {

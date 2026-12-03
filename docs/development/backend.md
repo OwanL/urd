@@ -144,9 +144,21 @@ flip needs a larger source reread, or a localized reference repair cannot prove 
 coverage, the formatter drops the live parser and queues an exact committed-source rebuild
 outside the foreground lane. The same rule applies to stored viewport misses. This preserves
 rendering and bounded output slices, but is not an incremental proof for those constructs.
-Exceptional rebuilds, high-fanout reference repair and count-changing manifest reranking are not
-qualified against general streaming, transient memory or end-to-end latency budgets. Oversized
-inline values remain separate bounded records that must resolve before reveal.
+A requested exact rebuild stays off the foreground lane but takes precedence over queued cache
+warming. An ordinary viewport can still use the other formatter lane. Exact rebuilds use
+Markdig's complete document and keep resolved URL, title and other metadata as raw string
+references until the slicer emits each value block. This avoids a detached copy of a long
+reference destination for every use during parsing. The existing owner-specific value records,
+packing, source spans and content stamps do not change. Speculative cache fills use the same
+checkpoint limits before falling back to exact rebuilding.
+
+This is not a scratch-memory or CPU-slice bound. Exact rebuilding still reads a contiguous
+UTF-16 source, parses a whole document synchronously and keeps its detached text and contexts
+until slicing finishes. A final rebuild can also encode and write the entire derived message
+before returning the viewport. Exceptional rebuilds, high-fanout reference repair and
+count-changing manifest reranking are not qualified against general streaming, transient
+memory or end-to-end latency budgets. Oversized inline values remain separate bounded records
+that must resolve before reveal.
 
 ## Prerequisite and commands
 

@@ -5,8 +5,8 @@ namespace Urd.Core.TranscriptProjection;
 // Preferred cuts are between rows, code lines, items or other syntax units.
 // If the entire unit cannot fit in an empty slice, descend until bounded atoms fit.
 internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, TranscriptMarkdownIdentity identity,
-    int sourceOffset, int firstOrder) : IDisposable {
-  readonly TranscriptMarkdownSlice layout = new(data, sourceOffset);
+    int sourceOffset, int firstOrder, CancellationToken cancellation) : IDisposable {
+  readonly TranscriptMarkdownSlice layout = new(data, sourceOffset, cancellation);
   readonly Dictionary<int, int> anchorOccurrences = data.PriorAnchorOccurrences is { } prior
       ? new() { [prior.Start] = prior.Count } : [];
   readonly HashSet<int> publishedValues = [];
@@ -117,8 +117,8 @@ internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, Transcri
   IEnumerable<TranscriptMarkdownBlock> ValueBlocks(TranscriptMarkdownSlice.PreparedValue dependency) {
     var fragments = new List<TranscriptMarkdownValue>();
     var bytes = TranscriptMarkdownFormatter.HeaderBytes;
-    for (var offset = 0; offset < dependency.FragmentCount; offset++) {
-      var fragment = data.Values[dependency.FirstFragment + offset];
+    foreach (var fragment in ValueFragments(dependency)) {
+      cancellation.ThrowIfCancellationRequested();
       var value = dependency.Value with { Context = 0, Text = fragment.Text, Part = fragment.Part, Continued = fragment.Continued };
       var size = layout.Measure(value, TranscriptMarkdownJson.Default.TranscriptMarkdownValue) + 1;
       if (fragments.Count == TranscriptMarkdownFormatter.MaxRecords || bytes + size > TranscriptMarkdownFormatter.MaxEncodedBytes) {
@@ -131,6 +131,20 @@ internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, Transcri
     }
     if (fragments.Count > 0)
       yield return Block(TranscriptMarkdownBlockKind.Value, dependency.Value.Source, default, [], [], fragments.ToArray());
+  }
+
+  IEnumerable<MarkdownValueFragment> ValueFragments(TranscriptMarkdownSlice.PreparedValue dependency) {
+    if (dependency.RebuildText is not { } text) {
+      for (var index = 0; index < dependency.FragmentCount; index++)
+        yield return data.Values[dependency.FirstFragment + index];
+      yield break;
+    }
+    var part = 0;
+    for (var offset = 0; offset < text.Length;) {
+      int length = MarkdownParser.FragmentLength(text, offset);
+      yield return new(dependency.Value.Kind, text.Substring(offset, length), part++, offset + length < text.Length);
+      offset += length;
+    }
   }
 
   TranscriptMarkdownBlock Block(TranscriptMarkdownBlockKind kind, MarkdownSourceRange source, TranscriptMarkdownGeometry geometry,

@@ -95,7 +95,8 @@ public sealed class TranscriptSyncRoutesTests {
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
     using var page = await Page.OpenAsync(server.Client);
-    Guid watch = await page.WatchAsync(session, new("fraction", Fraction: 0.4));
+    var target = new TranscriptWatchTarget("fraction", Fraction: 0.4);
+    Guid watch = await page.WatchAsync(session, target);
     var parts = await page.BatchAsync("transcriptSnapshot", watch);
     Assert.True(parts.Length > 1);
     var anchor = parts[0].GetProperty("anchor");
@@ -105,6 +106,19 @@ public sealed class TranscriptSyncRoutesTests {
     var blocks = parts.SelectMany(part => part.GetProperty("window").GetProperty("blocks").EnumerateArray()).ToArray();
     Assert.InRange(blocks.Length, 1, 24);
     Assert.Equal(blocks.Length, blocks.Select(block => block.GetProperty("id").GetString()).Distinct().Count());
+    var known = blocks.Select(block => new TranscriptBlockVersion(block.GetProperty("id").GetString()!,
+        block.GetProperty("contentStamp").GetString()!)).ToArray();
+    known[0] = known[0] with { ContentStamp = "not-exact" };
+    Guid cached = await page.WatchAsync(session, target, known: known);
+    var cachedParts = await page.BatchAsync("transcriptSnapshot", cached);
+    var cachedBlocks = cachedParts.SelectMany(part => part.GetProperty("window").GetProperty("blocks").EnumerateArray()).ToArray();
+    Assert.Equal(blocks.Select(block => block.GetProperty("id").GetString()),
+        cachedBlocks.Select(block => block.GetProperty("id").GetString()));
+    Assert.True(cachedBlocks[0].TryGetProperty("kind", out _));
+    Assert.All(cachedBlocks.Skip(1), block => Assert.Equal(2, block.EnumerateObject().Count()));
+    Assert.False(cachedParts[0].TryGetProperty("replaceRange", out _));
+    Assert.Equal(blocks.Length, cachedParts[0].GetProperty("window").GetProperty("blockCount").GetInt32());
+
     var before = parts[0].GetProperty("beforeCursor").GetString();
     Assert.False(string.IsNullOrEmpty(before));
     Guid neighbor = await page.WatchAsync(session, new("before", Cursor: before));
@@ -138,8 +152,9 @@ public sealed class TranscriptSyncRoutesTests {
       }
     }
 
-    internal async Task<Guid> WatchAsync(Guid session, TranscriptWatchTarget target, TranscriptResumeCursor? resume = null) {
-      var request = new TranscriptWatchRequest(1, session, Guid.NewGuid(), target, resume);
+    internal async Task<Guid> WatchAsync(Guid session, TranscriptWatchTarget target, TranscriptResumeCursor? resume = null,
+        TranscriptBlockVersion[]? known = null) {
+      var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session, Guid.NewGuid(), target, resume, known);
       using var registered = await RequestAsync(client, HttpMethod.Post, $"/api/events/{Stream}/transcript",
           JsonContent.Create(request, options: TranscriptFrame.Json));
       Assert.Equal(HttpStatusCode.NoContent, registered.StatusCode);

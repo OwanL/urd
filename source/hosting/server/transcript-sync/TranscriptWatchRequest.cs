@@ -4,13 +4,16 @@ using Urd.Core.TranscriptProjection;
 namespace Urd.Server;
 
 internal sealed record TranscriptWatchRequest(int Version, Guid Session, Guid RequestId, TranscriptWatchTarget Target,
-    TranscriptResumeCursor? Resume = null, TranscriptKnownBlock[]? KnownBlocks = null,
+    TranscriptResumeCursor? Resume = null, TranscriptBlockVersion[]? KnownBlocks = null,
     double? ViewportHeight = null, double? ViewportWidth = null, long? FoldGeneration = null, Guid[]? OpenWork = null, bool Timing = false) {
-  internal bool IsValid() => Version == 1 && Session != Guid.Empty && RequestId != Guid.Empty
+  internal const int CurrentVersion = 2;
+
+  internal bool IsValid() => Version == CurrentVersion && Session != Guid.Empty && RequestId != Guid.Empty
       && Target is not null && Target.IsValid()
       && (Resume is null || (Resume.Epoch != Guid.Empty && Resume.HistoryRevision >= 0 && Resume.Sequence >= 0))
       && (KnownBlocks is null || (KnownBlocks.Length <= 96 && KnownBlocks.All(block => block is not null
-          && block.Id is { Length: > 0 and <= 160 } && block.ContentStamp is { Length: > 0 and <= 160 })))
+          && block.Id is { Length: > 0 and <= 160 } && block.ContentStamp is { Length: > 0 and <= 160 })
+          && KnownBlocks.Select(block => block.Id).Distinct(StringComparer.Ordinal).Count() == KnownBlocks.Length))
       && (OpenWork is null || (OpenWork.Length <= 256 && !OpenWork.Contains(Guid.Empty)))
       && ValidViewport(ViewportHeight) && ValidViewport(ViewportWidth) && FoldGeneration is not < 0;
 
@@ -18,7 +21,6 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session, Guid Re
 }
 
 internal sealed record TranscriptResumeCursor(Guid Epoch, long HistoryRevision, long Sequence);
-internal sealed record TranscriptKnownBlock(string Id, string ContentStamp);
 
 internal sealed record TranscriptWatchTarget(string Kind, TranscriptEntryRef? Entry = null,
     int? Utf8Offset = null, bool? Before = null, double? Fraction = null, string? Cursor = null) {

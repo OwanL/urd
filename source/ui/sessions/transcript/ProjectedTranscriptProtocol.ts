@@ -117,16 +117,29 @@ export interface ProjectedTranscriptRow {
   }[];
 }
 
-interface ProjectedWindowPart {
+export interface ProjectedTranscriptBlockVersion {
+  readonly id: string;
+  readonly contentStamp: string;
+}
+
+export type ProjectedTranscriptBlockBody = ProjectedTranscriptBlock &
+  ProjectedTranscriptBlockVersion;
+
+interface ProjectedWindowMetadata {
   readonly state: TranscriptPositionSummary;
   readonly formatterVersion: number;
-  readonly blocks: readonly ProjectedTranscriptBlock[];
   readonly rows: readonly ProjectedTranscriptRow[];
   readonly hasBefore: boolean;
   readonly hasAfter: boolean;
 }
 
-export interface ProjectedTranscriptWindow extends ProjectedWindowPart {
+interface ProjectedWindowPart extends ProjectedWindowMetadata {
+  readonly blockCount: number;
+  readonly blocks: readonly (ProjectedTranscriptBlockBody | ProjectedTranscriptBlockVersion)[];
+}
+
+export interface ProjectedTranscriptWindow extends ProjectedWindowMetadata {
+  readonly blocks: readonly ProjectedTranscriptBlock[];
   readonly anchor: ProjectedTranscriptAnchor | null;
   readonly beforeCursor: string | null;
   readonly afterCursor: string | null;
@@ -139,13 +152,14 @@ export interface ProjectedTranscriptCursor {
 }
 
 export interface ProjectedTranscriptWatch {
-  readonly version: 1;
+  readonly version: 2;
   readonly session: string;
   readonly requestId: string;
   readonly target: ProjectedTranscriptTarget;
   readonly viewportHeight: number;
   readonly viewportWidth: number;
   readonly resume?: ProjectedTranscriptCursor;
+  readonly knownBlocks?: readonly ProjectedTranscriptBlockVersion[];
   readonly timing?: true;
 }
 
@@ -166,6 +180,7 @@ export interface ProjectedTranscriptFrame extends ProjectedTranscriptCursor {
   readonly partIndex?: number;
   readonly partCount?: number;
   readonly window?: ProjectedWindowPart | null;
+  readonly replaceRange?: { readonly start: number; readonly deleteCount: number };
   readonly snapshot?: SessionSnapshot | null;
   readonly snapshotVersion?: number;
   readonly questionsVersion?: number;

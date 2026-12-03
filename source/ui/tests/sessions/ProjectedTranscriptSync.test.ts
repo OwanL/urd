@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type {
+  ProjectedTranscriptBlockBody,
   ProjectedTranscriptFrame,
+  ProjectedTranscriptRow,
   ProjectedTranscriptWatch,
 } from "../../sessions/transcript/ProjectedTranscriptProtocol.ts";
 import { followLatest } from "../../sessions/transcript/ProjectedTranscriptPosition.ts";
@@ -42,8 +44,12 @@ function fixture() {
         hasAfter: false,
         rows: [],
         blocks: [],
+        blockCount: 0,
       },
     };
+  }
+  function delta(sequence: number): ProjectedTranscriptFrame {
+    return { ...frame(sequence), replaceRange: { start: 0, deleteCount: 0 } };
   }
   function apply(session: string) {
     const window = sync.read(session).staging?.window;
@@ -54,11 +60,11 @@ function fixture() {
     // Let the serialized registration await its immediately-fulfilled POST.
     return new Promise<void>((resolve) => setImmediate(resolve));
   }
-  return { sync, posted, frame, apply, postedTask };
+  return { sync, posted, frame, delta, apply, postedTask };
 }
 
 void test("multipart baseline is indivisible and reconnect uses the last measured sequence", async () => {
-  const { sync, posted, frame, apply, postedTask } = fixture();
+  const { sync, posted, frame, delta, apply, postedTask } = fixture();
   try {
     sync.select("chat", "one");
     const baseline = frame(2);
@@ -67,15 +73,15 @@ void test("multipart baseline is indivisible and reconnect uses the last measure
     sync.receive("transcriptSnapshot", { ...baseline, partIndex: 1, partCount: 2 }, 100);
     assert.equal(sync.read("chat").ready, null);
     apply("chat");
-    sync.receive("transcriptDelta", frame(3), 100);
-    sync.receive("transcriptDelta", frame(4), 100);
+    sync.receive("transcriptDelta", delta(3), 100);
+    sync.receive("transcriptDelta", delta(4), 100);
     assert.equal(sync.read("chat").ready?.cursor.sequence, 2);
     assert.equal(sync.read("chat").staging?.cursor.sequence, 3);
     sync.select("chat", "two");
     await postedTask();
     assert.equal(posted.at(-1)?.resume?.sequence, 2);
-    sync.receive("transcriptDelta", frame(3), 100);
-    sync.receive("transcriptDelta", frame(3), 100);
+    sync.receive("transcriptDelta", delta(3), 100);
+    sync.receive("transcriptDelta", delta(3), 100);
     apply("chat");
     assert.equal(sync.read("chat").ready?.cursor.sequence, 3);
   } finally {
@@ -84,7 +90,7 @@ void test("multipart baseline is indivisible and reconnect uses the last measure
 });
 
 void test("placement acknowledgement advances only with an applied ordered batch", () => {
-  const { sync, frame, apply } = fixture();
+  const { sync, frame, delta, apply } = fixture();
   try {
     sync.select("chat", "stream");
     sync.receive("transcriptSnapshot", frame(1), 100);
@@ -92,11 +98,11 @@ void test("placement acknowledgement advances only with an applied ordered batch
     const placedInputIds = ["1923015c-cb91-45eb-9ad9-dcb553f84430"];
     sync.receive(
       "transcriptDelta",
-      { ...frame(2), partIndex: 0, partCount: 2, placedInputIds },
+      { ...delta(2), partIndex: 0, partCount: 2, placedInputIds },
       100,
     );
     assert.deepEqual(sync.read("chat").ready?.placedInputIds, []);
-    sync.receive("transcriptDelta", { ...frame(2), partIndex: 1, partCount: 2 }, 100);
+    sync.receive("transcriptDelta", { ...delta(2), partIndex: 1, partCount: 2 }, 100);
     assert.deepEqual(sync.read("chat").ready?.placedInputIds, []);
     apply("chat");
     assert.deepEqual(sync.read("chat").ready?.placedInputIds, placedInputIds);
@@ -158,7 +164,7 @@ void test("reconnect reissues unfulfilled explicit seek intent without resuming 
 });
 
 void test("a tail seek supersedes an in-flight historical seek and rejects incomplete tail coverage", async () => {
-  const { sync, posted, frame, apply, postedTask } = fixture();
+  const { sync, posted, frame, delta, apply, postedTask } = fixture();
   try {
     sync.select("chat", "stream");
     sync.receive("transcriptSnapshot", frame(1), 100);
@@ -183,15 +189,170 @@ void test("a tail seek supersedes an in-flight historical seek and rejects incom
     assert.equal(sync.read("chat").staging, null, "do not offer an unverified seek response");
     await postedTask();
     assert.equal(posted.at(-1)?.resume?.sequence, 3);
-    sync.receive("transcriptDelta", frame(4), 100);
+    sync.receive("transcriptDelta", delta(4), 100);
     assert.equal(sync.read("chat").staging, null);
     sync.receive("transcriptHeartbeat", frame(4), 100);
     assert.equal(sync.read("chat").staging?.cursor.sequence, 4);
-    sync.receive("transcriptDelta", frame(5), 100);
+    sync.receive("transcriptDelta", delta(5), 100);
     assert.equal(sync.read("chat").staging?.cursor.sequence, 5, "an unapplied seek can catch up");
     apply("chat");
     assert.equal(sync.read("chat").ready?.cursor.sequence, 5);
     assert.equal(sync.read("chat").seekingLatest, false);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+function body(entryOrder: number, contentStamp = "stable"): ProjectedTranscriptBlockBody {
+  return { id: `row-${entryOrder}`, contentStamp, entryOrder, kind: "user" };
+}
+
+function version({ id, contentStamp }: ProjectedTranscriptBlockBody) {
+  return { id, contentStamp };
+}
+
+function row(entryOrder: number): ProjectedTranscriptRow {
+  return {
+    entryOrder,
+    entry: {
+      entry: {
+        entryId: `entry-${entryOrder}`,
+        executionId: "exec",
+        kind: "user",
+        historyRevision: 0,
+      },
+      createdAt: null,
+      text: null,
+      tool: null,
+    },
+    toolLabel: null,
+    child: null,
+    fold: null,
+    managedImages: [],
+  };
+}
+
+void test("a sliding multipart range uses the previous received board, not the older laid-out board", () => {
+  const { sync, frame, apply } = fixture();
+  try {
+    sync.select("chat", "stream");
+    const initial = frame(1);
+    const a = body(1),
+      b = body(2),
+      c = body(3),
+      d = body(4);
+    sync.receive(
+      "transcriptSnapshot",
+      {
+        ...initial,
+        window: {
+          ...initial.window!,
+          blockCount: 3,
+          blocks: [a, b, c],
+          rows: [row(1), row(2), row(3)],
+        },
+      },
+      100,
+    );
+    apply("chat");
+    const next = frame(2);
+    const slide = { ...next, replaceRange: { start: 0, deleteCount: 3 }, partCount: 2 };
+    sync.receive(
+      "transcriptDelta",
+      {
+        ...slide,
+        partIndex: 0,
+        window: { ...slide.window!, blockCount: 3, blocks: [version(b), version(c)], rows: [] },
+      },
+      100,
+    );
+    assert.equal(sync.read("chat").staging, null);
+    sync.receive(
+      "transcriptDelta",
+      {
+        ...slide,
+        partIndex: 1,
+        window: { ...slide.window!, blockCount: 3, blocks: [d], rows: [row(2), row(3), row(4)] },
+      },
+      100,
+    );
+    assert.deepEqual(sync.read("chat").staging?.window?.blocks, [b, c, d]);
+    assert.equal(sync.read("chat").staging?.window?.blocks[0], b);
+    assert.deepEqual(sync.read("chat").ready?.window?.blocks, [a, b, c]);
+
+    const third = frame(3);
+    const changed = body(3, "revised");
+    sync.receive(
+      "transcriptDelta",
+      {
+        ...third,
+        replaceRange: { start: 1, deleteCount: 1 },
+        window: {
+          ...third.window!,
+          blockCount: 3,
+          blocks: [changed],
+          rows: [row(2), row(3), row(4)],
+        },
+      },
+      100,
+    );
+    apply("chat");
+    assert.deepEqual(sync.read("chat").staging?.window?.blocks, [b, changed, d]);
+    apply("chat");
+    assert.equal(sync.read("chat").ready?.cursor.sequence, 3);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("seeks pin advertised bodies; a bad reference repairs with no pins or stale resume", async () => {
+  const { sync, posted, frame, apply, postedTask } = fixture();
+  try {
+    sync.select("chat", "stream");
+    const initial = frame(1);
+    const a = body(1);
+    const window = { ...initial.window!, blockCount: 1, blocks: [a], rows: [row(1)] };
+    sync.receive("transcriptSnapshot", { ...initial, window }, 100);
+    apply("chat");
+    const target = {
+      kind: "anchor",
+      entry: row(1).entry.entry,
+      utf8Offset: 0,
+    } as const;
+    sync.seek("chat", target);
+    await postedTask();
+    assert.deepEqual(posted.at(-1)?.knownBlocks, [version(a)]);
+    const seek = { ...frame(1), anchor: target, window: { ...window, blocks: [version(a)] } };
+    sync.receive("transcriptSnapshot", seek, 100);
+    assert.equal(sync.read("chat").staging?.window?.blocks[0], a);
+    apply("chat");
+    sync.receive("transcriptSnapshot", seek, 100);
+    await postedTask();
+    assert.equal(
+      posted.at(-1)?.requestId,
+      seek.requestId,
+      "ignore a duplicate after releasing pins",
+    );
+    const wrong = frame(2);
+    sync.receive(
+      "transcriptDelta",
+      {
+        ...wrong,
+        anchor: target,
+        replaceRange: { start: 0, deleteCount: 1 },
+        window: { ...window, blocks: [version(body(1, "wrong"))] },
+      },
+      100,
+    );
+    await postedTask();
+    assert.notEqual(posted.at(-1)?.requestId, wrong.requestId);
+    assert.equal(posted.at(-1)?.knownBlocks, undefined);
+    assert.equal(posted.at(-1)?.resume, undefined);
+    assert.equal(sync.read("chat").staging, null);
+    assert.equal(sync.read("chat").ready?.window?.blocks[0], a);
+    sync.retry("chat");
+    await postedTask();
+    assert.equal(posted.at(-1)?.knownBlocks, undefined, "retry must not resurrect invalid pins");
   } finally {
     sync.select(null, null);
   }

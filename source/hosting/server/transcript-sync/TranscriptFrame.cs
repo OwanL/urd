@@ -6,7 +6,7 @@ using Urd.Core.TranscriptProjection;
 namespace Urd.Server;
 
 // The body is shared by pages; the stream adds its own requestId without re-encoding it.
-internal sealed record TranscriptFrame(string Name, byte[] Body) {
+internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewport = false) {
   internal const int MaxBytes = 48 * 1024;
   // Covers the event line, data prefix, per-page request ID and terminating newlines.
   internal const int RequestEnvelopeBytes = 96;
@@ -53,7 +53,7 @@ internal sealed record TranscriptFrame(string Name, byte[] Body) {
   }
 
   private static TranscriptFrame Encode(string name, TranscriptFrameData data) =>
-      new(name, JsonSerializer.SerializeToUtf8Bytes(data, Json));
+      new(name, JsonSerializer.SerializeToUtf8Bytes(data, Json), data.Window is not null);
 
   private static TranscriptBlockWindow? WithoutRecords(TranscriptBlockWindow? window) =>
       window is null ? null : window with { Blocks = [], Rows = [] };
@@ -103,4 +103,4 @@ internal sealed record TranscriptDraftFrame(Guid Session, Guid Boot, long Versio
 internal sealed record TranscriptViewport(TranscriptWatchTarget Target, TranscriptWatchTarget? Anchor,
     TranscriptBlockWindow Window, string? BeforeCursor, string? AfterCursor);
 
-internal sealed record TranscriptPageFrame(Guid RequestId, TranscriptFrame Frame);
+internal sealed record TranscriptPageFrame(Guid RequestId, TranscriptFrame Frame, TranscriptTiming? Timing = null);

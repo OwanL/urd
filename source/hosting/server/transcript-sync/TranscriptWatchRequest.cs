@@ -5,7 +5,7 @@ namespace Urd.Server;
 
 internal sealed record TranscriptWatchRequest(int Version, Guid Session, Guid RequestId, TranscriptWatchTarget Target,
     TranscriptResumeCursor? Resume = null, TranscriptKnownBlock[]? KnownBlocks = null,
-    double? ViewportHeight = null, double? ViewportWidth = null, long? FoldGeneration = null, Guid[]? OpenWork = null) {
+    double? ViewportHeight = null, double? ViewportWidth = null, long? FoldGeneration = null, Guid[]? OpenWork = null, bool Timing = false) {
   internal bool IsValid() => Version == 1 && Session != Guid.Empty && RequestId != Guid.Empty
       && Target is not null && Target.IsValid()
       && (Resume is null || (Resume.Epoch != Guid.Empty && Resume.HistoryRevision >= 0 && Resume.Sequence >= 0))

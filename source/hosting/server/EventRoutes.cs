@@ -106,6 +106,10 @@ internal static class EventRoutes {
   private static void BufferTranscript(IBufferWriter<byte> writer, TranscriptPageFrame message) {
     writer.Write(Encoding.UTF8.GetBytes($"event: {message.Frame.Name}\ndata: "));
     writer.Write(message.Frame.Body.AsSpan(0, message.Frame.Body.Length - 1));
+    if (message.Timing is { } timing) {
+      writer.Write(",\"timing\":"u8);
+      writer.Write(JsonSerializer.SerializeToUtf8Bytes(timing.AtWrite(), TranscriptFrame.Json));
+    }
     writer.Write(Encoding.UTF8.GetBytes($",\"requestId\":\"{message.RequestId:D}\"}}\n\n"));
   }
 

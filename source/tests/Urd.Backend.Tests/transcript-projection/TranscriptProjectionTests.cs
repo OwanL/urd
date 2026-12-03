@@ -160,14 +160,20 @@ public sealed class TranscriptProjectionTests {
       await WaitForCacheAsync(database.Path, reply, TimeSpan.FromSeconds(10));
     }
 
-    var oracle = TranscriptMarkdownFormatter.Format(markdown, finished[0].Identity).ToArray();
+    var oracle = TranscriptMarkdownFormatter.Format(markdown, finished[0].Identity)
+        .Where(block => block.Kind == TranscriptMarkdownBlockKind.Markdown)
+        .Select((block, index) => block with { Order = index }).ToArray();
     Assert.Equal(oracle.TakeLast(finished.Length).Select(TranscriptMarkdownFormatter.Encode),
         finished.Select(TranscriptMarkdownFormatter.Encode));
     await using var reopened = store.OpenTranscriptProjection((id, _, _) => {
       if (id == reply) throw new InvalidOperationException("Expected a complete repaired cache generation.");
     });
-    var head = Blocks(await reopened.ReadAsync(session, 0, anchor));
+    var reopenedHead = await reopened.ReadAsync(session, 0, anchor);
+    var head = Blocks(reopenedHead);
     Assert.Contains(head, block => block.Contexts.Any(ctx => ctx.Kind == MarkdownElementKind.Link));
+    var destination = Assert.Single(head[0].Values, value => value.Kind == MarkdownValueKind.Destination);
+    Assert.NotNull(destination.Key);
+    Assert.Equal(definition[7..^2], Encoding.UTF8.GetString(reopenedHead.Support![destination.Key]));
     var afterRepair = Blocks(await reopened.ReadAsync(session, 0, distant));
     Assert.NotEmpty(afterRepair);
     Assert.All(afterRepair, block => Assert.Equal(TranscriptMarkdownFormatter.Encode(oracle[block.Order]),

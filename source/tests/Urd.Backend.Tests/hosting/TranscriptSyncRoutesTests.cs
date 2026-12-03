@@ -1,10 +1,13 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
+using Urd.Core.TranscriptProjection;
 using Urd.Server;
 using Xunit;
 using static Urd.Backend.Tests.Support.HttpTest;
@@ -130,6 +133,112 @@ public sealed class TranscriptSyncRoutesTests {
         new(Guid.NewGuid(), reply, TranscriptEntryKind.Text, 1), 0));
     var reset = await page.BatchAsync("transcriptReset", stale);
     Assert.Equal("targetUnavailable", reset[0].GetProperty("reason").GetString());
+  }
+
+  [Fact]
+  public async Task ExactMiBMetadataUsesBoundedSseAndAnIndependentWatchScopedDownload() {
+    using var database = new TemporaryDatabase();
+    const int valueBytes = 1024 * 1024;
+    const string origin = "https://example.test/";
+    string destination = origin + new string('x', valueBytes - origin.Length);
+    string markdown = $"[complete]({destination})\n\n" + string.Concat(Enumerable.Range(0, 32)
+        .Select(i => $"## Part {i}\n\n{new string('z', 2900)}\n\n"));
+    var (session, anchor) = await SeedExactAsync(database, markdown);
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+    using var page = await Page.OpenAsync(server.Client);
+    var target = new TranscriptWatchTarget("anchor", anchor.Entry, 0);
+    Guid watch = await page.WatchAsync(session, target);
+    JsonElement[] parts = await page.BatchAsync("transcriptSnapshot", watch);
+    Assert.InRange(parts.Length, 2, 16);
+    const string envelope = "event: transcriptSnapshot\ndata: \n\n";
+    Assert.InRange(parts.Sum(part => Encoding.UTF8.GetByteCount(part.GetRawText()) + envelope.Length),
+        1, 16 * TranscriptFrame.MaxBytes);
+    JsonElement support = parts[0].GetProperty("support");
+    Guid bundle = support.GetProperty("id").GetGuid();
+    int wireLength = support.GetProperty("byteLength").GetInt32();
+    Assert.NotEqual(Guid.Empty, bundle);
+    Assert.Equal(valueBytes + 68, wireLength);
+    Assert.All(parts, part => Assert.Equal(support.GetRawText(), part.GetProperty("support").GetRawText()));
+
+    var blocks = parts.SelectMany(part => part.GetProperty("window").GetProperty("blocks").EnumerateArray()).ToArray();
+    Assert.Equal(parts[0].GetProperty("window").GetProperty("blockCount").GetInt32(), blocks.Length);
+    Assert.DoesNotContain(blocks, block => block.GetProperty("kind").GetString() == "markdownValue");
+    var hosts = blocks.Where(block => block.GetProperty("kind").GetString() == "markdown")
+        .Select(block => block.GetProperty("markdown")).ToArray();
+    var replyHosts = hosts.Where(host => host.GetProperty("identity").GetProperty("entryId").GetGuid() == anchor.Entry.EntryId).ToArray();
+    Assert.NotEmpty(replyHosts);
+    Assert.Equal(Enumerable.Range(0, replyHosts.Length), replyHosts.Select(host => host.GetProperty("order").GetInt32()));
+    var references = replyHosts.SelectMany(host => host.GetProperty("values").EnumerateArray()).ToArray();
+    Assert.NotEmpty(references);
+    Assert.All(references, value => {
+      Assert.Equal("destination", value.GetProperty("kind").GetString());
+      Assert.Equal("", value.GetProperty("text").GetString());
+    });
+    string? key = Assert.Single(references.Select(value => value.GetProperty("key").GetString()).Distinct());
+
+    string path = SupportPath(page.Stream, watch, bundle);
+    using var supported = await RequestAsync(server.Client, HttpMethod.Get, path);
+    Assert.Equal(HttpStatusCode.OK, supported.StatusCode);
+    AssertPrivateResponse(supported);
+    Assert.Equal("application/octet-stream", supported.Content.Headers.ContentType?.ToString());
+    Assert.Equal(wireLength, supported.Content.Headers.ContentLength);
+    byte[] bytes = await supported.Content.ReadAsByteArrayAsync();
+    Assert.Equal(wireLength, bytes.Length);
+    string digest = Convert.ToHexString(SHA256.HashData(bytes.AsSpan(68)));
+    Assert.Equal(key, digest);
+    Assert.Equal(digest, Encoding.ASCII.GetString(bytes.AsSpan(0, 64)));
+    Assert.Equal((uint)valueBytes, BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(64, 4)));
+    Assert.Equal(destination, Encoding.UTF8.GetString(bytes.AsSpan(68)));
+
+    using var peer = await Page.OpenAsync(server.Client);
+    Guid peerWatch = await peer.WatchAsync(session, target);
+    await peer.BatchAsync("transcriptSnapshot", peerWatch);
+    using var outside = await RequestAsync(server.Client, HttpMethod.Get, SupportPath(peer.Stream, watch, bundle));
+    Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
+    using var wrongWatch = await RequestAsync(server.Client, HttpMethod.Get, SupportPath(peer.Stream, peerWatch, bundle));
+    Assert.Equal(HttpStatusCode.NotFound, wrongWatch.StatusCode);
+    using var unknown = await RequestAsync(server.Client, HttpMethod.Get, SupportPath(page.Stream, watch, Guid.NewGuid()));
+    Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    using var unmarked = await RequestAsync(server.Client, HttpMethod.Get, path, marker: false);
+    Assert.Equal(HttpStatusCode.Forbidden, unmarked.StatusCode);
+    await page.WatchAsync(session, target);
+    using var superseded = await RequestAsync(server.Client, HttpMethod.Get, path);
+    Assert.Equal(HttpStatusCode.NotFound, superseded.StatusCode);
+  }
+
+  private static string SupportPath(Guid stream, Guid watch, Guid bundle) => $"/api/events/{stream}/transcript/{watch}/support/{bundle}";
+
+  private static async Task<(Guid Session, TranscriptSourceAnchor Anchor)> SeedExactAsync(TemporaryDatabase database, string markdown) {
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run), reply = Guid.NewGuid();
+    const int size = 8 * 1024;
+    for (int offset = 0; offset < markdown.Length; offset += size) {
+      int end = Math.Min(offset + size, markdown.Length);
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, offset / size, markdown[offset..end], end == markdown.Length)));
+    }
+    var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
+    // Prime the real exact cache on all test OSes; the host below reads it from disk.
+    await using var reader = store.OpenTranscriptProjection(exactRebuild: new FixtureRebuild(markdown));
+    var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    reader.ExactCompleted += completion => {
+      if (completion.SessionId == session) completed.TrySetResult();
+    };
+    Assert.IsType<TranscriptWindowResult.Deferred>(await reader.ReadWindowAsync(session, 0, anchor));
+    await completed.Task.WaitAsync(TestAsync.TestTimeout);
+    Assert.IsType<TranscriptWindowResult.Ready>(await reader.ReadWindowAsync(session, 0, anchor));
+    return (session, anchor);
+  }
+
+  private sealed class FixtureRebuild(string markdown) : ITranscriptExactRebuild {
+    public Task<TranscriptExactRebuildResult> RunAsync(MessageContentExtent extent, TranscriptMarkdownIdentity identity,
+        Action<TranscriptMarkdownBlock, byte[]> acceptUnpublished, CancellationToken cancellation) {
+      foreach (var block in TranscriptMarkdownFormatter.FormatRebuild(markdown, identity, true, cancellation))
+        acceptUnpublished(block, TranscriptMarkdownFormatter.Encode(block));
+      return Task.FromResult(TranscriptExactRebuildResult.Succeeded);
+    }
   }
 
   private static TranscriptResumeCursor Cursor(JsonElement frame) => new(frame.GetProperty("epoch").GetGuid(),

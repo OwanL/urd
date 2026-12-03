@@ -19,6 +19,9 @@ internal static class EventRoutes {
     routes.MapPost("/{streamId:guid}", (HttpContext http, Guid streamId) => UpdateAsync(http, sessions, hub, streamId));
     routes.MapPost("/{streamId:guid}/transcript", (HttpContext http, Guid streamId) =>
         UpdateTranscriptAsync(http, hub, streamId));
+    routes.MapGet("/{streamId:guid}/transcript/{requestId:guid}/support/{id:guid}",
+        (HttpContext http, Guid streamId, Guid requestId, Guid id) =>
+            ReadTranscriptSupportAsync(http, hub, streamId, requestId, id));
     return routes;
   }
 
@@ -93,6 +96,39 @@ internal static class EventRoutes {
     TranscriptWatchRequest? request = await http.Request.ReadFromJsonAsync<TranscriptWatchRequest>(http.RequestAborted);
     return request is not null && !request.IsValid() ? Results.BadRequest() : SetTranscript(page, request);
   }
+
+  private static async Task<IResult> ReadTranscriptSupportAsync(HttpContext http, SessionEventHub hub,
+      Guid streamId, Guid requestId, Guid id) {
+    if (requestId == Guid.Empty || id == Guid.Empty || !hub.TryGet(streamId, out SessionEventPage page))
+      return Results.NotFound();
+    var result = page.OpenTranscriptSupport(requestId, id);
+    using var lease = result.Lease;
+    if (lease is null)
+      return SupportFailure(result.Failure ?? TranscriptSupportFailure.Missing, result.Session);
+    if (lease.IsCurrent() is { } failure)
+      return SupportFailure(failure, lease.Session);
+
+    http.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+    http.Response.ContentType = "application/octet-stream";
+    http.Response.ContentLength = lease.Descriptor.ByteLength;
+    http.Response.Headers.CacheControl = "no-store";
+    http.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    try {
+      if (!await lease.WriteAsync(http.Response.Body, http.RequestAborted))
+        http.Abort(); // A retracted or replaced closure must not finish as a usable response.
+    } catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested || lease.Revoked.IsCancellationRequested) {
+      http.Abort();
+    } catch (IOException) {
+      http.Abort();
+    }
+    return Results.Empty;
+  }
+
+  private static IResult SupportFailure(TranscriptSupportFailure failure, Guid session) => failure switch {
+    TranscriptSupportFailure.Missing => Results.NotFound(),
+    TranscriptSupportFailure.HistoryChanged => Results.Conflict(new { reason = "historyChanged", session }),
+    _ => Results.Conflict(new { reason = "supportUnavailable" }),
+  };
 
   private static IResult SetTranscript(SessionEventPage page, TranscriptWatchRequest? request) =>
       page.SetTranscript(request) ? Results.NoContent() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);

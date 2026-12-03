@@ -16,7 +16,9 @@ internal sealed class TranscriptExactProjection : IAsyncDisposable {
   private readonly MessageContentReader content;
   private readonly string path;
   private readonly ITranscriptExactRebuild? worker;
+  private readonly Lock wakeGate = new();
   private TranscriptCache? cache;
+  private Task? cacheWake;
 
   internal TranscriptExactProjection(MessageContentReader content, string path, ITranscriptExactRebuild? worker) {
     this.content = content;
@@ -36,6 +38,20 @@ internal sealed class TranscriptExactProjection : IAsyncDisposable {
     busy = !current.TryRead(() => TranscriptMessageProjection.ReadSettled(current, Source(key), key.Identity, anchor, limit),
         out var page);
     return page;
+  }
+
+  internal void WakeWhenReadable() {
+    if (Volatile.Read(ref cache) is not { } current)
+      return;
+    lock (wakeGate) {
+      // One waiter per cache. Nothing on a viewport path waits behind pack writes,
+      // and a held next worker cannot hide an already published earlier generation.
+      cacheWake ??= Task.Run(() => {
+        current.WaitForReadTurn();
+        lock (wakeGate) cacheWake = null;
+        Queue.NotifyCacheReadable();
+      }, CancellationToken.None);
+    }
   }
 
   private async Task<TranscriptProjectionError?> RebuildAsync(TranscriptExactKey key, CancellationToken cancellation) {
@@ -139,6 +155,10 @@ internal sealed class TranscriptExactProjection : IAsyncDisposable {
     try {
       await Queue.DisposeAsync();
     } finally {
+      Task? wake;
+      lock (wakeGate) wake = cacheWake;
+      if (wake is not null)
+        await wake;
       cache?.Dispose();
     }
   }

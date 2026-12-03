@@ -45,7 +45,12 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     remove => exact.Queue.Completed -= value;
   }
 
-  internal long ExactCompletionVersion => exact.Queue.Version;
+  internal event Action<TranscriptExactCompletion> ExactReadChanged {
+    add => exact.Queue.ReadChanged += value;
+    remove => exact.Queue.ReadChanged -= value;
+  }
+
+  internal long ExactReadVersion => exact.Queue.Version;
 
   // Existing shadow/checkpoint callers require immediate coverage and do not
   // manage deferrals. They must never wait for or synthesize exact output.
@@ -59,7 +64,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
       RequireWindow(await ReadWindowAsync(sessionId, revision, target, folds, timing, maximumBlocks, cancellation));
 
   private static TranscriptBlockWindow RequireWindow(TranscriptWindowResult result) => result is TranscriptWindowResult.Ready ready
-      ? ready.Window : throw new InvalidOperationException("The exact transcript is not ready. Read the typed window outcome.");
+      ? ready.Window : throw new InvalidOperationException("The projected transcript is not ready. Read the typed window outcome.");
 
   internal Task<TranscriptWindowResult> ReadWindowAsync(Guid sessionId, long revision,
       TranscriptSourceAnchor? anchor = null, bool retryExact = false, CancellationToken cancellation = default) =>
@@ -123,9 +128,10 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     if (timing is not null) timing.StorageMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     started = timing is null ? 0 : Stopwatch.GetTimestamp();
     var window = new TranscriptWindowBuilder(maximumBlocks, WindowBytes);
+    Dictionary<long, (TranscriptExactKey Source, TranscriptSupportDisk? Disk)>? supportSources = null;
     List<TranscriptExactKey>? exactKeys = null;
+    using var viewport = plan.Entries.Count == 0 ? null : formats.PrioritizeViewport();
     if (plan.Entries.Count != 0) {
-      using var viewport = formats.PrioritizeViewport();
       TranscriptProjectionEntry target = plan.Entries[plan.Target];
       // Position weight includes a fixed row allowance in addition to the committed UTF-8 bytes.
       const int entryAllowance = 256;
@@ -150,13 +156,17 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     started = timing is null ? 0 : Stopwatch.GetTimestamp();
     cancellation.ThrowIfCancellationRequested();
     long[] ordinals = window.Rows.Select(item => item.Ordinal).ToArray();
+    var (support, supportFailure) = await ResolveSupportAsync(window, supportSources, cancellation);
+    cancellation.ThrowIfCancellationRequested();
     var images = storage.ReadManagedImages(window.ImageKeys());
     var fence = storage.ReadWindowFence(plan.State, ordinals, plan.Projection?.WorkVersion, exactKeys);
     if (fence.StaleExact is { } stale)
       return new TranscriptWindowResult.Unavailable(stale, new(TranscriptProjectionErrorReason.Stale, true));
     if (!fence.Current)
       throw new InvalidOperationException("The projected transcript window was retracted. Read it again.");
-    var result = window.Finish(plan, images);
+    if (supportFailure is not null)
+      return supportFailure;
+    var result = window.Finish(plan, images, support);
     if (timing is not null) timing.StorageMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     return new TranscriptWindowResult.Ready(result);
 
@@ -175,8 +185,59 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
         return pending;
       if (read.ExactKey is { } key)
         (exactKeys ??= []).Add(key);
-      add(new(row, read.Page!));
+      var page = read.Page!;
+      if (row.Entry.Text is { } facts && page.Blocks.Any(piece => piece.Block.Values.Any(value => value.Key is not null))) {
+        var source = read.ExactKey ?? new(sessionId, new(row.Entry.Entry.EntryId, facts.From.Message.MessageId, row.Ordinal), facts);
+        (supportSources ??= new()).Add(row.Ordinal, (source, page.SupportDisk));
+      }
+      add(new(row, page));
       return null;
+    }
+  }
+
+  private async Task<(IReadOnlyDictionary<string, byte[]>? Values, TranscriptWindowResult.Unavailable? Failure)> ResolveSupportAsync(
+      TranscriptWindowBuilder window, Dictionary<long, (TranscriptExactKey Source, TranscriptSupportDisk? Disk)>? sources,
+      CancellationToken cancellation) {
+    if (sources is null) return (null, null);
+    var closure = new TranscriptSupportClosure();
+    var hosts = window.Layout.Where(host => host.Values.Any(value => value.Key is not null)).ToArray();
+    foreach (var host in hosts) {
+      try {
+        closure.Require(host);
+      } catch (TranscriptSupportException error) {
+        return Unavailable(host.Identity.EntryOrder, error);
+      }
+    }
+    foreach (var keys in closure.Requirements().GroupBy(key => key.Identity.EntryOrder)) {
+      var source = sources[keys.Key];
+      try {
+        if (source.Disk is { } disk) {
+          foreach (var key in keys) await disk.ProveAsync(closure, key, cancellation);
+          continue;
+        }
+        var local = hosts.Where(host => host.Identity.EntryOrder == keys.Key && host.LocalSupport is not null)
+            .SelectMany(host => host.LocalSupport!).ToLookup(part => part.Key, part => part.Value);
+        var missing = new HashSet<TranscriptSupportKey>();
+        foreach (var key in keys) {
+          if (local[key].FirstOrDefault() is { } parts)
+            closure.Prove(key, parts, cancellation);
+          else
+            missing.Add(key);
+        }
+        if (missing.Count != 0) await messages.ReplaySupportAsync(source.Source, missing, closure, cancellation);
+        if (missing.Count != 0) throw TranscriptSupportException.Unavailable();
+      } catch (TranscriptSupportException error) {
+        return Unavailable(keys.Key, error);
+      }
+    }
+    return (closure.Finish(), null);
+
+    (IReadOnlyDictionary<string, byte[]>?, TranscriptWindowResult.Unavailable) Unavailable(long order,
+        TranscriptSupportException error) {
+      var source = sources[order];
+      if (error.Error.Reason == TranscriptProjectionErrorReason.SupportUnavailable && !error.CacheBusy)
+        source.Disk?.Forget();
+      return (null, new(source.Source, error.Error));
     }
   }
 

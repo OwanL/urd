@@ -8,9 +8,9 @@ namespace Urd.Core.TranscriptProjection;
 // One recent live message; keep only its mutable parser state and a viewport-sized settled suffix.
 internal sealed class TranscriptOpenMessage(Guid sessionId, MessageContentExtent extent,
     TranscriptMarkdownIdentity identity, TranscriptCachePublication? publication) {
-  private TranscriptMarkdownTail? tail = new(identity, stamp: false, deferUnprovedSettlement: true);
-  private readonly MessageWindowBuilder settled = new(null, TranscriptProjectionReader.WindowBlocks);
-  private IReadOnlyList<TranscriptMarkdownBlock> frontier = [];
+  private TranscriptMarkdownTail? tail = new(identity, stamp: false, deferUnprovedSettlement: true, capture: TranscriptSupportCapture.Retain);
+  private readonly MessageWindowBuilder settled = new(null, TranscriptProjectionReader.WindowBlocks, layoutOnly: true);
+  private IReadOnlyList<(TranscriptMarkdownBlock Block, int LayoutOrder)> frontier = [];
   private bool completeSeen;
 
   internal Guid SessionId => sessionId;
@@ -48,12 +48,12 @@ internal sealed class TranscriptOpenMessage(Guid sessionId, MessageContentExtent
     }
     if (source.IsClosed && !completeSeen)
       Apply(active.Apply(active.SourceUtf8Bytes, "", complete: true, repair.Read, cancellation));
-    var window = new MessageWindowBuilder(null, limit);
+    var window = new MessageWindowBuilder(null, limit, layoutOnly: true);
     var prefix = settled.Finish();
     foreach (TranscriptMessageBlock block in prefix.Blocks)
       window.Add(block);
-    foreach (var block in frontier)
-      window.Add(TranscriptMessageBlock.Encode(block));
+    foreach (var item in frontier)
+      window.Add(TranscriptMessageBlock.Encode(item.Block) with { LayoutOrder = item.LayoutOrder });
     var page = window.Finish();
     if (!settled.HasReferenceGap || page.Blocks.Count >= limit) return page;
     // A size-changing repair near the left edge of a full retained window
@@ -75,12 +75,15 @@ internal sealed class TranscriptOpenMessage(Guid sessionId, MessageContentExtent
     }
     foreach (TranscriptMarkdownBlock raw in revision.Settled) {
       var block = TranscriptMarkdownFormatter.Stamp(raw);
-      byte[] body = TranscriptMarkdownFormatter.Encode(block);
-      settled.Add(new(block, body.Length));
-      publication?.Add(block, body);
+      byte[]? body = block.Kind == TranscriptMarkdownBlockKind.Markdown || publication is not null
+          ? TranscriptMarkdownFormatter.Encode(block) : null;
+      settled.Add(new(block, body?.Length ?? 0));
+      if (body is not null) publication?.Add(block, body);
     }
-    frontier = revision.Frontier.Count <= TranscriptProjectionReader.WindowBlocks ? revision.Frontier
-        : revision.Frontier.TakeLast(TranscriptProjectionReader.WindowBlocks).ToArray();
+    int first = settled.NextLayoutOrder;
+    frontier = revision.Frontier.Where(block => block.Kind == TranscriptMarkdownBlockKind.Markdown)
+        .Select((block, index) => (block, order: checked(first + index)))
+        .TakeLast(TranscriptProjectionReader.WindowBlocks).ToArray();
   }
 
 }

@@ -5,8 +5,8 @@ namespace Urd.Core.TranscriptProjection;
 // Preferred cuts are between rows, code lines, items or other syntax units.
 // If the entire unit cannot fit in an empty slice, descend until bounded atoms fit.
 internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, TranscriptMarkdownIdentity identity,
-    int sourceOffset, int firstOrder, CancellationToken cancellation) : IDisposable {
-  readonly TranscriptMarkdownSlice layout = new(data, sourceOffset, cancellation);
+    int sourceOffset, int firstOrder, TranscriptSupportCapture? capture, CancellationToken cancellation) : IDisposable {
+  readonly TranscriptMarkdownSlice layout = new(data, sourceOffset, capture is not null, cancellation);
   readonly Dictionary<int, int> anchorOccurrences = data.PriorAnchorOccurrences is { } prior
       ? new() { [prior.Start] = prior.Count } : [];
   readonly HashSet<int> publishedValues = [];
@@ -107,12 +107,39 @@ internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, Transcri
   IEnumerable<TranscriptMarkdownBlock> Flush() {
     var slice = layout.Take();
     foreach (var dependency in slice.Dependencies) {
-      if (!publishedValues.Add(dependency.FirstFragment)) continue;
+      if (!dependency.Publish || !publishedValues.Add(dependency.FirstFragment)) continue;
       foreach (var block in ValueBlocks(dependency)) yield return block;
     }
     yield return Block(TranscriptMarkdownBlockKind.Markdown, slice.Source, slice.Geometry,
-        slice.Contexts, slice.Text, slice.Values);
+        slice.Contexts, slice.Text, slice.Values) with { LocalSupport = Capture(slice.Dependencies) };
   }
+
+  Dictionary<TranscriptSupportKey, TranscriptMarkdownValue[]>? Capture(TranscriptMarkdownSlice.PreparedValue[] dependencies) {
+    if (capture is null || dependencies.Length == 0) return null;
+    if (capture.Observe is { } observe) {
+      foreach (var dependency in dependencies)
+        observe(TranscriptSupportKey.From(identity, dependency.Value), SupportParts(dependency));
+      return null;
+    }
+    Dictionary<TranscriptSupportKey, TranscriptMarkdownValue[]>? retained = null;
+    int remaining = TranscriptSupportCapture.HostBytes;
+    foreach (var dependency in dependencies) {
+      var key = TranscriptSupportKey.From(identity, dependency.Value);
+      if (retained?.ContainsKey(key) == true) continue;
+      int weight = dependency.RebuildText is { } text ? checked(2 * text.Length + 128) : 0;
+      for (int part = 0; part < dependency.FragmentCount && weight <= remaining; part++)
+        weight += 2 * data.Values[dependency.FirstFragment + part].Text.Length + 96;
+      if (weight > remaining) continue;
+      remaining -= weight;
+      (retained ??= new()).Add(key, SupportParts(dependency).ToArray());
+    }
+    return retained;
+  }
+
+  IEnumerable<TranscriptMarkdownValue> SupportParts(TranscriptMarkdownSlice.PreparedValue dependency) =>
+      ValueFragments(dependency).Select(fragment => dependency.Value with {
+        Context = 0, Text = fragment.Text, Part = fragment.Part, Continued = fragment.Continued
+      });
 
   IEnumerable<TranscriptMarkdownBlock> ValueBlocks(TranscriptMarkdownSlice.PreparedValue dependency) {
     var fragments = new List<TranscriptMarkdownValue>();

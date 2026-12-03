@@ -12,6 +12,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   readonly MarkdownRenderData data;
   readonly int sourceOffset;
   readonly CancellationToken cancellation;
+  readonly bool captureSupport;
   readonly AtomRange[] atoms;
   readonly ArrayBufferWriter<byte> scratch = new(1024);
   readonly Utf8JsonWriter writer;
@@ -29,10 +30,11 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   long lastAtom = -1;
   MarkdownSourceRange source = new(int.MaxValue, 0);
 
-  internal TranscriptMarkdownSlice(MarkdownRenderData data, int sourceOffset, CancellationToken cancellation) {
+  internal TranscriptMarkdownSlice(MarkdownRenderData data, int sourceOffset, bool captureSupport, CancellationToken cancellation) {
     this.data = data;
     this.sourceOffset = sourceOffset;
     this.cancellation = cancellation;
+    this.captureSupport = captureSupport;
     atoms = IndexAtoms(data.Contexts, data.PriorContentContexts, data.FutureContentContexts);
     writer = new(scratch);
   }
@@ -111,8 +113,10 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
       if (!Reserve(value, TranscriptMarkdownJson.Default.TranscriptMarkdownValue)) return -1;
       values.Add(value);
       // Resumed fence metadata still references the original value records.
-      if (metadata.Value.Key is not null && (original.Kind != MarkdownElementKind.Code
-          || !data.PriorContentContexts.AsSpan().Contains(id))) dependencies.Add(metadata);
+      if (metadata.Value.Key is not null) {
+        bool publish = original.Kind != MarkdownElementKind.Code || !data.PriorContentContexts.AsSpan().Contains(id);
+        if (publish || captureSupport) dependencies.Add(metadata with { Publish = publish });
+      }
     }
     return local;
   }
@@ -265,7 +269,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   internal readonly record struct State(int Contexts, int Text, int Values, int Dependencies, int Bytes,
       int TextBytes, int LineBreaks, long FirstAtom, long LastAtom, MarkdownSourceRange Source);
   internal readonly record struct PreparedValue(TranscriptMarkdownValue Value, int FirstFragment, int FragmentCount,
-      string? RebuildText = null);
+      string? RebuildText = null, bool Publish = true);
   internal sealed record Payload(MarkdownSourceRange Source, TranscriptMarkdownGeometry Geometry,
       TranscriptMarkdownContext[] Contexts, TranscriptMarkdownText[] Text, TranscriptMarkdownValue[] Values,
       PreparedValue[] Dependencies);

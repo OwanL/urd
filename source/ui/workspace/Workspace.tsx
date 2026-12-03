@@ -226,11 +226,13 @@ export function Workspace({
     metricsCandidates,
     onTranscript,
   );
+  const transcriptPaused = events.connectionState === "paused";
   const handoff = useProjectedTranscriptHandoff(
     projectedTranscript?.sync,
     activeId,
     openTabs,
-    events.connectionState === "paused" ? null : events.streamId,
+    transcriptPaused ? null : events.streamId,
+    transcriptPaused,
   );
   const shownActiveId = handoff.visible;
   const ChatStack = projectedTranscript ? ProjectedChatStack : Fragment;
@@ -536,7 +538,7 @@ export function Workspace({
                 active={id === shownActiveId && !inspected}
                 projected={projectedTranscript}
                 staging={id === handoff.staging}
-                transcriptPaused={events.connectionState === "paused"}
+                transcriptPaused={transcriptPaused}
                 onTranscriptReady={handoff.reveal}
                 onProjectedSend={(session) => {
                   // A send from the still-visible composer supersedes a pending tab switch.

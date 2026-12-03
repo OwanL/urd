@@ -20,6 +20,7 @@ internal sealed class TranscriptExactQueue : IAsyncDisposable {
   private bool retractAll;
   private TranscriptExactKey? active;
   private Action<TranscriptExactCompletion>? completedHandlers;
+  private Action<TranscriptExactCompletion>? readChangedHandlers;
   private long version;
   private bool disposed;
 
@@ -33,6 +34,10 @@ internal sealed class TranscriptExactQueue : IAsyncDisposable {
   internal event Action<TranscriptExactCompletion> Completed {
     add { lock (gate) completedHandlers += value; }
     remove { lock (gate) completedHandlers -= value; }
+  }
+  internal event Action<TranscriptExactCompletion> ReadChanged {
+    add { lock (gate) readChangedHandlers += value; }
+    remove { lock (gate) readChangedHandlers -= value; }
   }
   internal long Version => Volatile.Read(ref version);
 
@@ -193,19 +198,36 @@ internal sealed class TranscriptExactQueue : IAsyncDisposable {
       if (outcomes.Count > RecentCapacity)
         outcomes.RemoveFirst();
       next = ReserveNext();
-      handlers = completedHandlers;
+      handlers = completedHandlers + readChangedHandlers;
     }
+    Notify(handlers, new(key.SessionId, completed));
+    return next;
+  }
+
+  // A cache turn can make a completed generation readable without another worker outcome.
+  internal void NotifyCacheReadable() {
+    Action<TranscriptExactCompletion>? handlers;
+    long available;
+    lock (gate) {
+      if (disposed)
+        return;
+      available = Interlocked.Increment(ref version);
+      handlers = readChangedHandlers;
+    }
+    Notify(handlers, new(Guid.Empty, available));
+  }
+
+  private static void Notify(Action<TranscriptExactCompletion>? handlers, TranscriptExactCompletion notice) {
     // Callbacks only enqueue reconciliation; exceptions cannot strand the queue.
-    if (handlers is not null) {
-      foreach (var handler in Delegate.EnumerateInvocationList(handlers)) {
-        try {
-          handler(new(key.SessionId, completed));
-        } catch (Exception error) when (error is not OutOfMemoryException) {
-          // Completion state and version are still available to reconciliation.
-        }
+    if (handlers is null)
+      return;
+    foreach (var handler in Delegate.EnumerateInvocationList(handlers)) {
+      try {
+        handler(notice);
+      } catch (Exception error) when (error is not OutOfMemoryException) {
+        // State and version are still available to reconciliation.
       }
     }
-    return next;
   }
 
   public async ValueTask DisposeAsync() {

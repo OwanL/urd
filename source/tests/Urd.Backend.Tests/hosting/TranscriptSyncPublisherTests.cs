@@ -72,6 +72,81 @@ public sealed class TranscriptSyncPublisherTests {
   }
 
   [Fact]
+  public async Task SharedReplayGrantsOnlyItsOwnWatchAndSilentRetractionFencesAnInFlightRead() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
+    await using var publisher = new TranscriptSyncPublisher(store, sessions,
+        (_, problem) => throw problem, TimeSpan.FromHours(1));
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    Guid chat = (await sessions.CreatePrimaryAsync()).Id;
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, chat, Guid.NewGuid(), TranscriptWatchTarget.Tail);
+    using var original = Page();
+    Assert.True(original.SetTranscript(request));
+    var snapshot = await Read(original, "transcriptSnapshot");
+    Assert.Null(snapshot.Frame.Support);
+    using var data = JsonDocument.Parse(snapshot.Frame.Body);
+    var root = data.RootElement;
+    var resume = new TranscriptResumeCursor(root.GetProperty("epoch").GetGuid(), root.GetProperty("historyRevision").GetInt64(),
+        root.GetProperty("sequence").GetInt64());
+
+    var run = TranscriptWorkFixture.Begin(store, chat);
+    Guid provider = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    Assert.True(store.LlmResponses.Append(run, new(provider, reply, 0, $"```{new string('r', 7000)}\ncode\n", false)));
+    publisher.Reconcile();
+    var delta = await Read(original, "transcriptDelta");
+    var descriptor = Assert.IsType<TranscriptSupportDescriptor>(delta.Frame.Support);
+    using var replay = Page();
+    var resumed = request with { RequestId = Guid.NewGuid(), Resume = resume };
+    Assert.True(replay.SetTranscript(resumed));
+    Assert.Equal(descriptor, (await Read(replay, "transcriptDelta")).Frame.Support);
+
+    using var folded = Page();
+    var personal = resumed with { RequestId = Guid.NewGuid(), OpenWork = [run.ExecutionId] };
+    Assert.True(folded.SetTranscript(personal));
+    var foldedDescriptor = Assert.IsType<TranscriptSupportDescriptor>((await Read(folded, "transcriptSnapshot")).Frame.Support);
+    Assert.NotEqual(descriptor.Id, foldedDescriptor.Id);
+    Assert.Equal(TranscriptSupportFailure.Missing, folded.OpenTranscriptSupport(personal.RequestId, descriptor.Id).Failure);
+    Assert.Equal(TranscriptSupportFailure.Missing, replay.OpenTranscriptSupport(resumed.RequestId, foldedDescriptor.Id).Failure);
+
+    var authorized = replay.OpenTranscriptSupport(resumed.RequestId, descriptor.Id);
+    using var lease = Assert.IsType<TranscriptSupportLease>(authorized.Lease);
+    Assert.True(store.LlmResponses.Append(run, new(provider, reply, 1, "more code\n", false)));
+    Assert.Null(lease.IsCurrent()); // An ordinary append does not retract the replayed owner.
+    using var stream = new HeldWrite();
+    Task<bool> sending = lease.WriteAsync(stream, deadline.Token);
+    await stream.Entered.Task.WaitAsync(deadline.Token);
+    // Bypass live callbacks: only authoritative storage and the final-write fence can see this.
+    Assert.Equal((true, true), store.LlmResponses.DiscardProvisionalResponse(run, provider));
+    stream.Release.TrySetResult();
+    Assert.False(await sending.WaitAsync(deadline.Token));
+    Assert.True(stream.Length < descriptor.ByteLength);
+    Assert.Equal(TranscriptSupportFailure.HistoryChanged, replay.OpenTranscriptSupport(resumed.RequestId, descriptor.Id).Failure);
+
+    SessionEventPage Page() => new(sessions.BootId, _ => { }, transcriptPublisher: publisher);
+    async Task<TranscriptPageFrame> Read(SessionEventPage page, string name) {
+      while (true) {
+        var frame = Assert.IsType<TranscriptPageFrame>((await page.ReadNextAsync(deadline.Token)).Transcript);
+        Assert.NotEqual("transcriptReset", frame.Frame.Name);
+        if (frame.Frame.Name == name)
+          return frame;
+      }
+    }
+  }
+
+  private sealed class HeldWrite : MemoryStream {
+    internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) {
+      if (Entered.TrySetResult())
+        await Release.Task.WaitAsync(cancellationToken);
+      await base.WriteAsync(buffer, cancellationToken);
+    }
+  }
+
+  [Fact]
   public async Task ExactCompletionReconcilesTailAndSeekWithoutAnotherWriteOrBlockingOtherWatches() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
@@ -116,6 +191,7 @@ public sealed class TranscriptSyncPublisherTests {
     var ready = await Read(tailPage, "transcriptDelta");
     Assert.Equal(prior + 1, ready.GetProperty("sequence").GetInt64());
     Assert.Equal(JsonValueKind.Object, ready.GetProperty("window").ValueKind);
+    Assert.Equal(JsonValueKind.Object, ready.GetProperty("support").ValueKind);
     var secondAttempt = await worker.Entered.Reader.ReadAsync(deadline.Token);
     Assert.Equal(secondReply.EntryId, secondAttempt.Message);
     publisher.Reconcile();
@@ -160,8 +236,9 @@ public sealed class TranscriptSyncPublisherTests {
     async Task<JsonElement> Read(SessionEventPage page, string name) {
       var next = await page.ReadNextAsync(deadline.Token);
       TranscriptPageFrame item = Assert.IsType<TranscriptPageFrame>(next.Transcript);
-      Assert.Equal(name, item.Frame.Name);
       using var json = JsonDocument.Parse(item.Frame.Body);
+      if (name != item.Frame.Name)
+        Assert.Fail($"Expected {name}; received {item.Frame.Name}: {json.RootElement.GetRawText()}");
       return json.RootElement.Clone();
     }
     static TranscriptWatchRequest Watch(Guid id, TranscriptWatchTarget target) =>
@@ -175,7 +252,8 @@ public sealed class TranscriptSyncPublisherTests {
 
   private sealed class HeldExactWorker : ITranscriptExactRebuild {
     private static readonly string Definition = "\n\n[shared]: https://example.test/" + new string('x', 2048) + "\n";
-    internal static readonly string Source = string.Concat(Enumerable.Repeat("[example][shared] ", 900))
+    // Keep the late repair over its source/expansion limit without exceeding the final DOM-use limit.
+    internal static readonly string Source = string.Concat(Enumerable.Repeat("[a visible example with more label text][shared] ", 400))
         [..(16 * 1024 - Definition.Length)] + Definition;
     internal Channel<Attempt> Entered { get; } = Channel.CreateUnbounded<Attempt>();
 

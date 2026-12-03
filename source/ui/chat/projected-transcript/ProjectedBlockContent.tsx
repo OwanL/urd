@@ -18,7 +18,7 @@ import {
 import { ToolRow } from "../transcript/tool-calls/ToolRow.tsx";
 import { ProjectedImage } from "./ProjectedImage.tsx";
 import { ProjectedMarkdown } from "./ProjectedMarkdown.tsx";
-import type { projectedMarkdownValues } from "./ProjectedMarkdownModel.ts";
+import type { ProjectedMarkdownValues } from "./ProjectedMarkdownModel.ts";
 import { ProjectedSubagentRow } from "./ProjectedSubagentRow.tsx";
 import "./projected-content.css";
 
@@ -47,7 +47,7 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
   openWork?: ReadonlySet<string> | undefined;
   onToggleFold?: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
-  values: ReturnType<typeof projectedMarkdownValues>;
+  values: ProjectedMarkdownValues;
 }) {
   const descriptor = row.entry;
   const entry = descriptor.entry;
@@ -86,7 +86,6 @@ export const ProjectedBlockContent = memo(function ProjectedBlockContent({
       <div class="projected-work-summary">{workDisclosureLabel(row.fold.workingMs)}</div>
     );
   }
-  if (block.kind === "markdownValue") return null;
   let content;
   if (block.kind === "markdown" || block.kind === "user" || block.kind === "text") {
     const markdown = block.markdown && (

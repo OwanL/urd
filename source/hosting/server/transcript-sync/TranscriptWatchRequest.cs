@@ -7,7 +7,7 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session, Guid Re
     TranscriptResumeCursor? Resume = null, TranscriptBlockVersion[]? KnownBlocks = null,
     double? ViewportHeight = null, double? ViewportWidth = null, long? FoldGeneration = null, Guid[]? OpenWork = null, bool Timing = false,
     bool RetryExact = false, TranscriptRetainedBoard[]? RetainedBoards = null) {
-  internal const int CurrentVersion = 2;
+  internal const int CurrentVersion = 3;
 
   internal bool IsValid() => Version == CurrentVersion && Session != Guid.Empty && RequestId != Guid.Empty
       && Target is not null && Target.IsValid()

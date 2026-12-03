@@ -85,18 +85,26 @@ internal sealed class TranscriptCache : IDisposable {
       configure.CommandText = """
       CREATE TABLE IF NOT EXISTS sources (
         session TEXT NOT NULL, entry TEXT NOT NULL, identity TEXT NOT NULL,
-        generation INTEGER NOT NULL, complete INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session, entry));
+        generation INTEGER NOT NULL, complete INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, layout_total INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session, entry));
       CREATE TABLE IF NOT EXISTS packs (
         id INTEGER PRIMARY KEY, data BLOB NOT NULL, accessed INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS blocks (
         session TEXT NOT NULL, entry TEXT NOT NULL, block TEXT NOT NULL,
         ordinal INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL,
-        stamp TEXT NOT NULL, anchorable INTEGER NOT NULL, pack INTEGER NOT NULL REFERENCES packs(id) ON DELETE CASCADE,
+        stamp TEXT NOT NULL, anchorable INTEGER NOT NULL, layout_order INTEGER, pack INTEGER NOT NULL REFERENCES packs(id) ON DELETE CASCADE,
         offset INTEGER NOT NULL, length INTEGER NOT NULL, decoded INTEGER NOT NULL, hash BLOB NOT NULL,
         PRIMARY KEY(session, entry, block));
       CREATE INDEX IF NOT EXISTS blocks_order ON blocks(session, entry, ordinal);
       CREATE INDEX IF NOT EXISTS blocks_anchor ON blocks(session, entry, anchorable, start, ordinal);
       CREATE INDEX IF NOT EXISTS blocks_pack ON blocks(pack);
+      CREATE INDEX IF NOT EXISTS blocks_layout ON blocks(session, entry, layout_order) WHERE anchorable=1;
+      CREATE TABLE IF NOT EXISTS support_index (
+        session TEXT NOT NULL, entry TEXT NOT NULL, block TEXT NOT NULL,
+        owner_entry TEXT NOT NULL, message TEXT NOT NULL, entry_order INTEGER NOT NULL, ordinal INTEGER NOT NULL,
+        kind INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, digest TEXT NOT NULL,
+        PRIMARY KEY(session, entry, block, owner_entry, message, entry_order, kind, start, end, digest),
+        FOREIGN KEY(session, entry, block) REFERENCES blocks(session, entry, block) ON DELETE CASCADE);
+      CREATE INDEX IF NOT EXISTS support_lookup ON support_index(session, entry, owner_entry, message, entry_order, kind, start, end, digest, ordinal);
       CREATE INDEX IF NOT EXISTS packs_lru ON packs(accessed);
       CREATE TABLE IF NOT EXISTS list_layouts (
         session TEXT NOT NULL, entry TEXT NOT NULL, origin INTEGER NOT NULL,
@@ -130,6 +138,18 @@ internal sealed class TranscriptCache : IDisposable {
       Monitor.Exit(gate);
     }
   }
+
+  internal void WaitForReadTurn() {
+    Monitor.Enter(gate);
+    Monitor.Exit(gate);
+  }
+
+  internal Task ReadAfterTurnAsync(Action read, CancellationToken cancellation) => Task.Run(() => {
+    lock (gate) {
+      cancellation.ThrowIfCancellationRequested();
+      read();
+    }
+  }, cancellation);
 
   private static string VersionedPath(string path, int representationVersion) => $"{path}.v{representationVersion}";
 
@@ -250,8 +270,9 @@ internal sealed class TranscriptCache : IDisposable {
   internal bool CompleteMessage(TranscriptCacheToken token, int expectedCount) {
     ArgumentOutOfRangeException.ThrowIfNegative(expectedCount);
     lock (gate) {
-      using SqliteCommand command = Command(null, """
-        UPDATE sources SET complete=1,total=$count WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=0
+      using SqliteTransaction transaction = connection.BeginTransaction();
+      using SqliteCommand command = Command(transaction, """
+        UPDATE sources SET complete=1,total=$count,layout_total=(SELECT COUNT(*) FROM blocks WHERE session=$s AND entry=$e AND anchorable=1) WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=0
         AND (SELECT COUNT(*) FROM blocks WHERE session=$s AND entry=$e)=$count
         AND (SELECT COUNT(DISTINCT ordinal) FROM blocks WHERE session=$s AND entry=$e)=$count
         AND NOT EXISTS (SELECT 1 FROM blocks WHERE session=$s AND entry=$e AND (ordinal < 0 OR ordinal >= $count))
@@ -263,7 +284,37 @@ internal sealed class TranscriptCache : IDisposable {
         """, token.Source);
       command.Parameters.AddWithValue("$g", token.Generation);
       command.Parameters.AddWithValue("$count", expectedCount);
+      if (command.ExecuteNonQuery() != 1)
+        return false;
+      Execute(transaction, """
+        WITH ranked AS (SELECT block, ROW_NUMBER() OVER (ORDER BY ordinal) - 1 AS rank
+          FROM blocks WHERE session=$s AND entry=$e AND anchorable=1)
+        UPDATE blocks SET layout_order=(SELECT rank FROM ranked WHERE ranked.block=blocks.block)
+        WHERE session=$s AND entry=$e AND anchorable=1
+        """, token.Source);
+      transaction.Commit();
+      return true;
+    }
+  }
+
+  internal bool Invalidate(TranscriptCacheToken token) {
+    lock (gate) {
+      using var command = Command(null, """
+        UPDATE sources SET complete=0,generation=generation+1 WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=1
+        """, token.Source);
+      command.Parameters.AddWithValue("$g", token.Generation);
       return command.ExecuteNonQuery() == 1;
+    }
+  }
+
+  internal int? TotalLayoutBlocks(TranscriptCacheToken token) {
+    lock (gate) {
+      using SqliteCommand command = Command(null, """
+        SELECT layout_total FROM sources WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=1
+        AND (layout_total > 0 OR (total=0 AND NOT EXISTS (SELECT 1 FROM blocks WHERE session=$s AND entry=$e)))
+        """, token.Source);
+      command.Parameters.AddWithValue("$g", token.Generation);
+      return command.ExecuteScalar() is long count and >= 0 and <= int.MaxValue ? (int)count : null;
     }
   }
 
@@ -354,6 +405,7 @@ internal sealed class TranscriptCache : IDisposable {
       var deleteEnd = delete.Parameters.Add("$end", SqliteType.Integer);
       using var shift = Command(transaction, """
         UPDATE blocks SET ordinal=ordinal+$delta WHERE session=$s AND entry=$e AND ordinal >= $end;
+        UPDATE support_index SET ordinal=ordinal+$delta WHERE session=$s AND entry=$e AND ordinal >= $end;
         UPDATE list_layouts SET first_order=first_order+$delta,end_order=end_order+$delta
           WHERE session=$s AND entry=$e AND first_order >= $end;
         """, token.Source);
@@ -501,6 +553,20 @@ internal sealed class TranscriptCache : IDisposable {
       SqliteParameter decoded = insert.Parameters.Add("$decoded", SqliteType.Integer);
       SqliteParameter hash = insert.Parameters.Add("$hash", SqliteType.Blob);
       insert.Prepare();
+      using SqliteCommand support = Command(transaction, """
+        INSERT INTO support_index(session,entry,block,owner_entry,message,entry_order,ordinal,kind,start,end,digest)
+        VALUES($s,$e,$block,$owner,$message,$entryOrder,$ordinal,$kind,$start,$end,$digest)
+        """, token.Source);
+      var supportBlock = support.Parameters.Add("$block", SqliteType.Text);
+      var owner = support.Parameters.Add("$owner", SqliteType.Text);
+      var message = support.Parameters.Add("$message", SqliteType.Text);
+      var entryOrder = support.Parameters.Add("$entryOrder", SqliteType.Integer);
+      var supportOrdinal = support.Parameters.Add("$ordinal", SqliteType.Integer);
+      var kind = support.Parameters.Add("$kind", SqliteType.Integer);
+      var supportStart = support.Parameters.Add("$start", SqliteType.Integer);
+      var supportEnd = support.Parameters.Add("$end", SqliteType.Integer);
+      var digest = support.Parameters.Add("$digest", SqliteType.Text);
+      support.Prepare();
       foreach (var page in pages) {
         block.Value = page.Record.BlockId;
         order.Value = page.Record.Order;
@@ -513,6 +579,22 @@ internal sealed class TranscriptCache : IDisposable {
         decoded.Value = page.Record.Body.Length;
         hash.Value = page.Hash;
         insert.ExecuteNonQuery();
+        if (page.Record.SupportKeys is not null) {
+          foreach (var key in page.Record.SupportKeys.Distinct()) {
+            if (!key.Valid || page.Record.Anchorable)
+              throw new ArgumentException("Invalid transcript support index key.", nameof(records));
+            supportBlock.Value = page.Record.BlockId;
+            owner.Value = key.Identity.EntryId.ToString("D");
+            message.Value = key.Identity.MessageId.ToString("D");
+            entryOrder.Value = key.Identity.EntryOrder;
+            supportOrdinal.Value = page.Record.Order;
+            kind.Value = (int)key.Kind;
+            supportStart.Value = key.Source.Start;
+            supportEnd.Value = key.Source.End;
+            digest.Value = key.Digest;
+            support.ExecuteNonQuery();
+          }
+        }
       }
       transaction.Commit();
       pendingTouches.Clear();
@@ -521,42 +603,94 @@ internal sealed class TranscriptCache : IDisposable {
   }
 
   // Tail when offset is null; otherwise begin at the block containing or preceding it.
-  internal IReadOnlyList<TranscriptCacheRecord> Read(TranscriptCacheToken token, int? offset, int count) {
+  internal IReadOnlyList<TranscriptCacheRecord> Read(TranscriptCacheToken token, int? offset, int count) =>
+      ReadPages(token, offset, count, layoutOnly: false, supportKey: null, afterOrder: -1) ?? [];
+
+  internal IReadOnlyList<TranscriptCacheRecord> ReadLayout(TranscriptCacheToken token, int? offset, int count) =>
+      ReadPages(token, offset, count, layoutOnly: true, supportKey: null, afterOrder: -1) ?? [];
+
+  internal IReadOnlyList<TranscriptCacheRecord>? ReadSupport(TranscriptCacheToken token, TranscriptSupportKey key, int afterOrder, int count) {
+    ArgumentOutOfRangeException.ThrowIfLessThan(afterOrder, -1);
+    if (!key.Valid)
+      throw new ArgumentException("Invalid transcript support key.", nameof(key));
+    return ReadPages(token, null, count, layoutOnly: false, supportKey: key, afterOrder: afterOrder);
+  }
+
+  private List<TranscriptCacheRecord>? ReadPages(TranscriptCacheToken token, int? offset, int count,
+      bool layoutOnly, TranscriptSupportKey? supportKey, int afterOrder) {
     ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
     ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 97);
-    var pages = new List<(string Id, int Order, int Start, int End, string Stamp, byte[] Data, int Decoded, byte[] Hash, bool Anchorable)>();
+    var pages = new List<(string Id, int Order, int Start, int End, string Stamp, byte[] Data, int Decoded, byte[] Hash, bool Anchorable, int? LayoutOrder)>();
+    bool tail = supportKey is null && offset is null;
     lock (gate) {
-      string position = offset is null ? "" : """
+      if (supportKey is not null) {
+        using var valid = Command(null, """
+          SELECT 1 FROM sources WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=1
+          """, token.Source);
+        valid.Parameters.AddWithValue("$g", token.Generation);
+        if (valid.ExecuteScalar() is null) return null;
+      }
+      string position = layoutOnly ? """
+        AND b.layout_order >= COALESCE(
+          (SELECT layout_order FROM blocks WHERE session=$s AND entry=$e AND anchorable=1 AND start <= $offset ORDER BY start DESC, ordinal DESC LIMIT 1), 0)
+        """ : """
         AND b.ordinal >= COALESCE(
           (SELECT ordinal FROM blocks WHERE session=$s AND entry=$e AND anchorable=1 AND start <= $offset ORDER BY start DESC, ordinal DESC LIMIT 1),
-          (SELECT MIN(ordinal) FROM blocks WHERE session=$s AND entry=$e))
+          (SELECT MIN(ordinal) FROM blocks WHERE session=$s AND entry=$e AND ($layoutOnly=0 OR anchorable=1)))
         """;
-      string order = offset is null ? "DESC" : "ASC";
+      if (offset is null) position = "";
+      string from = supportKey is null ? "blocks b" : """
+        support_index x INDEXED BY support_lookup CROSS JOIN blocks b
+        """;
+      string supportFilter = supportKey is null ? "" : """
+        AND x.session=$s AND x.entry=$e AND x.block=b.block AND x.session=b.session AND x.entry=b.entry
+        AND x.owner_entry=$owner AND x.message=$message AND x.entry_order=$entryOrder
+        AND x.kind=$kind AND x.start=$supportStart AND x.end=$supportEnd AND x.digest=$digest AND x.ordinal > $after
+        """;
+      string order = layoutOnly ? "b.layout_order" : "b.ordinal";
+      string direction = tail ? " DESC" : " ASC";
+      order = supportKey is not null ? "x.ordinal ASC" : order + direction;
       using SqliteCommand query = Command(null, $"""
         SELECT b.block,b.ordinal,b.start,b.end,b.stamp,b.offset,b.length,b.decoded,b.hash,
           CASE WHEN b.length BETWEEN 1 AND $pageBytes AND length(p.data) <= $packBytes
-              THEN substr(p.data,b.offset+1,b.length) END,p.id,b.anchorable,length(p.data),p.accessed
-        FROM blocks b JOIN sources s ON s.session=b.session AND s.entry=b.entry
+              THEN substr(p.data,b.offset+1,b.length) END,p.id,b.anchorable,length(p.data),p.accessed,b.layout_order,{(supportKey is null ? "b.ordinal" : "x.ordinal")}
+        FROM {from} JOIN sources s ON s.session=b.session AND s.entry=b.entry
         JOIN packs p ON p.id=b.pack
         WHERE b.session=$s AND b.entry=$e AND s.identity=$i AND s.generation=$generation AND s.complete=1
+        {(layoutOnly ? "AND b.anchorable=1" : "")}
         {position}
-        ORDER BY b.ordinal {order} LIMIT $count
+        {supportFilter}
+        ORDER BY {order} LIMIT $count
         """, token.Source);
       query.Parameters.AddWithValue("$generation", token.Generation);
       query.Parameters.AddWithValue("$offset", (object?)offset ?? DBNull.Value);
+      query.Parameters.AddWithValue("$layoutOnly", layoutOnly ? 1 : 0);
       query.Parameters.AddWithValue("$count", count);
       query.Parameters.AddWithValue("$pageBytes", BrotliEncoder.GetMaxCompressedLength(MaxBody));
       query.Parameters.AddWithValue("$packBytes", MaxPack);
+      if (supportKey is { } key) {
+        query.Parameters.AddWithValue("$owner", key.Identity.EntryId.ToString("D"));
+        query.Parameters.AddWithValue("$message", key.Identity.MessageId.ToString("D"));
+        query.Parameters.AddWithValue("$entryOrder", key.Identity.EntryOrder);
+        query.Parameters.AddWithValue("$kind", (int)key.Kind);
+        query.Parameters.AddWithValue("$supportStart", key.Source.Start);
+        query.Parameters.AddWithValue("$supportEnd", key.Source.End);
+        query.Parameters.AddWithValue("$digest", key.Digest);
+        query.Parameters.AddWithValue("$after", afterOrder);
+      }
       long now = DateTime.UtcNow.Ticks;
       long refreshBefore = now - 10 * TimeSpan.TicksPerSecond;
       using SqliteDataReader reader = query.ExecuteReader();
       while (reader.Read()) {
         long start = reader.GetInt64(5), length = reader.GetInt64(6), decoded = reader.GetInt64(7);
         if (start is < 0 or > MaxPack || decoded is <= 0 or > MaxBody || reader[9] is not byte[] data
-            || data.Length != length || start + length > reader.GetInt64(12) || reader[8] is not byte[] hash)
-          return [];
+            || data.Length != length || start + length > reader.GetInt64(12) || reader[8] is not byte[] hash
+            || reader.GetInt64(15) != reader.GetInt64(1)
+            || (layoutOnly && (reader.IsDBNull(14) || reader.GetInt64(14) is < 0 or > int.MaxValue)))
+          return null;
         pages.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3),
-          reader.GetString(4), data, (int)decoded, hash, reader.GetInt32(11) != 0));
+          reader.GetString(4), data, (int)decoded, hash, reader.GetInt32(11) != 0,
+          reader.IsDBNull(14) ? null : reader.GetInt32(14)));
         if (reader.GetInt64(13) < refreshBefore) {
           long id = reader.GetInt64(10);
           if (pendingTouches.Count < MaximumPendingTouches || pendingTouches.ContainsKey(id))
@@ -569,10 +703,10 @@ internal sealed class TranscriptCache : IDisposable {
       byte[] body = new byte[page.Decoded];
       if (!BrotliDecoder.TryDecompress(page.Data, body, out int written) || written != page.Decoded
           || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(body), page.Hash))
-        return [];
-      result.Add(new(page.Id, page.Order, page.Start, page.End, page.Stamp, body, page.Anchorable));
+        return null;
+      result.Add(new(page.Id, page.Order, page.Start, page.End, page.Stamp, body, page.Anchorable, page.LayoutOrder));
     }
-    if (offset is null)
+    if (tail)
       result.Reverse();
     return result;
   }

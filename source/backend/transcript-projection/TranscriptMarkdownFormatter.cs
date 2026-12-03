@@ -7,7 +7,7 @@ namespace Urd.Core.TranscriptProjection;
 // Detached whole-message oracle. Parse once so late definitions and GFM block
 // grammar have their normal interpretation, then partition the typed result.
 internal static class TranscriptMarkdownFormatter {
-  internal const int RepresentationVersion = 8;
+  internal const int RepresentationVersion = 9;
   internal const int MaxEncodedBytes = 16 * 1024;
   internal const int MaxRecords = 256;
   internal const int TargetSourceBytes = 4 * 1024;
@@ -54,18 +54,18 @@ internal static class TranscriptMarkdownFormatter {
       bool localImages, Action<TranscriptMarkdownBlock> emit, Action<TranscriptMarkdownListLayout> applyLayout,
       CancellationToken cancellation,
       Func<int, int?, bool>? enough = null, Action<TranscriptMarkdownTailRevision>? beginRevision = null,
-      bool deferUnprovedSettlement = false) {
+      bool deferUnprovedSettlement = false, TranscriptSupportCapture? capture = null, bool completeExtent = true) {
     cancellation.ThrowIfCancellationRequested();
     using var chunks = source.GetEnumerator();
     using var repair = new TranscriptSourceRanges(source, cancellation);
     var hasChunk = chunks.MoveNext();
-    var tail = new TranscriptMarkdownTail(identity, localImages, stamp: false, deferUnprovedSettlement);
+    var tail = new TranscriptMarkdownTail(identity, localImages, stamp: false, deferUnprovedSettlement, capture);
     while (hasChunk) {
       var text = chunks.Current;
       hasChunk = chunks.MoveNext();
       TranscriptMarkdownTailRevision update;
       try {
-        update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, repair.Read, cancellation);
+        update = tail.Apply(tail.SourceUtf8Bytes, text, complete: completeExtent && !hasChunk, repair.Read, cancellation);
       } catch (TranscriptSettlementRebuildException) when (!deferUnprovedSettlement) {
         return false;
       }
@@ -126,10 +126,15 @@ internal static class TranscriptMarkdownFormatter {
   }
 
   internal static IEnumerable<TranscriptMarkdownBlock> SliceData(MarkdownRenderData data,
-      TranscriptMarkdownIdentity identity, int sourceUtf8Offset, int firstOrder, CancellationToken cancellation = default) {
+      TranscriptMarkdownIdentity identity, int sourceUtf8Offset, int firstOrder, CancellationToken cancellation = default) =>
+      SliceData(data, identity, sourceUtf8Offset, firstOrder, null, cancellation);
+
+  internal static IEnumerable<TranscriptMarkdownBlock> SliceData(MarkdownRenderData data,
+      TranscriptMarkdownIdentity identity, int sourceUtf8Offset, int firstOrder, TranscriptSupportCapture? capture,
+      CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     _ = checked(data.SourceUtf8Bytes + sourceUtf8Offset);
-    using var slicer = new TranscriptMarkdownSlicer(data, identity, sourceUtf8Offset, firstOrder, cancellation);
+    using var slicer = new TranscriptMarkdownSlicer(data, identity, sourceUtf8Offset, firstOrder, capture, cancellation);
     foreach (var block in slicer.Slice()) {
       cancellation.ThrowIfCancellationRequested();
       yield return block;

@@ -59,7 +59,11 @@ type VisibleRow = {
   height: number;
   titles: string[];
 };
-type FrameRecord = { positionVersion: string | null; rows: VisibleRow[] };
+type FrameRecord = {
+  positionVersion: string | null;
+  viewport: { top: number; bottom: number } | null;
+  rows: VisibleRow[];
+};
 
 // Sample the rows that actually intersect the live viewport, not staged candidates or overscan.
 export async function recordTranscriptFrames(page: Page, options?: { recordMissing?: true }) {
@@ -74,6 +78,7 @@ export async function recordTranscriptFrames(page: Page, options?: { recordMissi
         const rows = Array.from(viewport.querySelectorAll<HTMLElement>("[data-transcript-row]"));
         state.frames.push({
           positionVersion: viewport.getAttribute("data-transcript-position-version"),
+          viewport: { top: bounds.top, bottom: bounds.bottom },
           rows: rows.flatMap((row) => {
             const rect = row.getBoundingClientRect();
             if (
@@ -97,7 +102,7 @@ export async function recordTranscriptFrames(page: Page, options?: { recordMissi
           }),
         });
       } else if (recordMissing) {
-        state.frames.push({ positionVersion: null, rows: [] });
+        state.frames.push({ positionVersion: null, viewport: null, rows: [] });
       }
       if (state.frames.length < 1_200) state.handle = requestAnimationFrame(sample);
     };
@@ -128,20 +133,42 @@ export function assertStableRows(frames: FrameRecord[], committedVersion: number
     String(committedVersion),
     "must sample the applied commit",
   );
-  const expectedRows = baseline.map(({ block, text }) => [block, text]);
-  for (const { rows, positionVersion } of frames.slice(1)) {
+  // A notice can move the port while the content stays fixed on screen. Compare
+  // each overlap with both the first and previous frame, so clipping is not a
+  // pop-in but newly exposed areas and cumulative shifts are still checked.
+  assert.ok(
+    frames.every(({ viewport }) => viewport),
+    "transcript disappeared",
+  );
+  const compare = (before: FrameRecord, after: FrameRecord) => {
+    const top = Math.max(before.viewport!.top, after.viewport!.top);
+    const bottom = Math.min(before.viewport!.bottom, after.viewport!.bottom);
+    assert.ok(bottom > top, "expected overlapping viewports");
+    const visible = ({ rows, viewport }: FrameRecord) =>
+      rows.filter((row) => {
+        const screenTop = viewport!.top + row.top;
+        return screenTop + row.height > top && screenTop < bottom;
+      });
+    const expected = visible(before);
+    const rows = visible(after);
+    assert.ok(expected.length, "expected readable rows in the overlapping viewport");
     assert.deepEqual(
       rows.map(({ block, text }) => [block, text]),
-      expectedRows,
-      `visible blocks changed at position version ${positionVersion}`,
+      expected.map(({ block, text }) => [block, text]),
+      `visible blocks changed at position version ${after.positionVersion}`,
     );
     for (const [index, row] of rows.entries()) {
-      const prior = baseline[index]!;
+      const prior = expected[index]!;
       assert.ok(
-        Math.abs(row.top - prior.top) <= 1 && Math.abs(row.height - prior.height) <= 1,
-        `${row.block} shifted or resized at position version ${positionVersion}`,
+        Math.abs(after.viewport!.top + row.top - (before.viewport!.top + prior.top)) <= 1 &&
+          Math.abs(row.height - prior.height) <= 1,
+        `${row.block} shifted or resized at position version ${after.positionVersion}`,
       );
     }
+  };
+  for (let index = 1; index < frames.length; index++) {
+    compare(frames[0]!, frames[index]!);
+    if (index > 1) compare(frames[index - 1]!, frames[index]!);
   }
 }
 

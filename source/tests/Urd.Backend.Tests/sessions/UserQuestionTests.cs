@@ -83,7 +83,8 @@ public sealed class UserQuestionTests {
       PendingUserQuestion first = Assert.Single(published, item => item.Question == "First?");
       PendingUserQuestion second = Assert.Single(published, item => item.Question == "Second?");
       Assert.All(published, item => Assert.Equal(primary.Id, item.AskingSessionId));
-      Assert.Equal(new[] { false, true }, tabChanges.Select(change => change.HasPendingUserQuestion));
+      Assert.Equal(new[] { false, true, true }, tabChanges.Select(change => change.HasPendingUserQuestion));
+      Assert.Equal(new long[] { 0, 1, 2 }, tabChanges.Select(change => change.QuestionsVersion));
       Assert.Equal(new long[] { 0, 1, 2 }, watchedChanges.Select(change => change.QuestionsVersion));
       SessionChange? initial = null;
       using IDisposable reopened = await primary.SubscribeAsync(change => initial = change, watched: false);
@@ -94,7 +95,8 @@ public sealed class UserQuestionTests {
       Assert.True(await primary.AnswerUserQuestionAsync(first.Id, "first answer"));
       Assert.Equal("first answer", await firstAsk.WaitAsync(TestTimeout));
       Assert.False(await primary.AnswerUserQuestionAsync(first.Id, "too late"));
-      Assert.Equal(new[] { false, true }, tabChanges.Select(change => change.HasPendingUserQuestion));
+      Assert.Equal(new[] { false, true, true, true }, tabChanges.Select(change => change.HasPendingUserQuestion));
+      Assert.Equal(new long[] { 0, 1, 2, 3 }, tabChanges.Select(change => change.QuestionsVersion));
       Assert.Equal(new long[] { 0, 1, 2, 3 }, watchedChanges.Select(change => change.QuestionsVersion));
       Assert.True(await primary.HasPendingUserQuestionAsync(CancellationToken.None));
 
@@ -102,7 +104,9 @@ public sealed class UserQuestionTests {
       await Assert.ThrowsAnyAsync<OperationCanceledException>(() => secondAsk.WaitAsync(TestTimeout));
       Assert.False(await primary.HasPendingUserQuestionAsync(CancellationToken.None));
       Assert.False(await primary.AnswerUserQuestionAsync(second.Id, "too late"));
-      Assert.Equal(new[] { false, true, false }, tabChanges.Select(change => change.HasPendingUserQuestion));
+      Assert.Equal(new[] { false, true, true, true, false }, tabChanges.Select(change => change.HasPendingUserQuestion));
+      Assert.Equal(new long[] { 0, 1, 2, 3, 4 }, tabChanges.Select(change => change.QuestionsVersion));
+      Assert.Equal(new long[] { 0, 1, 2, 3, 4 }, watchedChanges.Select(change => change.QuestionsVersion));
       Assert.All(tabChanges, change => Assert.Equal("idle", change.Status));
       Assert.Empty(await primary.ReadUserQuestionsAsync());
     } finally {

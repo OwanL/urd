@@ -20,6 +20,14 @@ internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewpor
       new(name, JsonSerializer.SerializeToUtf8Bytes(new TranscriptFrameData(cursor.Session, cursor.Epoch,
           cursor.HistoryRevision, TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, Reason: reason), Json));
 
+  internal static TranscriptFrame Invalidate(TranscriptFrameCursor cursor, Guid[] sessions) =>
+      Encode("transcriptInvalidate", new(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
+          TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, InvalidatedSessions: sessions));
+
+  internal static TranscriptFrame Projection(TranscriptFrameCursor cursor, TranscriptProjectionError? error) =>
+      Encode("transcriptProjection", new(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
+          TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, Projection: new(error?.Reason, error?.Retryable ?? false)));
+
   internal static TranscriptFrame[] Batch(string name, TranscriptFrameCursor cursor,
       TranscriptViewportUpdate? update, TranscriptControlFrame control, bool includeSnapshot) {
     var viewport = update?.Viewport;
@@ -90,7 +98,9 @@ internal sealed record TranscriptFrameData(Guid Session, Guid Epoch, long Histor
     TranscriptStatusFrame? Status = null, IReadOnlyList<TranscriptDraftFrame>? Drafts = null, SessionMetricsUpdate? Metrics = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Guid>? PlacedInputIds = null,
     string? Reason = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptReplaceRange? ReplaceRange = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptReplaceRange? ReplaceRange = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptProjectionFrame? Projection = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid[]? InvalidatedSessions = null);
 
 internal sealed record TranscriptControlFrame(SessionSnapshot Snapshot, long SnapshotVersion, long QuestionsVersion,
     TranscriptStatusFrame Status, TranscriptDraftFrame[] Drafts, SessionMetricsUpdate Metrics,
@@ -106,3 +116,6 @@ internal sealed record TranscriptViewport(TranscriptWatchTarget Target, Transcri
     TranscriptBlockWindow Window, string? BeforeCursor, string? AfterCursor);
 
 internal sealed record TranscriptPageFrame(Guid RequestId, TranscriptFrame Frame, TranscriptTiming? Timing = null);
+
+// An exact job's state is not a board or a reconciled sequence.
+internal sealed record TranscriptProjectionFrame(TranscriptProjectionErrorReason? Error, bool Retryable);

@@ -150,9 +150,16 @@ void test(
       0,
       "old transcript DOM is evicted",
     );
+    const previous = neighbors.at(-1)!;
+    const previousComposer = page.getByRole("textbox", { name: "Message" });
+    await previousComposer.fill("Draft for the previous chat");
     await page.evaluate(() => window.projectedSnapshotGate.arm("anchor"));
     await tab(page, id).click();
     await waitForHeldSnapshot(page);
+    await visibleTranscriptText(page, `Neighbor ready ${neighbors.length - 1}`);
+    assert.equal(await tab(page, previous).getAttribute("aria-selected"), "true");
+    assert.equal(await tab(page, id).getAttribute("aria-selected"), "false");
+    assert.equal(await previousComposer.inputValue(), "Draft for the previous chat");
     assert.equal(
       await page.getByText(rootMarker, { exact: true }).count(),
       0,
@@ -160,6 +167,8 @@ void test(
     );
     await page.evaluate(() => window.projectedSnapshotGate.release());
     await visibleTranscriptText(page, rootMarker);
+    assert.equal(await tab(page, id).getAttribute("aria-selected"), "true");
+    assert.equal(await previousComposer.inputValue(), "");
     await jump(page).waitFor();
 
     const observer = await host.browserPage(

@@ -445,9 +445,16 @@ export function Workspace({
       {handoff.error && handoff.staging && (
         <div class="workspace-error" role="alert">
           {handoff.error}{" "}
-          <button type="button" onClick={() => projectedTranscript?.sync.retry(handoff.staging!)}>
-            Retry
-          </button>
+          {handoff.retryable && (
+            <button type="button" onClick={() => projectedTranscript?.sync.retry(handoff.staging!)}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+      {handoff.lastKnown && (
+        <div class="connection-feedback" role="status">
+          Showing the previous chat.
         </div>
       )}
       {tabView?.error && (

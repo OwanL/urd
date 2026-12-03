@@ -8,16 +8,22 @@ namespace Urd.Server;
 internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProjectionReader projection) {
   private const string EntryNeighborPrefix = "n:";
 
-  internal async Task<TranscriptViewport> ReadFoldedAsync(Guid session, long revision, TranscriptWatchTarget target,
-      TranscriptFoldOptions folds, int maximumBlocks, TranscriptReadTiming? timing, CancellationToken cancellation) {
+  internal async Task<TranscriptViewportResult> ReadFoldedAsync(Guid session, long revision, TranscriptWatchTarget target,
+      TranscriptFoldOptions folds, int maximumBlocks, TranscriptReadTiming? timing, bool retryExact, CancellationToken cancellation) {
     TranscriptProjectionTarget requested = ResolveFolded(target, revision);
-    TranscriptBlockWindow window = await projection.ReadAsync(session, revision, requested, folds, timing, maximumBlocks, cancellation);
+    TranscriptWindowResult result = await projection.ReadWindowAsync(session, revision, requested, folds, timing,
+        maximumBlocks, cancellation, retryExact);
+    if (result is TranscriptWindowResult.Deferred)
+      return new(null, null);
+    if (result is TranscriptWindowResult.Unavailable unavailable)
+      return new(null, unavailable.Error);
+    var window = ((TranscriptWindowResult.Ready)result).Window;
     TranscriptWatchTarget? canonical = null;
     if (target.IsTail)
       canonical = TailAnchor(window);
     else if (window.Projection?.Anchor is { } anchor)
       canonical = CanonicalAnchor(window, anchor);
-    return new(target, canonical, window, Neighbor(window, before: true), Neighbor(window, before: false));
+    return new(new(target, canonical, window, Neighbor(window, before: true), Neighbor(window, before: false)), null);
   }
 
   private static TranscriptProjectionTarget ResolveFolded(TranscriptWatchTarget target, long revision) {
@@ -101,3 +107,6 @@ internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProject
     return new(new(execution, entry, (TranscriptEntryKind)kind, revision), offset, Before: before);
   }
 }
+
+// Only a ready result has a viewport; a deferred result has no failure or coverage.
+internal sealed record TranscriptViewportResult(TranscriptViewport? Viewport, TranscriptProjectionError? Error);

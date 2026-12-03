@@ -300,11 +300,11 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     [onPositionChange],
   );
 
-  function programScroll(node: HTMLElement, top: number) {
+  const programScroll = useCallback((node: HTMLElement, top: number) => {
     if (Math.abs(node.scrollTop - top) > 0.25) node.scrollTop = top;
     lastTop.current = node.scrollTop;
     programmatic.current = node.scrollTop;
-  }
+  }, []);
 
   function remember(node: HTMLElement, surface: Surface): ProjectedTranscriptPosition | null {
     const top = node.getBoundingClientRect().top;
@@ -313,33 +313,40 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     return first && item ? captureReadingPoint(first, item, top) : null;
   }
 
-  function align(node: HTMLElement, surface: Surface, fallback?: Destination) {
-    if (reading.current.followsLatest && coversTail(surface) && (!fallback || fallback.tail)) {
-      programScroll(node, node.scrollHeight);
-      return;
-    }
-    const anchor = reading.current.target;
-    const index = anchor ? anchorIndex(surface.segment.items, anchor) : -1;
-    const local = findRow(node, index);
-    const destination = fallback && findRow(node, fallback.index);
-    if (local && anchor && !fallback) {
-      programScroll(
-        node,
-        node.scrollTop +
-          anchorPoint(local, anchor) -
-          node.getBoundingClientRect().top -
-          reading.current.viewportOffset,
-      );
-    } else if (destination && fallback) {
-      programScroll(
-        node,
-        node.scrollTop +
-          anchorPoint(destination, fallback.anchor) -
-          node.getBoundingClientRect().top -
-          fallback.offset,
-      );
-    }
-  }
+  const align = useCallback(
+    (node: HTMLElement, surface: Surface, fallback?: Destination) => {
+      if (
+        reading.current.followsLatest &&
+        coversTail(surface) &&
+        (fallback ? fallback.tail : !props.seekingLatest)
+      ) {
+        programScroll(node, node.scrollHeight);
+        return;
+      }
+      const anchor = reading.current.target;
+      const index = anchor ? anchorIndex(surface.segment.items, anchor) : -1;
+      const local = findRow(node, index);
+      const destination = fallback && findRow(node, fallback.index);
+      if (local && anchor && !fallback) {
+        programScroll(
+          node,
+          node.scrollTop +
+            anchorPoint(local, anchor) -
+            node.getBoundingClientRect().top -
+            reading.current.viewportOffset,
+        );
+      } else if (destination && fallback) {
+        programScroll(
+          node,
+          node.scrollTop +
+            anchorPoint(destination, fallback.anchor) -
+            node.getBoundingClientRect().top -
+            fallback.offset,
+        );
+      }
+    },
+    [programScroll, props.seekingLatest],
+  );
 
   useLayoutEffect(() => {
     if (!committed || !scroll || !visible) return;
@@ -371,6 +378,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     report,
     position,
     positionChanged,
+    align,
     props.children,
     props.drafts,
   ]);
@@ -383,7 +391,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     observer.observe(body);
     observer.observe(scroll);
     return () => observer.disconnect();
-  }, [committed, interactive, scroll]);
+  }, [align, committed, interactive, scroll]);
 
   const requestNeighbor = useCallback(
     (surface: Surface, direction: Direction, node: HTMLDivElement) => {

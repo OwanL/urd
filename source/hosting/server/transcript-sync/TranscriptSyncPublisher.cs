@@ -12,7 +12,8 @@ namespace Urd.Server;
 // One producer per chat, at most two producers executing. Notices only mark work; neither writers
 // nor session callbacks read, format, serialize, or await an SSE subscriber.
 internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager sessions,
-    Action<Guid, Exception> reportFailure, TimeSpan? reconciliationInterval = null) : IAsyncDisposable {
+    Action<Guid, Exception> reportFailure, TimeSpan? reconciliationInterval = null,
+    ITranscriptExactRebuild? exactRebuild = null) : IAsyncDisposable {
   private static readonly TranscriptFoldOptions ClosedFolds = new(new HashSet<Guid>());
   private const int MaxWatches = 32;
   private const int MaxIdleChats = 32;
@@ -51,7 +52,8 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
   private void Start() {
     if (projection is not null)
       return;
-    projection = store.OpenTranscriptProjection();
+    projection = store.OpenTranscriptProjection(exactRebuild: exactRebuild);
+    projection.ExactCompleted += ObserveExactCompletion;
     viewports = new(store, projection);
     store.TranscriptProjectionChanged += Observe;
     store.Usage.Changed += ObserveUsage;
@@ -65,12 +67,25 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
         if (notice.Invalidate || notice.Closed) {
           direct.Invalidated = true;
           journal.Remove(direct.Session);
-          foreach (Watch watch in direct.Watches)
+          foreach (Watch watch in direct.Watches) {
             watch.Queue.RemoveTranscript(watch.Request.RequestId);
+            watch.Retained = watch.Request.RetainedBoards ?? [];
+            watch.ProjectionPending = false;
+          }
         }
         Mark(direct);
       }
-      foreach (Chat chat in chats.Values.Where(chat => chat.Children.Contains(notice.SessionId)))
+      foreach (Chat chat in chats.Values.Where(chat => chat.Children.Contains(notice.SessionId)
+          || chat.Watches.Any(watch => watch.Retained.Any(board => board.Session == notice.SessionId))))
+        Mark(chat, reconcile: true);
+    }
+  }
+
+  private void ObserveExactCompletion(TranscriptExactCompletion completion) {
+    lock (gate) {
+      // A completion in any chat can free an admission slot. Read level state; the signal is not coverage.
+      foreach (Chat chat in chats.Values.Where(chat => chat.Watches.Any(watch => watch.IsActive
+          && (watch.WaitingForExact || (chat.Session == completion.SessionId && watch.ProjectionPending)))))
         Mark(chat, reconcile: true);
     }
   }
@@ -111,16 +126,19 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
   private async Task HeartbeatsAsync() {
     using var timer = new PeriodicTimer(reconciliationInterval ?? TimeSpan.FromSeconds(10));
     try {
-      while (await timer.WaitForNextTickAsync(stopping.Token)) {
-        lock (gate) {
-          foreach (Chat chat in chats.Values) {
-            chat.Heartbeat = true;
-            Mark(chat, reconcile: true);
-          }
-        }
-      }
+      while (await timer.WaitForNextTickAsync(stopping.Token))
+        Reconcile();
     } catch (OperationCanceledException) when (stopping.IsCancellationRequested) {
       // The stream and workers are drained before the backing store.
+    }
+  }
+
+  internal void Reconcile() {
+    lock (gate) {
+      foreach (Chat chat in chats.Values) {
+        chat.Heartbeat = true;
+        Mark(chat, reconcile: true);
+      }
     }
   }
 
@@ -141,12 +159,12 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       chat.Queued = false;
       if (disposed || !chat.HasListeners)
         return null;
-      var run = new Run(chat.Latest, chat.Invalidated, chat.Reconcile, chat.UsageDirty, chat.Heartbeat,
-          chat.AnchorFactsChanged, CancellationTokenSource.CreateLinkedTokenSource(stopping.Token),
+      var run = new Run(chat.Invalidated, chat.Reconcile, chat.UsageDirty, chat.Heartbeat,
+          CancellationTokenSource.CreateLinkedTokenSource(stopping.Token),
           chat.Watches.Any(watch => watch.Timing is not null) ? new TranscriptRunTiming() : null);
       chat.Running = true;
       chat.ActiveWork = run.Cancellation;
-      chat.Dirty = chat.Invalidated = chat.Reconcile = chat.UsageDirty = chat.Heartbeat = chat.AnchorFactsChanged = false;
+      chat.Dirty = chat.Invalidated = chat.Reconcile = chat.UsageDirty = chat.Heartbeat = false;
       return run;
     }
   }
@@ -161,7 +179,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     } catch (KeyNotFoundException) {
       lock (gate) {
         if (!run.Cancellation.IsCancellationRequested)
-          ResetChat(chat, "unavailable");
+          ResetChat(chat, "historyChanged");
       }
     } catch (Exception error) when (error is SqliteException or InvalidDataException or ArgumentException or InvalidOperationException) {
       reportFailure(chat.Session, error);
@@ -199,63 +217,175 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     TranscriptSyncSource source = store.ReadTranscriptSyncSource(chat.Session)
         ?? throw new KeyNotFoundException("The transcript no longer exists.");
     if (run.Timing is not null) run.Timing.SourceMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-    Publication? last = run.Last;
-    bool retract = run.Invalidated || (last is not null && Retracted(chat.Session, last, source));
-    bool readWindow = run.Reconcile || retract || source != last?.Source || last?.Viewport is null;
+
+    Watch[] current;
+    Publication? tail;
+    lock (gate) {
+      current = chat.Watches.Where(watch => watch.IsActive).ToArray();
+      tail = chat.Latest;
+    }
+    if (run.Invalidated || (tail is not null && Retracted(chat.Session, tail, source))) {
+      lock (gate) {
+        journal.Remove(chat.Session);
+        chat.Epoch = Guid.NewGuid();
+        var cursor = new TranscriptFrameCursor(chat.Session, chat.Epoch, source.HistoryRevision, 1);
+        foreach (Watch watch in current.Where(watch => watch.SharedTail && watch.Applied >= 0))
+          Reset(watch, cursor, "historyChanged");
+        chat.Latest = tail = null;
+      }
+    }
+    foreach (Watch watch in current)
+      CheckRetained(watch, source);
+
+    Watch[] shared = current.Where(watch => watch.SharedTail && !watch.Blocked).ToArray();
+    if (shared.Length != 0)
+      await ProjectWindowAsync(chat, session, run, source, tail, shared, sharedTail: true);
+    foreach (Watch watch in current.Where(watch => !watch.SharedTail && !watch.Blocked)) {
+      token.ThrowIfCancellationRequested();
+      var previous = watch.Latest;
+      if (previous is not null && (run.Invalidated || Retracted(chat.Session, previous, source))) {
+        lock (gate)
+          Reset(watch, previous.Cursor, "historyChanged");
+        continue;
+      }
+      try {
+        await ProjectWindowAsync(chat, session, run, source, previous, [watch], sharedTail: false);
+      } catch (Exception error) when (error is ArgumentException or KeyNotFoundException or HistoryRevisionConflictException) {
+        if (!SourceMatches(chat.Session, source)) {
+          Retry(chat, run);
+          return;
+        }
+        lock (gate)
+          Reset(watch, new(chat.Session, watch.Epoch, source.HistoryRevision, 0), "targetUnavailable");
+      }
+    }
+  }
+
+  private async Task ProjectWindowAsync(Chat chat, PrimarySession session, Run run, TranscriptSyncSource source,
+      Publication? last, Watch[] interested, bool sharedTail) {
+    CancellationToken token = run.Cancellation.Token;
+    Watch first = interested[0];
+    Guid epoch = sharedTail ? chat.Epoch : first.Epoch;
+    var cursor = new TranscriptFrameCursor(chat.Session, epoch, source.HistoryRevision, last?.Cursor.Sequence ?? 0);
+    bool readWindow = run.Reconcile || source != last?.Source || (sharedTail && last?.Viewport is null)
+        || interested.Any(watch => watch.ProjectionPending || watch.RetryExact);
     TranscriptViewport? viewport = last?.Viewport;
     if (readWindow) {
+      var request = first.Request;
+      TranscriptWatchTarget target = !request.Target.IsTail && last?.Anchor is { } anchor ? anchor : request.Target;
+      long started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
+      long versionBeforeRead = projection!.ExactCompletionVersion;
+      bool retryExact = TakeExactRetry(interested);
+      TranscriptViewportResult result;
       try {
-        started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
-        viewport = await viewports!.ReadFoldedAsync(chat.Session, source.HistoryRevision, TranscriptWatchTarget.Tail,
-            ClosedFolds, TranscriptProjectionReader.WindowBlocks, run.Timing?.Read, token);
-        if (run.Timing is not null) run.Timing.ViewportMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        result = await viewports!.ReadFoldedAsync(chat.Session, source.HistoryRevision, target,
+            first.Folds, TranscriptProjectionReader.WindowBlocks, run.Timing?.Read, retryExact, token);
       } catch (Exception error) when (error is InvalidOperationException or KeyNotFoundException
           && !SourceMatches(chat.Session, source)) {
         Retry(chat, run);
         return;
       }
+      if (run.Timing is not null) run.Timing.ViewportMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+      viewport = result.Viewport;
+      if (!SourceMatches(chat.Session, source) || (viewport is not null && viewport.Window.State.PositionVersion != source.PositionVersion)) {
+        Retry(chat, run);
+        return;
+      }
+      if (viewport is null) {
+        ReportExactState(interested, cursor, result.Error, versionBeforeRead);
+        return;
+      }
+      viewport = viewport with { Target = request.Target };
     }
-    if (viewport!.Window.State.PositionVersion != source.PositionVersion) {
+
+    bool readSnapshot = run.Reconcile || (readWindow && last?.EntryCount != viewport!.Window.State.EntryCount);
+    long controlStarted = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
+    TranscriptControlFrame control = await ReadControlAsync(session, source, last, run, readSnapshot, token);
+    if (run.Timing is not null) run.Timing.ControlMs = Stopwatch.GetElapsedTime(controlStarted).TotalMilliseconds;
+    if (control.Snapshot.HistoryRevision != source.HistoryRevision || !SourceMatches(chat.Session, source)) {
       Retry(chat, run);
       return;
     }
+    PublishWindow(chat, run, source, last, interested, sharedTail, cursor, viewport, control, readWindow);
+  }
 
-    bool readSnapshot = run.Reconcile || retract || last?.Viewport?.Window.State.EntryCount != viewport.Window.State.EntryCount;
-    started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
-    TranscriptControlFrame control = await ReadControlAsync(session, source, run, readSnapshot, token);
-    if (run.Timing is not null) run.Timing.ControlMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-    if (control.Snapshot.HistoryRevision != source.HistoryRevision) {
-      Retry(chat, run);
-      return;
-    }
-
-    string stamp = readWindow ? Stamp(viewport.Window.Rows) : last!.RowStamp;
-    TranscriptBlockVersion[] versions = readWindow ? TranscriptViewportUpdate.Versions(viewport) : last!.Versions;
-    bool windowChanged = retract || last is null || source != last.Source || stamp != last.RowStamp
-        || (readWindow && !versions.SequenceEqual(last.Versions));
-    bool dirty = windowChanged || run.AnchorFactsChanged || last is null || !SameControl(last.Control, control);
-    long advance = dirty ? 1 : 0;
-    long sequence = retract || last is null ? 1 : last.Cursor.Sequence + advance;
-    var cursor = new TranscriptFrameCursor(chat.Session, retract ? Guid.NewGuid() : chat.Epoch, source.HistoryRevision, sequence);
-    started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
-    TranscriptFrame[] delta = dirty && last is not null && !retract
-        ? EncodeTailDelta(cursor, viewport, versions, last, control, windowChanged) : [];
+  private void PublishWindow(Chat chat, Run run, TranscriptSyncSource source, Publication? last, Watch[] interested,
+      bool sharedTail, TranscriptFrameCursor cursor, TranscriptViewport? viewport, TranscriptControlFrame control, bool readWindow) {
+    string stamp = readWindow ? Stamp(viewport!.Window.Rows) : last!.RowStamp;
+    TranscriptBlockVersion[] versions = readWindow ? TranscriptViewportUpdate.Versions(viewport!) : last!.Versions;
+    bool windowChanged = last is null || source != last.Source || stamp != last.RowStamp || !versions.SequenceEqual(last.Versions);
+    // Certify recovery even when the ready window's visible bytes did not change.
+    bool recovered = interested.Any(watch => watch.ProjectionPending);
+    bool dirty = windowChanged || recovered || last is null || !SameControl(last.Control, control);
+    cursor = cursor with { Sequence = cursor.Sequence + (dirty ? 1 : 0) };
+    long started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
+    TranscriptFrame[] delta = dirty && last is not null
+        ? EncodeDelta(cursor, viewport, versions, last, control, windowChanged || recovered) : [];
+    long[] ordinals = readWindow ? viewport!.Window.Rows.Select(row => row.EntryOrder).ToArray() : last!.Ordinals;
+    var next = new Publication(cursor, source, sharedTail ? viewport : null, versions, stamp, control, ordinals,
+        viewport?.Anchor ?? last?.Anchor, viewport?.Window.State.EntryCount ?? last!.EntryCount,
+        viewport is not null ? ReadChildIds(viewport) : last!.Children);
     if (run.Timing is not null) run.Timing.EncodeMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     if (!SourceMatches(chat.Session, source)) {
       Retry(chat, run);
       return;
     }
-    long[] ordinals = readWindow ? viewport.Window.Rows.Select(row => row.EntryOrder).ToArray() : last!.Ordinals;
-    var published = new Publication(cursor, source, viewport, versions, stamp, control, ordinals);
-    if (Commit(chat, run, published, delta, retract))
-      await DeliverAsync(chat, published, run, token);
+    if (!Commit(chat, run, next, delta, interested, sharedTail))
+      return;
+    if (sharedTail)
+      DeliverSharedTail(next, interested, run);
+    else
+      DeliverPersonalized(next, interested[0], viewport, delta, run);
   }
 
-  private static TranscriptFrame[] EncodeTailDelta(TranscriptFrameCursor cursor, TranscriptViewport viewport,
+  private bool TakeExactRetry(Watch[] interested) {
+    lock (gate) {
+      bool retry = interested.Any(watch => watch.IsActive && watch.RetryExact);
+      foreach (Watch watch in interested)
+        watch.RetryExact = false;
+      return retry;
+    }
+  }
+
+  private void ReportExactState(Watch[] interested, TranscriptFrameCursor cursor, TranscriptProjectionError? error,
+      long versionBeforeRead) {
+    lock (gate) {
+      foreach (Watch watch in interested.Where(watch => watch.IsActive && !watch.Chat.Invalidated)) {
+        watch.WaitingForExact = error is null;
+        if (!watch.ProjectionPending || watch.ExactError != error) {
+          watch.ProjectionPending = true;
+          watch.ExactError = error;
+          SendNotice(watch, cursor, TranscriptFrame.Projection(cursor, error));
+        }
+        // Completion may have landed before this watch recorded its exact interest.
+        if (watch.WaitingForExact && versionBeforeRead != projection!.ExactCompletionVersion)
+          Mark(watch.Chat, reconcile: true);
+      }
+    }
+  }
+
+  private void CheckRetained(Watch watch, TranscriptSyncSource source) {
+    Guid[] discarded = watch.Retained.Where(board => {
+      TranscriptSyncSource? current = board.Session == watch.Chat.Session ? source : store.ReadTranscriptSyncSource(board.Session);
+      return current?.HistoryRevision != board.HistoryRevision
+          || !store.HasTranscriptSyncEntries(board.Session, board.HistoryRevision, board.Ordinals);
+    }).Select(board => board.Session).ToArray();
+    if (discarded.Length == 0)
+      return;
+    lock (gate) {
+      if (!watch.IsActive)
+        return;
+      watch.Retained = watch.Retained.Where(board => !discarded.Contains(board.Session)).ToArray();
+      var cursor = new TranscriptFrameCursor(watch.Chat.Session, watch.Chat.Epoch, source.HistoryRevision, 0);
+      SendNotice(watch, cursor, TranscriptFrame.Invalidate(cursor, discarded));
+    }
+  }
+
+  private static TranscriptFrame[] EncodeDelta(TranscriptFrameCursor cursor, TranscriptViewport? viewport,
       TranscriptBlockVersion[] versions, Publication previous, TranscriptControlFrame control, bool windowChanged) {
     // Every tail snapshot at the previous sequence has this same board. Replay never depends
     // on a watch's advertised pins or individual encoded snapshot.
-    var replacement = windowChanged ? TranscriptViewportUpdate.Replace(viewport, versions, previous.Versions) : null;
+    var replacement = windowChanged ? TranscriptViewportUpdate.Replace(viewport!, versions, previous.Versions) : null;
     bool includeSnapshot = previous.Control.SnapshotStamp != control.SnapshotStamp
         || previous.Control.SnapshotVersion != control.SnapshotVersion;
     return TranscriptFrame.Batch("transcriptDelta", cursor, replacement, control, includeSnapshot);
@@ -269,10 +399,8 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
 
   private void Retry(Chat chat, Run run) {
     lock (gate) {
-      chat.Invalidated |= run.Invalidated;
       chat.Heartbeat |= run.Heartbeat;
       chat.UsageDirty |= run.UsageDirty;
-      chat.AnchorFactsChanged |= run.AnchorFactsChanged;
       Mark(chat, reconcile: run.Reconcile);
     }
   }
@@ -296,8 +424,8 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
   }
 
   private async Task<TranscriptControlFrame> ReadControlAsync(PrimarySession session, TranscriptSyncSource source,
-      Run run, bool readSnapshot, CancellationToken token) {
-    TranscriptControlFrame? last = run.Last?.Control;
+      Publication? previous, Run run, bool readSnapshot, CancellationToken token) {
+    TranscriptControlFrame? last = previous?.Control;
     TranscriptSyncControl current = await session.ReadTranscriptSyncAsync(readSnapshot ? null : last?.SnapshotVersion, token);
     SessionSnapshot snapshot = current.Snapshot ?? last!.Snapshot;
     var status = new TranscriptStatusFrame(session.Id, sessions.BootId, current.SnapshotVersion, current.Status,
@@ -306,7 +434,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
         current.SnapshotVersion, draft.ExecutionId, draft.RequestId, draft.EntryId, draft.CallId, draft.Name,
         draft.Order, draft.State, draft.ArgumentBytes, draft.Head, draft.Tail, draft.Field)).ToArray();
     SessionMetricsUpdate metrics = ReadMetrics(session.Id, snapshot, last?.Metrics, run);
-    IReadOnlyList<Guid> placements = run.Last?.Source == source && last is not null ? last.PlacedInputIds
+    IReadOnlyList<Guid> placements = previous?.Source == source && last is not null ? last.PlacedInputIds
         : store.ReadTranscriptSyncPlacements(session.Id, source.HistoryRevision);
     return new(snapshot, current.SnapshotVersion, current.QuestionsVersion, status, drafts, metrics, placements,
         current.Snapshot is null ? last!.SnapshotStamp : Stamp(snapshot));
@@ -334,33 +462,26 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
   private static string Stamp<T>(T data) =>
       Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(data, TranscriptFrame.Json)));
 
-  private bool Commit(Chat chat, Run run, Publication next, TranscriptFrame[] delta, bool retract) {
+  private bool Commit(Chat chat, Run run, Publication next, TranscriptFrame[] delta, Watch[] interested, bool sharedTail) {
     lock (gate) {
-      if (disposed || run.Cancellation.IsCancellationRequested || !chat.HasListeners || chat.Invalidated) {
-        chat.Invalidated |= run.Invalidated;
+      if (disposed || run.Cancellation.IsCancellationRequested || chat.Invalidated || !interested.Any(watch => watch.IsActive))
         return false;
+      if (sharedTail) {
+        chat.Latest = next;
+        if (delta.Length != 0)
+          journal.Add(next.Cursor, delta);
+      } else {
+        interested[0].Latest = next;
       }
-      if (retract) {
-        journal.Remove(chat.Session);
-        chat.Epoch = next.Cursor.Epoch;
-        foreach (Watch watch in chat.Watches.Where(watch => watch.Applied >= 0))
-          Reset(watch, next.Cursor, "historyChanged");
-      }
-      chat.Latest = next;
       SetChildren(chat);
-      if (delta.Length != 0)
-        journal.Add(next.Cursor, delta);
       return true;
     }
   }
 
-  private async Task DeliverAsync(Chat chat, Publication latest, Run run, CancellationToken token) {
-    Watch[] current;
-    lock (gate)
-      current = chat.Watches.Where(watch => !watch.Blocked).ToArray();
+  private void DeliverSharedTail(Publication latest, Watch[] current, Run run) {
     TranscriptFrame[]? tailSnapshot = null;
-    foreach (Watch watch in current.Where(watch => watch.SharedTail)) {
-      token.ThrowIfCancellationRequested();
+    foreach (Watch watch in current) {
+      run.Cancellation.Token.ThrowIfCancellationRequested();
       bool fresh = watch.Applied < 0 && watch.Request.Resume is null;
       var known = watch.Request.KnownBlocks;
       bool personalized = known is { Length: > 0 };
@@ -377,14 +498,6 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
         timing.Run = shared.Copy();
       lock (gate)
         DeliverTail(watch, latest, snapshot, run.Heartbeat);
-    }
-
-    foreach (Watch watch in current.Where(watch => !watch.SharedTail)) {
-      token.ThrowIfCancellationRequested();
-      if (!await DeliverAnchorAsync(watch, latest, run, token)) {
-        Retry(chat, run);
-        return;
-      }
     }
   }
 
@@ -408,104 +521,55 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       Enqueue(watch, cursor, replay);
   }
 
-  private async Task<bool> DeliverAnchorAsync(Watch watch, Publication latest, Run run, CancellationToken token) {
+  private void DeliverPersonalized(Publication latest, Watch watch, TranscriptViewport? viewport, TranscriptFrame[] delta, Run run) {
     var cursor = latest.Cursor;
+    TranscriptFrame[] frames = delta;
     bool initial = watch.Applied < 0;
-    if (!initial && watch.Applied == cursor.Sequence && !run.Reconcile) {
-      if (run.Heartbeat) {
-        lock (gate)
-          Enqueue(watch, cursor, [TranscriptFrame.Notice("transcriptHeartbeat", cursor)]);
-      }
-      return true;
-    }
-    if (!initial && watch.Applied + 1 == cursor.Sequence && run.Last?.Source == latest.Source && !run.Reconcile) {
-      TranscriptFrame[] controlOnly = TranscriptFrame.Batch("transcriptDelta", cursor, null,
-          latest.Control, includeSnapshot: true);
-      lock (gate)
-        Enqueue(watch, cursor, controlOnly);
-      return true;
-    }
-    try {
-      TranscriptWatchTarget target = !watch.Request.Target.IsTail && watch.Anchor is { } anchor ? anchor : watch.Request.Target;
+    if (initial) {
       long started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
-      TranscriptViewport viewport = await viewports!.ReadFoldedAsync(cursor.Session, cursor.HistoryRevision, target,
-          watch.Folds, TranscriptProjectionReader.WindowBlocks, run.Timing?.Read, token);
-      if (run.Timing is not null) run.Timing.ViewportMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-      if (viewport.Window.State.PositionVersion != latest.Source.PositionVersion || !SourceMatches(cursor.Session, latest.Source))
-        return false;
-      string stamp = Stamp(viewport.Window.Rows);
-      var versions = TranscriptViewportUpdate.Versions(viewport);
-      if (!initial && watch.Applied == cursor.Sequence) {
-        lock (gate) {
-          if (watch.IsActive && (stamp != watch.AnchorStamp || !versions.SequenceEqual(watch.AnchorVersions))) {
-            watch.Chat.AnchorFactsChanged = true;
-            watch.Chat.Heartbeat |= run.Heartbeat;
-            Mark(watch.Chat, reconcile: true);
-          } else if (run.Heartbeat) {
-            Enqueue(watch, cursor, [TranscriptFrame.Notice("transcriptHeartbeat", cursor)]);
-          }
-        }
-        return true;
-      }
-      // Anchored windows are not retained in tail replay. Re-baselining at a fresh, exact snapshot
-      // is safer than labelling the current window with a historical sequence.
-      bool snapshot = initial || watch.Applied + 1 != cursor.Sequence;
-      started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
-      viewport = viewport with { Target = watch.Request.Target };
-      var known = initial ? watch.Request.KnownBlocks : null;
-      var update = snapshot
-          ? TranscriptViewportUpdate.Snapshot(viewport, versions, known)
-          : TranscriptViewportUpdate.Replace(viewport, versions, watch.AnchorVersions);
-      var frames = TranscriptFrame.Batch(snapshot ? "transcriptSnapshot" : "transcriptDelta", cursor,
-          update, latest.Control, includeSnapshot: true);
-      // A personalized tail cannot replay the shared board. For a Jump confirmation,
-      // re-read its board at the verified head and certify that snapshot in order.
-      if (initial && watch.Request.Target.IsTail && watch.Request.Resume is not null)
-        frames = [.. frames, TranscriptFrame.Notice("transcriptHeartbeat", cursor)];
+      var update = TranscriptViewportUpdate.Snapshot(viewport!, latest.Versions, watch.Request.KnownBlocks);
+      frames = TranscriptFrame.Batch("transcriptSnapshot", cursor, update, latest.Control, includeSnapshot: true);
       if (run.Timing is not null) run.Timing.EncodeMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-      if (watch.Timing is { } timing && run.Timing is { } shared && shared.Started >= timing.Started)
-        timing.Run = shared.Copy();
-      lock (gate) {
-        if (Enqueue(watch, cursor, frames)) {
-          watch.Anchor = viewport.Anchor;
-          watch.AnchorStamp = stamp;
-          watch.AnchorVersions = versions;
-          watch.Children = ReadChildIds(viewport);
-          SetChildren(watch.Chat);
-        }
-      }
-    } catch (InvalidOperationException) when (!SourceMatches(cursor.Session, latest.Source)) {
-      return false;
-    } catch (Exception error) when (error is ArgumentException or KeyNotFoundException or HistoryRevisionConflictException) {
-      if (!SourceMatches(cursor.Session, latest.Source))
-        return false;
-      lock (gate)
-        Reset(watch, cursor, "targetUnavailable");
     }
-    return true;
+    // A folded tail confirms a Jump against its own newly read board, never shared replay.
+    if (run.Heartbeat || (initial && watch.Request.Target.IsTail && watch.Request.Resume is not null))
+      frames = [.. frames, TranscriptFrame.Notice("transcriptHeartbeat", cursor)];
+    if (watch.Timing is { } timing && run.Timing is { } measured && measured.Started >= timing.Started)
+      timing.Run = measured.Copy();
+    if (frames.Length != 0) {
+      lock (gate)
+        Enqueue(watch, cursor, frames);
+    }
   }
 
-  private static HashSet<Guid> ReadChildIds(TranscriptViewport? viewport) => viewport is null ? [] :
+  private static HashSet<Guid> ReadChildIds(TranscriptViewport viewport) =>
       viewport.Window.Rows.Where(row => row.Child is not null).Select(row => row.Child!.SessionId).ToHashSet();
 
   private static void SetChildren(Chat chat) {
-    chat.Children = ReadChildIds(chat.Latest?.Viewport);
+    chat.Children = chat.Latest?.Children.ToHashSet() ?? [];
     foreach (Watch watch in chat.Watches)
-      chat.Children.UnionWith(watch.Children);
+      if (watch.Latest is { } latest)
+        chat.Children.UnionWith(latest.Children);
   }
 
-  private static bool Enqueue(Watch watch, TranscriptFrameCursor cursor, TranscriptFrame[] frames) {
+  private static void SendNotice(Watch watch, TranscriptFrameCursor cursor, TranscriptFrame notice) {
+    if (!watch.Queue.EnqueueTranscript(watch.Request.RequestId, [notice]))
+      Reset(watch, cursor, "slowSubscriber");
+  }
+
+  private static void Enqueue(Watch watch, TranscriptFrameCursor cursor, TranscriptFrame[] frames) {
     if (!watch.IsActive || watch.Chat.Invalidated)
-      return false;
+      return;
     TranscriptTiming? timing = frames.Any(frame => frame.HasViewport) ? watch.Timing : null;
     if (!watch.Queue.EnqueueTranscript(watch.Request.RequestId, frames, timing)) {
       Reset(watch, cursor, "slowSubscriber");
-      return false;
+      return;
     }
     if (timing is not null)
       watch.Timing = null;
     watch.Applied = cursor.Sequence;
-    return true;
+    watch.ProjectionPending = watch.WaitingForExact = false;
+    watch.ExactError = null;
   }
 
   private static void Reset(Watch watch, TranscriptFrameCursor cursor, string reason) {
@@ -567,6 +631,8 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       disposed = true;
       store.TranscriptProjectionChanged -= Observe;
       store.Usage.Changed -= ObserveUsage;
+      if (projection is not null)
+        projection.ExactCompleted -= ObserveExactCompletion;
       foreach (Chat chat in chats.Values)
         ReleaseIdle(chat);
       ready.Writer.TryComplete();
@@ -599,10 +665,13 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     internal TranscriptTiming? Timing { get; set; } = request.Timing ? new() : null;
     internal bool Blocked { get; set; }
     internal bool IsActive => !Blocked && Chat.Watches.Contains(this);
-    internal TranscriptWatchTarget? Anchor { get; set; }
-    internal string? AnchorStamp { get; set; }
-    internal TranscriptBlockVersion[] AnchorVersions { get; set; } = [];
-    internal HashSet<Guid> Children { get; set; } = [];
+    internal Guid Epoch { get; } = Guid.NewGuid();
+    internal Publication? Latest { get; set; }
+    internal TranscriptRetainedBoard[] Retained { get; set; } = request.RetainedBoards ?? [];
+    internal bool RetryExact { get; set; } = request.RetryExact;
+    internal bool ProjectionPending { get; set; }
+    internal bool WaitingForExact { get; set; }
+    internal TranscriptProjectionError? ExactError { get; set; }
     public void Dispose() => owner.Remove(this);
   }
 
@@ -624,13 +693,12 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     internal bool Reconcile { get; set; }
     internal bool UsageDirty { get; set; }
     internal bool Heartbeat { get; set; }
-    internal bool AnchorFactsChanged { get; set; }
   }
 
   internal sealed record Publication(TranscriptFrameCursor Cursor, TranscriptSyncSource Source,
       TranscriptViewport? Viewport, TranscriptBlockVersion[] Versions, string RowStamp,
-      TranscriptControlFrame Control, long[] Ordinals);
+      TranscriptControlFrame Control, long[] Ordinals, TranscriptWatchTarget? Anchor, long EntryCount, HashSet<Guid> Children);
 
-  private sealed record Run(Publication? Last, bool Invalidated, bool Reconcile, bool UsageDirty,
-      bool Heartbeat, bool AnchorFactsChanged, CancellationTokenSource Cancellation, TranscriptRunTiming? Timing);
+  private sealed record Run(bool Invalidated, bool Reconcile, bool UsageDirty,
+      bool Heartbeat, CancellationTokenSource Cancellation, TranscriptRunTiming? Timing);
 }

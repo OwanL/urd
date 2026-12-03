@@ -5,7 +5,8 @@ namespace Urd.Server;
 
 internal sealed record TranscriptWatchRequest(int Version, Guid Session, Guid RequestId, TranscriptWatchTarget Target,
     TranscriptResumeCursor? Resume = null, TranscriptBlockVersion[]? KnownBlocks = null,
-    double? ViewportHeight = null, double? ViewportWidth = null, long? FoldGeneration = null, Guid[]? OpenWork = null, bool Timing = false) {
+    double? ViewportHeight = null, double? ViewportWidth = null, long? FoldGeneration = null, Guid[]? OpenWork = null, bool Timing = false,
+    bool RetryExact = false, TranscriptRetainedBoard[]? RetainedBoards = null) {
   internal const int CurrentVersion = 2;
 
   internal bool IsValid() => Version == CurrentVersion && Session != Guid.Empty && RequestId != Guid.Empty
@@ -16,9 +17,18 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session, Guid Re
           && KnownBlocks.Select(block => block.Id).Distinct(StringComparer.Ordinal).Count() == KnownBlocks.Length))
       && (OpenWork is null || (OpenWork.Length <= TranscriptFoldOptions.MaximumOpenExecutions
           && !OpenWork.Contains(Guid.Empty) && OpenWork.Distinct().Count() == OpenWork.Length))
+      && (RetainedBoards is null || (RetainedBoards.Length <= 2 && RetainedBoards.All(board => board is not null && board.IsValid())
+          && RetainedBoards.Select(board => board.Session).Distinct().Count() == RetainedBoards.Length))
       && ValidViewport(ViewportHeight) && ValidViewport(ViewportWidth) && FoldGeneration is not < 0;
 
   private static bool ValidViewport(double? size) => size is null || (double.IsFinite(size.Value) && size is > 0 and <= 32768);
+}
+
+// Authorize the boards already on screen while the replacement is being resolved.
+internal sealed record TranscriptRetainedBoard(Guid Session, long HistoryRevision, long[] Ordinals) {
+  internal bool IsValid() => Session != Guid.Empty && HistoryRevision >= 0
+      && Ordinals is { Length: <= 96 } && Ordinals.All(ordinal => ordinal > 0)
+      && Ordinals.Distinct().Count() == Ordinals.Length;
 }
 
 internal sealed record TranscriptResumeCursor(Guid Epoch, long HistoryRevision, long Sequence);

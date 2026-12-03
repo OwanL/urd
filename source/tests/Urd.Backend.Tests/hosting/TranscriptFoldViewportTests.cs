@@ -23,18 +23,22 @@ public sealed class TranscriptFoldViewportTests {
     var opened = new TranscriptFoldOptions(new HashSet<Guid> { turn.Run.ExecutionId });
     var target = new TranscriptWatchTarget("anchor", hidden, 0);
 
-    var marker = await viewports.ReadFoldedAsync(session, 0, target, closed, 1, null, default);
+    var marker = await ReadReadyAsync(target, closed);
     Assert.Equal(turn.First, marker.Anchor!.Entry);
     Assert.Equal(TranscriptProjectedKind.WorkedFor, Assert.Single(marker.Window.Blocks).Kind);
 
-    var answer = await viewports.ReadFoldedAsync(session, 0, new("after", Cursor: marker.AfterCursor), closed, 1, null, default);
+    var answer = await ReadReadyAsync(new("after", Cursor: marker.AfterCursor), closed);
     Assert.Equal(turn.Answer, answer.Anchor!.Entry);
     Assert.Null(answer.AfterCursor);
-    var previous = await viewports.ReadFoldedAsync(session, 0, new("before", Cursor: answer.BeforeCursor), closed, 1, null, default);
+    var previous = await ReadReadyAsync(new("before", Cursor: answer.BeforeCursor), closed);
     Assert.Equal(turn.First, previous.Anchor!.Entry);
 
-    var original = await viewports.ReadFoldedAsync(session, 0, target, opened, 1, null, default);
+    var original = await ReadReadyAsync(target, opened);
     Assert.Equal(hidden, original.Anchor!.Entry);
     Assert.Equal(TranscriptProjectedKind.Tool, Assert.Single(original.Window.Blocks).Kind);
+
+    async Task<TranscriptViewport> ReadReadyAsync(TranscriptWatchTarget requested, TranscriptFoldOptions folds) =>
+        Assert.IsType<TranscriptViewport>((await viewports.ReadFoldedAsync(session, 0, requested, folds, 1, null,
+            retryExact: false, CancellationToken.None)).Viewport);
   }
 }

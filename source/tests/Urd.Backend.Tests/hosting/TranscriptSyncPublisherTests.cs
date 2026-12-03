@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Threading.Channels;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
@@ -68,6 +69,129 @@ public sealed class TranscriptSyncPublisherTests {
         }
       }
     }
+  }
+
+  [Fact]
+  public async Task ExactCompletionReconcilesTailAndSeekWithoutAnotherWriteOrBlockingOtherWatches() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
+    var worker = new HeldExactWorker();
+    await using var publisher = new TranscriptSyncPublisher(store, sessions,
+        (_, error) => throw new InvalidOperationException("Unexpected transcript read failure.", error), TimeSpan.FromHours(1), worker);
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    Guid first = (await sessions.CreatePrimaryAsync()).Id;
+    Guid second = (await sessions.CreatePrimaryAsync()).Id;
+    Guid other = (await sessions.CreatePrimaryAsync()).Id;
+    using var tailPage = Page();
+    using var seekPage = Page();
+    using var otherPage = Page();
+    var tail = Watch(first, TranscriptWatchTarget.Tail);
+    Assert.True(tailPage.SetTranscript(tail));
+    long prior = (await Read(tailPage, "transcriptSnapshot")).GetProperty("sequence").GetInt64();
+
+    var firstReply = AppendExact(first);
+    store.PublishTranscriptProjectionChange(first, 0);
+    var firstAttempt = await worker.Entered.Reader.ReadAsync(deadline.Token);
+    Assert.Equal(firstReply.EntryId, firstAttempt.Message);
+    AssertPending(await Read(tailPage, "transcriptProjection"), prior);
+
+    var otherRun = TranscriptWorkFixture.Begin(store, other);
+    Guid otherRequest = TranscriptWorkFixture.StartRequest(store, otherRun);
+    Assert.True(store.LlmResponses.Append(otherRun, new(otherRequest, Guid.NewGuid(), 0, "retained reply", false)));
+    Assert.True(otherPage.SetTranscript(Watch(other, TranscriptWatchTarget.Tail)));
+    var otherSnapshot = await Read(otherPage, "transcriptSnapshot");
+    var retained = new TranscriptRetainedBoard(other, 0, otherSnapshot.GetProperty("window").GetProperty("rows")
+        .EnumerateArray().Select(row => row.GetProperty("entryOrder").GetInt64()).ToArray());
+    Assert.Contains("retained reply", otherSnapshot.GetRawText(), StringComparison.Ordinal);
+
+    var secondReply = AppendExact(second);
+    var seek = Watch(second, new("anchor", secondReply, 0)) with { RetainedBoards = [retained] };
+    Assert.True(seekPage.SetTranscript(seek));
+    AssertPending(await Read(seekPage, "transcriptProjection"), 0);
+    Assert.False(worker.Entered.Reader.TryRead(out _), "the second rebuild cannot start while the first is held");
+
+    // There have been no further writes, notices or timer ticks. Completion must wake the tail.
+    firstAttempt.Release.SetResult(TranscriptExactRebuildResult.Succeeded);
+    var ready = await Read(tailPage, "transcriptDelta");
+    Assert.Equal(prior + 1, ready.GetProperty("sequence").GetInt64());
+    Assert.Equal(JsonValueKind.Object, ready.GetProperty("window").ValueKind);
+    var secondAttempt = await worker.Entered.Reader.ReadAsync(deadline.Token);
+    Assert.Equal(secondReply.EntryId, secondAttempt.Message);
+    publisher.Reconcile();
+    await Read(otherPage, "transcriptHeartbeat");
+
+    // A pending handoff must lose its retained board immediately if those durable rows disappear.
+    Assert.Equal((true, true), store.LlmResponses.DiscardProvisionalResponse(otherRun, otherRequest));
+    store.PublishTranscriptProjectionChange(other, 0, invalidate: true);
+    var invalidation = await Read(seekPage, "transcriptInvalidate");
+    Assert.Equal(other, Assert.Single(invalidation.GetProperty("invalidatedSessions").EnumerateArray()).GetGuid());
+    Assert.Equal(JsonValueKind.Null, invalidation.GetProperty("window").ValueKind);
+    secondAttempt.Release.SetResult(TranscriptExactRebuildResult.BudgetExceeded);
+    var failure = await Read(seekPage, "transcriptProjection");
+    Assert.Equal("budgetExceeded", failure.GetProperty("projection").GetProperty("error").GetString());
+    Assert.True(failure.GetProperty("projection").GetProperty("retryable").GetBoolean());
+    Assert.Equal(0, failure.GetProperty("sequence").GetInt64());
+    Assert.Equal(JsonValueKind.Null, failure.GetProperty("window").ValueKind);
+
+    // Re-registering the same destination (as on reconnect) and reconciling do not repeat the attempt.
+    publisher.Reconcile();
+    seek = seek with { RequestId = Guid.NewGuid(), RetainedBoards = null };
+    Assert.True(seekPage.SetTranscript(seek));
+    var stillFailed = await Read(seekPage, "transcriptProjection");
+    Assert.Equal(failure.GetProperty("projection").GetRawText(), stillFailed.GetProperty("projection").GetRawText());
+    Assert.False(worker.Entered.Reader.TryRead(out _));
+    Assert.True(seekPage.SetTranscript(seek with { RequestId = Guid.NewGuid(), RetryExact = true }));
+    var retry = await worker.Entered.Reader.ReadAsync(deadline.Token);
+    Assert.Equal(secondReply.EntryId, retry.Message);
+    AssertPending(await Read(seekPage, "transcriptProjection"), 0);
+    retry.Release.SetResult(TranscriptExactRebuildResult.Succeeded);
+    var reached = await Read(seekPage, "transcriptSnapshot");
+    Assert.Equal(secondReply.EntryId, reached.GetProperty("anchor").GetProperty("entry").GetProperty("entryId").GetGuid());
+
+    SessionEventPage Page() => new(sessions.BootId, _ => { }, transcriptPublisher: publisher);
+    TranscriptEntryRef AppendExact(Guid id) {
+      var run = TranscriptWorkFixture.Begin(store, id);
+      var request = TranscriptWorkFixture.StartRequest(store, run);
+      Guid reply = Guid.NewGuid();
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, HeldExactWorker.Source, true)));
+      return new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0);
+    }
+    async Task<JsonElement> Read(SessionEventPage page, string name) {
+      var next = await page.ReadNextAsync(deadline.Token);
+      TranscriptPageFrame item = Assert.IsType<TranscriptPageFrame>(next.Transcript);
+      Assert.Equal(name, item.Frame.Name);
+      using var json = JsonDocument.Parse(item.Frame.Body);
+      return json.RootElement.Clone();
+    }
+    static TranscriptWatchRequest Watch(Guid id, TranscriptWatchTarget target) =>
+        new(TranscriptWatchRequest.CurrentVersion, id, Guid.NewGuid(), target);
+    static void AssertPending(JsonElement frame, long sequence) {
+      Assert.Equal(JsonValueKind.Null, frame.GetProperty("projection").GetProperty("error").ValueKind);
+      Assert.Equal(JsonValueKind.Null, frame.GetProperty("window").ValueKind);
+      Assert.Equal(sequence, frame.GetProperty("sequence").GetInt64());
+    }
+  }
+
+  private sealed class HeldExactWorker : ITranscriptExactRebuild {
+    private static readonly string Definition = "\n\n[shared]: https://example.test/" + new string('x', 2048) + "\n";
+    internal static readonly string Source = string.Concat(Enumerable.Repeat("[example][shared] ", 900))
+        [..(16 * 1024 - Definition.Length)] + Definition;
+    internal Channel<Attempt> Entered { get; } = Channel.CreateUnbounded<Attempt>();
+
+    public async Task<TranscriptExactRebuildResult> RunAsync(MessageContentExtent extent, TranscriptMarkdownIdentity identity,
+        Action<TranscriptMarkdownBlock, byte[]> acceptUnpublished, CancellationToken cancellation) {
+      var release = new TaskCompletionSource<TranscriptExactRebuildResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+      Assert.True(Entered.Writer.TryWrite(new(identity.MessageId, release)));
+      var result = await release.Task.WaitAsync(cancellation);
+      if (result == TranscriptExactRebuildResult.Succeeded) {
+        foreach (var block in TranscriptMarkdownFormatter.FormatRebuild(Source, identity, localImages: true, cancellation))
+          acceptUnpublished(block, TranscriptMarkdownFormatter.Encode(block));
+      }
+      return result;
+    }
+
+    internal sealed record Attempt(Guid Message, TaskCompletionSource<TranscriptExactRebuildResult> Release);
   }
 
   [Fact]

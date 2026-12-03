@@ -87,6 +87,7 @@ export async function startProjectedTranscriptHost(t: Pick<TestContext, "after">
       context: BrowserContext,
       id: string,
       beforeNavigation?: (page: Page) => Promise<void>,
+      mode: "projected" | "simple" = "projected",
     ) {
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
@@ -96,7 +97,8 @@ export async function startProjectedTranscriptHost(t: Pick<TestContext, "after">
           : route.abort("blockedbyclient"),
       );
       await beforeNavigation?.(page);
-      await page.goto(new URL(`/?transcript=projected#${id}`, server.origin).href);
+      const timing = mode === "simple" ? "&transcriptTiming=1" : "";
+      await page.goto(new URL(`/?transcript=${mode}${timing}#${id}`, server.origin).href);
       await page.getByRole("textbox", { name: "Message" }).waitFor();
       return page;
     },

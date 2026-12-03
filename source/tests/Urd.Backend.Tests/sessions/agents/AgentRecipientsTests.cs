@@ -83,57 +83,114 @@ public sealed class AgentRecipientsTests {
     }
   }
 
-  [Fact]
-  public async Task DisposalFailsQueuedRecordsAndFinishedChildrenReportFinished() {
-    var childEntered = Signal();
-    var releaseChildTool = Signal();
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task FinalReportRejectsQueuedAndLaterQuestionsWithoutAnotherTurn(bool wake) {
+    var reportEntered = Signal();
+    var releaseReport = Signal();
     int conversations = 0;
     var client = new ScriptedChatClient(Route);
-    var echo = new TestAgentTool("echo", async (_, _, cancellation) => {
-      childEntered.TrySetResult();
-      await releaseChildTool.Task.WaitAsync(cancellation);
-      return new ToolOutput("echoed", []);
-    });
-    await using var fixture = await AgentFixture.OpenAsync(client, [echo]);
+    await using var fixture = await AgentFixture.OpenAsync(client);
     ISubagentRunner runner = fixture.Manager;
     Task<SubagentRunResult> run = runner.RunSubagentAsync(await fixture.StartOwnerAsync(),
         new("small", false, ChildTask), CancellationToken.None).WaitAsync(TestTimeout);
 
-    await childEntered.Task.WaitAsync(TestTimeout);
-    Guid childId = ChildId(fixture, "spawn");
-    await fixture.WaitForFinalTitleAsync(childId);
-    IAgentQuestions questions = fixture.Manager;
-    Task<AgentQuestionResult> ask = questions.AskAgentAsync(fixture.Caller(fixture.ParentSessionId, "ask-1"),
-        ChildTitle, "why?", wake: true, CancellationToken.None).WaitAsync(TestTimeout);
-    await fixture.WaitForQueuedAsync(childId).WaitAsync(TestTimeout);
+    try {
+      await reportEntered.Task.WaitAsync(TestTimeout);
+      Guid childId = ChildId(fixture, "spawn");
+      SubagentSession child = Assert.IsType<SubagentSession>(
+          await fixture.Manager.Registry.FindOpenAsync(childId).WaitAsync(TestTimeout));
+      await fixture.WaitForFinalTitleAsync(childId).WaitAsync(TestTimeout);
+      IAgentQuestions questions = fixture.Manager;
+      Task<AgentQuestionResult> ask = questions.AskAgentAsync(fixture.Caller(fixture.ParentSessionId, "ask-1"),
+          ChildTitle, "why?", wake, CancellationToken.None).WaitAsync(TestTimeout);
+      await fixture.WaitForQueuedAsync(childId).WaitAsync(TestTimeout);
 
-    releaseChildTool.TrySetResult();
-    SubagentRunResult childResult = await run;
-    Assert.Null(childResult.Error);
-    AgentQuestionResult result = await ask.WaitAsync(TestTimeout);
-    Assert.Null(result.Answer);
-    Assert.Equal(AgentQuestions.RecipientFinished, result.Error);
-    Assert.False(await fixture.Manager.IsSubagentLiveAsync(childId).WaitAsync(TestTimeout));
+      releaseReport.TrySetResult();
+      SubagentRunResult childResult = await run;
+      Assert.Null(childResult.Error);
+      Assert.Equal("visible", childResult.Report);
+      Assert.Equal(1, conversations);
+      Assert.Equal(new AgentQuestionResult(null, "The agent has finished."), await ask);
+      Assert.Empty(fixture.Manager.Questions.Queued(childId));
+      Assert.False(await fixture.Manager.IsSubagentLiveAsync(childId).WaitAsync(TestTimeout));
 
-    // The finished child keeps its final title in storage; later asks fail immediately.
-    AgentQuestionResult finished = await questions.AskAgentAsync(fixture.Caller(fixture.ParentSessionId, "ask-2"),
-        ChildTitle, "why?", wake: true, CancellationToken.None).WaitAsync(TestTimeout);
-    Assert.Contains("has finished and cannot answer questions", finished.Error!, StringComparison.Ordinal);
-
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          return Interlocked.Increment(ref conversations) == 1
-              ? ToolBatch(token, new FunctionCallContent("run", "echo"))
-              : TextUpdates(["final report"], token);
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+      AgentQuestionResult finished = await questions.AskAgentAsync(fixture.Caller(fixture.ParentSessionId, "ask-2"),
+          ChildTitle, "why?", wake, CancellationToken.None).WaitAsync(TestTimeout);
+      Assert.Equal(new AgentQuestionResult(null, "The agent has finished."), finished);
+      AgentQuestionResult pinned = await child.Questions.QueueQuestionAsync(
+          fixture.Caller(fixture.ParentSessionId, "ask-3"), "why?", wake, CancellationToken.None).WaitAsync(TestTimeout);
+      Assert.Equal(new AgentQuestionResult(null, "The agent has finished."), pinned);
+      Assert.Equal(1, conversations);
+    } finally {
+      releaseReport.TrySetResult();
+      await run;
     }
+
+    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) => request.Purpose switch {
+      "title" => TextUpdates([ChildTitle], token),
+      "conversation" => Interlocked.Increment(ref conversations) == 1
+          ? Paused(reportEntered, releaseReport, token) : TextUpdates(["Report already sent."], token),
+      { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal) =>
+          TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token),
+      _ => throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.")
+    };
+  }
+
+  [Fact]
+  public async Task PendingBackgroundWorkKeepsTheChildWakeableAndDeliversItsResult() {
+    const string toolResult = "owned background result";
+    var replyEntered = Signal();
+    var releaseReply = Signal();
+    var releaseTool = Signal();
+    int conversations = 0;
+    var client = new ScriptedChatClient(Route);
+    var work = new TestAgentTool("work", async (_, _, cancellation) => {
+      await releaseTool.Task.WaitAsync(cancellation);
+      return new ToolOutput(toolResult, []);
+    });
+    await using var fixture = await AgentFixture.OpenAsync(client, [work]);
+    ISubagentRunner runner = fixture.Manager;
+    Task<SubagentRunResult> run = runner.RunSubagentAsync(await fixture.StartOwnerAsync(),
+        new("small", false, ChildTask), CancellationToken.None).WaitAsync(TestTimeout);
+    try {
+      await replyEntered.Task.WaitAsync(TestTimeout);
+      Guid childId = ChildId(fixture, "spawn");
+      await fixture.WaitForFinalTitleAsync(childId).WaitAsync(TestTimeout);
+      IAgentQuestions questions = fixture.Manager;
+      Task<AgentQuestionResult> ask = questions.AskAgentAsync(fixture.Caller(fixture.ParentSessionId, "ask-1"),
+          ChildTitle, "still working?", wake: true, CancellationToken.None).WaitAsync(TestTimeout);
+      await fixture.WaitForQueuedAsync(childId).WaitAsync(TestTimeout);
+      releaseReply.TrySetResult();
+      Assert.Equal(new AgentQuestionResult("yes", null), await ask);
+      Assert.False(run.IsCompleted);
+
+      releaseTool.TrySetResult();
+      SubagentRunResult childResult = await run;
+      Assert.Null(childResult.Error);
+      Assert.Equal("final report with background result", childResult.Report);
+    } finally {
+      releaseReply.TrySetResult();
+      releaseTool.TrySetResult();
+      await run;
+    }
+
+    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) => request.Purpose switch {
+      "title" => TextUpdates([ChildTitle], token),
+      "conversation" => Interlocked.Increment(ref conversations) switch {
+        1 => ToolBatch(token, new FunctionCallContent("run", "work",
+            new Dictionary<string, object?> { ["background"] = true })),
+        2 => Paused(replyEntered, releaseReply, token),
+        3 => ToolBatch(token, new FunctionCallContent("answer", "answer_agent",
+            new Dictionary<string, object?> { ["answer"] = "yes" })),
+        _ => TextUpdates([request.Messages.Any(message => message.Text.Contains(toolResult, StringComparison.Ordinal))
+            ? "final report with background result" : "still waiting"], token)
+      },
+      { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal) =>
+          TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token),
+      _ => throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.")
+    };
   }
 
   [Fact]

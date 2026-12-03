@@ -15,6 +15,9 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
     TaskCompletionSource? executionStart = null;
     Task<AgentQuestionResult> waiting;
     using (await sessionLock.AcquireAsync(cancellation)) {
+      // A pinned child handle can outlive its report and the later admission fence.
+      if (session.Kind == SessionKind.Subagent && agentQuestions?.IsRecipientClosed(session.Id) == true)
+        return new(null, AgentQuestions.RecipientFinished);
       if (!session.CanStartWork)
         return new(null, "The recipient agent is not accepting work.");
 
@@ -72,15 +75,22 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
   }
 
   // Caller holds the session lock; the driver publishes after updating its waiting state.
-  internal ClaimedLlmRequest? ClaimNextRequest(ExecutionIdentity identity) {
+  internal ClaimedLlmRequest? ClaimNextRequest(ExecutionIdentity identity, bool hasPendingTools) {
     if (!session.CanRecordExecution(identity))
       return null;
 
     Guid requestId = Guid.NewGuid();
     QuestionPresentation? question = agentQuestions?.Present(session.Id, requestId);
+    bool canWake = session.Kind == SessionKind.Primary || hasPendingTools;
+    if (!canWake && question is { Wakes: true })
+      question = question with { Wakes = false };
     ClaimedLlmRequest? next = null;
     try {
+      // A child's question may accompany owned work, but cannot replace its final report.
+      // Storage still claims undelivered tool results even after the live calls have finished.
       next = store.Executions.ClaimNextRequest(identity, requestId, question);
+      if (next is null && !canWake)
+        agentQuestions?.CloseRecipient(session.Id);
       return next;
     } finally {
       if (next is null && question is not null)

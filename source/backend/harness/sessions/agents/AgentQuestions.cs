@@ -6,7 +6,7 @@ namespace Urd.Core.Sessions;
 // own request was shown. Records settle exactly once — answered, cancelled by the waiting ask, or
 // failed — and completions are signalled outside the lock. No SQLite, wake or join runs here.
 internal sealed class AgentQuestions {
-  internal const string RecipientFinished = "The recipient agent finished without answering the question.";
+  internal const string RecipientFinished = "The agent has finished.";
   private const string RecipientFailedBeforeDelivery = "Your question was not delivered because the recipient's run failed before it saw it. You can ask again if the recipient is still available.";
 
   private readonly object stateLock = new();
@@ -276,6 +276,11 @@ internal sealed class AgentQuestions {
     Question? question = Remove(recipientId, questionId);
     if (question is not null)
       Settle(question, new(null, error));
+  }
+
+  internal bool IsRecipientClosed(Guid recipientId) {
+    lock (stateLock)
+      return closed || mailboxes.TryGetValue(recipientId, out Mailbox? mailbox) && mailbox.Closed;
   }
 
   // Closes one recipient's mailbox: further asks fail immediately and every remaining record

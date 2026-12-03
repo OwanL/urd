@@ -13,28 +13,43 @@ internal sealed record TranscriptMarkdownParagraphCheckpoint(int Start, int Firs
   internal static (int Chars, int Bytes, int ProbeChars) FindBoundary(string source, int start) {
     if (source.Length - start <= SourceBudget / 3) return default;
     var lastWord = (Chars: 0, Bytes: 0);
+    var lastScalar = (Chars: 0, Bytes: 0);
     int bytes = 0;
+    bool markerPrefix = TranscriptMarkdownTailCheckpoint.StartsLine(source, start);
     Rune previous = default;
     for (var at = start; at < source.Length;) {
       var rune = Rune.GetRuneAt(source, at);
+      // Leave whitespace on the right, including hard-break spaces and CRLF.
+      // A backslash may escape the newline. A quote marker separated from
+      // its body would create a false blank line and drop the mapped break.
+      if (bytes >= SourceBudget / 2 && !markerPrefix) {
+        if (Rune.IsWhiteSpace(rune) && !Rune.IsWhiteSpace(previous) && previous.Value != '\\')
+          lastWord = (at - start, bytes);
+        else if (CanSplitLiteral(previous, rune))
+          lastScalar = (at - start, bytes);
+      }
       if (bytes + rune.Utf8SequenceLength > SourceBudget) {
         int end = at + LookaheadChars;
         if (end >= source.Length) return default;
         if (char.IsLowSurrogate(source[end])) end++;
-        int probe = end - start;
-        if (lastWord.Chars > 0) return (lastWord.Chars, lastWord.Bytes, probe);
-        return Rune.IsLetterOrDigit(previous) && Rune.IsLetterOrDigit(rune) ? (at - start, bytes, probe) : default;
+        var cut = lastWord.Chars > 0 ? lastWord : lastScalar;
+        return (cut.Chars, cut.Bytes, end - start);
       }
-      // Leave whitespace on the right and keep CRLF together. An ordinary
-      // word on the left prevents a backslash or break from changing meaning.
-      if (bytes >= SourceBudget / 2 && Rune.IsWhiteSpace(rune) && Rune.IsLetterOrDigit(previous))
-        lastWord = (at - start, bytes);
+      markerPrefix = rune.Value is '\r' or '\n' || (markerPrefix && rune.Value is '>' or ' ' or '\t');
       previous = rune;
       bytes += rune.Utf8SequenceLength;
       at += rune.Utf16SequenceLength;
     }
     return default;
   }
+
+  static bool CanSplitLiteral(Rune previous, Rune next) => (IsBodyRune(previous) && IsBodyRune(next))
+      || (previous.Value == '!' && next.Value == '!');
+
+  // A literal scalar on both sides prevents the synthetic word or new EOF
+  // from changing the flanking of a delimiter immediately beside the cut.
+  static bool IsBodyRune(Rune rune) => !Rune.IsWhiteSpace(rune) && rune.Value is not
+      ('\\' or '`' or '_' or '*' or '~' or '[' or ']' or '(' or ')' or '<' or '>' or '&' or '!' or '|');
 
   internal static (MarkdownRenderData? Data, TranscriptMarkdownParagraphCheckpoint? Checkpoint, int FollowingStart) ParseFragment(
       string source, int start, int length, int probeLength, TranscriptMarkdownParagraphCheckpoint? checkpoint,

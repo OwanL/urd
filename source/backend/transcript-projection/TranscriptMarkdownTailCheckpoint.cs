@@ -35,14 +35,15 @@ internal static class TranscriptMarkdownTailCheckpoint {
       var start = root.Source.Start;
       if (start <= position.Bytes) continue;
       position.Advance(source, start);
-      var at = position.Chars;
+      var body = position.Chars;
+      var at = IndentedLineStart(source, body);
       if (at > limit) break;
       // The actual parser must have opened a new root after a physical blank
       // line, or at a standalone ATX heading/thematic break that interrupts
       // the preceding block. A pipe table may instead be formed inside one
       // paragraph by the inline pass, so a sibling alone is not evidence.
-      if (at == source.Length || !StartsLine(source, at)
-          || !(FollowsBlankLine(source, at) || Standalone(root.Kind, source[at])) || CompleteLineEnd(source, at) < 0)
+      if (at < 0 || body == source.Length
+          || !(FollowsBlankLine(source, at) || Standalone(root.Kind, source[body])) || CompleteLineEnd(source, body) < 0)
         continue;
       // The later root is evidence that the previous retained root can no
       // longer change. Even a currently overflowing unit is not a packing
@@ -68,6 +69,12 @@ internal static class TranscriptMarkdownTailCheckpoint {
 
   internal static bool StartsLine(string source, int at) => at == 0 || source[at - 1] == '\n'
       || (source[at - 1] == '\r' && (at == source.Length || source[at] != '\n'));
+
+  internal static int IndentedLineStart(string source, int body) {
+    int at = body;
+    while (at > 0 && source[at - 1] is ' ' or '\t') at--;
+    return StartsLine(source, at) ? at : -1;
+  }
 
   // A final CR can still become CRLF and change exact source mappings.
   internal static int CompleteLineEnd(string source, int start) {

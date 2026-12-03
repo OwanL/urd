@@ -1,4 +1,5 @@
 using System.Text;
+using Urd.Core.MarkdownRendering;
 using Urd.Core.TranscriptProjection;
 using Xunit;
 
@@ -11,6 +12,7 @@ public sealed class TranscriptMarkdownQuoteSettlementTests {
   [InlineData(">>", "> >", "> >")]
   [InlineData("   >  > ", ">> ", " > >")]
   [InlineData(">", "> ", ">")]
+  [InlineData(">\t>", "> >\t", ">\t>")]
   public void ClosedQuotedBlocksSettleWithDifferentPhysicalMarkers(string first, string next, string blank) {
     var tail = new TranscriptMarkdownTail(Identity);
     var source = new StringBuilder();
@@ -41,6 +43,29 @@ public sealed class TranscriptMarkdownQuoteSettlementTests {
       settled.AddRange(update.Settled);
       return update;
     }
+  }
+
+  [Theory]
+  [InlineData("", "\n\n  ## Heading\n\n", "A new short paragraph.\n\n")]
+  [InlineData("> ", "\n>\n", "> A new short paragraph.\n>\n")]
+  public void ClosedUnitsAfterAGiantParagraphResumeStructuralSettlement(string quote, string separator, string shortUnit) {
+    string giant = quote + string.Concat(Enumerable.Repeat("words in the original giant paragraph. ", 380)) + "end";
+    var tail = new TranscriptMarkdownTail(Identity);
+    var first = tail.Apply(0, giant);
+    Assert.NotEmpty(first.Settled);
+    string suffix = separator + string.Concat(Enumerable.Repeat(shortUnit, 1400));
+    var second = tail.Apply(tail.SourceUtf8Bytes, suffix);
+    Assert.Null(second.ReplacingSettledFrom);
+    Assert.Null(second.ProvisionalParagraphFirstOrder);
+    Assert.InRange(second.Work.RetainedUtf8Bytes, 0, 12 * 1024);
+    var last = tail.Apply(tail.SourceUtf8Bytes, "", complete: true);
+    var actual = first.Settled.Concat(second.Settled).Concat(last.Settled).ToArray();
+    var expected = TranscriptMarkdownFormatter.Format(giant + suffix, Identity).ToArray();
+    Assert.Equal(actual.Length, actual.Select(block => block.Id).Distinct().Count());
+    Assert.Equal(expected.SelectMany(block => block.Text).SelectMany(piece => piece.Text),
+        actual.SelectMany(block => block.Text).SelectMany(piece => piece.Text));
+    Assert.All(actual.SelectMany(block => block.Contexts).Where(context => context.Kind == MarkdownElementKind.Quote),
+        context => Assert.Equal(0, context.SourceStart));
   }
 
   static void AssertParity(string source, IReadOnlyList<TranscriptMarkdownBlock> settled, TranscriptMarkdownTailRevision update) {

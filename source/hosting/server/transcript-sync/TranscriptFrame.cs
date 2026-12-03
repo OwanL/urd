@@ -1,0 +1,106 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Urd.Core.Sessions;
+using Urd.Core.TranscriptProjection;
+
+namespace Urd.Server;
+
+// The body is shared by pages; the stream adds its own requestId without re-encoding it.
+internal sealed record TranscriptFrame(string Name, byte[] Body) {
+  internal const int MaxBytes = 48 * 1024;
+  // Covers the event line, data prefix, per-page request ID and terminating newlines.
+  internal const int RequestEnvelopeBytes = 96;
+  internal int Bytes => Body.Length + RequestEnvelopeBytes;
+
+  internal static JsonSerializerOptions Json { get; } = new(JsonSerializerDefaults.Web) {
+    Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) }
+  };
+
+  internal static TranscriptFrame Notice(string name, TranscriptFrameCursor cursor, string? reason = null) =>
+      new(name, JsonSerializer.SerializeToUtf8Bytes(new TranscriptFrameData(cursor.Session, cursor.Epoch,
+          cursor.HistoryRevision, TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, Reason: reason), Json));
+
+  internal static TranscriptFrame[] Batch(string name, TranscriptFrameCursor cursor,
+      TranscriptViewport? viewport, TranscriptControlFrame control, bool includeSnapshot) {
+    var data = new TranscriptFrameData(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
+        TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, viewport?.Target,
+        viewport?.Anchor, viewport?.BeforeCursor, viewport?.AfterCursor, 0, 1, viewport?.Window,
+        includeSnapshot ? control.Snapshot : null, control.SnapshotVersion, control.QuestionsVersion,
+        control.Status, control.Drafts, control.Metrics, control.PlacedInputIds);
+    TranscriptFrame single = Encode(name, data);
+    if (single.Bytes <= MaxBytes)
+      return [single];
+
+    // Metadata and bounded records can occupy different physical frames, but all parts share
+    // one cursor. In particular, a set of drafts can span frames without dropping tombstones.
+    TranscriptBlockWindow? window = data.Window;
+    var parts = new List<TranscriptFrameData> {
+      data with { Window = WithoutRecords(window), Drafts = [] }
+    };
+    TranscriptFrameData empty = parts[0] with {
+      Snapshot = null, SnapshotVersion = null, QuestionsVersion = null, Status = null, Metrics = null, Drafts = null
+    };
+    if (window is not null) {
+      AddParts(parts, window.Blocks, empty, (part, blocks) => part with { Window = part.Window! with { Blocks = blocks } });
+      AddParts(parts, window.Rows, empty, (part, rows) => part with { Window = part.Window! with { Rows = rows } });
+    }
+    AddParts(parts, control.Drafts, empty, (part, drafts) => part with { Drafts = drafts });
+    TranscriptFrame[] frames = parts.Select((part, index) => Encode(name,
+        part with { PartIndex = index, PartCount = parts.Count })).ToArray();
+    if (frames.Length > 16 || frames.Any(frame => frame.Bytes > MaxBytes))
+      throw new InvalidDataException("One transcript frame record exceeds the physical frame limit.");
+    return frames;
+  }
+
+  private static TranscriptFrame Encode(string name, TranscriptFrameData data) =>
+      new(name, JsonSerializer.SerializeToUtf8Bytes(data, Json));
+
+  private static TranscriptBlockWindow? WithoutRecords(TranscriptBlockWindow? window) =>
+      window is null ? null : window with { Blocks = [], Rows = [] };
+
+  private static void AddParts<T>(List<TranscriptFrameData> parts, IReadOnlyList<T> records,
+      TranscriptFrameData template, Func<TranscriptFrameData, IReadOnlyList<T>, TranscriptFrameData> add) {
+    int overhead = JsonSerializer.SerializeToUtf8Bytes(template, Json).Length + RequestEnvelopeBytes + 64;
+    int bytes = overhead;
+    List<T> group = [];
+    foreach (T record in records) {
+      int recordBytes = JsonSerializer.SerializeToUtf8Bytes(record, Json).Length + 1;
+      if (group.Count != 0 && bytes + recordBytes > MaxBytes) {
+        parts.Add(add(template, group));
+        group = [];
+        bytes = overhead;
+      }
+      group.Add(record);
+      bytes += recordBytes;
+    }
+    if (group.Count != 0)
+      parts.Add(add(template, group));
+  }
+}
+
+internal readonly record struct TranscriptFrameCursor(Guid Session, Guid Epoch, long HistoryRevision, long Sequence);
+
+internal sealed record TranscriptFrameData(Guid Session, Guid Epoch, long HistoryRevision, int FormatterVersion, long Sequence,
+    TranscriptWatchTarget? Target = null, TranscriptWatchTarget? Anchor = null,
+    string? BeforeCursor = null, string? AfterCursor = null, int? PartIndex = null, int? PartCount = null,
+    TranscriptBlockWindow? Window = null, SessionSnapshot? Snapshot = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SnapshotVersion = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? QuestionsVersion = null,
+    TranscriptStatusFrame? Status = null, IReadOnlyList<TranscriptDraftFrame>? Drafts = null, SessionMetricsUpdate? Metrics = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Guid>? PlacedInputIds = null,
+    string? Reason = null);
+
+internal sealed record TranscriptControlFrame(SessionSnapshot Snapshot, long SnapshotVersion, long QuestionsVersion,
+    TranscriptStatusFrame Status, TranscriptDraftFrame[] Drafts, SessionMetricsUpdate Metrics,
+    IReadOnlyList<Guid> PlacedInputIds, string SnapshotStamp);
+
+internal sealed record TranscriptStatusFrame(Guid Session, Guid Boot, long Version, string Status, string? Title,
+    bool HasPendingUserQuestion, IReadOnlyList<SessionPause>? Pauses);
+
+internal sealed record TranscriptDraftFrame(Guid Session, Guid Boot, long Version, Guid ExecutionId, Guid RequestId,
+    Guid EntryId, string CallId, string Name, int Order, string State, long ArgumentBytes, string Head, string Tail, string? Field);
+
+internal sealed record TranscriptViewport(TranscriptWatchTarget Target, TranscriptWatchTarget? Anchor,
+    TranscriptBlockWindow Window, string? BeforeCursor, string? AfterCursor);
+
+internal sealed record TranscriptPageFrame(Guid RequestId, TranscriptFrame Frame);

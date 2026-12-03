@@ -86,6 +86,13 @@ internal sealed class SessionNotifications(Guid sessionId) {
     }
   }
 
+  // The session gate orders committed state; the draft gate additionally fences tool callbacks.
+  internal (long SnapshotVersion, long QuestionsVersion, ToolDraftUpdate[] Drafts) ReadTranscriptSync() {
+    lock (ToolDraftGate)
+      return (snapshotVersion, questionsVersion, drafts.Values.Select(value => value.ReadLatest?.Invoke() ?? value.Published)
+          .Where(draft => draft.State is "drafting" or "drafted").OrderBy(draft => draft.Order).ToArray());
+  }
+
   internal void ClearToolDrafts() {
     lock (ToolDraftGate)
       drafts.Clear();

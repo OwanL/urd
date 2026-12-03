@@ -9,7 +9,7 @@ using Urd.Core.TranscriptProjection;
 namespace Urd.Core.Storage;
 
 // Opens the shared database and exposes its focused storage operations.
-public sealed class UrdStore : IDisposable {
+public sealed partial class UrdStore : IDisposable {
   private readonly Database database;
   private readonly string databasePath;
   private readonly SessionImageCleanup sessionImages;

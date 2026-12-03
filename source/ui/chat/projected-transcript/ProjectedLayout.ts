@@ -1,0 +1,182 @@
+import type {
+  ProjectedTranscriptAnchor,
+  ProjectedTranscriptBlock,
+  ProjectedTranscriptPosition,
+  ProjectedTranscriptRow,
+  ProjectedTranscriptTarget,
+  ProjectedTranscriptWindow,
+} from "../../sessions/transcript/ProjectedTranscriptProtocol.ts";
+
+export interface ProjectedItem {
+  readonly block: ProjectedTranscriptBlock;
+  readonly row: ProjectedTranscriptRow;
+  readonly first: boolean;
+  readonly last: boolean;
+}
+
+export interface BlockRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+export type Direction = "before" | "after";
+
+export interface Destination {
+  readonly index: number;
+  readonly anchor: ProjectedTranscriptAnchor | null;
+  readonly offset: number;
+  readonly tail: boolean;
+}
+
+export function projectedItems(window: ProjectedTranscriptWindow): readonly ProjectedItem[] {
+  const rows = new Map(window.rows.map((row) => [row.entryOrder, row]));
+  const blocks = window.blocks.filter((block) => block.kind !== "markdownValue");
+  return blocks.flatMap((block, index) => {
+    const row = rows.get(block.entryOrder);
+    if (!row) return [];
+    const previous = blocks[index - 1];
+    const next = blocks[index + 1];
+    return [
+      {
+        block,
+        row,
+        first:
+          block.kind !== "workedFor" &&
+          (previous?.kind === "workedFor" || previous?.entryOrder !== block.entryOrder) &&
+          (previous !== undefined || !window.hasBefore || (block.markdown?.order ?? 0) === 0),
+        last:
+          block.kind !== "workedFor" &&
+          next?.entryOrder !== block.entryOrder &&
+          (next !== undefined || !window.hasAfter || block.markdown == null),
+      },
+    ];
+  });
+}
+
+export function sourceStart(item: ProjectedItem): number {
+  return item.block.markdown?.source.start ?? 0;
+}
+
+export function sourceEnd(item: ProjectedItem): number {
+  return item.block.markdown?.source.end ?? 0;
+}
+
+export function anchorIndex(items: readonly ProjectedItem[], anchor: ProjectedTranscriptAnchor) {
+  let preceding = -1;
+  let first = -1;
+  let last = -1;
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index]!;
+    const entry = item.row.entry.entry;
+    if (entry.entryId !== anchor.entry.entryId || entry.executionId !== anchor.entry.executionId)
+      continue;
+    if (item.block.kind === "workedFor") {
+      if (first < 0) first = index;
+      continue;
+    }
+    if (first < 0) first = index;
+    last = index;
+    const start = sourceStart(item);
+    const end = sourceEnd(item);
+    if (start < anchor.utf8Offset && anchor.utf8Offset < end) return index;
+    if (anchor.before && start < anchor.utf8Offset && anchor.utf8Offset === end) return index;
+    if (start <= anchor.utf8Offset) preceding = index;
+  }
+  if (first < 0) return -1;
+  // A matching entry can span many windows. Mere entry identity is not coverage.
+  if (last >= 0 && anchor.utf8Offset > sourceEnd(items[last]!)) return -1;
+  if (anchor.utf8Offset < sourceStart(items[first]!)) return -1;
+  return preceding < 0 ? first : preceding;
+}
+
+export function destinationFor(
+  items: readonly ProjectedItem[],
+  window: ProjectedTranscriptWindow,
+  target: ProjectedTranscriptTarget | null,
+  position: ProjectedTranscriptPosition,
+  preferCanonical: boolean,
+): Destination {
+  if (!window.hasAfter && position.followsLatest)
+    return { index: items.length - 1, anchor: null, offset: 0, tail: true };
+  if (!preferCanonical && position.target) {
+    const index = anchorIndex(items, position.target);
+    if (index >= 0)
+      return { index, anchor: position.target, offset: position.viewportOffset, tail: false };
+  }
+  const canonical = window.anchor ?? (target?.kind === "anchor" ? target : null);
+  return {
+    index: canonical ? Math.max(0, anchorIndex(items, canonical)) : 0,
+    anchor: canonical,
+    offset: 0,
+    tail: false,
+  };
+}
+
+export function sameTarget(
+  left: ProjectedTranscriptTarget | null,
+  right: ProjectedTranscriptTarget | null,
+): boolean {
+  if (left?.kind !== right?.kind) return false;
+  if (!left || !right || left.kind === "tail") return true;
+  if (left.kind === "fraction")
+    return right.kind === "fraction" && left.fraction === right.fraction;
+  if (left.kind === "before" || left.kind === "after")
+    return right.kind === left.kind && left.cursor === right.cursor;
+  return (
+    right.kind === "anchor" &&
+    left.kind === "anchor" &&
+    left.entry.entryId === right.entry.entryId &&
+    left.entry.historyRevision === right.entry.historyRevision &&
+    left.utf8Offset === right.utf8Offset &&
+    left.before === right.before
+  );
+}
+
+function blockWork(item: ProjectedItem): number {
+  const markdown = item.block.markdown;
+  // Cost is only a scheduling estimate, not a memory or duration guarantee.
+  return (
+    16 + (markdown ? markdown.contexts.length + markdown.text.length + markdown.values.length : 8)
+  );
+}
+
+export function growBlocks(
+  items: readonly ProjectedItem[],
+  range: BlockRange,
+  direction: Direction,
+  workBudget: number,
+): BlockRange {
+  let { start, end } = range;
+  let work = 0;
+  while (direction === "before" ? start > 0 : end < items.length) {
+    const index = direction === "before" ? start - 1 : end;
+    const cost = blockWork(items[index]!);
+    if (work && work + cost > workBudget) break;
+    work += cost;
+    if (direction === "before") start--;
+    else end++;
+  }
+  return { start, end };
+}
+
+export function viewportWork(items: readonly ProjectedItem[], range: BlockRange): number {
+  let work = 0;
+  for (let index = range.start; index < range.end; index++) work += blockWork(items[index]!);
+  return work;
+}
+
+export function incompleteViewport(
+  range: BlockRange,
+  count: number,
+  point: number,
+  contentHeight: number,
+  viewportHeight: number,
+  tail: boolean,
+): Direction | null {
+  // At a local history edge, imperfect estimates must not push content above the real viewport.
+  if (tail) return contentHeight < viewportHeight && range.start > 0 ? "before" : null;
+  if (point < 0 && range.start > 0) return "before";
+  if (contentHeight < Math.max(0, point) + viewportHeight && range.end < count) return "after";
+  if (contentHeight < viewportHeight && range.start > 0) return "before";
+  return null;
+}

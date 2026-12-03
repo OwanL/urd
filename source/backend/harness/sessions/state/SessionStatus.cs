@@ -7,24 +7,27 @@ namespace Urd.Core.Sessions;
 internal sealed class SessionStatus(long historyRevision) {
   private bool hasUnownedExecution;
   private bool historyRevisionChanged;
-  private SessionExecutionResult? lastSettlement;
+  private ExecutionOutcome? lastOutcome;
 
-  internal void Update(SessionSnapshot stored, SessionExecutionDriver? execution) {
-    hasUnownedExecution = stored.UnsettledExecutionId is { } executionId && execution?.ExecutionId != executionId;
-    historyRevisionChanged = stored.HistoryRevision != historyRevision;
-    lastSettlement = stored.LastSettlement;
+  internal void Update(SessionSnapshot stored, SessionExecutionDriver? execution) =>
+      Update(stored.HistoryRevision, stored.UnsettledExecutionId, stored.LastSettlement?.Outcome, execution);
+
+  private void Update(long revision, Guid? unsettled, ExecutionOutcome? outcome, SessionExecutionDriver? execution) {
+    hasUnownedExecution = unsettled is { } executionId && execution?.ExecutionId != executionId;
+    historyRevisionChanged = revision != historyRevision;
+    lastOutcome = outcome;
   }
 
   internal void Replaced(long revision) {
     historyRevision = revision;
     historyRevisionChanged = false;
     hasUnownedExecution = false;
-    lastSettlement = null;
+    lastOutcome = null;
   }
 
   internal void Settled(SessionExecutionResult saved) {
     hasUnownedExecution = false;
-    lastSettlement = saved;
+    lastOutcome = saved.Outcome;
   }
 
   internal SessionSnapshot WithLiveState(SessionSnapshot stored, bool acceptingUserMessages, SessionExecutionDriver? execution) {
@@ -68,15 +71,17 @@ internal sealed class SessionStatus(long historyRevision) {
     return stored is { StartedAt: not null } ? stored with { StartedAt = null } : stored;
   }
 
-  internal string CurrentStatus(SessionSnapshot stored, bool acceptingUserMessages, bool needsAttention, SessionExecutionDriver? execution) {
-    SessionSnapshot snapshot = WithLiveState(stored, acceptingUserMessages, execution);
-    return Read(needsAttention, snapshot.AdmissionFenced, execution, snapshot.LastSettlement?.Outcome, snapshot.Pauses);
+  internal string Subscribe(long revision, Guid? unsettled, ExecutionOutcome? outcome, bool acceptingUserMessages,
+      bool needsAttention, SessionExecutionDriver? execution, IReadOnlyList<SessionPause> pauses) {
+    Update(revision, unsettled, outcome, execution);
+    bool fenced = !acceptingUserMessages || historyRevisionChanged || (hasUnownedExecution && pauses.Count == 0);
+    return Read(needsAttention, fenced, execution, lastOutcome, pauses);
   }
 
   internal string ReadCurrent(bool acceptingUserMessages, bool needsAttention, SessionExecutionDriver? execution,
       IReadOnlyList<SessionPause> pauses) =>
       Read(needsAttention, !acceptingUserMessages || (hasUnownedExecution && execution is null && pauses.Count == 0)
-          || historyRevisionChanged, execution, lastSettlement?.Outcome, pauses);
+          || historyRevisionChanged, execution, lastOutcome, pauses);
 
   private static string Read(bool needsAttention, bool admissionFenced, SessionExecutionDriver? execution, ExecutionOutcome? lastOutcome,
       IReadOnlyList<SessionPause>? pauses) {

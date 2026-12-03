@@ -222,6 +222,8 @@ public sealed class SessionEventRoutesTests {
       using HttpResponseMessage started = await RequestAsync(server.Client, HttpMethod.Post,
           $"/api/sessions/{session}/message-submissions", JsonContent.Create(submission, options: json));
       Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+      var receipt = Assert.IsType<UserMessageReceipt>(await started.Content.ReadFromJsonAsync<UserMessageReceipt>(json));
+      Assert.True(receipt.Acceptance == MessageAcceptance.Accepted, $"Fixture input was refused: {receipt.RefusalReason}.");
       await waiting.Task.WaitAsync(TestTimeout);
       Assert.Equal("running", (await ReadEventAsync(reader, "status")).GetProperty("status").GetString());
       JsonElement pushed = await ReadMetricsAsync();

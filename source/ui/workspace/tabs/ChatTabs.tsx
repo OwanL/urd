@@ -3,6 +3,7 @@ import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.t
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
 import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
+import { sessionStatusLabels } from "../../sessions/SessionStatus.ts";
 import type { ModelOption } from "../../providers/models/ModelOptions.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import { IconButton } from "../../controls/IconButton.tsx";
@@ -15,20 +16,6 @@ import { moveTab } from "./TabOrder.ts";
 import { useTabDrag } from "./useTabDrag.ts";
 import { WorkingSessionsMenu } from "./WorkingSessionsMenu.tsx";
 import "./chat-tabs.css";
-
-const statusLabels: Record<string, string> = {
-  running: "Running",
-  waiting: "Waiting for tools",
-  compacting: "Compacting",
-  paused: "Paused",
-  idle: "Idle",
-  failed: "Failed",
-  fenced: "New messages blocked",
-  "needs-attention": "Needs recovery",
-  "faulted-can-close": "Run ended without a saved result",
-  unavailable: "Session unavailable",
-  "updates-paused": "Updates paused",
-};
 
 interface ChatTab {
   id: string;
@@ -45,7 +32,7 @@ interface ChatTab {
 export interface ChatTabsProps {
   tabs: readonly ChatTab[];
   activeId: string | null;
-  workingTabs?: readonly { id: string; title: string }[];
+  workingTabs?: readonly { id: string; title: string; status?: string | undefined }[];
   metricsStore?: WorkingSessionMetricsStore;
   unread: ReadonlySet<string>;
   emptyFocusTarget: RefObject<HTMLButtonElement | null>;
@@ -78,7 +65,7 @@ function scrollTabs(event: TargetedWheelEvent<HTMLDivElement>) {
   if (strip.scrollLeft !== start) event.preventDefault();
 }
 
-const noWorkingTabs: readonly { id: string; title: string }[] = [];
+const noWorkingTabs: readonly { id: string; title: string; status?: string | undefined }[] = [];
 
 export function ChatTabs({
   tabs,
@@ -259,7 +246,9 @@ export function ChatTabs({
         const pausedBusy = status === "updates-paused" && isBusySessionStatus(knownStatus);
         const hasActivitySlot = !!questionLabel || busy || pausedBusy;
         const completed = !questionLabel && unread.has(id) && id !== activeId && status === "idle";
-        const lastKnownLabel = knownStatus ? (statusLabels[knownStatus] ?? knownStatus) : null;
+        const lastKnownLabel = knownStatus
+          ? (sessionStatusLabels[knownStatus] ?? knownStatus)
+          : null;
         const statusLabel = closing
           ? "Closing…"
           : completed
@@ -267,7 +256,7 @@ export function ChatTabs({
             : status === "updates-paused" && lastKnownLabel
               ? `Updates paused; last observed ${lastKnownLabel}`
               : status
-                ? (statusLabels[status] ?? status)
+                ? (sessionStatusLabels[status] ?? status)
                 : null;
         const indicatorStatus =
           status === "updates-paused" &&

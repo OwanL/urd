@@ -296,11 +296,10 @@ public abstract partial class SessionBase {
     using var _ = await sessionLock.AcquireAsync(cancellation);
     if (closed)
       return notifications.SubscribeClosed(observer);
-    SessionSnapshot stored = store.Snapshots.ReadPersisted(Id) with { Pauses = PauseNotices };
-    status.Update(stored, CurrentExecution);
-    return notifications.Subscribe(observer, watched,
-        status.CurrentStatus(stored, IsAcceptingWork, needsAttention, CurrentExecution), stored.Title,
-        HasPendingUserQuestion, pauses, snapshotHints);
+    var tab = store.Snapshots.ReadTabState(Id);
+    string currentStatus = status.Subscribe(tab.HistoryRevision, tab.UnsettledExecutionId, tab.LastOutcome,
+        IsAcceptingWork, needsAttention, CurrentExecution, pauses);
+    return notifications.Subscribe(observer, watched, currentStatus, tab.Title, HasPendingUserQuestion, pauses, snapshotHints);
   }
 
   private protected Task<ContinuationReceipt?> AdmitContinuationAsync(ContinuationSubmission submission) =>
@@ -420,9 +419,18 @@ public abstract partial class SessionBase {
   internal async Task<SessionMetrics> ReadMetricsAsync(CancellationToken cancellation) {
     using var _ = await sessionLock.AcquireAsync(cancellation);
     ThrowIfClosed();
-    return status.WithLiveMetrics(store.Snapshots.ReadMetrics(Id), IsAcceptingWork, CurrentExecution,
-        pauses.Length != 0);
+    return ProjectMetrics(store.Snapshots.ReadMetrics(Id));
   }
+
+  internal async Task<SessionMetrics> ProjectMetricsAsync(StoredSessionMetrics stored, CancellationToken cancellation) {
+    using var _ = await sessionLock.AcquireAsync(cancellation);
+    ThrowIfClosed();
+    return ProjectMetrics(stored);
+  }
+
+  // Caller holds the session lock.
+  private SessionMetrics ProjectMetrics(StoredSessionMetrics stored) =>
+      status.WithLiveMetrics(stored, IsAcceptingWork, CurrentExecution, pauses.Length != 0);
 
   // Caller holds the session lock.
   internal SessionSnapshot ReadCurrentSnapshot() =>

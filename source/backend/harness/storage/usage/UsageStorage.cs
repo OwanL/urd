@@ -14,6 +14,7 @@ internal sealed class UsageStorage(Database database) {
   private const int MaximumBreakdown = 64;
   private const int MaximumHistory = 64;
   private const int MaximumRecent = 20;
+  private const int MaximumLifetimeBatch = 128;
   private const int TotalsRow = -2;
   private const int BreakdownRow = -1;
   private static readonly UsageTotals EmptyTotals = new(0m, 0, 0, 0, 0);
@@ -146,6 +147,36 @@ internal sealed class UsageStorage(Database database) {
           ? ReadReport(transaction, global, where, parameters)
           : new UsageSummary(ReadTotals(transaction, TotalsView(global), where, parameters), [], [], []);
     });
+  }
+
+  internal IReadOnlyDictionary<Guid, UsageTotals> ReadLifetimeTotals(IReadOnlyList<Guid> sessionIds) {
+    ArgumentNullException.ThrowIfNull(sessionIds);
+    if (sessionIds.Count > MaximumLifetimeBatch)
+      throw new ArgumentOutOfRangeException(nameof(sessionIds), $"At most {MaximumLifetimeBatch} sessions can be read at once.");
+    if (sessionIds.Count == 0)
+      return new Dictionary<Guid, UsageTotals>();
+
+    // Duplicate IDs must not multiply joined rollup values.
+    Guid[] ids = sessionIds.Distinct().ToArray();
+    string values = string.Join(", ", ids.Select((_, index) => $"($session{index})"));
+    (string Name, object? Value)[] parameters = [.. ids.Select((id, index) => ($"$session{index}", (object?)id)),
+      ("$primary", (object?)(int)SessionKind.Primary)];
+    return database.Read(transaction => database.Query(transaction, $"""
+      WITH requested(session_id) AS (VALUES {values})
+      SELECT requested.session_id,
+          COALESCE(closed.cost_nano_usd, SUM(rollup.cost_nano_usd), 0) AS cost_nano_usd,
+          COALESCE(closed.requests, SUM(rollup.requests), 0) AS requests,
+          COALESCE(closed.estimated_requests, SUM(rollup.estimated_requests), 0) AS estimated_requests,
+          COALESCE(closed.unknown_requests, SUM(rollup.unknown_requests), 0) AS unknown_requests,
+          CASE WHEN closed.session_id IS NOT NULL THEN 0 ELSE COALESCE(SUM(rollup.active_requests), 0) END AS active_requests
+      FROM requested
+      LEFT JOIN closed_session_usage closed ON closed.session_id = requested.session_id
+      LEFT JOIN sessions ON sessions.session_id = requested.session_id
+      LEFT JOIN session_usage_rollups rollup ON rollup.session_id = requested.session_id
+          AND rollup.descendants <= COALESCE(sessions.kind = $primary, 0)
+      GROUP BY requested.session_id;
+      """, row => (row.Guid("session_id"), ReadTotals(row)), parameters)
+      .ToDictionary(row => row.Item1, row => row.Item2));
   }
 
   internal UsageTotals ReadLifetimeTotals(SqliteTransaction transaction, Guid sessionId) =>

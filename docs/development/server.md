@@ -373,12 +373,16 @@ fence, context count/source and window), `usage` (totals and completeness), and 
 the next invalidation or a new subscriber retries it. Neither transcript state nor usage detail
 is included. Pure text appends do not invalidate these metrics.
 
-One host reader shares results across pages. It coalesces a burst of snapshot hints and committed
-usage changes before reading, retains a trailing invalidation if a read is in progress, and queues
-only the latest update per session on each page. Reading usage uses the unbounded session
-summary (`detail: false`), preserving its attribution, estimate and completeness semantics.
-The host drops queued work and cached values when the last interested page unsubscribes. The
-stream also drops pending metrics when the tab stops qualifying.
+One host reader shares results across pages. Status is queued first from tab metadata alone.
+Each registration batches its newly qualifying interests after queuing initial statuses. They start
+without a coalescing delay and share bounded storage reads for timing/context and lifetime usage.
+Neither the status stream nor the registration response waits for metrics. A source that fails the
+batch reports only its own failure without issuing individual initial reads. Later snapshot hints
+and committed usage changes coalesce, including a trailing read for invalidations that race any
+read. Later usage reads use the unbounded session summary (`detail: false`), preserving its
+attribution, estimate and completeness semantics. Each page queues only the latest metrics update
+per session and drops pending metrics when a tab stops qualifying. The host drops queued work and
+cached values when the last interested page unsubscribes.
 
 Each watched `change` carries cumulative `structureVersion`, `snapshotVersion`, `questionsVersion`, and
 `transcriptRemovalVersion` watermarks, so coalescing cannot hide a change to the

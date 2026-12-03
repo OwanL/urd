@@ -58,6 +58,48 @@ public sealed class UsageRollupTests {
   }
 
   [Fact]
+  public void BatchLifetimeTotalsMatchIndividualReadsForOpenClosedMissingAndOrphanSessions() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    Guid helper = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "helper").Id;
+    Guid nested = store.Sessions.CreateSubagent(Guid.NewGuid(), helper, "nested").Id;
+    Guid closed = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    Guid orphan = Guid.NewGuid();
+    Guid missing = Guid.NewGuid();
+    store.Usage.Begin(Settle(NewRequest(primary, 0.000000003m)));
+    store.Usage.Begin(NewRequest(helper, 0.000000005m));
+    store.Usage.Begin(Settle(NewRequest(nested, 0.000000007m)));
+    store.Usage.Begin(NewRequest(closed, 0.000000011m));
+    store.Usage.Begin(NewRequest(orphan, 0.000000013m));
+    Assert.True(store.DeletePrimarySession(closed));
+
+    Guid[] ids = [primary, helper, nested, closed, orphan, missing, primary];
+    IReadOnlyDictionary<Guid, UsageTotals> totals = store.Usage.ReadLifetimeTotals(ids);
+    Assert.Equal(6, totals.Count);
+    Assert.Equal(new(0.000000015m, 3, 0, 0, 1), totals[primary]);
+    Assert.Equal(new(0.000000005m, 1, 0, 0, 1), totals[helper]);
+    Assert.Equal(new(0.000000007m, 1, 0, 0, 0), totals[nested]);
+    Assert.Equal(new(0.000000011m, 1, 1, 1, 0), totals[closed]);
+    Assert.Equal(new(0.000000013m, 1, 0, 0, 1), totals[orphan]);
+    Assert.Equal(new(0m, 0, 0, 0, 0), totals[missing]);
+
+    foreach (Guid id in ids.Distinct())
+      Assert.Equal(store.ReadUsage(id).Totals, totals[id]);
+  }
+
+  [Fact]
+  public void BatchLifetimeTotalsEnforcesMaximumInputSizeAndSupportsEmptyInput() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    Assert.Empty(store.Usage.ReadLifetimeTotals(Array.Empty<Guid>()));
+    Assert.Throws<ArgumentOutOfRangeException>(() => store.Usage.ReadLifetimeTotals(
+        Enumerable.Range(0, 129).Select(_ => Guid.NewGuid()).ToArray()));
+    Assert.Equal(128, store.Usage.ReadLifetimeTotals(Enumerable.Range(0, 128)
+        .Select(_ => Guid.NewGuid()).ToArray()).Count);
+  }
+
+  [Fact]
   public void ChangesNotifyOnlyCommittedAffectedSummaries() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);

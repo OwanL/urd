@@ -128,8 +128,8 @@ internal static class Program {
         await bitwarden.InitializeAsync(stopping);
       IBrowserLoginStore? logins = OperatingSystem.IsWindows() ? new WindowsBrowserLoginStore(options.DataRoot) : null;
       manager.ConfigureBrowser(options.DataRoot, bitwarden.ActiveExtensionPath, logins is null ? null : new BrowserLoginFill(logins));
-      sessionMetrics = new SessionMetricsPublisher((session, cancellation) => session.ReadMetricsAsync(cancellation),
-          id => store.ReadUsage(id, detail: false),
+      sessionMetrics = new SessionMetricsPublisher(store.Snapshots.ReadMetricsBatch, store.Usage.ReadLifetimeTotals,
+          (session, cancellation) => session.ReadMetricsAsync(cancellation), id => store.ReadUsage(id, detail: false),
           (id, failure) => errorLog.Write("session-metrics-read", new { session = id, error = failure.GetType().Name }));
       store.Usage.Changed += sessionMetrics.InvalidateUsage;
       eventHub = new SessionEventHub(manager, sessionMetrics);

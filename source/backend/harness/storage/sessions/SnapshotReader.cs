@@ -7,7 +7,7 @@ using Urd.Core.Sessions;
 namespace Urd.Core.Storage;
 
 // Reads small session facts without loading a transcript window.
-internal sealed class SnapshotReader {
+internal sealed partial class SnapshotReader {
   private const int PendingInputLimit = 8;
   private readonly Database database;
   private readonly MessageContentReader content;

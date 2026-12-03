@@ -135,6 +135,7 @@ public sealed class SessionSnapshotStorageTests {
     });
 
     Assert.Equal(new SessionContextUsage(18, SessionContextUsageSource.Measured), store.Snapshots.ReadPersisted(session).ContextUsage);
+    AssertBatchMatchesScalar(store, session);
 
     string[] plan = database.ExplainQueryPlan(SnapshotReader.ContextUsageSql, ("$session", session), ("$revision", 0L));
     Assert.Contains(plan, step => step.Contains("execution_runs_history_order", StringComparison.Ordinal));
@@ -168,10 +169,12 @@ public sealed class SessionSnapshotStorageTests {
     LlmRequest request = store.Executions.CreateNextRequest(identity)!;
     Assert.True(store.Executions.StartRequest(identity, request.RequestId));
     Assert.Equal(expected, store.Snapshots.ReadPersisted(session).ContextUsage);
+    AssertBatchMatchesScalar(store, session);
 
     Assert.True(store.LlmResponses.CompleteRequest(identity, new(request.RequestId, ExecutionOutcome.Cancelled)));
     Assert.NotNull(store.Executions.TryFinish(session, execution, ExecutionOutcome.Cancelled));
     Assert.Equal(expected, store.Snapshots.ReadPersisted(session).ContextUsage);
+    AssertBatchMatchesScalar(store, session);
   }
 
   [Theory]
@@ -209,11 +212,40 @@ public sealed class SessionSnapshotStorageTests {
     AddCompaction(database, session, execution, request, tokensBefore: 1000, tokensAfter: 400);
 
     Assert.Equal(new SessionContextUsage(400, SessionContextUsageSource.Estimated), store.Snapshots.ReadPersisted(session).ContextUsage);
+    AssertBatchMatchesScalar(store, session);
     RecordAttempt(store, session, new UsageDetails { InputTokenCount = 22, OutputTokenCount = 3 });
     Assert.Equal(new SessionContextUsage(25, SessionContextUsageSource.Measured), store.Snapshots.ReadPersisted(session).ContextUsage);
+    AssertBatchMatchesScalar(store, session);
     RecordAttempt(store, session, usage: null);
     Assert.Equal(new SessionContextUsage(25, SessionContextUsageSource.LastMeasured),
         store.Snapshots.ReadPersisted(session).ContextUsage);
+    AssertBatchMatchesScalar(store, session);
+  }
+
+  [Fact]
+  public void MetricsBatchHandlesMultipleSessionsAndMissingIds() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    Guid empty = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    Guid measured = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    RecordAttempt(store, measured, new UsageDetails { InputTokenCount = 5, OutputTokenCount = 3 });
+    AssertBatchMatchesScalar(store, empty, measured, empty);
+    Assert.Empty(store.Snapshots.ReadMetricsBatch([]));
+    Assert.Single(store.Snapshots.ReadMetricsBatch([empty, Guid.NewGuid()]));
+    Assert.Throws<ArgumentOutOfRangeException>(() => store.Snapshots.ReadMetricsBatch(new Guid[129]));
+    var tab = store.Snapshots.ReadTabState(measured);
+    var snapshot = store.Snapshots.ReadPersisted(measured);
+    Assert.Equal(snapshot.HistoryRevision, tab.HistoryRevision);
+    Assert.Equal(snapshot.UnsettledExecutionId, tab.UnsettledExecutionId);
+    Assert.Equal(snapshot.LastSettlement?.Outcome, tab.LastOutcome);
+    Assert.Equal(snapshot.Title, tab.Title);
+  }
+
+  private static void AssertBatchMatchesScalar(UrdStore store, params Guid[] sessions) {
+    var batch = store.Snapshots.ReadMetricsBatch(sessions);
+    Assert.Equal(sessions.Distinct().Count(), batch.Count);
+    foreach (Guid session in sessions)
+      Assert.Equal(store.Snapshots.ReadMetrics(session), batch[session]);
   }
 
   private static (Guid Execution, Guid Request) RecordAttempt(UrdStore store, Guid session, UsageDetails? usage,

@@ -19,6 +19,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
   bool complete;
 
   internal int SourceUtf8Bytes { get; private set; }
+  internal int SettledSeekThrough => complete ? SourceUtf8Bytes : Math.Min(sourceOffset, fence?.SeekBarrier ?? int.MaxValue);
 
   // A committed append may split line endings but must start/end on Unicode
   // scalar boundaries. An edited or replaced message needs a new instance.
@@ -88,10 +89,11 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     var closing = candidate.ClosingCut(input, sourceOffset, data, dataOffset);
     if (closing > 0 && closing <= barrier)
       return new(Array.FindLastIndex(blocks, candidate.IsBlock) + 1, closing);
+    if (!candidate.CanCutBody(data, dataOffset)) return default;
     for (var index = blocks.Length - 1; index > 0; index--) {
-      if (candidate.IsBlock(blocks[index]) && TranscriptMarkdownFenceCheckpoint.TryBodyCut(
-          blocks[index], input, sourceOffset, out var cut, out var line) && cut <= barrier)
-        return new(index, cut, Fence: candidate with { Line = line });
+      if (candidate.IsBlock(blocks[index]) && candidate.TryBodyCut(
+          blocks[index - 1], blocks[index], input, sourceOffset, out var cut, out var line) && cut <= barrier)
+        return new(index, cut, Fence: candidate.Resume(line, blocks.AsSpan(0, index)));
     }
     return default;
   }

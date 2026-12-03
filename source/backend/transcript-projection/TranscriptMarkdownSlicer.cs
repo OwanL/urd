@@ -7,7 +7,8 @@ namespace Urd.Core.TranscriptProjection;
 internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, TranscriptMarkdownIdentity identity,
     int sourceOffset, int firstOrder) : IDisposable {
   readonly TranscriptMarkdownSlice layout = new(data, sourceOffset);
-  readonly Dictionary<int, int> anchorOccurrences = [];
+  readonly Dictionary<int, int> anchorOccurrences = data.PriorAnchorOccurrences is { } prior
+      ? new() { [prior.Start] = prior.Count } : [];
   readonly HashSet<int> publishedValues = [];
   int order = firstOrder;
 

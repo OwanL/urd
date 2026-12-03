@@ -9,6 +9,57 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class SimpleTranscriptPublisherTests {
   [Fact]
+  public async Task TallWatchReceivesMoreDenseRowsWithoutWideningOrdinaryWatch() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
+    await using var publisher = new TranscriptSyncPublisher(store, sessions, (_, error) => throw error, TimeSpan.FromHours(1));
+    using var ordinary = new SessionEventPage(sessions.BootId, _ => { }, transcriptPublisher: publisher);
+    using var tall = new SessionEventPage(sessions.BootId, _ => { }, transcriptPublisher: publisher);
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    Guid session = (await sessions.CreatePrimaryAsync()).Id;
+    for (int index = 0; index < 28; index++)
+      TranscriptWorkFixture.Append(store, session, toolCount: 0).Settle(store);
+    await ordinary.UpdateAsync(sessions, [session], [session], deadline.Token);
+    await tall.UpdateAsync(sessions, [session], [session], deadline.Token);
+
+    var small = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, session, Guid.NewGuid(),
+        TranscriptWatchTarget.Tail, ViewportHeight: 800, Command: 1);
+    var large = small with { RequestId = Guid.NewGuid(), ViewportHeight = 1600 };
+    Assert.Equal(204, await ordinary.SetSimpleTranscriptAsync(small, deadline.Token));
+    Assert.Equal(204, await tall.SetSimpleTranscriptAsync(large, deadline.Token));
+
+    long[] ordinaryRows = await ReadRowsAsync(ordinary, small.RequestId);
+    long[] tallRows = await ReadRowsAsync(tall, large.RequestId);
+    Assert.Equal(24, ordinaryRows.Length);
+    Assert.Equal(48, tallRows.Length);
+    Assert.Equal(ordinaryRows, tallRows.TakeLast(ordinaryRows.Length));
+    Assert.Equal(tallRows.Order().Distinct(), tallRows);
+
+    async Task<long[]> ReadRowsAsync(SessionEventPage page, Guid request) {
+      var rows = new List<long>();
+      int parts = 0;
+      do {
+        var next = await page.ReadNextAsync(deadline.Token);
+        Assert.False(next.Closed);
+        if (next.Transcript is not { } frame || frame.RequestId != request)
+          continue;
+        Assert.Equal("transcriptSnapshot", frame.Frame.Name);
+        using var json = JsonDocument.Parse(frame.Frame.Body);
+        var body = json.RootElement;
+        if (body.GetProperty("partIndex") is { ValueKind: JsonValueKind.Number } index)
+          Assert.Equal(parts, index.GetInt32());
+        parts++;
+        rows.AddRange(body.GetProperty("window").GetProperty("rows").EnumerateArray()
+            .Select(row => row.GetProperty("entryOrder").GetInt64()));
+        if (parts == (body.GetProperty("partCount") is { ValueKind: JsonValueKind.Number } count ? count.GetInt32() : 1))
+          return rows.ToArray();
+      } while (parts < 16);
+      throw new InvalidOperationException("Snapshot part limit exceeded.");
+    }
+  }
+
+  [Fact]
   public async Task ReconciliationWitnessesFinalUpdateAndRetractsOldSourceWithoutReplay() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);

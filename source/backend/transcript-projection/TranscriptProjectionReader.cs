@@ -9,6 +9,7 @@ namespace Urd.Core.TranscriptProjection;
 // The preview publisher opts in; legacy transcript reads and execution do not use this projection.
 internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   internal const int WindowBlocks = 24;
+  internal const int DenseWindowBlocks = 48;
   private const int WindowBytes = 128 * 1024;
   private readonly UrdStore store;
   private readonly TranscriptProjectionStorage storage;
@@ -116,7 +117,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     if (sessionId == Guid.Empty)
       throw new ArgumentException("A transcript window requires a session identity.", nameof(sessionId));
     ArgumentOutOfRangeException.ThrowIfNegative(revision);
-    if (maximumBlocks is < 1 or > WindowBlocks)
+    if (maximumBlocks < 1 || maximumBlocks > (simplified ? DenseWindowBlocks : WindowBlocks))
       throw new ArgumentOutOfRangeException(nameof(maximumBlocks));
     if (anchor is { } requested && (requested.Entry.HistoryRevision != revision || requested.Utf8Offset < 0
         || requested.Entry.ExecutionId == Guid.Empty || requested.Entry.EntryId == Guid.Empty || !Enum.IsDefined(requested.Entry.Kind)))

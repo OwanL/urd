@@ -6,6 +6,8 @@ using Urd.Core.TranscriptProjection;
 namespace Urd.Server;
 
 internal sealed partial class TranscriptSyncPublisher {
+  private const int TallViewportHeight = 1024;
+
   private void ObserveSimpleReadChange(TranscriptExactCompletion completion) {
     lock (gate) {
       if (chats.TryGetValue(completion.SessionId, out var chat)
@@ -42,13 +44,16 @@ internal sealed partial class TranscriptSyncPublisher {
           watch.RetryFormatting = false;
         }
         var target = !watch.Target.IsTail && last?.Anchor is { } anchor ? anchor : watch.Target;
+        // A tall port can need more small rows; the window still has the same byte budget.
+        int maximumBlocks = watch.Request.ViewportHeight > TallViewportHeight
+            ? TranscriptProjectionReader.DenseWindowBlocks : TranscriptProjectionReader.WindowBlocks;
         bool shareTail = !retry && target.IsTail && watch.Folds.OpenExecutions.Count == 0;
-        var shared = shareTail ? run.SharedSimpleTail : null;
+        var shared = shareTail && run.SharedSimpleTail?.MaximumBlocks == maximumBlocks ? run.SharedSimpleTail : null;
         readVersion = shared?.ReadVersion ?? projection!.SimplifiedReadVersion;
         var result = shared?.Result ?? await viewports!.ReadFoldedAsync(chat.Session, source.HistoryRevision, target, watch.Folds,
-            TranscriptProjectionReader.WindowBlocks, null, retry, run.Cancellation.Token, simple: true);
+            maximumBlocks, null, retry, run.Cancellation.Token, simple: true);
         if (shareTail && shared is null)
-          run.SharedSimpleTail = new(readVersion.Value, result);
+          run.SharedSimpleTail = new(maximumBlocks, readVersion.Value, result);
         if (!SourceMatches(chat.Session, source) || (result.Viewport is { } candidate
             && candidate.Window.State.PositionVersion != source.PositionVersion)) {
           Retry(chat, run);
@@ -160,7 +165,7 @@ internal sealed partial class TranscriptSyncPublisher {
     }
   }
 
-  private sealed record SimpleRead(long ReadVersion, TranscriptViewportResult Result);
+  private sealed record SimpleRead(int MaximumBlocks, long ReadVersion, TranscriptViewportResult Result);
 
   // Caller holds the publisher gate; a replaced watch or invalidated read cannot publish.
   private bool SimpleCurrent(Watch watch, Run run) => !watch.Blocked && SimpleInstalled(watch, run);

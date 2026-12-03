@@ -152,12 +152,15 @@ void test("composer uses its outer focus border rather than an inner textarea ri
   await input.waitFor();
   const composer = page.locator(".composer");
   const before = await composer.boundingBox();
+  const border = () => composer.evaluate((element) => getComputedStyle(element).borderColor);
+  const unfocused = await border();
   await page.keyboard.press("Tab");
   await input.focus();
-  assert.equal(await input.evaluate((element) => getComputedStyle(element).outlineStyle), "none");
-  assert.equal(
-    await composer.evaluate((element) => getComputedStyle(element).borderColor),
-    "rgb(48, 48, 48)",
-  );
+  const focus = await input.evaluate((element) => ({
+    visible: element.matches(":focus-visible"),
+    outline: getComputedStyle(element).outlineStyle,
+  }));
+  assert.deepEqual(focus, { visible: true, outline: "none" });
+  assert.notEqual(await border(), unfocused, "keyboard focus must change the outer border");
   assert.deepEqual(await composer.boundingBox(), before);
 });

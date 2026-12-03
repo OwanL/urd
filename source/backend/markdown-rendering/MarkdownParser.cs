@@ -16,18 +16,23 @@ internal sealed class MarkdownParser {
   [ThreadStatic] static MarkdownPipeline? pipeline;
   readonly string source;
   readonly bool localImages;
+  readonly bool projection;
   readonly List<MarkdownRenderContext> contexts = [];
   readonly List<MarkdownTextPiece> pieces = [];
   readonly List<MarkdownValueFragment> values = [];
   readonly Dictionary<int, int> lastChildren = [];
 
-  MarkdownParser(string source, bool localImages) {
+  MarkdownParser(string source, bool localImages, bool projection) {
     this.source = source;
     this.localImages = localImages;
+    this.projection = projection;
   }
 
   internal static MarkdownRenderIndex Parse(string source, bool localImages = true) =>
     Extract(source, ParseDocument(source), localImages);
+
+  internal static MarkdownRenderData ParseProjection(string source, bool localImages) =>
+    ExtractData(source, ParseDocument(source), localImages, projection: true);
 
   internal static IEnumerable<MarkdownImageTarget> ReadImageTargets(string source) =>
     ParseDocument(source).Descendants<LinkInline>().Select(ImageTarget).OfType<MarkdownImageTarget>();
@@ -52,8 +57,13 @@ internal sealed class MarkdownParser {
   // Internal extraction boundary also permits checking unknown-node rejection.
   // Supplied parser locations must refer to this exact, unnormalized source.
   internal static MarkdownRenderIndex Extract(string source, MarkdownDocument document, bool localImages = true) {
+    var data = ExtractData(source, document, localImages, projection: false);
+    return new(data.SourceUtf8Bytes, data.Pieces, data.Contexts, data.Values);
+  }
+
+  static MarkdownRenderData ExtractData(string source, MarkdownDocument document, bool localImages, bool projection) {
     var extent = MarkdownSourceMap.Convert(source, [0, source.Length])[source.Length];
-    var parser = new MarkdownParser(source, localImages);
+    var parser = new MarkdownParser(source, localImages, projection);
     var root = parser.AddContext(MarkdownElementKind.Document, -1, new(0, source.Length));
     parser.ParseBlocks(document, root, 0);
     parser.FinishContext(root);
@@ -80,6 +90,11 @@ internal sealed class MarkdownParser {
         break;
       case CodeBlock code:
         Code(code, parent);
+        break;
+      case HtmlBlock html when projection:
+        var htmlId = AddContext(MarkdownElementKind.Html, parent, range);
+        Html(html, htmlId);
+        FinishContext(htmlId);
         break;
       case HtmlBlock html:
         Html(html, parent);
@@ -167,8 +182,10 @@ internal sealed class MarkdownParser {
         newlineRange = contexts[id].Source;
       // CommonMark code text ends each logical line with LF. CRLF/CR is a
       // transformation; a final missing line ending is generated, not exact text.
-      if (newline.Length == 0)
-        AddPiece(lineId, MarkdownTextKind.Code, "\n", newlineRange, MarkdownSourceMapping.Container, 0, false);
+      if (newline.Length == 0) {
+        var generatedAt = projection ? new MarkdownSourceRange(newlineRange.End, newlineRange.End) : newlineRange;
+        AddPiece(lineId, MarkdownTextKind.Code, "\n", generatedAt, MarkdownSourceMapping.Container, 0, false);
+      }
       else
         AddTextPieces("\n", lineId, MarkdownTextKind.Code, newlineRange);
       contexts[lineId] = contexts[lineId] with { Source = new(lineRange.Start, Math.Max(lineRange.End, newlineRange.End)) };
@@ -223,7 +240,7 @@ internal sealed class MarkdownParser {
         break;
       case CodeInline code:
         var codeId = AddContext(MarkdownElementKind.InlineCode, parent, range);
-        AddTextPieces(code.Content, codeId, MarkdownTextKind.Code, range);
+        AddTextPieces(code.Content, codeId, MarkdownTextKind.Code, projection ? InlineCodeRange(code, range) : range);
         FinishContext(codeId);
         break;
       case EmphasisInline emphasis when emphasis.DelimiterCount is 1 or 2:
@@ -261,6 +278,19 @@ internal sealed class MarkdownParser {
       default:
         throw Unsupported(inline);
     }
+  }
+
+  MarkdownSourceRange InlineCodeRange(CodeInline code, MarkdownSourceRange containing) {
+    var start = containing.Start + code.DelimiterCount;
+    var end = containing.End - code.DelimiterCount;
+    if (end < start) return containing;
+    if (source.AsSpan(start, end - start).SequenceEqual(code.Content)) return new(start, end);
+    // CommonMark may trim one space on each side. Only claim an exact map
+    // if the complete normalized content really is that original substring.
+    if (end - start >= 2 && source[start] == ' ' && source[end - 1] == ' '
+        && source.AsSpan(start + 1, end - start - 2).SequenceEqual(code.Content))
+      return new(start + 1, end - 1);
+    return containing;
   }
 
   void ParseImage(LinkInline link, MarkdownImageTarget image, int parent, MarkdownSourceRange range) {
@@ -334,6 +364,13 @@ internal sealed class MarkdownParser {
     var part = 0;
     for (var offset = 0; offset < text.Length;) {
       var length = FragmentLength(text, offset);
+      if (projection && kind == MarkdownTextKind.Text && offset + length < text.Length) {
+        for (var boundary = length; boundary > length - 32 && boundary > 0; boundary--) {
+          if (!char.IsWhiteSpace(text[offset + boundary - 1])) continue;
+          length = boundary;
+          break;
+        }
+      }
       var fragmentRange = exact ? new MarkdownSourceRange(range.Start + offset, range.Start + offset + length) : range;
       AddPiece(parent, kind, new string(text.AsSpan(offset, length)), fragmentRange,
         exact ? MarkdownSourceMapping.Exact : MarkdownSourceMapping.Containing, part++, offset + length < text.Length);
@@ -354,12 +391,16 @@ internal sealed class MarkdownParser {
     var span = node.Span;
     if (span.Start >= 0 && span.End >= span.Start && span.End < source.Length)
       return new(span.Start, span.End + 1);
+    // Empty root syntax (for example a streamed ATX heading with no text)
+    // must not inherit the entire document when a projected suffix is reparsed.
+    if (projection && parent == 0 && span.Start >= 0 && span.Start <= source.Length)
+      return new(span.Start, span.Start);
     // Empty/padded table cells have no original characters. Their context range
     // is their containing row, not an invented zero-offset exact source location.
     return contexts[parent].Source;
   }
 
-  MarkdownRenderIndex Finish(int extent) {
+  MarkdownRenderData Finish(int extent) {
     var boundaries = contexts.SelectMany(c => new[] { c.Source.Start, c.Source.End })
       .Concat(pieces.SelectMany(p => new[] { p.Source.Start, p.Source.End }));
     var map = MarkdownSourceMap.Convert(source, boundaries);

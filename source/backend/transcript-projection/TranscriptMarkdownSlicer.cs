@@ -1,0 +1,138 @@
+using Urd.Core.MarkdownRendering;
+
+namespace Urd.Core.TranscriptProjection;
+
+// Preferred cuts are between rows, code lines, items or other syntax units.
+// If the entire unit cannot fit in an empty slice, descend until bounded atoms fit.
+internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, TranscriptMarkdownIdentity identity,
+    int sourceOffset, int firstOrder) : IDisposable {
+  readonly TranscriptMarkdownSlice layout = new(data, sourceOffset);
+  readonly Dictionary<int, int> anchorOccurrences = [];
+  readonly HashSet<int> publishedValues = [];
+  int order = firstOrder;
+
+  internal IEnumerable<TranscriptMarkdownBlock> Slice() {
+    foreach (var top in Children(0)) {
+      var compound = Compound(data.Contexts[top].Kind);
+      if (compound && layout.HasRecords)
+        foreach (var block in Flush()) yield return block;
+      foreach (var unit in PreferredUnits(top))
+        foreach (var block in AddUnit(unit)) yield return block;
+      if (compound && layout.HasRecords)
+        foreach (var block in Flush()) yield return block;
+    }
+    if (layout.HasRecords)
+      foreach (var block in Flush()) yield return block;
+  }
+
+  IEnumerable<TranscriptMarkdownBlock> AddUnit(Unit unit) {
+    if (TryAdd(unit)) yield break;
+    if (layout.HasRecords) {
+      foreach (var block in Flush()) yield return block;
+      if (TryAdd(unit)) yield break;
+    }
+    if (unit.IsAtom)
+      throw new InvalidDataException("One Markdown atom and its ancestry exceed the render slice budget.");
+    foreach (var child in Parts(unit.Context))
+      foreach (var block in AddUnit(child)) yield return block;
+  }
+
+  bool TryAdd(Unit unit) {
+    var checkpoint = layout.Checkpoint();
+    if (TryAddAtoms(unit)) return true;
+    layout.Rollback(checkpoint);
+    return false;
+  }
+
+  bool TryAddAtoms(Unit unit) {
+    if (unit.IsAtom) return layout.TryAdd(unit.Context, unit.Piece);
+    return Parts(unit.Context).All(TryAddAtoms);
+  }
+
+  IEnumerable<Unit> PreferredUnits(int id) {
+    var context = data.Contexts[id];
+    if (context.Kind == MarkdownElementKind.Quote && context.ChildCount > 0 && context.PieceCount > 0) {
+      foreach (var part in Parts(id)) {
+        if (part.IsAtom) {
+          yield return part;
+          continue;
+        }
+        foreach (var unit in PreferredUnits(part.Context)) yield return unit;
+      }
+    } else if (context.Kind is MarkdownElementKind.Code or MarkdownElementKind.Table or MarkdownElementKind.List
+        && context.ChildCount > 0) {
+      foreach (var child in Children(id)) yield return new(child);
+    } else {
+      yield return new(id);
+    }
+  }
+
+  IEnumerable<Unit> Parts(int id) {
+    var context = data.Contexts[id];
+    var next = context.FirstPiece;
+    foreach (var child in Children(id)) {
+      var descriptor = data.Contexts[child];
+      while (next < descriptor.FirstPiece) yield return new(id, next++);
+      yield return new(child);
+      next = descriptor.FirstPiece + descriptor.PieceCount;
+    }
+    while (next < context.FirstPiece + context.PieceCount) yield return new(id, next++);
+    if (context.ChildCount == 0 && context.PieceCount == 0) yield return new(id, Unit.Empty);
+  }
+
+  IEnumerable<int> Children(int id) {
+    for (var child = data.Contexts[id].FirstChild; child >= 0; child = data.Contexts[child].NextSibling)
+      yield return child;
+  }
+
+  static bool Compound(MarkdownElementKind kind) => kind is MarkdownElementKind.Code or MarkdownElementKind.Table
+      or MarkdownElementKind.List or MarkdownElementKind.Quote or MarkdownElementKind.Html;
+
+  IEnumerable<TranscriptMarkdownBlock> Flush() {
+    var slice = layout.Take();
+    foreach (var dependency in slice.Dependencies) {
+      if (!publishedValues.Add(dependency.FirstFragment)) continue;
+      foreach (var block in ValueBlocks(dependency)) yield return block;
+    }
+    yield return Block(TranscriptMarkdownBlockKind.Markdown, slice.Source, slice.Geometry,
+        slice.Contexts, slice.Text, slice.Values);
+  }
+
+  IEnumerable<TranscriptMarkdownBlock> ValueBlocks(TranscriptMarkdownSlice.PreparedValue dependency) {
+    var fragments = new List<TranscriptMarkdownValue>();
+    var bytes = TranscriptMarkdownFormatter.HeaderBytes;
+    for (var offset = 0; offset < dependency.FragmentCount; offset++) {
+      var fragment = data.Values[dependency.FirstFragment + offset];
+      var value = dependency.Value with { Context = 0, Text = fragment.Text, Part = fragment.Part, Continued = fragment.Continued };
+      var size = layout.Measure(value) + 1;
+      if (fragments.Count == TranscriptMarkdownFormatter.MaxRecords || bytes + size > TranscriptMarkdownFormatter.MaxEncodedBytes) {
+        yield return Block(TranscriptMarkdownBlockKind.Value, value.Source, default, [], [], fragments.ToArray());
+        fragments.Clear();
+        bytes = TranscriptMarkdownFormatter.HeaderBytes;
+      }
+      fragments.Add(value);
+      bytes += size;
+    }
+    if (fragments.Count > 0)
+      yield return Block(TranscriptMarkdownBlockKind.Value, dependency.Value.Source, default, [], [], fragments.ToArray());
+  }
+
+  TranscriptMarkdownBlock Block(TranscriptMarkdownBlockKind kind, MarkdownSourceRange source, TranscriptMarkdownGeometry geometry,
+      TranscriptMarkdownContext[] contexts, TranscriptMarkdownText[] text, TranscriptMarkdownValue[] values) {
+    // Edits replace the durable row, not its source in place. Retained rows
+    // keep the same source keys even if their position in the chat changes.
+    var occurrence = anchorOccurrences.GetValueOrDefault(source.Start);
+    anchorOccurrences[source.Start] = occurrence + 1;
+    var id = $"{identity.EntryId:N}:md:{source.Start:x8}:{occurrence:x8}";
+    return TranscriptMarkdownFormatter.Stamp(new(id, TranscriptMarkdownFormatter.RepresentationVersion,
+        identity, checked(order++), kind, source, "", geometry, contexts, text, values));
+  }
+
+  public void Dispose() => layout.Dispose();
+
+  readonly record struct Unit(int Context, int Piece = -1) {
+    const int Branch = -1;
+    internal const int Empty = -2;
+    internal bool IsAtom => Piece != Branch;
+  }
+}

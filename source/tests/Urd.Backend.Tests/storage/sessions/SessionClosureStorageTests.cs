@@ -218,10 +218,10 @@ public sealed class SessionClosureStorageTests {
       SELECT '{aux:D}', '{auxRequest:D}', 0, 'aux-tool', 'fixture', 'null', result_json
       FROM execution_tools WHERE request_id = '{request:D}';
       UPDATE execution_tools SET result_json = json_remove(result_json, '$.images[1]') WHERE request_id = '{request:D}';
-      INSERT INTO markdown_images
+      INSERT INTO markdown_images (message_ordinal, image_key, file_hash, media_type, byte_length)
       SELECT ordinal, 'shared', '{sharedHash}', 'image/png', 3 FROM execution_messages
       WHERE role = 1 AND request_id IN ('{request:D}', '{unrelatedRequest:D}');
-      INSERT INTO markdown_images
+      INSERT INTO markdown_images (message_ordinal, image_key, file_hash, media_type, byte_length)
       SELECT ordinal, 'unique', '{uniqueHash}', 'image/png', 3 FROM execution_messages
       WHERE role = 1 AND request_id = '{request:D}';
       """);

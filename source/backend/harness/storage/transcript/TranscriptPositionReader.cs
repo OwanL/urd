@@ -200,7 +200,7 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
     return new(state, target, entries, page.HasBefore, page.HasAfter, page.Settlements);
   }
 
-  private TranscriptPositionState State(SqliteTransaction transaction, Guid session, long expectedRevision) {
+  internal TranscriptPositionState State(SqliteTransaction transaction, Guid session, long expectedRevision) {
     TranscriptPositionState state = database.QuerySingleOrDefault(transaction, """
       SELECT s.history_revision, s.position_version,
           COALESCE(t.entry_count, 0) AS entry_count, COALESCE(t.total_weight, 0) AS total_weight

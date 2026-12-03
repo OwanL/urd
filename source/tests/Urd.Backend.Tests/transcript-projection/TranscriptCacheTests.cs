@@ -1,0 +1,130 @@
+using Microsoft.Data.Sqlite;
+using Urd.Core.TranscriptProjection.Cache;
+using Xunit;
+
+namespace Urd.Backend.Tests.TranscriptProjection;
+
+public sealed class TranscriptCacheTests {
+  [Fact]
+  public void CompleteMessagesSurviveRestartAndSeekByAnchor() {
+    string directory = Path.Combine(Path.GetTempPath(), "urd-cache-test-" + Guid.NewGuid());
+    string path = Path.Combine(directory, "cache");
+    var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "revision-1");
+    try {
+      using (var cache = new TranscriptCache(path, 1)) {
+        TranscriptCacheToken token = cache.BeginMessage(cache.Open(source))!;
+        Assert.True(cache.Publish(token, [Record(0), Record(1, anchorable: false), Record(2)]));
+        Assert.Null(cache.TotalBlocks(token));
+        Assert.Empty(cache.Read(token, null, 10));
+        Assert.True(cache.CompleteMessage(token, 3));
+        Assert.Equal(3, cache.TotalBlocks(token));
+        Assert.Equal([1, 2], cache.Read(token, null, 2).Select(block => block.Order));
+        Assert.Equal([0, 1], cache.Read(token, 10, 2).Select(block => block.Order));
+      }
+      using var reopened = new TranscriptCache(path, 1);
+      TranscriptCacheToken current = reopened.Open(source);
+      Assert.Equal(3, reopened.TotalBlocks(current));
+      Assert.Equal([0, 1, 2], reopened.Read(current, null, 3).Select(block => block.Order));
+      using var newVersion = new TranscriptCache(path, 2);
+      Assert.Null(newVersion.TotalBlocks(newVersion.Open(source)));
+    } finally {
+      Directory.Delete(directory, recursive: true);
+    }
+  }
+
+  [Fact]
+  public void RetractionAndIdentityChangeFenceOldBuilders() {
+    string directory = Path.Combine(Path.GetTempPath(), "urd-cache-test-" + Guid.NewGuid());
+    try {
+      using var cache = new TranscriptCache(Path.Combine(directory, "cache"), 1);
+      var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "old");
+      TranscriptCacheToken old = cache.BeginMessage(cache.Open(source))!;
+      Assert.True(cache.Publish(old, [Record(0)]));
+      cache.RetractSession(source.SessionId);
+      Assert.False(cache.Publish(old, [Record(1)]));
+      Assert.False(cache.CompleteMessage(old, 1));
+      TranscriptCacheToken current = cache.BeginMessage(cache.Open(source with { Identity = "new" }))!;
+      Assert.True(cache.Publish(current, [Record(0)]));
+      Assert.True(cache.CompleteMessage(current, 1));
+      cache.Retract(source.SessionId, source.EntryId);
+      Assert.Empty(cache.Read(current, null, 1));
+    } finally {
+      Directory.Delete(directory, recursive: true);
+    }
+  }
+
+  [Fact]
+  public void CorruptPageIsAMissAndIncompleteManifestCannotComplete() {
+    string directory = Path.Combine(Path.GetTempPath(), "urd-cache-test-" + Guid.NewGuid());
+    string path = Path.Combine(directory, "cache");
+    try {
+      var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "source");
+      using (var cache = new TranscriptCache(path, 1)) {
+        TranscriptCacheToken token = cache.BeginMessage(cache.Open(source))!;
+        Assert.True(cache.Publish(token, [Record(0)]));
+        Assert.False(cache.CompleteMessage(token, 2));
+        Assert.True(cache.CompleteMessage(token, 1));
+      }
+      using (var connection = new SqliteConnection($"Data Source={path}.v1;Pooling=False")) {
+        connection.Open();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "UPDATE blocks SET hash=zeroblob(32); UPDATE sources SET total=0";
+        command.ExecuteNonQuery();
+      }
+      using var reopened = new TranscriptCache(path, 1);
+      var damaged = reopened.Open(source);
+      Assert.Null(reopened.TotalBlocks(damaged));
+      Assert.Empty(reopened.Read(damaged, null, 1));
+    } finally {
+      Directory.Delete(directory, recursive: true);
+    }
+  }
+
+  [Fact]
+  public void InvalidDatabaseRestartsAsAnEmptyCache() {
+    string directory = Path.Combine(Path.GetTempPath(), "urd-cache-test-" + Guid.NewGuid());
+    string path = Path.Combine(directory, "cache");
+    try {
+      Directory.CreateDirectory(directory);
+      File.WriteAllText(path + ".v1", new string('x', 4096));
+      var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "source");
+      using var cache = TranscriptCache.OpenRecovering(path, 1);
+      TranscriptCacheToken token = cache.BeginMessage(cache.Open(source))!;
+      Assert.Null(cache.TotalBlocks(token));
+      Assert.True(cache.Publish(token, [Record(0)]));
+      Assert.True(cache.CompleteMessage(token, 1));
+    } finally {
+      Directory.Delete(directory, recursive: true);
+    }
+  }
+
+  [Fact]
+  public void EvictionInvalidatesWholeMessageRatherThanExposingAPartialManifest() {
+    string directory = Path.Combine(Path.GetTempPath(), "urd-cache-test-" + Guid.NewGuid());
+    try {
+      using var cache = new TranscriptCache(Path.Combine(directory, "cache"), 1, 256 * 1024);
+      var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "source");
+      TranscriptCacheToken first = cache.BeginMessage(cache.Open(source))!;
+      var random = new Random(42);
+      TranscriptCacheRecord[] pack = Enumerable.Range(0, 10).Select(index => {
+        byte[] body = new byte[16000];
+        random.NextBytes(body);
+        return new TranscriptCacheRecord($"block-{index}", index, index, index + 1, "stamp", body);
+      }).ToArray();
+      Assert.True(cache.Publish(first, pack));
+      Assert.True(cache.CompleteMessage(first, pack.Length));
+      var other = source with { EntryId = Guid.NewGuid() };
+      TranscriptCacheToken second = cache.BeginMessage(cache.Open(other))!;
+      Assert.True(cache.Publish(second, pack));
+      Assert.True(cache.CompleteMessage(second, pack.Length));
+      Assert.Null(cache.TotalBlocks(first));
+      Assert.Empty(cache.Read(first, null, 10));
+      Assert.Equal(10, cache.TotalBlocks(second));
+    } finally {
+      Directory.Delete(directory, recursive: true);
+    }
+  }
+
+  private static TranscriptCacheRecord Record(int order, bool anchorable = true) =>
+      new($"block-{order}", order, order * 10, order * 10 + 10, "stamp", [1, 2, (byte)order], anchorable);
+}

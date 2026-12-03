@@ -4,18 +4,22 @@ using Urd.Core.Context;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
+using Urd.Core.TranscriptProjection;
 
 namespace Urd.Core.Storage;
 
 // Opens the shared database and exposes its focused storage operations.
 public sealed class UrdStore : IDisposable {
   private readonly Database database;
+  private readonly string databasePath;
   private readonly SessionImageCleanup sessionImages;
   private readonly SessionClosureStorage sessionClosure;
   private readonly InstructionResourceCatalog instructionCatalog;
   private int disposed;
+  private int projectionOpen;
 
   private UrdStore(SqliteConnection connection, string databasePath, Action<ToolImageReference>? beforeUserImageRead) {
+    this.databasePath = databasePath;
     database = new(connection);
     instructionCatalog = new(databasePath + ".instructions.sqlite", new FdResourceScanner());
     InstructionDiscovery = new(instructionCatalog, InstructionResourceDiscovery.PackagedDirectory);
@@ -85,6 +89,26 @@ public sealed class UrdStore : IDisposable {
   internal NotSentInputReader NotSentInputs { get; }
   internal SubagentContextReader Subagents { get; }
 
+  internal event Action<TranscriptProjectionNotice>? TranscriptProjectionChanged;
+
+  // The opt-in caller owns the projection and drains it before disposing this store.
+  internal TranscriptProjectionReader OpenTranscriptProjection() {
+    ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+    if (Interlocked.Exchange(ref projectionOpen, 1) != 0)
+      throw new InvalidOperationException("A shadow transcript reader is already open for this store.");
+    try {
+      return new(this, new(database, History, Positions), databasePath + ".transcript-cache.sqlite");
+    } catch {
+      ReleaseTranscriptProjection();
+      throw;
+    }
+  }
+
+  internal void ReleaseTranscriptProjection() => Volatile.Write(ref projectionOpen, 0);
+
+  internal void PublishTranscriptProjectionChange(Guid sessionId, long revision, bool invalidate = false) =>
+      TranscriptProjectionChanged?.Invoke(new(sessionId, revision, invalidate));
+
   public static UrdStore Open(string databasePath) => Open(databasePath, beforeUserImageRead: null);
 
   internal static UrdStore Open(string databasePath, Action<ToolImageReference>? beforeUserImageRead) {
@@ -118,8 +142,14 @@ public sealed class UrdStore : IDisposable {
   internal bool DeletePrimarySession(Guid sessionId, CancellationToken cancellationToken = default) =>
       DeletePrimarySessionTree(sessionId, drainedRun: null, cancellationToken) is not null;
 
-  internal IReadOnlyList<Guid>? DeletePrimarySessionTree(Guid sessionId, Guid? drainedRun, CancellationToken cancellationToken) =>
-      sessionClosure.DeletePrimary(sessionId, drainedRun, cancellationToken);
+  internal IReadOnlyList<Guid>? DeletePrimarySessionTree(Guid sessionId, Guid? drainedRun, CancellationToken cancellationToken) {
+    var deleted = sessionClosure.DeletePrimary(sessionId, drainedRun, cancellationToken);
+    if (TranscriptProjectionChanged is { } changed && deleted is not null) {
+      foreach (Guid id in deleted)
+        changed(new(id, 0, Invalidate: true, Closed: true));
+    }
+    return deleted;
+  }
 
   public bool IsSetupComplete() => database.Read(transaction =>
       database.Scalar<long>(transaction, "SELECT EXISTS(SELECT 1 FROM setup_completion WHERE singleton = 1);") != 0);

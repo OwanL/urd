@@ -65,6 +65,25 @@ Image bytes live in the profile's content-addressed image directory, not SQLite.
 
 `source/backend/markdown-rendering/` owns transcript formatting outside the harness, in the `Urd.Core` assembly. The harness supplies bounded content reads, not Markdown types. `MarkdownParser` produces a render index, `MarkdownPageReader` serves bounded forward/backward pages and manifests, and `MessageMarkdownScheduler` coordinates source capture, queued parsing and separate large/small BelowNormal lanes. Leases keep generations readable during handoff and count against explicit cache budgets. `MessageMarkdownService` resolves positioned text and returns independently owned public leases; `MarkdownRenderJson.Options` is the shared immutable wire-size contract. The server composes the page-scoped bridge; SSE disconnect cancels pending opens and releases delivered leases. Shutdown drains the service and HTTP requests before disposing shared storage.
 
+The phase-2 shadow reader is an explicit `UrdStore.OpenTranscriptProjection()` opt-in; the
+host does not open it and existing transcript routes still use the original renderer. A reader
+returns flat blocks around a source anchor or the tail, with row facts separate from cached
+Markdown. Dispose the reader before its store. The position index supplies committed revision,
+order and extent; cache identities alone never authorize a read. The reader warms recent
+committed changes without registering an HTTP watcher. Its versioned `*.transcript-cache.sqlite.*`
+files are disposable; they hold checked, compressed settled records, not authoritative row facts.
+An unfinished message manifest is a miss, including after restart. The cache eviction budget
+counts compressed payloads; it does not bound SQLite overhead, temporary space or obsolete
+representation versions.
+
+This is not a production-qualified replacement. Online acceleration is limited to proven
+short-opener top-level code fences. Other Markdown still reparses the unresolved region, and
+first-ever formatting of a large stored message still builds a whole-message Markdig index.
+A cold build can delay other viewport reads on the same reader. Oversized inline values are
+separate bounded records; a future viewport transport must resolve these dependencies before
+reveal. The shadow reader does not establish the architecture's general streaming, transient
+memory or end-to-end latency budgets.
+
 ## Prerequisite and commands
 
 The direct commands below require the exact SDK declared in `source/global.json`; do not

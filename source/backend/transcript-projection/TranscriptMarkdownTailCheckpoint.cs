@@ -4,9 +4,9 @@ namespace Urd.Core.TranscriptProjection;
 
 internal static class TranscriptMarkdownTailCheckpoint {
   internal static (int Count, int Cut) Find(string source, int offset, MarkdownRenderData data,
-      TranscriptMarkdownBlock[] blocks) {
+      TranscriptMarkdownBlock[] blocks, int dependencyBarrier) {
     if (blocks.Length < 2) return default;
-    var seams = ClosedRootSeams(source, data);
+    var seams = ClosedRootSeams(source, data, dependencyBarrier);
     if (seams.Count == 0) return default;
     var result = (Count: 0, Cut: 0);
     var previousEnd = -1;
@@ -26,11 +26,7 @@ internal static class TranscriptMarkdownTailCheckpoint {
     return result;
   }
 
-  static Dictionary<int, int> ClosedRootSeams(string source, MarkdownRenderData data) {
-    // A bracket can be a definition carried forward or a use resolved later.
-    // No immutable checkpoint may drop either without tracking dependencies.
-    var firstBracket = source.IndexOf('[');
-    var limit = firstBracket < 0 ? source.Length : firstBracket;
+  static Dictionary<int, int> ClosedRootSeams(string source, MarkdownRenderData data, int limit) {
     var seams = new Dictionary<int, int>();
     var position = new SourcePosition();
     var previous = (Bytes: 0, Chars: 0);
@@ -89,21 +85,27 @@ internal static class TranscriptMarkdownTailCheckpoint {
     return position.Chars;
   }
 
-  struct SourcePosition {
+  internal struct SourcePosition {
     internal int Chars { get; private set; }
     internal int Bytes { get; private set; }
 
     internal void Advance(string source, int target) {
-      while (Bytes < target && Chars < source.Length) {
-        var value = source[Chars++];
-        if (char.IsHighSurrogate(value)) {
-          Chars++;
-          Bytes += 4;
-        } else {
-          Bytes += value switch { < '\x80' => 1, < '\x800' => 2, _ => 3 };
-        }
-      }
+      while (Bytes < target && Chars < source.Length) AdvanceScalar(source);
       if (Bytes != target) throw new InvalidOperationException("A Markdown checkpoint must align to a Unicode scalar.");
+    }
+
+    internal void AdvanceToCharacter(string source, int target) {
+      while (Chars < target) AdvanceScalar(source);
+    }
+
+    void AdvanceScalar(string source) {
+      var value = source[Chars++];
+      if (char.IsHighSurrogate(value)) {
+        Chars++;
+        Bytes += 4;
+      } else {
+        Bytes += value switch { < '\x80' => 1, < '\x800' => 2, _ => 3 };
+      }
     }
   }
 }

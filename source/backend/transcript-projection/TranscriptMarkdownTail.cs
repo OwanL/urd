@@ -5,12 +5,16 @@ namespace Urd.Core.TranscriptProjection;
 
 // One instance consumes a single committed append-only source identity. The
 // caller serializes Apply and keeps any settled blocks it needs for publication.
-internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity, bool localImages = true) {
+internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity, bool localImages = true,
+    bool stamp = true) {
   static readonly Encoding Utf8 = new UTF8Encoding(false, true);
   string source = "";
   int sourceOffset;
   int firstOrder;
   TranscriptMarkdownFenceCheckpoint? fence;
+  TranscriptMarkdownTableCheckpoint? table;
+  TranscriptMarkdownContainerCheckpoint? container;
+  TranscriptMarkdownHtmlCheckpoint? html;
   long revision;
   bool complete;
 
@@ -18,59 +22,117 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
 
   // A committed append may split line endings but must start/end on Unicode
   // scalar boundaries. An edited or replaced message needs a new instance.
-  internal TranscriptMarkdownTailRevision Apply(int expectedUtf8Offset, string text, bool complete = false) {
+  internal TranscriptMarkdownTailRevision Apply(int expectedUtf8Offset, string text, bool complete = false,
+      CancellationToken cancellation = default) {
     if (this.complete)
       throw new InvalidOperationException("The Markdown tail is complete.");
     if (expectedUtf8Offset != SourceUtf8Bytes)
       throw new ArgumentOutOfRangeException(nameof(expectedUtf8Offset), "Expected the next committed UTF-8 byte offset.");
     ArgumentNullException.ThrowIfNull(text);
+    cancellation.ThrowIfCancellationRequested();
     var addedBytes = Utf8.GetByteCount(text);
     var extent = checked(SourceUtf8Bytes + addedBytes);
     var input = string.Concat(source, text);
-    var data = fence is null ? MarkdownParser.ParseProjection(input, localImages)
-        : fence.Parse(input, localImages, sourceOffset, extent);
-    var dataOffset = fence is null ? sourceOffset : 0;
-    var blocks = TranscriptMarkdownFormatter.FormatData(data, identity, dataOffset, firstOrder).ToArray();
-    var formattedBytes = extent - sourceOffset + (fence?.SyntheticBytes ?? 0L);
+    var syntheticBytes = fence?.SyntheticBytes ?? table?.SyntheticBytes ?? container?.SyntheticBytes ?? html?.SyntheticBytes ?? 0;
+    var data = fence?.Parse(input, localImages, sourceOffset, extent)
+        ?? table?.Parse(input, localImages, sourceOffset, extent)
+        ?? container?.Parse(input, localImages, sourceOffset, extent)
+        ?? html?.Parse(input, sourceOffset, extent, localImages, cancellation)
+        ?? MarkdownParser.ParseProjection(input, localImages, cancellation);
+    var dataOffset = syntheticBytes == 0 ? sourceOffset : 0;
+    var blocks = TranscriptMarkdownFormatter.SliceData(data, identity, dataOffset, firstOrder, cancellation).ToArray();
+    if (stamp)
+      for (var i = 0; i < blocks.Length; i++) blocks[i] = TranscriptMarkdownFormatter.Stamp(blocks[i]);
+    var formattedBytes = extent - sourceOffset + (long)syntheticBytes;
     var count = complete ? blocks.Length : 0;
     var retained = complete ? "" : input;
-    var nextFence = fence;
     if (!complete) {
-      var candidate = fence ?? TranscriptMarkdownFenceCheckpoint.Find(input, sourceOffset, data);
-      if (candidate is not null) {
-        var closingCut = candidate.ClosingCut(input, sourceOffset, data, dataOffset);
-        if (closingCut >= 0) {
-          count = Array.FindLastIndex(blocks, candidate.IsBlock) + 1;
-          retained = input[closingCut..];
-          nextFence = null;
-        } else {
-          for (var index = blocks.Length - 1; index > 0; index--) {
-            if (!candidate.IsBlock(blocks[index]) || !TranscriptMarkdownFenceCheckpoint.TryBodyCut(
-                blocks[index], input, sourceOffset, out var cut, out var line)) continue;
-            count = index;
-            retained = input[cut..];
-            nextFence = candidate with { Line = line };
-            break;
-          }
-        }
-      }
-      if (count == 0 && fence is null) {
-        var (settledCount, cut) = TranscriptMarkdownTailCheckpoint.Find(input, sourceOffset, data, blocks);
-        if (settledCount > 0) {
-          count = settledCount;
-          retained = input[cut..];
-        }
+      var barrier = TranscriptMarkdownReferenceGate.FindBarrier(input, data, syntheticBytes == 0 ? 0 : sourceOffset);
+      var cut = FindCut(input, data, dataOffset, blocks, barrier);
+      if (cut.Count > 0) {
+        count = cut.Count;
+        retained = input[cut.Chars..];
+        (fence, table, container, html) = (cut.Fence, cut.Table, cut.Container, cut.Html);
       }
     }
     var retainedBytes = ReferenceEquals(retained, input) ? extent - sourceOffset : Utf8.GetByteCount(retained);
-    var nextOrder = checked(firstOrder + count);
     source = retained;
     sourceOffset = extent - retainedBytes;
-    fence = complete ? null : nextFence;
-    firstOrder = nextOrder;
+    firstOrder = checked(firstOrder + count);
     SourceUtf8Bytes = extent;
     this.complete = complete;
     return new(++revision, extent, complete, count == 0 ? [] : blocks[..count], count == blocks.Length ? [] : blocks[count..],
       new(addedBytes, formattedBytes, retainedBytes));
   }
+
+  Cut FindCut(string input, MarkdownRenderData data, int dataOffset, TranscriptMarkdownBlock[] blocks, int barrier) {
+    if (html is not null) return HtmlCut(html, input, data, dataOffset, blocks, barrier);
+    Cut result = default;
+    if (fence is null && table is null && container is null) {
+      var root = TranscriptMarkdownTailCheckpoint.Find(input, sourceOffset, data, blocks, barrier);
+      result = new(root.Count, root.Cut);
+      if (TranscriptMarkdownHtmlCheckpoint.Find(input, sourceOffset, data) is { } literal)
+        result = Later(result, HtmlCut(literal, input, data, dataOffset, blocks, barrier));
+    }
+    if (table is null && container is null && (fence ?? TranscriptMarkdownFenceCheckpoint.Find(input, sourceOffset, data)) is { } code)
+      result = Later(result, FenceCut(code, input, data, dataOffset, blocks, barrier));
+    if (fence is null && container is null && (table ?? TranscriptMarkdownTableCheckpoint.Find(input, sourceOffset, data)) is { } rows)
+      result = Later(result, TableCut(rows, input, data, dataOffset, blocks, barrier));
+    if (fence is null && table is null && (container ?? TranscriptMarkdownContainerCheckpoint.Find(input, sourceOffset, data)) is { } group)
+      result = Later(result, ContainerCut(group, input, data, dataOffset, blocks, barrier));
+    return result;
+  }
+
+  Cut FenceCut(TranscriptMarkdownFenceCheckpoint candidate, string input, MarkdownRenderData data, int dataOffset,
+      TranscriptMarkdownBlock[] blocks, int barrier) {
+    var closing = candidate.ClosingCut(input, sourceOffset, data, dataOffset);
+    if (closing > 0 && closing <= barrier)
+      return new(Array.FindLastIndex(blocks, candidate.IsBlock) + 1, closing);
+    for (var index = blocks.Length - 1; index > 0; index--) {
+      if (candidate.IsBlock(blocks[index]) && TranscriptMarkdownFenceCheckpoint.TryBodyCut(
+          blocks[index], input, sourceOffset, out var cut, out var line) && cut <= barrier)
+        return new(index, cut, Fence: candidate with { Line = line });
+    }
+    return default;
+  }
+
+  Cut TableCut(TranscriptMarkdownTableCheckpoint candidate, string input, MarkdownRenderData data, int dataOffset,
+      TranscriptMarkdownBlock[] blocks, int barrier) {
+    var closing = candidate.ClosingCut(input, sourceOffset, data, dataOffset);
+    if (closing > 0 && closing <= barrier)
+      return new(Array.FindLastIndex(blocks, candidate.IsBlock) + 1, closing);
+    var (count, cut, next) = candidate.FindBodyCut(input, sourceOffset, data, dataOffset, blocks);
+    return cut <= barrier ? new(count, cut, Table: next) : default;
+  }
+
+  Cut ContainerCut(TranscriptMarkdownContainerCheckpoint candidate, string input, MarkdownRenderData data, int dataOffset,
+      TranscriptMarkdownBlock[] blocks, int barrier) {
+    var closing = candidate.ClosingCut(input, sourceOffset, data, dataOffset);
+    if (closing > 0 && closing <= barrier)
+      return new(Array.FindLastIndex(blocks, candidate.IsBlock) + 1, closing);
+    for (var index = blocks.Length - 1; index > 0; index--) {
+      var next = candidate.TryCut(blocks[index], input, sourceOffset, data, dataOffset, out var cut);
+      if (next is not null && cut <= barrier)
+        return new(index, cut, Container: next);
+    }
+    return default;
+  }
+
+  Cut HtmlCut(TranscriptMarkdownHtmlCheckpoint candidate, string input, MarkdownRenderData data, int dataOffset,
+      TranscriptMarkdownBlock[] blocks, int barrier) {
+    var closing = candidate.ClosingCut(input, sourceOffset, data, dataOffset);
+    if (closing > 0 && closing <= barrier)
+      return new(Array.FindLastIndex(blocks, candidate.IsBlock) + 1, closing);
+    for (var index = blocks.Length - 1; index > 0; index--) {
+      var cut = candidate.BodyCut(blocks[index], input, sourceOffset);
+      if (cut > 0 && cut <= barrier) return new(index, cut, Html: candidate);
+    }
+    return default;
+  }
+
+  static Cut Later(Cut current, Cut candidate) => candidate.Count > 0 && candidate.Chars > current.Chars ? candidate : current;
+
+  readonly record struct Cut(int Count, int Chars, TranscriptMarkdownFenceCheckpoint? Fence = null,
+      TranscriptMarkdownTableCheckpoint? Table = null, TranscriptMarkdownContainerCheckpoint? Container = null,
+      TranscriptMarkdownHtmlCheckpoint? Html = null);
 }

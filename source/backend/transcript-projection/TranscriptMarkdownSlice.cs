@@ -30,7 +30,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   internal TranscriptMarkdownSlice(MarkdownRenderData data, int sourceOffset) {
     this.data = data;
     this.sourceOffset = sourceOffset;
-    atoms = IndexAtoms(data.Contexts);
+    atoms = IndexAtoms(data.Contexts, data.PriorContentContexts);
     writer = new(scratch);
   }
 
@@ -193,7 +193,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   // piece and order ties by parser preorder, so even empty items continue.
   static long AtomPosition(int piece, int context) => ((long)piece << 32) | (uint)context;
 
-  static AtomRange[] IndexAtoms(MarkdownRenderContext[] contexts) {
+  static AtomRange[] IndexAtoms(MarkdownRenderContext[] contexts, int[] priorContent) {
     var index = new AtomRange[contexts.Length];
     for (var id = contexts.Length - 1; id >= 0; id--) {
       var context = contexts[id];
@@ -208,6 +208,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
         last = Math.Max(last, index[child].Last);
       }
       if (last < 0) first = last = AtomPosition(context.FirstPiece, id);
+      if (priorContent.AsSpan().Contains(id)) first = -1;
       index[id] = new(first, last);
     }
     return index;

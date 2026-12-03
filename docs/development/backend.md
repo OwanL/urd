@@ -72,17 +72,19 @@ Markdown. Dispose the reader before its store. The position index supplies commi
 order and extent; cache identities alone never authorize a read. The reader warms recent
 committed changes without registering an HTTP watcher. Its versioned `*.transcript-cache.sqlite.*`
 files are disposable; they hold checked, compressed settled records, not authoritative row facts.
-An unfinished message manifest is a miss, including after restart. The cache eviction budget
-counts compressed payloads; it does not bound SQLite overhead, temporary space or obsolete
-representation versions.
+An unfinished message manifest is a miss, including after restart. The cache owns a single
+representation database plus its SQLite journal and reserves journal space within its file cap.
 
-This is not a production-qualified replacement. Online acceleration is limited to proven
-short-opener top-level code fences. Other Markdown still reparses the unresolved region, and
-first-ever formatting of a large stored message still builds a whole-message Markdig index.
-A cold build can delay other viewport reads on the same reader. Oversized inline values are
-separate bounded records; a future viewport transport must resolve these dependencies before
-reveal. The shadow reader does not establish the architecture's general streaming, transient
-memory or end-to-end latency budgets.
+Stored misses and live reads use the same settlement logic over bounded storage reads.
+Checkpoints preserve proven closed roots and certain open container ranges. If a stored
+parse cannot keep its unsettled source within 64 KiB, it falls back to the whole-message
+oracle rather than changing the render. This is a checkpoint attempt limit, not a scratch
+memory limit. Live source can still grow for unresolved references, tight lists, giant
+paragraphs and unsupported nested constructs. Where later input can change settled layout,
+bounded settlement needs an atomic way to replace affected ranges or their shared layout
+state. The cold fallback and live paths are not qualified against the general streaming,
+transient memory or end-to-end latency budgets. Oversized inline values remain separate
+bounded records that must resolve before reveal.
 
 ## Prerequisite and commands
 

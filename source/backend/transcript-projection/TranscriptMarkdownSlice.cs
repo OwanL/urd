@@ -107,7 +107,9 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
       var value = metadata.Value with { Context = local };
       if (!Reserve(value, TranscriptMarkdownJson.Default.TranscriptMarkdownValue)) return -1;
       values.Add(value);
-      if (metadata.FragmentCount > 0) dependencies.Add(metadata);
+      // Resumed fence metadata still references the original value records.
+      if (metadata.FragmentCount > 0 && (original.Kind != MarkdownElementKind.Code
+          || !data.PriorContentContexts.AsSpan().Contains(id))) dependencies.Add(metadata);
     }
     return local;
   }

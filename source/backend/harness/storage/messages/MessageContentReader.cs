@@ -116,10 +116,16 @@ internal sealed class MessageContentReader {
     if (!exists)
       return false;
     var metadata = ReadMetadata(transaction, key.SessionId, message);
-    return metadata.FirstChunkIndex == key.Facts.From.SegmentIndex
-        && metadata.EndChunkIndex == key.Facts.AvailableThrough.SegmentIndex
-        && metadata.IsClosed == key.Facts.IsClosed && metadata.FinalOutputCommitted == key.Facts.FinalOutputCommitted
-        && (captured is null || (metadata.RequestId == captured.RequestId && metadata.SubmissionId == captured.SubmissionId));
+    if (metadata.FirstChunkIndex != key.Facts.From.SegmentIndex
+        || (captured is not null && (metadata.RequestId != captured.RequestId || metadata.SubmissionId != captured.SubmissionId)))
+      return false;
+    long end = key.Facts.AvailableThrough.SegmentIndex;
+    // Chunks are immutable. An explicitly provisional view can cover an open
+    // prefix across appends, never across closure or replacement of this row.
+    if (key.AllowAppend && !key.Facts.IsClosed)
+      return !metadata.IsClosed && metadata.EndChunkIndex >= end;
+    return metadata.EndChunkIndex == end && metadata.IsClosed == key.Facts.IsClosed
+        && metadata.FinalOutputCommitted == key.Facts.FinalOutputCommitted;
   }
 
   private static void ValidateSourceMetadata(MessageContentExtent extent, MessageMetadata metadata) {

@@ -4,8 +4,10 @@ using System.Text;
 namespace Urd.Core.MarkdownRendering;
 
 internal sealed record MarkdownImageTarget(string Key, string Destination) {
+  internal const int MaximumDestinationLength = 4096;
+
   internal static MarkdownImageTarget? FromDestination(string? destination) {
-    if (destination is not { Length: > 0 and <= 4096 }
+    if (destination is not { Length: > 0 and <= MaximumDestinationLength }
         || destination.Any(char.IsControl) || destination.Contains('#') || destination.Contains('?'))
       return null;
 

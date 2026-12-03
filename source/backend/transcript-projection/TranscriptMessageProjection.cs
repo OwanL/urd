@@ -190,21 +190,24 @@ internal sealed class TranscriptMessageProjection : IDisposable {
   }
 
   internal static TranscriptMessagePage? ReadSettled(TranscriptCache? cache, TranscriptCacheSource source, TranscriptMarkdownIdentity identity,
-      TranscriptSourceAnchor? anchor, int limit) {
+      TranscriptSourceAnchor? anchor, int limit) => ReadCachedPage(cache, source, identity, Offset(anchor), limit);
+
+  internal static TranscriptMessagePage? ReadCachedPage(TranscriptCache? cache, TranscriptCacheSource source,
+      TranscriptMarkdownIdentity identity, int? offset, int limit, bool selfContained = false) {
     if (cache is null || TryCache(() => cache.Find(source)) is not { } token)
       return null;
-    int? offset = Offset(anchor);
     int? total = TryCache(() => cache.TotalLayoutBlocks(token));
     if (total == 0)
       return new([], false, false);
     if (total > 0) {
       var records = TryCache(() => cache.ReadLayout(token, offset, limit + 1));
       if (records is { Count: > 0 } && Covers(records, total.Value, limit + 1, fromTail: offset is null)
-          && TryCache(() => cache.ReadLayouts(token, records[0].Order, records[^1].Order + 1)) is { } layouts
+          && (selfContained ? [] : TryCache(() => cache.ReadLayouts(token, records[0].Order, records[^1].Order + 1))) is { } layouts
           && TryCache(() => Decode(records, layouts, identity)) is { } blocks) {
         bool tail = offset is null;
         var selected = (tail ? blocks.TakeLast(limit) : blocks.Take(limit)).ToArray();
-        return new(selected, selected[0].LayoutOrder > 0, selected[^1].LayoutOrder < total.Value - 1, new(cache, token));
+        return new(selected, selected[0].LayoutOrder > 0, selected[^1].LayoutOrder < total.Value - 1,
+            selfContained ? null : new(cache, token));
       }
     }
     return null;
@@ -301,7 +304,7 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     }, background: false, cancellation);
   }
 
-  private static int? Offset(TranscriptSourceAnchor? anchor) {
+  internal static int? Offset(TranscriptSourceAnchor? anchor) {
     if (anchor is null)
       return null;
     return anchor.Before && anchor.Utf8Offset > 0 ? anchor.Utf8Offset - 1 : anchor.Utf8Offset;

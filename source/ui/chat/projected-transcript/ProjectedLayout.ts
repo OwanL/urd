@@ -31,7 +31,7 @@ export interface Destination {
 
 export function projectedItems(window: ProjectedTranscriptWindow): readonly ProjectedItem[] {
   const rows = new Map(window.rows.map((row) => [row.entryOrder, row]));
-  const blocks = window.blocks.filter((block) => block.kind !== "markdownValue");
+  const { blocks } = window;
   return blocks.flatMap((block, index) => {
     const row = rows.get(block.entryOrder);
     if (!row) return [];

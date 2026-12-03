@@ -374,6 +374,66 @@ void test(
   },
 );
 
+void test(
+  "projected first reveal waits for exact native Markdown attributes",
+  options,
+  async (t) => {
+    const host = await startProjectedTranscriptHost(t);
+    const previous = await host.create();
+    const target = await host.create();
+    const href = `https://example.test/${"x".repeat(3100)}`;
+    const title = `Exact title ${"é".repeat(3100)}`;
+    const language = `fixture-${"l".repeat(3100)}`;
+    await waitForRun(
+      host.client,
+      previous,
+      await host.run(previous, "Previous chat", { text: "Previous coherent view" }),
+    );
+    await waitForRun(
+      host.client,
+      target,
+      await host.run(target, "Read exact metadata", {
+        text: `[Exact link](${href} "${title}")\n\n\`\`\`${language}\nexact fence\n\`\`\``,
+      }),
+    );
+
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await host.browserPage(
+      await browser.newContext({ reducedMotion: "reduce" }),
+      previous,
+    );
+    await visibleTranscriptText(page, "Previous coherent view");
+    const composer = page.getByRole("textbox", { name: "Message" });
+    await composer.fill("Previous draft");
+    const supportPath = /\/api\/events\/[^/]+\/transcript\/[^/]+\/support\/[^/]+$/u;
+    const gate = deferred();
+    await page.route(supportPath, async (route) => {
+      await gate.promise;
+      await route.continue();
+    });
+    const link = page.locator(projectedPort).getByRole("link", { name: "Exact link" });
+    try {
+      await Promise.all([page.waitForRequest(supportPath), tab(page, target).click()]);
+      await visibleTranscriptText(page, "Previous coherent view");
+      assert.equal(await tab(page, previous).getAttribute("aria-selected"), "true");
+      assert.equal(await composer.inputValue(), "Previous draft");
+      assert.equal(await link.count(), 0);
+      assert.equal(await page.locator("[data-projected-staging] a[href]").count(), 0);
+    } finally {
+      gate.resolve();
+    }
+    await link.waitFor();
+    assert.equal(await link.getAttribute("href"), href);
+    assert.equal(await link.getAttribute("title"), title);
+    assert.equal(
+      await page.locator(`${projectedPort} code`).getAttribute("data-language"),
+      language,
+    );
+    assert.equal(await tab(page, target).getAttribute("aria-selected"), "true");
+  },
+);
+
 void test("projected work disclosure expands and collapses in place", options, async (t) => {
   const host = await startProjectedTranscriptHost(t);
   const session = await host.create();

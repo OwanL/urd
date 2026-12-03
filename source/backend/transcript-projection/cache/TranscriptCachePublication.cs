@@ -17,7 +17,10 @@ internal sealed class TranscriptCachePublication(TranscriptCache cache, Transcri
     if (failed)
       return;
     pending.Add(new(block.Id, block.Order, block.Source.Start, block.Source.End, block.ContentStamp, body,
-        Anchorable: block.Kind == TranscriptMarkdownBlockKind.Markdown));
+        Anchorable: block.Kind == TranscriptMarkdownBlockKind.Markdown,
+        SupportKeys: block.Kind == TranscriptMarkdownBlockKind.Value
+            ? block.Values.Where(value => value.Key is not null).Select(value => TranscriptSupportKey.From(block.Identity, value)).Distinct().ToArray()
+            : null));
     count++;
     worstCaseCompressedBytes += BrotliEncoder.GetMaxCompressedLength(body.Length);
     if (worstCaseCompressedBytes >= PackTarget)

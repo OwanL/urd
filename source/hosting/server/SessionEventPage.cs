@@ -140,6 +140,16 @@ internal sealed class SessionEventPage : IDisposable {
     }
   }
 
+  internal TranscriptSupportRead OpenTranscriptSupport(Guid request, Guid id) {
+    TranscriptSyncPublisher.Watch? watch;
+    lock (gate) {
+      watch = transcript;
+      if (disposed || queue.IsClosed || watch is null || watch.Request.RequestId != request)
+        return new(null, TranscriptSupportFailure.Missing, Guid.Empty);
+    }
+    return transcriptPublisher!.OpenSupport(watch, id);
+  }
+
   internal Task<SessionSseRead> ReadNextAsync(CancellationToken cancellation) =>
       queue.ReadNextAsync(HeartbeatInterval, cancellation);
 

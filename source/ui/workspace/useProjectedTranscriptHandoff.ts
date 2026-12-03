@@ -12,6 +12,7 @@ export function useProjectedTranscriptHandoff(
   selected: string | null,
   open: readonly string[],
   stream: string | null,
+  paused: boolean,
 ) {
   const [applied, setApplied] = useState<string | null>(null);
   const wanted = useRef(selected);
@@ -20,8 +21,8 @@ export function useProjectedTranscriptHandoff(
     !sync || !selected ? selected : applied && open.includes(applied) ? applied : null;
   const staging = sync && selected !== visible ? selected : null;
   useLayoutEffect(() => {
-    sync?.select(selected, stream, visible);
-  }, [sync, selected, stream, visible]);
+    sync?.select(selected, stream, visible, paused);
+  }, [sync, selected, stream, visible, paused]);
   useLayoutEffect(() => () => sync?.select(null, null), [sync]);
   useLayoutEffect(() => {
     if (!sync || !visible) return;

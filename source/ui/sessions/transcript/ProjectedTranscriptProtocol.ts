@@ -39,7 +39,7 @@ export interface ProjectedTranscriptMarkdown {
   readonly representationVersion: number;
   readonly identity: { entryId: string; messageId: string; entryOrder: number };
   readonly order: number;
-  readonly kind: "markdown" | "value";
+  readonly kind: "markdown";
   readonly source: MarkdownSourceRange;
   readonly contentStamp: string;
   readonly geometry: { textUtf8Bytes: number; lineBreaks: number };
@@ -74,8 +74,6 @@ export interface ProjectedMarkdownValue {
   readonly text: string;
   readonly source: MarkdownSourceRange;
   readonly key?: string | null;
-  readonly part?: number;
-  readonly continued?: boolean;
 }
 
 export interface ProjectedTranscriptBlock {
@@ -83,7 +81,6 @@ export interface ProjectedTranscriptBlock {
   readonly entryOrder: number;
   readonly kind:
     | "markdown"
-    | "markdownValue"
     | "user"
     | "text"
     | "tool"
@@ -141,6 +138,7 @@ interface ProjectedWindowPart extends ProjectedWindowMetadata {
 
 export interface ProjectedTranscriptWindow extends ProjectedWindowMetadata {
   readonly blocks: readonly ProjectedTranscriptBlock[];
+  readonly supportValues: ReadonlyMap<string, string>;
   readonly openWork?: ReadonlySet<string>;
   readonly anchor: ProjectedTranscriptAnchor | null;
   readonly beforeCursor: string | null;
@@ -154,7 +152,7 @@ export interface ProjectedTranscriptCursor {
 }
 
 export interface ProjectedTranscriptWatch {
-  readonly version: 2;
+  readonly version: 3;
   readonly session: string;
   readonly requestId: string;
   readonly target: ProjectedTranscriptTarget;
@@ -186,6 +184,11 @@ export interface ProjectedTranscriptRebuild {
   readonly retryable: boolean;
 }
 
+export interface ProjectedTranscriptSupportManifest {
+  readonly id: string;
+  readonly byteLength: number;
+}
+
 export interface ProjectedTranscriptFrame extends ProjectedTranscriptCursor {
   readonly session: string;
   readonly requestId: string;
@@ -197,6 +200,7 @@ export interface ProjectedTranscriptFrame extends ProjectedTranscriptCursor {
   readonly partIndex?: number;
   readonly partCount?: number;
   readonly window?: ProjectedWindowPart | null;
+  readonly support?: ProjectedTranscriptSupportManifest;
   readonly replaceRange?: { readonly start: number; readonly deleteCount: number };
   readonly snapshot?: SessionSnapshot | null;
   readonly snapshotVersion?: number;

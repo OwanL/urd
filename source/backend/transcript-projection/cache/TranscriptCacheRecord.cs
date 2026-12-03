@@ -4,6 +4,6 @@ namespace Urd.Core.TranscriptProjection.Cache;
 internal sealed record TranscriptCacheSource(Guid SessionId, Guid EntryId, string Identity);
 
 internal sealed record TranscriptCacheRecord(
-    string BlockId, int Order, int SourceStart, int SourceEnd, string ContentStamp, byte[] Body, bool Anchorable = true);
+    string BlockId, int Order, int SourceStart, int SourceEnd, string ContentStamp, byte[] Body, bool Anchorable = true, int? LayoutOrder = null, IReadOnlyList<TranscriptSupportKey>? SupportKeys = null);
 
 internal sealed record TranscriptCacheToken(TranscriptCacheSource Source, long Generation);

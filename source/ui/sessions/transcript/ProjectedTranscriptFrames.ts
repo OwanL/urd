@@ -7,11 +7,19 @@ import {
   type ProjectedTranscriptWindow,
 } from "./ProjectedTranscriptProtocol.ts";
 import type { ToolDraft } from "../SessionEvents.ts";
+import { InvalidTranscriptSupport, validateSupportManifest } from "./ProjectedTranscriptSupport.ts";
 
 // One viewport may span bounded SSE frames. No partial batches are visible or resumable.
 const maxParts = 16;
-const maxFrameCharacters = 48 * 1024;
+export const maxTranscriptFrameCharacters = 48 * 1024;
 const maxBlocks = 96;
+
+export interface ProjectedTranscriptLayout extends Omit<
+  ProjectedTranscriptWindow,
+  "supportValues"
+> {
+  readonly blocks: readonly ProjectedTranscriptBlockBody[];
+}
 
 export interface ProjectedTranscriptResolvedWindow extends ProjectedTranscriptWindow {
   readonly blocks: readonly ProjectedTranscriptBlockBody[];
@@ -19,7 +27,7 @@ export interface ProjectedTranscriptResolvedWindow extends ProjectedTranscriptWi
 
 export interface ProjectedTranscriptBatch {
   readonly frame: ProjectedTranscriptFrame;
-  readonly window: ProjectedTranscriptResolvedWindow | null;
+  readonly window: ProjectedTranscriptLayout | null;
   readonly bytes: number;
 }
 
@@ -33,6 +41,10 @@ export class ProjectedTranscriptFrames {
   private bytes = 0;
   private readonly blockBytes = new WeakMap<ProjectedTranscriptBlockBody, number>();
 
+  get retainedBytes(): number {
+    return this.bytes;
+  }
+
   clear(): void {
     this.parts = [];
     this.bytes = 0;
@@ -45,11 +57,21 @@ export class ProjectedTranscriptFrames {
     previous: ProjectedTranscriptResolvedWindow | null,
     pins: BlockPin | null,
   ): ProjectedTranscriptBatch | null {
+    if (frame.support !== undefined) {
+      if (!frame.window) throw new InvalidTranscriptSupport();
+      validateSupportManifest(frame.support);
+    }
     const index = frame.partIndex ?? 0;
     const count = frame.partCount ?? 1;
     const first = this.parts[0];
     if (
-      characters > maxFrameCharacters ||
+      first &&
+      (first.support?.id !== frame.support?.id ||
+        first.support?.byteLength !== frame.support?.byteLength)
+    )
+      throw new InvalidTranscriptSupport();
+    if (
+      characters > maxTranscriptFrameCharacters ||
       !isCounter(index) ||
       !isCounter(count) ||
       count < 1 ||
@@ -89,7 +111,7 @@ export class ProjectedTranscriptFrames {
     snapshot: boolean,
     previous: ProjectedTranscriptResolvedWindow | null,
     pins: BlockPin | null,
-  ): ProjectedTranscriptResolvedWindow | null {
+  ): ProjectedTranscriptLayout | null {
     const base = frame.window;
     const range = frame.replaceRange;
     if (!base) {
@@ -149,7 +171,8 @@ export class ProjectedTranscriptFrames {
         if (!validVersion(block))
           throw new InvalidTranscriptBlockReference("Invalid transcript block version.");
         if ("kind" in block) {
-          if (!isCounter(block.entryOrder)) throw new Error("Invalid transcript block order.");
+          if (!isCounter(block.entryOrder) || !isLayoutBlock(block))
+            throw new Error("Invalid transcript layout block.");
           inserted.push(block);
         } else {
           const retained = reusable?.get(block.id);
@@ -223,6 +246,29 @@ function validVersion(block: ProjectedTranscriptBlockVersion): boolean {
     block.contentStamp.length > 0 &&
     block.contentStamp.length <= 160
   );
+}
+
+function isLayoutBlock(block: ProjectedTranscriptBlockBody): boolean {
+  switch (block.kind) {
+    case "markdown": {
+      const markdown = block.markdown;
+      return (
+        markdown?.kind === "markdown" &&
+        Array.isArray(markdown.contexts) &&
+        Array.isArray(markdown.text) &&
+        Array.isArray(markdown.values)
+      );
+    }
+    case "user":
+    case "text":
+    case "tool":
+    case "toolCompletion":
+    case "compaction":
+    case "workedFor":
+      return block.markdown == null;
+    default:
+      return false;
+  }
 }
 
 // Control facts normally live in part zero; repeated input IDs must be identical.

@@ -72,6 +72,7 @@ function windowFor(items: readonly ProjectedItem[]): ProjectedTranscriptWindow {
     },
     formatterVersion: 2,
     blocks: items.map(({ block }) => block),
+    supportValues: new Map(),
     rows: [row],
     hasBefore: true,
     hasAfter: false,
@@ -169,16 +170,12 @@ void test("projected continuations are suppressed only when their matching edito
   );
 });
 
-void test("metadata-only value blocks never create visible rows", () => {
+void test("separate support cannot displace the first host or create layout rows", () => {
   const items = [item(0, 20), item(20, 40)];
   const window = windowFor(items);
-  const valueBlock = { ...items[0]!.block, id: "value", kind: "markdownValue" } as const;
-  assert.deepEqual(
-    projectedItems({ ...window, blocks: [valueBlock, ...window.blocks] }).map(
-      ({ block }) => block.id,
-    ),
-    ["block-0", "block-20"],
-  );
+  const withSupport = { ...window, supportValues: new Map([["key", "value"]]) };
+  assert.deepEqual(projectedItems(withSupport), projectedItems(window));
+  assert.equal(projectedItems(withSupport)[0]?.first, true);
 });
 
 void test("UTF-8 offsets round down to Unicode scalar boundaries for DOM ranges", () => {

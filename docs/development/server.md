@@ -428,7 +428,7 @@ browser rereads saved IDs and shared layout. The existing local API marker and g
 
 The browser opts in with `?transcript=projected`. It can include a `transcript` watch in its
 normal event registration for one of its `watched` sessions, then replace the watch with
-`POST /api/events/{streamId}/transcript`. A JSON `null` clears the watch. A version 2 watch
+`POST /api/events/{streamId}/transcript`. A JSON `null` clears the watch. A version 3 watch
 specifies `session`, a fresh `requestId`, and a `target`: `tail`, a source `anchor`, a `fraction`,
 or `before` / `after` with a server-issued neighbor cursor. A tail watch may supply its last
 applied `resume` cursor on reconnect. Other watches can advertise up to 96 unique exact
@@ -451,9 +451,25 @@ position metadata apply atomically with the splice. A delta without a window car
 control state: session snapshot when needed, question and snapshot versions, drafts, summary
 metrics, and placed input IDs.
 
-The browser validates and resolves all multipart records before applying any of them. Frames
-identify the watch, epoch, history revision and sequence; a replacement requires the immediately
-preceding same-epoch and same-revision sequence, even if that window has not yet been laid out.
+Only layout blocks count toward board ranks, coverage and neighbors. The final board's keyed
+Markdown fields may refer to typed support stored separately from the layout. The projector
+verifies each owner, field, source span, contiguous parts and content digest against the same
+source generation before the server publishes a viewport. The optional top-level
+`support: {id, byteLength}` identifies its exact closure, not an additional board range. A
+viewer that already verified all required digests can reuse those strings. Otherwise it reads
+`GET /api/events/{streamId}/transcript/{requestId}/support/{id}` on the active watch using the
+ordinary browser marker. The no-store response body is exactly `byteLength` bytes. It concatenates
+binary records in digest order: 64 uppercase ASCII SHA-256 hex characters, a four-byte big-endian
+UTF-8 length and the exact UTF-8 bytes. It is bounded to
+256 digests and 2 MiB of value bytes, excluding the fixed 68-byte record headers. It is streamed
+separately; replay and subscriber queues carry only the descriptor. A replaced registration
+cannot use an earlier registration's grant. An expired grant, missing or corrupt support, or
+proven retraction cannot complete the requested board.
+
+The browser validates and resolves all multipart records and typed support before applying any
+of them. Frames identify the watch, epoch, history revision and sequence; a replacement requires
+the immediately preceding same-epoch and same-revision sequence, even if that window has not yet
+been laid out.
 An invalid reference triggers a new watch without advertising or resuming the invalid baseline.
 A `transcriptHeartbeat` reports the reconciled cursor; a `transcriptReset` requires a new watch
 rather than applying across a gap. An unavailable explicit seek is not reported as a successful
@@ -468,6 +484,16 @@ allowed. An explicit Retry registers the same destination with a fresh request I
 `retryExact: true`. Ordinary watches, reconnect and reconciliation do not repeat a failed
 attempt for unchanged source. Completion wakes outstanding watches even if no further
 source writes arrive. Only a ready, authorized window can apply a pending seek.
+
+`supportUnavailable` means required metadata could not be certified or obtained;
+`supportBudgetExceeded` means the exact viewport cannot fit the opt-in projection's materialization
+budget and is not retryable for the same target and source. In addition to transport bytes,
+the viewport admits at most 1,310,720 UTF-16 code units of external values weighted by their
+uses in the resulting layout. Native link, title and
+language attributes take entire strings; a single streamed or deduplicated value can still make
+many such attributes. An over-budget board does not shorten values, show incomplete rows, or
+advance coverage. Keep the previous coherent board if still authorized; no default or legacy
+fallback policy changes.
 
 A browser can advertise up to two `retainedBoards` (session, history revision and up to 96
 unique source ordinals each) for boards it may keep displaying during the handoff. These

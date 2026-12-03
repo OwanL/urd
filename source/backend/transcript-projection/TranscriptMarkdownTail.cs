@@ -6,10 +6,10 @@ namespace Urd.Core.TranscriptProjection;
 // One instance consumes a single committed append-only source identity. The
 // caller serializes Apply and keeps any settled blocks it needs for publication.
 internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity, bool localImages = true,
-    bool stamp = true, bool deferUnprovedSettlement = false) {
+    bool stamp = true, bool deferUnprovedSettlement = false, TranscriptSupportCapture? capture = null) {
   internal const int MaximumRetainedSourceBytes = 64 * 1024;
   static readonly Encoding Utf8 = new UTF8Encoding(false, true);
-  readonly TranscriptMarkdownReferences references = new(identity, localImages, stamp, deferUnprovedSettlement);
+  readonly TranscriptMarkdownReferences references = new(identity, localImages, stamp, deferUnprovedSettlement, capture);
   string source = "";
   int sourceOffset;
   int firstOrder;
@@ -238,7 +238,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
   }
 
   IEnumerable<TranscriptMarkdownBlock> Slice(MarkdownRenderData data, int offset, int order, CancellationToken cancellation) =>
-      TranscriptMarkdownFormatter.SliceData(data, identity, offset, order, cancellation)
+      TranscriptMarkdownFormatter.SliceData(data, identity, offset, order, capture, cancellation)
         .Select(block => stamp ? TranscriptMarkdownFormatter.Stamp(block) : block);
 
   TranscriptMarkdownListLayout? ObserveListLayout(MarkdownRenderData data, int dataOffset) {

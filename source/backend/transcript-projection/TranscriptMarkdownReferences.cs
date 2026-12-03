@@ -4,7 +4,7 @@ namespace Urd.Core.TranscriptProjection;
 
 // The append-only index retains labels and committed source ranges, never the
 // text of a settled root. Unsupported shapes stay behind the reference gate.
-internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity identity, bool localImages, bool stamp, bool bounded) {
+internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity identity, bool localImages, bool stamp, bool bounded, TranscriptSupportCapture? capture) {
   const int ReplayBudget = 8 * 1024;
   const int MetadataBudget = 1024 * 1024;
   const int RepairBudget = 64 * 1024;
@@ -86,7 +86,7 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
     formattedBytes += through - from;
     var data = MarkdownParser.ParseProjection(input, localImages, effective, cancellation);
     var ranges = data.References?.Roots.ToLookup(root => root.Source.Start);
-    using var blocks = TranscriptMarkdownFormatter.SliceData(data, identity, from, 0, cancellation).GetEnumerator();
+    using var blocks = TranscriptMarkdownFormatter.SliceData(data, identity, from, 0, capture, cancellation).GetEnumerator();
     bool hasBlock = blocks.MoveNext();
     foreach (var root in run) {
       var replacement = new List<TranscriptMarkdownBlock>();
@@ -96,7 +96,11 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
         hasBlock = blocks.MoveNext();
       }
       if (replacement.Count == 0) throw new TranscriptSettlementRebuildException();
-      repairs.Add(new(root.FirstOrder, root.Count, replacement));
+      repairs.Add(new(root.FirstOrder, root.Count, replacement, root.LayoutOffsets));
+      long priorCost = root.RetainedCost;
+      root.LayoutOffsets = FindLayoutOffsets(replacement);
+      dependencyCost += root.RetainedCost - priorCost;
+      CheckBudget(committedCost + mutableCost + dependencyCost);
       root.Count = replacement.Count;
       if (ranges is not null)
         foreach (var range in ranges[root.Source.Start - from]) IndexLabels(root, range.Labels);
@@ -123,7 +127,7 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
       foreach (var root in dependents.Roots) {
         dependencyCost -= EdgeCost;
         if (--root.UnresolvedLabels == 0) {
-          dependencyCost -= RootCost;
+          dependencyCost -= root.RetainedCost;
           roots.Remove(root.Source.Start);
         }
       }
@@ -137,12 +141,20 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
       if (blocks[first].ReferenceRoot is not int origin || !ranges.TryGetValue(origin - offset, out var syntax)) continue;
       while (index < blocks.Length && blocks[index].ReferenceRoot == origin) index++;
       if (syntax.Source.End > throughBytes) throw new TranscriptSettlementRebuildException();
-      Track(syntax, offset, blocks[first].Order, index - first);
+      var group = blocks[first..index];
+      var layoutOffsets = new List<int>();
+      for (int at = 0; at < group.Length; at++)
+        if (group[at].Kind == TranscriptMarkdownBlockKind.Markdown) layoutOffsets.Add(at);
+      Track(syntax, offset, blocks[first].Order, index - first, layoutOffsets.ToArray());
     }
   }
 
-  void Track(MarkdownReferenceRoot syntax, int offset, int firstOrder, int count) {
-    var root = new Root(new(offset + syntax.Source.Start, offset + syntax.Source.End), firstOrder, count);
+  static int[] FindLayoutOffsets(List<TranscriptMarkdownBlock> blocks) => blocks
+      .Where(block => block.Kind == TranscriptMarkdownBlockKind.Markdown)
+      .Select(block => block.Order - blocks[0].Order).ToArray();
+
+  void Track(MarkdownReferenceRoot syntax, int offset, int firstOrder, int count, int[] layoutOffsets) {
+    var root = new Root(new(offset + syntax.Source.Start, offset + syntax.Source.End), firstOrder, count, layoutOffsets);
     IndexLabels(root, syntax.Labels);
     if (root.UnresolvedLabels != 0) roots.Add(root.Source.Start, root);
   }
@@ -157,7 +169,7 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
         byLabel.Add(label, dependents);
       }
       if (dependents.Roots.Add(root)) {
-        dependencyCost += EdgeCost + (root.UnresolvedLabels == 0 ? RootCost : 0);
+        dependencyCost += EdgeCost + (root.UnresolvedLabels == 0 ? root.RetainedCost : 0);
         CheckBudget(committedCost + mutableCost + dependencyCost);
         root.UnresolvedLabels++;
       }
@@ -201,10 +213,12 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
     internal HashSet<Root> Roots { get; } = [];
   }
 
-  sealed class Root(MarkdownSourceRange source, int firstOrder, int count) {
+  sealed class Root(MarkdownSourceRange source, int firstOrder, int count, int[] layoutOffsets) {
     internal MarkdownSourceRange Source { get; } = source;
     internal int FirstOrder { get; set; } = firstOrder;
     internal int Count { get; set; } = count;
+    internal int[] LayoutOffsets { get; set; } = layoutOffsets;
+    internal long RetainedCost => RootCost + LayoutOffsets.LongLength * sizeof(int);
     internal int UnresolvedLabels { get; set; }
   }
 }

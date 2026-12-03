@@ -42,7 +42,6 @@ import {
   type Direction,
   type ProjectedItem,
 } from "./ProjectedLayout.ts";
-import { projectedMarkdownValues } from "./ProjectedMarkdownModel.ts";
 import { anchorPoint, captureReadingPoint } from "./ProjectedSourceGeometry.ts";
 import { ProjectedTail } from "./ProjectedTail.tsx";
 import "../transcript/transcript.css";
@@ -73,7 +72,6 @@ export interface ProjectedTranscriptProps {
 interface Segment {
   readonly window: ProjectedTranscriptWindow;
   readonly items: readonly ProjectedItem[];
-  readonly values: ReturnType<typeof projectedMarkdownValues>;
 }
 
 interface Surface {
@@ -146,7 +144,6 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       window && {
         window,
         items: projectedItems(window),
-        values: projectedMarkdownValues(window.blocks),
       },
     [window],
   );
@@ -622,7 +619,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
                   >
                     <ProjectedBlockContent
                       {...item}
-                      values={content.values}
+                      values={content.window.supportValues}
                       client={client}
                       sessionId={sessionId}
                       root={rowActive ? scroll : null}

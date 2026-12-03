@@ -139,6 +139,7 @@ function renderProjectedMarkdown({
       case "image": {
         const indexes = pieces.get(id) ?? [];
         const alt = indexes.map((index) => markdown.text[index]!.text).join("");
+        const key = value(id, "imageKey");
         let parent = c.parent ?? 0;
         let canOpen = true;
         while (parent) {
@@ -150,11 +151,7 @@ function renderProjectedMarkdown({
             <span className="projected-markdown-image-alt" aria-hidden="true">
               {indexes.map(pieceNode)}
             </span>
-            {renderImage(
-              isMarkdownImageKey(value(id, "imageKey")) ? value(id, "imageKey") : undefined,
-              alt,
-              canOpen,
-            )}
+            {renderImage(isMarkdownImageKey(key) ? key : undefined, alt, canOpen)}
           </span>
         );
       }

@@ -68,7 +68,9 @@ public sealed class TranscriptExactPublicationTests {
     var blocks = ready.Window.Blocks.Select(block => block.Markdown).OfType<TranscriptMarkdownBlock>()
         .Where(block => block.Identity.MessageId == reply.Anchor.Entry.EntryId).ToArray();
     Assert.NotEmpty(blocks);
-    var oracle = TranscriptMarkdownFormatter.Format(reply.Source, blocks[0].Identity).ToArray();
+    var oracle = TranscriptMarkdownFormatter.Format(reply.Source, blocks[0].Identity)
+        .Where(block => block.Kind == TranscriptMarkdownBlockKind.Markdown)
+        .Select((block, index) => block with { Order = index }).ToArray();
     Assert.All(blocks, block => Assert.Equal(TranscriptMarkdownFormatter.Encode(oracle[block.Order]),
         TranscriptMarkdownFormatter.Encode(block)));
   }

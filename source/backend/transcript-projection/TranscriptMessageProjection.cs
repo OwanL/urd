@@ -16,6 +16,7 @@ internal sealed class TranscriptMessageProjection : IDisposable {
   private readonly TranscriptFormatScheduler formats;
   private readonly TranscriptExactProjection exact;
   private readonly Action<Guid, bool, CancellationToken>? beforeFormatting;
+  private long supportReplayId;
   private readonly Lock liveGate = new();
   private readonly Dictionary<long, TranscriptOpenMessage> open = new();
   private readonly LinkedList<(TranscriptFormatRequest Request, Guid SessionId, TranscriptMessagePage Page, int Bytes)> recent = new();
@@ -63,7 +64,10 @@ internal sealed class TranscriptMessageProjection : IDisposable {
         return new(cached, ExactKey: key);
       if (knownOnly && !exact.Queue.Knows(key))
         return null;
-      return new(null, exact.Queue.Request(key, background, retryExact, observed, cacheBusy: busy));
+      var result = exact.Queue.Request(key, background, retryExact, observed, cacheBusy: busy);
+      if (busy && !background && result is TranscriptWindowResult.Deferred)
+        exact.WakeWhenReadable();
+      return new(null, result);
     }
   }
 
@@ -87,13 +91,17 @@ internal sealed class TranscriptMessageProjection : IDisposable {
       TranscriptCacheSource source, TranscriptFormatRequest request, CancellationToken cancellation) {
     MessageContentExtent extent = content.CaptureSourceExtent(sessionId, facts.From.Message, facts);
     bool localImages = facts.From.Message.Role == MessageRole.Assistant;
-    var window = TranscriptMarkdownFormatter.TryReadStored(TranscriptSourceAppend.Read(content, extent, cancellation),
-        identity, request.Offset, request.Limit, localImages, cancellation, deferUnprovedSettlement: true)
-        ?? throw new TranscriptSettlementRebuildException();
+    var window = new MessageWindowBuilder(request.Offset, request.Limit, layoutOnly: true);
+    if (!TranscriptMarkdownFormatter.TrySettle(TranscriptSourceAppend.Read(content, extent, cancellation), identity,
+        localImages, block => window.Add(new(block, 0)), window.Apply, cancellation, window.CanStopAt,
+        update => window.BeginRevision(update), deferUnprovedSettlement: true, capture: TranscriptSupportCapture.Retain)
+        || window.HasReferenceGap)
+      throw new TranscriptSettlementRebuildException();
     content.ValidateSourceExtent(extent);
     cancellation.ThrowIfCancellationRequested();
-    var page = new TranscriptMessagePage(window.Blocks.Select(block => new TranscriptMessageBlock(block,
-        TranscriptMarkdownFormatter.Encode(block).Length)).ToArray(), window.HasBefore, window.HasAfter);
+    var page = window.Finish();
+    page = page with { Blocks = page.Blocks.Select(item => TranscriptMessageBlock.Encode(item.Block)
+        with { LayoutOrder = item.LayoutOrder }).ToArray() };
     Remember(request, sessionId, page);
     if (cache is not null) {
       var complete = request with { Offset = null, Limit = 1, CompleteCache = true };
@@ -125,7 +133,8 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     var token = cache is null ? null : TryCache(() => cache.Open(source));
     if (token is null)
       return new([], false, false);
-    if (FindRecent(request) is not { HasBefore: false, HasAfter: false } complete)
+    if (FindRecent(request) is not { HasBefore: false, HasAfter: false } complete
+        || complete.Blocks.Any(item => item.Block.Values.Any(value => value.Key is not null)))
       return Build(sessionId, facts, identity, null, 1, token, cancellation);
 
     MessageContentExtent extent = content.CaptureSourceExtent(sessionId, facts.From.Message, facts);
@@ -185,15 +194,18 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     if (cache is null || TryCache(() => cache.Find(source)) is not { } token)
       return null;
     int? offset = Offset(anchor);
-    int? total = TryCache(() => cache.TotalBlocks(token));
+    int? total = TryCache(() => cache.TotalLayoutBlocks(token));
     if (total == 0)
       return new([], false, false);
     if (total > 0) {
-      var records = TryCache(() => cache.Read(token, offset, limit + 1));
+      var records = TryCache(() => cache.ReadLayout(token, offset, limit + 1));
       if (records is { Count: > 0 } && Covers(records, total.Value, limit + 1, fromTail: offset is null)
           && TryCache(() => cache.ReadLayouts(token, records[0].Order, records[^1].Order + 1)) is { } layouts
-          && TryCache(() => Decode(records, layouts, identity)) is { } blocks)
-        return Page(blocks, anchor, limit);
+          && TryCache(() => Decode(records, layouts, identity)) is { } blocks) {
+        bool tail = offset is null;
+        var selected = (tail ? blocks.TakeLast(limit) : blocks.Take(limit)).ToArray();
+        return new(selected, selected[0].LayoutOrder > 0, selected[^1].LayoutOrder < total.Value - 1, new(cache, token));
+      }
     }
     return null;
   }
@@ -202,11 +214,11 @@ internal sealed class TranscriptMessageProjection : IDisposable {
       TranscriptSourceAnchor? anchor, int limit, TranscriptCacheToken? token, CancellationToken cancellation) {
     MessageContentExtent extent = content.CaptureSourceExtent(sessionId, facts.From.Message, facts);
     bool localImages = facts.From.Message.Role == MessageRole.Assistant;
-    var window = new MessageWindowBuilder(Offset(anchor), limit);
+    var window = new MessageWindowBuilder(Offset(anchor), limit, layoutOnly: true);
     var publication = Begin(token);
     if (!TranscriptMarkdownFormatter.TrySettle(TranscriptSourceAppend.Read(content, extent, cancellation),
         identity, localImages, block => Add(TranscriptMarkdownFormatter.Stamp(block)), ApplyLayout, cancellation,
-        beginRevision: BeginRevision, deferUnprovedSettlement: true))
+        beginRevision: BeginRevision, deferUnprovedSettlement: true, capture: TranscriptSupportCapture.Retain))
       throw new TranscriptSettlementRebuildException();
     content.ValidateSourceExtent(extent);
     bool complete = publication?.Complete() == true;
@@ -229,40 +241,65 @@ internal sealed class TranscriptMessageProjection : IDisposable {
 
     void Add(TranscriptMarkdownBlock block) {
       cancellation.ThrowIfCancellationRequested();
-      byte[] body = TranscriptMarkdownFormatter.Encode(block);
-      window.Add(new(block, body.Length));
-      publication?.Add(block, body);
+      byte[]? body = block.Kind == TranscriptMarkdownBlockKind.Markdown || publication is not null
+          ? TranscriptMarkdownFormatter.Encode(block) : null;
+      window.Add(new(block, body?.Length ?? 0));
+      if (body is not null) publication?.Add(block, body);
     }
   }
 
-  private static TranscriptMessagePage Page(TranscriptMessageBlock[] blocks, TranscriptSourceAnchor? anchor, int limit) {
-    var window = new MessageWindowBuilder(Offset(anchor), limit);
-    foreach (TranscriptMessageBlock block in blocks)
-      window.Add(block);
-    return window.Finish();
-  }
-
   private static bool Covers(IReadOnlyList<TranscriptCacheRecord> records, int total, int limit, bool fromTail) {
-    int first = records[0].Order, last = records[^1].Order;
-    return first >= 0 && last < total && last - first + 1 == records.Count
-        && (fromTail ? last == total - 1 && records.Count == Math.Min(total, limit)
-            : records.Count == Math.Min(total - first, limit));
+    if (records[0].LayoutOrder is not int first || records[^1].LayoutOrder is not int last
+        || first < 0 || last >= total || last - first + 1 != records.Count)
+      return false;
+    for (int i = 0; i < records.Count; i++)
+      if (records[i].LayoutOrder != first + i || (i > 0 && records[i - 1].Order >= records[i].Order)) return false;
+    return fromTail ? last == total - 1 && records.Count == Math.Min(total, limit)
+        : records.Count == Math.Min(total - first, limit);
   }
 
   private static TranscriptMessageBlock[] Decode(IReadOnlyList<TranscriptCacheRecord> records,
       IReadOnlyList<TranscriptMarkdownListLayout> layouts, TranscriptMarkdownIdentity identity) => records.Select(record => {
-        TranscriptMarkdownBlock block = TranscriptMarkdownFormatter.Decode(record.Body);
-        if (block.Id != record.BlockId || block.Identity != identity || block.ContentStamp != record.ContentStamp
-            || block.Source.Start != record.SourceStart || block.Source.End != record.SourceEnd
-            || record.Anchorable != (block.Kind == TranscriptMarkdownBlockKind.Markdown))
-          throw new InvalidDataException("A cached transcript block does not match its manifest.");
-        // Packs retain their immutable bodies when a preceding reference root
-        // changes size. The generation-fenced manifest supplies current rank.
-        var projected = new TranscriptMessageBlock(block, record.Body.Length).Rerank(record.Order);
+        TranscriptMarkdownBlock block = DecodeRecord(record, identity);
+        var projected = new TranscriptMessageBlock(block, record.Body.Length, record.LayoutOrder).Rerank(record.Order);
         foreach (var layout in layouts)
           projected = projected.Apply(layout);
         return projected;
       }).ToArray();
+
+  internal static TranscriptMarkdownBlock DecodeRecord(TranscriptCacheRecord record, TranscriptMarkdownIdentity identity) {
+    TranscriptMarkdownBlock block = TranscriptMarkdownFormatter.Decode(record.Body);
+    if (block.Id != record.BlockId || block.Identity != identity || block.ContentStamp != record.ContentStamp
+        || block.Source.Start != record.SourceStart || block.Source.End != record.SourceEnd
+        || record.Anchorable != (block.Kind == TranscriptMarkdownBlockKind.Markdown))
+      throw new InvalidDataException("A cached transcript block does not match its manifest.");
+    return block;
+  }
+
+  internal async Task ReplaySupportAsync(TranscriptExactKey source, HashSet<TranscriptSupportKey> wanted,
+      TranscriptSupportClosure closure, CancellationToken cancellation) {
+    // Each replay mutates only this caller's exact, post-trim requirements.
+    // Admit it on the ordinary scheduler, without sharing concurrent closures.
+    var request = new TranscriptFormatRequest(source.EntryOrder, source.Facts.AvailableThrough.SegmentIndex,
+        source.Facts.IsClosed, source.Facts.FinalOutputCommitted, null, 1,
+        SupportReplay: Interlocked.Increment(ref supportReplayId));
+    await formats.RunAsync(request, token => {
+      MessageContentExtent extent = content.CaptureSourceExtent(source.SessionId, source.Facts.From.Message, source.Facts);
+      var capture = new TranscriptSupportCapture((key, parts) => {
+        if (!wanted.Remove(key)) return;
+        closure.Prove(key, parts, token);
+      });
+      try {
+        TranscriptMarkdownFormatter.TrySettle(TranscriptSourceAppend.Read(content, extent, token), source.Identity,
+            source.Facts.From.Message.Role == MessageRole.Assistant, _ => { }, _ => { }, token,
+            (_, _) => wanted.Count == 0, deferUnprovedSettlement: true, capture: capture, completeExtent: extent.IsClosed);
+      } catch (Exception error) when (error is TranscriptSettlementRebuildException or MarkdownAncestryLimitException) {
+        if (wanted.Count != 0) throw TranscriptSupportException.Unavailable();
+      }
+      content.ValidateSourceExtent(extent);
+      return new([], false, false);
+    }, background: false, cancellation);
+  }
 
   private static int? Offset(TranscriptSourceAnchor? anchor) {
     if (anchor is null)
@@ -285,6 +322,8 @@ internal sealed class TranscriptMessageProjection : IDisposable {
 
   private void Remember(TranscriptFormatRequest request, Guid sessionId, TranscriptMessagePage page) {
     int bytes = page.Blocks.Sum(block => block.Bytes);
+    // These pages can be reconstructed without retaining raw value parts in the hot LRU.
+    if (page.Blocks.Any(item => item.Block.LocalSupport is not null)) return;
     lock (liveGate) {
       recent.AddFirst((request, sessionId, page, bytes));
       recentBytes += bytes;

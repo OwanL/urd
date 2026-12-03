@@ -323,7 +323,9 @@ public sealed class TranscriptSettlementFallbackTests {
 
   private static void AssertMatchesOracle(TranscriptMarkdownBlock[] actual, string source) {
     Assert.NotEmpty(actual);
-    var oracle = TranscriptMarkdownFormatter.Format(source, actual[0].Identity).ToArray();
+    var oracle = TranscriptMarkdownFormatter.Format(source, actual[0].Identity)
+        .Where(block => block.Kind == TranscriptMarkdownBlockKind.Markdown)
+        .Select((block, index) => block with { Order = index }).ToArray();
     Assert.All(actual, block => Assert.Equal(TranscriptMarkdownFormatter.Encode(oracle[block.Order]),
         TranscriptMarkdownFormatter.Encode(block)));
   }

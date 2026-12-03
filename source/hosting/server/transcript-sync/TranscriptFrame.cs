@@ -6,7 +6,8 @@ using Urd.Core.TranscriptProjection;
 namespace Urd.Server;
 
 // The body is shared by pages; the stream adds its own requestId without re-encoding it.
-internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewport = false) {
+internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewport = false,
+    TranscriptSupportDescriptor? Support = null) {
   internal const int MaxBytes = 48 * 1024;
   // Covers the event line, data prefix, per-page request ID and terminating newlines.
   internal const int RequestEnvelopeBytes = 96;
@@ -29,13 +30,15 @@ internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewpor
           TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, Projection: new(error?.Reason, error?.Retryable ?? false)));
 
   internal static TranscriptFrame[] Batch(string name, TranscriptFrameCursor cursor,
-      TranscriptViewportUpdate? update, TranscriptControlFrame control, bool includeSnapshot) {
+      TranscriptViewportUpdate? update, TranscriptControlFrame control, bool includeSnapshot,
+      TranscriptSupportDescriptor? support = null) {
     var viewport = update?.Viewport;
     var data = new TranscriptFrameData(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
         TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, viewport?.Target,
         viewport?.Anchor, viewport?.BeforeCursor, viewport?.AfterCursor, 0, 1, update?.Window,
         includeSnapshot ? control.Snapshot : null, control.SnapshotVersion, control.QuestionsVersion,
-        control.Status, control.Drafts, control.Metrics, control.PlacedInputIds, ReplaceRange: update?.ReplaceRange);
+        control.Status, control.Drafts, control.Metrics, control.PlacedInputIds, ReplaceRange: update?.ReplaceRange,
+        Support: update is null ? null : support);
     TranscriptFrame single = Encode(name, data);
     if (single.Bytes <= MaxBytes)
       return [single];
@@ -62,7 +65,7 @@ internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewpor
   }
 
   private static TranscriptFrame Encode(string name, TranscriptFrameData data) =>
-      new(name, JsonSerializer.SerializeToUtf8Bytes(data, Json), data.Window is not null);
+      new(name, JsonSerializer.SerializeToUtf8Bytes(data, Json), data.Window is not null, data.Support);
 
   private static TranscriptViewportPart? WithoutRecords(TranscriptViewportPart? window) =>
       window is null ? null : window with { Blocks = [], Rows = [] };
@@ -100,7 +103,8 @@ internal sealed record TranscriptFrameData(Guid Session, Guid Epoch, long Histor
     string? Reason = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptReplaceRange? ReplaceRange = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptProjectionFrame? Projection = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid[]? InvalidatedSessions = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid[]? InvalidatedSessions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptSupportDescriptor? Support = null);
 
 internal sealed record TranscriptControlFrame(SessionSnapshot Snapshot, long SnapshotVersion, long QuestionsVersion,
     TranscriptStatusFrame Status, TranscriptDraftFrame[] Drafts, SessionMetricsUpdate Metrics,

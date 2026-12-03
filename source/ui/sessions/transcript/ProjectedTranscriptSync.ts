@@ -8,7 +8,9 @@ import type { TranscriptEntryRef } from "./Messages.ts";
 import {
   InvalidTranscriptBlockReference,
   ProjectedTranscriptFrames,
+  maxTranscriptFrameCharacters,
   type ProjectedTranscriptBatch,
+  type ProjectedTranscriptLayout,
   type ProjectedTranscriptResolvedWindow,
 } from "./ProjectedTranscriptFrames.ts";
 import {
@@ -25,17 +27,34 @@ import type {
   ProjectedTranscriptFrame,
   ProjectedTranscriptPosition,
   ProjectedTranscriptRebuild,
+  ProjectedTranscriptSupportManifest,
   ProjectedTranscriptTarget,
   ProjectedTranscriptWatch,
   ProjectedTranscriptWindow,
 } from "./ProjectedTranscriptProtocol.ts";
 
+import {
+  InvalidTranscriptSupport,
+  TranscriptSupportBudgetExceeded,
+  TranscriptSupportUnavailable,
+  emptyTranscriptSupport,
+  fetchTranscriptSupport,
+  readTranscriptSupport,
+  requiredTranscriptSupport,
+  reuseTranscriptSupport,
+  type FetchTranscriptSupport,
+  type TranscriptSupportRequirements,
+  type VerifiedTranscriptSupport,
+} from "./ProjectedTranscriptSupport.ts";
 import { markTranscript, measureProjectedTranscript } from "./ProjectedTranscriptTiming.ts";
 
 const recentChats = 4;
 const maximumOpenWork = 128;
 const byteBudget = 8 * 1024 * 1024;
 const hiddenBudget = 4 * 1024 * 1024;
+const totalBudget = byteBudget + 4 * 1024 * 1024;
+const maximumQueuedFrames = 32;
+const maximumQueuedCharacters = 384 * 1024;
 const responseTimeout = 25_000;
 
 interface TranscriptView {
@@ -50,6 +69,7 @@ interface TranscriptView {
   readonly snapshotNotice: string;
   readonly target: ProjectedTranscriptTarget;
   readonly bytes: number;
+  readonly support: VerifiedTranscriptSupport;
 }
 
 interface ChatView {
@@ -67,6 +87,7 @@ interface ChatView {
 
 interface Watch {
   readonly request: ProjectedTranscriptWatch;
+  readonly stream: string;
   readonly explicit: boolean;
   readonly confirming: boolean;
   pins: ReadonlyMap<string, ProjectedTranscriptBlockBody> | null;
@@ -75,7 +96,32 @@ interface Watch {
   pending: boolean;
   failed: boolean;
   received: TranscriptView | null;
+  pendingSupport: PendingSupport | null;
+  queue: DeferredFrame[];
+  queuedCharacters: number;
   timer: ReturnType<typeof setTimeout> | null;
+}
+
+type LayoutEvent = "transcriptSnapshot" | "transcriptDelta" | "transcriptHeartbeat";
+
+interface DeferredFrame {
+  readonly name: LayoutEvent;
+  readonly frame: ProjectedTranscriptFrame;
+  readonly characters: number;
+}
+
+interface PendingSupport {
+  readonly batch: ProjectedTranscriptBatch;
+  readonly baseline: boolean;
+  readonly manifest: ProjectedTranscriptSupportManifest;
+  readonly required: TranscriptSupportRequirements;
+  readonly planBytes: number;
+  read: ActiveSupportRead | null;
+}
+
+interface ActiveSupportRead {
+  readonly controller: AbortController;
+  bytes: number;
 }
 
 const initialView: ChatView = {
@@ -103,7 +149,9 @@ export class ProjectedTranscriptSync {
   private stream: string | null = null;
   private selected: string | null = null;
   private watch: Watch | null = null;
+  private supportRead: ActiveSupportRead | null = null;
   private retainedSession: string | null = null;
+  private paused = false;
   private deferredSeek: ProjectedTranscriptTarget | null = null;
   private registering = false;
   private pendingRegistration: { stream: string; watch: Watch | null } | null = null;
@@ -114,6 +162,7 @@ export class ProjectedTranscriptSync {
   private readonly readPosition: typeof readProjectedPosition;
   private readonly writePosition: typeof saveProjectedPosition;
   private readonly makeId: () => string;
+  private readonly fetchSupport: FetchTranscriptSupport | undefined;
 
   constructor(
     register: RegisterWatch,
@@ -121,12 +170,14 @@ export class ProjectedTranscriptSync {
     readPosition = readProjectedPosition,
     writePosition = saveProjectedPosition,
     makeId = newUuid,
+    fetchSupport?: FetchTranscriptSupport,
   ) {
     this.register = register;
     this.measure = measure;
     this.readPosition = readPosition;
     this.writePosition = writePosition;
     this.makeId = makeId;
+    this.fetchSupport = fetchSupport;
   }
 
   read(session: string): ChatView {
@@ -143,9 +194,19 @@ export class ProjectedTranscriptSync {
     };
   }
 
-  select(session: string | null, stream: string | null, visible: string | null = null): void {
+  select(
+    session: string | null,
+    stream: string | null,
+    visible: string | null = null,
+    paused = false,
+  ): void {
     this.retainedSession = visible !== session ? visible : null;
-    if (this.selected === session && this.stream === stream) return;
+    this.paused = paused;
+    if (paused) stream = null;
+    if (this.selected === session && this.stream === stream) {
+      this.trim(stream ? byteBudget : hiddenBudget);
+      return;
+    }
     this.flushPosition();
     const priorStream = this.stream;
     if (this.selected !== session && session) markTranscript("open");
@@ -294,6 +355,7 @@ export class ProjectedTranscriptSync {
     )
       return;
     if (name === "transcriptInvalidate") {
+      let retractedCurrent = false;
       for (const board of watch.request.retainedBoards ?? []) {
         if (!frame.invalidatedSessions?.includes(board.session)) continue;
         const ready = this.read(board.session).ready;
@@ -302,19 +364,33 @@ export class ProjectedTranscriptSync {
           ready?.cursor.historyRevision === board.historyRevision &&
           rows?.length === board.ordinals.length &&
           rows.every((row, index) => row.entryOrder === board.ordinals[index])
-        )
+        ) {
           this.invalidate(board.session);
+          retractedCurrent ||= board.session === frame.session;
+        }
       }
+      // Invalidation can precede a reset. Neither a stale replay nor an unfinished
+      // support read may reveal the retracted board again.
+      if (
+        !watch.failed &&
+        (retractedCurrent ||
+          (watch.pendingSupport && frame.invalidatedSessions?.includes(frame.session)))
+      )
+        this.repair(watch, "The transcript changed. Reload the requested position.");
       return;
     }
     if (name === "transcriptReset" && frame.reason === "historyChanged")
       this.invalidate(frame.session);
     if (watch.failed) return;
     if (name === "transcriptProjection") {
+      if (frame.support !== undefined) {
+        this.fail(watch, new InvalidTranscriptSupport().message);
+        return;
+      }
       const projection = frame.projection;
       if (!projection) return;
       this.stopTimer(watch);
-      this.frames.clear();
+      this.clearIncoming(watch);
       watch.pending = true;
       const view = this.read(frame.session);
       this.publish(frame.session, {
@@ -326,7 +402,6 @@ export class ProjectedTranscriptSync {
       });
       return;
     }
-    const prior = watch.received;
     if (name === "transcriptReset") {
       if (frame.reason === "targetUnavailable") {
         if (!watch.explicit && watch.request.target.kind !== "tail") {
@@ -336,7 +411,37 @@ export class ProjectedTranscriptSync {
       } else this.repair(watch, "The transcript changed. Reload the requested position.");
       return;
     }
+    if (watch.pendingSupport) {
+      try {
+        if (
+          characters > maxTranscriptFrameCharacters ||
+          watch.queue.length === maximumQueuedFrames ||
+          watch.queuedCharacters + characters > maximumQueuedCharacters
+        )
+          throw new Error("Transcript updates arrived too quickly while loading metadata.");
+        this.admit(characters * 6);
+        watch.queue.push({ name, frame, characters });
+        watch.queuedCharacters += characters;
+      } catch (cause) {
+        this.reject(watch, cause);
+      }
+      return;
+    }
+    this.receiveLayout(watch, name, frame, characters);
+  }
+
+  private receiveLayout(
+    watch: Watch,
+    name: LayoutEvent,
+    frame: ProjectedTranscriptFrame,
+    characters: number,
+  ): void {
+    const prior = watch.received;
     if (name === "transcriptHeartbeat") {
+      if (frame.support !== undefined) {
+        this.fail(watch, new InvalidTranscriptSupport().message);
+        return;
+      }
       if (this.read(frame.session).projection) return;
       if (!prior || !sameEpoch(frame, prior.cursor) || frame.sequence !== prior.cursor.sequence)
         this.repair(watch, "The transcript stream missed an update.");
@@ -377,6 +482,7 @@ export class ProjectedTranscriptSync {
     }
     try {
       const baseline = name === "transcriptSnapshot";
+      this.admit(characters * 6);
       const batch = this.frames.read(
         frame,
         characters,
@@ -384,23 +490,110 @@ export class ProjectedTranscriptSync {
         prior?.window ?? null,
         watch.pins,
       );
-      if (batch) this.accept(watch, batch, baseline);
+      if (batch) this.resolve(watch, batch, baseline);
     } catch (cause) {
-      if (cause instanceof InvalidTranscriptBlockReference) {
-        const window = this.read(frame.session).ready?.window;
-        if (window) this.invalidBaselines.add(window);
-      }
-      this.repair(watch, errorMessage(cause, "Invalid transcript update."));
+      this.reject(watch, cause);
     }
   }
 
-  private accept(
+  private resolve(watch: Watch, batch: ProjectedTranscriptBatch, baseline: boolean): void {
+    this.validateBatch(watch, batch, baseline);
+    if (!batch.window) {
+      this.accept(watch, batch, baseline, emptyTranscriptSupport);
+      return;
+    }
+    const manifest = batch.frame.support;
+    const required = requiredTranscriptSupport(batch.window);
+    const support = reuseTranscriptSupport(
+      manifest,
+      required,
+      watch.received?.support,
+      this.read(batch.frame.session).ready?.support,
+    );
+    if (support) {
+      this.accept(watch, batch, baseline, support);
+      return;
+    }
+    if (!manifest || !this.fetchSupport) throw new TranscriptSupportUnavailable();
+    const planBytes = 1024 + required.size * 256;
+    this.admit(batch.bytes + planBytes);
+    watch.pendingSupport = { batch, baseline, manifest, required, planBytes, read: null };
+    this.startTimer(watch);
+    this.startSupportRead();
+  }
+
+  private startSupportRead(): void {
+    const watch = this.watch;
+    const pending = watch?.pendingSupport;
+    if (this.supportRead || !watch || !pending || !this.fetchSupport) return;
+    const read = { controller: new AbortController(), bytes: pending.planBytes };
+    this.supportRead = pending.read = read;
+    void this.loadSupport(
+      read,
+      this.fetchSupport,
+      watch.stream,
+      watch.request.requestId,
+      pending.manifest,
+      pending.required,
+      pending.planBytes,
+    );
+  }
+
+  private async loadSupport(
+    read: ActiveSupportRead,
+    fetchSupport: FetchTranscriptSupport,
+    stream: string,
+    requestId: string,
+    manifest: ProjectedTranscriptSupportManifest,
+    required: TranscriptSupportRequirements,
+    planBytes: number,
+  ): Promise<void> {
+    let support: VerifiedTranscriptSupport | null = null;
+    let failure: unknown;
+    try {
+      const signal = read.controller.signal;
+      const response = await fetchSupport(stream, requestId, manifest.id, signal).catch(() => {
+        throw new TranscriptSupportUnavailable();
+      });
+      support = await readTranscriptSupport(response, manifest, required, signal, (bytes) => {
+        read.bytes = bytes + planBytes;
+        this.admit();
+      });
+    } catch (cause) {
+      failure = cause;
+    } finally {
+      this.supportRead = null;
+    }
+    const watch = this.watch;
+    const pending = watch?.pendingSupport;
+    if (watch && pending?.read === read && !read.controller.signal.aborted) {
+      watch.pendingSupport = null;
+      try {
+        if (!support) throw failure;
+        this.accept(watch, pending.batch, pending.baseline, support);
+        this.drain(watch);
+      } catch (cause) {
+        this.reject(watch, cause);
+      }
+    }
+    this.startSupportRead();
+  }
+
+  private drain(watch: Watch): void {
+    while (this.watch === watch && !watch.failed && !watch.pendingSupport) {
+      const next = watch.queue.shift();
+      if (!next) return;
+      watch.queuedCharacters -= next.characters;
+      this.receiveLayout(watch, next.name, next.frame, next.characters);
+    }
+  }
+
+  private validateBatch(
     watch: Watch,
-    { frame, window, bytes }: ProjectedTranscriptBatch,
+    { frame, window }: ProjectedTranscriptBatch,
     baseline: boolean,
-  ): void {
-    const prior = watch.received;
-    const target = frame.target ?? prior?.target ?? watch.request.target;
+  ): ProjectedTranscriptTarget {
+    const target = frame.target ?? watch.received?.target ?? watch.request.target;
     if ((baseline && !window) || (window && !coversTarget(watch.request.target, target, window)))
       throw new Error("The requested transcript position was not reached.");
     const retained = this.read(frame.session).ready;
@@ -419,6 +612,24 @@ export class ProjectedTranscriptSync {
         frame.snapshot.historyRevision !== frame.historyRevision)
     )
       throw new Error("The chat state does not match the transcript.");
+    return target;
+  }
+
+  private accept(
+    watch: Watch,
+    batch: ProjectedTranscriptBatch,
+    baseline: boolean,
+    support: VerifiedTranscriptSupport,
+  ): void {
+    const { frame, window, bytes } = batch;
+    const prior = watch.received;
+    const target = this.validateBatch(watch, batch, baseline);
+    const boardBytes = bytes + support.stringBytes + support.nativeBytes;
+    if (window && boardBytes > byteBudget) {
+      if (support.values.size) throw new TranscriptSupportBudgetExceeded();
+      throw new Error("The transcript viewport exceeds the layout memory limit.");
+    }
+    this.admit(window ? boardBytes : bytes, support.urlScratch);
     const cursor = {
       epoch: frame.epoch,
       historyRevision: frame.historyRevision,
@@ -427,7 +638,7 @@ export class ProjectedTranscriptSync {
     watch.received = {
       cursor,
       window: window
-        ? { ...window, openWork: new Set(watch.request.openWork) }
+        ? { ...window, openWork: new Set(watch.request.openWork), supportValues: support.values }
         : (prior?.window ?? null),
       snapshot: frame.snapshot ?? (baseline ? null : prior?.snapshot) ?? null,
       snapshotOrder: frame.snapshot ? nextSnapshotOrder() : (prior?.snapshotOrder ?? 0),
@@ -440,7 +651,8 @@ export class ProjectedTranscriptSync {
           : `${frame.epoch}:${frame.questionsVersion}`,
       snapshotNotice: `${frame.epoch}:${frame.snapshotVersion ?? frame.sequence}`,
       target,
-      bytes: window ? bytes : (prior?.bytes ?? 0),
+      bytes: window ? boardBytes : (prior?.bytes ?? 0),
+      support: window ? support : (prior?.support ?? emptyTranscriptSupport),
     };
     if (baseline) watch.pins = null;
     if (
@@ -482,6 +694,19 @@ export class ProjectedTranscriptSync {
     });
   }
 
+  private reject(watch: Watch, cause: unknown): void {
+    if (this.watch !== watch || watch.failed) return;
+    if (cause instanceof InvalidTranscriptBlockReference) {
+      const window = this.read(watch.request.session).ready?.window;
+      if (window) this.invalidBaselines.add(window);
+    }
+    const reason = errorMessage(cause, "Invalid transcript update.");
+    if (cause instanceof TranscriptSupportBudgetExceeded) {
+      this.fail(watch, reason, { error: "supportBudgetExceeded", retryable: false });
+    } else if (cause instanceof InvalidTranscriptSupport) this.fail(watch, reason);
+    else this.repair(watch, reason);
+  }
+
   private repair(watch: Watch, reason: string): void {
     if (watch.repairs >= 1) {
       this.fail(watch, reason);
@@ -494,18 +719,23 @@ export class ProjectedTranscriptSync {
     this.open(recoverTarget, explicit, false, watch.repairs + 1);
   }
 
-  private fail(watch: Watch, reason: string): void {
+  private fail(
+    watch: Watch,
+    reason: string,
+    projection: ProjectedTranscriptRebuild | null = null,
+  ): void {
     this.stopTimer(watch);
     watch.failed = true;
     watch.pins = null;
     watch.received = null;
-    this.frames.clear();
+    this.clearIncoming(watch);
     const session = watch.request.session;
     this.publish(session, {
       ...this.read(session),
       staging: null,
       current: false,
-      projection: null,
+      projection,
+      seekingLatest: false,
       error: reason,
     });
   }
@@ -567,7 +797,7 @@ export class ProjectedTranscriptSync {
         : [];
     });
     const request: ProjectedTranscriptWatch = {
-      version: 2,
+      version: 3,
       session,
       requestId: this.makeId(),
       target,
@@ -586,21 +816,22 @@ export class ProjectedTranscriptSync {
     };
     const watch: Watch = {
       request,
+      stream,
       explicit,
       confirming: checkTail !== undefined,
       pins: known ? new Map(known.map((block) => [block.id, block])) : null,
       certified: false,
       repairs,
       received: previous,
+      pendingSupport: null,
+      queue: [],
+      queuedCharacters: 0,
       timer: null,
       pending: true,
       failed: false,
     };
     this.watch = watch;
-    watch.timer = setTimeout(
-      () => this.fail(watch, "The transcript viewport did not arrive."),
-      responseTimeout,
-    );
+    this.startTimer(watch);
     this.publish(session, {
       ...view,
       staging: null,
@@ -636,9 +867,9 @@ export class ProjectedTranscriptSync {
   }
 
   private stopWatch(): void {
-    this.frames.clear();
     const watch = this.watch;
     if (!watch) return;
+    this.clearIncoming(watch);
     this.stopTimer(watch);
     watch.pins = null;
     this.watch = null;
@@ -651,19 +882,83 @@ export class ProjectedTranscriptSync {
     });
   }
 
+  private clearIncoming(watch: Watch): void {
+    this.frames.clear();
+    watch.pendingSupport?.read?.controller.abort();
+    watch.pendingSupport = null;
+    watch.queue = [];
+    watch.queuedCharacters = 0;
+  }
+
+  private startTimer(watch: Watch): void {
+    watch.timer ??= setTimeout(() => {
+      if (this.watch === watch)
+        this.fail(
+          watch,
+          watch.pendingSupport
+            ? "Transcript metadata did not arrive."
+            : "The transcript viewport did not arrive.",
+        );
+    }, responseTimeout);
+  }
+
   private stopTimer(watch: Watch): void {
     if (watch.timer !== null) clearTimeout(watch.timer);
     watch.timer = null;
   }
 
-  private trim(budget: number): void {
+  private admit(extra = 0, urlScratch = 0): void {
+    const watch = this.watch;
+    const selected = watch ? this.read(watch.request.session) : initialView;
+    const additional = new Set([selected.staging, watch?.received]);
+    additional.delete(selected.ready);
+    let bytes =
+      extra +
+      this.frames.retainedBytes +
+      (watch?.queuedCharacters ?? 0) * 6 +
+      (watch?.pendingSupport?.batch.bytes ?? 0) +
+      (this.supportRead?.bytes ?? 0) +
+      (watch?.pendingSupport && !watch.pendingSupport.read ? watch.pendingSupport.planBytes : 0);
+    for (const candidate of additional) {
+      if (!candidate || candidate.window === selected.ready?.window) continue;
+      bytes += candidate.bytes;
+      urlScratch = Math.max(urlScratch, candidate.support.urlScratch);
+    }
+    for (const session of [this.selected, this.retainedSession]) {
+      if (session)
+        urlScratch = Math.max(urlScratch, this.read(session).ready?.support.urlScratch ?? 0);
+    }
+    // Only one URL validation at a time. Its transient percent-encoded serialization
+    // may reach three bytes per UTF-8 input byte, separate from stored strings and attrs.
+    const budget = totalBudget - bytes - urlScratch;
+    if (this.trim(Math.min(byteBudget, budget)) > budget)
+      throw new Error("The transcript update exceeds the client memory limit.");
+  }
+
+  private trim(budget: number): number {
     let used = 0;
     let count = 0;
-    for (const [session, view] of [...this.chats].reverse()) {
+    const newestFirst = [...this.chats].reverse();
+    for (const [session, view] of newestFirst) {
+      if (!this.isDisplayed(session)) continue;
       used += view.ready?.bytes ?? 0;
-      if (++count <= recentChats && used <= budget) continue;
-      if (session !== this.selected) this.chats.delete(session);
+      count++;
     }
+    for (const [session, view] of newestFirst) {
+      if (this.isDisplayed(session)) continue;
+      const bytes = view.ready?.bytes ?? 0;
+      if (count < recentChats && used + bytes <= budget) {
+        used += bytes;
+        count++;
+      } else if (session === this.selected || session === this.retainedSession) {
+        this.publish(session, { ...view, ready: null, current: false });
+      } else this.chats.delete(session);
+    }
+    return used;
+  }
+
+  private isDisplayed(session: string): boolean {
+    return !this.paused && (session === this.selected || session === this.retainedSession);
   }
 
   private publish(session: string, view: ChatView): void {
@@ -676,6 +971,10 @@ function rebuildError(reason: string): string {
   switch (reason) {
     case "budgetExceeded":
       return "This transcript exceeds the rebuild memory limit. Retrying may hit the same limit.";
+    case "supportBudgetExceeded":
+      return "Transcript metadata exceeds the viewport memory limit.";
+    case "supportUnavailable":
+      return "Transcript metadata is unavailable.";
     case "workerUnavailable":
     case "disposed":
       return "Exact transcript rebuilding is unavailable on this host.";
@@ -708,7 +1007,7 @@ function samePosition(
 function coversTarget(
   request: ProjectedTranscriptTarget,
   target: ProjectedTranscriptTarget,
-  window: ProjectedTranscriptWindow,
+  window: ProjectedTranscriptLayout,
 ): boolean {
   if (!sameTarget(request, target)) return false;
   if (request.kind === "tail") return !window.hasAfter;
@@ -771,5 +1070,9 @@ export function createProjectedTranscriptSync(origin: URL): ProjectedTranscriptS
           viewport?.clientHeight || area?.clientHeight || document.documentElement.clientHeight,
       };
     },
+    undefined,
+    undefined,
+    undefined,
+    fetchTranscriptSupport(origin),
   );
 }

@@ -74,13 +74,13 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
         replacement.Add(stamp ? TranscriptMarkdownFormatter.Stamp(block) : block);
         hasBlock = blocks.MoveNext();
       }
-      if (replacement.Count == 0) throw new InvalidDataException("A settled Markdown reference range changed its root boundary.");
+      if (replacement.Count == 0) throw new TranscriptReferenceRebuildException();
       repairs.Add(new(root.FirstOrder, root.Count, replacement));
       root.Count = replacement.Count;
       if (ranges is not null)
         foreach (var range in ranges[root.Source.Start - from]) IndexLabels(root, range.Labels);
     }
-    if (hasBlock) throw new InvalidDataException("A settled Markdown reference repair introduced an unexpected root.");
+    if (hasBlock) throw new TranscriptReferenceRebuildException();
   }
 
   // Both stages are permitted only at a proven structural seam. A partially
@@ -106,7 +106,7 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
       int first = index++;
       if (blocks[first].ReferenceRoot is not int origin || !ranges.TryGetValue(origin - offset, out var syntax)) continue;
       while (index < blocks.Length && blocks[index].ReferenceRoot == origin) index++;
-      if (syntax.Source.End > throughBytes) throw new InvalidDataException("A Markdown repair root was only partly settled.");
+      if (syntax.Source.End > throughBytes) throw new TranscriptReferenceRebuildException();
       Track(syntax, offset, blocks[first].Order, index - first);
     }
   }

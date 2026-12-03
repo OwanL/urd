@@ -30,12 +30,16 @@ internal static class TranscriptMarkdownFormatter {
   }
 
   internal static TranscriptStoredMarkdownWindow? TryReadStored(IEnumerable<string> source, TranscriptMarkdownIdentity identity,
-      int? sourceUtf8Offset, int limit, bool localImages, CancellationToken cancellation) {
+      int? sourceUtf8Offset, int limit, bool localImages, CancellationToken cancellation, bool deferReferenceRebuild = false) {
     ValidateWindow(sourceUtf8Offset, limit);
     var window = new MessageWindowBuilder(sourceUtf8Offset, limit);
     if (!TrySettle(source, identity, localImages, block => window.Add(new(block, 0)), window.Apply, cancellation,
-        window.CanStopAt, update => window.BeginRevision(update)) || window.HasReferenceGap)
+        window.CanStopAt, update => window.BeginRevision(update), deferReferenceRebuild))
       return null;
+    if (window.HasReferenceGap) {
+      if (deferReferenceRebuild) throw new TranscriptReferenceRebuildException();
+      return null;
+    }
     var page = window.Finish();
     return new(page.Blocks.Select(item => Stamp(item.Block)).ToArray(), page.HasBefore, page.HasAfter);
   }
@@ -45,18 +49,23 @@ internal static class TranscriptMarkdownFormatter {
   internal static bool TrySettle(IEnumerable<string> source, TranscriptMarkdownIdentity identity,
       bool localImages, Action<TranscriptMarkdownBlock> emit, Action<TranscriptMarkdownListLayout> applyLayout,
       CancellationToken cancellation,
-      Func<int, int?, bool>? enough = null, Action<TranscriptMarkdownTailRevision>? beginRevision = null) {
-    const int maximumUnsettledBytes = 64 * 1024;
+      Func<int, int?, bool>? enough = null, Action<TranscriptMarkdownTailRevision>? beginRevision = null,
+      bool deferReferenceRebuild = false) {
     cancellation.ThrowIfCancellationRequested();
     using var chunks = source.GetEnumerator();
     using var repair = new TranscriptSourceRanges(source, cancellation);
     var hasChunk = chunks.MoveNext();
-    var tail = new TranscriptMarkdownTail(identity, localImages, stamp: false);
+    var tail = new TranscriptMarkdownTail(identity, localImages, stamp: false, deferReferenceRebuild);
     while (hasChunk) {
       var text = chunks.Current;
       hasChunk = chunks.MoveNext();
-      var update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, repair.Read, cancellation);
-      if (update.Work.RetainedUtf8Bytes > maximumUnsettledBytes) return false;
+      TranscriptMarkdownTailRevision update;
+      try {
+        update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, repair.Read, cancellation);
+      } catch (TranscriptReferenceRebuildException) when (!deferReferenceRebuild) {
+        return false;
+      }
+      if (update.Work.RetainedUtf8Bytes > TranscriptMarkdownTail.MaximumRetainedSourceBytes) return false;
       beginRevision?.Invoke(update);
       if (update.ListLayout is { } layout) applyLayout(layout);
       foreach (var block in update.Settled) emit(block);

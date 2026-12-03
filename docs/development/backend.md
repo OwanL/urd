@@ -109,10 +109,13 @@ generation. If the number of records changes, the cache also reranks later manif
 rewriting their immutable bodies.
 
 Reference-dependent roots whose structure cannot be proved (including pipe grammar and
-unbounded open constructs) still use the conservative gate. Paragraphs without provable cuts
-and unsupported nesting can retain unbounded live source. These paths, high-fanout reference
-repair and count-changing manifest reranking are not qualified against general streaming,
-transient memory or end-to-end latency budgets.
+unbounded open constructs) use the conservative gate. When an unproved reference range
+exceeds the 64 KiB retained-source budget, or a localized repair cannot prove exact viewport
+coverage, the formatter drops that live parser and queues an exact committed-source rebuild
+outside the foreground lane. Other paragraphs and unsupported nesting without provable cuts
+can still retain unbounded live source. Exceptional rebuilds, high-fanout reference repair and
+count-changing manifest reranking are not qualified against general streaming, transient memory
+or end-to-end latency budgets.
 Oversized inline values remain separate bounded records that must resolve before reveal.
 
 ## Prerequisite and commands

@@ -11,7 +11,25 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
   private readonly HashSet<long> runningEntries = new();
   private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private Job? cacheFill;
+  private int foregroundWindows;
   private bool stopping;
+
+  // A window reads several rows in sequence. A moment with no queued row job
+  // is not an idle formatter lane if that window still needs more rows.
+  internal IDisposable PrioritizeViewport() {
+    lock (gate) {
+      ObjectDisposedException.ThrowIf(stopping, this);
+      foregroundWindows++;
+    }
+    return new ViewportLease(this);
+  }
+
+  private void FinishViewport() {
+    lock (gate) {
+      foregroundWindows--;
+      StartAvailable();
+    }
+  }
 
   internal async Task<TranscriptMessagePage> RunAsync(TranscriptFormatRequest request,
       Func<CancellationToken, TranscriptMessagePage> format, bool background, CancellationToken cancellation) {
@@ -98,10 +116,12 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
         Job job = node.Value;
         if (runningEntries.Contains(job.Request.EntryOrder))
           continue;
-        if (job.Background)
-          background ??= job;
-        else
+        if (job.Background) {
+          if (!job.Request.CompleteCache || foregroundWindows == 0)
+            background ??= job;
+        } else {
           foreground = job;
+        }
       }
       Job? next = foreground ?? (runningEntries.Count == 0 ? background : null);
       if (next is null)
@@ -157,6 +177,11 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
     }
     await drained.Task;
     queueSpace.Dispose();
+  }
+
+  private sealed class ViewportLease(TranscriptFormatScheduler scheduler) : IDisposable {
+    private TranscriptFormatScheduler? owner = scheduler;
+    public void Dispose() => Interlocked.Exchange(ref owner, null)?.FinishViewport();
   }
 
   private sealed class Job(TranscriptFormatRequest request, Func<CancellationToken, TranscriptMessagePage> format,

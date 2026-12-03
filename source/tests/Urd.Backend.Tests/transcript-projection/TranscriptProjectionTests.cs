@@ -275,6 +275,33 @@ public sealed class TranscriptProjectionTests {
   }
 
   [Fact]
+  public async Task CompleteCacheWarmDoesNotStartBetweenViewportRows() {
+    await using var scheduler = new TranscriptFormatScheduler();
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var cacheStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var request = new TranscriptFormatRequest(1, 1, true, true, null, 24);
+    var expected = new TranscriptMessagePage([], false, false);
+    var deadline = TimeSpan.FromSeconds(10);
+    try {
+      using (scheduler.PrioritizeViewport()) {
+        scheduler.TryWarm(request with { CompleteCache = true }, _ => {
+          cacheStarted.TrySetResult();
+          release.Task.WaitAsync(deadline, CancellationToken.None).GetAwaiter().GetResult();
+          return expected;
+        });
+        // The jobs share an entry and cannot run concurrently. If the hint starts
+        // first, it occupies the entry until released, so this read would time out.
+        var visible = scheduler.RunAsync(request, _ => expected, background: false, CancellationToken.None);
+        Assert.Same(expected, await visible.WaitAsync(deadline));
+        Assert.False(cacheStarted.Task.IsCompleted);
+      }
+      await cacheStarted.Task.WaitAsync(deadline);
+    } finally {
+      release.TrySetResult();
+    }
+  }
+
+  [Fact]
   public async Task FirstViewportIsUsableWhileItsCompleteCacheBuildIsParked() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);

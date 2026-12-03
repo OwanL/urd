@@ -21,6 +21,8 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
   }
 
   internal int SyntheticBytes => prefix.Length;
+  internal int[]? QuoteOrigins() => groups.Length > 0 && groups[^1].Kind == MarkdownElementKind.Quote
+      ? groups.Select(group => group.Start).ToArray() : null;
   internal int? ProvisionalListStart => groups.Length > 0 && groups[^1] is { Kind: MarkdownElementKind.List, Loose: false }
       ? groups[^1].Start : null;
 
@@ -35,6 +37,8 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
     while (data.Contexts[root].NextSibling is var next and >= 0) root = next;
     var candidate = data.Contexts[root];
     if (candidate.Kind is not (MarkdownElementKind.Quote or MarkdownElementKind.List) || candidate.PieceCount == 0) return null;
+    if (candidate.Source.Start < 0)
+      return candidate.Kind == MarkdownElementKind.Quote ? QuotedParagraph(checked(offset + candidate.Source.Start)) : null;
     var rootStart = CharacterOffset(source, candidate.Source.Start);
     if (source.AsSpan(0, rootStart).Contains('[')) return null;
     return new(candidate.Kind, checked(offset + candidate.Source.Start), "", []);
@@ -208,11 +212,13 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
     return -1;
   }
 
-  static int PhysicalStart(string source, int body, string quotePrefix) {
+  static int PhysicalStart(string source, int body, string quotePrefix) => PhysicalStart(source, body, quotePrefix.Length / 2);
+
+  internal static int PhysicalStart(string source, int body, int quoteDepth) {
     if (body < 0 || body > source.Length) return -1;
     var at = body;
     while (at > 0 && !StartsLine(source, at)) at--;
-    return QuoteMarkers(source.AsSpan(at, body - at), quotePrefix.Length / 2) ? at : -1;
+    return QuoteMarkers(source.AsSpan(at, body - at), quoteDepth) ? at : -1;
   }
 
   // The AST already established the body and quote depth. Allow the original
@@ -257,14 +263,16 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
     return false;
   }
 
-  static bool FollowsBlank(string source, int at, string quotePrefix) {
+  static bool FollowsBlank(string source, int at, string quotePrefix) => FollowsBlank(source, at, quotePrefix.Length / 2);
+
+  internal static bool FollowsBlank(string source, int at, int quoteDepth) {
     if (at == 0) return false;
     var end = at - 1;
     if (end > 0 && source[end] == '\n' && source[end - 1] == '\r') end--;
     var start = end;
     while (start > 0 && source[start - 1] is not ('\n' or '\r')) start--;
     var line = source.AsSpan(start, end - start).TrimEnd(" \t");
-    return QuoteMarkers(line, quotePrefix.Length / 2);
+    return QuoteMarkers(line, quoteDepth);
   }
 
   static bool IsStandalone(string source, int at, MarkdownElementKind kind) {

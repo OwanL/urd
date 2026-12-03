@@ -74,6 +74,54 @@ public sealed class TranscriptMarkdownParagraphSettlementTests {
   }
 
   [Theory]
+  [InlineData("> ", "", false)]
+  [InlineData(">\t> ", "", true)]
+  [InlineData("> ", "> ", false)]
+  public void GiantQuotedSiblingKeepsTheSameAncestorsAcrossChunkSplits(string quote, string nextDepth, bool firstGiant) {
+    string intro = firstGiant ? string.Concat(Enumerable.Repeat("The first giant paragraph. ", 1100)) + "first end" : "Short introduction.";
+    string source = quote + intro + "\r\n" + quote.TrimEnd() + "\r\n" + quote + nextDepth
+        + string.Concat(Enumerable.Repeat("The second paragraph has `code`. ", 900)) + "second end";
+    int budget = TranscriptMarkdownParagraphCheckpoint.SourceBudget;
+    var together = Replay(source, [source.Length], 2 * budget + 1024);
+    var streamed = Replay(source, Enumerable.Range(1, source.Length / 503).Select(i => i * 503).Append(source.Length).ToArray(),
+        2 * budget + 1024);
+    Assert.Equal(Atoms(TranscriptMarkdownFormatter.Format(source, Identity).ToArray()), Atoms(together));
+    Assert.Equal(together.Select(block => block.ContentStamp), streamed.Select(block => block.ContentStamp));
+  }
+
+  [Fact]
+  public void AnAlreadySettledQuoteCanContinueIntoAGiantParagraph() {
+    string intro = string.Concat(Enumerable.Repeat("> > A closed short paragraph.\n> >\n", 400));
+    string giant = "> > " + string.Concat(Enumerable.Repeat("A giant paragraph following ordinary quote settlement. ", 900)) + "end";
+    var tail = new TranscriptMarkdownTail(Identity);
+    var before = tail.Apply(0, intro);
+    Assert.NotEmpty(before.Settled);
+    var during = tail.Apply(tail.SourceUtf8Bytes, giant);
+    Assert.NotNull(during.ProvisionalParagraphFirstOrder);
+    Assert.InRange(during.Work.RetainedUtf8Bytes, 0, 2 * TranscriptMarkdownParagraphCheckpoint.SourceBudget);
+    var after = tail.Apply(tail.SourceUtf8Bytes, "", complete: true);
+    var actual = before.Settled.Concat(during.Settled).Concat(after.Settled).ToArray();
+    Assert.Equal(Atoms(TranscriptMarkdownFormatter.Format(intro + giant, Identity).ToArray()), Atoms(actual));
+  }
+
+  [Fact]
+  public void SetextRepairInASecondQuotedParagraphPreservesThePriorQuoteOrigin() {
+    const string intro = "> > A short first paragraph.\r\n> >\r\n";
+    string giant = "> > " + string.Concat(Enumerable.Repeat("A long second paragraph. ", 1000)) + "end";
+    string source = intro + giant + "\r\n> > ===\r\n";
+    var tail = new TranscriptMarkdownTail(Identity);
+    var before = tail.Apply(0, intro + giant);
+    Assert.NotEmpty(before.Settled);
+    var after = tail.Apply(tail.SourceUtf8Bytes, source[(intro.Length + giant.Length)..], complete: true, (from, through) => {
+      Assert.Equal(intro.Length, from);
+      return source[from..through];
+    });
+    Assert.Equal(1, after.ReplacingSettledFrom);
+    var actual = before.Settled.Take(1).Concat(after.Settled).ToArray();
+    Assert.Equal(Atoms(TranscriptMarkdownFormatter.Format(source, Identity).ToArray()), Atoms(actual));
+  }
+
+  [Theory]
   [InlineData("\r\n===\r\n", MarkdownElementKind.Heading)]
   [InlineData("\n---\n", MarkdownElementKind.Heading)]
   [InlineData(" | Column |\r\n--- | ---\r\n", MarkdownElementKind.Table)]
@@ -152,7 +200,8 @@ public sealed class TranscriptMarkdownParagraphSettlementTests {
         actual.Where(atom => atom.Source.End <= before.Length || atom.Source.Start >= before.Length + spanning.Length));
   }
 
-  static TranscriptMarkdownBlock[] Replay(string source, int[] splits) {
+  static TranscriptMarkdownBlock[] Replay(string source, int[] splits, int maximumRetention =
+      TranscriptMarkdownParagraphCheckpoint.SourceBudget + 4 * TranscriptMarkdownParagraphCheckpoint.LookaheadChars) {
     var tail = new TranscriptMarkdownTail(Identity);
     var blocks = new List<TranscriptMarkdownBlock>();
     int start = 0;
@@ -162,8 +211,7 @@ public sealed class TranscriptMarkdownParagraphSettlementTests {
       if (end <= start) continue;
       var update = tail.Apply(tail.SourceUtf8Bytes, source[start..end]);
       Assert.Null(update.ReplacingSettledFrom);
-      Assert.InRange(update.Work.RetainedUtf8Bytes, 0,
-          TranscriptMarkdownParagraphCheckpoint.SourceBudget + 4 * TranscriptMarkdownParagraphCheckpoint.LookaheadChars);
+      Assert.InRange(update.Work.RetainedUtf8Bytes, 0, maximumRetention);
       blocks.AddRange(update.Settled);
       start = end;
     }

@@ -9,6 +9,7 @@ internal sealed record TranscriptMarkdownParagraphCheckpoint(int Start, int Firs
     bool LineHasPipe = false, bool Replaying = false) {
   internal const int SourceBudget = 8 * 1024;
   internal const int LookaheadChars = 128;
+  internal int[]? InheritedQuotes { get; init; }
 
   internal static (int Chars, int Bytes, int ProbeChars) FindBoundary(string source, int start) {
     if (source.Length - start <= SourceBudget / 3) return default;
@@ -51,9 +52,9 @@ internal sealed record TranscriptMarkdownParagraphCheckpoint(int Start, int Firs
   static bool IsBodyRune(Rune rune) => !Rune.IsWhiteSpace(rune) && rune.Value is not
       ('\\' or '`' or '_' or '*' or '~' or '[' or ']' or '(' or ')' or '<' or '>' or '&' or '!' or '|');
 
-  internal static (MarkdownRenderData? Data, TranscriptMarkdownParagraphCheckpoint? Checkpoint, int FollowingStart) ParseFragment(
+  internal static (MarkdownRenderData? Data, TranscriptMarkdownParagraphCheckpoint? Checkpoint, FollowingParagraph Following) ParseFragment(
       string source, int start, int length, int probeLength, TranscriptMarkdownParagraphCheckpoint? checkpoint,
-      int sourceOffset, int firstOrder, bool localImages, CancellationToken cancellation) {
+      int[]? inheritedQuotes, int sourceOffset, int firstOrder, bool localImages, CancellationToken cancellation) {
     string prefix = checkpoint?.Prefix ?? "";
     var probe = string.Concat(prefix, source.AsSpan(start, probeLength));
     var parsed = MarkdownParser.ParseProjection(probe, localImages, cancellation);
@@ -65,20 +66,26 @@ internal sealed record TranscriptMarkdownParagraphCheckpoint(int Start, int Firs
     if (checkpoint is { } previous && (depth != previous.Origins.Length || previous.NeedsRepair(probe[prefix.Length..], parsed)))
       return default;
     if (leaf < 0 || parsed.Contexts[leaf].Source.End <= bytes || barrier < boundary) {
+      var inQuote = FollowingQuotedParagraph(probe, parsed, first, bytes, barrier, prefix.Length,
+          sourceOffset, checkpoint?.Origins ?? inheritedQuotes);
+      if (inQuote.Start > 0) return (null, null, inQuote);
       int following = FollowingParagraphStart(probe, parsed, first, bytes, barrier);
-      return (null, null, following > 0 ? following - prefix.Length : 0);
+      return (null, null, following > 0 ? new(following - prefix.Length, null) : default);
     }
     var data = MarkdownParser.ParseProjection(string.Concat(prefix, source.AsSpan(start, length)), localImages, cancellation);
     var (root, fragmentDepth) = LeadingParagraph(data, data.Contexts[0].FirstChild);
     if (root < 0 || fragmentDepth != depth || !OnlyAncestors(data, root)) return default;
     var ancestors = Ancestors(data, root, depth);
     if (checkpoint is null) {
+      data = RestoreQuotes(data, inheritedQuotes, sourceOffset);
       var origins = ancestors.Select(id => data.Contexts[id].Source.Start + sourceOffset).ToArray();
-      checkpoint = new(sourceOffset, firstOrder, origins, string.Concat(Enumerable.Repeat("> ", depth - 1)) + "x");
+      checkpoint = new(sourceOffset, firstOrder, origins, string.Concat(Enumerable.Repeat("> ", depth - 1)) + "x") {
+        InheritedQuotes = inheritedQuotes
+      };
     } else {
       data = checkpoint.RemovePrefix(data, sourceOffset);
     }
-    return (data with { FutureContentContexts = ancestors }, checkpoint, 0);
+    return (data with { FutureContentContexts = ancestors }, checkpoint, default);
   }
 
   internal MarkdownRenderData ParseResumed(string input, bool localImages, CancellationToken cancellation) =>
@@ -91,6 +98,53 @@ internal sealed record TranscriptMarkdownParagraphCheckpoint(int Start, int Firs
     // delimiter then need not be recognized as a table in the prefixed parse.
     return LineHasPipe && CouldStartDelimiter(input, depth > 1);
   }
+
+  // The following paragraph is inside the same explicit quote chain, but
+  // begins at its own physical line and has an independent source budget.
+  static FollowingParagraph FollowingQuotedParagraph(string probe, MarkdownRenderData data, int quote,
+      int boundary, int barrier, int prefixLength, int sourceOffset, int[]? inherited) {
+    var origins = new List<int>();
+    while (quote >= 0 && data.Contexts[quote].Kind == MarkdownElementKind.Quote) {
+      var group = data.Contexts[quote];
+      if (group.FirstChild < 0) break;
+      int depth = origins.Count;
+      origins.Add(inherited is not null && depth < inherited.Length
+          ? inherited[depth] : sourceOffset + group.Source.Start - prefixLength);
+      for (int id = data.Contexts[group.FirstChild].NextSibling; id >= 0; id = data.Contexts[id].NextSibling) {
+        var sibling = data.Contexts[id];
+        if (sibling.Source.Start >= boundary) break;
+        var (leaf, depthAfterGroup) = LeadingParagraph(data, id);
+        if (leaf < 0 || data.Contexts[leaf].Source.End <= boundary) continue;
+        int body = TranscriptMarkdownTailCheckpoint.CharacterOffset(probe, data.Contexts[leaf].Source.Start);
+        int at = TranscriptMarkdownContainerCheckpoint.PhysicalStart(probe, body, origins.Count + depthAfterGroup - 1);
+        if (at > prefixLength && at <= barrier && TranscriptMarkdownContainerCheckpoint.FollowsBlank(probe, at, origins.Count))
+          return new(at - prefixLength, origins.ToArray());
+      }
+      quote = group.FirstChild;
+    }
+    return default;
+  }
+
+  internal static MarkdownRenderData RestoreQuotes(MarkdownRenderData data, int[]? origins, int offset) {
+    if (origins is null) return data;
+    var restored = new int[origins.Length];
+    int id = data.Contexts[0].FirstChild;
+    for (int depth = 0; depth < origins.Length; depth++) {
+      if (id < 0 || data.Contexts[id] is not { Kind: MarkdownElementKind.Quote } quote)
+        throw new InvalidDataException("A continued Markdown quote lost its ancestry.");
+      restored[depth] = id;
+      data.Contexts[id] = quote with { Source = quote.Source with { Start = origins[depth] - offset } };
+      id = quote.FirstChild;
+    }
+    return data with { PriorContentContexts = restored };
+  }
+
+  internal static MarkdownRenderData KeepQuotesOpen(MarkdownRenderData data, int[]? origins, int offset) => origins is null
+      ? data : data with { FutureContentContexts = data.Contexts
+          .Where(context => context.Kind == MarkdownElementKind.Quote && origins.Contains(context.Source.Start + offset))
+          .Select(context => context.Id).ToArray() };
+
+  internal readonly record struct FollowingParagraph(int Start, int[]? Quotes);
 
   // A preceding root can be discarded with the same source-anchored packing
   // seam, but only when the parser actually opened a new independent block.

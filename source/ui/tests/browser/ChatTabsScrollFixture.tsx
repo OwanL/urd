@@ -19,6 +19,9 @@ function Fixture() {
   const [reorders, setReorders] = useState(0);
   return (
     <>
+      <button type="button" onClick={() => setActive("chat-9")}>
+        Activate last chat
+      </button>
       <div style={{ display: "flex", width: "320px", height: "40px" }}>
         <ChatTabs
           tabs={tabs}

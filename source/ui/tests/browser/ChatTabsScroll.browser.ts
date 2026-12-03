@@ -32,6 +32,19 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
     assert.equal(await page.locator("output").textContent(), "0");
   }
 
+  await t.test("programmatically activated offscreen tab is revealed", async () => {
+    await page.goto(url);
+    await page.getByRole("button", { name: "Activate last chat" }).click();
+    const lastTab = page.getByRole("tab", { name: "Chat number 9", selected: true });
+    await lastTab.waitFor();
+    const stripBounds = (await strip.boundingBox())!;
+    const tabBounds = (await lastTab.locator("..").boundingBox())!;
+    assert.ok(tabBounds.x >= stripBounds.x);
+    assert.ok(tabBounds.x + tabBounds.width <= stripBounds.x + stripBounds.width);
+    assert.ok(await page.evaluate(() => document.querySelector(".chat-tabs")!.scrollLeft > 0));
+    assert.equal(await lastTab.getAttribute("aria-selected"), "true");
+  });
+
   await t.test("vertical wheel scrolls horizontally", async () => {
     await page.goto(url);
     await strip.hover();

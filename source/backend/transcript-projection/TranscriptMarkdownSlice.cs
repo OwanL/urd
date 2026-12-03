@@ -9,7 +9,6 @@ namespace Urd.Core.TranscriptProjection;
 
 internal sealed class TranscriptMarkdownSlice : IDisposable {
   readonly MarkdownRenderData data;
-  readonly int sourceOffset;
   readonly AtomRange[] atoms;
   readonly ArrayBufferWriter<byte> scratch = new(1024);
   readonly Utf8JsonWriter writer;
@@ -17,7 +16,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   readonly Dictionary<int, int> contextIds = [];
   readonly List<TranscriptMarkdownText> text = [];
   readonly List<TranscriptMarkdownValue> values = [];
-  readonly Dictionary<int, PreparedValue[]> prepared = [];
+  readonly Dictionary<int, TranscriptMarkdownValue[]> prepared = [];
   int bytes = TranscriptMarkdownFormatter.HeaderBytes;
   int textBytes;
   int lineBreaks;
@@ -25,9 +24,8 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
   long lastAtom = -1;
   MarkdownSourceRange source = new(int.MaxValue, 0);
 
-  internal TranscriptMarkdownSlice(MarkdownRenderData data, int sourceOffset) {
+  internal TranscriptMarkdownSlice(MarkdownRenderData data) {
     this.data = data;
-    this.sourceOffset = sourceOffset;
     atoms = IndexAtoms(data.Contexts);
     writer = new(scratch);
   }
@@ -54,7 +52,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     var localContext = AddContext(contextId);
     if (localContext < 0) return false;
     if (original is not null) {
-      var piece = new TranscriptMarkdownText(localContext, original.Kind, original.Text, Shift(original.Source),
+      var piece = new TranscriptMarkdownText(localContext, original.Kind, original.Text, original.Source,
           original.Mapping, original.Part, original.Continued);
       if (!Reserve(piece, TranscriptMarkdownJson.Default.TranscriptMarkdownText)) return false;
       text.Add(piece);
@@ -90,7 +88,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     var flags = (original.Ordered ? TranscriptMarkdownContextState.Ordered : 0)
         | (original.Loose ? TranscriptMarkdownContextState.Loose : 0)
         | (original.Header ? TranscriptMarkdownContextState.Header : 0);
-    var descriptor = new TranscriptMarkdownContext(original.Kind, Shift(original.Source.Start), parent, text.Count,
+    var descriptor = new TranscriptMarkdownContext(original.Kind, original.Source.Start, parent, text.Count,
         original.Position, Detail(original), flags);
     // Either continuation flag may be needed when the slice closes. Reserve
     // their largest wire representation so that sealing never overflows.
@@ -101,7 +99,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     local = contexts.Count;
     contextIds.Add(id, local);
     foreach (var metadata in Metadata(original)) {
-      var value = metadata.Value with { Context = local };
+      var value = metadata with { Context = local };
       if (!Reserve(value, TranscriptMarkdownJson.Default.TranscriptMarkdownValue)) return -1;
       values.Add(value);
     }
@@ -117,15 +115,15 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     _ => 0
   };
 
-  PreparedValue[] Metadata(MarkdownRenderContext context) {
+  TranscriptMarkdownValue[] Metadata(MarkdownRenderContext context) {
     if (context.ValueCount == 0 || context.Kind == MarkdownElementKind.List) return [];
     if (prepared.TryGetValue(context.Id, out var result)) return result;
-    var owner = Shift(context.Kind == MarkdownElementKind.Code
-        ? new(context.Source.Start, context.Source.Start) : context.Source);
-    result = new PreparedValue[context.ValueCount];
+    var owner = context.Kind == MarkdownElementKind.Code
+        ? new(context.Source.Start, context.Source.Start) : context.Source;
+    result = new TranscriptMarkdownValue[context.ValueCount];
     for (var part = 0; part < result.Length; part++) {
       var (kind, value) = data.Values[context.FirstValue + part];
-      result[part] = new(new(0, kind, value, owner));
+      result[part] = new(0, kind, value, owner);
     }
     if (prepared.Count == 256) prepared.Clear();
     prepared.Add(context.Id, result);
@@ -140,7 +138,7 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     return true;
   }
 
-  internal int Measure<T>(T record, JsonTypeInfo<T> type) {
+  int Measure<T>(T record, JsonTypeInfo<T> type) {
     scratch.ResetWrittenCount();
     writer.Reset(scratch);
     JsonSerializer.Serialize(writer, record, type);
@@ -148,11 +146,8 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
     return scratch.WrittenCount;
   }
 
-  MarkdownSourceRange Shift(MarkdownSourceRange span) => new(Shift(span.Start), Shift(span.End));
-  int Shift(int position) => checked(position + sourceOffset);
-
   internal Payload Take() {
-    var payload = new Payload(Shift(source), new(textBytes, lineBreaks),
+    var payload = new Payload(source, new(textBytes, lineBreaks),
         contexts.Select(FinalContext).ToArray(), text.ToArray(), values.ToArray());
     Rollback(new(0, 0, 0, TranscriptMarkdownFormatter.HeaderBytes, 0, 0, long.MaxValue, -1, new(int.MaxValue, 0)));
     return payload;
@@ -196,7 +191,6 @@ internal sealed class TranscriptMarkdownSlice : IDisposable {
 
   internal readonly record struct State(int Contexts, int Text, int Values, int Bytes,
       int TextBytes, int LineBreaks, long FirstAtom, long LastAtom, MarkdownSourceRange Source);
-  internal readonly record struct PreparedValue(TranscriptMarkdownValue Value);
   internal sealed record Payload(MarkdownSourceRange Source, TranscriptMarkdownGeometry Geometry,
       TranscriptMarkdownContext[] Contexts, TranscriptMarkdownText[] Text, TranscriptMarkdownValue[] Values);
 }

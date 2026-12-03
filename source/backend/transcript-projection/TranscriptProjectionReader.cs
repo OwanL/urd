@@ -101,7 +101,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     if (fence.StaleSource is { } stale)
       return new TranscriptWindowResult.Unavailable(stale, new(TranscriptProjectionErrorReason.Stale, true));
     if (!fence.Current)
-      throw new InvalidOperationException("The projected transcript window was retracted. Read it again.");
+      throw new InvalidOperationException("The transcript window was retracted. Read it again.");
     return new TranscriptWindowResult.Ready(window.Finish(plan, images, sources.Any(source => source.AllowAppend)));
 
     async Task<TranscriptWindowResult?> AddPreviousAsync() {

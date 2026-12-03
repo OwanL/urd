@@ -4,10 +4,9 @@ using Urd.Core.MarkdownRendering;
 
 namespace Urd.Core.TranscriptProjection;
 
-// Detached whole-message oracle. Parse once so late definitions and GFM block
-// grammar have their normal interpretation, then partition the typed result.
+// Parse the whole message before slicing so references and containers resolve normally.
 internal static class TranscriptMarkdownFormatter {
-  // V4 cache bodies and wire blocks retain this representation version.
+  // Shared representation for cached and streamed blocks.
   internal const int RepresentationVersion = 9;
   internal const int MaxEncodedBytes = 16 * 1024;
   internal const int MaxRecords = 256;
@@ -15,18 +14,12 @@ internal static class TranscriptMarkdownFormatter {
   internal static int HeaderBytes { get; } = MeasureHeader();
 
   internal static IEnumerable<TranscriptMarkdownBlock> Format(string source, TranscriptMarkdownIdentity identity,
-      bool localImages, CancellationToken cancellation) =>
-    SliceData(MarkdownParser.Parse(source, localImages, cancellation), identity,
-        0, 0, cancellation).Select(Stamp);
-
-  internal static IEnumerable<TranscriptMarkdownBlock> SliceData(MarkdownRenderData data,
-      TranscriptMarkdownIdentity identity, int sourceUtf8Offset, int firstOrder, CancellationToken cancellation = default) {
-    cancellation.ThrowIfCancellationRequested();
-    _ = checked(data.SourceUtf8Bytes + sourceUtf8Offset);
-    using var slicer = new TranscriptMarkdownSlicer(data, identity, sourceUtf8Offset, firstOrder, cancellation);
+      bool localImages, CancellationToken cancellation) {
+    var data = MarkdownParser.Parse(source, localImages, cancellation);
+    using var slicer = new TranscriptMarkdownSlicer(data, identity, cancellation);
     foreach (var block in slicer.Slice()) {
       cancellation.ThrowIfCancellationRequested();
-      yield return block;
+      yield return Stamp(block);
     }
   }
 
@@ -46,7 +39,7 @@ internal static class TranscriptMarkdownFormatter {
     return block;
   }
 
-  internal static TranscriptMarkdownBlock Stamp(TranscriptMarkdownBlock block) {
+  static TranscriptMarkdownBlock Stamp(TranscriptMarkdownBlock block) {
     // Reranking does not change content. All source-bearing render fields,
     // container layout, resolved values and continuation flags do.
     var payload = Serialize(block with { Order = 0, Identity = block.Identity with { EntryOrder = 0 } });

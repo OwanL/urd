@@ -72,7 +72,7 @@ function fixture(register?: (request: Request) => Promise<void>) {
   return { sync, posted, watch, frame, apply, settled };
 }
 
-void test("v4 watches supersede held posts and clear with increasing commands", async () => {
+void test("Transcript watches supersede held posts and clear with increasing commands", async () => {
   let rejectFirst!: (error: Error) => void;
   const held = new Promise<void>((_resolve, reject) => {
     rejectFirst = reject;
@@ -108,7 +108,7 @@ void test("v4 watches supersede held posts and clear with increasing commands", 
   }
 });
 
-void test("v4 repeated fold changes supersede a pending watch of the same anchor", () => {
+void test("Transcript repeated fold changes supersede a pending watch of the same anchor", () => {
   const { sync, watch } = fixture();
   const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
   try {
@@ -147,7 +147,7 @@ void test("folding below the reading point preserves the preceding anchor", () =
   }
 });
 
-void test("v4 preserves a detached reading point across revision changes", () => {
+void test("Transcript preserves a detached reading point across revision changes", () => {
   const { sync, frame, watch } = fixture();
   const anchor = {
     kind: "anchor",
@@ -183,7 +183,7 @@ void test("v4 preserves a detached reading point across revision changes", () =>
   }
 });
 
-void test("v4 multipart frames are atomic and duplicate batches cannot advance placement", () => {
+void test("Transcript multipart frames are atomic and duplicate batches cannot advance placement", () => {
   const { sync, frame, apply } = fixture();
   try {
     sync.select("chat", "stream");
@@ -207,7 +207,7 @@ void test("v4 multipart frames are atomic and duplicate batches cannot advance p
   }
 });
 
-void test("v4 gap or wrong splice base repairs from a fresh watch without applying the delta", async () => {
+void test("Transcript gap or wrong splice base repairs from a fresh watch without applying the delta", async () => {
   for (const delta of [
     { sequence: 3, baseSequence: 1 },
     { sequence: 2, baseSequence: 0 },
@@ -234,7 +234,7 @@ void test("v4 gap or wrong splice base repairs from a fresh watch without applyi
   }
 });
 
-void test("v4 heartbeat watermark mismatch repairs even without a sequence gap", async () => {
+void test("Transcript heartbeat watermark mismatch repairs even without a sequence gap", async () => {
   const { sync, watch, frame, apply, settled } = fixture();
   try {
     sync.select("chat", "stream");
@@ -276,7 +276,7 @@ function board(frame: TranscriptFrame, ...blocks: WindowPart["blocks"]) {
   };
 }
 
-void test("v4 revisits a last-known board and atomically confirms exact multipart references", () => {
+void test("Transcript revisits a last-known board and atomically confirms exact multipart references", () => {
   const { sync, frame, watch, apply } = fixture();
   const block = body(1);
   try {
@@ -359,7 +359,7 @@ void test("an explicit jump to latest measures its position even with the same b
   }
 });
 
-void test("v4 stages fresh row facts and misses together, preserving exact reused bodies", () => {
+void test("Transcript stages fresh row facts and misses together, preserving exact reused bodies", () => {
   const { sync, frame, apply } = fixture();
   const block = body(1);
   const miss = body(2, "new");
@@ -382,7 +382,7 @@ void test("v4 stages fresh row facts and misses together, preserving exact reuse
   }
 });
 
-void test("v4 rejects missing, stale and unadvertised references and retries once body-only", () => {
+void test("Transcript rejects missing, stale and unadvertised references and retries once body-only", () => {
   for (const variant of ["unknown", "stamp", "formatter", "revision"] as const) {
     const { sync, watch, frame, apply } = fixture();
     const block = body(1);
@@ -424,7 +424,7 @@ void test("v4 rejects missing, stale and unadvertised references and retries onc
   }
 });
 
-void test("v4 failed retained layout waits for and measures the authoritative board", () => {
+void test("Transcript failed retained layout waits for and measures the authoritative board", () => {
   const { sync, frame, watch, apply } = fixture();
   const block = body(1);
   try {
@@ -448,7 +448,7 @@ void test("v4 failed retained layout waits for and measures the authoritative bo
   }
 });
 
-void test("v4 hidden-budget eviction drops old bodies and stops the watch", () => {
+void test("Transcript hidden-budget eviction drops old bodies and stops the watch", () => {
   const { sync, posted, frame, watch, apply } = fixture();
   try {
     for (const id of ["old", "recent"]) {
@@ -481,7 +481,7 @@ void test("v4 hidden-budget eviction drops old bodies and stops the watch", () =
   }
 });
 
-void test("v4 admission counts shared warm and spliced bodies once but retains their settled cost", () => {
+void test("Transcript admission counts shared warm and spliced bodies once but retains their settled cost", () => {
   const { sync, frame, apply, watch } = fixture();
   const source = { start: 0, end: 1_300_000 };
   const block = {

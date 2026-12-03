@@ -2,8 +2,7 @@
 
 Durable source and execution facts live in SQLite. The transcript renders that history at the reader’s saved position, or at the latest exchange. The render cache, watches and browser state are disposable. A cache miss never changes history, grants access or reruns a tool.
 
-The v4 watch is the only browser transcript. The watch protocol and cache representation
-(version 10) are unchanged by removing the old renderer. There is no durable migration.
+The browser uses one transcript watch per page. The disposable cache is versioned independently of the durable database.
 
 ## Formatting and storage
 
@@ -17,7 +16,7 @@ The optional profile-local cache stores compressed packs and a source/offset ind
 
 ## Watch and reveal
 
-An admitted page opens `/api/events` and registers its open primary chats. `POST /api/events/{streamId}/transcript` sets its v4 watch. It selects a primary chat or a child whose registered root owns it. A child can be inspected after its execution ends without recreating the execution. The page sends a tail, source anchor, indexed seek or adjacent cursor, along with viewport dimensions and fold choices. Increasing command numbers supersede older requests, including a clear command. Only the currently authorized watch publishes transcript frames to that page.
+An admitted page opens `/api/events` and registers its open primary chats. `POST /api/events/{streamId}/transcript` sets its transcript watch. It selects a primary chat or a child whose registered root owns it. A child can be inspected after its execution ends without recreating the execution. The page sends a tail, source anchor, indexed seek or adjacent cursor, along with viewport dimensions and fold choices. Increasing command numbers supersede older requests, including a clear command. Only the currently authorized watch publishes transcript frames to that page.
 
 The server sends a bounded snapshot and ordered splices for its exact preceding board. A multipart update carries its row/control facts together; application is atomic after all pieces arrive. Measured coverage is required before reveal, not merely receipt of a response. Frame/epoch gaps, reconnect, late invalidations and watermark mismatch trigger a fresh bounded watch. Slow subscribers are reset; there is no replay log or separately fetched Markdown dependency chain.
 

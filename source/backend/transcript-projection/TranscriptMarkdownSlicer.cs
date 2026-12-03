@@ -5,31 +5,31 @@ namespace Urd.Core.TranscriptProjection;
 // Preferred cuts are between rows, code lines, items or other syntax units.
 // If the entire unit cannot fit in an empty slice, descend until bounded atoms fit.
 internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, TranscriptMarkdownIdentity identity,
-    int sourceOffset, int firstOrder, CancellationToken cancellation) : IDisposable {
-  readonly TranscriptMarkdownSlice layout = new(data, sourceOffset);
+    CancellationToken cancellation) : IDisposable {
+  readonly TranscriptMarkdownSlice layout = new(data);
   readonly Dictionary<int, int> anchorOccurrences = [];
-  int order = firstOrder;
+  int order;
 
   internal IEnumerable<TranscriptMarkdownBlock> Slice() {
     foreach (var top in Children(0)) {
       var compound = data.ReferencePackingRoots?.Contains(top) == true || Compound(data.Contexts[top].Kind);
       if (compound && layout.HasRecords)
-        foreach (var block in Flush()) yield return block;
+        yield return Flush();
       foreach (var unit in PreferredUnits(top)) {
         cancellation.ThrowIfCancellationRequested();
         foreach (var block in AddUnit(unit)) yield return block;
       }
       if (compound && layout.HasRecords)
-        foreach (var block in Flush()) yield return block;
+        yield return Flush();
     }
     if (layout.HasRecords)
-      foreach (var block in Flush()) yield return block;
+      yield return Flush();
   }
 
   IEnumerable<TranscriptMarkdownBlock> AddUnit(Unit unit) {
     if (TryAdd(unit)) yield break;
     if (layout.HasRecords) {
-      foreach (var block in Flush()) yield return block;
+      yield return Flush();
       if (TryAdd(unit)) yield break;
     }
     if (unit.IsAtom)
@@ -101,21 +101,15 @@ internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, Transcri
   static bool Compound(MarkdownElementKind kind) => kind is MarkdownElementKind.Code or MarkdownElementKind.Table
       or MarkdownElementKind.List or MarkdownElementKind.Quote or MarkdownElementKind.Html;
 
-  IEnumerable<TranscriptMarkdownBlock> Flush() {
+  TranscriptMarkdownBlock Flush() {
     var slice = layout.Take();
-    yield return Block(TranscriptMarkdownBlockKind.Markdown, slice.Source, slice.Geometry,
-        slice.Contexts, slice.Text, slice.Values);
-  }
-
-  TranscriptMarkdownBlock Block(TranscriptMarkdownBlockKind kind, MarkdownSourceRange source, TranscriptMarkdownGeometry geometry,
-      TranscriptMarkdownContext[] contexts, TranscriptMarkdownText[] text, TranscriptMarkdownValue[] values) {
-    // Edits replace the durable row, not its source in place. Retained rows
-    // keep the same source keys even if their position in the chat changes.
-    var occurrence = anchorOccurrences.GetValueOrDefault(source.Start);
-    anchorOccurrences[source.Start] = occurrence + 1;
-    var id = $"{identity.EntryId:N}:md:{source.Start:x8}:{occurrence:x8}";
-    return new(id, TranscriptMarkdownFormatter.RepresentationVersion,
-        identity, checked(order++), kind, source, "", geometry, contexts, text, values);
+    // Retained rows keep the same source keys even when their transcript rank changes.
+    var start = slice.Source.Start;
+    var occurrence = anchorOccurrences.GetValueOrDefault(start);
+    anchorOccurrences[start] = occurrence + 1;
+    var id = $"{identity.EntryId:N}:md:{start:x8}:{occurrence:x8}";
+    return new(id, TranscriptMarkdownFormatter.RepresentationVersion, identity, checked(order++),
+        TranscriptMarkdownBlockKind.Markdown, slice.Source, "", slice.Geometry, slice.Contexts, slice.Text, slice.Values);
   }
 
   public void Dispose() => layout.Dispose();

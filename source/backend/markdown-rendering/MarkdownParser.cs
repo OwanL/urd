@@ -399,7 +399,7 @@ internal sealed class MarkdownParser {
     if (span.Start >= 0 && span.End >= span.Start && span.End < source.Length)
       return new(span.Start, span.End + 1);
     // Empty root syntax (for example a streamed ATX heading with no text)
-    // must not inherit the entire document when a projected suffix is reparsed.
+    // must not inherit the entire document's source range.
     if (parent == 0 && span.Start >= 0 && span.Start <= source.Length)
       return new(span.Start, span.Start);
     // Empty/padded table cells have no original characters. Their context range
@@ -407,7 +407,7 @@ internal sealed class MarkdownParser {
     return contexts[parent].Source;
   }
 
-  // Preserve v4 slice keys and boundaries for existing cached messages.
+  // Preserve slice keys and boundaries for existing cached messages.
   HashSet<int> ReferencePackingRoots(MarkdownRenderData data) {
     const int maximumRootBytes = 4 * 1024;
     var result = new HashSet<int>();

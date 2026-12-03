@@ -95,7 +95,7 @@ async function sendFromComposer(page: Page, id: string, text: string) {
 }
 
 void test(
-  "v4 workspaces keep independent reading positions through seeks, commits and Send",
+  "Workspaces keep independent reading positions through seeks, commits and Send",
   options,
   workspaceReading(),
 );
@@ -163,7 +163,11 @@ function workspaceReading() {
         firstArchive?.rows.some((row) => row.text.includes(paragraph)),
         `${paragraph} is present on the archive's first visible frame`,
       );
-    assert.deepEqual(legacyReads, [], "open must not fetch Markdown bodies or v4 support data");
+    assert.deepEqual(
+      legacyReads,
+      [],
+      "open must not fetch Markdown bodies or separate support data",
+    );
     assert.equal(
       await page.locator(transcriptPort).getByText(rootMarker, { exact: true }).count(),
       0,
@@ -339,7 +343,11 @@ function workspaceReading() {
     await visibleTranscriptText(page, resizeReply);
     await jump(page).waitFor({ state: "hidden" });
     assert.deepEqual(pageErrors, []);
-    assert.deepEqual(legacyReads, [], "v4 must not fetch legacy Markdown or support data");
+    assert.deepEqual(
+      legacyReads,
+      [],
+      "The transcript must not fetch legacy Markdown or support data",
+    );
   };
 }
 
@@ -416,7 +424,7 @@ async function verifyIndependentAnchors(
 }
 
 void test(
-  "v4 paints the resolved subagent title on the first visible row",
+  "Transcript paints the resolved subagent title on the first visible row",
   options,
   firstPaintedTitle(),
 );

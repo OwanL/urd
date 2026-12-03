@@ -101,7 +101,7 @@ public sealed class TranscriptSyncRoutesTests {
     Assert.Equal(HttpStatusCode.Conflict, await first.WatchStatusAsync(2, session, Guid.NewGuid(), target: new("fraction", Fraction: 0.5)));
     Guid submission = Guid.NewGuid();
     using var sent = await RequestAsync(server.Client, HttpMethod.Post, $"/api/sessions/{session}/message-submissions",
-        JsonContent.Create(new UserMessageSubmission(submission, 0, "v4 placement", TestLlmSelection.Default),
+        JsonContent.Create(new UserMessageSubmission(submission, 0, "Transcript placement", TestLlmSelection.Default),
             options: TranscriptFrame.Json));
     Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
     await VerifyPlacementAsync(first, firstSnapshot, firstWatch, firstEpoch);

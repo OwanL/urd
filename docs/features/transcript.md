@@ -26,37 +26,4 @@ Assistant Markdown can show a supported local raster image using the session wor
 
 See [transcript architecture](../architecture/transcript.md) for the delivery, cache and watch behavior.
 
-## Qualification status
-
-The v4 transcript is the default; there is no query switch. Reload tabs running the old
-client after an upgrade. Browser parity passed before the cutover. The owner approved the
-default switch despite the measured 4× latency miss. A physical-phone trial is still
-required before deployment staging.
-
-The following loopback results are from the pre-cutover reuse pilot, not the final build.
-The 24,000-entry fixture used 1280×800 headless Chromium on Windows with a 656 px
-transcript viewport. Throttling applied only to the browser.
-
-A Release run recovered both cold
-markers in all 120 trials (20 per cell). Only the 1× valid-disk cell passed the 100 ms p95 target.
-The misses above 100 ms at 1× were not attributed; no task over 50 ms was observed in those trials.
-
-| Browser CPU / derived cache | Cold p50 / p95 / max (ms) | Longest observed task over 50 ms |
-| --- | ---: | ---: |
-| 1× / valid disk | 56.7 / 88.4 / 89.1 | None |
-| 1× / ordinary miss | 72.3 / 137.4 / 163.3 | None |
-| 4× / valid disk | 151.5 / 173.7 / 182.9 | None |
-| 4× / ordinary miss | 175.0 / 186.2 / 190.1 | None |
-| 6× / valid disk | 264.4 / 289.8 / 293.9 | 68 ms |
-| 6× / ordinary miss | 301.2 / 331.9 / 336.6 | 69 ms |
-
-Warm return to a saved marker took p50/p95 of 13.1/14.8 ms at 1×, 75.8/89.3 ms at 4× and
-156.0/206.1 ms at 6× (20 per rate). The longest observed warm task was 78 ms at 6×. These are
-times to visible content in the selected tab, not current Send readiness. In a separate held-watch
-check the saved marker appeared before reconciliation at every rate, so waiting for the fresh
-watch cannot explain that check's slower throttled reveals.
-
-All nine audited warm watches used 24 exact references and sent no unchanged bodies or retries.
-The uncompressed SSE event was 28,653 bytes instead of 46,038 bytes on first open; the returning
-watch also sent 4,557 bytes of JSON. This verifies reuse in the exercised wire case. It does not
-qualify the 33 ms return target, resident memory, or a physical phone.
+Reload browser tabs after upgrading from an older client.

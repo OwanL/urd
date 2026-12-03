@@ -4,6 +4,7 @@ namespace Urd.Core.TranscriptProjection;
 internal sealed class MessageWindowBuilder(int? offset, int limit) {
   private readonly Queue<TranscriptMessageBlock> blocks = new();
   private int closestStart = -1;
+  private int lastOrder = -1;
   private bool hasAfter;
 
   internal void Add(TranscriptMessageBlock block) {
@@ -18,10 +19,17 @@ internal sealed class MessageWindowBuilder(int? offset, int limit) {
       hasAfter = false;
       blocks.Clear();
     }
-    if (blocks.Count < limit)
+    if (blocks.Count < limit) {
       blocks.Enqueue(block);
-    else
+      lastOrder = block.Block.Order;
+    } else {
       hasAfter = true;
+    }
+  }
+
+  internal void Apply(TranscriptMarkdownListLayout layout) {
+    for (var remaining = blocks.Count; remaining > 0; remaining--)
+      blocks.Enqueue(blocks.Dequeue().Apply(layout));
   }
 
   private void KeepNewest(TranscriptMessageBlock block) {
@@ -32,7 +40,11 @@ internal sealed class MessageWindowBuilder(int? offset, int limit) {
 
   // An emitted lookahead block proves the after edge. The settled source
   // boundary proves that a later block cannot replace the selected anchor.
-  internal bool CanStopAt(int settledThrough) => offset is int target && target < settledThrough && hasAfter;
+  // The window must also end before any still-provisional layout (even when
+  // the selected anchor itself is before that layout).
+  internal bool CanStopAt(int settledThrough, int? provisionalFirstOrder) =>
+      offset is int target && target < settledThrough && hasAfter
+      && (provisionalFirstOrder is not int first || lastOrder < first);
 
   internal TranscriptMessagePage Finish() => new(blocks.ToArray(),
       blocks.TryPeek(out var first) && first.Block.Order > 0, hasAfter);

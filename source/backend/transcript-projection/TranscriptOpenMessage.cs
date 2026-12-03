@@ -43,6 +43,11 @@ internal sealed class TranscriptOpenMessage(Guid sessionId, MessageContentExtent
 
   private void Apply(TranscriptMarkdownTailRevision revision) {
     completeSeen = revision.IsComplete;
+    if (revision.ListLayout is { } layout) {
+      for (var remaining = settled.Count; remaining > 0; remaining--)
+        settled.Enqueue(settled.Dequeue().Apply(layout));
+      publication?.Apply(layout);
+    }
     foreach (TranscriptMarkdownBlock raw in revision.Settled) {
       if (settled.Count == TranscriptProjectionReader.WindowBlocks)
         settled.Dequeue();

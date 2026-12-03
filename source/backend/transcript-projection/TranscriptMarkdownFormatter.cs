@@ -7,7 +7,7 @@ namespace Urd.Core.TranscriptProjection;
 // Detached whole-message oracle. Parse once so late definitions and GFM block
 // grammar have their normal interpretation, then partition the typed result.
 internal static class TranscriptMarkdownFormatter {
-  internal const int RepresentationVersion = 3;
+  internal const int RepresentationVersion = 4;
   internal const int MaxEncodedBytes = 16 * 1024;
   internal const int MaxRecords = 256;
   internal const int TargetSourceBytes = 4 * 1024;
@@ -33,17 +33,18 @@ internal static class TranscriptMarkdownFormatter {
       int? sourceUtf8Offset, int limit, bool localImages, CancellationToken cancellation) {
     ValidateWindow(sourceUtf8Offset, limit);
     var window = new MessageWindowBuilder(sourceUtf8Offset, limit);
-    if (!TrySettle(source, identity, localImages, block => window.Add(new(block, 0)), cancellation, window.CanStopAt))
+    if (!TrySettle(source, identity, localImages, block => window.Add(new(block, 0)), window.Apply, cancellation, window.CanStopAt))
       return null;
     var page = window.Finish();
     return new(page.Blocks.Select(item => Stamp(item.Block)).ToArray(), page.HasBefore, page.HasAfter);
   }
 
-  // Stored history only emits final slices; no offscreen stamp or serialization
-  // is needed just to locate the requested window.
+  // Stored history applies revisions to the bounded selected window, not a
+  // replay buffer. No offscreen stamp or serialization is needed to seek.
   internal static bool TrySettle(IEnumerable<string> source, TranscriptMarkdownIdentity identity,
-      bool localImages, Action<TranscriptMarkdownBlock> emit, CancellationToken cancellation,
-      Func<int, bool>? enough = null) {
+      bool localImages, Action<TranscriptMarkdownBlock> emit, Action<TranscriptMarkdownListLayout> applyLayout,
+      CancellationToken cancellation,
+      Func<int, int?, bool>? enough = null) {
     const int maximumUnsettledBytes = 64 * 1024;
     cancellation.ThrowIfCancellationRequested();
     using var chunks = source.GetEnumerator();
@@ -54,8 +55,9 @@ internal static class TranscriptMarkdownFormatter {
       hasChunk = chunks.MoveNext();
       var update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, cancellation);
       if (update.Work.RetainedUtf8Bytes > maximumUnsettledBytes) return false;
+      if (update.ListLayout is { } layout) applyLayout(layout);
       foreach (var block in update.Settled) emit(block);
-      if (enough?.Invoke(tail.SettledSeekThrough) == true) return true;
+      if (enough?.Invoke(tail.SettledSeekThrough, update.ProvisionalFirstOrder) == true) return true;
     }
     return true;
   }

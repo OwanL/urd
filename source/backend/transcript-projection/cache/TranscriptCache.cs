@@ -96,6 +96,11 @@ internal sealed class TranscriptCache : IDisposable {
       CREATE INDEX IF NOT EXISTS blocks_anchor ON blocks(session, entry, anchorable, start, ordinal);
       CREATE INDEX IF NOT EXISTS blocks_pack ON blocks(pack);
       CREATE INDEX IF NOT EXISTS packs_lru ON packs(accessed);
+      CREATE TABLE IF NOT EXISTS list_layouts (
+        session TEXT NOT NULL, entry TEXT NOT NULL, origin INTEGER NOT NULL,
+        first_order INTEGER NOT NULL, end_order INTEGER NOT NULL, loose INTEGER NOT NULL,
+        PRIMARY KEY(session, entry, origin));
+      CREATE INDEX IF NOT EXISTS list_layouts_order ON list_layouts(session, entry, first_order);
       """;
       configure.ExecuteNonQuery();
       return database;
@@ -158,6 +163,7 @@ internal sealed class TranscriptCache : IDisposable {
         generation++;
         if (exists) {
           Execute(transaction, "DELETE FROM blocks WHERE session=$s AND entry=$e", source);
+          Execute(transaction, "DELETE FROM list_layouts WHERE session=$s AND entry=$e", source);
           DeleteEmptyPacks(transaction);
         }
         using SqliteCommand update = Command(transaction, """
@@ -178,6 +184,7 @@ internal sealed class TranscriptCache : IDisposable {
       using SqliteTransaction transaction = connection.BeginTransaction();
       var source = new TranscriptCacheSource(sessionId, entryId, "");
       Execute(transaction, "DELETE FROM blocks WHERE session=$s AND entry=$e", source);
+      Execute(transaction, "DELETE FROM list_layouts WHERE session=$s AND entry=$e", source);
       Execute(transaction, """
         INSERT INTO sources(session,entry,identity,generation) VALUES($s,$e,'',1)
         ON CONFLICT(session,entry) DO UPDATE SET identity='',generation=generation+1,complete=0
@@ -196,6 +203,7 @@ internal sealed class TranscriptCache : IDisposable {
       if (update.ExecuteNonQuery() != 1)
         return null;
       Execute(transaction, "DELETE FROM blocks WHERE session=$s AND entry=$e", token.Source);
+      Execute(transaction, "DELETE FROM list_layouts WHERE session=$s AND entry=$e", token.Source);
       DeleteEmptyPacks(transaction);
       transaction.Commit();
       return token with { Generation = token.Generation + 1 };
@@ -210,6 +218,11 @@ internal sealed class TranscriptCache : IDisposable {
         AND (SELECT COUNT(*) FROM blocks WHERE session=$s AND entry=$e)=$count
         AND (SELECT COUNT(DISTINCT ordinal) FROM blocks WHERE session=$s AND entry=$e)=$count
         AND NOT EXISTS (SELECT 1 FROM blocks WHERE session=$s AND entry=$e AND (ordinal < 0 OR ordinal >= $count))
+        AND NOT EXISTS (SELECT 1 FROM list_layouts WHERE session=$s AND entry=$e AND end_order > $count)
+        AND NOT EXISTS (
+          SELECT 1 FROM (SELECT first_order, LAG(end_order) OVER (ORDER BY first_order, origin) AS previous_end
+            FROM list_layouts WHERE session=$s AND entry=$e)
+          WHERE previous_end > first_order)
         """, token.Source);
       command.Parameters.AddWithValue("$g", token.Generation);
       command.Parameters.AddWithValue("$count", expectedCount);
@@ -234,6 +247,7 @@ internal sealed class TranscriptCache : IDisposable {
       using SqliteTransaction transaction = connection.BeginTransaction();
       Execute(transaction, "UPDATE sources SET identity='',generation=generation+1,complete=0");
       Execute(transaction, "DELETE FROM packs");
+      Execute(transaction, "DELETE FROM list_layouts");
       transaction.Commit();
     }
   }
@@ -247,8 +261,72 @@ internal sealed class TranscriptCache : IDisposable {
       using SqliteCommand delete = Command(transaction, "DELETE FROM blocks WHERE session=$s");
       delete.Parameters.AddWithValue("$s", sessionId.ToString("D"));
       delete.ExecuteNonQuery();
+      using SqliteCommand deleteLayouts = Command(transaction, "DELETE FROM list_layouts WHERE session=$s");
+      deleteLayouts.Parameters.AddWithValue("$s", sessionId.ToString("D"));
+      deleteLayouts.ExecuteNonQuery();
       DeleteEmptyPacks(transaction);
       transaction.Commit();
+    }
+  }
+
+  // Changes are accumulated by construct origin; records remain immutable.
+  internal bool Apply(TranscriptCacheToken token, TranscriptMarkdownListLayout layout) {
+    if (layout.SourceStart < 0 || layout.FirstOrder < 0 || layout.EndOrder <= layout.FirstOrder)
+      throw new ArgumentException("Invalid list layout range.", nameof(layout));
+    lock (gate) {
+      using SqliteCommand command = Command(null, """
+        INSERT INTO list_layouts(session,entry,origin,first_order,end_order,loose)
+        SELECT $s,$e,$origin,$first,$end,$loose FROM sources
+        WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=0
+        ON CONFLICT(session,entry,origin) DO UPDATE SET
+          first_order=MIN(first_order,excluded.first_order), end_order=MAX(end_order,excluded.end_order), loose=excluded.loose
+        """, token.Source);
+      command.Parameters.AddWithValue("$g", token.Generation);
+      command.Parameters.AddWithValue("$origin", layout.SourceStart);
+      command.Parameters.AddWithValue("$first", layout.FirstOrder);
+      command.Parameters.AddWithValue("$end", layout.EndOrder);
+      command.Parameters.AddWithValue("$loose", layout.Loose ? 1 : 0);
+      return command.ExecuteNonQuery() == 1;
+    }
+  }
+
+  // A null result is a miss, including an excessive number of intersecting layouts.
+  internal IReadOnlyList<TranscriptMarkdownListLayout>? ReadLayouts(TranscriptCacheToken token, int firstOrder, int endOrder) {
+    ArgumentOutOfRangeException.ThrowIfNegative(firstOrder);
+    ArgumentOutOfRangeException.ThrowIfLessThan(endOrder, firstOrder);
+    const int maxLayouts = 1024;
+    lock (gate) {
+      using SqliteCommand valid = Command(null, """
+        SELECT total FROM sources WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=1
+        """, token.Source);
+      valid.Parameters.AddWithValue("$g", token.Generation);
+      if (valid.ExecuteScalar() is not long total || total is < 0 or > int.MaxValue || endOrder > total)
+        return null;
+      if (firstOrder == endOrder)
+        return [];
+      // Provisional list groups do not overlap: the previous group closes before
+      // another starts. Descending first_order finds the predecessor with one
+      // indexed seek, without scanning layouts from the beginning of a message.
+      using SqliteCommand query = Command(null, """
+        SELECT origin,first_order,end_order,loose FROM list_layouts
+        WHERE session=$s AND entry=$e AND first_order < $end
+        ORDER BY first_order DESC LIMIT $limit
+        """, token.Source);
+      query.Parameters.AddWithValue("$end", endOrder);
+      query.Parameters.AddWithValue("$limit", maxLayouts + 1);
+      using SqliteDataReader reader = query.ExecuteReader();
+      var layouts = new List<TranscriptMarkdownListLayout>();
+      while (reader.Read()) {
+        long origin = reader.GetInt64(0), first = reader.GetInt64(1), end = reader.GetInt64(2), loose = reader.GetInt64(3);
+        if (origin is < 0 or > int.MaxValue || first < 0 || end < first || end > total || loose is < 0 or > 1)
+          return null;
+        if (end <= firstOrder)
+          break;
+        if (layouts.Count == maxLayouts)
+          return null;
+        layouts.Add(new((int)origin, (int)first, (int)end, loose == 1));
+      }
+      return layouts;
     }
   }
 
@@ -383,6 +461,7 @@ internal sealed class TranscriptCache : IDisposable {
 
   private void Evict(SqliteTransaction transaction, long target) {
     const string victims = "SELECT id FROM (SELECT id, SUM(length(data)) OVER (ORDER BY accessed DESC, id DESC) AS total FROM packs) WHERE total > $budget";
+    Execute(transaction, $"DELETE FROM list_layouts WHERE (session,entry) IN (SELECT session,entry FROM blocks WHERE pack IN ({victims}))", budgetValue: target);
     Execute(transaction, $"UPDATE sources SET complete=0 WHERE (session,entry) IN (SELECT session,entry FROM blocks WHERE pack IN ({victims}))", budgetValue: target);
     Execute(transaction, $"DELETE FROM packs WHERE id IN ({victims})", budgetValue: target);
   }

@@ -245,6 +245,8 @@ public sealed class TranscriptMarkdownTailTests {
   [InlineData("table")]
   [InlineData("quoted-table")]
   [InlineData("loose-list")]
+  [InlineData("tight-list")]
+  [InlineData("quoted-tight-list")]
   [InlineData("quote")]
   [InlineData("direct-link")]
   [InlineData("html")]
@@ -253,6 +255,8 @@ public sealed class TranscriptMarkdownTailTests {
       "table" => ("| Name | Value |\r\n| :--- | ---: |\r\n", "| alpha é🌿 | **value** |\r\n", "\r\n"),
       "quoted-table" => ("> | Name | Value |\r\n> | :--- | ---: |\r\n", "> | alpha é🌿 | **value** |\r\n", "\r\n"),
       "loose-list" => ("", "- item with é🌿 and **value**\r\n\r\n", "\r\n"),
+      "tight-list" => ("", "- item with é🌿 and **value**\r\n", "\r\n- late loose item\r\n"),
+      "quoted-tight-list" => ("> 7) first\r\n", "> 8) item with é🌿 and **value**\r\n", ">\r\n> 9) late loose item\r\n"),
       "quote" => ("", "> quoted block with é🌿 and **value**\r\n>\r\n", "\r\n"),
       "direct-link" => ("", "A **paragraph** with [an explicit link](https://example.test/) and é🌿.\r\n\r\n", "\r\n"),
       "html" => ("<!-- open\r\n", "literal line with é🌿 and value\r\n", "-->\r\n"),
@@ -281,11 +285,46 @@ public sealed class TranscriptMarkdownTailTests {
     }
     source.Append(closer);
     var final = tail.Apply(tail.SourceUtf8Bytes, closer, complete: true);
+    if (kind is "tight-list" or "quoted-tight-list") {
+      Assert.True(final.ListLayout is { Loose: true, FirstOrder: 0 } layout && layout.EndOrder == settled.Count);
+    }
     Append(settled, final);
     AssertParity(source.ToString(), settled, final);
     Assert.Equal(0, final.Work.RetainedUtf8Bytes);
     Assert.True(formatted < 12L * final.SourceUtf8Bytes,
       $"{kind} formatted {formatted:N0} bytes for {final.SourceUtf8Bytes:N0} bytes.");
+  }
+
+  [Theory]
+  [InlineData(192)]
+  [InlineData(581)]
+  public void ProvisionalListLayoutIsReversibleAtPartialMarkers(int seed) {
+    var random = new Random(seed);
+    string[] eols = ["\n", "\r\n", "\r"];
+    var markdown = string.Concat(Enumerable.Range(0, 200).Select(i => {
+      var eol = eols[random.Next(eols.Length)];
+      return $"- **item {i}** with α🌿{eol}  - nested `code`{eol}  - sibling *emphasis*{eol}";
+    })) + "- still tight\r\n";
+    var tail = new TranscriptMarkdownTail(Identity);
+    var settled = new List<TranscriptMarkdownBlock>();
+    for (var offset = 0; offset < markdown.Length;) {
+      var end = Math.Min(markdown.Length, offset + random.Next(40, 1500));
+      if (end < markdown.Length && char.IsLowSurrogate(markdown[end])) end++;
+      Append(settled, tail.Apply(tail.SourceUtf8Bytes, markdown[offset..end]));
+      offset = end;
+    }
+    Assert.NotEmpty(settled);
+    foreach (var text in new[] { "\r", "\n", "-", "x", "\r", "\n", "\r\n- a different list\r\n" }) {
+      markdown += text;
+      var update = tail.Apply(tail.SourceUtf8Bytes, text);
+      if (text == "-") Assert.True(update.ListLayout is { Loose: true });
+      if (text == "x") Assert.True(update.ListLayout is { Loose: false });
+      Append(settled, update);
+      AssertParity(markdown, settled, update);
+    }
+    var final = tail.Apply(tail.SourceUtf8Bytes, "", complete: true);
+    Append(settled, final);
+    AssertParity(markdown, settled, final);
   }
 
   [Fact]
@@ -304,6 +343,12 @@ public sealed class TranscriptMarkdownTailTests {
   }
 
   static void Append(List<TranscriptMarkdownBlock> settled, TranscriptMarkdownTailRevision update) {
+    if (update.ListLayout is { } layout) {
+      for (var i = layout.FirstOrder; i < layout.EndOrder; i++) {
+        var changed = layout.Apply(settled[i]);
+        if (!ReferenceEquals(changed, settled[i])) settled[i] = TranscriptMarkdownFormatter.Stamp(changed);
+      }
+    }
     foreach (var block in update.Settled) {
       Assert.Equal(settled.Count, block.Order);
       settled.Add(block);

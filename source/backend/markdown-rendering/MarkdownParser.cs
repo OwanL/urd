@@ -7,9 +7,9 @@ using Markdig.Syntax.Inlines;
 
 namespace Urd.Core.MarkdownRendering;
 
-// Whole-source, synchronous and deliberately unactivated. Call only outside
-// session/database gates. The returned render index owns no parser nodes or source slices.
+// Parse outside session/database gates. Render data owns no parser nodes or source slices.
 internal sealed class MarkdownParser {
+  internal const string PipelineVersion = "markdig-1.6.0-commonmark-gfm-tables-display-2";
   internal const int FragmentChars = 128;
   const int MaximumDepth = 128;
   const int MaximumLinkBytes = 2048;
@@ -20,36 +20,26 @@ internal sealed class MarkdownParser {
   readonly string source;
   readonly string parserSource;
   readonly bool localImages;
-  readonly bool projection;
-  readonly bool boundedAttributes;
   readonly CancellationToken cancellation;
   readonly MarkdownSourceMap sourceMap;
   readonly List<MarkdownContextDraft> contexts = [];
   readonly List<MarkdownTextPiece> pieces = [];
-  readonly List<MarkdownValueFragment> values = [];
-  readonly List<MarkdownRebuildValue>? rebuildValues;
+  readonly List<MarkdownValue> values = [];
 
-  MarkdownParser(string source, string parserSource, bool localImages, bool projection, bool rebuild,
-      bool boundedAttributes, CancellationToken cancellation) {
-    this.boundedAttributes = boundedAttributes;
+  MarkdownParser(string source, string parserSource, bool localImages, CancellationToken cancellation) {
     this.source = source;
     this.parserSource = parserSource;
     this.localImages = localImages;
-    this.projection = projection;
     this.cancellation = cancellation;
     sourceMap = new(source);
-    if (rebuild) rebuildValues = [];
   }
 
-  internal static MarkdownRenderIndex Parse(string source, bool localImages = true) =>
-    Extract(source, ParseDocument(source), localImages);
-
   // Whole-message parsing resolves definitions before producing bounded attributes.
-  internal static MarkdownRenderData ParseRebuild(string source, bool localImages, CancellationToken cancellation) {
+  internal static MarkdownRenderData Parse(string source, bool localImages = true,
+      CancellationToken cancellation = default) {
     cancellation.ThrowIfCancellationRequested();
     var parserSource = source.Replace('\0', '\uFFFD');
-    return ExtractData(source, parserSource, ParseDocument(parserSource), localImages, projection: true,
-        rebuild: true, cancellation: cancellation, boundedAttributes: true);
+    return Extract(source, parserSource, ParseDocument(parserSource), localImages, cancellation);
   }
 
   internal static IEnumerable<MarkdownImageTarget> ReadImageTargets(string source) =>
@@ -72,23 +62,16 @@ internal sealed class MarkdownParser {
     return MarkdownImageTarget.FromDestination(link.Url);
   }
 
-  // Internal extraction boundary also permits checking unknown-node rejection.
-  // Supplied parser locations must refer to this exact, unnormalized source.
-  internal static MarkdownRenderIndex Extract(string source, MarkdownDocument document, bool localImages = true) {
-    var data = ExtractData(source, source, document, localImages, projection: false);
-    return new(data.SourceUtf8Bytes, data.Pieces, data.Contexts, data.Values);
-  }
-
-  static MarkdownRenderData ExtractData(string source, string parserSource, MarkdownDocument document, bool localImages,
-      bool projection, bool rebuild = false, bool boundedAttributes = false,
-      CancellationToken cancellation = default) {
+  // The parser source may replace NUL but must retain the original UTF-16 positions.
+  internal static MarkdownRenderData Extract(string source, string parserSource, MarkdownDocument document,
+      bool localImages = true, CancellationToken cancellation = default) {
     cancellation.ThrowIfCancellationRequested();
-    var parser = new MarkdownParser(source, parserSource, localImages, projection, rebuild, boundedAttributes, cancellation);
+    var parser = new MarkdownParser(source, parserSource, localImages, cancellation);
     var root = parser.AddContext(MarkdownElementKind.Document, -1, new(0, source.Length));
     parser.ParseBlocks(document, root, 0);
     parser.FinishContext(root);
     var data = parser.Finish();
-    return rebuild && source.Contains('[') ? data with { ReferencePackingRoots = parser.ReferencePackingRoots(data) } : data;
+    return source.Contains('[') ? data with { ReferencePackingRoots = parser.ReferencePackingRoots(data) } : data;
   }
 
   void ParseBlocks(ContainerBlock blocks, int parent, int depth) {
@@ -112,13 +95,10 @@ internal sealed class MarkdownParser {
       case CodeBlock code:
         Code(code, parent);
         break;
-      case HtmlBlock html when projection:
+      case HtmlBlock html:
         var htmlId = AddContext(MarkdownElementKind.Html, parent, range);
         Html(html, htmlId);
         FinishContext(htmlId);
-        break;
-      case HtmlBlock html:
-        Html(html, parent);
         break;
       case QuoteBlock quote:
         Container(quote, MarkdownElementKind.Quote, parent, depth);
@@ -126,7 +106,7 @@ internal sealed class MarkdownParser {
       case ListBlock list:
         var listId = AddContext(MarkdownElementKind.List, parent, range);
         contexts[listId] = contexts[listId] with { Ordered = list.IsOrdered, Loose = list.IsLoose };
-        if (list.IsOrdered) AddValueFragments(MarkdownValueKind.OrderedStart, list.OrderedStart ?? "1", listId);
+        if (list.IsOrdered) AddValue(MarkdownValueKind.OrderedStart, list.OrderedStart ?? "1", listId);
         var itemPosition = 0;
         foreach (var child in list) {
           if (child is not ListItemBlock item) throw Unsupported(child);
@@ -187,8 +167,8 @@ internal sealed class MarkdownParser {
   void Code(CodeBlock code, int parent) {
     var id = AddContext(MarkdownElementKind.Code, parent, Range(code, parent));
     if (code is FencedCodeBlock fenced) {
-      AddValueFragments(MarkdownValueKind.Language, fenced.Info ?? "", id);
-      AddValueFragments(MarkdownValueKind.FenceInfo, fenced.Arguments ?? "", id);
+      AddValue(MarkdownValueKind.Language, fenced.Info ?? "", id);
+      AddValue(MarkdownValueKind.FenceInfo, fenced.Arguments ?? "", id);
     }
     for (var index = 0; index < code.Lines.Count; index++) {
       cancellation.ThrowIfCancellationRequested();
@@ -206,7 +186,7 @@ internal sealed class MarkdownParser {
       // CommonMark code text ends each logical line with LF. CRLF/CR is a
       // transformation; a final missing line ending is generated, not exact text.
       if (newline.Length == 0) {
-        var generatedAt = projection ? new MarkdownSourceRange(newlineRange.End, newlineRange.End) : newlineRange;
+        var generatedAt = new MarkdownSourceRange(newlineRange.End, newlineRange.End);
         AddPiece(lineId, MarkdownTextKind.Code, "\n", generatedAt, MarkdownSourceMapping.Container, 0, false);
       }
       else
@@ -219,7 +199,6 @@ internal sealed class MarkdownParser {
 
   void Table(Table table, int parent, int depth) {
     var tableId = AddContext(MarkdownElementKind.Table, parent, Range(table, parent));
-    var headers = new Dictionary<int, int>();
     for (var rowIndex = 0; rowIndex < table.Count; rowIndex++) {
       cancellation.ThrowIfCancellationRequested();
       if (table[rowIndex] is not TableRow row) throw Unsupported(table[rowIndex]);
@@ -228,7 +207,6 @@ internal sealed class MarkdownParser {
       for (var column = 0; column < row.Count; column++) {
         if (row[column] is not TableCell cell) throw Unsupported(row[column]);
         var cellId = AddContext(MarkdownElementKind.Cell, rowId, Range(cell, rowId));
-        if (row.IsHeader) headers[column] = cellId;
         var alignment = column < table.ColumnDefinitions.Count ? table.ColumnDefinitions[column].Alignment : null;
         contexts[cellId] = contexts[cellId] with {
           Position = column,
@@ -238,8 +216,7 @@ internal sealed class MarkdownParser {
             TableColumnAlign.Center => MarkdownTableAlignment.Center,
             TableColumnAlign.Right => MarkdownTableAlignment.Right,
             _ => MarkdownTableAlignment.None
-          },
-          HeaderCell = headers.GetValueOrDefault(column, -1)
+          }
         };
         ParseBlocks(cell, cellId, depth + 1);
         FinishContext(cellId);
@@ -264,7 +241,7 @@ internal sealed class MarkdownParser {
         break;
       case CodeInline code:
         var codeId = AddContext(MarkdownElementKind.InlineCode, parent, range);
-        AddTextPieces(code.Content, codeId, MarkdownTextKind.Code, projection ? InlineCodeRange(code, range) : range);
+        AddTextPieces(code.Content, codeId, MarkdownTextKind.Code, InlineCodeRange(code, range));
         FinishContext(codeId);
         break;
       case EmphasisInline emphasis when emphasis.DelimiterCount is 1 or 2:
@@ -275,7 +252,7 @@ internal sealed class MarkdownParser {
       case LinkInline link when link.IsImage:
         if (localImages && ImageTarget(link) is { } image)
           ParseImage(link, image, parent, range);
-        else if (boundedAttributes && link.Url is { Length: > MarkdownImageTarget.MaximumDestinationLength })
+        else if (link.Url is { Length: > MarkdownImageTarget.MaximumDestinationLength })
           ParseImage(link, null, parent, range);
         else
           AddLiteralSource(parent, range);
@@ -321,7 +298,7 @@ internal sealed class MarkdownParser {
 
   void ParseImage(LinkInline link, MarkdownImageTarget? image, int parent, MarkdownSourceRange range) {
     var id = AddContext(MarkdownElementKind.Image, parent, range);
-    if (image is not null) AddValueFragments(MarkdownValueKind.ImageKey, image.Key, id);
+    if (image is not null) AddValue(MarkdownValueKind.ImageKey, image.Key, id);
     var alt = string.Concat(link.Descendants().Select(node => node switch {
       LiteralInline literal => literal.Content.ToString(),
       HtmlEntityInline entity => entity.Transcoded.ToString(),
@@ -339,8 +316,8 @@ internal sealed class MarkdownParser {
   void ParseLink(LinkInline link, int parent, MarkdownSourceRange range, int depth) {
     var linkId = AddContext(MarkdownElementKind.Link, parent, range);
     if (link.Url is not null) {
-      AddValueFragments(MarkdownValueKind.Destination, link.Url, linkId);
-      if (link.Title is not null) AddValueFragments(MarkdownValueKind.Title, link.Title, linkId);
+      AddValue(MarkdownValueKind.Destination, link.Url, linkId);
+      if (link.Title is not null) AddValue(MarkdownValueKind.Title, link.Title, linkId);
     }
     ParseInlines(link, linkId, depth);
     FinishContext(linkId);
@@ -349,7 +326,7 @@ internal sealed class MarkdownParser {
   void ParseAutolink(AutolinkInline auto, int parent, MarkdownSourceRange range) {
     var autoId = AddContext(MarkdownElementKind.Link, parent, range);
     var destination = (auto.IsEmail ? "mailto:" : "") + auto.Url;
-    AddValueFragments(MarkdownValueKind.Destination, destination, autoId);
+    AddValue(MarkdownValueKind.Destination, destination, autoId);
     AddTextPieces(auto.Url, autoId, MarkdownTextKind.Text, range);
     FinishContext(autoId);
   }
@@ -360,7 +337,7 @@ internal sealed class MarkdownParser {
   int AddContext(MarkdownElementKind kind, int parent, MarkdownSourceRange range) {
     cancellation.ThrowIfCancellationRequested();
     var id = contexts.Count;
-    contexts.Add(new(kind, parent, range, pieces.Count, rebuildValues?.Count ?? values.Count));
+    contexts.Add(new(kind, parent, range, pieces.Count, values.Count));
     if (parent < 0) return id;
     var parentContext = contexts[parent];
     if (parentContext.LastChild is var previous and >= 0)
@@ -375,20 +352,9 @@ internal sealed class MarkdownParser {
 
   void FinishContext(int id) => contexts[id] = contexts[id] with { PieceCount = pieces.Count - contexts[id].FirstPiece };
 
-  void AddValueFragments(MarkdownValueKind kind, string text, int id) {
-    if (boundedAttributes && !FitsAttribute(kind, text)) return;
-    if (rebuildValues is not null) {
-      rebuildValues.Add(new(kind, text));
-      contexts[id] = contexts[id] with { ValueCount = rebuildValues.Count - contexts[id].FirstValue };
-      return;
-    }
-    var part = 0;
-    if (text.Length == 0) values.Add(new(kind, "", 0, false));
-    for (var offset = 0; offset < text.Length;) {
-      var length = FragmentLength(text, offset);
-      values.Add(new(kind, new string(text.AsSpan(offset, length)), part++, offset + length < text.Length));
-      offset += length;
-    }
+  void AddValue(MarkdownValueKind kind, string text, int id) {
+    if (!FitsAttribute(kind, text)) return;
+    values.Add(new(kind, text));
     contexts[id] = contexts[id] with { ValueCount = values.Count - contexts[id].FirstValue };
   }
 
@@ -405,7 +371,7 @@ internal sealed class MarkdownParser {
     var part = 0;
     for (var offset = 0; offset < text.Length;) {
       var length = FragmentLength(text, offset);
-      if (projection && kind == MarkdownTextKind.Text && offset + length < text.Length) {
+      if (kind == MarkdownTextKind.Text && offset + length < text.Length) {
         for (var boundary = length; boundary > length - 32 && boundary > 0; boundary--) {
           if (!char.IsWhiteSpace(text[offset + boundary - 1])) continue;
           length = boundary;
@@ -434,7 +400,7 @@ internal sealed class MarkdownParser {
       return new(span.Start, span.End + 1);
     // Empty root syntax (for example a streamed ATX heading with no text)
     // must not inherit the entire document when a projected suffix is reparsed.
-    if (projection && parent == 0 && span.Start >= 0 && span.Start <= source.Length)
+    if (parent == 0 && span.Start >= 0 && span.Start <= source.Length)
       return new(span.Start, span.Start);
     // Empty/padded table cells have no original characters. Their context range
     // is their containing row, not an invented zero-offset exact source location.
@@ -461,7 +427,7 @@ internal sealed class MarkdownParser {
     var frozen = new MarkdownRenderContext[contexts.Count];
     for (var index = 0; index < frozen.Length; index++)
       frozen[index] = contexts[index].Freeze(index, sourceMap);
-    return new(sourceMap.Length, pieces.ToArray(), frozen, values.ToArray()) { RebuildValues = rebuildValues?.ToArray() };
+    return new(sourceMap.Length, pieces.ToArray(), frozen, values.ToArray());
   }
 
   static void CheckDepth(int depth) {

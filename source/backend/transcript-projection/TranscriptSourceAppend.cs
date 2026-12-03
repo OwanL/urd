@@ -14,6 +14,30 @@ internal static class TranscriptSourceAppend {
     return source.ToString();
   }
 
+  // Reopen only on a proven late structural reinterpretation. No raw source
+  // is stored in the formatter's settled prefix or in a second durable log.
+  internal static string ReadRange(IEnumerable<string> source, int start, int end, CancellationToken cancellation) {
+    var result = new StringBuilder();
+    int offset = 0;
+    foreach (var chunk in source) {
+      cancellation.ThrowIfCancellationRequested();
+      int bytes = StorageText.StrictUtf8.GetByteCount(chunk);
+      int next = checked(offset + bytes);
+      if (next > start && end > offset) {
+        int from = Math.Max(0, start - offset);
+        int to = Math.Min(bytes, end - offset);
+        var position = new TranscriptMarkdownTailCheckpoint.SourcePosition();
+        position.Advance(chunk, from);
+        int first = position.Chars;
+        position.Advance(chunk, to);
+        result.Append(chunk.AsSpan(first, position.Chars - first));
+      }
+      if (next >= end) return result.ToString();
+      offset = next;
+    }
+    throw new InvalidDataException("The committed paragraph source is no longer available.");
+  }
+
   internal static IEnumerable<string> Read(MessageContentReader content, MessageContentExtent extent,
       CancellationToken cancellation) => extent.From.Message.Role == MessageRole.Assistant
         ? ReadOutput(content, extent, cancellation) : ReadInput(content, extent, cancellation);

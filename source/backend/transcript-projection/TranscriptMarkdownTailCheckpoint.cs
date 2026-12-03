@@ -53,10 +53,10 @@ internal static class TranscriptMarkdownTailCheckpoint {
     return seams;
   }
 
-  static bool Standalone(MarkdownElementKind kind, char opener) => kind == MarkdownElementKind.ThematicBreak
+  internal static bool Standalone(MarkdownElementKind kind, char opener) => kind == MarkdownElementKind.ThematicBreak
       || (kind == MarkdownElementKind.Heading && opener == '#');
 
-  static bool FollowsBlankLine(string source, int start) {
+  internal static bool FollowsBlankLine(string source, int start) {
     if (start == 0) return false;
     var end = PreviousLineEnd(source, start);
     while (end > 0 && source[end - 1] is ' ' or '\t') end--;

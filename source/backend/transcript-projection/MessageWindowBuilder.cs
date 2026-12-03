@@ -6,8 +6,22 @@ internal sealed class MessageWindowBuilder(int? offset, int limit) {
   private int closestStart = -1;
   private int lastOrder = -1;
   private bool hasAfter;
+  private int? provisionalFirstOrder;
+  private (TranscriptMessageBlock[] Blocks, int ClosestStart, int LastOrder, bool HasAfter)? beforeParagraph;
+
+  internal void BeginRevision(TranscriptMarkdownTailRevision update) {
+    if (update.ReplacingSettledFrom is not null && beforeParagraph is { } previous) {
+      blocks.Clear();
+      foreach (var block in previous.Blocks) blocks.Enqueue(block);
+      (closestStart, lastOrder, hasAfter) = (previous.ClosestStart, previous.LastOrder, previous.HasAfter);
+    }
+    if (provisionalFirstOrder != update.ProvisionalParagraphFirstOrder) beforeParagraph = null;
+    provisionalFirstOrder = update.ProvisionalParagraphFirstOrder;
+  }
 
   internal void Add(TranscriptMessageBlock block) {
+    if (block.Block.Order == provisionalFirstOrder)
+      beforeParagraph = (blocks.ToArray(), closestStart, lastOrder, hasAfter);
     if (offset is null) {
       KeepNewest(block);
       return;

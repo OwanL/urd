@@ -7,7 +7,7 @@ namespace Urd.Core.TranscriptProjection;
 // Detached whole-message oracle. Parse once so late definitions and GFM block
 // grammar have their normal interpretation, then partition the typed result.
 internal static class TranscriptMarkdownFormatter {
-  internal const int RepresentationVersion = 4;
+  internal const int RepresentationVersion = 6;
   internal const int MaxEncodedBytes = 16 * 1024;
   internal const int MaxRecords = 256;
   internal const int TargetSourceBytes = 4 * 1024;
@@ -33,7 +33,8 @@ internal static class TranscriptMarkdownFormatter {
       int? sourceUtf8Offset, int limit, bool localImages, CancellationToken cancellation) {
     ValidateWindow(sourceUtf8Offset, limit);
     var window = new MessageWindowBuilder(sourceUtf8Offset, limit);
-    if (!TrySettle(source, identity, localImages, block => window.Add(new(block, 0)), window.Apply, cancellation, window.CanStopAt))
+    if (!TrySettle(source, identity, localImages, block => window.Add(new(block, 0)), window.Apply, cancellation,
+        window.CanStopAt, window.BeginRevision))
       return null;
     var page = window.Finish();
     return new(page.Blocks.Select(item => Stamp(item.Block)).ToArray(), page.HasBefore, page.HasAfter);
@@ -44,7 +45,7 @@ internal static class TranscriptMarkdownFormatter {
   internal static bool TrySettle(IEnumerable<string> source, TranscriptMarkdownIdentity identity,
       bool localImages, Action<TranscriptMarkdownBlock> emit, Action<TranscriptMarkdownListLayout> applyLayout,
       CancellationToken cancellation,
-      Func<int, int?, bool>? enough = null) {
+      Func<int, int?, bool>? enough = null, Action<TranscriptMarkdownTailRevision>? beginRevision = null) {
     const int maximumUnsettledBytes = 64 * 1024;
     cancellation.ThrowIfCancellationRequested();
     using var chunks = source.GetEnumerator();
@@ -53,13 +54,16 @@ internal static class TranscriptMarkdownFormatter {
     while (hasChunk) {
       var text = chunks.Current;
       hasChunk = chunks.MoveNext();
-      var update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, cancellation);
+      var update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, ReadRange, cancellation);
       if (update.Work.RetainedUtf8Bytes > maximumUnsettledBytes) return false;
+      beginRevision?.Invoke(update);
       if (update.ListLayout is { } layout) applyLayout(layout);
       foreach (var block in update.Settled) emit(block);
       if (enough?.Invoke(tail.SettledSeekThrough, update.ProvisionalFirstOrder) == true) return true;
     }
     return true;
+
+    string ReadRange(int start, int end) => TranscriptSourceAppend.ReadRange(source, start, end, cancellation);
   }
 
   static IEnumerable<string> Chunk(string source) {

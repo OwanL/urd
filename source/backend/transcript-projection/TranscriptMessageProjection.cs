@@ -170,7 +170,8 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     var window = new MessageWindowBuilder(Offset(anchor), limit);
     var publication = Begin(token);
     if (!TranscriptMarkdownFormatter.TrySettle(TranscriptSourceAppend.Read(content, extent, cancellation),
-        identity, localImages, block => Add(TranscriptMarkdownFormatter.Stamp(block)), ApplyLayout, cancellation)) {
+        identity, localImages, block => Add(TranscriptMarkdownFormatter.Stamp(block)), ApplyLayout, cancellation,
+        beginRevision: BeginRevision)) {
       // A partial cache generation never authorizes a read. Restart it before
       // replaying an extent whose dependencies the settler cannot prove.
       window = new(Offset(anchor), limit);
@@ -182,6 +183,11 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     content.ValidateSourceExtent(extent);
     publication?.Complete();
     return window.Finish();
+
+    void BeginRevision(TranscriptMarkdownTailRevision revision) {
+      window.BeginRevision(revision);
+      if (revision.ReplacingSettledFrom is int firstOrder) publication?.ReplaceSuffix(firstOrder);
+    }
 
     void ApplyLayout(TranscriptMarkdownListLayout layout) {
       window.Apply(layout);

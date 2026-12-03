@@ -205,8 +205,22 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
   }
 
   static int PhysicalStart(string source, int body, string quotePrefix) {
-    var at = body - quotePrefix.Length;
-    return at >= 0 && StartsLine(source, at) && source.AsSpan(at, quotePrefix.Length).SequenceEqual(quotePrefix) ? at : -1;
+    if (body < 0 || body > source.Length) return -1;
+    var at = body;
+    while (at > 0 && !StartsLine(source, at)) at--;
+    return QuoteMarkers(source.AsSpan(at, body - at), quotePrefix.Length / 2) ? at : -1;
+  }
+
+  // The real opener may use different spacing from our canonical synthetic
+  // prefix, including adjacent markers in nested quotes. Tabs need column
+  // expansion, so leave those lines in the mutable frontier instead.
+  static bool QuoteMarkers(ReadOnlySpan<char> prefix, int depth) {
+    foreach (var character in prefix) {
+      if (character == '>') depth--;
+      else if (character != ' ') return false;
+      if (depth < 0) return false;
+    }
+    return depth == 0;
   }
 
   static bool HasLooseWitness(string source, int offset, string quotePrefix, MarkdownRenderData data, int dataOffset,
@@ -247,7 +261,7 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
     var start = end;
     while (start > 0 && source[start - 1] is not ('\n' or '\r')) start--;
     var line = source.AsSpan(start, end - start).TrimEnd(" \t");
-    return line.SequenceEqual(quotePrefix.AsSpan().TrimEnd(' '));
+    return QuoteMarkers(line, quotePrefix.Length / 2);
   }
 
   static bool IsStandalone(string source, int at, MarkdownElementKind kind) {

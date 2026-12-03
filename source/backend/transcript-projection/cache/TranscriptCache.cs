@@ -272,6 +272,27 @@ internal sealed class TranscriptCache : IDisposable {
     }
   }
 
+  // Remove only the unpublished suffix affected by a late grammar flip.
+  // Packs already written remain immutable and the manifest stays hidden.
+  internal bool ReplaceSuffix(TranscriptCacheToken token, int firstOrder) {
+    lock (gate) {
+      using var transaction = connection.BeginTransaction();
+      using var valid = Command(transaction, """
+        SELECT generation FROM sources WHERE session=$s AND entry=$e AND identity=$i AND complete=0
+        """, token.Source);
+      if (valid.ExecuteScalar() is not long generation || generation != token.Generation) return false;
+      using var delete = Command(transaction, """
+        DELETE FROM blocks WHERE session=$s AND entry=$e AND ordinal >= $first;
+        DELETE FROM list_layouts WHERE session=$s AND entry=$e AND first_order >= $first;
+        """, token.Source);
+      delete.Parameters.AddWithValue("$first", firstOrder);
+      delete.ExecuteNonQuery();
+      DeleteEmptyPacks(transaction);
+      transaction.Commit();
+      return true;
+    }
+  }
+
   // Changes are accumulated by construct origin; records remain immutable.
   internal bool Apply(TranscriptCacheToken token, TranscriptMarkdownListLayout layout) {
     if (layout.SourceStart < 0 || layout.FirstOrder < 0 || layout.EndOrder <= layout.FirstOrder)

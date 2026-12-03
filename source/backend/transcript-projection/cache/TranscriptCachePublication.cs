@@ -27,6 +27,12 @@ internal sealed class TranscriptCachePublication(TranscriptCache cache, Transcri
       failed = !TranscriptMessageProjection.TryCache(() => cache.Apply(token, layout));
   }
 
+  internal void ReplaceSuffix(int firstOrder) {
+    if (failed || !Flush()) return;
+    failed = !TranscriptMessageProjection.TryCache(() => cache.ReplaceSuffix(token, firstOrder));
+    count = firstOrder;
+  }
+
   internal TranscriptCachePublication? Restart() =>
       TranscriptMessageProjection.TryCache(() => cache.BeginMessage(token)) is { } next ? new(cache, next) : null;
 

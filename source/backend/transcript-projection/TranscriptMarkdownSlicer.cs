@@ -14,7 +14,7 @@ internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, Transcri
 
   internal IEnumerable<TranscriptMarkdownBlock> Slice() {
     foreach (var top in Children(0)) {
-      var compound = Compound(data.Contexts[top].Kind);
+      var compound = top == data.SeparateRoot || Compound(data.Contexts[top].Kind);
       if (compound && layout.HasRecords)
         foreach (var block in Flush()) yield return block;
       foreach (var unit in PreferredUnits(top))

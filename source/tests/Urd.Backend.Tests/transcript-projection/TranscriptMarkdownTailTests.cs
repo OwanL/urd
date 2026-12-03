@@ -1,4 +1,5 @@
 using System.Text;
+using Urd.Core.MarkdownRendering;
 using Urd.Core.TranscriptProjection;
 using Xunit;
 
@@ -76,6 +77,130 @@ public sealed class TranscriptMarkdownTailTests {
     Assert.True(peakRetained < 12 * 1024, $"Retained {peakRetained:N0} bytes.");
     Assert.True(formatted < 7L * final.SourceUtf8Bytes, $"Formatted {formatted:N0} bytes for {final.SourceUtf8Bytes:N0} bytes.");
     Assert.True(final.Work.FormattedUtf8Bytes < 1024);
+  }
+
+  [Fact]
+  public void CompletedRootKindsSettleAheadOfTheMutableFrontier() {
+    string[] constructs = [
+      $"A paragraph containing {new string('a', 512)} and é🌿.\r\n",
+      "Heading\r\n=======\r\n",
+      "---\r\n",
+      "| a | b |\r\n| :- | -: |\r\n| `x` | y |\r\n",
+      "1. first\r\n   continuation\r\n\r\n   loose paragraph\r\n2. second\r\n",
+      "> quote\r\n> - nested\r\n>   continuation\r\n",
+      "<!-- comment\r\n\r\nwith blank lines -->\r\n",
+      "    indented code\r\n",
+      "~~~ lang\r\nbody\r\n~~~\r\n"
+    ];
+    var tail = new TranscriptMarkdownTail(Identity);
+    var source = new StringBuilder();
+    var settled = new List<TranscriptMarkdownBlock>();
+    foreach (var chunk in Enumerable.Repeat(constructs, 4).SelectMany(chunks => chunks)) {
+      var text = chunk + "\r\n";
+      source.Append(text);
+      var update = tail.Apply(tail.SourceUtf8Bytes, text);
+      Append(settled, update);
+      AssertParity(source.ToString(), settled, update);
+      Assert.True(update.Work.RetainedUtf8Bytes < 1500);
+    }
+    var expectedKinds = new[] { MarkdownElementKind.Paragraph, MarkdownElementKind.Heading, MarkdownElementKind.ThematicBreak,
+      MarkdownElementKind.Table, MarkdownElementKind.List, MarkdownElementKind.Quote, MarkdownElementKind.Html, MarkdownElementKind.Code };
+    Assert.All(expectedKinds, kind => Assert.Contains(settled, block => block.Contexts.Any(context => context.Kind == kind)));
+  }
+
+  [Theory]
+  [InlineData("paragraph", 80, 22000)]
+  [InlineData("heading", 80, 22000)]
+  public void ClosedRootsKeepParsingWorkBounded(string kind, int appends, int maximumRetained) {
+    var unit = kind == "paragraph" ? $"A paragraph with *emphasis* and {new string('b', 400)}.\n\n" : "## Consecutive section\n";
+    var batch = string.Concat(Enumerable.Repeat(unit, 20));
+    var tail = new TranscriptMarkdownTail(Identity);
+    var settled = new List<TranscriptMarkdownBlock>();
+    long formatted = 0;
+    for (var index = 0; index < appends; index++) {
+      var update = tail.Apply(tail.SourceUtf8Bytes, batch);
+      Append(settled, update);
+      Assert.True(update.Work.RetainedUtf8Bytes < maximumRetained, $"Retained {update.Work.RetainedUtf8Bytes:N0} bytes.");
+      formatted += update.Work.FormattedUtf8Bytes;
+    }
+    var final = tail.Apply(tail.SourceUtf8Bytes, "", complete: true);
+    Append(settled, final);
+    AssertParity(string.Concat(Enumerable.Repeat(batch, appends)), settled, final);
+    Assert.True(formatted < 6L * final.SourceUtf8Bytes, $"Formatted {formatted:N0} bytes for {final.SourceUtf8Bytes:N0} bytes.");
+  }
+
+  [Theory]
+  [InlineData("[late][label]\n\n", "[label]: https://example.org\n")]
+  [InlineData("![late][label]\n\n", "[label]: local.png\n")]
+  [InlineData("- one\n- two\n", "\n- three\n")]
+  [InlineData("a | b\n- | -\nx | y\n", "no pipe\n")]
+  [InlineData("> quoted paragraph\n", "lazy continuation\n")]
+  [InlineData("<!-- raw\n\n# not a heading\n", "-->\n")]
+  public void OpenGrammarRemainsMutableWhenLaterInputMayReinterpretIt(string first, string second) {
+    var tail = new TranscriptMarkdownTail(Identity);
+    var start = tail.Apply(0, first);
+    Assert.Empty(start.Settled);
+    AssertParity(first, [], start);
+    var next = tail.Apply(tail.SourceUtf8Bytes, second);
+    AssertParity(first + second, next.Settled, next);
+  }
+
+  [Fact]
+  public void AReferenceOnlyHoldsItsDependentSuffix() {
+    var prefix = string.Concat(Enumerable.Repeat($"A paragraph with {new string('x', 430)}.\n\n", 44));
+    const string use = "![alt][later]\n\n";
+    const string definitions = "[later]: first.png\n[later]: second.png\n";
+    var tail = new TranscriptMarkdownTail(Identity);
+    var first = tail.Apply(0, prefix + use);
+    Assert.NotEmpty(first.Settled);
+    AssertParity(prefix + use, first.Settled, first);
+    var final = tail.Apply(tail.SourceUtf8Bytes, definitions, complete: true);
+    Assert.Contains(final.Settled, block => block.Contexts.Any(context => context.Kind == MarkdownElementKind.Image));
+    AssertParity(prefix + use + definitions, first.Settled.Concat(final.Settled).ToArray(), final);
+  }
+
+  [Fact]
+  public void AZeroAfterSettledCodeDoesNotChangeEarlierSourceMaps() {
+    var markdown = "```text\n" + string.Concat(Enumerable.Repeat("A line of code with é and 🌿 in it.\r\n", 800));
+    var tail = new TranscriptMarkdownTail(Identity);
+    var start = tail.Apply(0, markdown);
+    Assert.NotEmpty(start.Settled);
+    var final = tail.Apply(tail.SourceUtf8Bytes, "nul\0\n```\n", complete: true);
+    AssertParity(markdown + "nul\0\n```\n", start.Settled.Concat(final.Settled).ToArray(), final);
+  }
+
+  [Theory]
+  [InlineData(89)]
+  [InlineData(187)]
+  [InlineData(3867)]
+  public void RandomMarkdownAndAppendBoundariesMatchTheWholeMessage(int seed) {
+    string[] independent = ["", "", "", "é🌿", "one", "# heading", "===", "---", " | a | b |", "| - | :-: |",
+      "| `inner|pipe` | x |", "   ", "\\\ttext", "    indented", "1. item", "2. item", "- item", "> quote",
+      ">   > nested", ">", "  ~~~", "```", "``` not a closer", "<!-- comment", "-->", "<a>", "</a>",
+      "*em* &amp; `code`", "    lazy"];
+    string[] withReferences = [.. independent, "[link][a]", "![image][b]", "[a]: https://example.org", "[b]: example.png"];
+    string[] endings = ["\n", "\r", "\r\n"];
+    var random = new Random(seed);
+    var earlySettlements = 0;
+    for (var sample = 0; sample < 40; sample++) {
+      var lines = sample % 2 == 0 ? independent : withReferences;
+      var source = string.Concat(Enumerable.Range(0, 50).Select(_ => lines[random.Next(lines.Length)] + endings[random.Next(endings.Length)]));
+      var tail = new TranscriptMarkdownTail(Identity);
+      var settled = new List<TranscriptMarkdownBlock>();
+      for (var offset = 0; offset < source.Length;) {
+        var end = Math.Min(source.Length, offset + random.Next(1, 45));
+        if (end < source.Length && char.IsLowSurrogate(source[end])) end++;
+        var update = tail.Apply(tail.SourceUtf8Bytes, source[offset..end]);
+        Append(settled, update);
+        AssertParity(source[..end], settled, update);
+        offset = end;
+      }
+      earlySettlements += settled.Count;
+      var final = tail.Apply(tail.SourceUtf8Bytes, "", complete: true);
+      Append(settled, final);
+      AssertParity(source, settled, final);
+    }
+    Assert.True(earlySettlements > 0);
   }
 
   [Fact]

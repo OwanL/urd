@@ -2,6 +2,7 @@ using System.Text.Json;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
+using Urd.Core.TranscriptProjection;
 using Urd.Server;
 using Xunit;
 
@@ -22,7 +23,7 @@ public sealed class TranscriptSyncPublisherTests {
         (_, error) => throw new InvalidOperationException("Unexpected transcript read failure.", error), TimeSpan.FromMilliseconds(100));
     using var page = new SessionEventPage(sessions.BootId, _ => { }, transcriptPublisher: publisher);
     using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
-    var watch = new TranscriptWatchRequest(1, session.Id, Guid.NewGuid(), TranscriptWatchTarget.Tail);
+    var watch = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session.Id, Guid.NewGuid(), TranscriptWatchTarget.Tail);
     Assert.True(page.SetTranscript(watch));
     JsonElement initial = await ReadAsync("transcriptSnapshot");
     long source = initial.GetProperty("window").GetProperty("state").GetProperty("positionVersion").GetInt64();
@@ -34,6 +35,8 @@ public sealed class TranscriptSyncPublisherTests {
     Assert.Equal(sequence + 1, progress.GetProperty("sequence").GetInt64());
     Assert.True(progress.GetProperty("window").GetProperty("state").GetProperty("positionVersion").GetInt64() > source);
     Assert.Contains("unannounced final", progress.GetRawText(), StringComparison.Ordinal);
+    Assert.True(progress.GetProperty("replaceRange").GetProperty("start").GetInt32() > 0,
+        "unchanged prefix is implicit in the shared tail journal");
     JsonElement heartbeat = await ReadAsync("transcriptHeartbeat");
     Assert.Equal(progress.GetProperty("sequence").GetInt64(), heartbeat.GetProperty("sequence").GetInt64());
 
@@ -82,6 +85,31 @@ public sealed class TranscriptSyncPublisherTests {
     Assert.Equal("status", status.Event?.Name);
     Assert.Same(small, transcript.Transcript?.Frame);
     Assert.True((await queue.ReadNextAsync(TimeSpan.Zero, CancellationToken.None)).Heartbeat);
+  }
+
+  [Fact]
+  public void RangeRetainsExactEdgesAndReferencesOnlyThePreviousBoardWhenSliding() {
+    var a = new TranscriptProjectedBlock("a", 1, TranscriptProjectedKind.User);
+    var b = new TranscriptProjectedBlock("b", 2, TranscriptProjectedKind.User);
+    var c = new TranscriptProjectedBlock("c", 3, TranscriptProjectedKind.User);
+    var d = new TranscriptProjectedBlock("d", 4, TranscriptProjectedKind.User);
+    var original = TranscriptViewportUpdate.Versions(Viewport(a, b, c));
+
+    // A reused ID with different placement must carry the new full body.
+    var edited = Viewport(a, b with { EntryOrder = 3 }, c);
+    var middle = TranscriptViewportUpdate.Replace(edited, TranscriptViewportUpdate.Versions(edited), original);
+    Assert.Equal(new(1, 1), middle.ReplaceRange);
+    Assert.IsType<TranscriptBlockBody>(Assert.Single(middle.Window.Blocks));
+    Assert.Equal(3, middle.Window.BlockCount);
+
+    var slid = Viewport(b, c, d);
+    var edge = TranscriptViewportUpdate.Replace(slid, TranscriptViewportUpdate.Versions(slid), original);
+    Assert.Equal(new(0, 3), edge.ReplaceRange);
+    Assert.Equal(original.Skip(1), edge.Window.Blocks.Take(2));
+    Assert.IsType<TranscriptBlockBody>(edge.Window.Blocks[2]);
+
+    static TranscriptViewport Viewport(params TranscriptProjectedBlock[] blocks) => new(TranscriptWatchTarget.Tail, null,
+        new(new(Guid.Empty, 0, 0, 0, 0), TranscriptMarkdownFormatter.RepresentationVersion, blocks, [], false, false), null, null);
   }
 
   [Fact]

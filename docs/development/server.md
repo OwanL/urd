@@ -428,28 +428,42 @@ browser rereads saved IDs and shared layout. The existing local API marker and g
 
 The browser opts in with `?transcript=projected`. It can include a `transcript` watch in its
 normal event registration for one of its `watched` sessions, then replace the watch with
-`POST /api/events/{streamId}/transcript`. A JSON `null` clears the watch. A version 1 watch
+`POST /api/events/{streamId}/transcript`. A JSON `null` clears the watch. A version 2 watch
 specifies `session`, a fresh `requestId`, and a `target`: `tail`, a source `anchor`, a `fraction`,
 or `before` / `after` with a server-issued neighbor cursor. A tail watch may supply its last
-applied `resume` cursor on reconnect. The other page events and command routes are unchanged.
+applied `resume` cursor on reconnect. Other watches can advertise up to 96 unique exact
+`knownBlocks` versions: `{id, contentStamp}`. The browser pins those bodies for the initial
+snapshot. The server sends the full body for any unmatched version. The other page events and
+command routes are unchanged.
 
-`transcriptSnapshot` baselines the requested window; `transcriptDelta` advances it and may
-replace the window or carry just control state. Control state includes a session snapshot when
-needed, question and snapshot versions, drafts, summary metrics, and placed input IDs. The
-browser applies a multipart batch only after all parts arrive. Frames identify the watch and
-carry an epoch, history revision, and sequence, so neither a late seek response nor an older
-revision can replace the current window. A `transcriptHeartbeat` reports the reconciled cursor;
-a `transcriptReset` requires a new watch rather than applying across a gap. An unavailable
-explicit seek is not reported as a successful move to latest.
+`transcriptSnapshot` baselines the requested window; its `window.blocks` contains the complete
+ordered list of bodies or advertised exact references. A `transcriptDelta` with a window uses
+`replaceRange: {start, deleteCount}` to splice the ordered `window.blocks` into the previous
+window's block list at zero-based `start`. Inside a replacement, references resolve only against
+the immediately preceding window, including blocks being deleted by that splice. A full body has
+`kind` and `entryOrder` as well as its version; row facts live in `window.rows`, independently of
+the block versions. The complete resulting window's row facts, `blockCount`, coverage and
+position metadata apply atomically with the splice. A delta without a window carries just
+control state: session snapshot when needed, question and snapshot versions, drafts, summary
+metrics, and placed input IDs.
 
-SQLite is authoritative. The publisher shares tail reads and encoding and retains up to 128
-batches or 4 MiB across chats for tail replay. An unavailable replay or an anchored watch can
-rebaseline from current state. Physical frames are capped at 48 KiB, batches at 16 parts, and a
-page's transcript queue at 32 frames or 384 KiB. A slow page gets a reset rather than retaining
-an unbounded queue. While watched, durable state is checked periodically even if live hints are
-lost. The preview currently sends raw projected windows; it does not reuse client-known block
-references or implement fold projection. See the [transcript architecture](../architecture/transcript.md)
-for the full contract.
+The browser validates and resolves all multipart records before applying any of them. Frames
+identify the watch, epoch, history revision and sequence; a replacement requires the immediately
+preceding same-epoch and same-revision sequence, even if that window has not yet been laid out.
+An invalid reference triggers a new watch without advertising or resuming the invalid baseline.
+A `transcriptHeartbeat` reports the reconciled cursor; a `transcriptReset` requires a new watch
+rather than applying across a gap. An unavailable explicit seek is not reported as a successful
+move to latest.
+
+SQLite is authoritative. Tail snapshots at one cursor represent the same ordered board, whether
+encoded with or without request-specific references. The publisher shares tail reads and delta
+encoding; unchanged edges may be omitted and the last 128 batches or 4 MiB are retained across
+chats for replay. Replay has no dependency on request-specific pins. Anchored watches keep their
+own baseline and can rebaseline from a current snapshot rather than replaying the tail board.
+Physical frames are capped at 48 KiB, batches at 16 parts, and a page's transcript queue at 32
+frames or 384 KiB. A slow page gets a reset rather than retaining an unbounded queue. While
+watched, durable state is checked periodically even if live hints are lost. See the
+[transcript architecture](../architecture/transcript.md) for the full contract.
 
 Current vocabulary: there are no legacy route/member aliases.
 A submission body is `{submissionId, expectedHistoryRevision, text, llmSelection}`.

@@ -21,19 +21,20 @@ internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewpor
           cursor.HistoryRevision, TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, Reason: reason), Json));
 
   internal static TranscriptFrame[] Batch(string name, TranscriptFrameCursor cursor,
-      TranscriptViewport? viewport, TranscriptControlFrame control, bool includeSnapshot) {
+      TranscriptViewportUpdate? update, TranscriptControlFrame control, bool includeSnapshot) {
+    var viewport = update?.Viewport;
     var data = new TranscriptFrameData(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
         TranscriptMarkdownFormatter.RepresentationVersion, cursor.Sequence, viewport?.Target,
-        viewport?.Anchor, viewport?.BeforeCursor, viewport?.AfterCursor, 0, 1, viewport?.Window,
+        viewport?.Anchor, viewport?.BeforeCursor, viewport?.AfterCursor, 0, 1, update?.Window,
         includeSnapshot ? control.Snapshot : null, control.SnapshotVersion, control.QuestionsVersion,
-        control.Status, control.Drafts, control.Metrics, control.PlacedInputIds);
+        control.Status, control.Drafts, control.Metrics, control.PlacedInputIds, ReplaceRange: update?.ReplaceRange);
     TranscriptFrame single = Encode(name, data);
     if (single.Bytes <= MaxBytes)
       return [single];
 
     // Metadata and bounded records can occupy different physical frames, but all parts share
     // one cursor. In particular, a set of drafts can span frames without dropping tombstones.
-    TranscriptBlockWindow? window = data.Window;
+    TranscriptViewportPart? window = data.Window;
     var parts = new List<TranscriptFrameData> {
       data with { Window = WithoutRecords(window), Drafts = [] }
     };
@@ -55,7 +56,7 @@ internal sealed record TranscriptFrame(string Name, byte[] Body, bool HasViewpor
   private static TranscriptFrame Encode(string name, TranscriptFrameData data) =>
       new(name, JsonSerializer.SerializeToUtf8Bytes(data, Json), data.Window is not null);
 
-  private static TranscriptBlockWindow? WithoutRecords(TranscriptBlockWindow? window) =>
+  private static TranscriptViewportPart? WithoutRecords(TranscriptViewportPart? window) =>
       window is null ? null : window with { Blocks = [], Rows = [] };
 
   private static void AddParts<T>(List<TranscriptFrameData> parts, IReadOnlyList<T> records,
@@ -83,12 +84,13 @@ internal readonly record struct TranscriptFrameCursor(Guid Session, Guid Epoch, 
 internal sealed record TranscriptFrameData(Guid Session, Guid Epoch, long HistoryRevision, int FormatterVersion, long Sequence,
     TranscriptWatchTarget? Target = null, TranscriptWatchTarget? Anchor = null,
     string? BeforeCursor = null, string? AfterCursor = null, int? PartIndex = null, int? PartCount = null,
-    TranscriptBlockWindow? Window = null, SessionSnapshot? Snapshot = null,
+    TranscriptViewportPart? Window = null, SessionSnapshot? Snapshot = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SnapshotVersion = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? QuestionsVersion = null,
     TranscriptStatusFrame? Status = null, IReadOnlyList<TranscriptDraftFrame>? Drafts = null, SessionMetricsUpdate? Metrics = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Guid>? PlacedInputIds = null,
-    string? Reason = null);
+    string? Reason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptReplaceRange? ReplaceRange = null);
 
 internal sealed record TranscriptControlFrame(SessionSnapshot Snapshot, long SnapshotVersion, long QuestionsVersion,
     TranscriptStatusFrame Status, TranscriptDraftFrame[] Drafts, SessionMetricsUpdate Metrics,

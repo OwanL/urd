@@ -1,6 +1,7 @@
 import {
   isCounter,
-  type ProjectedTranscriptBlock,
+  type ProjectedTranscriptBlockBody,
+  type ProjectedTranscriptBlockVersion,
   type ProjectedTranscriptFrame,
   type ProjectedTranscriptRow,
   type ProjectedTranscriptWindow,
@@ -12,22 +13,38 @@ const maxParts = 16;
 const maxFrameCharacters = 48 * 1024;
 const maxBlocks = 96;
 
+export interface ProjectedTranscriptResolvedWindow extends ProjectedTranscriptWindow {
+  readonly blocks: readonly ProjectedTranscriptBlockBody[];
+}
+
 export interface ProjectedTranscriptBatch {
   readonly frame: ProjectedTranscriptFrame;
-  readonly window: ProjectedTranscriptWindow | null;
+  readonly window: ProjectedTranscriptResolvedWindow | null;
   readonly bytes: number;
 }
 
+export class InvalidTranscriptBlockReference extends Error {}
+
+type BlockPin = ReadonlyMap<string, ProjectedTranscriptBlockBody>;
+
 export class ProjectedTranscriptFrames {
   private parts: ProjectedTranscriptFrame[] = [];
+  private snapshot = false;
   private bytes = 0;
+  private readonly blockBytes = new WeakMap<ProjectedTranscriptBlockBody, number>();
 
   clear(): void {
     this.parts = [];
     this.bytes = 0;
   }
 
-  read(frame: ProjectedTranscriptFrame, characters: number): ProjectedTranscriptBatch | null {
+  read(
+    frame: ProjectedTranscriptFrame,
+    characters: number,
+    snapshot: boolean,
+    previous: ProjectedTranscriptResolvedWindow | null,
+    pins: BlockPin | null,
+  ): ProjectedTranscriptBatch | null {
     const index = frame.partIndex ?? 0;
     const count = frame.partCount ?? 1;
     const first = this.parts[0];
@@ -39,18 +56,17 @@ export class ProjectedTranscriptFrames {
       count > maxParts ||
       index !== this.parts.length ||
       index >= count ||
-      (first && (!sameBatch(first, frame) || Boolean(first.window) !== Boolean(frame.window)))
+      (first && (snapshot !== this.snapshot || !sameBatch(first, frame)))
     )
       throw new Error("Incomplete transcript viewport.");
 
+    this.snapshot = snapshot;
     this.parts.push(frame);
-    // Conservative bound on JS string bytes; include retained records and arrays separately.
-    this.bytes += characters * 2;
+    // Conservative bound on JS string bytes plus retained records and arrays.
+    this.bytes += characters * 6;
     if (index + 1 !== count) return null;
 
     try {
-      let window: ProjectedTranscriptWindow | null = null;
-      const base = (first ?? frame).window;
       const metadata = first ?? frame;
       const drafts: ToolDraft[] = [];
       let hasDrafts = false;
@@ -61,50 +77,149 @@ export class ProjectedTranscriptFrames {
         hasDrafts = true;
         drafts.push(...part.drafts);
       }
-      if (base) {
-        const blocks: ProjectedTranscriptBlock[] = [];
-        const rows = new Map<number, ProjectedTranscriptRow>();
-        const ids = new Set<string>();
-        for (const part of this.parts) {
-          const page = part.window;
-          if (
-            !page ||
-            page.state?.sessionId !== frame.session ||
-            page.state.historyRevision !== frame.historyRevision ||
-            page.state.positionVersion !== base.state.positionVersion ||
-            page.formatterVersion !== frame.formatterVersion ||
-            page.hasBefore !== base.hasBefore ||
-            page.hasAfter !== base.hasAfter ||
-            !Array.isArray(page.blocks) ||
-            !Array.isArray(page.rows)
-          )
-            throw new Error("Inconsistent transcript viewport.");
-          for (const row of page.rows) rows.set(row.entryOrder, row);
-          for (const block of page.blocks) {
-            if (typeof block.id !== "string" || ids.has(block.id))
-              throw new Error("Duplicate transcript block.");
-            ids.add(block.id);
-            blocks.push(block);
-          }
-          if (blocks.length > maxBlocks || rows.size > maxBlocks)
-            throw new Error("Unbounded transcript viewport.");
-        }
-        if (blocks.some((block) => !rows.has(block.entryOrder)))
-          throw new Error("Transcript block is missing its row facts.");
-        window = {
-          ...base,
-          blocks,
-          rows: [...rows.values()],
-          anchor: metadata.anchor ?? null,
-          beforeCursor: metadata.beforeCursor ?? null,
-          afterCursor: metadata.afterCursor ?? null,
-        };
-      }
+      const window = this.resolveWindow(metadata, snapshot, previous, pins);
       return { frame: hasDrafts ? { ...metadata, drafts } : metadata, window, bytes: this.bytes };
     } finally {
       this.clear();
     }
   }
+
+  private resolveWindow(
+    frame: ProjectedTranscriptFrame,
+    snapshot: boolean,
+    previous: ProjectedTranscriptResolvedWindow | null,
+    pins: BlockPin | null,
+  ): ProjectedTranscriptResolvedWindow | null {
+    const base = frame.window;
+    const range = frame.replaceRange;
+    if (!base) {
+      if (range !== undefined) throw new Error("A transcript replacement is missing its viewport.");
+      return null;
+    }
+    if (
+      !isCounter(base.blockCount) ||
+      base.blockCount > maxBlocks ||
+      typeof base.hasBefore !== "boolean" ||
+      typeof base.hasAfter !== "boolean" ||
+      (snapshot && range !== undefined) ||
+      (!snapshot &&
+        (!previous ||
+          previous.formatterVersion !== frame.formatterVersion ||
+          !range ||
+          !isCounter(range.start) ||
+          !isCounter(range.deleteCount) ||
+          range.start > previous.blocks.length ||
+          range.deleteCount > previous.blocks.length - range.start))
+    )
+      throw new Error("Invalid transcript replacement range.");
+
+    const reusable = snapshot ? pins : new Map(previous?.blocks.map((block) => [block.id, block]));
+    const inserted: ProjectedTranscriptBlockBody[] = [];
+    const rows = new Map<number, ProjectedTranscriptRow>();
+    for (const part of this.parts) {
+      const page = part.window;
+      if (
+        !page ||
+        page.state?.sessionId !== frame.session ||
+        page.state.historyRevision !== frame.historyRevision ||
+        page.state.positionVersion !== base.state.positionVersion ||
+        page.state.entryCount !== base.state.entryCount ||
+        page.state.totalWeight !== base.state.totalWeight ||
+        page.formatterVersion !== frame.formatterVersion ||
+        page.hasBefore !== base.hasBefore ||
+        page.hasAfter !== base.hasAfter ||
+        page.blockCount !== base.blockCount ||
+        !Array.isArray(page.blocks) ||
+        !Array.isArray(page.rows) ||
+        inserted.length + page.blocks.length > maxBlocks ||
+        rows.size + page.rows.length > maxBlocks
+      )
+        throw new Error("Inconsistent transcript viewport.");
+      for (const row of page.rows) {
+        if (!isCounter(row.entryOrder) || rows.has(row.entryOrder))
+          throw new Error("Invalid transcript row facts.");
+        rows.set(row.entryOrder, row);
+      }
+      for (const block of page.blocks as (
+        | ProjectedTranscriptBlockBody
+        | ProjectedTranscriptBlockVersion
+      )[]) {
+        if (!validVersion(block))
+          throw new InvalidTranscriptBlockReference("Invalid transcript block version.");
+        if ("kind" in block) {
+          if (!isCounter(block.entryOrder)) throw new Error("Invalid transcript block order.");
+          inserted.push(block);
+        } else {
+          const retained = reusable?.get(block.id);
+          if (!retained || retained.contentStamp !== block.contentStamp)
+            throw new InvalidTranscriptBlockReference("An exact transcript block body is missing.");
+          this.retainBlock(retained);
+          inserted.push(retained);
+        }
+      }
+    }
+
+    const blocks = inserted;
+    if (range && previous) {
+      const before = previous.blocks.slice(0, range.start);
+      const after = previous.blocks.slice(range.start + range.deleteCount);
+      for (const block of before) this.retainBlock(block);
+      for (const block of after) this.retainBlock(block);
+      blocks.unshift(...before);
+      blocks.push(...after);
+    }
+    const ids = new Set<string>();
+    const orders = new Set<number>();
+    let lastOrder = -1;
+    for (const block of blocks) {
+      if (ids.has(block.id) || !rows.has(block.entryOrder) || block.entryOrder < lastOrder)
+        throw new Error("Transcript blocks do not match their ordered row facts.");
+      ids.add(block.id);
+      orders.add(block.entryOrder);
+      lastOrder = block.entryOrder;
+    }
+    if (blocks.length !== base.blockCount || rows.size !== orders.size)
+      throw new Error("Incomplete transcript coverage.");
+
+    return {
+      state: base.state,
+      formatterVersion: base.formatterVersion,
+      hasBefore: base.hasBefore,
+      hasAfter: base.hasAfter,
+      blocks,
+      rows: [...rows.values()],
+      anchor: frame.anchor ?? null,
+      beforeCursor: frame.beforeCursor ?? null,
+      afterCursor: frame.afterCursor ?? null,
+    };
+  }
+
+  private retainBlock(block: ProjectedTranscriptBlockBody): void {
+    let bytes = this.blockBytes.get(block);
+    if (bytes === undefined) {
+      const markdown = block.markdown;
+      bytes = 512;
+      if (markdown) {
+        bytes += markdown.contexts.length * 128;
+        for (const run of markdown.text) bytes += 224 + run.text.length * 2;
+        for (const value of markdown.values)
+          bytes += 224 + (value.text.length + (value.key?.length ?? 0)) * 2;
+      }
+      this.blockBytes.set(block, bytes);
+    }
+    this.bytes += bytes;
+  }
+}
+
+function validVersion(block: ProjectedTranscriptBlockVersion): boolean {
+  return (
+    typeof block?.id === "string" &&
+    block.id.length > 0 &&
+    block.id.length <= 160 &&
+    typeof block.contentStamp === "string" &&
+    block.contentStamp.length > 0 &&
+    block.contentStamp.length <= 160
+  );
 }
 
 // Control facts normally live in part zero; repeated input IDs must be identical.
@@ -127,6 +242,9 @@ function sameBatch(first: ProjectedTranscriptFrame, next: ProjectedTranscriptFra
     first.historyRevision === next.historyRevision &&
     first.sequence === next.sequence &&
     first.formatterVersion === next.formatterVersion &&
-    first.partCount === next.partCount
+    first.partCount === next.partCount &&
+    Boolean(first.window) === Boolean(next.window) &&
+    first.replaceRange?.start === next.replaceRange?.start &&
+    first.replaceRange?.deleteCount === next.replaceRange?.deleteCount
   );
 }

@@ -5,8 +5,10 @@ import type { ToolDraft } from "../SessionEvents.ts";
 import type { SessionMetricsValue } from "../SessionMetrics.ts";
 import { nextSnapshotOrder, type SessionSnapshot } from "../SessionSnapshot.ts";
 import {
+  InvalidTranscriptBlockReference,
   ProjectedTranscriptFrames,
   type ProjectedTranscriptBatch,
+  type ProjectedTranscriptResolvedWindow,
 } from "./ProjectedTranscriptFrames.ts";
 import {
   followLatest,
@@ -15,6 +17,7 @@ import {
   saveProjectedPosition,
 } from "./ProjectedTranscriptPosition.ts";
 import type {
+  ProjectedTranscriptBlockBody,
   ProjectedTranscriptCursor,
   ProjectedTranscriptEventName,
   ProjectedTranscriptFrame,
@@ -33,7 +36,7 @@ const responseTimeout = 25_000;
 
 interface TranscriptView {
   readonly cursor: ProjectedTranscriptCursor;
-  readonly window: ProjectedTranscriptWindow | null;
+  readonly window: ProjectedTranscriptResolvedWindow | null;
   readonly snapshot: SessionSnapshot | null;
   readonly snapshotOrder: number;
   readonly drafts: readonly ToolDraft[];
@@ -58,6 +61,7 @@ interface Watch {
   readonly request: ProjectedTranscriptWatch;
   readonly explicit: boolean;
   readonly confirming: boolean;
+  pins: ReadonlyMap<string, ProjectedTranscriptBlockBody> | null;
   certified: boolean;
   repairs: number;
   pending: boolean;
@@ -81,6 +85,7 @@ type RegisterWatch = (stream: string, request: ProjectedTranscriptWatch | null) 
 // A page watches one target at a time. Only measured layout earns a resume cursor.
 export class ProjectedTranscriptSync {
   private readonly frames = new ProjectedTranscriptFrames();
+  private readonly invalidBaselines = new WeakSet<ProjectedTranscriptResolvedWindow>();
   private readonly chats = new Map<string, ChatView>();
   private readonly listeners = new Map<string, Set<() => void>>();
   private stream: string | null = null;
@@ -266,10 +271,10 @@ export class ProjectedTranscriptSync {
       return;
     }
     if (
-      name === "transcriptDelta" &&
       prior &&
       sameEpoch(frame, prior.cursor) &&
-      frame.sequence <= prior.cursor.sequence
+      (frame.sequence === prior.cursor.sequence ||
+        (name === "transcriptDelta" && frame.sequence < prior.cursor.sequence))
     )
       return; // Retransmitted batch; it cannot advance layout or replace input facts.
     if (
@@ -289,9 +294,20 @@ export class ProjectedTranscriptSync {
       return;
     }
     try {
-      const batch = this.frames.read(frame, characters);
-      if (batch) this.accept(watch, batch, name === "transcriptSnapshot");
+      const baseline = name === "transcriptSnapshot";
+      const batch = this.frames.read(
+        frame,
+        characters,
+        baseline,
+        prior?.window ?? null,
+        watch.pins,
+      );
+      if (batch) this.accept(watch, batch, baseline);
     } catch (cause) {
+      if (cause instanceof InvalidTranscriptBlockReference) {
+        const window = this.read(frame.session).ready?.window;
+        if (window) this.invalidBaselines.add(window);
+      }
       this.repair(watch, errorMessage(cause, "Invalid transcript update."));
     }
   }
@@ -333,8 +349,9 @@ export class ProjectedTranscriptSync {
           : `${frame.epoch}:${frame.questionsVersion}`,
       snapshotNotice: `${frame.epoch}:${frame.snapshotVersion ?? frame.sequence}`,
       target,
-      bytes: window ? bytes * 3 : (prior?.bytes ?? 0),
+      bytes: window ? bytes : (prior?.bytes ?? 0),
     };
+    if (baseline) watch.pins = null;
     if (
       baseline &&
       watch.explicit &&
@@ -387,6 +404,8 @@ export class ProjectedTranscriptSync {
   private fail(watch: Watch, reason: string): void {
     this.stopTimer(watch);
     watch.failed = true;
+    watch.pins = null;
+    watch.received = null;
     this.frames.clear();
     const session = watch.request.session;
     this.publish(session, { ...this.read(session), staging: null, current: false, error: reason });
@@ -409,24 +428,31 @@ export class ProjectedTranscriptSync {
     if (!session || !stream) return;
     this.stopWatch();
     const view = this.read(session);
+    const retained =
+      view.ready?.window && !this.invalidBaselines.has(view.ready.window) ? view.ready : null;
     const previous =
       checkTail ??
-      (resume && target.kind === "tail" && view.ready?.target.kind === "tail" ? view.ready : null);
+      (resume && target.kind === "tail" && retained?.target.kind === "tail" ? retained : null);
+    const known = !previous && repairs === 0 ? retained?.window?.blocks : undefined;
     const size = this.measure();
     const request: ProjectedTranscriptWatch = {
-      version: 1,
+      version: 2,
       session,
       requestId: this.makeId(),
       target,
       viewportWidth: Math.max(1, Math.round(size.width)),
       viewportHeight: Math.max(1, Math.round(size.height)),
       ...(previous ? { resume: previous.cursor } : {}),
+      ...(known?.length
+        ? { knownBlocks: known.map(({ id, contentStamp }) => ({ id, contentStamp })) }
+        : {}),
       ...(measureProjectedTranscript ? { timing: true } : {}),
     };
     const watch: Watch = {
       request,
       explicit,
       confirming: checkTail !== undefined,
+      pins: known ? new Map(known.map((block) => [block.id, block])) : null,
       certified: false,
       repairs,
       received: previous,
@@ -475,6 +501,7 @@ export class ProjectedTranscriptSync {
     const watch = this.watch;
     if (!watch) return;
     this.stopTimer(watch);
+    watch.pins = null;
     this.watch = null;
     const session = watch.request.session;
     this.publish(session, {

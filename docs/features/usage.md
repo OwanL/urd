@@ -29,6 +29,14 @@ Each record retains provider/connection, model, session/execution, purpose, time
 token quantities, rate source/capture date and quoted rates. Reasoning is retained
 as a subset of output, never charged again. Amounts use integer nanodollars.
 
+A compact lifetime read uses transactional rollups of the ledger. A primary includes its
+own attempts and all nested helpers; a helper's lifetime read includes only its own attempts.
+Unattributed usage contributes to global reports only. An active checkpoint replaces its
+previous contribution, including downward corrections; a retry counts as a separate attempt.
+An open request is counted as estimated if that flag is set, unknown if it has no price or a
+recorded problem, and active until finished. Those counts can overlap. Recovery settles a
+still-active request as estimated and unknown without changing its known cost.
+
 Provider usage is preserved before terminal response validation, including failed
 and incomplete responses. Stop and failure settle the best available counts: a
 terminal usage report can be measured even when the request fails, but a partial
@@ -46,7 +54,9 @@ them from schema 36 onward. Use isolated profiles for verification, never an act
 The detailed ledger supports accounting while a session is open and remains
 independent of transcript edits. Final closure has a separate retention boundary:
 the delete transaction replaces the closed chat and its helpers' detailed request records
-with a compact session summary (times, token counts, cost and error counts). Global totals
+with a compact session summary (times, token counts, cost and error counts) and removes their
+live rollups. If any request was still active at closure, it is archived as estimated and
+unknown rather than active. Global totals
 retain start time, provider, model, purpose and numeric amounts, but no session, execution
 or request identity. Closing a chat therefore neither erases costs from their original
 reporting windows nor leaves a readable conversation or per-session request archive.
@@ -160,7 +170,9 @@ documents and inactive session views do not poll.
 `GET /api/usage?sessionId=<guid>` reads the primary and its descendants, or just that
 helper’s own requests if given a helper ID. Global reads require finite ISO
 `from`/`to` timestamps spanning at most 31 days. Both range bounds are inclusive;
-requests are attributed by start time. Add `detail=false` for totals only. Detailed
+requests are attributed by start time. Add `detail=false` for totals only. Without a date
+range this uses the session's rollup or the retained closed summary. Detailed and ranged
+reads still use the request ledger or closed archives, not the lifetime rollups. Detailed
 responses bound breakdown/history to 64 entries and recent requests to 20. Overflow
 provider/model/purpose groups become an explicit `isOther` aggregate, conserving all
 amounts and counts. Each history interval includes the same bounded breakdown identities;

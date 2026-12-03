@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 63;
+  private const int SchemaVersion = 64;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
 
@@ -357,7 +357,8 @@ internal static class DatabaseSchema {
         TranscriptFoldStorage.Backfill],
     [61] = [TranscriptFoldPositions.Schema, TranscriptFoldPositions.Backfill],
     // New reasoning effort strings use the existing JSON fields but aren't readable by older builds.
-    [62] = []
+    [62] = [],
+    [63] = [UsageRollups.Schema, UsageRollups.Backfill]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -433,6 +434,7 @@ internal static class DatabaseSchema {
                   AND owning_call_id IS NOT NULL AND length(owning_call_id) > 0))
       ) STRICT;
       {{SessionTreeIndex}}
+      {{UsageRollups.Schema}}
       {{SessionPreparationsSchema}}
       {{WorkingTimeBucketsTable}}
       {{WorkspaceTabsSchema}}

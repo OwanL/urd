@@ -65,7 +65,10 @@ public sealed class SessionClosureStorageTests {
     Assert.Empty(compact.Breakdown);
     Assert.Empty(compact.History);
     Assert.Empty(compact.Recent);
-    Assert.Equal(0, reopened.ReadUsage(child).Totals.Requests);
+    Assert.Equal(compact.Totals, reopened.ReadUsage(primary, detail: false).Totals);
+    Assert.Equal(0, reopened.ReadUsage(child, detail: false).Totals.Requests);
+    Assert.Equal(0, reopened.ReadUsage(nested, detail: false).Totals.Requests);
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM session_usage_rollups;")); // raw-sql: only the unrelated session's local rollup survives
     UsageSummary global = reopened.ReadUsage(null, first, later);
     Assert.Equal(new UsageTotals(1.50m, 5, 1, 1, 0), global.Totals);
     Assert.Equal(global.Totals, Assert.Single(global.Breakdown).Totals);
@@ -162,6 +165,7 @@ public sealed class SessionClosureStorageTests {
     Assert.NotNull(store.Sessions.Read(primary));
     Assert.NotNull(store.Sessions.Read(child));
     Assert.Single(store.ReadUsage(child).Recent);
+    Assert.Equal(new UsageTotals(0.20m, 1, 0, 0, 0), store.ReadUsage(primary, detail: false).Totals);
     Assert.Single(Directory.GetFiles(images));
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM closed_session_usage;")); // raw-sql: failed commit must roll back compact session accounting
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM closed_usage_totals;")); // raw-sql: failed commit must roll back global accounting aggregates

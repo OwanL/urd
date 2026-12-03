@@ -19,11 +19,14 @@ internal sealed class UsageStorage(Database database) {
   private static readonly UsageTotals EmptyTotals = new(0m, 0, 0, 0, 0);
   private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+  // Post-commit invalidation for the attributed session and, for helpers, its owning primary.
+  internal event Action<Guid>? Changed;
+
   internal void Begin(UsageRequest request) {
     Validate(request);
     string json = Serialize(request);
     long? cost = ToNanoDollars(request.CostUsd);
-    database.Write(transaction => {
+    var change = database.Write(transaction => {
       int insertedUsageRequestCount = database.Execute(transaction, """
         INSERT INTO usage_requests (
             id, session_id, started_at, finished_at, provider, model, purpose, cost_nano_usd,
@@ -37,17 +40,20 @@ internal sealed class UsageStorage(Database database) {
           ("$provider", request.Provider), ("$model", request.Model), ("$purpose", request.Purpose),
           ("$cost", cost), ("$estimate", request.IsEstimate ? 1 : 0), ("$problem", request.Problem),
           ("$record", json));
-      if (insertedUsageRequestCount == 0 && ReadRequest(transaction, request.Id) != request)
+      if (insertedUsageRequestCount != 0)
+        return ReadChange(transaction, request.SessionId);
+      if (ReadRequest(transaction, request.Id) != request)
         throw new InvalidOperationException($"Usage request {request.Id} already exists with different data.");
-      return true;
+      return null;
     });
+    Publish(change);
   }
 
   internal void Update(UsageRequest request) {
     Validate(request);
     string json = Serialize(request);
     long? cost = ToNanoDollars(request.CostUsd);
-    database.Write(transaction => {
+    var change = database.Write(transaction => {
       UsageRequest? existing = ReadRequest(transaction, request.Id);
       if (existing is null)
         throw new KeyNotFoundException($"Usage request {request.Id} does not exist.");
@@ -56,25 +62,52 @@ internal sealed class UsageStorage(Database database) {
       if (isFinished) {
         if (existing != request)
           throw new InvalidOperationException($"Completed usage request {request.Id} cannot be changed.");
-        return true;
+        return null;
       }
 
       EnsureSameBinding(existing, request);
       int updatedUsageRequestCount = database.Execute(transaction, """
-        UPDATE usage_requests SET session_id = $session, started_at = $started, finished_at = $finished,
-            provider = $provider, model = $model, purpose = $purpose, cost_nano_usd = $cost,
+        UPDATE usage_requests SET finished_at = $finished, model = $model, cost_nano_usd = $cost,
             is_estimate = $estimate, problem = $problem, record_json = $record
         WHERE id = $id AND finished_at IS NULL;
         """,
-          ("$id", request.Id), ("$session", request.SessionId), ("$started", Timestamp(request.StartedAt)),
-          ("$finished", request.FinishedAt is DateTimeOffset finished ? Timestamp(finished) : null),
-          ("$provider", request.Provider), ("$model", request.Model), ("$purpose", request.Purpose),
-          ("$cost", cost), ("$estimate", request.IsEstimate ? 1 : 0), ("$problem", request.Problem),
-          ("$record", json));
+          ("$id", request.Id), ("$finished", request.FinishedAt is DateTimeOffset finished ? Timestamp(finished) : null),
+          ("$model", request.Model), ("$cost", cost), ("$estimate", request.IsEstimate ? 1 : 0),
+          ("$problem", request.Problem), ("$record", json));
       if (updatedUsageRequestCount != 1)
         throw new InvalidOperationException($"Usage request {request.Id} changed while it was being updated.");
-      return true;
+      return TotalsChanged(existing, request) ? ReadChange(transaction, request.SessionId) : null;
     });
+    Publish(change);
+  }
+
+  private static bool TotalsChanged(UsageRequest prior, UsageRequest next) =>
+      prior.CostUsd != next.CostUsd || prior.IsEstimate != next.IsEstimate
+      || (prior.FinishedAt is null) != (next.FinishedAt is null)
+      || (prior.CostUsd is null || prior.Problem is not null) != (next.CostUsd is null || next.Problem is not null);
+
+  private (Guid Session, Guid? Primary)? ReadChange(SqliteTransaction transaction, Guid? sessionId) {
+    if (Changed is null || sessionId is not Guid id)
+      return null;
+
+    Guid? primary = database.QuerySingleOrDefault<Guid?>(transaction, """
+      WITH RECURSIVE ancestry(session_id, parent_session_id, kind) AS (
+        SELECT session_id, parent_session_id, kind FROM sessions WHERE session_id = $session
+        UNION ALL
+        SELECT s.session_id, s.parent_session_id, s.kind FROM sessions s JOIN ancestry a
+          ON s.session_id = a.parent_session_id
+      )
+      SELECT session_id FROM ancestry WHERE kind = $primary;
+      """, row => row.Guid("session_id"), ("$session", id), ("$primary", (int)SessionKind.Primary));
+    return (id, primary == id ? null : primary);
+  }
+
+  private void Publish((Guid Session, Guid? Primary)? change) {
+    if (change is not { } ids)
+      return;
+    Changed?.Invoke(ids.Session);
+    if (ids.Primary is Guid primary)
+      Changed?.Invoke(primary);
   }
 
   internal void RecoverInterrupted() => database.Write(transaction => {
@@ -100,6 +133,9 @@ internal sealed class UsageStorage(Database database) {
 
   internal UsageSummary Read(Guid? sessionId, DateTimeOffset? from, DateTimeOffset? to, bool detail = true) {
     ValidateRange(sessionId, from, to);
+    if (!detail && sessionId is Guid lifetime && from is null)
+      return database.Read(transaction => new UsageSummary(ReadLifetimeTotals(transaction, lifetime), [], [], []));
+
     (string where, (string Name, object? Value)[] parameters) = BuildFilter(sessionId, from, to);
     return database.Read(transaction => {
       if (sessionId is Guid id && ReadClosedTotals(transaction, id) is { } closed)
@@ -111,6 +147,18 @@ internal sealed class UsageStorage(Database database) {
           : new UsageSummary(ReadTotals(transaction, TotalsView(global), where, parameters), [], [], []);
     });
   }
+
+  internal UsageTotals ReadLifetimeTotals(SqliteTransaction transaction, Guid sessionId) =>
+      database.QuerySingleOrDefault(transaction, """
+        SELECT cost_nano_usd, requests, estimated_requests, unknown_requests, 0 AS active_requests
+        FROM closed_session_usage WHERE session_id = $session
+        UNION ALL
+        SELECT COALESCE(SUM(cost_nano_usd), 0), COALESCE(SUM(requests), 0), COALESCE(SUM(estimated_requests), 0),
+            COALESCE(SUM(unknown_requests), 0), COALESCE(SUM(active_requests), 0)
+        FROM session_usage_rollups WHERE session_id = $session AND descendants <= (
+            SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id = $session AND kind = $primary))
+        LIMIT 1;
+        """, ReadTotals, ("$session", sessionId), ("$primary", (int)SessionKind.Primary))!;
 
   internal PromptCacheSummary ReadPromptCache(Guid sessionId,
       (ContextStamp Stamp, PromptCacheTotals Totals)? warning = null) {

@@ -6,6 +6,16 @@ Core is an ASP.NET-free .NET library. The [server](server.md) composes it with S
 
 `UrdStore` owns the shared SQLite database. `DatabaseSchema` defines the current schema; schema 36 is the durable-data baseline, including development builds. Fresh/version-0 databases create current tables and indexes transactionally and start setup incomplete. Schema 36 profiles upgrade with setup complete. Every later durable schema change must bump the version and register a migration from the previous supported version. `DatabaseMigrations` applies required steps and the version change together in one startup transaction before using data. Steps must not manage transactions, change the version themselves or modify sidecar files. Failed upgrades must leave prior data recoverable; unsupported or newer versions are refused, never reset or downgraded. Verify upgrades and failure recovery with owned test profiles, not live data.
 
+Schema 64 backfills lifetime usage from the open `usage_requests` ledger. Each attributed
+session has up to two rows: its own attempts and its strict descendants' attempts. The
+backfill groups local requests once, then aggregates those groups along the session tree.
+Ledger inserts, updates and deletes maintain the rows in the same transaction. Existing
+closed summaries and time-window reports are unchanged; closed-session rollups are removed
+when closure compacts the ledger. On an owned synthetic profile with 360,000 attributed
+attempts, startup including backfill took 1.00 s and reopening took 52 ms. The database
+grew by 56 KiB and all 16 compact lifetime reports matched schema 63. These are local
+store measurements with no writers; the OS filesystem cache was not flushed.
+
 Schema 63 protects persisted `minimal` and `max` reasoning choices from older readers. Its
 migration from 62 advances only the version, without rewriting selections or preferences.
 

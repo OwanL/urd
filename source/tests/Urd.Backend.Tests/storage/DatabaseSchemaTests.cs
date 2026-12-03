@@ -9,7 +9,7 @@ using Xunit;
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 63;
+  private const long CurrentSchemaVersion = 64;
   private const string RemoveSessionPreparations = """
       DROP TRIGGER IF EXISTS session_preparation_closed;
       DROP TRIGGER IF EXISTS session_preparation_id_reserved;
@@ -69,7 +69,8 @@ public sealed class DatabaseSchemaTests {
       Assert.True(store.UserMessages.Submit(session, 0,
           new(Guid.NewGuid(), 0, "preserved prompt", selection), true, Guid.NewGuid()).NewlyAccepted);
     }
-    // Schema 62 has identical tables and JSON property types, but doesn't recognize the new values.
+    // Schema 62 lacks the usage rollups and doesn't recognize the new reasoning values.
+    database.RemoveUsageRollupSchema();
     database.Execute("PRAGMA user_version = 62;");
 
     using UrdStore reopened = UrdStore.Open(database.Path);
@@ -91,6 +92,7 @@ public sealed class DatabaseSchemaTests {
       Guid request = store.Executions.CreateNextRequest(execution)!.RequestId;
       Assert.True(store.Executions.StartRequest(execution, request));
       entry = Assert.Single(store.History.Read(session, new(TranscriptHistoryMode.Latest, 0)).Entries).Entry;
+      database.RemoveUsageRollupSchema();
       database.RemoveFoldSchema();
       database.Execute("""
         DROP INDEX execution_messages_run_history_order;
@@ -121,6 +123,7 @@ public sealed class DatabaseSchemaTests {
       store.Sessions.CreatePrimary(session);
       new PreferenceManager(store).SetCompactionTriggerTokenCount(4096);
     }
+    database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
     database.Execute("DROP INDEX execution_messages_run_history_order; PRAGMA user_version = 58;"); // raw-sql: retain the new column to obstruct the migration
 
@@ -1042,6 +1045,7 @@ public sealed class DatabaseSchemaTests {
   }
 
   private static void RemoveSchemaAdditionsAfter57(TemporaryDatabase database) {
+    database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
     database.Execute("DROP INDEX IF EXISTS execution_messages_run_history_order;");
     if (database.Scalar("SELECT 1 FROM pragma_table_info('preferences') WHERE name = 'ui_preferences_json';") is not null) // raw-sql: legacy fixtures predate UI preferences

@@ -45,6 +45,8 @@ export interface ProjectedTranscriptProps {
   onSeek: (target: ProjectedTranscriptTarget) => void;
   onApplied: (window: ProjectedTranscriptWindow) => void;
   emptyState?: ComponentChildren;
+  // Seek/read failures must remain visible while reading away from the durable tail.
+  notice?: ComponentChildren;
   children?: ComponentChildren;
   renderPrepass?: RenderPrepass | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
@@ -571,31 +573,34 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   }
 
   return (
-    <div class="transcript-area projected-transcript-area" ref={area}>
-      {[committed && renderSurface(committed, false), staging && renderSurface(staging, true)]}
-      {!committed && !staging && props.children}
-      {bounded && interactive && (
-        <input
-          class="projected-history-index"
-          type="range"
-          min="0"
-          max="100"
-          aria-label="Transcript position"
-          aria-valuetext={`Seek to ${Math.round((slider ?? relativePosition) * 100)}% through history`}
-          value={Math.round((slider ?? relativePosition) * 100)}
-          onInput={(event) => setSlider(event.currentTarget.valueAsNumber / 100)}
-          onChange={(event) => seekFraction(event.currentTarget.valueAsNumber / 100)}
-        />
-      )}
-      {jump && (
-        <IconButton
-          icon="arrow-down"
-          label="Jump to latest"
-          class="jump-latest"
-          onClick={seekLatest}
-        />
-      )}
-    </div>
+    <>
+      {active && props.notice}
+      <div class="transcript-area projected-transcript-area" ref={area}>
+        {[committed && renderSurface(committed, false), staging && renderSurface(staging, true)]}
+        {!committed && !staging && props.children}
+        {bounded && interactive && (
+          <input
+            class="projected-history-index"
+            type="range"
+            min="0"
+            max="100"
+            aria-label="Transcript position"
+            aria-valuetext={`Seek to ${Math.round((slider ?? relativePosition) * 100)}% through history`}
+            value={Math.round((slider ?? relativePosition) * 100)}
+            onInput={(event) => setSlider(event.currentTarget.valueAsNumber / 100)}
+            onChange={(event) => seekFraction(event.currentTarget.valueAsNumber / 100)}
+          />
+        )}
+        {jump && (
+          <IconButton
+            icon="arrow-down"
+            label="Jump to latest"
+            class="jump-latest"
+            onClick={seekLatest}
+          />
+        )}
+      </div>
+    </>
   );
 }
 

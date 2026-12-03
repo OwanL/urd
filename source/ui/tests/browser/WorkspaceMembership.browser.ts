@@ -12,7 +12,8 @@ function waitForRegistration(page: Page, selected: string) {
     (response) =>
       response.status() === 204 &&
       new URL(response.url()).pathname.startsWith("/api/events/") &&
-      (response.request().postDataJSON() as { watched: string[] }).watched.includes(selected),
+      !new URL(response.url()).pathname.endsWith("/transcript") &&
+      (response.request().postDataJSON() as { open: string[] }).open.includes(selected),
   );
 }
 
@@ -35,6 +36,10 @@ void test(
     const closingTab = tab(right.page, closingId);
     await closingTab.waitFor({ state: "attached" });
     assert.equal(right.view.open.length, registrationLimit);
+    const limitWarning = right.page.getByRole("alert").filter({
+      hasText: `Live updates cover ${registrationLimit} tabs`,
+    });
+    await limitWarning.waitFor();
     assert.ok(
       !right.view.open.includes(closingId),
       "the right view cannot get a targeted status for this chat",
@@ -46,17 +51,28 @@ void test(
     await draft(right.page).fill("Keep this draft while another view closes a chat");
     const conversation = right.page.getByRole("region", { name: "Conversation" });
     await conversation.getByRole("button", { name: "History compacted" }).last().waitFor();
-    await conversation.evaluate((element) => {
-      element.scrollTop = Math.round((element.scrollHeight - element.clientHeight) / 2);
-    });
+    await conversation.hover();
+    const midpointDelta = await conversation.evaluate(
+      (element) =>
+        Math.round((element.scrollHeight - element.clientHeight) / 2) - element.scrollTop,
+    );
+    assert.ok(midpointDelta < 0, "the conversation must start at its scrollable tail");
+    await right.page.mouse.wheel(0, midpointDelta);
     await right.page.getByRole("button", { name: "Jump to latest" }).waitFor();
+    await right.page.evaluate(
+      () =>
+        new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        ),
+    );
     const anchor = await conversation.evaluate((element) => {
       const top = element.getBoundingClientRect().top;
-      const row = [...element.querySelectorAll("[data-message]")].find(
+      const row = [...element.querySelectorAll<HTMLElement>("[data-transcript-row]")].find(
         (candidate) => candidate.getBoundingClientRect().top >= top,
-      )!;
-      return { key: row.getAttribute("data-message")!, top: row.getBoundingClientRect().top };
+      );
+      return row ? { key: row.dataset.transcriptRow!, top: row.getBoundingClientRect().top } : null;
     });
+    assert.ok(anchor, "a transcript row must anchor the reading view");
 
     const before = right.view.listReads;
     host.pin(readingId);
@@ -102,8 +118,9 @@ void test(
     );
     // Dropping to 128 tabs removes the limit warning above the transcript. The same
     // line should stay in place on screen even if the scroll container itself moves.
+    await limitWarning.waitFor({ state: "hidden" });
     const top = await conversation
-      .locator(`[data-message="${anchor.key}"]`)
+      .locator(`[data-transcript-row="${anchor.key}"]`)
       .evaluate((element) => element.getBoundingClientRect().top);
     assert.ok(Math.abs(top - anchor.top) <= 1, `reading anchor moved from ${anchor.top} to ${top}`);
   },
@@ -163,13 +180,13 @@ const rightId = chatId(4);
 async function assertSelection(page: Page, expected: string | null) {
   const selected = page.getByRole("tab", { selected: true });
   if (expected === null) {
-    assert.equal(await selected.count(), 0, "New chat has no selected tab");
     await page.locator('#chat-view[aria-label="New chat"]').waitFor();
+    assert.equal(await selected.count(), 0, "New chat has no selected tab");
   } else {
+    await page.locator(`#chat-view[aria-labelledby="tab-${expected}"]`).waitFor();
     assert.deepEqual(await selected.evaluateAll((tabs) => tabs.map((tab) => tab.id)), [
       `tab-${expected}`,
     ]);
-    await page.locator(`#chat-view[aria-labelledby="tab-${expected}"]`).waitFor();
   }
   await page.waitForFunction(
     (hash) => window.location.hash === hash,
@@ -469,6 +486,7 @@ void test(
     await tab(page, readingId).waitFor();
     host.holdMetrics(ids[2]!);
     await Promise.all([tab(page, readingId).click(), waitForRegistration(page, readingId)]);
+    await assertSelection(page, readingId);
     await tab(page, ids[2]!).waitFor({ state: "detached" });
     await trigger.press("Enter");
     await dialog.waitFor();
@@ -489,6 +507,7 @@ void test(
     await page.locator(`#tab-${ids[3]}[aria-selected=true]`).waitFor();
     await assertSelection(page, ids[3]!);
     await tab(page, readingId).click();
+    await assertSelection(page, readingId);
     await draft(page).focus();
     await tab(page, ids[3]!).waitFor({ state: "detached" });
     host.disconnect(view);

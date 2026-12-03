@@ -166,6 +166,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const incomingPosition = useRef(position);
   const programmatic = useRef<number | null>(null);
   const lastTop = useRef(0);
+  const portOrigin = useRef<{ key: number; top: number } | null>(null);
   const motion = useRef({ direction: null as Direction | null, through: 0 });
   const scrollbarPointer = useRef<number | null>(null);
   const adjacent = useRef<{ window: TranscriptWindow; direction: Direction } | null>(null);
@@ -443,6 +444,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         coversTail(surface) &&
         (fallback ? fallback.tail : !props.seekingLatest)
       ) {
+        portOrigin.current = null;
         programScroll(node, node.scrollHeight);
         return;
       }
@@ -450,25 +452,25 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       const index = anchor ? anchorIndex(surface.segment.items, anchor) : -1;
       const local = findRow(node, index);
       const destination = fallback && findRow(node, fallback.index);
+      if (!destination && !(local && anchor && !fallback)) return;
+      const top = node.getBoundingClientRect().top;
+      const previous = portOrigin.current;
+      const shift = previous?.key === surface.key ? previous.top - top : 0;
+      if (previous?.key !== surface.key || shift) portOrigin.current = { key: surface.key, top };
       if (local && anchor && !fallback) {
-        programScroll(
-          node,
-          node.scrollTop +
-            anchorPoint(local, anchor) -
-            node.getBoundingClientRect().top -
-            reading.current.viewportOffset,
-        );
+        const unscrolledOffset = node.scrollTop + anchorPoint(local, anchor) - top;
+        programScroll(node, unscrolledOffset - (reading.current.viewportOffset + shift));
+        // A banner can move the port itself. Keep the reading point still on screen.
+        if (active && shift)
+          report({ ...reading.current, viewportOffset: unscrolledOffset - lastTop.current });
       } else if (destination && fallback) {
         programScroll(
           node,
-          node.scrollTop +
-            anchorPoint(destination, fallback.anchor) -
-            node.getBoundingClientRect().top -
-            fallback.offset,
+          node.scrollTop + anchorPoint(destination, fallback.anchor) - top - fallback.offset,
         );
       }
     },
-    [programScroll, props.seekingLatest],
+    [active, programScroll, props.seekingLatest, report],
   );
 
   useLayoutEffect(() => {

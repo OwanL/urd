@@ -4,6 +4,10 @@ import type { TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { createServer } from "vite";
 import type { TranscriptHistoryPage } from "../../sessions/transcript/Messages.ts";
+import type {
+  TranscriptClear,
+  TranscriptWatch,
+} from "../../sessions/transcript/TranscriptProtocol.ts";
 import { firstExecutionId, selection, snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
 
 export const registrationLimit = 128;
@@ -136,14 +140,63 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       });
       return;
     }
+    if (
+      path === `/api/events/${boot}-${view.connections}/transcript` &&
+      request.method === "POST"
+    ) {
+      const watch = (await json(request)) as TranscriptWatch | TranscriptClear;
+      if ("session" in watch && sessions.has(watch.session)) {
+        const page = history(watch.session);
+        const entries = page.entries;
+        view.stream?.write(
+          sse("transcriptSnapshot", {
+            session: watch.session,
+            requestId: watch.requestId,
+            epoch: watch.requestId,
+            historyRevision: page.historyRevision,
+            formatterVersion: 10,
+            sequence: 1,
+            watermark: "1",
+            snapshot: sessionSnapshot(watch.session),
+            snapshotVersion: 1,
+            questionsVersion: 0,
+            target: watch.target,
+            window: {
+              state: {
+                sessionId: watch.session,
+                historyRevision: page.historyRevision,
+                positionVersion: 0,
+                entryCount: entries.length,
+                totalWeight: entries.length,
+              },
+              formatterVersion: 10,
+              blockCount: entries.length,
+              blocks: entries.map((entry, entryOrder) => ({
+                id: entry.entry.entryId,
+                contentStamp: "1",
+                entryOrder,
+                kind: "compaction",
+              })),
+              rows: entries.map((entry, entryOrder) => ({
+                entryOrder,
+                entry,
+                toolLabel: null,
+                child: null,
+                fold: null,
+                managedImages: [],
+              })),
+              hasBefore: false,
+              hasAfter: false,
+            },
+          }),
+        );
+      }
+      response.writeHead(204).end();
+      return;
+    }
     if (path === `/api/events/${boot}-${view.connections}` && request.method === "POST") {
-      const {
-        open,
-        watched,
-        metrics = [],
-      } = (await json(request)) as {
+      const { open, metrics = [] } = (await json(request)) as {
         open: string[];
-        watched: string[];
         metrics?: string[];
       };
       if (open.length > registrationLimit) {
@@ -153,8 +206,6 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       view.open = open;
       view.metrics = metrics;
       for (const session of open) writeStatus(view, session);
-      for (const session of watched)
-        view.stream?.write(sse("change", { session, boot, version: ++version }));
       response.writeHead(204).end();
       return;
     }
@@ -225,26 +276,26 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
         response.writeHead(204).end();
         return;
       }
-      if (operation === "snapshot")
-        return sendJson(
-          response,
-          snapshot({
-            sessionId: id,
-            title: title(id),
-            canChangeWorkingDirectory: false,
-            latestLlmSelection: { ...selection, contextWindow: 100_000 },
-            contextUsage: { usedTokens: 2_000, source: "measured" },
-            workingTime: {
-              completedMilliseconds: 60_000,
-              startedAt: null,
-              hasUnknownDuration: false,
-            },
-          }),
-        );
+      if (operation === "snapshot") return sendJson(response, sessionSnapshot(id));
       if (operation === "history") return sendJson(response, history(id));
       if (operation === "user-questions") return sendJson(response, []);
     }
     response.writeHead(404).end();
+  }
+
+  function sessionSnapshot(id: string) {
+    return snapshot({
+      sessionId: id,
+      title: title(id),
+      canChangeWorkingDirectory: false,
+      latestLlmSelection: { ...selection, contextWindow: 100_000 },
+      contextUsage: { usedTokens: 2_000, source: "measured" },
+      workingTime: {
+        completedMilliseconds: 60_000,
+        startedAt: null,
+        hasUnknownDuration: false,
+      },
+    });
   }
 
   function writeStatus(view: View, session: string) {

@@ -424,93 +424,16 @@ registration independently times out and reconnects with the latest open/watched
 not durable history. Legacy change notices do not carry message payloads. On reconnect, the
 browser rereads saved IDs and shared layout. The existing local API marker and gates apply.
 
-#### Projected transcript preview
+#### Transcript projection pilot
 
-The browser opts in with `?transcript=projected`. It can include a `transcript` watch in its
-normal event registration for one of its `watched` sessions, then replace the watch with
-`POST /api/events/{streamId}/transcript`. A JSON `null` clears the watch. A version 3 watch
-specifies `session`, a fresh `requestId`, and a `target`: `tail`, a source `anchor`, a `fraction`,
-or `before` / `after` with a server-issued neighbor cursor. A tail watch may supply its last
-applied `resume` cursor on reconnect. Other watches can advertise up to 96 unique exact
-`knownBlocks` versions: `{id, contentStamp}`. The browser pins those bodies for the initial
-snapshot. The server sends the full body for any unmatched version. A watch may supply a
-`foldGeneration` and up to 128 unique execution IDs in `openWork`. The default projection
-collapses settled, eligible work. Window counts and weights are in the resulting projected
-coordinates; `window.workVersion` identifies the indexed fold facts. A hidden source anchor
-resolves to its fold marker, and projected neighbor cursors skip hidden entries. The other
-page events and command routes are unchanged.
-
-`transcriptSnapshot` baselines the requested window; its `window.blocks` contains the complete
-ordered list of bodies or advertised exact references. A `transcriptDelta` with a window uses
-`replaceRange: {start, deleteCount}` to splice the ordered `window.blocks` into the previous
-window's block list at zero-based `start`. Inside a replacement, references resolve only against
-the immediately preceding window, including blocks being deleted by that splice. A full body has
-`kind` and `entryOrder` as well as its version; row facts live in `window.rows`, independently of
-the block versions. The complete resulting window's row facts, `blockCount`, coverage and
-position metadata apply atomically with the splice. A delta without a window carries just
-control state: session snapshot when needed, question and snapshot versions, drafts, summary
-metrics, and placed input IDs.
-
-Only layout blocks count toward board ranks, coverage and neighbors. The final board's keyed
-Markdown fields may refer to typed support stored separately from the layout. The projector
-verifies each owner, field, source span, contiguous parts and content digest against the same
-source generation before the server publishes a viewport. The optional top-level
-`support: {id, byteLength}` identifies its exact closure, not an additional board range. A
-viewer that already verified all required digests can reuse those strings. Otherwise it reads
-`GET /api/events/{streamId}/transcript/{requestId}/support/{id}` on the active watch using the
-ordinary browser marker. The no-store response body is exactly `byteLength` bytes. It concatenates
-binary records in digest order: 64 uppercase ASCII SHA-256 hex characters, a four-byte big-endian
-UTF-8 length and the exact UTF-8 bytes. It is bounded to
-256 digests and 2 MiB of value bytes, excluding the fixed 68-byte record headers. It is streamed
-separately; replay and subscriber queues carry only the descriptor. A replaced registration
-cannot use an earlier registration's grant. An expired grant, missing or corrupt support, or
-proven retraction cannot complete the requested board.
-
-The browser validates and resolves all multipart records and typed support before applying any
-of them. Frames identify the watch, epoch, history revision and sequence; a replacement requires
-the immediately preceding same-epoch and same-revision sequence, even if that window has not yet
-been laid out.
-An invalid reference triggers a new watch without advertising or resuming the invalid baseline.
-A `transcriptHeartbeat` reports the reconciled cursor; a `transcriptReset` requires a new watch
-rather than applying across a gap. An unavailable explicit seek is not reported as a successful
-move to latest.
-
-An exact Markdown rebuild does not delay watch registration or hold a publisher worker. While
-its window is deferred, `transcriptProjection` carries `projection: {error: null, retryable: false}`.
-This is neither a viewport nor a heartbeat; it does not advance the applied cursor or advertise
-coverage. A terminal outcome carries a reason (`budgetExceeded`, `workerUnavailable`,
-`workerFailed`, `cacheUnavailable`, `stale`, or `disposed`) and says whether manual Retry is
-allowed. An explicit Retry registers the same destination with a fresh request ID and
-`retryExact: true`. Ordinary watches, reconnect and reconciliation do not repeat a failed
-attempt for unchanged source. Completion wakes outstanding watches even if no further
-source writes arrive. Only a ready, authorized window can apply a pending seek.
-
-`supportUnavailable` means required metadata could not be certified or obtained;
-`supportBudgetExceeded` means the exact viewport cannot fit the opt-in projection's materialization
-budget and is not retryable for the same target and source. In addition to transport bytes,
-the viewport admits at most 1,310,720 UTF-16 code units of external values weighted by their
-uses in the resulting layout. Native link, title and
-language attributes take entire strings; a single streamed or deduplicated value can still make
-many such attributes. An over-budget board does not shorten values, show incomplete rows, or
-advance coverage. Keep the previous coherent board if still authorized; no default or legacy
-fallback policy changes.
-
-A browser can advertise up to two `retainedBoards` (session, history revision and up to 96
-unique source ordinals each) for boards it may keep displaying during the handoff. These
-hints do not grant access to a body or serve as a resume cursor. `transcriptInvalidate` lists
-retained session IDs whose advertised rows no longer exist in that revision. The browser
-removes those bodies immediately but does not treat invalidation as arrival of the destination.
-
-SQLite is authoritative. Default-fold tail snapshots at one cursor represent the same ordered
-board, whether encoded with or without request-specific references. The publisher shares these
-tail reads and delta encoding; unchanged edges may be omitted and the last 128 batches or 4 MiB
-are retained across chats for replay. Replay has no dependency on request-specific pins. Anchored
-watches and tails with open folds keep their own epoch and sequence, independent of the
-shared tail. They can rebaseline from a current snapshot rather than replaying the shared board.
-Physical frames are capped at 48 KiB, batches at 16 parts, and a page's transcript queue at 32
-frames or 384 KiB. A slow page gets a reset rather than retaining an unbounded queue. While
-watched, durable state is checked periodically even if live hints are lost. See the
-[transcript architecture](../architecture/transcript.md) for the full contract.
+The legacy transcript remains the default. The earlier v3 projected preview has been removed;
+`?transcript=projected` falls back to the legacy default. Reload tabs still running the old
+projected client. HTTP transcript watches specifying version 3 are rejected, and the v3 support
+endpoint is removed. `?transcript=simple` opts into the v4 simplified projection pilot, which
+continues to use exact watch version 4 and unchanged request and event shapes. This removal does
+not approve a default switch. See the [transcript architecture](../architecture/transcript.md)
+for the target contract and outstanding qualification, and the
+[feature guide](../features/transcript.md) for pilot status.
 
 Current vocabulary: there are no legacy route/member aliases.
 A submission body is `{submissionId, expectedHistoryRevision, text, llmSelection}`.

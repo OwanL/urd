@@ -64,13 +64,17 @@ internal sealed class SessionEventQueue {
     }
   }
 
-  internal bool EnqueueTranscript(Guid request, IReadOnlyList<TranscriptFrame> frames) {
+  internal bool EnqueueTranscript(Guid request, IReadOnlyList<TranscriptFrame> frames, TranscriptTiming? timing = null) {
     lock (gate) {
       int bytes = frames.Sum(frame => frame.Bytes);
       if (closed || transcript.Count + frames.Count > MaxTranscriptFrames || transcriptBytes + bytes > MaxTranscriptBytes)
         return false;
-      foreach (TranscriptFrame frame in frames)
-        transcript.Enqueue(new(request, frame));
+      foreach (TranscriptFrame frame in frames) {
+        TranscriptTiming? frameTiming = frame.HasViewport ? timing : null;
+        transcript.Enqueue(new(request, frame, frameTiming));
+        if (frameTiming is not null)
+          timing = null;
+      }
       transcriptBytes += bytes;
       changed.TrySetResult();
       changed = NewSignal();

@@ -7,9 +7,9 @@ namespace Urd.Server;
 
 internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProjectionReader projection) {
   internal async Task<TranscriptViewport> ReadAsync(Guid session, long revision, TranscriptWatchTarget target,
-      CancellationToken cancellation) {
+      TranscriptReadTiming? timing, CancellationToken cancellation) {
     TranscriptSourceAnchor? anchor = Resolve(session, revision, target);
-    TranscriptBlockWindow window = await projection.ReadAsync(session, revision, anchor, cancellation);
+    TranscriptBlockWindow window = await projection.ReadAsync(session, revision, anchor, timing, cancellation);
     var canonical = anchor is null ? TailAnchor(window) : CanonicalAnchor(window, anchor);
     return new(target, canonical, window, Neighbor(window, before: true), Neighbor(window, before: false));
   }

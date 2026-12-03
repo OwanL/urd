@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -140,7 +141,8 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       if (disposed || !chat.HasListeners)
         return null;
       var run = new Run(chat.Latest, chat.Invalidated, chat.Reconcile, chat.UsageDirty, chat.Heartbeat,
-          chat.AnchorFactsChanged, CancellationTokenSource.CreateLinkedTokenSource(stopping.Token));
+          chat.AnchorFactsChanged, CancellationTokenSource.CreateLinkedTokenSource(stopping.Token),
+          chat.Watches.Any(watch => watch.Timing is not null) ? new TranscriptRunTiming() : null);
       chat.Running = true;
       chat.ActiveWork = run.Cancellation;
       chat.Dirty = chat.Invalidated = chat.Reconcile = chat.UsageDirty = chat.Heartbeat = chat.AnchorFactsChanged = false;
@@ -189,16 +191,22 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
 
   private async Task ProjectAsync(Chat chat, Run run) {
     CancellationToken token = run.Cancellation.Token;
+    long started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
     PrimarySession session = await SessionAsync(chat, token);
+    if (run.Timing is not null) run.Timing.SessionMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
     TranscriptSyncSource source = store.ReadTranscriptSyncSource(chat.Session)
         ?? throw new KeyNotFoundException("The transcript no longer exists.");
+    if (run.Timing is not null) run.Timing.SourceMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     Publication? last = run.Last;
     bool retract = run.Invalidated || (last is not null && Retracted(chat.Session, last, source));
     bool readWindow = run.Reconcile || retract || source != last?.Source || last?.Viewport is null;
     TranscriptViewport? viewport = last?.Viewport;
     if (readWindow) {
       try {
-        viewport = await viewports!.ReadAsync(chat.Session, source.HistoryRevision, TranscriptWatchTarget.Tail, token);
+        started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
+        viewport = await viewports!.ReadAsync(chat.Session, source.HistoryRevision, TranscriptWatchTarget.Tail, run.Timing?.Read, token);
+        if (run.Timing is not null) run.Timing.ViewportMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
       } catch (Exception error) when (error is InvalidOperationException or KeyNotFoundException
           && !SourceMatches(chat.Session, source)) {
         Retry(chat, run);
@@ -211,7 +219,9 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     }
 
     bool readSnapshot = run.Reconcile || retract || last?.Viewport?.Window.State.EntryCount != viewport.Window.State.EntryCount;
+    started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
     TranscriptControlFrame control = await ReadControlAsync(session, source, run, readSnapshot, token);
+    if (run.Timing is not null) run.Timing.ControlMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     if (control.Snapshot.HistoryRevision != source.HistoryRevision) {
       Retry(chat, run);
       return;
@@ -226,7 +236,9 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     TranscriptViewport? replacement = windowChanged ? viewport : null;
     bool snapshotChanged = last is null || last.Control.SnapshotStamp != control.SnapshotStamp
         || last.Control.SnapshotVersion != control.SnapshotVersion || retract;
+    started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
     TranscriptFrame[] delta = dirty ? TranscriptFrame.Batch("transcriptDelta", cursor, replacement, control, snapshotChanged) : [];
+    if (run.Timing is not null) run.Timing.EncodeMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     if (!SourceMatches(chat.Session, source)) {
       Retry(chat, run);
       return;
@@ -338,9 +350,14 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     foreach (Watch watch in current.Where(watch => watch.Request.Target.IsTail)) {
       token.ThrowIfCancellationRequested();
       bool fresh = watch.Applied < 0 && watch.Request.Resume is null;
-      if (fresh)
-        tailSnapshot ??= TranscriptFrame.Batch("transcriptSnapshot", latest.Cursor, latest.Viewport,
+      if (fresh && tailSnapshot is null) {
+        long started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
+        tailSnapshot = TranscriptFrame.Batch("transcriptSnapshot", latest.Cursor, latest.Viewport,
             latest.Control, includeSnapshot: true);
+        if (run.Timing is not null) run.Timing.EncodeMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+      }
+      if (watch.Timing is { } timing && run.Timing is { } shared && shared.Started >= timing.Started)
+        timing.Run = shared.Copy();
       lock (gate)
         DeliverTail(watch, latest, fresh ? tailSnapshot : null, run.Heartbeat);
     }
@@ -393,7 +410,9 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     }
     try {
       TranscriptWatchTarget target = watch.Anchor ?? watch.Request.Target;
-      TranscriptViewport viewport = await viewports!.ReadAsync(cursor.Session, cursor.HistoryRevision, target, token);
+      long started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
+      TranscriptViewport viewport = await viewports!.ReadAsync(cursor.Session, cursor.HistoryRevision, target, run.Timing?.Read, token);
+      if (run.Timing is not null) run.Timing.ViewportMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
       if (viewport.Window.State.PositionVersion != latest.Source.PositionVersion || !SourceMatches(cursor.Session, latest.Source))
         return false;
       string stamp = Stamp(viewport.Window.Rows);
@@ -412,8 +431,12 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       // Anchored windows are not retained in tail replay. Re-baselining at a fresh, exact snapshot
       // is safer than labelling the current window with a historical sequence.
       bool snapshot = initial || watch.Applied + 1 != cursor.Sequence;
+      started = run.Timing is null ? 0 : Stopwatch.GetTimestamp();
       var frames = TranscriptFrame.Batch(snapshot ? "transcriptSnapshot" : "transcriptDelta", cursor,
           viewport with { Target = watch.Request.Target }, latest.Control, includeSnapshot: true);
+      if (run.Timing is not null) run.Timing.EncodeMs += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+      if (watch.Timing is { } timing && run.Timing is { } shared && shared.Started >= timing.Started)
+        timing.Run = shared.Copy();
       lock (gate) {
         if (Enqueue(watch, cursor, frames)) {
           watch.Anchor = viewport.Anchor;
@@ -445,10 +468,13 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
   private static bool Enqueue(Watch watch, TranscriptFrameCursor cursor, TranscriptFrame[] frames) {
     if (!watch.IsActive || watch.Chat.Invalidated)
       return false;
-    if (!watch.Queue.EnqueueTranscript(watch.Request.RequestId, frames)) {
+    TranscriptTiming? timing = frames.Any(frame => frame.HasViewport) ? watch.Timing : null;
+    if (!watch.Queue.EnqueueTranscript(watch.Request.RequestId, frames, timing)) {
       Reset(watch, cursor, "slowSubscriber");
       return false;
     }
+    if (timing is not null)
+      watch.Timing = null;
     watch.Applied = cursor.Sequence;
     return true;
   }
@@ -538,6 +564,7 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
     internal SessionEventQueue Queue { get; } = queue;
     internal TranscriptWatchRequest Request { get; } = request;
     internal long Applied { get; set; } = -1;
+    internal TranscriptTiming? Timing { get; set; } = request.Timing ? new() : null;
     internal bool Blocked { get; set; }
     internal bool IsActive => !Blocked && Chat.Watches.Contains(this);
     internal TranscriptWatchTarget? Anchor { get; set; }
@@ -571,5 +598,5 @@ internal sealed class TranscriptSyncPublisher(UrdStore store, SessionManager ses
       TranscriptViewport? Viewport, string RowStamp, TranscriptControlFrame Control, long[] Ordinals);
 
   private sealed record Run(Publication? Last, bool Invalidated, bool Reconcile, bool UsageDirty,
-      bool Heartbeat, bool AnchorFactsChanged, CancellationTokenSource Cancellation);
+      bool Heartbeat, bool AnchorFactsChanged, CancellationTokenSource Cancellation, TranscriptRunTiming? Timing);
 }

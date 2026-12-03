@@ -44,9 +44,21 @@ internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, Transcri
     return false;
   }
 
+  // Match Parts' order without allocating an iterator and delegate for every branch.
   bool TryAddAtoms(Unit unit) {
     if (unit.IsAtom) return layout.TryAdd(unit.Context, unit.Piece);
-    return Parts(unit.Context).All(TryAddAtoms);
+    var context = data.Contexts[unit.Context];
+    var next = context.FirstPiece;
+    for (var child = context.FirstChild; child >= 0; child = data.Contexts[child].NextSibling) {
+      var descriptor = data.Contexts[child];
+      while (next < descriptor.FirstPiece)
+        if (!layout.TryAdd(unit.Context, next++)) return false;
+      if (!TryAddAtoms(new(child))) return false;
+      next = descriptor.FirstPiece + descriptor.PieceCount;
+    }
+    while (next < context.FirstPiece + context.PieceCount)
+      if (!layout.TryAdd(unit.Context, next++)) return false;
+    return context.ChildCount != 0 || context.PieceCount != 0 || layout.TryAdd(unit.Context, Unit.Empty);
   }
 
   IEnumerable<Unit> PreferredUnits(int id) {

@@ -48,8 +48,8 @@ internal sealed record TranscriptViewportUpdate(TranscriptViewport Viewport, Tra
       blocks[offset] = reusable?.Contains(version) == true ? version :
           new TranscriptBlockBody(version.Id, version.ContentStamp, block.EntryOrder, block.Kind, block.Markdown);
     }
-    return new(viewport, new(window.State, window.FormatterVersion, blocks, window.Rows,
-        window.HasBefore, window.HasAfter, versions.Length), range);
+    return new(viewport, new(window.Projection?.State ?? window.State, window.FormatterVersion, blocks, window.Rows,
+        window.HasBefore, window.HasAfter, versions.Length, window.Projection?.WorkVersion), range);
   }
 }
 
@@ -62,4 +62,4 @@ internal sealed record TranscriptBlockBody(string Id, string ContentStamp, long 
 internal sealed record TranscriptReplaceRange(int Start, int DeleteCount);
 internal sealed record TranscriptViewportPart(TranscriptPositionState State, int FormatterVersion,
     IReadOnlyList<TranscriptBlockVersion> Blocks, IReadOnlyList<TranscriptRowFacts> Rows,
-    bool HasBefore, bool HasAfter, int BlockCount);
+    bool HasBefore, bool HasAfter, int BlockCount, long? WorkVersion);

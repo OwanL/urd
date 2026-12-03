@@ -14,7 +14,8 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session, Guid Re
       && (KnownBlocks is null || (KnownBlocks.Length <= 96 && KnownBlocks.All(block => block is not null
           && block.Id is { Length: > 0 and <= 160 } && block.ContentStamp is { Length: > 0 and <= 160 })
           && KnownBlocks.Select(block => block.Id).Distinct(StringComparer.Ordinal).Count() == KnownBlocks.Length))
-      && (OpenWork is null || (OpenWork.Length <= 256 && !OpenWork.Contains(Guid.Empty)))
+      && (OpenWork is null || (OpenWork.Length <= TranscriptFoldOptions.MaximumOpenExecutions
+          && !OpenWork.Contains(Guid.Empty) && OpenWork.Distinct().Count() == OpenWork.Length))
       && ValidViewport(ViewportHeight) && ValidViewport(ViewportWidth) && FoldGeneration is not < 0;
 
   private static bool ValidViewport(double? size) => size is null || (double.IsFinite(size.Value) && size is > 0 and <= 32768);

@@ -6,32 +6,46 @@ using Urd.Core.TranscriptProjection;
 namespace Urd.Server;
 
 internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProjectionReader projection) {
-  internal async Task<TranscriptViewport> ReadAsync(Guid session, long revision, TranscriptWatchTarget target,
-      TranscriptReadTiming? timing, CancellationToken cancellation) {
-    TranscriptSourceAnchor? anchor = Resolve(session, revision, target);
-    TranscriptBlockWindow window = await projection.ReadAsync(session, revision, anchor, timing, cancellation);
-    var canonical = anchor is null ? TailAnchor(window) : CanonicalAnchor(window, anchor);
+  private const string EntryNeighborPrefix = "n:";
+
+  internal async Task<TranscriptViewport> ReadFoldedAsync(Guid session, long revision, TranscriptWatchTarget target,
+      TranscriptFoldOptions folds, int maximumBlocks, TranscriptReadTiming? timing, CancellationToken cancellation) {
+    TranscriptProjectionTarget requested = ResolveFolded(target, revision);
+    TranscriptBlockWindow window = await projection.ReadAsync(session, revision, requested, folds, timing, maximumBlocks, cancellation);
+    TranscriptWatchTarget? canonical = null;
+    if (target.IsTail)
+      canonical = TailAnchor(window);
+    else if (window.Projection?.Anchor is { } anchor)
+      canonical = CanonicalAnchor(window, anchor);
     return new(target, canonical, window, Neighbor(window, before: true), Neighbor(window, before: false));
   }
 
-  private TranscriptSourceAnchor? Resolve(Guid session, long revision, TranscriptWatchTarget target) {
+  private static TranscriptProjectionTarget ResolveFolded(TranscriptWatchTarget target, long revision) {
     if (target.Kind == "anchor") {
       if (target.Entry!.HistoryRevision != revision)
         throw new HistoryRevisionConflictException(target.Entry.HistoryRevision, revision);
-      return target.SourceAnchor;
+      return new(TranscriptProjectionTargetKind.Anchor, target.SourceAnchor);
     }
-    if (target.Kind is "before" or "after")
-      return ReadCursor(target.Cursor!, revision, target.Kind == "before");
-    if (target.Kind != "fraction")
-      return null;
-
-    return store.ReadTranscriptSyncFraction(session, revision, target.Fraction!.Value);
+    if (target.Kind == "fraction")
+      return new(TranscriptProjectionTargetKind.Fraction, Fraction: target.Fraction!.Value);
+    if (target.Kind is "before" or "after") {
+      bool before = target.Kind == "before";
+      string cursor = target.Cursor!;
+      if (cursor.StartsWith(EntryNeighborPrefix, StringComparison.Ordinal))
+        return new(TranscriptProjectionTargetKind.Neighbor, ReadCursor(cursor[EntryNeighborPrefix.Length..], revision, before),
+            Direction: before ? -1 : 1);
+      return new(TranscriptProjectionTargetKind.Anchor, ReadCursor(cursor, revision, before));
+    }
+    return new(TranscriptProjectionTargetKind.Tail);
   }
 
   private static TranscriptWatchTarget CanonicalAnchor(TranscriptBlockWindow window, TranscriptSourceAnchor anchor) {
     TranscriptRowFacts row = window.Rows.FirstOrDefault(row => row.Entry.Entry == anchor.Entry)
         ?? throw new KeyNotFoundException("The sought entry is not covered by the viewport.");
     int offset = anchor.Utf8Offset;
+    if (anchor.Before && offset == 0 && window.Blocks.Any(block => block.EntryOrder == row.EntryOrder
+        && block.Kind == TranscriptProjectedKind.WorkedFor))
+      return ToTarget(anchor);
     // Separators not represented by a layout block take the nearest visible point in this entry.
     int? visible = window.Blocks.Where(block => block.EntryOrder == row.EntryOrder && block.Kind == TranscriptProjectedKind.Markdown)
         .Select(block => (int?)Math.Clamp(offset, block.Markdown!.Source.Start, block.Markdown.Source.End))
@@ -59,15 +73,11 @@ internal sealed class TranscriptViewportReader(UrdStore store, TranscriptProject
     if (before && edge?.Source.Start > 0)
       return FormatCursor(new(row.Entry.Entry, edge.Source.Start, Before: true), before);
 
-    // The indexed neighbor lookup also supplies a durable text extent for an after cursor.
-    var nearby = store.ReadTranscriptSyncNeighbor(window.State.SessionId, row.Entry.Entry, before);
-    if (!before && edge is not null && nearby is { Weight: var weight } && edge.Source.End < weight - 256)
+    if (!before && edge is not null && edge.Source.End < store.ReadTranscriptSyncSourceExtent(window.State.SessionId, row.Entry.Entry))
       return FormatCursor(new(row.Entry.Entry, edge.Source.End), before);
-    if (nearby?.Entry is not { } next)
-      return null;
-    int offset = before && next.Kind is TranscriptEntryKind.Text or TranscriptEntryKind.User
-        ? (int)Math.Clamp(nearby.NeighborWeight - 256, 0, int.MaxValue) : 0;
-    return FormatCursor(new(next, offset, Before: before), before);
+    // A projected entry neighbor is selected by projected rank, never raw rank: the
+    // immediately adjacent raw entry may be hidden inside this very fold.
+    return EntryNeighborPrefix + FormatCursor(new(row.Entry.Entry, 0, Before: before), before);
   }
 
   private static TranscriptWatchTarget ToTarget(TranscriptSourceAnchor anchor) =>

@@ -4,5 +4,3 @@ internal sealed record TranscriptSyncSource(long HistoryRevision, long PositionV
 
 internal sealed record TranscriptSyncControl(SessionSnapshot? Snapshot, long SnapshotVersion,
     long QuestionsVersion, string Status, bool HasPendingUserQuestion, ToolDraftUpdate[] Drafts);
-
-internal sealed record TranscriptSyncNeighbor(long Weight, long NeighborWeight, TranscriptEntryRef? Entry);

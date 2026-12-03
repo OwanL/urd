@@ -131,6 +131,7 @@ interface ProjectedWindowMetadata {
   readonly rows: readonly ProjectedTranscriptRow[];
   readonly hasBefore: boolean;
   readonly hasAfter: boolean;
+  readonly workVersion?: number | null;
 }
 
 interface ProjectedWindowPart extends ProjectedWindowMetadata {
@@ -140,6 +141,7 @@ interface ProjectedWindowPart extends ProjectedWindowMetadata {
 
 export interface ProjectedTranscriptWindow extends ProjectedWindowMetadata {
   readonly blocks: readonly ProjectedTranscriptBlock[];
+  readonly openWork?: ReadonlySet<string>;
   readonly anchor: ProjectedTranscriptAnchor | null;
   readonly beforeCursor: string | null;
   readonly afterCursor: string | null;
@@ -158,6 +160,8 @@ export interface ProjectedTranscriptWatch {
   readonly target: ProjectedTranscriptTarget;
   readonly viewportHeight: number;
   readonly viewportWidth: number;
+  readonly foldGeneration?: number;
+  readonly openWork?: readonly string[];
   readonly resume?: ProjectedTranscriptCursor;
   readonly knownBlocks?: readonly ProjectedTranscriptBlockVersion[];
   readonly timing?: true;

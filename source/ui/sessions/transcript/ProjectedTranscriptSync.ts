@@ -4,6 +4,7 @@ import { newUuid } from "../../Uuid.ts";
 import type { ToolDraft } from "../SessionEvents.ts";
 import type { SessionMetricsValue } from "../SessionMetrics.ts";
 import { nextSnapshotOrder, type SessionSnapshot } from "../SessionSnapshot.ts";
+import type { TranscriptEntryRef } from "./Messages.ts";
 import {
   InvalidTranscriptBlockReference,
   ProjectedTranscriptFrames,
@@ -17,6 +18,7 @@ import {
   saveProjectedPosition,
 } from "./ProjectedTranscriptPosition.ts";
 import type {
+  ProjectedTranscriptAnchor,
   ProjectedTranscriptBlockBody,
   ProjectedTranscriptCursor,
   ProjectedTranscriptEventName,
@@ -30,6 +32,7 @@ import type {
 import { markTranscript, measureProjectedTranscript } from "./ProjectedTranscriptTiming.ts";
 
 const recentChats = 4;
+const maximumOpenWork = 128;
 const byteBudget = 8 * 1024 * 1024;
 const hiddenBudget = 4 * 1024 * 1024;
 const responseTimeout = 25_000;
@@ -52,6 +55,8 @@ interface ChatView {
   readonly ready: TranscriptView | null;
   readonly staging: TranscriptView | null;
   readonly position: ProjectedTranscriptPosition;
+  readonly openWork: ReadonlySet<string>;
+  readonly foldGeneration: number;
   readonly current: boolean;
   readonly seekingLatest: boolean;
   readonly error: string | null;
@@ -74,6 +79,8 @@ const initialView: ChatView = {
   ready: null,
   staging: null,
   position: followLatest,
+  openWork: new Set(),
+  foldGeneration: 0,
   current: false,
   seekingLatest: false,
   error: null,
@@ -179,6 +186,27 @@ export class ProjectedTranscriptSync {
     this.open(target, true, false);
   }
 
+  toggleFold(session: string, entry: TranscriptEntryRef, viewportOffset: number): void {
+    if (this.selected !== session) return;
+    const view = this.read(session);
+    const openWork = new Set(view.openWork);
+    if (!openWork.delete(entry.executionId)) {
+      if (openWork.size === maximumOpenWork) openWork.delete(openWork.values().next().value!);
+      openWork.add(entry.executionId);
+    }
+    const target: ProjectedTranscriptAnchor = {
+      kind: "anchor",
+      entry,
+      utf8Offset: 0,
+      before: true,
+    };
+    const position = { target, viewportOffset, followsLatest: false };
+    this.publish(session, { ...view, position, openWork, foldGeneration: view.foldGeneration + 1 });
+    this.rememberPosition(session, position);
+    if (this.stream) this.open(target, true, false);
+    else this.deferredSeek = target;
+  }
+
   retry(session: string): void {
     if (this.selected !== session) return;
     this.open(
@@ -192,9 +220,7 @@ export class ProjectedTranscriptSync {
     const view = this.read(session);
     if (samePosition(view.position, position)) return;
     this.publish(session, { ...view, position });
-    if (this.pendingPosition?.session !== session) this.flushPosition();
-    this.pendingPosition = { session, position };
-    this.writingPosition ??= setTimeout(() => this.flushPosition(), 250);
+    this.rememberPosition(session, position);
     if (
       this.selected === session &&
       view.position.followsLatest &&
@@ -203,6 +229,12 @@ export class ProjectedTranscriptSync {
       this.watch?.request.target.kind === "tail"
     )
       this.open(position.target, false, false);
+  }
+
+  private rememberPosition(session: string, position: ProjectedTranscriptPosition): void {
+    if (this.pendingPosition?.session !== session) this.flushPosition();
+    this.pendingPosition = { session, position };
+    this.writingPosition ??= setTimeout(() => this.flushPosition(), 250);
   }
 
   flushPosition(): void {
@@ -337,7 +369,9 @@ export class ProjectedTranscriptSync {
     };
     watch.received = {
       cursor,
-      window: window ?? prior?.window ?? null,
+      window: window
+        ? { ...window, openWork: new Set(watch.request.openWork) }
+        : (prior?.window ?? null),
       snapshot: frame.snapshot ?? (baseline ? null : prior?.snapshot) ?? null,
       snapshotOrder: frame.snapshot ? nextSnapshotOrder() : (prior?.snapshotOrder ?? 0),
       drafts: frame.drafts ?? (baseline ? [] : prior?.drafts) ?? [],
@@ -432,8 +466,15 @@ export class ProjectedTranscriptSync {
       view.ready?.window && !this.invalidBaselines.has(view.ready.window) ? view.ready : null;
     const previous =
       checkTail ??
-      (resume && target.kind === "tail" && retained?.target.kind === "tail" ? retained : null);
-    const known = !previous && repairs === 0 ? retained?.window?.blocks : undefined;
+      (resume &&
+      !view.openWork.size &&
+      target.kind === "tail" &&
+      retained?.target.kind === "tail" &&
+      !retained.window?.openWork?.size
+        ? retained
+        : null);
+    const canReference = repairs === 0 && (!previous || view.openWork.size > 0);
+    const known = canReference ? (previous ?? retained)?.window?.blocks : undefined;
     const size = this.measure();
     const request: ProjectedTranscriptWatch = {
       version: 2,
@@ -441,6 +482,9 @@ export class ProjectedTranscriptSync {
       requestId: this.makeId(),
       target,
       viewportWidth: Math.max(1, Math.round(size.width)),
+      ...(view.foldGeneration
+        ? { foldGeneration: view.foldGeneration, openWork: [...view.openWork] }
+        : {}),
       viewportHeight: Math.max(1, Math.round(size.height)),
       ...(previous ? { resume: previous.cursor } : {}),
       ...(known?.length

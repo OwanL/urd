@@ -36,7 +36,12 @@ import {
   preferredReasoningEffort,
   reasoningEffortOptions,
 } from "../providers/models/ReasoningEfforts.ts";
-import type { TranscriptTailExtent, UserImage } from "../sessions/transcript/Messages.ts";
+import type {
+  TranscriptEntryDescriptor,
+  TranscriptEntryRef,
+  TranscriptTailExtent,
+  UserImage,
+} from "../sessions/transcript/Messages.ts";
 import { DraftImagePreviews } from "./user-images/DraftImagePreviews.tsx";
 import {
   imageLimitError,
@@ -55,7 +60,6 @@ import type {
   ProjectedTranscriptWindow,
 } from "../sessions/transcript/ProjectedTranscriptProtocol.ts";
 import type { ProjectedTranscriptMode } from "../workspace/ProjectedTranscriptMode.ts";
-import type { TranscriptEntryDescriptor } from "../sessions/transcript/Messages.ts";
 import "./chat.css";
 
 interface ChatProps {
@@ -213,6 +217,12 @@ export function Chat({
   const seekProjected = useCallback(
     (target: ProjectedTranscriptTarget) => {
       projected?.sync.seek(sessionId, target);
+    },
+    [projected, sessionId],
+  );
+  const toggleProjectedFold = useCallback(
+    (entry: TranscriptEntryRef, viewportOffset: number) => {
+      projected?.sync.toggleFold(sessionId, entry, viewportOffset);
     },
     [projected, sessionId],
   );
@@ -546,6 +556,7 @@ export function Chat({
               seekingLatest={live.seekingLatest}
               drafts={live.ready?.drafts}
               onSeek={seekProjected}
+              onToggleFold={toggleProjectedFold}
               onPositionChange={saveProjectedPosition}
               onApplied={projectedApplied}
               responseStatusContext={statusContext}

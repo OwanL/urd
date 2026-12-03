@@ -11,6 +11,7 @@ import {
 import { IconButton } from "../../controls/IconButton.tsx";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
+import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import {
   markTranscript,
   markTranscriptPaint,
@@ -65,8 +66,7 @@ export interface ProjectedTranscriptProps {
   children?: ComponentChildren;
   renderPrepass?: RenderPrepass | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
-  openWork?: ReadonlySet<string> | undefined;
-  onToggleFold?: ((executionId: string) => void) | undefined;
+  onToggleFold?: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
   drafts?: readonly ToolDraft[] | undefined;
 }
 
@@ -619,7 +619,7 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
                       sessionId={sessionId}
                       root={rowActive ? scroll : null}
                       active={rowActive}
-                      openWork={props.openWork}
+                      openWork={content.window.openWork}
                       onToggleFold={props.onToggleFold}
                       responseStatusContext={props.responseStatusContext}
                     />

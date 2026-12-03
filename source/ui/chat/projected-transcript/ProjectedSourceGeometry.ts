@@ -111,6 +111,11 @@ export function captureReadingPoint(
         };
     }
   }
-  const target = { kind: "anchor", entry, utf8Offset: sourceStart(item) } as const;
+  const target = {
+    kind: "anchor",
+    entry,
+    utf8Offset: sourceStart(item),
+    ...(item.block.kind === "workedFor" ? { before: true } : {}),
+  } as const;
   return { followsLatest: false, target, viewportOffset: anchorPoint(row, target) - top };
 }

@@ -201,11 +201,11 @@ void test("viewport coverage does not count clipped-window padding as visible hi
   };
   assert.deepEqual(viewportCoverage({ ...tail, range: { start: 1, end: 3 } }), {
     need: "before",
-    incomplete: false,
+    adjacent: null,
     deficit: 4,
   });
-  assert.equal(viewportCoverage(tail).incomplete, true);
-  assert.equal(viewportCoverage({ ...tail, hasBefore: false }).incomplete, false);
+  assert.equal(viewportCoverage(tail).adjacent, "before");
+  assert.equal(viewportCoverage({ ...tail, hasBefore: false }).adjacent, null);
   const anchor = {
     ...tail,
     range: { start: 0, end: 2 },
@@ -215,6 +215,15 @@ void test("viewport coverage does not count clipped-window padding as visible hi
     hasAfter: true,
   };
   assert.equal(viewportCoverage(anchor).need, "after");
+  assert.equal(viewportCoverage({ ...anchor, range: tail.range }).adjacent, "after");
+});
+
+void test("a missing canonical destination is not the first mounted block", () => {
+  const items = [item(64, 100)];
+  const anchor = { kind: "anchor", entry, utf8Offset: 32 } as const;
+  const window = { ...windowFor(items), anchor };
+  const position = { target: null, followsLatest: false, viewportOffset: 0 };
+  assert.equal(destinationFor(items, window, anchor, position, true).index, -1);
 });
 
 void test("a mounted continuation can host its matching editor", () => {

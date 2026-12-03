@@ -1,5 +1,6 @@
 import {
   isCounter,
+  maximumViewportBlocks,
   type TranscriptBlock,
   type TranscriptBlockVersion,
   type TranscriptFrame,
@@ -13,7 +14,6 @@ import { sameTarget } from "./TranscriptBoardCoverage.ts";
 // One viewport may span bounded SSE frames. Only complete batches are applied.
 const maxParts = 16;
 const maxFrameCharacters = 48 * 1024;
-const maxBlocks = 96;
 
 export interface TranscriptBatch {
   readonly frame: TranscriptFrame;
@@ -107,7 +107,7 @@ export class TranscriptFrames {
     }
     if (
       !isCounter(base.blockCount) ||
-      base.blockCount > maxBlocks ||
+      base.blockCount > maximumViewportBlocks ||
       typeof base.hasBefore !== "boolean" ||
       typeof base.hasAfter !== "boolean" ||
       (snapshot && range !== undefined) ||
@@ -141,12 +141,21 @@ export class TranscriptFrames {
         page.blockCount !== base.blockCount ||
         !Array.isArray(page.blocks) ||
         !Array.isArray(page.rows) ||
-        inserted.length + page.blocks.length > maxBlocks ||
-        rows.size + page.rows.length > maxBlocks
+        inserted.length + page.blocks.length > maximumViewportBlocks ||
+        rows.size + page.rows.length > maximumViewportBlocks
       )
         throw new Error("Inconsistent transcript viewport.");
       for (const row of page.rows) {
-        if (!isCounter(row.entryOrder) || rows.has(row.entryOrder))
+        const { prefixWeight, weight } = row;
+        if (
+          !isCounter(row.entryOrder) ||
+          rows.has(row.entryOrder) ||
+          ((prefixWeight !== undefined || weight !== undefined) &&
+            (!isCounter(prefixWeight) ||
+              !isCounter(weight) ||
+              !weight ||
+              prefixWeight + weight > base.state.totalWeight))
+        )
           throw new Error("Invalid transcript row facts.");
         rows.set(row.entryOrder, row);
       }

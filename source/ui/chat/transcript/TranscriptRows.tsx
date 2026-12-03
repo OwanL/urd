@@ -1,5 +1,5 @@
 import { memo } from "preact/compat";
-import { useMemo } from "preact/hooks";
+import { useMemo, useRef } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import type { TranscriptWindow } from "../../sessions/transcript/TranscriptProtocol.ts";
@@ -41,15 +41,19 @@ export const TranscriptRows = memo(function TranscriptRows({
   );
   const mounted = items.slice(range.start, range.end);
   const editorOrder = mountedEditorOrder(mounted, editTarget);
-  const editableRows = new Set<number>();
+  const previousEditors = useRef<Map<number, string> | null>(null);
+  const editors = new Map<number, string>();
+  for (const { block, row } of mounted) {
+    if (block.kind === "workedFor" || row.entry.entry.kind !== "user" || row.entry.agentQuestion)
+      continue;
+    // Prepending overscan must not move an existing action to another fragment.
+    if (!editors.has(row.entryOrder) || previousEditors.current?.get(row.entryOrder) === block.id)
+      editors.set(row.entryOrder, block.id);
+  }
+  previousEditors.current = editors;
   return mounted.map((item, relative) => {
     const { block, row } = item;
-    const editable =
-      block.kind !== "workedFor" &&
-      row.entry.entry.kind === "user" &&
-      !row.entry.agentQuestion &&
-      !editableRows.has(row.entryOrder);
-    if (editable) editableRows.add(row.entryOrder);
+    const editable = editors.get(row.entryOrder) === block.id;
     if (!editable && block.kind !== "workedFor" && row.entryOrder === editorOrder) return null;
     return (
       <div

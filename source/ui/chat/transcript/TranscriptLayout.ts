@@ -116,8 +116,16 @@ export function destinationFor(
   target: TranscriptTarget | null,
   position: TranscriptPosition,
   preferCanonical: boolean,
+  placement?: TranscriptPosition,
 ): Destination {
-  if (!preferCanonical && !window.hasAfter && position.followsLatest)
+  if (placement?.target)
+    return {
+      index: anchorIndex(items, placement.target),
+      anchor: placement.target,
+      offset: placement.viewportOffset,
+      tail: false,
+    };
+  if (!preferCanonical && !window.hasAfter && (placement ?? position).followsLatest)
     return { index: items.length - 1, anchor: null, offset: 0, tail: true };
   if (!preferCanonical && position.target) {
     const index = anchorIndex(items, position.target);
@@ -126,7 +134,7 @@ export function destinationFor(
   }
   const canonical = window.anchor ?? (target?.kind === "anchor" ? target : null);
   return {
-    index: canonical ? Math.max(0, anchorIndex(items, canonical)) : 0,
+    index: canonical ? anchorIndex(items, canonical) : 0,
     anchor: canonical,
     offset: 0,
     tail: false,
@@ -241,22 +249,22 @@ export function viewportCoverage({
   hasAfter: boolean;
   paddingTop: number;
   paddingBottom: number;
-}): { need: Direction | null; incomplete: boolean; deficit: number } {
+}): { need: Direction | null; adjacent: Direction | null; deficit: number } {
   // Edge padding belongs to the real beginning and end, not to a clipped window.
   const start = range.start > 0 || hasBefore ? paddingTop : 0;
   const end = contentHeight - (range.end < count || hasAfter ? paddingBottom : 0);
   const height = end - start;
   const offset = point - start;
   const need = incompleteViewport(range, count, offset, height, viewportHeight, tail);
-  const before = Math.max(tail ? 0 : -offset, viewportHeight - height);
+  const before = !tail && offset < -1 ? -offset : viewportHeight - height;
   const after = viewportHeight + Math.max(0, offset) - height;
-  const incomplete =
-    !need &&
-    ((hasBefore &&
-      range.start === 0 &&
-      (tail ? before > 1 : offset < -1 || height + 1 < viewportHeight)) ||
-      (!tail && hasAfter && range.end === count && after > 1));
-  return { need, incomplete, deficit: need === "before" ? before : after };
+  let adjacent: Direction | null = null;
+  if (!need) {
+    if (hasBefore && range.start === 0 && (tail ? before > 1 : offset < -1)) adjacent = "before";
+    else if (!tail && hasAfter && range.end === count && after > 1) adjacent = "after";
+    else if (hasBefore && range.start === 0 && height + 1 < viewportHeight) adjacent = "before";
+  }
+  return { need, adjacent, deficit: (need ?? adjacent) === "before" ? before : after };
 }
 
 // Revalidate a mounted slice without replacing its DOM when publication changed only

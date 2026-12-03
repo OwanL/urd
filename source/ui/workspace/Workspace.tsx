@@ -487,7 +487,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           if (child.parentId === shownActiveId) inspect(shownActiveId, [child]);
         }}
       >
-        <div class="transcript-chat-stack">
+        <div class="transcript-chat-stack" hidden={showingNewChat}>
           {[inspected, stagingChild].map((child) => {
             if (!child) return null;
             const id = conversationId(child)!;

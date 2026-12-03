@@ -14,8 +14,10 @@ import {
   saveTranscriptPosition,
 } from "./TranscriptPosition.ts";
 import { markTranscript, measureTranscriptTiming } from "./TranscriptTiming.ts";
+import { maximumReusedBlocks, maximumViewportBlocks } from "./TranscriptProtocol.ts";
 import type {
   TranscriptBlock,
+  TranscriptCoverageRequest,
   TranscriptCursor,
   TranscriptEventName,
   TranscriptFrame,
@@ -38,6 +40,7 @@ export interface TranscriptPublication {
   readonly questionsNotice: string | null;
   readonly snapshotNotice: string;
   readonly target: TranscriptTarget;
+  readonly placement?: TranscriptPosition;
   readonly bytes: number;
   readonly rowStamp?: string;
 }
@@ -73,6 +76,19 @@ const initialView: TranscriptChatView = {
   invalidation: 0,
 };
 
+interface CoverageRepair {
+  readonly size: TranscriptCoverageRequest;
+  readonly target: TranscriptTarget;
+  readonly placement: TranscriptPosition;
+}
+
+export interface TranscriptUnderfill {
+  readonly placement: TranscriptPosition;
+  readonly direction: "before" | "after";
+  readonly extraBlocks: number;
+  readonly beforeBlocks: number;
+}
+
 type Register = (
   stream: string,
   request: TranscriptWatch | TranscriptClear,
@@ -82,6 +98,7 @@ type Register = (
 interface Watch {
   readonly request: TranscriptWatch;
   readonly explicit: boolean;
+  readonly coverage: CoverageRepair | undefined;
   readonly frames: TranscriptFrames;
   pins: ReadonlyMap<string, TranscriptBlock> | null;
   rejectedLayout: boolean;
@@ -265,6 +282,7 @@ export class TranscriptSync {
       this.watch?.explicit ?? false,
       0,
       true,
+      this.watch?.coverage,
     );
   }
 
@@ -281,8 +299,14 @@ export class TranscriptSync {
     this.pendingPosition = { session, position };
     this.positionTimer ??= setTimeout(() => this.flushPosition(), 250);
     const watch = this.watch;
-    if (!rewatch || !watch || watch.failed || session !== this.session || this.isPending(watch))
+    if (!rewatch || !watch || watch.failed || session !== this.session) return;
+    if (this.isPending(watch)) {
+      if (view.ready && watch.coverage && !watch.explicit) {
+        const reading = this.readingTarget(session);
+        if (!sameTarget(watch.request.target, reading)) this.open(reading, false);
+      }
       return;
+    }
     if (view.position.followsLatest !== position.followsLatest)
       this.open(this.readingTarget(session), false);
   }
@@ -335,12 +359,41 @@ export class TranscriptSync {
     this.offer(watch);
   }
 
-  failLayout(session: string, window: TranscriptWindow): void {
+  failLayout(session: string, window: TranscriptWindow, underfill?: TranscriptUnderfill): void {
     const watch = this.watch;
     if (!watch || watch.request.session !== session) return;
-    if (watch.received?.window === window || this.read(session).staging?.window === window)
-      this.fail(watch, "The requested transcript viewport did not cover the screen.");
-    else if (this.read(session).ready?.window === window) watch.rejectedLayout = true; // This retained layout is not the authoritative offer.
+    const view = this.read(session);
+    const offer = view.staging?.window === window ? view.staging : watch.received;
+    if (offer?.window !== window) {
+      if (view.ready?.window === window) watch.rejectedLayout = true;
+      return;
+    }
+    if (!underfill) {
+      this.fail(watch, "The requested transcript position was not reached.");
+      return;
+    }
+    const { placement, direction, extraBlocks } = underfill;
+    const prior = watch.coverage?.size;
+    const target = placement.followsLatest ? latest : (placement.target ?? window.anchor);
+    const requested = prior?.maximumBlocks ?? 0;
+    const maximumBlocks = Math.min(
+      maximumViewportBlocks,
+      Math.max(requested + 8, Math.ceil(requested * 1.5), window.blocks.length + extraBlocks),
+    );
+    const preceding = prior?.beforeBlocks ?? 0;
+    const beforeBlocks =
+      direction === "before" && !placement.followsLatest
+        ? Math.min(maximumBlocks - 1, Math.max(preceding + 4, underfill.beforeBlocks + extraBlocks))
+        : preceding;
+    if (!target || (prior && maximumBlocks <= requested && beforeBlocks <= preceding)) {
+      this.fail(watch, "The transcript exceeds the viewport coverage limit.");
+      return;
+    }
+    this.open(target, watch.explicit && !view.current, 0, false, {
+      size: { maximumBlocks, beforeBlocks },
+      target: offer.target,
+      placement,
+    });
   }
 
   receive(name: TranscriptEventName, frame: TranscriptFrame, characters: number): void {
@@ -452,7 +505,7 @@ export class TranscriptSync {
   ): void {
     const prior = watch.received;
     const view = this.read(frame.session);
-    const target = frame.target ?? prior?.target ?? watch.request.target;
+    const target = frame.target ?? (watch.coverage ? null : prior?.target) ?? watch.request.target;
     if ((!prior && !window) || (window && !coversTarget(watch.request.target, target, window)))
       throw new Error("The requested transcript position was not reached.");
     const before = view.ready;
@@ -511,7 +564,10 @@ export class TranscriptSync {
           ? (prior?.questionsNotice ?? null)
           : `${frame.epoch}:${frame.questionsVersion}`,
       snapshotNotice: `${frame.epoch}:${frame.snapshotVersion ?? frame.sequence}`,
-      target,
+      target: watch.coverage?.target ?? target,
+      ...(watch.coverage && watch.explicit && !view.current
+        ? { placement: watch.coverage.placement }
+        : {}),
       bytes: window ? Math.max(confirmed?.bytes ?? 0, bytes) : (prior?.bytes ?? 0),
     };
     clearTimeout(watch.timer);
@@ -608,11 +664,15 @@ export class TranscriptSync {
   private recover(watch: Watch, reason: string): void {
     if (watch.repairs) this.fail(watch, reason);
     else {
-      const explicit = watch.explicit && this.isPending(watch);
+      const pending = this.isPending(watch);
+      const explicit = watch.explicit && pending;
+      const coverage = pending ? watch.coverage : undefined;
       this.open(
-        explicit ? watch.request.target : this.readingTarget(watch.request.session),
+        explicit || coverage ? watch.request.target : this.readingTarget(watch.request.session),
         explicit,
         1,
+        false,
+        coverage,
       );
     }
   }
@@ -647,7 +707,13 @@ export class TranscriptSync {
     return position.followsLatest ? latest : (position.target ?? latest);
   }
 
-  private open(target: TranscriptTarget, explicit: boolean, repairs = 0, retry = false): void {
+  private open(
+    target: TranscriptTarget,
+    explicit: boolean,
+    repairs = 0,
+    retry = false,
+    coverage?: CoverageRepair,
+  ): void {
     const { session, stream } = this;
     if (!session || !stream) return;
     this.stop();
@@ -667,7 +733,8 @@ export class TranscriptSync {
       ];
     });
     const retained = view.ready;
-    const blocks = !repairs && !retry ? retained?.window?.blocks : null;
+    const blocks =
+      !repairs && !retry ? retained?.window?.blocks.slice(0, maximumReusedBlocks) : null;
     const retainedBlocks =
       retained?.window && blocks?.length
         ? {
@@ -685,6 +752,7 @@ export class TranscriptSync {
       target,
       viewportWidth: Math.max(1, Math.round(size.width)),
       viewportHeight: Math.max(1, Math.round(size.height)),
+      ...(coverage ? { coverage: coverage.size } : {}),
       ...(view.foldGeneration
         ? { foldGeneration: view.foldGeneration, openWork: [...view.openWork] }
         : {}),
@@ -695,6 +763,7 @@ export class TranscriptSync {
     const watch: Watch = {
       request,
       explicit,
+      coverage,
       repairs,
       frames: new TranscriptFrames(),
       pins: blocks?.length ? new Map(blocks.map((block) => [block.id, block])) : null,

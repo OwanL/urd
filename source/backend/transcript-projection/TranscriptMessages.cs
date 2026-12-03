@@ -57,10 +57,10 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
   }
 
   internal async Task<TranscriptMessageRead> ReadAsync(Guid sessionId, TranscriptProjectionEntry row,
-      TranscriptSourceAnchor? anchor, int limit, bool retry, CancellationToken cancellation) {
+      TranscriptSourceAnchor? anchor, int limit, bool retry, CancellationToken cancellation, int before = 0) {
     var facts = row.Entry.Text!;
     var identity = new TranscriptMarkdownIdentity(row.Entry.Entry.EntryId, facts.From.Message.MessageId, row.Ordinal);
-    var key = new TranscriptProjectionKey(sessionId, identity, facts, new(SeekOffset(anchor), limit));
+    var key = new TranscriptProjectionKey(sessionId, identity, facts, new(SeekOffset(anchor), limit, before));
     long observed = large.Version;
     if (Find(key) is { } cached)
       return new(cached, Source: key);
@@ -72,7 +72,7 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
     }
 
     var request = new TranscriptFormatRequest(row.Ordinal, facts.AvailableThrough.SegmentIndex, facts.IsClosed,
-        facts.FinalOutputCommitted, key.Seek.Offset, limit);
+        facts.FinalOutputCommitted, key.Seek.Offset, limit, before);
     try {
       var page = await formats.RunAsync(request, token => Find(key) ?? Build(key, background: false, token),
           cancellation);
@@ -111,7 +111,7 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
     try {
       var publication = generation is null ? null : new TranscriptCachePublication(cache!, generation);
       var seek = key.Seek;
-      var window = new MessageWindowBuilder(seek.Offset, seek.Limit);
+      var window = new MessageWindowBuilder(seek.Offset, seek.Limit, seek.Before);
       foreach (var block in TranscriptMarkdownFormatter.Format(source, key.Identity,
           localImages: key.Facts.From.Message.Role == MessageRole.Assistant, cancellation)) {
         cancellation.ThrowIfCancellationRequested();
@@ -175,7 +175,7 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
       return new([], false, false);
     var seek = key.Seek;
     bool tail = seek.Offset is null;
-    var records = TranscriptCache.TryCache(() => cache.ReadLayout(token, seek.Offset, seek.Limit + 1));
+    var records = TranscriptCache.TryCache(() => cache.ReadLayout(token, seek.Offset, seek.Limit + 1, seek.Before));
     if (records is not { Count: > 0 } || records[0].LayoutOrder is not int first || first < 0
         || records[^1].LayoutOrder is not int last || last >= total || last - first + 1 != records.Count
         || (tail ? last != total - 1 || records.Count != Math.Min(total.Value, seek.Limit + 1)

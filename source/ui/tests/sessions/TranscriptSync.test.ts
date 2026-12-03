@@ -612,6 +612,139 @@ void test("Transcript admission counts shared warm and spliced bodies once but r
   }
 });
 
+void test("underfilled seek reprojects its measured edge without replacing the visible board", () => {
+  const { sync, frame, watch, apply } = fixture();
+  const target = { kind: "anchor", entry: row(3).entry.entry, utf8Offset: 0 } as const;
+  const placement = { target, viewportOffset: 38, followsLatest: false };
+  const fraction = { kind: "fraction", fraction: 0.5 } as const;
+  try {
+    sync.select("chat", "stream");
+    sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
+    apply("chat");
+    const visible = sync.read("chat").ready;
+    sync.seek("chat", fraction);
+    const seek = board(frame(1), body(3));
+    sync.receive(
+      "transcriptSnapshot",
+      {
+        ...seek,
+        anchor: target,
+        beforeCursor: "before-3",
+        window: { ...seek.window, hasBefore: true, rows: [row(3)] },
+      },
+      100,
+    );
+    const incomplete = sync.read("chat").staging?.window;
+    assert.ok(incomplete);
+    sync.failLayout("chat", incomplete, {
+      direction: "before",
+      placement,
+      extraBlocks: 12,
+      beforeBlocks: 0,
+    });
+    assert.equal(sync.read("chat").ready, visible);
+    assert.equal(sync.read("chat").staging, null);
+    assert.equal(sync.read("chat").error, null);
+    assert.deepEqual(watch().target, target);
+    assert.deepEqual(watch().coverage, { maximumBlocks: 13, beforeBlocks: 12 });
+
+    const expanded = board(frame(1), body(1), body(2), body(3));
+    sync.receive("transcriptSnapshot", { ...expanded, anchor: target }, 100);
+    assert.equal(sync.read("chat").ready, visible);
+    assert.deepEqual(sync.read("chat").staging?.target, fraction);
+    assert.deepEqual(sync.read("chat").staging?.placement, placement);
+    apply("chat");
+    assert.equal(sync.read("chat").current, true);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("scrolling supersedes a pending background coverage repair", () => {
+  const { sync, frame, watch, apply } = fixture();
+  const reading = (entryOrder: number) =>
+    ({
+      target: { kind: "anchor", entry: row(entryOrder).entry.entry, utf8Offset: 0 },
+      viewportOffset: 0,
+      followsLatest: false,
+    }) as const;
+  try {
+    sync.select("chat", "stream");
+    sync.receive("transcriptSnapshot", board(frame(1), body(1), body(2)), 100);
+    apply("chat");
+    const visible = sync.read("chat").ready;
+    const initial = reading(1);
+    sync.setPosition("chat", initial);
+    const clipped = board(frame(1), body(1));
+    sync.receive("transcriptSnapshot", { ...clipped, anchor: initial.target }, 100);
+    const incomplete = sync.read("chat").staging?.window;
+    assert.ok(incomplete);
+    sync.failLayout("chat", incomplete, {
+      direction: "after",
+      placement: initial,
+      extraBlocks: 4,
+      beforeBlocks: 0,
+    });
+    const repair = watch();
+    assert.ok(repair.coverage);
+    sync.setPosition("chat", reading(2));
+    assert.deepEqual(watch().target, reading(2).target);
+    assert.equal(watch().coverage, undefined);
+    sync.receive(
+      "transcriptSnapshot",
+      { ...board(frame(1, repair), body(1), body(2)), anchor: initial.target },
+      100,
+    );
+    assert.equal(sync.read("chat").staging, null);
+    assert.equal(sync.read("chat").ready, visible);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("coverage exhaustion preserves the ready board and is distinct from a missing anchor", () => {
+  const { sync, frame, watch, apply } = fixture();
+  try {
+    sync.select("chat", "stream");
+    sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
+    apply("chat");
+    const ready = sync.read("chat").ready;
+    const clipped = () => {
+      const offer = board(frame(1), body(2));
+      sync.receive(
+        "transcriptSnapshot",
+        {
+          ...offer,
+          window: { ...offer.window, hasBefore: true, rows: [row(2)] },
+        },
+        100,
+      );
+      const window = sync.read("chat").staging?.window;
+      assert.ok(window);
+      return window;
+    };
+    const underfill = {
+      direction: "before",
+      placement: followLatest,
+      extraBlocks: 300,
+      beforeBlocks: 0,
+    } as const;
+    sync.seek("chat", { kind: "tail" });
+    sync.failLayout("chat", clipped(), underfill);
+    const request = watch();
+    assert.equal(request.coverage?.maximumBlocks, 192);
+    sync.failLayout("chat", clipped(), underfill);
+    assert.equal(watch(), request, "a limited candidate must not start another identical watch");
+    assert.equal(sync.read("chat").ready, ready);
+    assert.match(sync.read("chat").error ?? "", /viewport coverage limit/);
+    sync.seek("chat", { kind: "tail" });
+    sync.failLayout("chat", clipped());
+    assert.match(sync.read("chat").error ?? "", /position was not reached/);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 function body(entryOrder: number, contentStamp = "stable"): TranscriptBlock {
   return { id: `row-${entryOrder}`, contentStamp, entryOrder, kind: "user" };
 }

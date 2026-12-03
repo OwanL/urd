@@ -18,7 +18,7 @@ internal sealed record TranscriptBlock(string Id, long EntryOrder, TranscriptBlo
 
 internal sealed record TranscriptRowFacts(long EntryOrder, TranscriptEntryDescriptor Entry,
     ToolCallLabel? ToolLabel, TranscriptChildFacts? Child, TranscriptFoldFacts? Fold,
-    IReadOnlyList<TranscriptManagedImage> ManagedImages);
+    IReadOnlyList<TranscriptManagedImage> ManagedImages, long PrefixWeight, long Weight);
 
 internal sealed record TranscriptChildFacts(Guid SessionId, string? Title, string? ModelId,
     decimal? CostUsd, bool CostPartial);

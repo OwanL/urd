@@ -92,6 +92,8 @@ export interface TranscriptBlock {
 
 export interface TranscriptRow {
   readonly entryOrder: number;
+  readonly prefixWeight?: number;
+  readonly weight?: number;
   readonly entry: TranscriptEntryDescriptor;
   readonly toolLabel: ToolCallLabel | null;
   readonly child: {
@@ -147,6 +149,14 @@ export interface TranscriptCursor {
   readonly sequence: number;
 }
 
+export const maximumViewportBlocks = 192;
+export const maximumReusedBlocks = 96;
+
+export interface TranscriptCoverageRequest {
+  readonly maximumBlocks: number;
+  readonly beforeBlocks: number;
+}
+
 export interface TranscriptWatch {
   readonly version: 4;
   readonly command: number;
@@ -156,6 +166,7 @@ export interface TranscriptWatch {
   readonly target: TranscriptTarget;
   readonly viewportHeight: number;
   readonly viewportWidth: number;
+  readonly coverage?: TranscriptCoverageRequest;
   readonly foldGeneration?: number;
   readonly openWork?: readonly string[];
   readonly retainedBoards?: readonly {

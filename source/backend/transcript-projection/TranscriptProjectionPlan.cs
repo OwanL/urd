@@ -6,7 +6,8 @@ namespace Urd.Core.TranscriptProjection;
 internal sealed record TranscriptProjectionPlan(TranscriptPositionState State, string? WorkingDirectory,
     IReadOnlyList<TranscriptProjectionEntry> Entries, int Target, TranscriptFoldProjection Projection);
 
-internal sealed record TranscriptProjectionEntry(long Ordinal, long Rank, long Weight, TranscriptEntryDescriptor Entry,
-    TranscriptChildFacts? Child, TranscriptFoldFacts? Fold, bool Collapsed = false);
+internal sealed record TranscriptProjectionEntry(long Ordinal, long Rank, long Weight, long PrefixWeight,
+    long ProjectedWeight, TranscriptEntryDescriptor Entry, TranscriptChildFacts? Child, TranscriptFoldFacts? Fold,
+    bool Collapsed = false);
 
 internal readonly record struct TranscriptProjectionNotice(Guid SessionId, long Revision, bool Invalidate, bool Closed = false);

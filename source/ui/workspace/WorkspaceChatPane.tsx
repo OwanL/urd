@@ -12,8 +12,8 @@ export function WorkspaceChatPane({
   waitForWindow,
   ...props
 }: ComponentProps<typeof Chat> & { waitForWindow: boolean }) {
-  const { projected, sessionId } = props;
-  const sync = projected?.sync;
+  const { transcriptViewport, sessionId } = props;
+  const sync = transcriptViewport?.sync;
   const [started, setStarted] = useState(
     () => !waitForWindow || !sync || hasWindow(sync, sessionId),
   );

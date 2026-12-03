@@ -53,13 +53,13 @@ import {
 import { useImageUploads } from "./user-images/useImageUploads.ts";
 import { UserQuestions } from "./ask-user/UserQuestions.tsx";
 import { BrowserViewer } from "./browser/BrowserViewer.tsx";
-import { useProjectedTranscript } from "../sessions/transcript/useProjectedTranscript.ts";
+import { useTranscript } from "../sessions/transcript/useTranscript.ts";
 import type {
-  ProjectedTranscriptPosition,
-  ProjectedTranscriptTarget,
-  ProjectedTranscriptWindow,
-} from "../sessions/transcript/ProjectedTranscriptProtocol.ts";
-import type { ProjectedTranscriptMode } from "../workspace/ProjectedTranscriptMode.ts";
+  TranscriptPosition,
+  TranscriptTarget,
+  TranscriptWindow,
+} from "../sessions/transcript/TranscriptProtocol.ts";
+import type { TranscriptViewportMode } from "../workspace/TranscriptViewportMode.ts";
 import "./chat.css";
 
 interface ChatProps {
@@ -71,12 +71,12 @@ interface ChatProps {
   pasteEnabled: boolean;
   onUploadsPendingChange(id: string, pending: boolean): void;
   transcript?: TranscriptDisplay | undefined;
-  projected?: ProjectedTranscriptMode | undefined;
+  transcriptViewport?: TranscriptViewportMode | undefined;
   staging?: boolean;
   held?: boolean;
   transcriptPaused?: boolean;
   onTranscriptReady?(sessionId: string): void;
-  onProjectedSend?(sessionId: string): void;
+  onTranscriptSend?(sessionId: string): void;
   streamId?: string | null;
   chat: ChatState;
   defaultSelection: LlmSelection | null;
@@ -124,12 +124,12 @@ export function Chat({
   pasteEnabled,
   onUploadsPendingChange,
   transcript,
-  projected,
+  transcriptViewport,
   staging = false,
   held = false,
   transcriptPaused = false,
   onTranscriptReady,
-  onProjectedSend,
+  onTranscriptSend,
   streamId = null,
   chat,
   defaultSelection,
@@ -176,9 +176,9 @@ export function Chat({
       commands.observeSnapshot(snapshot, knownWhenRead, readOrder),
     [commands],
   );
-  const live = useProjectedTranscript(projected?.sync, sessionId);
+  const live = useTranscript(transcriptViewport?.sync, sessionId);
   const incoming = live?.staging ?? live?.ready ?? null;
-  const notice = projected ? (live?.ready?.snapshotNotice ?? null) : legacyNotice;
+  const notice = transcriptViewport ? (live?.ready?.snapshotNotice ?? null) : legacyNotice;
   const legacy = useSessionSnapshot(
     client,
     sessionId,
@@ -187,19 +187,19 @@ export function Chat({
     chat.pending?.status === "sending",
     observeSnapshot,
     snapshotNotice,
-    active && ready && !projected,
+    active && ready && !transcriptViewport,
     transcript === undefined,
   );
   const { history } = legacy;
-  const readError = projected ? null : legacy.error;
-  const visible = projected ? !transcriptPaused : legacy.visible;
+  const readError = transcriptViewport ? null : legacy.error;
+  const visible = transcriptViewport ? !transcriptPaused : legacy.visible;
   const questionCursor = live?.ready?.questionsNotice ?? questionsNotice;
   const refreshSession = () => {
     onRefresh();
-    projected?.sync.refresh(sessionId);
+    transcriptViewport?.sync.refresh(sessionId);
   };
-  const acceptSnapshot = projected
-    ? () => projected.sync.refresh(sessionId)
+  const acceptSnapshot = transcriptViewport
+    ? () => transcriptViewport.sync.refresh(sessionId)
     : legacy.acceptSnapshot;
   const observed = live?.current ? live.ready : null;
   const appliedSnapshot = observed?.snapshot;
@@ -209,74 +209,72 @@ export function Chat({
   const displayedSnapshot = useRef<SessionSnapshot | null>(null);
   if (!active || !connected || transcriptPaused) displayedSnapshot.current = null;
   else if (appliedSnapshot) displayedSnapshot.current = appliedSnapshot;
-  const snapshot = projected
-    ? projected.simple
-      ? (appliedSnapshot ?? (held ? displayedSnapshot.current : null))
-      : (live?.ready?.snapshot ?? (staging ? incoming?.snapshot : null) ?? null)
+  const snapshot = transcriptViewport
+    ? (appliedSnapshot ?? (held ? displayedSnapshot.current : null))
     : legacy.snapshot;
   useLayoutEffect(() => {
     if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
   }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
-  const measured = useRef(new WeakSet<ProjectedTranscriptWindow>());
+  const measured = useRef(new WeakSet<TranscriptWindow>());
   const currentWindow = live?.current ? live.ready?.window : null;
   useLayoutEffect(() => {
     if (
       staging &&
       currentWindow &&
       measured.current.has(currentWindow) &&
-      (!projected?.simple || projected.sync.canApply?.(sessionId, currentWindow))
+      transcriptViewport?.sync.canApply(sessionId, currentWindow)
     )
       onTranscriptReady?.(sessionId);
-  }, [staging, currentWindow, projected, onTranscriptReady, sessionId]);
-  const projectedApplied = useCallback(
-    (window: ProjectedTranscriptWindow) => {
-      if (!projected) return;
+  }, [staging, currentWindow, transcriptViewport, onTranscriptReady, sessionId]);
+  const applyTranscript = useCallback(
+    (window: TranscriptWindow) => {
+      if (!transcriptViewport) return;
       measured.current.add(window);
-      projected.sync.apply(sessionId, window);
-      const after = projected.sync.read(sessionId);
+      transcriptViewport.sync.apply(sessionId, window);
+      const after = transcriptViewport.sync.read(sessionId);
       // A measured retained window can release the handoff without confirming its watch.
       if (
         staging &&
         after.ready?.window === window &&
-        (projected.simple ? projected.sync.canApply?.(sessionId, window) : after.current)
+        transcriptViewport.sync.canApply(sessionId, window)
       )
         onTranscriptReady?.(sessionId);
     },
-    [projected, sessionId, staging, onTranscriptReady],
+    [transcriptViewport, sessionId, staging, onTranscriptReady],
   );
-  const validateProjectedViewport = useCallback(
-    (window: ProjectedTranscriptWindow) => projected?.sync.canApply?.(sessionId, window) ?? true,
-    [projected, sessionId],
+  const validateViewport = useCallback(
+    (window: TranscriptWindow) => transcriptViewport?.sync.canApply(sessionId, window) ?? true,
+    [transcriptViewport, sessionId],
   );
-  const projectedIncomplete = useCallback(
-    (window: ProjectedTranscriptWindow) => projected?.sync.failLayout?.(sessionId, window),
-    [projected, sessionId],
+  const incompleteViewport = useCallback(
+    (window: TranscriptWindow) => transcriptViewport?.sync.failLayout(sessionId, window),
+    [transcriptViewport, sessionId],
   );
-  const seekProjected = useCallback(
-    (target: ProjectedTranscriptTarget) => {
-      projected?.sync.seek(sessionId, target);
+  const seekTranscript = useCallback(
+    (target: TranscriptTarget) => {
+      transcriptViewport?.sync.seek(sessionId, target);
     },
-    [projected, sessionId],
+    [transcriptViewport, sessionId],
   );
-  const toggleProjectedFold = useCallback(
+  const toggleFold = useCallback(
     (entry: TranscriptEntryRef, viewportOffset: number) => {
-      projected?.sync.toggleFold(sessionId, entry, viewportOffset);
+      transcriptViewport?.sync.toggleFold(sessionId, entry, viewportOffset);
     },
-    [projected, sessionId],
+    [transcriptViewport, sessionId],
   );
-  const saveProjectedPosition = useCallback(
-    (next: ProjectedTranscriptPosition) => {
-      projected?.sync.setPosition(sessionId, next);
+  const savePosition = useCallback(
+    (next: TranscriptPosition) => {
+      transcriptViewport?.sync.setPosition(sessionId, next);
     },
-    [projected, sessionId],
+    [transcriptViewport, sessionId],
   );
   const [localSubmission, setLocalSubmission] = useState<string | null>(null);
   const [paintedSubmission, setPaintedSubmission] = useState<string | null>(null);
-  const ackMaySettle = !projected?.simple || localSubmission === paintedSubmission;
+  const ackMaySettle = localSubmission === paintedSubmission;
   // A loopback receipt/placement can arrive before the first paint. Keep feedback beside
   // this composer for at least that paint, even if the transcript already knows the input.
   useLayoutEffect(() => {
-    if (!projected?.simple || localSubmission === null) return;
+    if (localSubmission === null) return;
     let painted = 0;
     const nextPaint = requestAnimationFrame(() => {
       painted = requestAnimationFrame(() => setPaintedSubmission(localSubmission));
@@ -285,24 +283,22 @@ export function Chat({
       cancelAnimationFrame(nextPaint);
       cancelAnimationFrame(painted);
     };
-  }, [localSubmission, projected?.simple]);
-  const appliedBoard = projected?.simple ? observed : live?.ready;
+  }, [localSubmission]);
   const placed =
     localSubmission !== null &&
-    (appliedBoard?.placedInputIds.includes(localSubmission) ||
-      appliedBoard?.window?.rows.some(
+    (observed?.placedInputIds.includes(localSubmission) ||
+      observed?.window?.rows.some(
         ({ entry }) => entry.entry.kind === "user" && entry.entry.entryId === localSubmission,
       ));
   useLayoutEffect(() => {
     if ((placed && ackMaySettle) || (chat.error && !chat.pending)) setLocalSubmission(null);
   }, [placed, ackMaySettle, chat.error, chat.pending]);
-  const inputSnapshot = projected?.simple ? appliedSnapshot : snapshot;
   const acknowledged =
     localSubmission !== null &&
     !chat.error &&
     (!ackMaySettle ||
       (!placed &&
-        !inputSnapshot?.pendingInputs.some((input) => input.submissionId === localSubmission)));
+        !appliedSnapshot?.pendingInputs.some((input) => input.submissionId === localSubmission)));
   const [browserRequest, setBrowserRequest] = useState<{
     ownerId: string;
     sequence: number;
@@ -543,7 +539,7 @@ export function Chat({
         ready={ready}
         onGateChange={updateWorkingDirectoryGate}
         onSnapshot={acceptSnapshot}
-        onRefresh={projected ? refreshSession : onRefresh}
+        onRefresh={transcriptViewport ? refreshSession : onRefresh}
         active={active}
         visible={visible}
         refresh={refresh}
@@ -565,7 +561,7 @@ export function Chat({
         showWorkingDirectory={showWorkingDirectory}
         workingDirectoryLocked={workingDirectoryLocked}
         readError={readError}
-        onRefresh={projected ? refreshSession : onRefresh}
+        onRefresh={transcriptViewport ? refreshSession : onRefresh}
         provisioning={provisioning}
         state={state}
         settlementError={snapshot?.lastSettlement?.error}
@@ -599,10 +595,10 @@ export function Chat({
   const renderChat = (browserLauncher: ComponentChildren) => (
     <>
       <MessageEditingContext.Provider value={editingContext}>
-        {projected && live ? (
+        {transcriptViewport && live ? (
           (active || staging) &&
           !transcriptPaused && (
-            <projected.Transcript
+            <transcriptViewport.Transcript
               key={live.invalidation}
               client={client}
               sessionId={sessionId}
@@ -612,14 +608,14 @@ export function Chat({
               active={active}
               seekingLatest={live.seekingLatest}
               drafts={live.ready?.drafts}
-              stagedDrafts={projected.simple ? incoming?.drafts : undefined}
-              onSeek={seekProjected}
-              onToggleFold={toggleProjectedFold}
-              onPositionChange={saveProjectedPosition}
-              onApplied={projectedApplied}
-              appliedWindow={projected.simple ? currentWindow : undefined}
-              validateViewport={projected.simple ? validateProjectedViewport : undefined}
-              onIncomplete={projected.simple ? projectedIncomplete : undefined}
+              stagedDrafts={incoming?.drafts}
+              onSeek={seekTranscript}
+              onToggleFold={toggleFold}
+              onPositionChange={savePosition}
+              onApplied={applyTranscript}
+              appliedWindow={currentWindow}
+              validateViewport={validateViewport}
+              onIncomplete={incompleteViewport}
               responseStatusContext={statusContext}
               emptyState={renderEmptyState()}
               renderPrepass={renderPrepass()}
@@ -630,7 +626,10 @@ export function Chat({
                       <div class="chat-status" role="alert">
                         {live.error}{" "}
                         {(!live.projection || live.projection.retryable) && (
-                          <button type="button" onClick={() => projected.sync.retry(sessionId)}>
+                          <button
+                            type="button"
+                            onClick={() => transcriptViewport.sync.retry(sessionId)}
+                          >
                             Retry
                           </button>
                         )}
@@ -646,7 +645,7 @@ export function Chat({
               }
             >
               {renderPendingStatus()}
-            </projected.Transcript>
+            </transcriptViewport.Transcript>
           )
         ) : (
           <Transcript
@@ -733,7 +732,7 @@ export function Chat({
               unavailableReason: snapshot?.compactionUnavailableReason ?? null,
               onCheck:
                 compaction?.phase === "uncertain" && ready
-                  ? projected
+                  ? transcriptViewport
                     ? refreshSession
                     : onRefresh
                   : undefined,
@@ -754,13 +753,13 @@ export function Chat({
             usageActive={active && visible}
             usageBusy={usageBusy}
             usageRefresh={usageRefresh}
-            pushedUsage={projected ? (appliedBoard?.metrics ?? null) : undefined}
+            pushedUsage={transcriptViewport ? (observed?.metrics ?? null) : undefined}
             promptCache={promptCache}
           />
         }
         text={chat.draft}
         submissionNotice={
-          projected
+          transcriptViewport
             ? acknowledged && chat.pending?.status !== "uncertain"
               ? chat.pending
                 ? "Sending…"
@@ -840,11 +839,10 @@ export function Chat({
               state.active,
               state.canSend,
               defaultSelection,
-              projected
+              transcriptViewport
                 ? (submissionId) => {
                     setLocalSubmission(submissionId);
-                    if (!projected.simple) projected.sync.seek(sessionId, { kind: "tail" });
-                    onProjectedSend?.(sessionId);
+                    onTranscriptSend?.(sessionId);
                   }
                 : undefined,
             );

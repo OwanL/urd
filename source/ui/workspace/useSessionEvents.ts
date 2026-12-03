@@ -36,7 +36,6 @@ export function useSessionEvents(
   membership?: { refresh(): void; pause(): void },
   metricsCandidates: readonly string[] = noMetricsCandidates,
   onTranscript?: SessionEventCallbacks["transcript"],
-  trackRegistration = false,
 ) {
   const [notices, setNotices] = useState<Record<string, SessionChangeDetails & { notice: string }>>(
     {},
@@ -106,7 +105,7 @@ export function useSessionEvents(
         reconnectView();
       },
       registered(stream, open) {
-        if (trackRegistration && visible) setRegistered({ stream, open: new Set(open) });
+        if (onTranscript && visible) setRegistered({ stream, open: new Set(open) });
       },
       attention: playAttention,
       change(session, notice, details) {
@@ -265,7 +264,6 @@ export function useSessionEvents(
     playAttention,
     refreshWorkspaceTabs,
     onTranscript,
-    trackRegistration,
   ]);
 
   useEffect(() => {

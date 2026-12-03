@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { Workspace } from "./Workspace.tsx";
-import type { ProjectedTranscriptMode } from "./ProjectedTranscriptMode.ts";
+import type { TranscriptViewportMode } from "./TranscriptViewportMode.ts";
 import { RichMessageBody } from "../chat/transcript/RichMessageBody.tsx";
 import { errorMessage } from "../http/ErrorMessages.ts";
 import type { TranscriptDisplay } from "../chat/transcript/TranscriptDisplay.ts";
@@ -14,7 +14,7 @@ import { ProviderClient } from "../providers/ProviderClient.ts";
 export function mountWorkspace(
   root: HTMLElement,
   limits: Pick<TranscriptDisplay, "retainedPieces" | "retainedTabs">,
-  projectedTranscript?: ProjectedTranscriptMode,
+  transcriptViewport?: TranscriptViewportMode,
 ) {
   const providerClient = new ProviderClient(new URL(location.href));
   const releases = new Set<Promise<void>>();
@@ -57,7 +57,7 @@ export function mountWorkspace(
         <Workspace
           providerClient={providerClient}
           transcript={display}
-          projectedTranscript={projectedTranscript}
+          transcriptViewport={transcriptViewport}
           transcriptError={error}
           setup={setup}
         />

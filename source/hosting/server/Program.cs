@@ -102,7 +102,8 @@ internal static class Program {
     using var bitwarden = new BitwardenInstallation(options.DataRoot);
     ExceptionDispatchInfo? runFailure = null;
     try {
-      store = UrdStore.Open(Path.Combine(options.DataRoot, "urd.sqlite"));
+      string databasePath = Path.Combine(options.DataRoot, "urd.sqlite");
+      store = UrdStore.Open(databasePath);
       store.RecoverInterruptedExecutions();
       if (createClient is not null)
         client = createClient() ?? throw new InvalidOperationException("The client factory returned no client.");
@@ -136,7 +137,8 @@ internal static class Program {
           (id, failure) => errorLog.Write("session-metrics-read", new { session = id, error = failure.GetType().Name }));
       store.Usage.Changed += sessionMetrics.InvalidateUsage;
       transcriptSync = new TranscriptSyncPublisher(store, manager,
-          (id, failure) => errorLog.Write("transcript-sync-read", new { session = id, error = failure.GetType().Name }));
+          (id, failure) => errorLog.Write("transcript-sync-read", new { session = id, error = failure.GetType().Name }),
+          exactRebuild: new TranscriptExactRebuildProcess(databasePath));
       eventHub = new SessionEventHub(manager, sessionMetrics, transcriptSync);
       // Initial local limits reuse the exercised workload; transient parser memory is separate.
       markdown = createMarkdown?.Invoke() ?? new MessageMarkdownService(new(

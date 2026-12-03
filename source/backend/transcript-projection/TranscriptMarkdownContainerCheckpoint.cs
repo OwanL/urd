@@ -21,6 +21,8 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
   }
 
   internal int SyntheticBytes => prefix.Length;
+  internal int? ProvisionalListStart => groups.Length > 0 && groups[^1] is { Kind: MarkdownElementKind.List, Loose: false }
+      ? groups[^1].Start : null;
 
   internal static TranscriptMarkdownContainerCheckpoint? Find(string source, int offset, MarkdownRenderData data) {
     // A preceding root has its ordinary root seam; prefer the rightmost root
@@ -29,8 +31,7 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
     if (root < 0) return null;
     while (data.Contexts[root].NextSibling is var next and >= 0) root = next;
     var candidate = data.Contexts[root];
-    if (candidate.Kind is not (MarkdownElementKind.Quote or MarkdownElementKind.List) || candidate.PieceCount == 0
-        || (candidate.Kind == MarkdownElementKind.List && !candidate.Loose)) return null;
+    if (candidate.Kind is not (MarkdownElementKind.Quote or MarkdownElementKind.List) || candidate.PieceCount == 0) return null;
     var rootStart = CharacterOffset(source, candidate.Source.Start);
     if (source.AsSpan(0, rootStart).Contains('[')) return null;
     return new(candidate.Kind, checked(offset + candidate.Source.Start), "", []);
@@ -53,9 +54,9 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
       if (branch.Kind is not (MarkdownElementKind.Quote or MarkdownElementKind.List) || local + 1 >= block.Contexts.Count)
         return null;
       var child = block.Contexts[++local];
-      if (child.Parent != local || (branch.Kind == MarkdownElementKind.List && (!branch.Loose || child.Kind != MarkdownElementKind.Item)))
+      if (child.Parent != local || (branch.Kind == MarkdownElementKind.List && child.Kind != MarkdownElementKind.Item))
         return null;
-      path.Add(new(branch.Kind, checked(branch.Source.Start + dataOffset), child.Position));
+      path.Add(new(branch.Kind, checked(branch.Source.Start + dataOffset), child.Position, Loose: false));
       current = FindChild(data, current, child, dataOffset);
       if (current < 0) return null;
     }
@@ -87,13 +88,17 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
       if (path[^1].ItemPosition < 1) return null;
       var marker = Marker(source, body, list.Ordered);
       if (marker == '\0' || Marker(source, witnessBody, list.Ordered) != marker) return null;
-      // Already-loose lists stay loose. Prove that the looseness is independent
-      // of the mutable suffix: a physical blank after an ordinary item block
-      // and before a confirmed sibling, or a previously proved checkpoint.
-      if (!groups.Any(group => group.Kind == MarkdownElementKind.List && group.Start == path[^1].Start)
-          && !HasLooseWitness(source, offset, quotePrefix, data, dataOffset, list.FirstChild, current)) return null;
+      // Only carry looseness if a confirmed sibling proves it independently
+      // of the retained tail. A tight synthetic item leaves Markdig free to
+      // discover a loose item in the suffix and revise earlier slices.
+      var loose = groups.Length > 0 && groups[^1].Loose;
+      if (!loose && list.Loose)
+        loose = HasLooseWitness(source, offset, quotePrefix, data, dataOffset, list.FirstChild, current)
+            || LooseBeforeCut(source, opening, quoteCount, list.Source.Start);
+      path[^1] = path[^1] with { Loose = loose };
       var number = list.Ordered ? data.Values[list.FirstValue].Text : "";
-      synthetic = $"{quotePrefix}{number}{marker} # x\n{quotePrefix}\n";
+      var separator = loose ? $"{quotePrefix}\n" : "";
+      synthetic = $"{quotePrefix}{number}{marker} # x\n{separator}";
     } else {
       // A quote can contain another paragraph or a pipe table. A sibling
       // produced by inline processing alone is not proof of a stable block.
@@ -124,7 +129,7 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
     var branch = contexts[lastGroup];
     var list = branch.Kind == MarkdownElementKind.List;
     if (id < 0 || contexts[id].Kind != (list ? MarkdownElementKind.Item : MarkdownElementKind.Heading)
-        || contexts[id].Source.End > SyntheticBytes || (list && !branch.Loose)) return null;
+        || contexts[id].Source.End > SyntheticBytes || (list && groups[^1].Loose && !branch.Loose)) return null;
     var real = contexts[id].NextSibling;
     if (real < 0 || contexts[real].Source.Start < SyntheticBytes) return null;
     if (list) {
@@ -173,6 +178,21 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
       return FollowsBlank(source, at, "") || IsStandalone(source, at, next.Kind) ? at : -1;
     }
     return -1;
+  }
+
+  // Markdig also propagates blanks from nested lists. For a loose list
+  // without a simple physical witness, query the parser through the complete
+  // first retained opener, not through any later item in the mutable suffix.
+  bool LooseBeforeCut(string source, int opening, int quoteCount, int listStart) {
+    var throughOpener = CompleteLineEnd(source, opening);
+    if (throughOpener < 0) return false;
+    var data = MarkdownParser.ParseProjection(string.Concat(prefix, source.AsSpan(0, throughOpener)), localImages: false);
+    if (SyntheticBytes == 0)
+      return data.Contexts.Any(context => context.Kind == MarkdownElementKind.List && context.Source.Start == listStart && context.Loose);
+    var id = data.Contexts[0].FirstChild;
+    for (var i = 0; i < quoteCount && id >= 0; i++)
+      id = data.Contexts[id].FirstChild;
+    return id >= 0 && data.Contexts[id] is { Kind: MarkdownElementKind.List, Loose: true };
   }
 
   static int FindChild(MarkdownRenderData data, int parent, TranscriptMarkdownContext target, int dataOffset) {
@@ -249,5 +269,5 @@ internal sealed class TranscriptMarkdownContainerCheckpoint {
     return marker + 1 < source.Length && source[marker + 1] == ' ' ? source[marker] : '\0';
   }
 
-  readonly record struct Group(MarkdownElementKind Kind, int Start, int ItemPosition);
+  readonly record struct Group(MarkdownElementKind Kind, int Start, int ItemPosition, bool Loose);
 }

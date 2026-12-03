@@ -22,6 +22,11 @@ internal sealed class TranscriptCachePublication(TranscriptCache cache, Transcri
       Flush();
   }
 
+  internal void Apply(TranscriptMarkdownListLayout layout) {
+    if (!failed)
+      failed = !TranscriptMessageProjection.TryCache(() => cache.Apply(token, layout));
+  }
+
   internal TranscriptCachePublication? Restart() =>
       TranscriptMessageProjection.TryCache(() => cache.BeginMessage(token)) is { } next ? new(cache, next) : null;
 

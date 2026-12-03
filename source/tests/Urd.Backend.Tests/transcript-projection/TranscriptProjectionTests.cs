@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.Data.Sqlite;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
+using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.TranscriptProjection;
@@ -86,6 +87,46 @@ public sealed class TranscriptProjectionTests {
     var oracle = TranscriptMarkdownFormatter.Format(head + body + tail, replyBlocks[0].Identity);
     Assert.Equal(oracle.Select(block => block.ContentStamp), replyBlocks.Select(block => block.ContentStamp));
     Assert.Equal(Fingerprint(finished), Fingerprint(await projection.ReadAsync(session, 0)));
+  }
+
+  [Fact]
+  public async Task LateListLoosenessRevisesLiveAndEarlierCachedSlices() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    var segment = string.Concat(Enumerable.Repeat($"- **item** {new string('x', 160)}\r\n", 25));
+    const int segments = 24;
+    const string suffix = "\r\n- A late loose item\r\n";
+    var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
+    await using (var projection = store.OpenTranscriptProjection()) {
+      for (int i = 0; i < segments; i++)
+        Assert.True(store.LlmResponses.Append(run, new(request, reply, i, segment, false)));
+      var tight = Lists(await projection.ReadAsync(session, 0));
+      Assert.NotEmpty(tight);
+      Assert.All(tight, context => Assert.False(context.Flags.HasFlag(TranscriptMarkdownContextState.Loose)));
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, segments, suffix, true)));
+      var loose = Lists(await projection.ReadAsync(session, 0));
+      Assert.NotEmpty(loose);
+      Assert.All(loose, context => Assert.True(context.Flags.HasFlag(TranscriptMarkdownContextState.Loose)));
+      await WaitForCacheAsync(database.Path, reply, TimeSpan.FromSeconds(10));
+    }
+
+    await using var reopened = store.OpenTranscriptProjection((id, _, _) => {
+      if (id == reply) throw new InvalidOperationException("The list must be served by the completed cache.");
+    });
+    var cached = (await reopened.ReadAsync(session, 0, anchor)).Blocks.Select(block => block.Markdown)
+        .OfType<TranscriptMarkdownBlock>().Where(block => block.Identity.MessageId == reply).ToArray();
+    Assert.NotEmpty(cached);
+    var oracle = TranscriptMarkdownFormatter.Format(string.Concat(Enumerable.Repeat(segment, segments)) + suffix,
+        cached[0].Identity).Take(cached.Length);
+    Assert.Equal(oracle.Select(block => block.ContentStamp), cached.Select(block => block.ContentStamp));
+
+    static TranscriptMarkdownContext[] Lists(TranscriptBlockWindow window) => window.Blocks.Select(block => block.Markdown)
+        .OfType<TranscriptMarkdownBlock>().SelectMany(block => block.Contexts)
+        .Where(context => context.Kind == MarkdownElementKind.List).ToArray();
   }
 
   [Fact]

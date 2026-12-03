@@ -15,6 +15,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
   TranscriptMarkdownTableCheckpoint? table;
   TranscriptMarkdownContainerCheckpoint? container;
   TranscriptMarkdownHtmlCheckpoint? html;
+  OpenList? openList;
   long revision;
   bool complete;
 
@@ -41,6 +42,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
         ?? html?.Parse(input, sourceOffset, extent, localImages, cancellation)
         ?? MarkdownParser.ParseProjection(input, localImages, cancellation);
     var dataOffset = syntheticBytes == 0 ? sourceOffset : 0;
+    var layout = ObserveListLayout(data, dataOffset);
     var blocks = TranscriptMarkdownFormatter.SliceData(data, identity, dataOffset, firstOrder, cancellation).ToArray();
     if (stamp)
       for (var i = 0; i < blocks.Length; i++) blocks[i] = TranscriptMarkdownFormatter.Stamp(blocks[i]);
@@ -54,6 +56,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
         count = cut.Count;
         retained = input[cut.Chars..];
         (fence, table, container, html) = (cut.Fence, cut.Table, cut.Container, cut.Html);
+        TrackList(data, dataOffset);
       }
     }
     var retainedBytes = ReferenceEquals(retained, input) ? extent - sourceOffset : Utf8.GetByteCount(retained);
@@ -63,7 +66,30 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     SourceUtf8Bytes = extent;
     this.complete = complete;
     return new(++revision, extent, complete, count == 0 ? [] : blocks[..count], count == blocks.Length ? [] : blocks[count..],
-      new(addedBytes, formattedBytes, retainedBytes));
+      new(addedBytes, formattedBytes, retainedBytes), layout,
+      complete ? null : openList?.FirstOrder);
+  }
+
+  TranscriptMarkdownListLayout? ObserveListLayout(MarkdownRenderData data, int dataOffset) {
+    if (openList is not { } list) return null;
+    var loose = IsLoose(data, dataOffset, list.Start);
+    if (loose == list.Loose) return null;
+    openList = list with { Loose = loose };
+    return new(list.Start, list.FirstOrder, firstOrder, loose);
+  }
+
+  void TrackList(MarkdownRenderData data, int dataOffset) {
+    if (container?.ProvisionalListStart is not int start) {
+      openList = null;
+    } else if (openList is not { } list || list.Start != start) {
+      openList = new(start, firstOrder, IsLoose(data, dataOffset, start));
+    }
+  }
+
+  static bool IsLoose(MarkdownRenderData data, int dataOffset, int start) {
+    foreach (var context in data.Contexts)
+      if (context.Kind == MarkdownElementKind.List && context.Source.Start + dataOffset == start) return context.Loose;
+    throw new InvalidOperationException("A resumed Markdown list must preserve its origin.");
   }
 
   Cut FindCut(string input, MarkdownRenderData data, int dataOffset, TranscriptMarkdownBlock[] blocks, int barrier) {
@@ -133,6 +159,8 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
   }
 
   static Cut Later(Cut current, Cut candidate) => candidate.Count > 0 && candidate.Chars > current.Chars ? candidate : current;
+
+  readonly record struct OpenList(int Start, int FirstOrder, bool Loose);
 
   readonly record struct Cut(int Count, int Chars, TranscriptMarkdownFenceCheckpoint? Fence = null,
       TranscriptMarkdownTableCheckpoint? Table = null, TranscriptMarkdownContainerCheckpoint? Container = null,

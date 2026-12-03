@@ -1,7 +1,15 @@
 namespace Urd.Core.TranscriptProjection;
 
 // Held only for one viewport build; the cache does not require retaining a whole message.
-internal sealed record TranscriptMessageBlock(TranscriptMarkdownBlock Block, int Bytes);
+internal sealed record TranscriptMessageBlock(TranscriptMarkdownBlock Block, int Bytes) {
+  internal TranscriptMessageBlock Apply(TranscriptMarkdownListLayout layout) {
+    var revised = layout.Apply(Block);
+    if (ReferenceEquals(revised, Block)) return this;
+    if (Bytes == 0) return new(revised, 0);
+    revised = TranscriptMarkdownFormatter.Stamp(revised);
+    return new(revised, TranscriptMarkdownFormatter.Encode(revised).Length);
+  }
+}
 
 internal sealed record TranscriptMessagePage(IReadOnlyList<TranscriptMessageBlock> Blocks, bool HasBefore, bool HasAfter);
 

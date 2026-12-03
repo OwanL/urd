@@ -156,7 +156,8 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     if (total > 0) {
       var records = TryCache(() => cache.Read(token, offset, limit + 1));
       if (records is { Count: > 0 } && Covers(records, total.Value, limit + 1, fromTail: offset is null)
-          && TryCache(() => Decode(records, identity)) is { } blocks)
+          && TryCache(() => cache.ReadLayouts(token, records[0].Order, records[^1].Order + 1)) is { } layouts
+          && TryCache(() => Decode(records, layouts, identity)) is { } blocks)
         return Page(blocks, anchor, limit);
     }
     return null;
@@ -169,7 +170,7 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     var window = new MessageWindowBuilder(Offset(anchor), limit);
     var publication = Begin(token);
     if (!TranscriptMarkdownFormatter.TrySettle(TranscriptSourceAppend.Read(content, extent, cancellation),
-        identity, localImages, block => Add(TranscriptMarkdownFormatter.Stamp(block)), cancellation)) {
+        identity, localImages, block => Add(TranscriptMarkdownFormatter.Stamp(block)), ApplyLayout, cancellation)) {
       // A partial cache generation never authorizes a read. Restart it before
       // replaying an extent whose dependencies the settler cannot prove.
       window = new(Offset(anchor), limit);
@@ -181,6 +182,11 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     content.ValidateSourceExtent(extent);
     publication?.Complete();
     return window.Finish();
+
+    void ApplyLayout(TranscriptMarkdownListLayout layout) {
+      window.Apply(layout);
+      publication?.Apply(layout);
+    }
 
     void Add(TranscriptMarkdownBlock block) {
       cancellation.ThrowIfCancellationRequested();
@@ -205,13 +211,16 @@ internal sealed class TranscriptMessageProjection : IDisposable {
   }
 
   private static TranscriptMessageBlock[] Decode(IReadOnlyList<TranscriptCacheRecord> records,
-      TranscriptMarkdownIdentity identity) => records.Select(record => {
+      IReadOnlyList<TranscriptMarkdownListLayout> layouts, TranscriptMarkdownIdentity identity) => records.Select(record => {
         TranscriptMarkdownBlock block = TranscriptMarkdownFormatter.Decode(record.Body);
         if (block.Id != record.BlockId || block.Identity != identity || block.ContentStamp != record.ContentStamp
             || block.Order != record.Order || block.Source.Start != record.SourceStart || block.Source.End != record.SourceEnd
             || record.Anchorable != (block.Kind == TranscriptMarkdownBlockKind.Markdown))
           throw new InvalidDataException("A cached transcript block does not match its manifest.");
-        return new TranscriptMessageBlock(block, record.Body.Length);
+        var projected = new TranscriptMessageBlock(block, record.Body.Length);
+        foreach (var layout in layouts)
+          projected = projected.Apply(layout);
+        return projected;
       }).ToArray();
 
   private static int? Offset(TranscriptSourceAnchor? anchor) {

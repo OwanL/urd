@@ -76,15 +76,23 @@ An unfinished message manifest is a miss, including after restart. The cache own
 representation database plus its SQLite journal and reserves journal space within its file cap.
 
 Stored misses and live reads use the same settlement logic over bounded storage reads.
-Checkpoints preserve proven closed roots and certain open container ranges. If a stored
-parse cannot keep its unsettled source within 64 KiB, it falls back to the whole-message
-oracle rather than changing the render. This is a checkpoint attempt limit, not a scratch
-memory limit. Live source can still grow for unresolved references, tight lists, giant
-paragraphs and unsupported nested constructs. Where later input can change settled layout,
-bounded settlement needs an atomic way to replace affected ranges or their shared layout
-state. The cold fallback and live paths are not qualified against the general streaming,
-transient memory or end-to-end latency budgets. Oversized inline values remain separate
-bounded records that must resolve before reveal.
+Checkpoints preserve proven closed roots and certain open container ranges, including
+explicit quote chains around fences and lists. At a proven item boundary a tight list
+can release its source without fixing its final spacing. One formatter revision changes
+its layout descriptor over the prior block range, appends new slices and replaces the
+frontier. The reader applies this before returning a window. Disk cache packs stay
+immutable; a generation-fenced list layout overlay resolves on read and is never visible
+before the message manifest completes. An anchored cold read cannot stop inside a list
+whose layout is still provisional. Phase 3 publishes this as a coherent window, not a
+separate range-delta wire operation.
+
+If a stored parse cannot keep its unsettled source within 64 KiB, it still falls back
+to the whole-message oracle rather than changing the render. This is a checkpoint attempt
+limit, not a scratch memory limit. Giant open paragraphs (including uninterrupted quotes),
+unresolved references and unsupported nesting can still retain unbounded live source.
+The fallback and live paths are not qualified against general streaming, transient memory
+or end-to-end latency budgets. Oversized inline values remain separate bounded records
+that must resolve before reveal.
 
 ## Prerequisite and commands
 

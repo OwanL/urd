@@ -260,6 +260,32 @@ public sealed class TranscriptMarkdownFormatterTests {
     }
   }
 
+  [Theory]
+  [InlineData(0)]
+  [InlineData(2)]
+  public void StoredSeekDoesNotPublishEarlierListItemsBeforeALateLayoutChange(int firstBlock) {
+    var item = "- **an item** with " + new string('x', 230) + " and é🌿\r\n";
+    var batch = string.Concat(Enumerable.Repeat(item, 25));
+    const string looseCloser = "\r\n- late item\r\n\r\n# After the list\r\n";
+    const int batches = 32, limit = 3;
+    var all = Format(string.Concat(Enumerable.Repeat(batch, batches)) + looseCloser);
+    var target = firstBlock == 0 ? -1 : all[firstBlock].Source.Start;
+    var consumed = 0;
+    var window = TranscriptMarkdownFormatter.TryReadStored(Chunks(), Identity, target, limit,
+        localImages: true, CancellationToken.None);
+    Assert.NotNull(window);
+    AssertWindow(window, all, firstBlock, limit);
+    Assert.Equal(batches, consumed);
+
+    IEnumerable<string> Chunks() {
+      for (var index = 0; index < batches; index++) {
+        consumed++;
+        yield return batch;
+      }
+      yield return looseCloser;
+    }
+  }
+
   [Fact]
   public void StoredStartAndAnchorAreDistinctWhenAValuePrecedesItsLayout() {
     var source = "[link](https://example.test/" + new string('a', 18000) + ")\n\n[unused]: /example\n";

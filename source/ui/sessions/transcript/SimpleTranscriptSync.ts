@@ -13,6 +13,7 @@ import {
   readProjectedPosition,
   saveProjectedPosition,
 } from "./ProjectedTranscriptPosition.ts";
+import { markTranscript, measureProjectedTranscript } from "./ProjectedTranscriptTiming.ts";
 import type {
   ProjectedTranscriptEventName,
   ProjectedTranscriptFrame,
@@ -121,6 +122,7 @@ export class SimpleTranscriptSync implements TranscriptSync {
     const priorStream = this.stream;
     if (paused) stream = null;
     if (this.session !== session || priorStream !== stream) {
+      if (this.session !== session && session) markTranscript("open");
       const prior = this.watch;
       if (this.session !== session) this.deferred = null;
       else if (prior?.explicit && this.isPending(prior)) this.deferred = prior.request.target;
@@ -182,8 +184,9 @@ export class SimpleTranscriptSync implements TranscriptSync {
     }
     const target = { kind: "anchor", entry, utf8Offset: 0, before: true } as const;
     this.publish(session, { ...view, openWork, foldGeneration: view.foldGeneration + 1 });
-    this.seek(session, target);
-    this.setPosition(session, { target, viewportOffset, followsLatest: false });
+    this.setPosition(session, { target, viewportOffset, followsLatest: false }, false);
+    if (this.stream) this.open(target, true);
+    else this.deferred = target;
   }
 
   retry(session: string): void {
@@ -554,6 +557,8 @@ export class SimpleTranscriptSync implements TranscriptSync {
       error: null,
       projection: null,
     });
+    if (measureProjectedTranscript)
+      markTranscript("watch-sent", { requestId: request.requestId, target: target.kind });
     this.post(stream, request, watch);
   }
 

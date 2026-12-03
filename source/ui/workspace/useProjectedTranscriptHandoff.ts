@@ -1,6 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ProjectedTranscriptSync } from "../sessions/transcript/ProjectedTranscriptSync.ts";
-import { useProjectedTranscript } from "../sessions/transcript/useProjectedTranscript.ts";
 import {
   markTranscript,
   markTranscriptPaint,
@@ -20,6 +19,16 @@ export function useProjectedTranscriptHandoff(
   const visible =
     !sync || !selected ? selected : applied && open.includes(applied) ? applied : null;
   const staging = sync && selected !== visible ? selected : null;
+  const begin = useCallback(
+    (session: string) => {
+      if (!sync || wanted.current === session) return;
+      // Start the watch against the still-visible pane before mounting the destination.
+      // Keep the layout effect for restore, other navigation and stream changes.
+      wanted.current = session;
+      sync.select(session, stream, visible, paused);
+    },
+    [sync, stream, visible, paused],
+  );
   useLayoutEffect(() => {
     sync?.select(selected, stream, visible, paused);
   }, [sync, selected, stream, visible, paused]);
@@ -29,7 +38,6 @@ export function useProjectedTranscriptHandoff(
     markTranscript("reveal");
     markTranscriptPaint();
   }, [sync, visible]);
-  const destination = useProjectedTranscript(staging ? sync : undefined, staging ?? "");
   const reveal = useCallback((session: string) => {
     if (wanted.current === session) setApplied(session);
   }, []);
@@ -40,9 +48,7 @@ export function useProjectedTranscriptHandoff(
   return {
     visible,
     staging,
+    begin,
     reveal,
-    error: destination?.error ?? null,
-    retryable: !destination?.projection || destination.projection.retryable,
-    lastKnown: Boolean(visible && destination?.projection),
   };
 }

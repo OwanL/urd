@@ -16,7 +16,7 @@ import { WorkspacePersistence } from "./WorkspacePersistence.ts";
 import { emptyWorkspaceCommandState, WorkspaceCommands } from "./WorkspaceCommands.ts";
 import type { WorkspaceCommandState } from "./WorkspaceCommands.ts";
 import { ChatTabs } from "./tabs/ChatTabs.tsx";
-import { Chat } from "../chat/Chat.tsx";
+import { WorkspaceChatPane } from "./WorkspaceChatPane.tsx";
 import {
   SubagentNavigationContext,
   type SubagentLink,
@@ -40,6 +40,7 @@ import { useSessionEvents } from "./useSessionEvents.ts";
 import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { useWorkspaceRetention } from "./useWorkspaceRetention.ts";
 import { useProjectedTranscriptHandoff } from "./useProjectedTranscriptHandoff.ts";
+import { ProjectedTranscriptHandoffStatus } from "./ProjectedTranscriptHandoffStatus.tsx";
 import type { ProjectedTranscriptMode } from "./ProjectedTranscriptMode.ts";
 import type { SessionEventCallbacks } from "../sessions/SessionEvents.ts";
 import { SnoozeClient } from "./snooze/SnoozeClient.ts";
@@ -256,6 +257,9 @@ export function Workspace({
   const inspect = (rootId: string, path: readonly SubagentLink[]) => {
     if (isClosed(rootId) || isClosing(rootId) || isSnoozed(rootId)) return;
     navigation.open(rootId);
+    // Only start ahead of the effect for known visible tabs; the effect handles
+    // navigation that must first reconcile tab membership.
+    if (openTabs.includes(rootId) && access.read().activeId === rootId) handoff.begin(rootId);
     setInspection(path.length ? { rootId, path } : null);
   };
   useEffect(() => {
@@ -444,21 +448,11 @@ export function Workspace({
           {error}
         </div>
       )}
-      {handoff.error && handoff.staging && (
-        <div class="workspace-error" role="alert">
-          {handoff.error}{" "}
-          {handoff.retryable && (
-            <button type="button" onClick={() => projectedTranscript?.sync.retry(handoff.staging!)}>
-              Retry
-            </button>
-          )}
-        </div>
-      )}
-      {handoff.lastKnown && (
-        <div class="connection-feedback" role="status">
-          Showing the previous chat.
-        </div>
-      )}
+      <ProjectedTranscriptHandoffStatus
+        sync={projectedTranscript?.sync}
+        staging={handoff.staging}
+        visible={handoff.visible}
+      />
       {tabView?.error && (
         <div class="workspace-error" role="alert">
           {tabView.error}{" "}
@@ -528,8 +522,9 @@ export function Workspace({
         <ChatStack>
           {shown.length ? (
             shown.map((id) => (
-              <Chat
+              <WorkspaceChatPane
                 key={id}
+                waitForWindow={shownActiveId !== null && id === handoff.staging}
                 client={sessions}
                 providerClient={providers}
                 sessionId={id}

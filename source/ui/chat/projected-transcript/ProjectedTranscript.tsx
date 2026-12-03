@@ -15,6 +15,7 @@ import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import {
   markTranscript,
   markTranscriptPaint,
+  measureProjectedTranscript,
 } from "../../sessions/transcript/ProjectedTranscriptTiming.ts";
 import { followLatest } from "../../sessions/transcript/ProjectedTranscriptPosition.ts";
 import type {
@@ -123,7 +124,6 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
   const motion = useRef({ direction: null as Direction | null, through: 0 });
   const adjacent = useRef<{ window: ProjectedTranscriptWindow; direction: Direction } | null>(null);
   const frame = useRef(0);
-  const stageFrame = useRef(0);
   const markedStage = useRef(0);
   const sliceStart = useRef(0);
   const stageBudget = useRef(initialWorkBudget);
@@ -204,11 +204,11 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
         }
       }
     }
-    // Frame parsing and publication can enqueue this render from the SSE reader's
-    // microtask. Start mounting in a separate task, and measure each mounted slice.
-    const start = requestAnimationFrame(() => {
+    markTranscript("stage-enqueued");
+    return nextViewportSlice(() => {
       stageBudget.current = initialWorkBudget;
       sliceStart.current = performance.now();
+      markTranscript("stage-start");
       setStaging({
         key: ++id.current,
         segment,
@@ -218,7 +218,6 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
         range: initialRange(segment, destination),
       });
     });
-    return () => cancelAnimationFrame(start);
   }, [committed, segment, staging, target, visible]);
 
   useLayoutEffect(() => {
@@ -243,11 +242,12 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       destination.index >= 0 &&
       (destination.index < range.start || destination.index >= range.end)
     ) {
-      stageFrame.current = requestAnimationFrame(() => {
+      markTranscript("stage-grow-enqueued");
+      return nextViewportSlice(() => {
         sliceStart.current = performance.now();
+        markTranscript("stage-grow-start");
         setStaging({ ...staging, destination, range: initialRange(proposed, destination) });
       });
-      return () => cancelAnimationFrame(stageFrame.current);
     }
     const body = node.firstElementChild;
     if (!body) return;
@@ -255,14 +255,18 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
     const point = row
       ? anchorPoint(row, destination.anchor) - body.getBoundingClientRect().top - destination.offset
       : 0;
+    const contentHeight = body.getBoundingClientRect().height;
+    const viewportHeight = node.clientHeight;
     const need = incompleteViewport(
       range,
       proposed.items.length,
       point,
-      body.getBoundingClientRect().height,
-      node.clientHeight,
+      contentHeight,
+      viewportHeight,
       destination.tail,
     );
+    if (measureProjectedTranscript)
+      markTranscript("stage-measure", { ...range, contentHeight, viewportHeight, need });
     if (need) {
       const elapsed = performance.now() - sliceStart.current;
       // The estimate controls the next slice, not the current one. Keep both the
@@ -276,13 +280,15 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
           ),
         ),
       );
-      stageFrame.current = requestAnimationFrame(() => {
+      markTranscript("stage-grow-enqueued");
+      return nextViewportSlice(() => {
         sliceStart.current = performance.now();
+        markTranscript("stage-grow-start");
         const next = growBlocks(proposed.items, range, need, stageBudget.current);
         setStaging({ ...staging, range: next });
       });
-      return () => cancelAnimationFrame(stageFrame.current);
     }
+    markTranscript("stage-promote");
     restoreFocus.current = scroll ? focusPoint(scroll) : null;
     setCommitted({ ...staging, destination });
     setStaging(null);
@@ -678,6 +684,13 @@ export function ProjectedTranscript(props: ProjectedTranscriptProps) {
       </div>
     </>
   );
+}
+
+// Hidden mounting has no paint dependency. Yield to input between measured slices,
+// but don't spend an animation frame waiting to do work that cannot be seen yet.
+function nextViewportSlice(work: () => void): () => void {
+  const task = setTimeout(work, 0);
+  return () => clearTimeout(task);
 }
 
 function initialRange(segment: Segment, destination: Destination): BlockRange {

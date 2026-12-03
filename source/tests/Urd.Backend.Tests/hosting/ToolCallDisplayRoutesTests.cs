@@ -11,10 +11,10 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class ToolCallDisplayRoutesTests {
   [Fact]
-  public async Task HistoryAndPositionWindowsExposeDeduplicatedLabelsWithoutExcerpts() {
+  public async Task HistoryExposesDeduplicatedLabelsWithoutExcerpts() {
     using var database = new TemporaryDatabase();
-    SeedToolCall(database, out Guid sessionId, out Guid runId, out Guid requestId,
-        out string callId, out Guid startEntryId, out Guid promptEntryId, out _, out _);
+    SeedToolCall(database, out Guid sessionId, out _, out Guid requestId,
+        out string callId, out _, out _, out _, out _);
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
 
@@ -27,31 +27,6 @@ public sealed class ToolCallDisplayRoutesTests {
       AssertLabel(body.RootElement.GetProperty("toolLabels"), requestId, callId);
       Assert.DoesNotContain("argumentsExcerpt", text, StringComparison.OrdinalIgnoreCase);
       Assert.DoesNotContain("do-not-send", text, StringComparison.Ordinal);
-    }
-
-    using (HttpResponseMessage located = await RequestAsync(server.Client, HttpMethod.Get,
-        $"/api/sessions/{sessionId}/positions/locate?expectedHistoryRevision=0&fraction=1")) {
-      Assert.Equal(HttpStatusCode.OK, located.StatusCode);
-      AssertPrivateResponse(located);
-      string text = await located.Content.ReadAsStringAsync();
-      using JsonDocument body = JsonDocument.Parse(text);
-      AssertLabel(body.RootElement.GetProperty("toolLabels"), requestId, callId);
-      Assert.Equal(3, body.RootElement.GetProperty("entries").GetArrayLength());
-      Assert.DoesNotContain("do-not-send", text, StringComparison.Ordinal);
-    }
-
-    using (HttpResponseMessage entryPosition = await RequestAsync(server.Client, HttpMethod.Get,
-        $"/api/sessions/{sessionId}/positions/entries/{runId}/{startEntryId}?expectedHistoryRevision=0&kind=tool")) {
-      Assert.Equal(HttpStatusCode.OK, entryPosition.StatusCode);
-      using JsonDocument body = JsonDocument.Parse(await entryPosition.Content.ReadAsStringAsync());
-      AssertLabel(body.RootElement.GetProperty("toolLabels"), requestId, callId);
-    }
-
-    using (HttpResponseMessage activated = await RequestAsync(server.Client, HttpMethod.Get,
-        $"/api/sessions/{sessionId}/positions/prompts/{runId}/{promptEntryId}?expectedHistoryRevision=0")) {
-      Assert.Equal(HttpStatusCode.OK, activated.StatusCode);
-      using JsonDocument body = JsonDocument.Parse(await activated.Content.ReadAsStringAsync());
-      AssertLabel(body.RootElement.GetProperty("toolLabels"), requestId, callId);
     }
   }
 

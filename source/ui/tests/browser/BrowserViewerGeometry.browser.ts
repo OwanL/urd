@@ -275,8 +275,8 @@ void test("dragging a docked header undocks with the previous floating size", as
     close(undocked.width, floating.width, "floating width during drag");
     close(undocked.height, floating.height, "floating height during drag");
     await page.mouse.up();
-    await page.getByLabel("Window layout").selectOption("maximized");
-    await page.getByLabel("Window layout").selectOption("floating");
+    await page.getByRole("button", { name: "Maximize viewer" }).click();
+    await page.getByRole("button", { name: "Restore viewer" }).click();
     sameRect(await rect(page, ".browser-viewer-panel"), undocked);
   } finally {
     await page.close();
@@ -289,7 +289,7 @@ void test("pulling a full-width maximized viewer away leaves a visible gap durin
     const workspace = await rect(page, ".chat-view");
     const floating = await rect(page, ".browser-viewer-panel");
     close(floating.width, workspace.width, "initial floating width");
-    await page.getByLabel("Window layout").selectOption("maximized");
+    await page.getByRole("button", { name: "Maximize viewer" }).click();
     const grip = await rect(page, ".browser-viewer-grip");
     const startX = grip.x + grip.width / 2;
     const startY = grip.y + grip.height / 2;
@@ -322,7 +322,7 @@ void test("pulling a full-width maximized viewer away leaves a visible gap durin
 void test("a short pull from a docked top edge does not immediately snap back", async () => {
   const page = await openViewer();
   try {
-    await page.getByLabel("Window layout").selectOption("top");
+    await snap(page, "top");
     const grip = await rect(page, ".browser-viewer-grip");
     const x = grip.x + grip.width / 2;
     const y = grip.y + grip.height / 2;
@@ -397,20 +397,20 @@ void test("floating panel stays within the workspace when the viewport shrinks",
     await assertCanvasFits(page);
     await assertChatContentsFit(page);
     const floating = await rect(page, ".browser-viewer-panel");
-    await page.getByLabel("Window layout").selectOption("maximized");
+    await page.getByRole("button", { name: "Maximize viewer" }).click();
     await mode(page, "maximized");
     await assertCanvasFits(page);
-    await page.getByLabel("Window layout").selectOption("floating");
+    await page.getByRole("button", { name: "Restore viewer" }).click();
     await mode(page, "floating");
     sameRect(await rect(page, ".browser-viewer-panel"), floating);
     await assertCanvasFits(page);
     await assertChatContentsFit(page);
     await page.setViewportSize({ width: 1200, height: 800 });
     await drag(page, ".browser-viewer-grip", 1000, 650);
-    await page.getByLabel("Window layout").selectOption("maximized");
+    await page.getByRole("button", { name: "Maximize viewer" }).click();
     await mode(page, "maximized");
     await page.setViewportSize({ width: 360, height: 600 });
-    await page.getByLabel("Window layout").selectOption("floating");
+    await page.getByRole("button", { name: "Restore viewer" }).click();
     await mode(page, "floating");
     const restored = await rect(page, ".browser-viewer-panel");
     const workspace = await rect(page, ".chat-view");
@@ -425,16 +425,20 @@ void test("floating panel stays within the workspace when the viewport shrinks",
   }
 });
 
-void test("minimize removes the panel and reopening restores its floating rectangle", async () => {
+void test("maximize corner hit and minimize restore the floating rectangle", async () => {
   const page = await openViewer();
   try {
     const before = await rect(page, ".browser-viewer-panel");
-    const minimize = page.getByRole("button", { name: "Minimize viewer" });
-    const bounds = (await minimize.boundingBox())!;
-    // This point also falls inside the north-east corner's expanded grab area.
+    const maximize = page.getByRole("button", { name: "Maximize viewer" });
+    const bounds = (await maximize.boundingBox())!;
+    // The rightmost control overlaps the north-east corner's expanded grab area.
     await page.mouse.click(bounds.x + bounds.width - 2, bounds.y + 2);
+    await mode(page, "maximized");
+    await page.getByRole("button", { name: "Minimize viewer" }).click();
     await page.locator(".browser-viewer-panel").waitFor({ state: "detached" });
     await page.getByRole("button", { name: "Join browser" }).click();
+    await mode(page, "maximized");
+    await page.getByRole("button", { name: "Restore viewer" }).click();
     await mode(page, "floating");
     sameRect(await rect(page, ".browser-viewer-panel"), before);
   } finally {
@@ -476,36 +480,60 @@ void test("docked split resizes by pointer and keyboard and survives minimize", 
 void test("frame fits in narrow docked, maximized and restored layouts", async () => {
   const page = await openViewer(360, 800);
   try {
-    await page.getByLabel("Window layout").selectOption("bottom");
-    await mode(page, "bottom");
+    const floating = await rect(page, ".browser-viewer-panel");
+    await snap(page, "bottom");
     await assertSplit(page, "bottom");
-    const docked = await rect(page, ".browser-viewer-panel");
     await assertCanvasFits(page);
-    await page.getByLabel("Window layout").selectOption("maximized");
+    await page.getByRole("button", { name: "Maximize viewer" }).click();
     await mode(page, "maximized");
     sameRect(await rect(page, ".browser-viewer-panel"), await rect(page, ".chat-view"));
     await assertCanvasFits(page);
-    await page.getByLabel("Window layout").selectOption("bottom");
-    await mode(page, "bottom");
-    sameRect(await rect(page, ".browser-viewer-panel"), docked);
+    await page.getByRole("button", { name: "Restore viewer" }).click();
+    await mode(page, "floating");
+    const restored = await rect(page, ".browser-viewer-panel");
+    close(restored.width, floating.width, "restored floating width");
+    close(restored.height, floating.height, "restored floating height");
+    const workspace = await rect(page, ".chat-view");
+    assert.ok(
+      restored.x >= workspace.x && restored.y >= workspace.y,
+      "restored panel stays in workspace",
+    );
+    assert.ok(
+      restored.x + restored.width <= workspace.x + workspace.width + 1 &&
+        restored.y + restored.height <= workspace.y + workspace.height + 1,
+      "restored panel fits workspace",
+    );
     await assertCanvasFits(page);
-    await assertSplit(page, "bottom");
+    await assertChatContentsFit(page);
   } finally {
     await page.close();
   }
 });
 
-void test("keyboard layout control changes layout without a pointer gesture", async () => {
+void test("viewer header has ordered minimize and maximize buttons with keyboard restore", async () => {
   const page = await openViewer();
   try {
-    const layout = page.getByLabel("Window layout");
-    await layout.focus();
-    await page.keyboard.press("Home");
-    // Select by typing the native option label, as a keyboard user can.
-    await page.keyboard.type("right");
+    const header = page.locator(".browser-viewer-header");
+    const maximize = page.getByRole("button", { name: "Maximize viewer" });
+    assert.equal(await header.locator("select").count(), 0);
+    assert.deepEqual(
+      await header
+        .locator("button[aria-label]")
+        .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))),
+      ["Minimize viewer", "Maximize viewer"],
+    );
+    const original = await rect(page, ".browser-viewer-panel");
+    const maximizeIcon = await maximize.locator("svg path").getAttribute("d");
+    await maximize.focus();
     await page.keyboard.press("Enter");
-    await mode(page, "right");
-    await assertSplit(page, "right");
+    await mode(page, "maximized");
+    const restore = page.getByRole("button", { name: "Restore viewer" });
+    assert.equal(await restore.evaluate((button) => button === document.activeElement), true);
+    assert.notEqual(await restore.locator("svg path").getAttribute("d"), maximizeIcon);
+    await restore.press("Space");
+    await mode(page, "floating");
+    assert.equal(await maximize.evaluate((button) => button === document.activeElement), true);
+    sameRect(await rect(page, ".browser-viewer-panel"), original);
   } finally {
     await page.close();
   }

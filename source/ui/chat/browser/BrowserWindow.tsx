@@ -1,15 +1,9 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 import { Tooltip } from "../../controls/Tooltip.tsx";
-import { BrowserIcon } from "./BrowserIcon.tsx";
 import { BrowserIconButton } from "./BrowserIconButton.tsx";
 import { pageTitle, type BrowserPage } from "./BrowserPage.ts";
-import {
-  dividerEdge,
-  useBrowserWindow,
-  type BrowserWindowMode,
-  type ResizeEdge,
-} from "./useBrowserWindow.ts";
+import { dividerEdge, useBrowserWindow, type ResizeEdge } from "./useBrowserWindow.ts";
 
 interface BrowserWindowProps {
   id: string;
@@ -26,14 +20,6 @@ interface BrowserWindowProps {
 }
 
 const edges: ResizeEdge[] = ["n", "e", "s", "w", "ne", "se", "sw", "nw"];
-const placements: Record<BrowserWindowMode, string> = {
-  floating: "Floating",
-  left: "Left half",
-  right: "Right half",
-  top: "Top half",
-  bottom: "Bottom half",
-  maximized: "Maximized",
-};
 
 export function BrowserWindow({
   id,
@@ -149,21 +135,12 @@ export function BrowserWindow({
           )}
           {savedLoginControl}
           {bitwardenControl}
-          <label class="browser-layout-control" title="Window layout">
-            <BrowserIcon name="layout" />
-            <select
-              aria-label="Window layout"
-              value={mode}
-              onChange={(event) => place(event.currentTarget.value as BrowserWindowMode)}
-            >
-              {Object.entries(placements).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
           <BrowserIconButton icon="minimize" label="Minimize viewer" onClick={onMinimize} />
+          <BrowserIconButton
+            icon={mode === "maximized" ? "restore" : "maximize"}
+            label={mode === "maximized" ? "Restore viewer" : "Maximize viewer"}
+            onClick={() => place(mode === "maximized" ? "floating" : "maximized")}
+          />
         </header>
         <div
           class="browser-viewer-body"

@@ -54,7 +54,9 @@ Its tab strip lists the chat's and its helpers' pages.
   the chat (with a draggable divider), float (the default), maximize to fill the chat, or minimize
   back to the composer. Floating keeps the chat and question cards usable; docked never
   covers them. Rejected: inline in the transcript (scrolls away) and overlay-only (hides the
-  question being answered).
+  question being answered). The top-right window controls are Minimize, then Maximize/Restore.
+  Restore returns to the last floating size and position; docking uses header drag-to-edge snapping,
+  without a layout menu.
 - Each chat has its own window. Switching chat tabs hides it, and each chat remembers whether its
   window was open, docked, floating or maximized, plus its size and position.
 - The live page follows the aspect ratio of the viewer's content area. Small viewers show a

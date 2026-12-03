@@ -23,9 +23,11 @@ public sealed class SessionWorkingTimerTests {
     Assert.Equal(1, prior.SnapshotVersion);
     Assert.Equal(1, prior.StructureVersion);
 
+    Assert.Equal(new long[] { 0, 1 }, tab.Select(change => change.QuestionsVersion));
+    SessionChange[] tabBeforeHint = [.. tab];
     notifications.PublishSnapshotHint();
 
-    Assert.Single(tab);
+    Assert.Equal(tabBeforeHint, tab);
     SessionChange hint = watched[^1];
     Assert.Equal(prior with { Version = prior.Version + 1, SnapshotVersion = prior.Version + 1 }, hint);
     notifications.Publish("running", null, false, questionsChanged: false, appended, transcriptRemoved: false, []);

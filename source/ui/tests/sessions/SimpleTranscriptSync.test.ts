@@ -125,6 +125,42 @@ void test("v4 repeated fold changes supersede a pending watch of the same anchor
   }
 });
 
+void test("v4 preserves a detached reading point across revision changes", () => {
+  const { sync, frame, watch } = fixture();
+  const anchor = {
+    kind: "anchor",
+    entry: { entryId: "old", executionId: "turn", kind: "user", historyRevision: 0 },
+    utf8Offset: 0,
+  } as const;
+  try {
+    sync.select("chat", null);
+    sync.setPosition("chat", { followsLatest: false, target: anchor, viewportOffset: 24 });
+    sync.select("chat", "stream");
+    assert.deepEqual(watch().target, anchor);
+    sync.receive(
+      "transcriptReset",
+      { ...frame(1), reason: "targetUnavailable", historyRevision: 1 },
+      100,
+    );
+    const revisedAnchor = { ...anchor, entry: { ...anchor.entry, historyRevision: 1 } };
+    assert.deepEqual(watch().target, revisedAnchor);
+    assert.deepEqual(sync.read("chat").position, {
+      followsLatest: false,
+      target: revisedAnchor,
+      viewportOffset: 24,
+    });
+    sync.receive(
+      "transcriptReset",
+      { ...frame(1), reason: "targetUnavailable", historyRevision: 1 },
+      100,
+    );
+    assert.deepEqual(watch().target, { kind: "fraction", fraction: 1 });
+    assert.equal(sync.read("chat").position.followsLatest, false);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 void test("v4 multipart frames are atomic and duplicate batches cannot advance placement", () => {
   const { sync, frame, apply } = fixture();
   try {

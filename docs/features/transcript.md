@@ -24,6 +24,38 @@ return to the default Markdown workspace. Both previews use the same durable his
 render caches are disposable and reading position is local to the browser tab. Neither
 preview has passed desktop acceptance or replaced the default.
 
+### Simplified desktop pilot
+
+On a synthetic 24,000-entry transcript, the v4 pilot reached both visible markers in all
+120 cold trials. These are loopback measurements on Windows with a 1280×800 headless
+Chromium viewport (656 px for the transcript), 20 trials per cell. The interval is from
+the tab click to the first frame sample with both markers visible. Browser CPU throttling
+does not throttle the server. Startup, page navigation and first-ever huge formatting
+are separate.
+
+| Browser CPU / derived cache | Baseline p95 (ms) | Pilot p50 / p95 / max (ms) | Pilot trials with a task over 50 ms |
+| --- | ---: | ---: | ---: |
+| 1× / valid disk | 86.9 | 56.3 / 57.7 / 71.9 | 0/20 |
+| 1× / ordinary miss | 147.4 | 71.6 / 73.7 / 76.6 | 0/20 |
+| 4× / valid disk | 362.3 | 155.3 / 176.0 / 177.2 | 0/20 |
+| 4× / ordinary miss | 413.6 | 176.3 / 215.2 / 221.9 | 0/20 |
+| 6× / valid disk | 487.2 | 219.6 / 244.4 / 254.9 | 15/20 |
+| 6× / ordinary miss | 395.7 | 269.4 / 316.9 / 335.3 | 13/20 |
+
+The baseline ran under higher ambient CPU load, so the difference is not a controlled
+speedup estimate. Only 1× met the 100 ms cold p95 target. A separate 6× trace attributed
+64–82 ms tasks to viewport growth, promotion and reveal. While following, commit-to-visible
+upper-bound p95 was 25.4, 40.4 and 61.7 ms at 1×, 4× and 6× (30 correlated markers at each
+rate). The cold and rendering gates remain unmet. This desktop run does not qualify a
+phone or the layer-specific memory budgets.
+
+In separate navigation probes at 1×, 4× and 6×, indexed Jump to latest took 60.7, 115.6
+and 172.6 ms p95. Return to a chat whose transcript DOM was absent took 31.5, 69.4 and
+160.8 ms p95 (20 trials per condition and rate). Server and disk caches could already
+be warm. In a separate wire check the returning watch advertised no block versions and
+the snapshot sent 24 full block bodies. The 33 ms warm-return target also requires
+avoiding unchanged block-body downloads; the 1× latency alone does not qualify it.
+
 ## Current composition
 
 The normal application mounts the Markdown workspace and composes the backend Markdown

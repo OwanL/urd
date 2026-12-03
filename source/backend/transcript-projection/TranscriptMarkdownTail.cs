@@ -146,13 +146,14 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     int preserve = Math.Max(0, checkpoint.FirstOrder - originalOrder);
     forced.RemoveRange(preserve, forced.Count - preserve);
     paragraph = null;
-    if (needsRepair) return (null, replacing, repair);
+    if (needsRepair) return (ReparseQuotes(input, checkpoint, sourceOffset, cancellation), replacing, repair);
 
     // The previously published shape was provisional, e.g. `=` became `=x`.
     // Recreate the same cuts from their original source anchor.
     string restoredSource = input;
-    input = CutParagraph(input, forced, ref formattedBytes, cancellation);
-    if (paragraph is not { } restored) return (null, replacing, null);
+    input = CutParagraph(input, forced, ref formattedBytes, cancellation, checkpoint.InheritedQuotes);
+    if (paragraph is not { } restored)
+      return (ReparseQuotes(input, checkpoint, sourceOffset, cancellation), replacing, null);
     var restoredData = restored.ParseResumed(input, localImages, cancellation);
     formattedBytes += restored.Prefix.Length;
     if (!restored.NeedsRepair(input, restoredData))
@@ -164,23 +165,32 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     firstOrder = checkpoint.FirstOrder;
     forced.RemoveRange(preserve, forced.Count - preserve);
     paragraph = null;
-    return (null, replacing, repair);
+    return (ReparseQuotes(input, checkpoint, sourceOffset, cancellation), replacing, repair);
   }
 
-  string CutParagraph(string input, List<TranscriptMarkdownBlock> forced, ref long formattedBytes, CancellationToken cancellation) {
-    if (fence is not null || table is not null || container is not null || html is not null) return input;
+  MarkdownRenderData? ReparseQuotes(string input, TranscriptMarkdownParagraphCheckpoint checkpoint,
+      int offset, CancellationToken cancellation) => checkpoint.InheritedQuotes is not { } origins ? null
+      : TranscriptMarkdownParagraphCheckpoint.RestoreQuotes(MarkdownParser.ParseProjection(input, localImages, cancellation), origins, offset);
+
+  string CutParagraph(string input, List<TranscriptMarkdownBlock> forced, ref long formattedBytes,
+      CancellationToken cancellation, int[]? inheritedQuotes = null) {
+    inheritedQuotes ??= container?.QuoteOrigins();
+    if (fence is not null || table is not null || (container is not null && inheritedQuotes is null) || html is not null)
+      return input;
     int consumed = 0, at = 0;
     var candidate = paragraph;
+    var candidateQuotes = inheritedQuotes;
     for (var boundary = TranscriptMarkdownParagraphCheckpoint.FindBoundary(input, at); boundary.Chars > 0;
         boundary = TranscriptMarkdownParagraphCheckpoint.FindBoundary(input, at)) {
       var (chars, bytes, probe) = boundary;
       var prefixBytes = Utf8.GetByteCount(input.AsSpan(consumed, at - consumed));
       formattedBytes += Utf8.GetByteCount(input.AsSpan(at, probe)) + (long)(candidate?.Prefix.Length ?? 0);
       var fragment = TranscriptMarkdownParagraphCheckpoint.ParseFragment(input, at, chars, probe,
-          candidate, sourceOffset + prefixBytes, firstOrder, localImages, cancellation);
-      if (fragment.FollowingStart > 0 && at == consumed) {
-        at += fragment.FollowingStart;
+          candidate, candidateQuotes, sourceOffset + prefixBytes, firstOrder, localImages, cancellation);
+      if (fragment.Following.Start > 0 && at == consumed) {
+        at += fragment.Following.Start;
         candidate = null;
+        candidateQuotes = fragment.Following.Quotes;
         continue;
       }
       if (fragment.Data is not { } data || fragment.Checkpoint is not { } checkpoint) break;
@@ -188,7 +198,9 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
         var before = input[consumed..at];
         var preceding = paragraph is { } previous
             ? previous.RemovePrefix(previous.ParseResumed(before, localImages, cancellation), sourceOffset)
-            : MarkdownParser.ParseProjection(before, localImages, cancellation);
+            : TranscriptMarkdownParagraphCheckpoint.RestoreQuotes(
+                MarkdownParser.ParseProjection(before, localImages, cancellation), inheritedQuotes, sourceOffset);
+        preceding = TranscriptMarkdownParagraphCheckpoint.KeepQuotesOpen(preceding, candidateQuotes, sourceOffset);
         AddForced(forced, preceding, cancellation);
         sourceOffset += prefixBytes;
         formattedBytes += prefixBytes + (long)(paragraph?.Prefix.Length ?? 0);
@@ -197,6 +209,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
       formattedBytes += bytes + (long)(candidate?.Prefix.Length ?? 0);
       AddForced(forced, data, cancellation);
       paragraph = candidate = checkpoint.Advance(input.AsSpan(at, chars));
+      container = null;
       sourceOffset += bytes;
       consumed = at += chars;
     }

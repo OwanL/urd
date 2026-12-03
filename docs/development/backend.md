@@ -88,9 +88,11 @@ separate range-delta wire operation.
 
 A supported giant root or quoted paragraph cuts at a word boundary in an 8 KiB
 UTF-8 source budget, with fixed source lookahead. A single long word can cut at a
-Unicode scalar. Each fragment preserves its original paragraph and quote origins and
-starts a new packing group. Only inline syntax spanning a forced cut may render
-differently. Setext and GFM can still reinterpret the open paragraph. A late flip
+Unicode scalar. Each fragment keeps the original paragraph and quote origins and starts
+a new packing group. After an explicit quoted blank, a later giant paragraph gets its
+own source budget without reopening the earlier quote. An existing quote-only checkpoint
+can also resume into a giant paragraph. Only inline syntax spanning a forced cut may
+render differently. Setext and GFM can still reinterpret the open paragraph. A late flip
 rereads its committed source, revises the affected suffix and frontier together,
 and updates only the unpublished cache manifest. The mutable tail keeps the suffix,
 not a duplicate of the reread source. Exceptional repair reparses the affected

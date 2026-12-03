@@ -293,6 +293,70 @@ internal sealed class TranscriptCache : IDisposable {
     }
   }
 
+  // Repair only manifest rows. Existing compressed bodies, including suffix packs,
+  // remain immutable. A different block count requires reranking suffix metadata.
+  internal bool ApplyReferenceRepairs(TranscriptCacheToken token, IReadOnlyList<TranscriptMarkdownReferenceRepair> repairs) {
+    lock (gate) {
+      using var transaction = connection.BeginTransaction();
+      using var valid = Command(transaction, """
+        SELECT generation FROM sources WHERE session=$s AND entry=$e AND identity=$i AND complete=0
+        """, token.Source);
+      if (valid.ExecuteScalar() is not long generation || generation != token.Generation) return false;
+      using var overlap = Command(transaction, """
+        SELECT end_order FROM list_layouts WHERE session=$s AND entry=$e AND first_order < $end
+        ORDER BY first_order DESC LIMIT 1
+        """, token.Source);
+      var overlapEnd = overlap.Parameters.Add("$end", SqliteType.Integer);
+      using var packs = Command(transaction, """
+        SELECT DISTINCT pack FROM blocks WHERE session=$s AND entry=$e AND ordinal >= $first AND ordinal < $end
+        """, token.Source);
+      var packsFirst = packs.Parameters.Add("$first", SqliteType.Integer);
+      var packsEnd = packs.Parameters.Add("$end", SqliteType.Integer);
+      using var delete = Command(transaction, """
+        DELETE FROM blocks WHERE session=$s AND entry=$e AND ordinal >= $first AND ordinal < $end
+        """, token.Source);
+      var deleteFirst = delete.Parameters.Add("$first", SqliteType.Integer);
+      var deleteEnd = delete.Parameters.Add("$end", SqliteType.Integer);
+      using var shift = Command(transaction, """
+        UPDATE blocks SET ordinal=ordinal+$delta WHERE session=$s AND entry=$e AND ordinal >= $end;
+        UPDATE list_layouts SET first_order=first_order+$delta,end_order=end_order+$delta
+          WHERE session=$s AND entry=$e AND first_order >= $end;
+        """, token.Source);
+      var shiftEnd = shift.Parameters.Add("$end", SqliteType.Integer);
+      var shiftDelta = shift.Parameters.Add("$delta", SqliteType.Integer);
+      var affectedPacks = new HashSet<long>();
+      foreach (var repair in repairs) {
+        int end = checked(repair.FirstOrder + repair.OldCount);
+        // Open-list overlays should not intersect independently repaired roots.
+        // Refuse ambiguous overlays rather than authorize a wrong layout.
+        overlapEnd.Value = end;
+        if (overlap.ExecuteScalar() is long layoutEnd && layoutEnd > repair.FirstOrder) return false;
+        packsFirst.Value = deleteFirst.Value = repair.FirstOrder;
+        packsEnd.Value = deleteEnd.Value = end;
+        using (var reader = packs.ExecuteReader()) {
+          while (reader.Read()) affectedPacks.Add(reader.GetInt64(0));
+        }
+        if (delete.ExecuteNonQuery() != repair.OldCount) return false;
+        int delta = repair.Blocks.Count - repair.OldCount;
+        if (delta != 0) {
+          shiftEnd.Value = end;
+          shiftDelta.Value = delta;
+          shift.ExecuteNonQuery();
+        }
+      }
+      using var clean = Command(transaction, """
+        DELETE FROM packs WHERE id=$pack AND NOT EXISTS (SELECT 1 FROM blocks WHERE pack=$pack)
+        """);
+      var packId = clean.Parameters.Add("$pack", SqliteType.Integer);
+      foreach (long id in affectedPacks) {
+        packId.Value = id;
+        clean.ExecuteNonQuery();
+      }
+      transaction.Commit();
+      return true;
+    }
+  }
+
   // Changes are accumulated by construct origin; records remain immutable.
   internal bool Apply(TranscriptCacheToken token, TranscriptMarkdownListLayout layout) {
     if (layout.SourceStart < 0 || layout.FirstOrder < 0 || layout.EndOrder <= layout.FirstOrder)

@@ -11,12 +11,15 @@ internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, Transcri
       ? new() { [prior.Start] = prior.Count } : [];
   readonly HashSet<int> publishedValues = [];
   int order = firstOrder;
+  int? referenceRoot;
 
   internal IEnumerable<TranscriptMarkdownBlock> Slice() {
     foreach (var top in Children(0)) {
-      var compound = top == data.SeparateRoot || Compound(data.Contexts[top].Kind);
+      bool isReferenceRoot = data.ReferencePackingRoots?.Contains(top) == true;
+      var compound = isReferenceRoot || top == data.SeparateRoot || Compound(data.Contexts[top].Kind);
       if (compound && layout.HasRecords)
         foreach (var block in Flush()) yield return block;
+      referenceRoot = isReferenceRoot ? checked(sourceOffset + data.Contexts[top].Source.Start) : null;
       foreach (var unit in PreferredUnits(top))
         foreach (var block in AddUnit(unit)) yield return block;
       if (compound && layout.HasRecords)
@@ -138,7 +141,7 @@ internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, Transcri
     anchorOccurrences[source.Start] = occurrence + 1;
     var id = $"{identity.EntryId:N}:md:{source.Start:x8}:{occurrence:x8}";
     return new(id, TranscriptMarkdownFormatter.RepresentationVersion,
-        identity, checked(order++), kind, source, "", geometry, contexts, text, values);
+        identity, checked(order++), kind, source, "", geometry, contexts, text, values) { ReferenceRoot = referenceRoot };
   }
 
   public void Dispose() => layout.Dispose();

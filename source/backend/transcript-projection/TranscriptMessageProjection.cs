@@ -182,10 +182,19 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     }
     content.ValidateSourceExtent(extent);
     publication?.Complete();
+    if (window.HasReferenceGap) {
+      if (token is not null && ReadSettled(token.Source, identity, anchor, limit) is { } cached) return cached;
+      var rebuilt = TranscriptMarkdownFormatter.ReadWholeWindow(TranscriptSourceAppend.ReadWhole(content, extent, cancellation),
+          identity, Offset(anchor), limit, localImages, cancellation);
+      content.ValidateSourceExtent(extent);
+      return new(rebuilt.Blocks.Select(TranscriptMessageBlock.Encode).ToArray(), rebuilt.HasBefore, rebuilt.HasAfter);
+    }
     return window.Finish();
 
     void BeginRevision(TranscriptMarkdownTailRevision revision) {
-      window.BeginRevision(revision);
+      window.BeginRevision(revision, TranscriptMessageBlock.Encode);
+      if (revision.ReferenceRepairs is { } repairs)
+        publication?.ApplyReferenceRepairs(repairs);
       if (revision.ReplacingSettledFrom is int firstOrder) publication?.ReplaceSuffix(firstOrder);
     }
 
@@ -220,10 +229,12 @@ internal sealed class TranscriptMessageProjection : IDisposable {
       IReadOnlyList<TranscriptMarkdownListLayout> layouts, TranscriptMarkdownIdentity identity) => records.Select(record => {
         TranscriptMarkdownBlock block = TranscriptMarkdownFormatter.Decode(record.Body);
         if (block.Id != record.BlockId || block.Identity != identity || block.ContentStamp != record.ContentStamp
-            || block.Order != record.Order || block.Source.Start != record.SourceStart || block.Source.End != record.SourceEnd
+            || block.Source.Start != record.SourceStart || block.Source.End != record.SourceEnd
             || record.Anchorable != (block.Kind == TranscriptMarkdownBlockKind.Markdown))
           throw new InvalidDataException("A cached transcript block does not match its manifest.");
-        var projected = new TranscriptMessageBlock(block, record.Body.Length);
+        // Packs retain their immutable bodies when a preceding reference root
+        // changes size. The generation-fenced manifest supplies current rank.
+        var projected = new TranscriptMessageBlock(block, record.Body.Length).Rerank(record.Order);
         foreach (var layout in layouts)
           projected = projected.Apply(layout);
         return projected;

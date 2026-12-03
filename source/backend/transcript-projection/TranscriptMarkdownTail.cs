@@ -8,6 +8,7 @@ namespace Urd.Core.TranscriptProjection;
 internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity, bool localImages = true,
     bool stamp = true) {
   static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+  readonly TranscriptMarkdownReferences references = new(identity, localImages, stamp);
   string source = "";
   int sourceOffset;
   int firstOrder;
@@ -42,6 +43,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     int originalOffset = sourceOffset;
     int originalOrder = firstOrder;
     long formattedBytes = 0;
+    using var definitions = references.BeginParse();
     var forced = new List<TranscriptMarkdownBlock>();
     var input = paragraph is { Replaying: true } ? original : CutParagraph(original, forced, ref formattedBytes, cancellation);
     var (resumed, replacing, repair) = PrepareParagraph(ref input, original, originalOffset, originalOrder,
@@ -53,16 +55,29 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
         ?? html?.Parse(input, sourceOffset, extent, localImages, cancellation)
         ?? MarkdownParser.ParseProjection(input, localImages, cancellation);
     var dataOffset = syntheticBytes == 0 ? sourceOffset : 0;
+    var referenceRepairs = readRange is null ? null : references.Observe(data.References, readRange, ref formattedBytes, cancellation);
+    int reflow = referenceRepairs?.Sum(item => item.Delta) ?? 0;
+    if (reflow != 0) {
+      ShiftSettledOrders(forced, reflow);
+      replacing += reflow;
+      if (repair is { } held)
+        repair = held with { Checkpoint = held.Checkpoint with { FirstOrder = checked(held.Checkpoint.FirstOrder + reflow) } };
+    }
     var layout = ObserveListLayout(data, dataOffset);
     var blocks = Slice(data, dataOffset, firstOrder, cancellation).ToArray();
     formattedBytes += extent - sourceOffset + (long)syntheticBytes;
     var count = complete ? blocks.Length : 0;
     var retained = complete ? "" : input;
     if (!complete) {
-      var barrier = TranscriptMarkdownReferenceGate.FindBarrier(input, data, syntheticBytes == 0 ? 0 : sourceOffset);
+      bool tracksReferences = readRange is not null && syntheticBytes == 0 && paragraph is null && repair is null;
+      int barrierOffset = syntheticBytes == 0 ? 0 : sourceOffset;
+      var barrier = tracksReferences ? TranscriptMarkdownReferences.FindBarrier(input, data)
+          : TranscriptMarkdownReferenceGate.FindBarrier(input, data, barrierOffset);
       var cut = FindCut(input, data, dataOffset, blocks, barrier);
-      if (cut.Count > 0) {
+      int throughBytes = Utf8.GetByteCount(input.AsSpan(0, cut.Chars));
+      if (cut.Count > 0 && (!tracksReferences || TranscriptMarkdownReferences.CanCommit(data, throughBytes))) {
         count = cut.Count;
+        if (tracksReferences) references.Commit(data, sourceOffset, throughBytes, blocks.AsSpan(0, count));
         retained = input[cut.Chars..];
         (fence, table, container, html) = (cut.Fence, cut.Table, cut.Container, cut.Html);
         paragraph = null;
@@ -83,9 +98,18 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     var settled = forced.Count == 0 ? blocks[..count] : [.. forced, .. blocks.AsSpan(0, count)];
     return new(++revision, extent, complete, settled, blocks[count..],
       new(addedBytes, formattedBytes, retainedBytes), layout,
-      complete ? null : paragraph?.FirstOrder ?? openList?.FirstOrder, replacing,
-      complete ? null : paragraph?.FirstOrder);
+      complete ? null : Earlier(paragraph?.FirstOrder ?? openList?.FirstOrder, references.FirstProvisionalOrder), replacing,
+      complete ? null : paragraph?.FirstOrder, referenceRepairs);
   }
+
+  void ShiftSettledOrders(List<TranscriptMarkdownBlock> forced, int delta) {
+    firstOrder = checked(firstOrder + delta);
+    if (paragraph is { } prose) paragraph = prose with { FirstOrder = checked(prose.FirstOrder + delta) };
+    if (openList is { } list) openList = list with { FirstOrder = checked(list.FirstOrder + delta) };
+    for (int i = 0; i < forced.Count; i++) forced[i] = forced[i] with { Order = checked(forced[i].Order + delta) };
+  }
+
+  static int? Earlier(int? first, int? second) => first is int a && second is int b ? Math.Min(a, b) : first ?? second;
 
   (MarkdownRenderData? Data, int? Replacing, ParagraphRepair? Repair) PrepareParagraph(ref string input, string original,
       int originalOffset, int originalOrder, int extent, List<TranscriptMarkdownBlock> forced, Func<int, int, string>? readRange,

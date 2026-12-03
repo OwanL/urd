@@ -46,5 +46,7 @@ internal sealed record TranscriptMarkdownBlock(
     TranscriptMarkdownBlockKind Kind, MarkdownSourceRange Source, string ContentStamp,
     TranscriptMarkdownGeometry Geometry, IReadOnlyList<TranscriptMarkdownContext> Contexts,
     IReadOnlyList<TranscriptMarkdownText> Text, IReadOnlyList<TranscriptMarkdownValue> Values) {
+  // Formatter-local origin of a complete, independently packed reference root.
+  internal int? ReferenceRoot { get; init; }
   internal int RecordCount => Contexts.Count + Text.Count + Values.Count;
 }

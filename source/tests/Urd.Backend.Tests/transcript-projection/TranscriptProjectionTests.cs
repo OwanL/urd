@@ -130,6 +130,54 @@ public sealed class TranscriptProjectionTests {
   }
 
   [Fact]
+  public async Task LateReferenceReflowSurvivesReopeningTheProjectionCache() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    const string use = "[jump][ref]\r\n\r\n";
+    string segment = string.Concat(Enumerable.Repeat($"A paragraph {new string('x', 450)} é🌿.\r\n\r\n", 17));
+    const int segments = 30;
+    string definition = $"[REF]: https://example.test/{new string('u', 25 * 1024)}\r\n";
+    var entry = new TranscriptEntryRef(run.ExecutionId, reply, TranscriptEntryKind.Text, 0);
+    var anchor = new TranscriptSourceAnchor(entry, 0);
+    var distant = new TranscriptSourceAnchor(entry, 15 * Encoding.UTF8.GetByteCount(segment));
+    var markdown = use + string.Concat(Enumerable.Repeat(segment, segments)) + definition;
+    TranscriptMarkdownBlock[] finished;
+
+    await using (var projection = store.OpenTranscriptProjection()) {
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, use, false)));
+      for (int i = 1; i <= segments; i++)
+        Assert.True(store.LlmResponses.Append(run, new(request, reply, i, segment, false)));
+      Assert.NotEmpty(Blocks(await projection.ReadAsync(session, 0)));
+      const int firstDefinitionBytes = 14 * 1024;
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, segments + 1, definition[..firstDefinitionBytes], false)));
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, segments + 2, definition[firstDefinitionBytes..], true)));
+      finished = Blocks(await projection.ReadAsync(session, 0));
+      Assert.NotEmpty(finished);
+      await WaitForCacheAsync(database.Path, reply, TimeSpan.FromSeconds(10));
+    }
+
+    var oracle = TranscriptMarkdownFormatter.Format(markdown, finished[0].Identity).ToArray();
+    Assert.Equal(oracle.TakeLast(finished.Length).Select(TranscriptMarkdownFormatter.Encode),
+        finished.Select(TranscriptMarkdownFormatter.Encode));
+    await using var reopened = store.OpenTranscriptProjection((id, _, _) => {
+      if (id == reply) throw new InvalidOperationException("Expected a complete repaired cache generation.");
+    });
+    var head = Blocks(await reopened.ReadAsync(session, 0, anchor));
+    Assert.Contains(head, block => block.Contexts.Any(ctx => ctx.Kind == MarkdownElementKind.Link));
+    var afterRepair = Blocks(await reopened.ReadAsync(session, 0, distant));
+    Assert.NotEmpty(afterRepair);
+    Assert.All(afterRepair, block => Assert.Equal(TranscriptMarkdownFormatter.Encode(oracle[block.Order]),
+        TranscriptMarkdownFormatter.Encode(block)));
+
+    TranscriptMarkdownBlock[] Blocks(TranscriptBlockWindow window) => window.Blocks.Select(block => block.Markdown)
+        .OfType<TranscriptMarkdownBlock>().Where(block => block.Identity.MessageId == reply).ToArray();
+  }
+
+  [Fact]
   public async Task ARevisedGiantHeadingSurvivesReopeningTheProjectionCache() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);

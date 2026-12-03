@@ -14,6 +14,7 @@ internal sealed class MarkdownParser {
   // Markdig pipelines own parser instances. Isolate them per calling thread so
   // concurrent scheduler lanes never share mutable extension/parser state.
   [ThreadStatic] static MarkdownPipeline? pipeline;
+  [ThreadStatic] static MarkdownPipeline? referencePipeline;
   readonly string source;
   readonly string parserSource;
   readonly bool localImages;
@@ -36,13 +37,22 @@ internal sealed class MarkdownParser {
   internal static MarkdownRenderIndex Parse(string source, bool localImages = true) =>
     Extract(source, ParseDocument(source), localImages);
 
-  internal static MarkdownRenderData ParseProjection(string source, bool localImages, CancellationToken cancellation = default) {
+  internal static MarkdownRenderData ParseProjection(string source, bool localImages, CancellationToken cancellation = default) =>
+      ParseProjection(source, localImages, MarkdownReferenceScope.Current, cancellation);
+
+  internal static MarkdownRenderData ParseProjection(string source, bool localImages,
+      IReadOnlyDictionary<string, MarkdownReferenceDefinition>? priorDefinitions, CancellationToken cancellation) {
     ArgumentNullException.ThrowIfNull(source);
     cancellation.ThrowIfCancellationRequested();
     // Match Markdig's same-length NUL fixup ourselves. Otherwise a NUL in a
     // later block strips exact source mapping from every earlier code/HTML line.
     var parserSource = source.Replace('\0', '\uFFFD');
-    return ExtractData(source, parserSource, ParseDocument(parserSource), localImages, projection: true, cancellation);
+    if (!source.Contains('['))
+      return ExtractData(source, parserSource, ParseDocument(parserSource), localImages, projection: true, cancellation: cancellation);
+    var references = new MarkdownReferenceSyntax(priorDefinitions);
+    referencePipeline ??= MarkdownReferenceSyntax.BuildPipeline();
+    var document = Markdown.Parse(parserSource, referencePipeline, references.CreateContext());
+    return ExtractData(source, parserSource, document, localImages, projection: true, references, cancellation);
   }
 
   internal static IEnumerable<MarkdownImageTarget> ReadImageTargets(string source) =>
@@ -73,13 +83,17 @@ internal sealed class MarkdownParser {
   }
 
   static MarkdownRenderData ExtractData(string source, string parserSource, MarkdownDocument document, bool localImages,
-      bool projection, CancellationToken cancellation = default) {
+      bool projection, MarkdownReferenceSyntax? references = null, CancellationToken cancellation = default) {
     cancellation.ThrowIfCancellationRequested();
     var parser = new MarkdownParser(source, parserSource, localImages, projection, cancellation);
     var root = parser.AddContext(MarkdownElementKind.Document, -1, new(0, source.Length));
     parser.ParseBlocks(document, root, 0);
     parser.FinishContext(root);
-    return parser.Finish();
+    var data = parser.Finish();
+    return references is null ? data : data with {
+      References = references.Detach(document, parser.sourceMap),
+      ReferencePackingRoots = parser.ReferencePackingRoots(data)
+    };
   }
 
   void ParseBlocks(ContainerBlock blocks, int parent, int depth) {
@@ -414,6 +428,23 @@ internal sealed class MarkdownParser {
     // Empty/padded table cells have no original characters. Their context range
     // is their containing row, not an invented zero-offset exact source location.
     return contexts[parent].Source;
+  }
+
+  HashSet<int> ReferencePackingRoots(MarkdownRenderData data) {
+    const int maximumRootBytes = 4 * 1024;
+    var result = new HashSet<int>();
+    for (var id = contexts[0].FirstChild; id >= 0; id = contexts[id].NextSibling) {
+      var root = contexts[id];
+      var (start, end) = root.Source;
+      if (root.Kind is not (MarkdownElementKind.Paragraph or MarkdownElementKind.Heading)
+          || data.Contexts[id].Source.End - data.Contexts[id].Source.Start > maximumRootBytes
+          || (start > 0 && source[start - 1] is not ('\r' or '\n'))) continue;
+      var syntax = source.AsSpan(start, end - start);
+      // Markdig's pipe extension can change the pre-inline block tree. A
+      // plain leaf has no such dependency, so its original root is replayable.
+      if (syntax.Contains('[') && !syntax.Contains('|')) result.Add(id);
+    }
+    return result;
   }
 
   MarkdownRenderData Finish() {

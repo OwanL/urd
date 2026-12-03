@@ -7,11 +7,14 @@ namespace Urd.Core.TranscriptProjection;
 // unless it can carry definitions and invalidate settled blocks. A narrow set
 // of ranges proved by Markdig cannot introduce either dependency.
 internal static class TranscriptMarkdownReferenceGate {
-  internal static int FindBarrier(string source, MarkdownRenderData data, int sourceOffset = 0) {
+  internal static int FindBarrier(string source, MarkdownRenderData data, int sourceOffset = 0,
+      MarkdownSourceRange[]? coverage = null) {
     var bracket = source.IndexOf('[');
     if (bracket < 0) return source.Length;
     var position = new SourcePosition();
     position.AdvanceToCharacter(source, bracket);
+    int covered = 0;
+    if (!SkipCovered()) return source.Length;
     foreach (var context in data.Contexts) {
       if (context.Kind is not (MarkdownElementKind.Code or MarkdownElementKind.Html or MarkdownElementKind.InlineCode
           or MarkdownElementKind.Link or MarkdownElementKind.Image)) continue;
@@ -34,7 +37,21 @@ internal static class TranscriptMarkdownReferenceGate {
       if (bracket < 0) return source.Length;
       position = range;
       position.AdvanceToCharacter(source, bracket);
+      if (!SkipCovered()) return source.Length;
     }
     return bracket;
+
+    bool SkipCovered() {
+      if (coverage is null) return true;
+      while (covered < coverage.Length && coverage[covered].Start <= position.Bytes) {
+        int end = coverage[covered++].End;
+        if (end <= position.Bytes) continue;
+        position.Advance(source, end);
+        bracket = source.IndexOf('[', position.Chars);
+        if (bracket < 0) return false;
+        position.AdvanceToCharacter(source, bracket);
+      }
+      return true;
+    }
   }
 }

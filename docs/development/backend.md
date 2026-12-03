@@ -99,10 +99,20 @@ a still-provisional range.
 
 If a stored parse cannot keep its unsettled source within 64 KiB, it still falls back
 to the whole-message oracle rather than changing the render. This is a checkpoint attempt
-limit, not a scratch memory limit. References are still held by the conservative
-barrier; they have no reverse dependency index. Paragraphs without provable cuts
-and unsupported nesting can also retain unbounded live source. These paths are not
-qualified against general streaming, transient memory or end-to-end latency budgets.
+limit, not a scratch memory limit. The reference settler indexes Markdig's normalized labels,
+including unresolved ones, for top-level paragraphs and headings that start at a physical line
+boundary, use no pipe syntax, and fit within 4 KiB of source. Completed definitions survive source
+cuts; the first valid definition wins. A definition at the mutable end can change until its syntax
+closes. Refresh affected groups of up to 8 KiB and the frontier together, including any separate
+destination records, without reparsing intervening roots. The cache repairs only an unpublished
+generation. If the number of records changes, the cache also reranks later manifest entries without
+rewriting their immutable bodies.
+
+Reference-dependent roots whose structure cannot be proved (including pipe grammar and
+unbounded open constructs) still use the conservative gate. Paragraphs without provable cuts
+and unsupported nesting can retain unbounded live source. These paths, high-fanout reference
+repair and count-changing manifest reranking are not qualified against general streaming,
+transient memory or end-to-end latency budgets.
 Oversized inline values remain separate bounded records that must resolve before reveal.
 
 ## Prerequisite and commands

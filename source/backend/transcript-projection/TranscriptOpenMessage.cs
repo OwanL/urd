@@ -7,7 +7,7 @@ namespace Urd.Core.TranscriptProjection;
 // One recent live message; keep only its mutable parser state and a viewport-sized settled suffix.
 internal sealed class TranscriptOpenMessage(Guid sessionId, MessageContentExtent extent,
     TranscriptMarkdownIdentity identity, TranscriptCachePublication? publication) {
-  private TranscriptMarkdownTail? tail = new(identity, stamp: false, deferReferenceRebuild: true);
+  private TranscriptMarkdownTail? tail = new(identity, stamp: false, deferUnprovedSettlement: true);
   private readonly MessageWindowBuilder settled = new(null, TranscriptProjectionReader.WindowBlocks);
   private IReadOnlyList<TranscriptMarkdownBlock> frontier = [];
   private bool completeSeen;
@@ -19,10 +19,10 @@ internal sealed class TranscriptOpenMessage(Guid sessionId, MessageContentExtent
 
   internal TranscriptMessagePage Advance(MessageContentReader content, MessageContentExtent source,
       int limit, CancellationToken cancellation) {
-    var active = tail ?? throw new TranscriptReferenceRebuildException();
+    var active = tail ?? throw new TranscriptSettlementRebuildException();
     try {
       return Advance(active, content, source, limit, cancellation);
-    } catch (TranscriptReferenceRebuildException) {
+    } catch (TranscriptSettlementRebuildException) {
       // The exact rebuild job reads the committed extent. Keep only a marker
       // here so later appends don't start holding the same unsupported suffix.
       tail = null;
@@ -57,7 +57,7 @@ internal sealed class TranscriptOpenMessage(Guid sessionId, MessageContentExtent
     if (!settled.HasReferenceGap || page.Blocks.Count >= limit) return page;
     // A size-changing repair near the left edge of a full retained window
     // can require earlier blocks. Never reveal a shortened view as complete.
-    throw new TranscriptReferenceRebuildException();
+    throw new TranscriptSettlementRebuildException();
   }
 
   internal void CompleteCache() => publication?.Complete();

@@ -30,14 +30,14 @@ internal static class TranscriptMarkdownFormatter {
   }
 
   internal static TranscriptStoredMarkdownWindow? TryReadStored(IEnumerable<string> source, TranscriptMarkdownIdentity identity,
-      int? sourceUtf8Offset, int limit, bool localImages, CancellationToken cancellation, bool deferReferenceRebuild = false) {
+      int? sourceUtf8Offset, int limit, bool localImages, CancellationToken cancellation, bool deferUnprovedSettlement = false) {
     ValidateWindow(sourceUtf8Offset, limit);
     var window = new MessageWindowBuilder(sourceUtf8Offset, limit);
     if (!TrySettle(source, identity, localImages, block => window.Add(new(block, 0)), window.Apply, cancellation,
-        window.CanStopAt, update => window.BeginRevision(update), deferReferenceRebuild))
+        window.CanStopAt, update => window.BeginRevision(update), deferUnprovedSettlement))
       return null;
     if (window.HasReferenceGap) {
-      if (deferReferenceRebuild) throw new TranscriptReferenceRebuildException();
+      if (deferUnprovedSettlement) throw new TranscriptSettlementRebuildException();
       return null;
     }
     var page = window.Finish();
@@ -50,19 +50,19 @@ internal static class TranscriptMarkdownFormatter {
       bool localImages, Action<TranscriptMarkdownBlock> emit, Action<TranscriptMarkdownListLayout> applyLayout,
       CancellationToken cancellation,
       Func<int, int?, bool>? enough = null, Action<TranscriptMarkdownTailRevision>? beginRevision = null,
-      bool deferReferenceRebuild = false) {
+      bool deferUnprovedSettlement = false) {
     cancellation.ThrowIfCancellationRequested();
     using var chunks = source.GetEnumerator();
     using var repair = new TranscriptSourceRanges(source, cancellation);
     var hasChunk = chunks.MoveNext();
-    var tail = new TranscriptMarkdownTail(identity, localImages, stamp: false, deferReferenceRebuild);
+    var tail = new TranscriptMarkdownTail(identity, localImages, stamp: false, deferUnprovedSettlement);
     while (hasChunk) {
       var text = chunks.Current;
       hasChunk = chunks.MoveNext();
       TranscriptMarkdownTailRevision update;
       try {
         update = tail.Apply(tail.SourceUtf8Bytes, text, complete: !hasChunk, repair.Read, cancellation);
-      } catch (TranscriptReferenceRebuildException) when (!deferReferenceRebuild) {
+      } catch (TranscriptSettlementRebuildException) when (!deferUnprovedSettlement) {
         return false;
       }
       if (update.Work.RetainedUtf8Bytes > TranscriptMarkdownTail.MaximumRetainedSourceBytes) return false;

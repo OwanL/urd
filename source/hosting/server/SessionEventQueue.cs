@@ -64,17 +64,13 @@ internal sealed class SessionEventQueue {
     }
   }
 
-  internal bool EnqueueTranscript(Guid request, IReadOnlyList<TranscriptFrame> frames, TranscriptTiming? timing = null) {
+  internal bool EnqueueTranscript(Guid request, IReadOnlyList<TranscriptFrame> frames) {
     lock (gate) {
       int bytes = frames.Sum(frame => frame.Bytes);
       if (closed || transcript.Count + frames.Count > MaxTranscriptFrames || transcriptBytes + bytes > MaxTranscriptBytes)
         return false;
-      foreach (TranscriptFrame frame in frames) {
-        TranscriptTiming? frameTiming = frame.HasViewport ? timing : null;
-        transcript.Enqueue(new(request, frame, frameTiming));
-        if (frameTiming is not null)
-          timing = null;
-      }
+      foreach (TranscriptFrame frame in frames)
+        transcript.Enqueue(new(request, frame));
       transcriptBytes += bytes;
       changed.TrySetResult();
       changed = NewSignal();
@@ -82,12 +78,12 @@ internal sealed class SessionEventQueue {
     }
   }
 
-  // There is one projected request per page. Discard only that request's pending frames.
+  // There is one transcript watch per page. Discard only that request's pending frames.
   internal void RemoveTranscript(Guid request, bool keepInvalidations = false) {
     lock (gate) {
       if (!transcript.TryPeek(out TranscriptPageFrame? first) || first.RequestId != request)
         return;
-      // A simple reset replaces bodies, not the independent fences for held boards.
+      // A reset replaces bodies, not the independent fences for held boards.
       var invalidations = keepInvalidations ? transcript.Where(item => item.Frame.Name == "transcriptInvalidate").ToArray() : [];
       transcript.Clear();
       foreach (var item in invalidations)

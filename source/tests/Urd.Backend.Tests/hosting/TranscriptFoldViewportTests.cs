@@ -38,7 +38,7 @@ public sealed class TranscriptFoldViewportTests {
     Assert.Equal(TranscriptProjectedKind.Tool, Assert.Single(original.Window.Blocks).Kind);
 
     async Task<TranscriptViewport> ReadReadyAsync(TranscriptWatchTarget requested, TranscriptFoldOptions folds) =>
-        Assert.IsType<TranscriptViewport>((await viewports.ReadFoldedAsync(session, 0, requested, folds, 1, null,
-            retryExact: false, CancellationToken.None)).Viewport);
+        Assert.IsType<TranscriptViewport>((await viewports.ReadFoldedAsync(session, 0, requested, folds, 1,
+            retry: false, CancellationToken.None)).Viewport);
   }
 }

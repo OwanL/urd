@@ -17,7 +17,6 @@ internal sealed class MarkdownParser {
   // Markdig pipelines own parser instances. Isolate them per calling thread so
   // concurrent scheduler lanes never share mutable extension/parser state.
   [ThreadStatic] static MarkdownPipeline? pipeline;
-  [ThreadStatic] static MarkdownPipeline? referencePipeline;
   readonly string source;
   readonly string parserSource;
   readonly bool localImages;
@@ -45,32 +44,12 @@ internal sealed class MarkdownParser {
   internal static MarkdownRenderIndex Parse(string source, bool localImages = true) =>
     Extract(source, ParseDocument(source), localImages);
 
-  internal static MarkdownRenderData ParseProjection(string source, bool localImages, CancellationToken cancellation = default) =>
-      ParseProjection(source, localImages, MarkdownReferenceScope.Current, cancellation);
-
-  internal static MarkdownRenderData ParseProjection(string source, bool localImages,
-      IReadOnlyDictionary<string, MarkdownReferenceDefinition>? priorDefinitions, CancellationToken cancellation) {
-    ArgumentNullException.ThrowIfNull(source);
-    cancellation.ThrowIfCancellationRequested();
-    // Match Markdig's same-length NUL fixup ourselves. Otherwise a NUL in a
-    // later block strips exact source mapping from every earlier code/HTML line.
-    var parserSource = source.Replace('\0', '\uFFFD');
-    if (!source.Contains('['))
-      return ExtractData(source, parserSource, ParseDocument(parserSource), localImages, projection: true, cancellation: cancellation);
-    var references = new MarkdownReferenceSyntax(priorDefinitions);
-    referencePipeline ??= MarkdownReferenceSyntax.BuildPipeline();
-    var document = Markdown.Parse(parserSource, referencePipeline, references.CreateContext());
-    return ExtractData(source, parserSource, document, localImages, projection: true, references, cancellation: cancellation);
-  }
-
-  // The oracle already knows all definitions. It needs neither a dependency
-  // index nor one detached copy of a long resolved value for every use.
-  internal static MarkdownRenderData ParseRebuild(string source, bool localImages, CancellationToken cancellation,
-      bool boundedAttributes = false) {
+  // Whole-message parsing resolves definitions before producing bounded attributes.
+  internal static MarkdownRenderData ParseRebuild(string source, bool localImages, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     var parserSource = source.Replace('\0', '\uFFFD');
     return ExtractData(source, parserSource, ParseDocument(parserSource), localImages, projection: true,
-        rebuild: true, cancellation: cancellation, boundedAttributes: boundedAttributes);
+        rebuild: true, cancellation: cancellation, boundedAttributes: true);
   }
 
   internal static IEnumerable<MarkdownImageTarget> ReadImageTargets(string source) =>
@@ -101,7 +80,7 @@ internal sealed class MarkdownParser {
   }
 
   static MarkdownRenderData ExtractData(string source, string parserSource, MarkdownDocument document, bool localImages,
-      bool projection, MarkdownReferenceSyntax? references = null, bool rebuild = false, bool boundedAttributes = false,
+      bool projection, bool rebuild = false, bool boundedAttributes = false,
       CancellationToken cancellation = default) {
     cancellation.ThrowIfCancellationRequested();
     var parser = new MarkdownParser(source, parserSource, localImages, projection, rebuild, boundedAttributes, cancellation);
@@ -109,11 +88,7 @@ internal sealed class MarkdownParser {
     parser.ParseBlocks(document, root, 0);
     parser.FinishContext(root);
     var data = parser.Finish();
-    if (references is null && !(rebuild && source.Contains('['))) return data;
-    return data with {
-      References = references?.Detach(document, parser.sourceMap),
-      ReferencePackingRoots = parser.ReferencePackingRoots(data)
-    };
+    return rebuild && source.Contains('[') ? data with { ReferencePackingRoots = parser.ReferencePackingRoots(data) } : data;
   }
 
   void ParseBlocks(ContainerBlock blocks, int parent, int depth) {
@@ -466,6 +441,7 @@ internal sealed class MarkdownParser {
     return contexts[parent].Source;
   }
 
+  // Preserve v4 slice keys and boundaries for existing cached messages.
   HashSet<int> ReferencePackingRoots(MarkdownRenderData data) {
     const int maximumRootBytes = 4 * 1024;
     var result = new HashSet<int>();
@@ -476,8 +452,6 @@ internal sealed class MarkdownParser {
           || data.Contexts[id].Source.End - data.Contexts[id].Source.Start > maximumRootBytes
           || (start > 0 && source[start - 1] is not ('\r' or '\n'))) continue;
       var syntax = source.AsSpan(start, end - start);
-      // Markdig's pipe extension can change the pre-inline block tree. A
-      // plain leaf has no such dependency, so its original root is replayable.
       if (syntax.Contains('[') && !syntax.Contains('|')) result.Add(id);
     }
     return result;
@@ -487,7 +461,7 @@ internal sealed class MarkdownParser {
     var frozen = new MarkdownRenderContext[contexts.Count];
     for (var index = 0; index < frozen.Length; index++)
       frozen[index] = contexts[index].Freeze(index, sourceMap);
-    return new(sourceMap.Length, pieces.ToArray(), frozen, values.ToArray()) { RebuildValues = rebuildValues?.ToArray(), InlineAttributes = boundedAttributes };
+    return new(sourceMap.Length, pieces.ToArray(), frozen, values.ToArray()) { RebuildValues = rebuildValues?.ToArray() };
   }
 
   static void CheckDepth(int depth) {

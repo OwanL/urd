@@ -8,28 +8,6 @@ namespace Urd.Core.Storage;
 // Bounded source windows use the durable position index without opening a live session.
 internal sealed class TranscriptProjectionStorage(Database database, TranscriptHistoryReader history,
     TranscriptPositionReader positions, MessageContentReader content) {
-  internal TranscriptProjectionPlan Read(Guid sessionId, long revision, TranscriptEntryRef? anchor, int neighbors) =>
-      database.Read<TranscriptProjectionPlan>(transaction => {
-        TranscriptPositionState state = positions.State(transaction, sessionId, revision);
-        string? directory = database.Scalar<string?>(transaction,
-            "SELECT working_directory FROM sessions WHERE session_id = $session;", ("$session", sessionId));
-        if (state.EntryCount == 0 && anchor is null)
-          return new(state, directory, [], 0);
-
-        long target = anchor is null ? state.EntryCount - 1 : FindRank(transaction, sessionId, anchor);
-        List<ProjectionPosition> rows = ReadPositions(transaction, state, target, neighbors, anchor is null);
-        var page = history.ReadSelected(transaction, sessionId, revision, rows.Select(row => row.Ordinal).ToArray(),
-            hasBefore: false, hasAfter: false);
-        Dictionary<long, TranscriptChildFacts> children = ReadChildren(transaction, state, rows, page);
-        var entries = new TranscriptProjectionEntry[rows.Count];
-        for (int index = 0; index < entries.Length; index++) {
-          ProjectionPosition row = rows[index];
-          entries[index] = new(row.Ordinal, row.Rank, row.Weight, page.Entries[index],
-              children.GetValueOrDefault(row.Ordinal), row.Fold);
-        }
-        return new(state, directory, entries, (int)(target - rows[0].Rank));
-      });
-
   internal TranscriptProjectionPlan ReadProjected(Guid sessionId, long revision, TranscriptProjectionTarget target,
       TranscriptFoldOptions folds, int neighbors) => database.Read<TranscriptProjectionPlan>(transaction => {
     TranscriptPositionState rawState = positions.State(transaction, sessionId, revision);
@@ -53,7 +31,7 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
 
     var keys = selected.Entries.Select(entry => entry.Descriptor.Entry).ToArray();
     var rows = database.Query(transaction, """
-        SELECT p.entry_ordinal, p.rank, p.weight, f.first_entry_ordinal, f.answer_entry_ordinal, r.working_ms
+        SELECT p.entry_ordinal, p.weight, f.first_entry_ordinal, f.answer_entry_ordinal, r.working_ms
         FROM json_each($keys) key
         CROSS JOIN execution_messages m ON m.run_id = key.value ->> 'ExecutionId'
             AND m.message_id = key.value ->> 'EntryId' AND m.role = key.value ->> 'Kind'
@@ -62,7 +40,7 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
         LEFT JOIN transcript_folds f ON f.run_id = m.run_id AND p.entry_ordinal BETWEEN f.first_entry_ordinal AND f.answer_entry_ordinal
         LEFT JOIN execution_runs r ON r.run_id = f.run_id
         ORDER BY CAST(key.key AS INTEGER);
-        """, row => new ProjectionPosition(row.Long("entry_ordinal"), row.Long("rank"), row.Long("weight"),
+        """, row => new ProjectionPosition(row.Long("entry_ordinal"), row.Long("weight"),
             row.NullableLong("first_entry_ordinal") is long first
                 ? new(first, row.Long("answer_entry_ordinal"), row.NullableLong("working_ms")) : null),
         ("$keys", JsonSerializer.Serialize(keys)), ("$session", sessionId), ("$revision", revision));
@@ -103,28 +81,15 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
       throw new ArgumentOutOfRangeException(nameof(target), "The anchor lies outside the committed source extent.");
   }
 
-  internal long? ReadVersion(Guid sessionId, long revision) => database.Read(transaction =>
-      database.Scalar<long?>(transaction, "SELECT position_version FROM sessions WHERE session_id = $s AND history_revision = $r;",
-          ("$s", sessionId), ("$r", revision)));
-
-  // An append may advance the version while an older coherent window is built. The exact identities
-  // still authorize it, but an edit, close or same-revision retraction must not expose removed entries.
-  internal (bool Current, TranscriptExactKey? StaleExact) ReadWindowFence(TranscriptPositionState state, long[] ordinals,
-      long? workVersion, List<TranscriptExactKey>? exactKeys) => database.Read<(bool, TranscriptExactKey?)>(transaction => {
-    if (exactKeys?.Find(key => !content.IsExactSourceCurrent(transaction, key)) is { } stale)
+  // A whole-message parse can revise an earlier slice when a late definition arrives.
+  // Recheck both the formatted source extents and the exact folded viewport facts.
+  internal (bool Current, TranscriptProjectionKey? StaleSource) ReadWindowFence(TranscriptPositionState state,
+      long workVersion, List<TranscriptProjectionKey> sources) => database.Read<(bool, TranscriptProjectionKey?)>(transaction => {
+    if (sources.Find(key => !content.IsProjectionSourceCurrent(transaction, key)) is { } stale)
       return (false, stale);
-    TranscriptPositionState current = positions.State(transaction, state.SessionId, state.HistoryRevision);
-    if (workVersion is not null && (current.PositionVersion != state.PositionVersion
-        || new FoldedTranscriptPositionReader(database, history).Version(transaction, current) != workVersion))
-      return (false, null);
-    if (current.PositionVersion == state.PositionVersion || ordinals.Length == 0)
-      return (true, null);
-    bool valid = database.Scalar<long>(transaction, """
-        SELECT count(*) FROM json_each($ordinals) keys CROSS JOIN execution_messages m ON m.ordinal = keys.value
-        WHERE m.session_id = $session AND m.history_revision = $revision;
-        """, ("$ordinals", JsonSerializer.Serialize(ordinals)), ("$session", state.SessionId),
-        ("$revision", state.HistoryRevision)) == ordinals.Length;
-    return (valid, null);
+    var current = positions.State(transaction, state.SessionId, state.HistoryRevision);
+    return (current.PositionVersion == state.PositionVersion
+        && new FoldedTranscriptPositionReader(database, history).Version(transaction, current) == workVersion, null);
   });
 
   internal Dictionary<long, TranscriptManagedImage[]> ReadManagedImages(TranscriptImageKey[] keys) {
@@ -139,26 +104,6 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
         ("$keys", JsonSerializer.Serialize(keys)))
         .GroupBy(row => row.Ordinal).ToDictionary(group => group.Key, group => group.Select(row => row.Image).ToArray()));
   }
-
-  private long FindRank(SqliteTransaction transaction, Guid sessionId, TranscriptEntryRef anchor) =>
-      database.QuerySingleOrDefault(transaction, TranscriptPositionReader.AnchorSql,
-          row => (long?)row.Long("rank"), ("$session", sessionId), ("$revision", anchor.HistoryRevision),
-          ("$run", anchor.ExecutionId), ("$kind", (int)anchor.Kind), ("$entry", anchor.EntryId))
-          ?? throw new KeyNotFoundException("The anchor does not belong to this transcript.");
-
-  private List<ProjectionPosition> ReadPositions(SqliteTransaction transaction, TranscriptPositionState state,
-      long target, int neighbors, bool tail) => database.Query(transaction, """
-      SELECT p.rank, p.weight, p.entry_ordinal, f.first_entry_ordinal, f.answer_entry_ordinal, r.working_ms
-      FROM transcript_positions p CROSS JOIN execution_messages m ON m.ordinal = p.entry_ordinal
-      LEFT JOIN transcript_folds f ON f.run_id = m.run_id AND p.entry_ordinal BETWEEN f.first_entry_ordinal AND f.answer_entry_ordinal
-      LEFT JOIN execution_runs r ON r.run_id = f.run_id
-      WHERE p.session_id = $session AND p.history_revision = $revision AND p.rank BETWEEN $start AND $end
-      ORDER BY p.rank;
-      """, row => new ProjectionPosition(row.Long("entry_ordinal"), row.Long("rank"), row.Long("weight"),
-          row.NullableLong("first_entry_ordinal") is long first
-              ? new(first, row.Long("answer_entry_ordinal"), row.NullableLong("working_ms")) : null),
-      ("$session", state.SessionId), ("$revision", state.HistoryRevision),
-      ("$start", Math.Max(0, target - neighbors)), ("$end", tail ? target : target + neighbors));
 
   private Dictionary<long, TranscriptChildFacts> ReadChildren(SqliteTransaction transaction,
       TranscriptPositionState state, List<ProjectionPosition> positions, TranscriptHistoryPage page) {
@@ -202,5 +147,5 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
       WHERE m.session_id = $session;
       """;
 
-  private readonly record struct ProjectionPosition(long Ordinal, long Rank, long Weight, TranscriptFoldFacts? Fold);
+  private readonly record struct ProjectionPosition(long Ordinal, long Weight, TranscriptFoldFacts? Fold);
 }

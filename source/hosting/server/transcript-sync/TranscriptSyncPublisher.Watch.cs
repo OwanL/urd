@@ -8,15 +8,15 @@ namespace Urd.Server;
 internal sealed partial class TranscriptSyncPublisher {
   private const int TallViewportHeight = 1024;
 
-  private void ObserveSimpleReadChange(TranscriptExactCompletion completion) {
+  private void ObserveReadChange(TranscriptProjectionCompletion completion) {
     lock (gate) {
       if (chats.TryGetValue(completion.SessionId, out var chat)
-          && chat.Watches.Any(watch => watch.IsActive && watch.Request.IsSimple && watch.ProjectionPending))
+          && chat.Watches.Any(watch => watch.IsActive && watch.ProjectionPending))
         Mark(chat, reconcile: true);
     }
   }
 
-  private async Task ProjectSimpleAsync(Watch watch, PrimarySession session, Run run, TranscriptSyncSource source) {
+  private async Task ProjectWatchAsync(Watch watch, PrimarySession session, Run run, TranscriptSyncSource source) {
     var chat = watch.Chat;
     var last = watch.Latest;
     var cursor = last?.Cursor ?? new(chat.Session, watch.Epoch, source.HistoryRevision, 0);
@@ -24,7 +24,7 @@ internal sealed partial class TranscriptSyncPublisher {
       if (last is not null && (run.Invalidated || Retracted(chat.Session, last, source))) {
         CheckRetained(watch, source);
         lock (gate) {
-          if (SimpleInstalled(watch, run))
+          if (Installed(watch, run))
             Reset(watch, cursor, "historyChanged");
         }
         return;
@@ -38,7 +38,7 @@ internal sealed partial class TranscriptSyncPublisher {
       if (readWindow) {
         bool retry;
         lock (gate) {
-          if (!SimpleCurrent(watch, run))
+          if (!CanPublish(watch, run))
             return;
           retry = watch.RetryFormatting;
           watch.RetryFormatting = false;
@@ -48,73 +48,70 @@ internal sealed partial class TranscriptSyncPublisher {
         int maximumBlocks = watch.Request.ViewportHeight > TallViewportHeight
             ? TranscriptProjectionReader.DenseWindowBlocks : TranscriptProjectionReader.WindowBlocks;
         bool shareTail = !retry && target.IsTail && watch.Folds.OpenExecutions.Count == 0;
-        var shared = shareTail && run.SharedSimpleTail?.MaximumBlocks == maximumBlocks ? run.SharedSimpleTail : null;
-        readVersion = shared?.ReadVersion ?? projection!.SimplifiedReadVersion;
+        var shared = shareTail && run.SharedTail?.MaximumBlocks == maximumBlocks ? run.SharedTail : null;
+        readVersion = shared?.ReadVersion ?? projection!.ReadVersion;
         var result = shared?.Result ?? await viewports!.ReadFoldedAsync(chat.Session, source.HistoryRevision, target, watch.Folds,
-            maximumBlocks, null, retry, run.Cancellation.Token, simple: true);
+            maximumBlocks, retry, run.Cancellation.Token);
         if (shareTail && shared is null)
-          run.SharedSimpleTail = new(maximumBlocks, readVersion.Value, result);
+          run.SharedTail = new(maximumBlocks, readVersion.Value, result);
         if (!SourceMatches(chat.Session, source) || (result.Viewport is { } candidate
             && candidate.Window.State.PositionVersion != source.PositionVersion)) {
           Retry(chat, run);
           return;
         }
         if (result.Viewport is null) {
-          ReportSimpleProjection(watch, run, cursor, result.Error, readVersion.Value);
+          ReportProjection(watch, run, cursor, result.Error, readVersion.Value);
           return;
         }
         viewport = result.Viewport with { Target = watch.Target };
-        if (viewport.Window.Support is { Count: > 0 } || viewport.Window.Blocks.Any(block =>
-            block.Markdown?.Values.Any(value => value.Key is not null) == true))
-          throw new InvalidOperationException("A simplified transcript block has external dependencies.");
       }
       var control = await ReadControlAsync(session, source, last, run,
           readSnapshot: run.Reconcile || (viewport is not null && last?.EntryCount != viewport.Window.State.EntryCount),
-          run.Cancellation.Token, simple: true);
+          run.Cancellation.Token);
       if (control.Snapshot.HistoryRevision != source.HistoryRevision) {
         Retry(chat, run);
         return;
       }
-      PublishSimple(watch, run, cursor, source, last, viewport, control, readVersion);
+      Publish(watch, run, cursor, source, last, viewport, control, readVersion);
     } catch (Exception error) when ((error is InvalidOperationException or KeyNotFoundException or HistoryRevisionConflictException)
         && !SourceMatches(chat.Session, source)) {
       Retry(chat, run);
     } catch (Exception error) when (error is KeyNotFoundException or ArgumentException or HistoryRevisionConflictException) {
       lock (gate) {
-        if (SimpleCurrent(watch, run))
+        if (CanPublish(watch, run))
           Reset(watch, cursor, "targetUnavailable");
       }
     } catch (Exception error) when (error is SqliteException or InvalidDataException or InvalidOperationException) {
       onFailure(chat.Session, error);
       lock (gate) {
-        if (SimpleCurrent(watch, run))
+        if (CanPublish(watch, run))
           Reset(watch, cursor, error is InvalidDataException ? "frameTooLarge" : "readFailed");
       }
     }
   }
 
-  private void ReportSimpleProjection(Watch watch, Run run, TranscriptFrameCursor cursor,
+  private void ReportProjection(Watch watch, Run run, TranscriptFrameCursor cursor,
       TranscriptProjectionError? error, long readVersion) {
     lock (gate) {
-      if (!SimpleCurrent(watch, run))
+      if (!CanPublish(watch, run))
         return;
       if (!watch.ProjectionPending || watch.ProjectionError != error) {
         watch.ProjectionPending = true;
         watch.ProjectionError = error;
-        SendNotice(watch, cursor, TranscriptFrame.Projection(cursor, error, watch.SimpleFormatter));
+        SendNotice(watch, cursor, TranscriptFrame.Projection(cursor, error, watch.FormatterVersion));
       }
       // Completion can precede registration of interest while the reader returns Deferred.
-      if (error is null && readVersion != projection!.SimplifiedReadVersion)
+      if (error is null && readVersion != projection!.ReadVersion)
         Mark(watch.Chat, reconcile: true);
     }
   }
 
-  private void PublishSimple(Watch watch, Run run, TranscriptFrameCursor cursor, TranscriptSyncSource source,
+  private void Publish(Watch watch, Run run, TranscriptFrameCursor cursor, TranscriptSyncSource source,
       Publication? last, TranscriptViewport? viewport, TranscriptControlFrame control, long? readVersion) {
     var chat = watch.Chat;
     var versions = viewport is null ? last!.Versions : TranscriptViewportUpdate.Versions(viewport);
-    var stamp = viewport is null ? last!.RowStamp : SimpleTranscriptFrames.Stamp(viewport.Window.Rows);
-    int formatter = viewport?.Window.FormatterVersion ?? watch.SimpleFormatter!.Value;
+    var stamp = viewport is null ? last!.RowStamp : TranscriptFrameEncoding.Stamp(viewport.Window.Rows);
+    int formatter = viewport?.Window.FormatterVersion ?? watch.FormatterVersion;
     bool windowChanged = last is null || (viewport is not null && (source != last.Source || stamp != last.RowStamp
         || !versions.SequenceEqual(last.Versions)));
     bool changed = last is null || windowChanged || (watch.ProjectionPending && viewport is not null && !viewport.Window.ProjectionPending)
@@ -130,14 +127,14 @@ internal sealed partial class TranscriptSyncPublisher {
             watch.Request.RetainedBlocks is { } retained && retained.HistoryRevision == source.HistoryRevision
                 && retained.FormatterVersion == formatter ? retained.Blocks : null);
       else if (windowChanged)
-        update = TranscriptViewportUpdate.Replace(viewport!, versions, last.Versions, referencePrevious: false);
+        update = TranscriptViewportUpdate.Replace(viewport!, versions, last.Versions);
       bool includeSnapshot = last is null || last.Control.SnapshotStamp != control.SnapshotStamp
           || last.Control.SnapshotVersion != control.SnapshotVersion;
       var data = TranscriptFrame.BatchData(cursor, formatter, update, control, includeSnapshot) with {
         Watermark = watermark, BaseSequence = last is null ? null : baseline,
         RowStamp = update is null ? null : stamp
       };
-      frames = SimpleTranscriptFrames.Batch(last is null ? "transcriptSnapshot" : "transcriptDelta", data);
+      frames = TranscriptFrameEncoding.Batch(last is null ? "transcriptSnapshot" : "transcriptDelta", data);
     } else if (run.Heartbeat) {
       frames = [TranscriptFrame.Encode("transcriptHeartbeat", new(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
           formatter, cursor.Sequence, Watermark: watermark))];
@@ -148,31 +145,31 @@ internal sealed partial class TranscriptSyncPublisher {
       return;
     }
     lock (gate) {
-      if (!SimpleCurrent(watch, run))
+      if (!CanPublish(watch, run))
         return;
       if (frames.Length != 0 && !watch.Queue.EnqueueTranscript(watch.Request.RequestId, frames)) {
         Reset(watch, cursor, "slowSubscriber");
         return;
       }
-      watch.Latest = new(cursor, source, null, versions, stamp, control,
+      watch.Latest = new(cursor, source, versions, stamp, control,
           viewport?.Window.Rows.Select(row => row.EntryOrder).ToArray() ?? last!.Ordinals,
           viewport?.Anchor ?? last?.Anchor, viewport?.Window.State.EntryCount ?? last!.EntryCount,
-          viewport is not null ? ReadChildIds(viewport) : last!.Children, Support: null);
-      watch.SimpleFormatter = formatter;
+          viewport is not null ? ReadChildIds(viewport) : last!.Children);
+      watch.FormatterVersion = formatter;
       watch.ProjectionPending = viewport?.Window.ProjectionPending ?? watch.ProjectionPending;
       watch.ProjectionError = null;
       // Completion may race a ready provisional prefix before interest is registered.
-      if (watch.ProjectionPending && readVersion != projection!.SimplifiedReadVersion)
+      if (watch.ProjectionPending && readVersion != projection!.ReadVersion)
         Mark(chat, reconcile: true);
       SetChildren(chat);
     }
   }
 
-  private sealed record SimpleRead(int MaximumBlocks, long ReadVersion, TranscriptViewportResult Result);
+  private sealed record TailRead(int MaximumBlocks, long ReadVersion, TranscriptViewportResult Result);
 
   // Caller holds the publisher gate; a replaced watch or invalidated read cannot publish.
-  private bool SimpleCurrent(Watch watch, Run run) => !watch.Blocked && SimpleInstalled(watch, run);
+  private bool CanPublish(Watch watch, Run run) => !watch.Blocked && Installed(watch, run);
 
-  private bool SimpleInstalled(Watch watch, Run run) => !disposed && watch.IsRegistered && !watch.Queue.IsClosed
+  private bool Installed(Watch watch, Run run) => !disposed && watch.IsRegistered && !watch.Queue.IsClosed
       && !run.Cancellation.IsCancellationRequested && watch.Chat.Fence == run.Fence;
 }

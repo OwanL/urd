@@ -57,20 +57,9 @@ public sealed record MarkdownContextDescriptorPage(
 
 internal sealed record MarkdownRenderData(
     int SourceUtf8Bytes, MarkdownTextPiece[] Pieces, MarkdownRenderContext[] Contexts, MarkdownValueFragment[] Values) {
-  internal MarkdownReferenceInfo? References { get; init; }
   // When present, context value ranges index raw values rather than fragments.
   internal MarkdownRebuildValue[]? RebuildValues { get; init; }
-  internal bool InlineAttributes { get; init; }
-  // Source-stable packing boundaries for independently replayable reference roots.
   internal IReadOnlySet<int>? ReferencePackingRoots { get; init; }
-  // Checkpoint ancestors whose preceding atoms are deliberately absent.
-  internal int[] PriorContentContexts { get; init; } = [];
-  // A source cut deliberately omits the rest of an open paragraph.
-  internal int[] FutureContentContexts { get; init; } = [];
-  // A resumed source-partitioned paragraph ends its own packing group.
-  internal int SeparateRoot { get; init; } = -1;
-  // A checkpoint may revisit the source origin of a transformed fragment.
-  internal (int Start, int Count)? PriorAnchorOccurrences { get; init; }
 }
 
 internal sealed record MarkdownPageLimits(int Utf8Bytes = 16 * 1024, int Records = 256) {

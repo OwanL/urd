@@ -60,7 +60,7 @@ internal sealed class MessageContentReader {
     });
   }
 
-  // Shadow projection reads a small contiguous batch of immutable output chunks. Decoding
+  // Projection reads a small contiguous batch of immutable output chunks. Decoding
   // and formatting remain outside the read transaction, including for a large cold miss.
   internal List<byte[]> ReadOutputBatch(MessageContentExtent extent, long fromSegment) {
     const int batchSegments = 8;
@@ -98,13 +98,12 @@ internal sealed class MessageContentReader {
     });
   }
 
-  internal bool IsExactSourceCurrent(TranscriptExactKey key, MessageContentExtent captured) =>
-      database.Read(transaction => IsExactSourceCurrent(transaction, key, captured));
+  internal bool IsProjectionSourceCurrent(TranscriptProjectionKey key, MessageContentExtent captured) =>
+      database.Read(transaction => IsProjectionSourceCurrent(transaction, key, captured));
 
-  // Exact output, unlike checkpointed prefixes, belongs only to one full
-  // extent. A late definition or closure elsewhere in that message can revise
-  // even its first block. Check the same immutable ordinal and current bounds.
-  internal bool IsExactSourceCurrent(SqliteTransaction transaction, TranscriptExactKey key,
+  // Whole-message output belongs to one committed extent. A late definition
+  // or closure can revise even its first block. Check the ordinal and current bounds.
+  internal bool IsProjectionSourceCurrent(SqliteTransaction transaction, TranscriptProjectionKey key,
       MessageContentExtent? captured = null) {
     var message = key.Facts.From.Message;
     bool exists = database.Scalar<long>(transaction, """

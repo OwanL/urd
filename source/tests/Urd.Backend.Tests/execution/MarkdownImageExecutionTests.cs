@@ -5,6 +5,7 @@ using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Sessions;
+using Urd.Core.TranscriptProjection;
 using Xunit;
 using static Urd.Backend.Tests.Support.ScriptedResponses;
 using static Urd.Backend.Tests.Support.TestAsync;
@@ -42,7 +43,9 @@ public sealed class MarkdownImageExecutionTests {
       Assert.Equal(png, image.Data.ToArray());
       Assert.Equal(1L, fixture.Database.Scalar("SELECT width FROM markdown_images;")); // raw-sql: capture stores probed dimensions
       Assert.Equal(1L, fixture.Database.Scalar("SELECT height FROM markdown_images;")); // raw-sql: capture stores probed dimensions
-      var window = await projection.ReadAsync(fixture.Session.Id, message.HistoryRevision);
+      var projected = await projection.ReadWindowAsync(fixture.Session.Id, message.HistoryRevision,
+          new(TranscriptProjectionTargetKind.Tail), new(new HashSet<Guid>()), TranscriptProjectionReader.WindowBlocks, default);
+      var window = Assert.IsType<TranscriptWindowResult.Ready>(projected).Window;
       var managed = Assert.Single(Assert.Single(window.Rows, row => row.Entry.Entry.EntryId == message.MessageId).ManagedImages);
       Assert.Equal((png.Length, (int?)1, (int?)1), (managed.ByteLength, managed.Width, managed.Height));
       Assert.Null(await ReadImageAsync(message, "code.png"));

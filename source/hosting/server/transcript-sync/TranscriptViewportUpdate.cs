@@ -24,7 +24,7 @@ internal sealed record TranscriptViewportUpdate(TranscriptViewport Viewport, Tra
       TranscriptBlockVersion[]? known = null) => Build(viewport, versions, null, versions.Length, known);
 
   internal static TranscriptViewportUpdate Replace(TranscriptViewport viewport, TranscriptBlockVersion[] versions,
-      TranscriptBlockVersion[] previous, bool referencePrevious = true) {
+      TranscriptBlockVersion[] previous) {
     int prefix = 0, suffix = 0;
     int common = Math.Min(previous.Length, versions.Length);
     while (prefix < common && versions[prefix] == previous[prefix])
@@ -32,7 +32,7 @@ internal sealed record TranscriptViewportUpdate(TranscriptViewport Viewport, Tra
     while (suffix < common - prefix && versions[^(suffix + 1)] == previous[^(suffix + 1)])
       suffix++;
     var range = new TranscriptReplaceRange(prefix, previous.Length - prefix - suffix);
-    return Build(viewport, versions, range, versions.Length - prefix - suffix, referencePrevious ? previous : null);
+    return Build(viewport, versions, range, versions.Length - prefix - suffix, null);
   }
 
   private static TranscriptViewportUpdate Build(TranscriptViewport viewport, TranscriptBlockVersion[] versions,
@@ -48,8 +48,8 @@ internal sealed record TranscriptViewportUpdate(TranscriptViewport Viewport, Tra
       blocks[offset] = reusable?.Contains(version) == true ? version :
           new TranscriptBlockBody(version.Id, version.ContentStamp, block.EntryOrder, block.Kind, block.Markdown);
     }
-    return new(viewport, new(window.Projection?.State ?? window.State, window.FormatterVersion, blocks, window.Rows,
-        window.HasBefore, window.HasAfter, versions.Length, window.Projection?.WorkVersion), range);
+    return new(viewport, new(window.Projection.State, window.FormatterVersion, blocks, window.Rows,
+        window.HasBefore, window.HasAfter, versions.Length, window.Projection.WorkVersion), range);
   }
 }
 
@@ -62,4 +62,4 @@ internal sealed record TranscriptBlockBody(string Id, string ContentStamp, long 
 internal sealed record TranscriptReplaceRange(int Start, int DeleteCount);
 internal sealed record TranscriptViewportPart(TranscriptPositionState State, int FormatterVersion,
     IReadOnlyList<TranscriptBlockVersion> Blocks, IReadOnlyList<TranscriptRowFacts> Rows,
-    bool HasBefore, bool HasAfter, int BlockCount, long? WorkVersion);
+    bool HasBefore, bool HasAfter, int BlockCount, long WorkVersion);

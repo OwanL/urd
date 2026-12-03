@@ -21,8 +21,6 @@ namespace Urd.Server;
 // Owns the local process boundary: database lease, Core composition, HTTP and their ordered shutdown.
 internal static class Program {
   public static async Task<int> Main(string[] args) {
-    if (TranscriptExactRebuildChild.TryRun(args, out int rebuildExitCode))
-      return rebuildExitCode;
     if (OperatingSystem.IsLinux() && LinuxShellSupervisor.TryRun(args, out int supervisorExitCode))
       return supervisorExitCode;
     ServerOptions options;
@@ -137,8 +135,7 @@ internal static class Program {
           (id, failure) => errorLog.Write("session-metrics-read", new { session = id, error = failure.GetType().Name }));
       store.Usage.Changed += sessionMetrics.InvalidateUsage;
       transcriptSync = new TranscriptSyncPublisher(store, manager,
-          (id, failure) => errorLog.Write("transcript-sync-read", new { session = id, error = failure.GetType().Name }),
-          exactRebuild: new TranscriptExactRebuildProcess(databasePath));
+          (id, failure) => errorLog.Write("transcript-sync-read", new { session = id, error = failure.GetType().Name }));
       eventHub = new SessionEventHub(manager, sessionMetrics, transcriptSync);
       // Initial local limits reuse the exercised workload; transient parser memory is separate.
       markdown = createMarkdown?.Invoke() ?? new MessageMarkdownService(new(

@@ -8,7 +8,7 @@ namespace Urd.Core.TranscriptProjection;
 
 // The pilot projects whole committed messages. A large cache miss is admitted to
 // one detached background lane; ordinary viewports never await that lane.
-internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
+internal sealed class TranscriptMessages : IAsyncDisposable {
   internal const int RepresentationVersion = 10;
   private const long BackgroundThreshold = 32 * 1024;
   private const long DiskBudget = 256L * 1024 * 1024;
@@ -20,10 +20,10 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
   private readonly Action<Guid, bool, CancellationToken>? beforeFormatting;
   private readonly TranscriptCache? cache;
   private readonly TranscriptFormatScheduler formats = new();
-  private readonly TranscriptExactQueue large;
+  private readonly TranscriptLargeFormatQueue large;
   private readonly SemaphoreSlim viewports = new(8);
   private readonly Lock hotGate = new();
-  private readonly LinkedList<(TranscriptExactKey Key, TranscriptMessagePage Page, int Bytes)> hot = new();
+  private readonly LinkedList<(TranscriptProjectionKey Key, TranscriptMessagePage Page, int Bytes)> hot = new();
   private int hotBytes;
   private readonly Lock writeGate = new();
   private readonly Queue<PendingMessage> writes = new();
@@ -33,16 +33,16 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
   private long writeEpoch;
   private bool retractAll, sweepRunning, cacheDisabled, stopping;
 
-  internal TranscriptSimplifiedMessages(MessageContentReader content, string cachePath,
+  internal TranscriptMessages(MessageContentReader content, string cachePath,
       Action<Guid, bool, CancellationToken>? beforeFormatting) {
     this.content = content;
     this.beforeFormatting = beforeFormatting;
-    cache = TranscriptMessageProjection.TryCache(() => TranscriptCache.OpenRecovering(cachePath, RepresentationVersion, DiskBudget));
+    cache = TranscriptCache.TryCache(() => TranscriptCache.OpenRecovering(cachePath, RepresentationVersion, DiskBudget));
     large = new((key, cancellation) => Task.Factory.StartNew(() => FormatOnBackgroundThread(key, cancellation),
         cancellation, TaskCreationOptions.LongRunning, TaskScheduler.Default), Sweep);
   }
 
-  internal event Action<TranscriptExactCompletion> ReadChanged {
+  internal event Action<TranscriptProjectionCompletion> ReadChanged {
     add => large.ReadChanged += value;
     remove => large.ReadChanged -= value;
   }
@@ -60,23 +60,23 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
       TranscriptSourceAnchor? anchor, int limit, bool retry, CancellationToken cancellation) {
     var facts = row.Entry.Text!;
     var identity = new TranscriptMarkdownIdentity(row.Entry.Entry.EntryId, facts.From.Message.MessageId, row.Ordinal);
-    var key = new TranscriptExactKey(sessionId, identity, facts, new(TranscriptMessageProjection.Offset(anchor), limit));
+    var key = new TranscriptProjectionKey(sessionId, identity, facts, new(SeekOffset(anchor), limit));
     long observed = large.Version;
     if (Find(key) is { } cached)
-      return new(cached, ExactKey: key);
+      return new(cached, Source: key);
     if (row.Weight - 256 > BackgroundThreshold || facts.AvailableThrough.SegmentIndex - facts.From.SegmentIndex > 128) {
-      var pending = large.Request(key, warm: false, retry, observed);
+      var pending = large.Request(key, retry, observed);
       if (pending is TranscriptWindowResult.Deferred && !facts.IsClosed && FindPrefix(key) is { } prefix)
-        return new(prefix.Page, ExactKey: prefix.Key with { AllowAppend = true });
+        return new(prefix.Page, Source: prefix.Key with { AllowAppend = true });
       return new(null, pending);
     }
 
     var request = new TranscriptFormatRequest(row.Ordinal, facts.AvailableThrough.SegmentIndex, facts.IsClosed,
-        facts.FinalOutputCommitted, key.SimplifiedSeek!.Offset, limit);
+        facts.FinalOutputCommitted, key.Seek.Offset, limit);
     try {
       var page = await formats.RunAsync(request, token => Find(key) ?? Build(key, background: false, token),
-          background: false, cancellation);
-      return new(page, ExactKey: key);
+          cancellation);
+      return new(page, Source: key);
     } catch (MarkdownAncestryLimitException) {
       return new(null, Unavailable(key, TranscriptProjectionErrorReason.BudgetExceeded));
     } catch (InvalidDataException) {
@@ -84,7 +84,7 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
     }
   }
 
-  private TranscriptProjectionError? FormatOnBackgroundThread(TranscriptExactKey key, CancellationToken cancellation) {
+  private TranscriptProjectionError? FormatOnBackgroundThread(TranscriptProjectionKey key, CancellationToken cancellation) {
     Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
     try {
       _ = Find(key) ?? Build(key, background: true, cancellation);
@@ -98,21 +98,21 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
     }
   }
 
-  private TranscriptMessagePage Build(TranscriptExactKey key, bool background, CancellationToken cancellation) {
+  private TranscriptMessagePage Build(TranscriptProjectionKey key, bool background, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     var fence = key with { AllowAppend = background };
     MessageContentExtent extent = content.CaptureSourceExtent(key.SessionId, key.Facts.From.Message, key.Facts);
     Validate(fence, extent);
     beforeFormatting?.Invoke(key.Identity.EntryId, background, cancellation);
     Validate(fence, extent);
-    string source = TranscriptSourceAppend.ReadWhole(content, extent, cancellation);
-    TranscriptCacheToken? generation = !background || cache is null ? null : TranscriptMessageProjection.TryCache(() => cache.BeginMessage(cache.Open(Source(key))));
+    string source = TranscriptMessageSource.ReadWhole(content, extent, cancellation);
+    TranscriptCacheToken? generation = !background || cache is null ? null : TranscriptCache.TryCache(() => cache.BeginMessage(cache.Open(Source(key))));
     var staged = !background && cache is not null ? ReserveMessage(key, extent) : null;
     try {
       var publication = generation is null ? null : new TranscriptCachePublication(cache!, generation);
-      var seek = key.SimplifiedSeek!;
-      var window = new MessageWindowBuilder(seek.Offset, seek.Limit, layoutOnly: true);
-      foreach (var block in TranscriptMarkdownFormatter.FormatSimplified(source, key.Identity,
+      var seek = key.Seek;
+      var window = new MessageWindowBuilder(seek.Offset, seek.Limit);
+      foreach (var block in TranscriptMarkdownFormatter.Format(source, key.Identity,
           localImages: key.Facts.From.Message.Role == MessageRole.Assistant, cancellation)) {
         cancellation.ThrowIfCancellationRequested();
         if (block.Kind != TranscriptMarkdownBlockKind.Markdown || block.Values.Any(value => value.Key is not null))
@@ -141,16 +141,16 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
     } finally {
       if (staged is not null) Release(staged);
       if (generation is { } abandoned)
-        TranscriptMessageProjection.TryCache(() => cache!.AbandonMessage(abandoned));
+        TranscriptCache.TryCache(() => cache!.AbandonMessage(abandoned));
     }
   }
 
-  private void Validate(TranscriptExactKey key, MessageContentExtent extent) {
-    if (!content.IsExactSourceCurrent(key, extent))
+  private void Validate(TranscriptProjectionKey key, MessageContentExtent extent) {
+    if (!content.IsProjectionSourceCurrent(key, extent))
       throw new InvalidOperationException("The committed transcript source changed while formatting.");
   }
 
-  private TranscriptMessagePage? Find(TranscriptExactKey key) {
+  private TranscriptMessagePage? Find(TranscriptProjectionKey key) {
     lock (hotGate) {
       for (var node = hot.First; node is not null; node = node.Next) {
         if (node.Value.Key != key) continue;
@@ -159,20 +159,57 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
         return node.Value.Page;
       }
     }
-    var seek = key.SimplifiedSeek!;
     lock (writeGate) {
       if (retractAll || retractions.Count != 0 || sweepRunning || cacheDisabled || pendingMessages != 0) return null;
     }
-    return cache is not null && cache.TryRead(() => TranscriptMessageProjection.ReadCachedPage(cache, Source(key), key.Identity,
-        seek.Offset, seek.Limit, selfContained: true), out var cached) ? cached : null;
+    return cache is not null && cache.TryRead(() => ReadCachedPage(cache, key), out var cached) ? cached : null;
   }
 
-  private (TranscriptExactKey Key, TranscriptMessagePage Page)? FindPrefix(TranscriptExactKey requested) {
+  private static TranscriptMessagePage? ReadCachedPage(TranscriptCache cache, TranscriptProjectionKey key) {
+    if (TranscriptCache.TryCache(() => cache.Find(Source(key))) is not { } token)
+      return null;
+    int? total = TranscriptCache.TryCache(() => cache.TotalLayoutBlocks(token));
+    if (total is null)
+      return null;
+    if (total == 0)
+      return new([], false, false);
+    var seek = key.Seek;
+    bool tail = seek.Offset is null;
+    var records = TranscriptCache.TryCache(() => cache.ReadLayout(token, seek.Offset, seek.Limit + 1));
+    if (records is not { Count: > 0 } || records[0].LayoutOrder is not int first || first < 0
+        || records[^1].LayoutOrder is not int last || last >= total || last - first + 1 != records.Count
+        || (tail ? last != total - 1 || records.Count != Math.Min(total.Value, seek.Limit + 1)
+            : records.Count != Math.Min(total.Value - first, seek.Limit + 1)))
+      return null;
+    for (int index = 0; index < records.Count; index++) {
+      if (records[index].LayoutOrder != first + index || records[index].Order != first + index)
+        return null;
+    }
+    return TranscriptCache.TryCache(() => {
+      var blocks = (tail ? records.TakeLast(seek.Limit) : records.Take(seek.Limit)).Select(record => {
+        var block = TranscriptMarkdownFormatter.Decode(record.Body);
+        if (block.Id != record.BlockId || block.Identity != key.Identity || block.ContentStamp != record.ContentStamp
+            || block.Source.Start != record.SourceStart || block.Source.End != record.SourceEnd || block.Order != record.Order
+            || !record.Anchorable || block.Kind != TranscriptMarkdownBlockKind.Markdown || block.Values.Any(value => value.Key is not null))
+          throw new InvalidDataException("A cached transcript block does not match its manifest.");
+        return new TranscriptMessageBlock(block, record.Body.Length);
+      }).ToArray();
+      return new TranscriptMessagePage(blocks, blocks[0].Block.Order > 0, blocks[^1].Block.Order < total - 1);
+    });
+  }
+
+  private static int? SeekOffset(TranscriptSourceAnchor? anchor) {
+    if (anchor is null)
+      return null;
+    return anchor.Before && anchor.Utf8Offset > 0 ? anchor.Utf8Offset - 1 : anchor.Utf8Offset;
+  }
+
+  private (TranscriptProjectionKey Key, TranscriptMessagePage Page)? FindPrefix(TranscriptProjectionKey requested) {
     lock (hotGate) {
       foreach (var slot in hot) {
         var key = slot.Key;
         if (key.SessionId == requested.SessionId && key.Identity == requested.Identity
-            && key.Facts.From == requested.Facts.From && key.SimplifiedSeek == requested.SimplifiedSeek
+            && key.Facts.From == requested.Facts.From && key.Seek == requested.Seek
             && !key.Facts.IsClosed && key.Facts.AvailableThrough.SegmentIndex < requested.Facts.AvailableThrough.SegmentIndex)
           return (key, slot.Page);
       }
@@ -180,7 +217,7 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
     }
   }
 
-  private void Remember(TranscriptExactKey key, TranscriptMessagePage page) {
+  private void Remember(TranscriptProjectionKey key, TranscriptMessagePage page) {
     int bytes = page.Blocks.Sum(block => block.Bytes) * 3;
     if (bytes > HotBytes) return;
     lock (hotGate) {
@@ -198,7 +235,7 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
     }
   }
 
-  private void Remove(LinkedListNode<(TranscriptExactKey Key, TranscriptMessagePage Page, int Bytes)> node) {
+  private void Remove(LinkedListNode<(TranscriptProjectionKey Key, TranscriptMessagePage Page, int Bytes)> node) {
     hotBytes -= node.Value.Bytes;
     hot.Remove(node);
   }
@@ -225,7 +262,7 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
   }
 
   // Include active builders and the writer in the budget, not just the queue.
-  private PendingMessage? ReserveMessage(TranscriptExactKey key, MessageContentExtent extent) {
+  private PendingMessage? ReserveMessage(TranscriptProjectionKey key, MessageContentExtent extent) {
     lock (writeGate) {
       if (stopping || cacheDisabled || pendingMessages == PendingMessagesLimit) return null;
       pendingMessages++;
@@ -285,7 +322,7 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
         }
       }
       if (sessions.Length != 0) {
-        bool swept = TranscriptMessageProjection.TryCache(() => {
+        bool swept = TranscriptCache.TryCache(() => {
           foreach (Guid? session in sessions) {
             if (session is { } id) cache?.RetractSession(id);
             else cache?.RetractAll();
@@ -299,7 +336,7 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
         continue;
       }
       try {
-        TranscriptMessageProjection.TryCache(() => { Publish(message!); return true; });
+        TranscriptCache.TryCache(() => { Publish(message!); return true; });
       } finally {
         Release(message!);
       }
@@ -313,7 +350,7 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
         if (cacheDisabled || message.Epoch != writeEpoch) return;
       }
       Validate(message.Key, message.Extent);
-      generation = TranscriptMessageProjection.TryCache(() => cache!.BeginMessage(cache.Open(Source(message.Key))));
+      generation = TranscriptCache.TryCache(() => cache!.BeginMessage(cache.Open(Source(message.Key))));
       if (generation is null) return;
       var publication = new TranscriptCachePublication(cache!, generation);
       foreach (var (block, body) in message.Blocks) publication.Add(block, body);
@@ -328,26 +365,26 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
       // Source changes turn a queued publication into a cache miss.
     } finally {
       if (generation is not null)
-        TranscriptMessageProjection.TryCache(() => cache!.AbandonMessage(generation));
+        TranscriptCache.TryCache(() => cache!.AbandonMessage(generation));
     }
   }
 
-  private sealed class PendingMessage(TranscriptExactKey key, MessageContentExtent extent, long epoch) {
-    internal TranscriptExactKey Key { get; } = key;
+  private sealed class PendingMessage(TranscriptProjectionKey key, MessageContentExtent extent, long epoch) {
+    internal TranscriptProjectionKey Key { get; } = key;
     internal MessageContentExtent Extent { get; } = extent;
     internal long Epoch { get; } = epoch;
     internal List<(TranscriptMarkdownBlock Block, byte[] Body)> Blocks { get; } = [];
     internal int Bytes { get; set; }
   }
 
-  private static TranscriptCacheSource Source(TranscriptExactKey key) {
+  private static TranscriptCacheSource Source(TranscriptProjectionKey key) {
     var facts = key.Facts;
     var message = facts.From.Message;
     return new(key.SessionId, key.Identity.EntryId, string.Create(CultureInfo.InvariantCulture,
         $"{MarkdownRenderIndex.PipelineVersion}:{message.ExecutionId:N}:{message.MessageId:N}:{message.HistoryRevision}:{key.EntryOrder}:{facts.From.SegmentIndex}:{facts.AvailableThrough.SegmentIndex}:{facts.IsClosed}:{facts.FinalOutputCommitted}"));
   }
 
-  private static TranscriptWindowResult.Unavailable Unavailable(TranscriptExactKey key, TranscriptProjectionErrorReason reason) =>
+  private static TranscriptWindowResult.Unavailable Unavailable(TranscriptProjectionKey key, TranscriptProjectionErrorReason reason) =>
       new(key, new(reason, false));
 
   public async ValueTask DisposeAsync() {
@@ -370,5 +407,3 @@ internal sealed class TranscriptSimplifiedMessages : IAsyncDisposable {
     public void Dispose() => permit.Release();
   }
 }
-
-internal sealed record TranscriptSimplifiedSeek(int? Offset, int Limit);

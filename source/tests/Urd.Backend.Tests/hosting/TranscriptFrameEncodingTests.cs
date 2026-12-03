@@ -4,19 +4,18 @@ using Xunit;
 
 namespace Urd.Backend.Tests.Hosting;
 
-public sealed class SimpleTranscriptFramesTests {
+public sealed class TranscriptFrameEncodingTests {
   [Fact]
   public void MultipartRetainsOrderedRecordsAndExactBoardCursorWithinQueueBudget() {
     var input = Data(Enumerable.Range(0, 12).Select(index => Draft(index, new string('é', 2650))).ToArray());
-    var frames = SimpleTranscriptFrames.Batch("transcriptDelta", input);
+    var frames = TranscriptFrameEncoding.Batch("transcriptDelta", input);
     Assert.InRange(frames.Length, 2, TranscriptFrame.MaxParts);
     Assert.InRange(frames.Sum(frame => frame.Bytes), 1, SessionEventQueue.MaxTranscriptBytes);
     var orders = new List<int>();
     for (int index = 0; index < frames.Length; index++) {
       var frame = frames[index];
       Assert.InRange(frame.Bytes, 1, TranscriptFrame.MaxBytes);
-      Assert.Null(frame.Support);
-      using var json = JsonDocument.Parse(frame.Body);
+        using var json = JsonDocument.Parse(frame.Body);
       var part = json.RootElement;
       Assert.Equal(index, part.GetProperty("partIndex").GetInt32());
       Assert.Equal(frames.Length, part.GetProperty("partCount").GetInt32());
@@ -32,7 +31,7 @@ public sealed class SimpleTranscriptFramesTests {
   [Fact]
   public void NearLimitRecordIsMeasuredByEncodedBytesNotWriterCapacityHint() {
     var data = Data([Draft(0, new string('x', 46_000))]);
-    var frame = Assert.Single(SimpleTranscriptFrames.Batch("transcriptDelta", data));
+    var frame = Assert.Single(TranscriptFrameEncoding.Batch("transcriptDelta", data));
     Assert.InRange(frame.Bytes, 46_000, TranscriptFrame.MaxBytes);
   }
 
@@ -42,7 +41,7 @@ public sealed class SimpleTranscriptFramesTests {
   public void RefusesOversizedPhysicalRecordOrLogicalBatch(int count, int escapedLength) {
     string head = new('漢', escapedLength);
     var input = Data(Enumerable.Range(0, count).Select(index => Draft(index, head)).ToArray());
-    Assert.Throws<InvalidDataException>(() => SimpleTranscriptFrames.Batch("transcriptDelta", input));
+    Assert.Throws<InvalidDataException>(() => TranscriptFrameEncoding.Batch("transcriptDelta", input));
   }
 
   private static TranscriptFrameData Data(TranscriptDraftFrame[] drafts) =>

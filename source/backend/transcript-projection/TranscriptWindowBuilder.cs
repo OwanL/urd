@@ -8,8 +8,7 @@ namespace Urd.Core.TranscriptProjection;
 internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMarkdownBytes) {
   private readonly LinkedList<TranscriptProjectedBlock> blocks = new();
   private int markdownBytes;
-  internal IEnumerable<TranscriptMarkdownBlock> Layout => blocks.Select(block => block.Markdown).OfType<TranscriptMarkdownBlock>();
-  internal LinkedList<TranscriptProjectionEntry> Rows { get; } = new();
+  private LinkedList<TranscriptProjectionEntry> Rows { get; } = new();
   internal bool HasBefore { get; private set; }
   internal bool HasAfter { get; private set; }
   internal bool IsFull => blocks.Count >= maximumBlocks || markdownBytes >= maximumMarkdownBytes;
@@ -48,7 +47,7 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
       return AddRow(entry.Row, reverse) && (!hasMarker || !reverse || AddMarker(entry.Row, reverse));
     for (int offset = 0; offset < pieces.Count; offset++) {
       TranscriptMessageBlock piece = pieces[reverse ? pieces.Count - offset - 1 : offset];
-      var host = piece.Block with { Order = piece.LayoutOrder!.Value };
+      var host = piece.Block;
       var block = new TranscriptProjectedBlock(host.Id, entry.Row.Ordinal, TranscriptProjectedKind.Markdown, host);
       if (!Add(block, piece.Bytes, reverse))
         return false;
@@ -89,14 +88,12 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
       .Distinct().ToArray();
 
   internal TranscriptBlockWindow Finish(TranscriptProjectionPlan plan,
-      IReadOnlyDictionary<long, TranscriptManagedImage[]> images, IReadOnlyDictionary<string, byte[]>? support) {
+      IReadOnlyDictionary<long, TranscriptManagedImage[]> images, bool pending) {
     TranscriptRowFacts[] rows = Rows.Select(row => new TranscriptRowFacts(row.Ordinal, row.Entry,
         ToolLabel(row, plan.WorkingDirectory), row.Child, row.Fold, images.GetValueOrDefault(row.Ordinal) ?? [])).ToArray();
-    long count = plan.Projection?.State.EntryCount ?? plan.State.EntryCount;
-    var layout = blocks.Select(block => block.Markdown is { LocalSupport: not null } host
-        ? block with { Markdown = host with { LocalSupport = null } } : block).ToArray();
-    return new(plan.State, TranscriptMarkdownFormatter.RepresentationVersion, layout, rows,
-        HasBefore || Rows.First?.Value.Rank > 0, HasAfter || Rows.Last?.Value.Rank < count - 1, plan.Projection, support);
+    long count = plan.Projection.State.EntryCount;
+    return new(plan.State, TranscriptMessages.RepresentationVersion, blocks.ToArray(), rows,
+        HasBefore || Rows.First?.Value.Rank > 0, HasAfter || Rows.Last?.Value.Rank < count - 1, plan.Projection, pending);
   }
 
   private static ToolCallLabel? ToolLabel(TranscriptProjectionEntry row, string? directory) {

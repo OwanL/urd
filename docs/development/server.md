@@ -228,19 +228,6 @@ provider calls.
 | GET `/api/sessions/{sessionId}/not-sent?cursor=...` | Optional opaque cursor → 200 page of known-not-sent inputs |
 | GET `/api/sessions/{sessionId}/content` | Segment-local cursor → 200 `MessageContentPage` |
 | GET `/api/sessions/{sessionId}/positions` | `expectedHistoryRevision` → 200 `TranscriptPositionSummary` |
-| GET or POST `/api/sessions/{sessionId}/positions/locate` | `expectedHistoryRevision`, `fraction` (0–1) → 200 `TranscriptPositionWindow` |
-| GET or POST `/api/sessions/{sessionId}/positions/entries/{executionId}/{entryId}` | `expectedHistoryRevision`, `kind` → 200 positioned entry window |
-| GET `/api/sessions/{sessionId}/positions/prompts` | `expectedHistoryRevision`, optional `afterRank` and `limit` (1–60) → 200 `TranscriptPromptPage` |
-| GET `/api/sessions/{sessionId}/positions/prompts/{executionId}/{entryId}` | `expectedHistoryRevision` → 200 positioned user-prompt window |
-
-The locate and exact-entry reads return raw positions by default. With `foldWork=true`,
-rank, prefix weight and totals describe the visible sequence. A closed interval occupies
-one row with its first entry's identity; an exact read inside it targets that row. The
-answer is outside the interval. Send open execution IDs as a comma-separated `openWork`
-query parameter on GET, or as a JSON array on POST to the same URL (no `openWork` query).
-Fold members have `work: {executionId, firstEntry, first, workingMs}`; `workingMs` may be
-null. A change to `workVersion` or the open set invalidates projected ranks, not entry IDs.
-The raw history, position summary and prompt reads are unchanged.
 
 ### New chat preparation
 
@@ -319,7 +306,7 @@ the answer later. Pending questions are live state, scoped to the primary sessio
 through watched-session changes.
 Stopping the owning call removes the question; restarting the server does not restore it.
 
-History and descriptor-carrying position windows attach `toolLabels`; full arguments,
+Raw history pages attach `toolLabels`; full arguments,
 results and storage excerpts are never included. Tool inspection requires explicit `returned`
 and `full` booleans. Previews (`full=false`) cap each field at 65,536 characters and report
 truncation; Copy requests full text. `inputTokens`/`outputTokens` estimate each full field
@@ -356,12 +343,9 @@ stream and process-boot IDs. Register a page's open and watched session IDs with
 subscribes before returning success and sends an initial `status` for every registered open
 session, including its published `title` (or null) and `hasPendingUserQuestion`. An unknown ID
 gets `unavailable` without blocking other registrations. A watched session that exists also gets
-an initial `change` hint. For legacy transcript reads, the browser waits for both the registration
-response and that initial status before releasing a racing change, then reads
-a bounded snapshot/history. This subscribe-before-read handshake avoids a gap between
-initial state and live updates. Changes coalesce per session; if more arrive during a
-snapshot/history read, the client performs a trailing read rather than overlapping reads.
-Later `status` events update tabs when execution status, the published title, or the presence of
+an initial `change` hint for consumers of the bounded read APIs. The browser transcript
+registers open tabs for status, and uses a separate v4 watch on the same stream for ordered
+transcript data. Later `status` events update tabs when execution status, the published title, or the presence of
 pending user questions changes, even for unwatched tabs. Question text is not included.
 
 The optional `metrics` registration set is a subset of `open` and cannot overlap `watched`.
@@ -395,18 +379,10 @@ weight changes. Question
 reads do not depend on the status boolean: adding or removing a question advances its watermark
 even if other questions remain pending. Registration replay forces a fresh read of both.
 
-A nonempty append to an existing open text tail can instead carry `tailExtent`: the exact entry
-identity, history revision, exclusive segment index and absolute row weight, without message
-text. The virtual transcript applies it only to a structurally reconciled window for that tail;
-its content reader still fetches body data separately. First output, new rows, closure, edits and
-settlement use the existing bounded reads. Historical windows with the tail outside the window
-retain their geometry until the next seek or structural refresh, since earlier source anchors do
-not move. A conflicting extent permits one repair read per structural version; normal retry and
-reconnect still work after a failed repair. Retracting a provisional provider response publishes
-an ordinary structural change after the retraction commits, plus discard notices for affected tool
-drafts. The structural watermark survives coalescing with replacement output. A bounded reread
-removes the old rows and their content identities without changing the history revision. A
-missing position for a saved viewport anchor allows the browser to reopen at the latest row.
+A nonempty append to the open text tail can include a `tailExtent` with exact entry
+identity, history revision, exclusive segment index and absolute row weight. This is a hint
+for watched consumers, not a transcript payload. The browser v4 watch reconciles transcript
+changes with ordered snapshots and splices instead.
 
 `session-created` hints are emitted at legacy creation or at a prepared chat's first Accepted
 Send, never for preparation alone. The host-wide `sessions-changed` event is a coalesced
@@ -424,16 +400,20 @@ registration independently times out and reconnects with the latest open/watched
 not durable history. Legacy change notices do not carry message payloads. On reconnect, the
 browser rereads saved IDs and shared layout. The existing local API marker and gates apply.
 
-#### Transcript projection pilot
+#### Transcript watch
 
-The legacy transcript remains the default. The earlier v3 projected preview has been removed;
-`?transcript=projected` falls back to the legacy default. Reload tabs still running the old
-projected client. HTTP transcript watches specifying version 3 are rejected, and the v3 support
-endpoint is removed. `?transcript=simple` opts into the v4 simplified projection pilot, which
-continues to use exact watch version 4 and unchanged request and event shapes. This removal does
-not approve a default switch. See the [transcript architecture](../architecture/transcript.md)
-for the target contract and outstanding qualification, and the
-[feature guide](../features/transcript.md) for pilot status.
+`POST /api/events/{streamId}/transcript` sets or clears the page's single transcript watch.
+Use `version: 4` and an increasing `command`. A watch names a registered primary session or
+supplies its registered primary `root` when watching an owned child. This includes retained
+children after their run has ended. It supplies a target (tail, source anchor, indexed fraction
+or adjacent cursor), optional viewport and fold information, and bounded reuse hints. The
+server checks current ownership and registration before reading or publishing. The stream
+carries bounded snapshot/splice frames and recovery hints; see
+[transcript architecture](../architecture/transcript.md).
+
+The browser uses this watch unconditionally. The old Markdown lease and position-navigation
+routes are removed; raw history and position summary still serve bounded read callers. Reload
+old tabs after upgrading; there is no query switch or legacy-route fallback.
 
 Current vocabulary: there are no legacy route/member aliases.
 A submission body is `{submissionId, expectedHistoryRevision, text, llmSelection}`.
@@ -539,7 +519,7 @@ Legacy rows use a fixed descending binary-ID fallback, not recovered creation ch
 The first page includes `latestLlmSelection` if there is a saved human-initiated primary run or
 explicit Continue. It is ordered by run creation, not session creation, and omits compaction and
 agent-initiated runs. This reads existing run data; it adds no mutable preference or recovery.
-Transcript history has a separate bounded API; the browser loads visible content on demand.
+Raw transcript history has a separate bounded API; the browser uses the transcript watch.
 
 POST and preparation PUT require JSON. Encoded bodies are limited to 128 KiB, including chunked requests;
 Core no longer applies the old separate 16 KiB submission-text cap. Missing required submission members,
@@ -570,10 +550,8 @@ $receipt = Invoke-RestMethod "$origin/api/sessions/$($chat.sessionId)/message-su
 $receipt # A durable admission decision, not a completed answer.
 ```
 
-Status events update tab status. In legacy mode, change notices trigger snapshot/history reads;
-read transcript metadata through `/history` and message bytes through `/content`. The projected
-preview uses the [ordered event stream](#projected-transcript-preview) instead of those reads for
-its active chat.
+Status events update tab status. The [transcript watch](#transcript-watch) supplies the active
+chat. Bounded raw reads remain available through `/history` for metadata and `/content` for text.
 A distinct busy Send can receive an Accepted receipt for durable steering in the owned execution,
 up to eight nonterminal input deliveries. At the next safe request boundary, tool results
 precede separate user messages in admission order; pending steering also continues after a

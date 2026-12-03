@@ -333,29 +333,13 @@ running server; they do not resubmit an answer.
 
 ## Markdown rendering
 
-`source/ui/markdown-rendering/` contains a standalone virtualized Markdown pipeline:
-`MarkdownWindowAssembler` reads bounded forward/backward semantic pages through
-`MarkdownPageSource`, and `MarkdownRenderer` turns manifests and snapshots into HTML
-while retaining source ranges. Piece pages can include same-generation ancestry and table
-context descriptors within their shared 16 KiB / 256-record limit. Missing descriptors and
-variable metadata still use separate bounded reads. Dependency-aware trimming separates
-display from support ranges. Native selection/focus pins defer trimming; complete code
-lines and table rows have placeholders and source-anchor geometry, while arbitrary giant
-paragraphs, lines, cells and metadata are not bounded. Generation handoff awaits read drain
-and generation release before another open or final disposal. `MarkdownClient` adapts
-the page-owned HTTP lease API, normalizes Core numeric enums and awaits explicit
-release, including failed opens. Initial opens without a saved source cursor request
-`initialWindowSize` on `POST /api/events/{streamId}/markdown/{leaseId}`. The response adds
-`initial: { location, page }` for the default tail and the first bounded forward page at
-the corresponding window start. The client consumes that page once; later pages remain
-lazy. Without the option, or when an older server omits `initial`, the existing locate and
-page reads still work. Saved source anchors and generation handoff use their
-own location reads. Normal startup composes the bridge-backed renderer and activates Markdown
-in `Transcript` with explicit limits. Catch-up can be deferred by selection, and unmounting
-loses selection. Fast unit tests cover the model, paging and handoff logic. Browser suites
-and their synthetic renderer harness were removed by owner decision on 2026-11-11;
-real layout, selection, focus and clipboard behavior no longer have automated browser
-coverage. Earlier composed browser probes remain dated evidence, not current tests.
+The transcript renders self-contained typed Markdown blocks from the server on the same
+virtual list as messages, tool rows and work disclosures. The browser does not parse Markdown
+or load a separate window per message. `TranscriptMarkdown` retains source ranges for reading
+anchors, preserves the link and image policies, and renders normal selectable HTML. Selection
+is limited to mounted content. Browser regression tests exercise the composed viewport, including
+streaming, subagent inspection, image layout, and held chat changes; see
+[testing](testing.md) and [transcript architecture](../architecture/transcript.md).
 
 Use `![Before](<C:/path to/before.png>)` in an assistant reply to show a local
 screenshot inline. Relative paths use the session's working directory. Urd
@@ -375,9 +359,9 @@ renders editable messages and prepass rows inline.
 | Folder | Owns |
 | --- | --- |
 | `workspace/` | Application shell, persisted workspace state, commands and navigation; `tabs/` holds the tab strip. |
-| `chat/` | One chat's view: `composer/`, `working-directory/`, `message-editing/`, `prepass/` and `transcript/` (`reading/`, `viewport/`, `navigation/`, `tool-calls/`). |
+| `chat/` | One chat's view: `composer/`, `working-directory/`, `message-editing/`, `prepass/` and `transcript/` (viewport, row rendering and tool presentation). |
 | `sessions/` | Session HTTP client, event stream and their hooks; `inputs/` and `transcript/` hold contract types. |
-| `markdown-rendering/` | Virtualized Markdown pipeline, with `windowing/` and `images/`. |
+| `markdown-rendering/` | Shared render model, link policy and presentation styles. |
 | `providers/`, `preferences/`, `usage/` | Their clients, contract types and feature UI; `settings/` composes the settings pages. |
 | `controls/`, `folder-browser/`, `http/` | Shared popover/icon controls, folder browsing and request helpers. |
 
@@ -407,10 +391,10 @@ It does not implement storage recovery, navigation or catalog request lifecycles
 | `WorkspaceDiscovery` | Owns one paginated membership read at a time, coalesces invalidations and retries failed reads while visible. |
 | `WorkspaceTabSync` | Reads shared order and pins on startup and reconnect, previews and serializes local changes, and reconciles host invalidations and conflicts without writing client-local chat state. |
 | `useModelOptions` | Loads cached model options, starts automatic discovery at workspace startup and exposes recovery after a failure. `ModelOptions` orders option publication. |
-| `useSessionEvents` | Owns the page-lifetime event stream, open/watched registrations and per-tab status/change notices. Routes membership invalidations and page lifecycle refreshes to discovery. |
+| `useSessionEvents` | Owns the page-lifetime event stream, open-tab registrations, per-tab status and transcript frame routing. Routes membership invalidations and page lifecycle refreshes to discovery. |
 | `WorkspaceCommands` | Owns existing-chat Send/Continue journals and retries, receipt reconciliation, pending-input removal and Stop across conversation switches. |
 | `NewChatDraft` | Owns the browser-local draft and its first-Send journal, including preparation, upload, exact receipt reconciliation and promotion independent of navigation. |
-| `Chat` | Normal startup retains three recent chats, including the active chat; focused or selected views stay mounted beyond that limit, and other chats unmount. It composes snapshot observation, transcript, status and composer. Its snapshot hook owns cancellable reads, not command lifetime. |
+| `Chat` | Composes the displayed transcript, status and composer from the applied board. A held switch keeps those together. `TranscriptSync` owns watches and retains bounded recent boards, not hidden chat DOM. |
 | `ChatStatus` | Derives selection, Send eligibility and execution status from existing facts; it stores no additional state. |
 | `WorkspaceTabProjection` | Partitions open sessions into the visible strip and the Working sessions menu without changing membership or live subscriptions. |
 | `ChatTabs` | Renders the projected tabs and menu; owns tab interaction, focus restoration and active-tab scrolling. |
@@ -577,5 +561,4 @@ The [context-choice alignment](../architecture/overview.md)
 keeps future provider context modes separate from limits, Urd's context budget and
 pricing. This slice adds no context-tier selector, inferred limit or silent history
 truncation. Snapshots contain slim current facts; the history API pages transcript metadata,
-and the browser navigates the bounded transcript while loading visible message content on
-demand.
+and a transcript watch carries bounded visible content and control facts together.

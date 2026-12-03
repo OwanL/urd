@@ -61,15 +61,18 @@ Image bytes live in the profile's content-addressed image directory, not SQLite.
 
 `PreferenceManager.Read()` supplies an immutable snapshot. The store lazily caches preferences, serializes updates and publishes only after persistence succeeds. Add profile-wide user settings to `UserPreferences`, persist through `PreferencesStorage.Update`, and validate changes in `PreferenceManager`; do not introduce a separate store for each setting. Consumers receive values rather than callbacks per setting. Working-directory fallback applies when creating a session. See [where to save UI state](ui.md#where-to-save-state) for the browser boundary.
 
-## Markdown rendering
+## Transcript rendering
 
-`source/backend/markdown-rendering/` owns transcript formatting outside the harness, in the `Urd.Core` assembly. The harness supplies bounded content reads, not Markdown types. `MarkdownParser` produces a render index, `MarkdownPageReader` serves bounded forward/backward pages and manifests, and `MessageMarkdownScheduler` coordinates source capture, queued parsing and separate large/small BelowNormal lanes. Leases keep generations readable during handoff and count against explicit cache budgets. `MessageMarkdownService` resolves positioned text and returns independently owned public leases; `MarkdownRenderJson.Options` is the shared immutable wire-size contract. The server composes the page-scoped bridge; SSE disconnect cancels pending opens and releases delivered leases. Shutdown drains the service and HTTP requests before disposing shared storage.
+`source/backend/markdown-rendering/` owns Markdown parsing, source mapping and render
+contracts in `Urd.Core`, outside the harness. `source/backend/transcript-projection/`
+projects committed source and row facts into bounded blocks and owns scheduling and the
+versioned disposable render cache. The hosting layer publishes ordered viewport updates
+on the page's v4 watch. Reads finish before formatting; intermediate changes can coalesce,
+and publication checks source identity before exposing derived content.
 
-The earlier v3 projected reader, checkpoint formatter and isolated rebuild worker have been
-removed. Existing disposable v3 cache files are left untouched; removal does not change v4
-cache filenames or its formatter version. The legacy renderer remains the default, and the
-simplified v4 projection remains opt-in. See the [transcript architecture](../architecture/transcript.md)
-for the replacement contract and qualification gates.
+The page-scoped Markdown leases and piece reads are gone. The cutover changes neither the
+watch protocol nor cache representation version 10 and needs no durable migration. See
+[transcript architecture](../architecture/transcript.md) for the read and render contracts.
 
 ## Prerequisite and commands
 

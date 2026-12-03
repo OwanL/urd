@@ -4,11 +4,17 @@ namespace Urd.Core.TranscriptProjection;
 
 // The append-only index retains labels and committed source ranges, never the
 // text of a settled root. Unsupported shapes stay behind the reference gate.
-internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity identity, bool localImages, bool stamp) {
+internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity identity, bool localImages, bool stamp, bool bounded) {
   const int ReplayBudget = 8 * 1024;
+  const int MetadataBudget = 1024 * 1024;
+  const int RepairBudget = 64 * 1024;
+  const int RepairRootBudget = 512;
+  const int RootCost = 128;
+  const int EdgeCost = 64;
+  long committedCost, mutableCost, dependencyCost;
   readonly Dictionary<string, MarkdownReferenceDefinition> committed = new(MarkdownReferenceSyntax.LabelComparer);
   readonly Dictionary<string, MarkdownReferenceDefinition> effective = new(MarkdownReferenceSyntax.LabelComparer);
-  readonly Dictionary<string, HashSet<Root>> byLabel = new(MarkdownReferenceSyntax.LabelComparer);
+  readonly Dictionary<string, Dependents> byLabel = new(MarkdownReferenceSyntax.LabelComparer);
   readonly SortedDictionary<int, Root> roots = new();
   Dictionary<string, MarkdownReferenceDefinition> mutable = new(MarkdownReferenceSyntax.LabelComparer);
 
@@ -26,21 +32,27 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
   internal IReadOnlyList<TranscriptMarkdownReferenceRepair>? Observe(MarkdownReferenceInfo? info,
       Func<int, int, string> readRange, ref long formattedBytes, CancellationToken cancellation) {
     var next = new Dictionary<string, MarkdownReferenceDefinition>(MarkdownReferenceSyntax.LabelComparer);
+    long nextCost = 0;
     if (info is not null)
-      foreach (var definition in info.Definitions.Where(definition => !committed.ContainsKey(definition.Label)))
-        next.TryAdd(definition.Label, definition);
+      foreach (var definition in info.Definitions.Where(definition => !committed.ContainsKey(definition.Label)
+          && next.TryAdd(definition.Label, definition))) {
+        nextCost += DefinitionCost(definition);
+        CheckBudget(committedCost + dependencyCost + nextCost);
+      }
 
     var affected = new HashSet<Root>();
+    long affectedBytes = 0;
     foreach (var (label, previous) in mutable) {
       if (next.TryGetValue(label, out var definition) && SameValue(previous, definition)) continue;
       if (!next.ContainsKey(label)) effective.Remove(label);
-      AddDependents(label, affected);
+      AddDependents(label, affected, ref affectedBytes);
     }
     foreach (var (label, definition) in next) {
       effective[label] = definition;
-      if (!mutable.ContainsKey(label)) AddDependents(label, affected);
+      if (!mutable.ContainsKey(label)) AddDependents(label, affected, ref affectedBytes);
     }
     mutable = next;
+    mutableCost = nextCost;
     if (affected.Count == 0) return null;
 
     var repairs = new List<TranscriptMarkdownReferenceRepair>(affected.Count);
@@ -91,12 +103,21 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
   internal void Commit(MarkdownRenderData data, int offset, int throughBytes, ReadOnlySpan<TranscriptMarkdownBlock> blocks) {
     if (data.References is not { } info) return;
     foreach (var definition in info.Definitions) {
-      if (definition.Source.End > throughBytes || !committed.TryAdd(definition.Label, definition)) continue;
+      if (definition.Source.End > throughBytes || committed.ContainsKey(definition.Label)) continue;
+      if (mutable.Remove(definition.Label, out var previous)) mutableCost -= DefinitionCost(previous);
+      committedCost += DefinitionCost(definition);
+      CheckBudget(committedCost + mutableCost + dependencyCost);
+      committed.Add(definition.Label, definition);
       effective[definition.Label] = definition;
-      mutable.Remove(definition.Label);
       if (!byLabel.Remove(definition.Label, out var dependents)) continue;
-      foreach (var root in dependents)
-        if (--root.UnresolvedLabels == 0) roots.Remove(root.Source.Start);
+      dependencyCost -= dependents.Cost;
+      foreach (var root in dependents.Roots) {
+        dependencyCost -= EdgeCost;
+        if (--root.UnresolvedLabels == 0) {
+          dependencyCost -= RootCost;
+          roots.Remove(root.Source.Start);
+        }
+      }
     }
 
     // Packing isolates each admitted root, including any detached value blocks.
@@ -121,15 +142,37 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
     foreach (string label in labels) {
       if (committed.ContainsKey(label)) continue;
       if (!byLabel.TryGetValue(label, out var dependents)) {
-        dependents = [];
+        dependencyCost += LabelCost(label);
+        CheckBudget(committedCost + mutableCost + dependencyCost);
+        dependents = new(LabelCost(label));
         byLabel.Add(label, dependents);
       }
-      if (dependents.Add(root)) root.UnresolvedLabels++;
+      if (dependents.Roots.Add(root)) {
+        dependencyCost += EdgeCost + (root.UnresolvedLabels == 0 ? RootCost : 0);
+        CheckBudget(committedCost + mutableCost + dependencyCost);
+        root.UnresolvedLabels++;
+      }
     }
   }
 
-  void AddDependents(string label, HashSet<Root> affected) {
-    if (byLabel.TryGetValue(label, out var dependents)) affected.UnionWith(dependents);
+  void AddDependents(string label, HashSet<Root> affected, ref long affectedBytes) {
+    if (!byLabel.TryGetValue(label, out var dependents)) return;
+    foreach (var root in dependents.Roots) {
+      if (!affected.Add(root)) continue;
+      // Allow for the short gaps included when adjacent roots are replayed together.
+      affectedBytes += (long)root.Source.End - root.Source.Start + 4;
+      if (bounded && (affectedBytes > RepairBudget || affected.Count > RepairRootBudget))
+        throw new TranscriptSettlementRebuildException();
+    }
+  }
+
+  static long DefinitionCost(MarkdownReferenceDefinition definition) =>
+      256L + 2L * (definition.Label.Length + (definition.Url?.Length ?? 0) + (definition.Title?.Length ?? 0));
+
+  static long LabelCost(string label) => 128L + 2L * label.Length;
+
+  void CheckBudget(long cost) {
+    if (bounded && cost > MetadataBudget) throw new TranscriptSettlementRebuildException();
   }
 
   void Rerank(List<TranscriptMarkdownReferenceRepair> repairs) {
@@ -143,6 +186,11 @@ internal sealed class TranscriptMarkdownReferences(TranscriptMarkdownIdentity id
 
   static bool SameValue(MarkdownReferenceDefinition first, MarkdownReferenceDefinition next) =>
       string.Equals(first.Url, next.Url, StringComparison.Ordinal) && string.Equals(first.Title, next.Title, StringComparison.Ordinal);
+
+  sealed class Dependents(long cost) {
+    internal long Cost { get; } = cost;
+    internal HashSet<Root> Roots { get; } = [];
+  }
 
   sealed class Root(MarkdownSourceRange source, int firstOrder, int count) {
     internal MarkdownSourceRange Source { get; } = source;

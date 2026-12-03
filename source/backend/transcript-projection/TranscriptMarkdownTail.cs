@@ -9,7 +9,7 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     bool stamp = true, bool deferUnprovedSettlement = false) {
   internal const int MaximumRetainedSourceBytes = 64 * 1024;
   static readonly Encoding Utf8 = new UTF8Encoding(false, true);
-  readonly TranscriptMarkdownReferences references = new(identity, localImages, stamp);
+  readonly TranscriptMarkdownReferences references = new(identity, localImages, stamp, deferUnprovedSettlement);
   string source = "";
   int sourceOffset;
   int firstOrder;

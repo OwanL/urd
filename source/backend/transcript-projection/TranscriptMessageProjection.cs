@@ -10,27 +10,27 @@ namespace Urd.Core.TranscriptProjection;
 
 // Projects immutable text extents; cache bodies are hints, never authority for an entry.
 internal sealed class TranscriptMessageProjection : IDisposable {
+  private const int RecentWindowBudget = 512 * 1024;
   private readonly MessageContentReader content;
   private readonly TranscriptCache? cache;
-  private readonly Lock[] builders = Enumerable.Range(0, 16).Select(_ => new Lock()).ToArray();
+  private readonly TranscriptFormatScheduler formats;
+  private readonly Action<Guid, bool, CancellationToken>? beforeFormatting;
   private readonly Lock liveGate = new();
-  private TranscriptOpenMessage? open;
+  private readonly Dictionary<long, TranscriptOpenMessage> open = new();
+  private readonly LinkedList<(TranscriptFormatRequest Request, Guid SessionId, TranscriptMessagePage Page, int Bytes)> recent = new();
+  private int recentBytes;
 
-  internal TranscriptMessageProjection(MessageContentReader content, string cachePath) {
+  internal TranscriptMessageProjection(MessageContentReader content, string cachePath,
+      TranscriptFormatScheduler formats, Action<Guid, bool, CancellationToken>? beforeFormatting) {
     this.content = content;
+    this.formats = formats;
+    this.beforeFormatting = beforeFormatting;
     cache = TryCache(() => TranscriptCache.OpenRecovering(cachePath, TranscriptMarkdownFormatter.RepresentationVersion));
   }
 
-  internal TranscriptMessagePage Read(Guid sessionId, TranscriptProjectionEntry row,
-      TranscriptSourceAnchor? anchor, int limit, CancellationToken cancellation) {
-    lock (builders[(int)(row.Ordinal & 15)]) {
-      cancellation.ThrowIfCancellationRequested();
-      return ReadMessage(sessionId, row, anchor, limit, cancellation);
-    }
-  }
-
-  private TranscriptMessagePage ReadMessage(Guid sessionId, TranscriptProjectionEntry row,
-      TranscriptSourceAnchor? anchor, int limit, CancellationToken cancellation) {
+  internal Task<TranscriptMessagePage> ReadAsync(Guid sessionId, TranscriptProjectionEntry row,
+      TranscriptSourceAnchor? anchor, int limit, CancellationToken cancellation, bool background = false) {
+    cancellation.ThrowIfCancellationRequested();
     TranscriptTextFacts facts = row.Entry.Text!;
     MessageRef message = facts.From.Message;
     var identity = new TranscriptMarkdownIdentity(row.Entry.Entry.EntryId, message.MessageId, row.Ordinal);
@@ -39,57 +39,125 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     string stamp = string.Create(CultureInfo.InvariantCulture,
         $"{MarkdownRenderIndex.PipelineVersion}:{message.ExecutionId:N}:{message.HistoryRevision}:{row.Ordinal}:{facts.From.SegmentIndex}");
     var source = new TranscriptCacheSource(sessionId, identity.EntryId, stamp);
-    if (message.Role == MessageRole.Assistant && anchor is null
-        && ReadLiveTail(sessionId, facts, identity, source, limit, cancellation) is { } live)
+    var request = new TranscriptFormatRequest(row.Ordinal, facts.AvailableThrough.SegmentIndex, facts.IsClosed,
+        facts.FinalOutputCommitted, Offset(anchor), limit);
+    if (facts.IsClosed && (FindRecent(request) ?? ReadSettled(source, identity, anchor, limit)) is { } warm)
+      return Task.FromResult(warm);
+    return formats.RunAsync(request, token => Format(sessionId, facts, identity, source, request, anchor, token),
+        background, cancellation);
+  }
+
+  private TranscriptMessagePage Format(Guid sessionId, TranscriptTextFacts facts, TranscriptMarkdownIdentity identity,
+      TranscriptCacheSource source, TranscriptFormatRequest request, TranscriptSourceAnchor? anchor,
+      CancellationToken cancellation) {
+    cancellation.ThrowIfCancellationRequested();
+    // Another request for this message may have published while this one was queued.
+    if (facts.IsClosed && (FindRecent(request) ?? ReadSettled(source, identity, anchor, request.Limit)) is { } warm)
+      return warm;
+    beforeFormatting?.Invoke(identity.EntryId, false, cancellation);
+    if (facts.From.Message.Role == MessageRole.Assistant && anchor is null
+        && ReadLiveTail(sessionId, facts, identity, source, request.Limit, cancellation) is { } live)
       return live;
-    if (facts.IsClosed && cache is not null && TryCache(() => cache.Open(source)) is { } token)
-      return ReadSettled(sessionId, facts, identity, token, anchor, limit, cancellation);
-    return Build(sessionId, facts, identity, anchor, limit, null, cancellation);
+    if (facts.IsClosed)
+      return FormatWindow(sessionId, facts, identity, source, request, cancellation);
+    return Build(sessionId, facts, identity, anchor, request.Limit, null, cancellation);
+  }
+
+  private TranscriptMessagePage FormatWindow(Guid sessionId, TranscriptTextFacts facts, TranscriptMarkdownIdentity identity,
+      TranscriptCacheSource source, TranscriptFormatRequest request, CancellationToken cancellation) {
+    MessageContentExtent extent = content.CaptureSourceExtent(sessionId, facts.From.Message, facts);
+    string text = TranscriptSourceAppend.ReadWhole(content, extent, cancellation);
+    var window = TranscriptMarkdownFormatter.ReadStored(text, identity, request.Offset, request.Limit,
+        localImages: facts.From.Message.Role == MessageRole.Assistant, cancellation: cancellation);
+    content.ValidateSourceExtent(extent);
+    cancellation.ThrowIfCancellationRequested();
+    var page = new TranscriptMessagePage(window.Blocks.Select(block => new TranscriptMessageBlock(block,
+        TranscriptMarkdownFormatter.Encode(block).Length)).ToArray(), window.HasBefore, window.HasAfter);
+    Remember(request, sessionId, page);
+    if (cache is not null) {
+      var complete = request with { Offset = null, Limit = 1, CompleteCache = true };
+      formats.TryWarm(complete, token => WarmCache(sessionId, facts, identity, source, request, token));
+    }
+    return page;
+  }
+
+  private TranscriptMessagePage WarmCache(Guid sessionId, TranscriptTextFacts facts, TranscriptMarkdownIdentity identity,
+      TranscriptCacheSource source, TranscriptFormatRequest request, CancellationToken cancellation) {
+    cancellation.ThrowIfCancellationRequested();
+    if (ReadSettled(source, identity, null, 1) is { } warm)
+      return warm;
+    beforeFormatting?.Invoke(identity.EntryId, true, cancellation);
+    var token = cache is null ? null : TryCache(() => cache.Open(source));
+    if (token is null)
+      return new([], false, false);
+    if (FindRecent(request) is not { HasBefore: false, HasAfter: false } complete)
+      return Build(sessionId, facts, identity, null, 1, token, cancellation);
+
+    MessageContentExtent extent = content.CaptureSourceExtent(sessionId, facts.From.Message, facts);
+    var publication = Begin(token);
+    if (publication is not null) {
+      foreach (var block in complete.Blocks.Select(item => item.Block)) {
+        cancellation.ThrowIfCancellationRequested();
+        publication.Add(block, TranscriptMarkdownFormatter.Encode(block));
+      }
+      content.ValidateSourceExtent(extent);
+      publication.Complete();
+    }
+    return complete;
   }
 
   private TranscriptMessagePage? ReadLiveTail(Guid sessionId, TranscriptTextFacts facts, TranscriptMarkdownIdentity identity,
       TranscriptCacheSource source, int limit, CancellationToken cancellation) {
-    lock (liveGate) {
-      if (facts.IsClosed && open?.SessionId != sessionId)
+    long order = identity.EntryOrder;
+    TranscriptOpenMessage? live;
+    lock (liveGate)
+      live = open.GetValueOrDefault(order);
+    if (facts.IsClosed && live is null)
+      return null;
+    MessageContentExtent extent = content.CaptureSourceExtent(sessionId, facts.From.Message, facts);
+    if (live is null || !live.Matches(sessionId, extent)) {
+      if (facts.IsClosed)
         return null;
-      MessageContentExtent extent = content.CaptureSourceExtent(sessionId, facts.From.Message, facts);
-      if (open is null || !open.Matches(sessionId, extent)) {
-        if (facts.IsClosed)
-          return null;
-        TranscriptCacheToken? token = cache is null ? null : TryCache(() => cache.Open(source));
-        open = new(sessionId, extent, identity, Begin(token));
+      TranscriptCacheToken? token = cache is null ? null : TryCache(() => cache.Open(source));
+      live = new(sessionId, extent, identity, Begin(token));
+      lock (liveGate) {
+        if (open.Count >= TranscriptFormatScheduler.Capacity)
+          open.Remove(open.Keys.First());
+        open[order] = live;
       }
-      if (open.NextSegment > extent.AvailableThrough.SegmentIndex)
-        return null;
+    }
+    if (live.NextSegment > extent.AvailableThrough.SegmentIndex)
+      return null;
 
-      try {
-        TranscriptMessagePage page = open.Advance(content, extent, limit, cancellation);
-        content.ValidateSourceExtent(extent);
-        if (facts.IsClosed) {
-          open.CompleteCache();
-          open = null;
-        }
-        return page;
-      } catch {
-        open = null;
-        throw;
+    try {
+      TranscriptMessagePage page = live.Advance(content, extent, limit, cancellation);
+      content.ValidateSourceExtent(extent);
+      if (facts.IsClosed) {
+        live.CompleteCache();
+        RemoveOpen(order);
       }
+      return page;
+    } catch {
+      RemoveOpen(order);
+      throw;
     }
   }
 
-  private TranscriptMessagePage ReadSettled(Guid sessionId, TranscriptTextFacts facts, TranscriptMarkdownIdentity identity,
-      TranscriptCacheToken token, TranscriptSourceAnchor? anchor, int limit, CancellationToken cancellation) {
+  private TranscriptMessagePage? ReadSettled(TranscriptCacheSource source, TranscriptMarkdownIdentity identity,
+      TranscriptSourceAnchor? anchor, int limit) {
+    if (cache is null || TryCache(() => cache.Find(source)) is not { } token)
+      return null;
     int? offset = Offset(anchor);
-    int? total = TryCache(() => cache!.TotalBlocks(token));
+    int? total = TryCache(() => cache.TotalBlocks(token));
     if (total == 0)
       return new([], false, false);
     if (total > 0) {
-      var records = TryCache(() => cache!.Read(token, offset, limit + 1));
+      var records = TryCache(() => cache.Read(token, offset, limit + 1));
       if (records is { Count: > 0 } && Covers(records, total.Value, limit + 1, fromTail: offset is null)
           && TryCache(() => Decode(records, identity)) is { } blocks)
         return Page(blocks, anchor, limit);
     }
-    return Build(sessionId, facts, identity, anchor, limit, token, cancellation);
+    return null;
   }
 
   private TranscriptMessagePage Build(Guid sessionId, TranscriptTextFacts facts, TranscriptMarkdownIdentity identity,
@@ -99,7 +167,7 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     var window = new MessageWindowBuilder(Offset(anchor), limit);
     TranscriptCachePublication? publication = Begin(token);
     foreach (TranscriptMarkdownBlock block in TranscriptMarkdownFormatter.Format(source, identity,
-        localImages: facts.From.Message.Role == MessageRole.Assistant)) {
+        localImages: facts.From.Message.Role == MessageRole.Assistant, cancellation: cancellation)) {
       cancellation.ThrowIfCancellationRequested();
       byte[] body = TranscriptMarkdownFormatter.Encode(block);
       window.Add(new(block, body.Length));
@@ -140,10 +208,49 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     return anchor.Before && anchor.Utf8Offset > 0 ? anchor.Utf8Offset - 1 : anchor.Utf8Offset;
   }
 
+  private TranscriptMessagePage? FindRecent(TranscriptFormatRequest request) {
+    lock (liveGate) {
+      for (var node = recent.First; node is not null; node = node.Next) {
+        if (node.Value.Request != request)
+          continue;
+        recent.Remove(node);
+        recent.AddFirst(node);
+        return node.Value.Page;
+      }
+      return null;
+    }
+  }
+
+  private void Remember(TranscriptFormatRequest request, Guid sessionId, TranscriptMessagePage page) {
+    int bytes = page.Blocks.Sum(block => block.Bytes);
+    lock (liveGate) {
+      recent.AddFirst((request, sessionId, page, bytes));
+      recentBytes += bytes;
+      while ((recentBytes > RecentWindowBudget || recent.Count > 64) && recent.Last is { } oldest)
+        RemoveRecent(oldest);
+    }
+  }
+
+  private void RemoveRecent(LinkedListNode<(TranscriptFormatRequest Request, Guid SessionId, TranscriptMessagePage Page, int Bytes)> node) {
+    recentBytes -= node.Value.Bytes;
+    recent.Remove(node);
+  }
+
+  private void RemoveOpen(long order) {
+    lock (liveGate)
+      open.Remove(order);
+  }
+
   internal void RetractSession(Guid sessionId) {
     lock (liveGate) {
-      if (open?.SessionId == sessionId)
-        open = null;
+      foreach (long order in open.Where(entry => entry.Value.SessionId == sessionId).Select(entry => entry.Key).ToArray())
+        open.Remove(order);
+      for (var node = recent.First; node is not null;) {
+        var next = node.Next;
+        if (node.Value.SessionId == sessionId)
+          RemoveRecent(node);
+        node = next;
+      }
     }
     TryCache(() => {
       cache?.RetractSession(sessionId);
@@ -152,8 +259,7 @@ internal sealed class TranscriptMessageProjection : IDisposable {
   }
 
   internal void RetractAll() {
-    lock (liveGate)
-      open = null;
+    ForgetWindows();
     TryCache(() => {
       cache?.RetractAll();
       return true;
@@ -173,5 +279,16 @@ internal sealed class TranscriptMessageProjection : IDisposable {
     }
   }
 
-  public void Dispose() => cache?.Dispose();
+  private void ForgetWindows() {
+    lock (liveGate) {
+      open.Clear();
+      recent.Clear();
+      recentBytes = 0;
+    }
+  }
+
+  public void Dispose() {
+    ForgetWindows();
+    cache?.Dispose();
+  }
 }

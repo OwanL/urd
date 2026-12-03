@@ -1,4 +1,5 @@
 using System.Text;
+using Microsoft.Data.Sqlite;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Sessions;
@@ -146,6 +147,149 @@ public sealed class TranscriptProjectionTests {
     var named = Assert.Single((await projection.ReadAsync(parent, 0)).Rows, row => row.Child is not null);
     Assert.Equal("Transcript audit", named.ToolLabel!.Title);
     Assert.Equal(unnamed.Entry.Entry, named.Entry.Entry);
+  }
+
+  [Fact]
+  public async Task ColdFormattingDoesNotBlockAnotherEntryOrCachedAndEmptyViews() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    var first = AddReply(store, "parked first reply");
+    var second = AddReply(store, "parked second reply");
+    var cold = AddReply(store, "independent cold reply");
+    var warm = AddReply(store, "cached reply");
+    Guid empty = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    using var release = new ManualResetEventSlim();
+    using var cancelFirst = new CancellationTokenSource();
+    var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var firstCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var projection = store.OpenTranscriptProjection((id, completeCache, cancellation) => {
+      if (completeCache)
+        return;
+      if (id == first.Reply) {
+        firstStarted.TrySetResult();
+        try {
+          release.Wait(cancellation);
+        } finally {
+          if (cancellation.IsCancellationRequested)
+            firstCanceled.TrySetResult();
+        }
+      } else if (id == second.Reply) {
+        secondStarted.TrySetResult();
+        release.Wait(cancellation);
+      }
+    });
+
+    TimeSpan deadline = TimeSpan.FromSeconds(10);
+    var expected = await projection.ReadAsync(warm.Session, 0).WaitAsync(deadline);
+    await WaitForCacheAsync(database.Path, warm.Reply, deadline);
+    var uncachedRequest = new TranscriptSourceAnchor(expected.Rows.Single(row => row.Entry.Entry.EntryId == warm.Reply).Entry.Entry, 1);
+    Task<TranscriptBlockWindow> heldFirst = projection.ReadAsync(first.Session, 0, cancellation: cancelFirst.Token);
+    Task<TranscriptBlockWindow>? heldSecond = null;
+    try {
+      await firstStarted.Task.WaitAsync(deadline);
+      Assert.Contains((await projection.ReadAsync(cold.Session, 0).WaitAsync(deadline)).Blocks,
+          block => block.Markdown?.Identity.MessageId == cold.Reply);
+      heldSecond = projection.ReadAsync(second.Session, 0);
+      await secondStarted.Task.WaitAsync(deadline);
+      Assert.Equal(Fingerprint(expected), Fingerprint(await projection.ReadAsync(warm.Session, 0).WaitAsync(deadline)));
+      var fromDisk = await projection.ReadAsync(warm.Session, 0, uncachedRequest).WaitAsync(deadline);
+      Assert.Contains(fromDisk.Blocks, block => block.Markdown?.Identity.MessageId == warm.Reply);
+      Assert.Empty((await projection.ReadAsync(empty, 0).WaitAsync(deadline)).Blocks);
+      await cancelFirst.CancelAsync();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => heldFirst.WaitAsync(deadline));
+      await firstCanceled.Task.WaitAsync(deadline);
+    } finally {
+      release.Set();
+      if (heldSecond is not null)
+        await heldSecond.WaitAsync(deadline);
+    }
+  }
+
+  [Fact]
+  public async Task CancelingOneReaderDoesNotCancelASharedViewportBuild() {
+    await using var scheduler = new TranscriptFormatScheduler();
+    using var cancelFirst = new CancellationTokenSource();
+    using var release = new ManualResetEventSlim();
+    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var request = new TranscriptFormatRequest(1, 1, true, true, null, 24);
+    var expected = new TranscriptMessagePage([], false, false);
+    var deadline = TimeSpan.FromSeconds(10);
+    var first = scheduler.RunAsync(request, cancellation => {
+      started.TrySetResult();
+      release.Wait(cancellation);
+      return expected;
+    }, background: false, cancelFirst.Token);
+    try {
+      await started.Task.WaitAsync(deadline);
+      var peer = scheduler.RunAsync(request, _ => throw new InvalidOperationException("The peer must join the build."),
+          background: false, CancellationToken.None);
+      await cancelFirst.CancelAsync();
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(deadline));
+      release.Set();
+      Assert.Same(expected, await peer.WaitAsync(deadline));
+    } finally {
+      release.Set();
+    }
+  }
+
+  [Fact]
+  public async Task FirstViewportIsUsableWhileItsCompleteCacheBuildIsParked() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    for (int index = 0; index < 80; index++) {
+      string segment = $"## Checkpoint {index}\n\n{new string('x', 2900)}\n\n";
+      Assert.True(store.LlmResponses.Append(run, new(request, reply, index, segment, index == 79)));
+    }
+
+    var cacheStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var release = new ManualResetEventSlim();
+    await using var projection = store.OpenTranscriptProjection((id, completeCache, cancellation) => {
+      if (id == reply && completeCache) {
+        cacheStarted.TrySetResult();
+        release.Wait(cancellation);
+      }
+    });
+    TimeSpan deadline = TimeSpan.FromSeconds(10);
+    var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 16_384);
+    try {
+      Task<TranscriptBlockWindow> reading = projection.ReadAsync(session, 0, anchor);
+      await cacheStarted.Task.WaitAsync(deadline);
+      TranscriptBlockWindow window = await reading.WaitAsync(deadline);
+      Assert.True(window.HasBefore && window.HasAfter);
+      Assert.Contains(window.Blocks, block => block.Markdown?.Source.Start <= anchor.Utf8Offset &&
+          block.Markdown.Source.End >= anchor.Utf8Offset);
+      Assert.Equal(Fingerprint(window), Fingerprint(await projection.ReadAsync(session, 0, anchor).WaitAsync(deadline)));
+    } finally {
+      release.Set();
+    }
+  }
+
+  private static async Task WaitForCacheAsync(string databasePath, Guid reply, TimeSpan timeout) {
+    var path = $"{databasePath}.transcript-cache.sqlite.v{TranscriptMarkdownFormatter.RepresentationVersion}";
+    using var deadline = new CancellationTokenSource(timeout);
+    await using var connection = new SqliteConnection(new SqliteConnectionStringBuilder {
+      DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 1
+    }.ToString());
+    await connection.OpenAsync(deadline.Token);
+    await using var query = connection.CreateCommand();
+    query.CommandText = "SELECT 1 FROM sources WHERE entry=$reply AND complete=1";
+    query.Parameters.AddWithValue("$reply", reply.ToString("D"));
+    while (await query.ExecuteScalarAsync(deadline.Token) is null)
+      await Task.Delay(TimeSpan.FromMilliseconds(15), deadline.Token);
+  }
+
+  private static (Guid Session, Guid Reply) AddReply(UrdStore store, string source) {
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var run = TranscriptWorkFixture.Begin(store, session);
+    Guid request = TranscriptWorkFixture.StartRequest(store, run);
+    Guid reply = Guid.NewGuid();
+    Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, source, true)));
+    return (session, reply);
   }
 
   private static string[] Fingerprint(TranscriptBlockWindow window) => window.Blocks.Select(block =>

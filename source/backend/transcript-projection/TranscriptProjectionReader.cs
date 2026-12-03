@@ -12,17 +12,21 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   private readonly UrdStore store;
   private readonly TranscriptProjectionStorage storage;
   private readonly TranscriptMessageProjection messages;
-  private readonly SemaphoreSlim viewport = new(1);
+  private readonly TranscriptFormatScheduler formats = new();
+  private readonly Lock lifetime = new();
   private readonly CancellationTokenSource stopping = new();
+  private readonly TaskCompletionSource readersDrained = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private readonly Channel<TranscriptProjectionNotice> changes;
   private readonly Task warming;
   private int sweepCache;
-  private int disposed;
+  private int readers;
+  private bool disposed;
 
-  internal TranscriptProjectionReader(UrdStore store, TranscriptProjectionStorage storage, string cachePath) {
+  internal TranscriptProjectionReader(UrdStore store, TranscriptProjectionStorage storage, string cachePath,
+      Action<Guid, bool, CancellationToken>? beforeFormatting) {
     this.store = store;
     this.storage = storage;
-    messages = new(store.Content, cachePath);
+    messages = new(store.Content, cachePath, formats, beforeFormatting);
     changes = Channel.CreateBounded<TranscriptProjectionNotice>(
         new BoundedChannelOptions(64) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest },
         dropped => {
@@ -35,7 +39,6 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
 
   internal async Task<TranscriptBlockWindow> ReadAsync(Guid sessionId, long revision,
       TranscriptSourceAnchor? anchor = null, CancellationToken cancellation = default) {
-    ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
     if (sessionId == Guid.Empty)
       throw new ArgumentException("A transcript window requires a session identity.", nameof(sessionId));
     ArgumentOutOfRangeException.ThrowIfNegative(revision);
@@ -43,17 +46,26 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
         || target.Entry.ExecutionId == Guid.Empty || target.Entry.EntryId == Guid.Empty || !Enum.IsDefined(target.Entry.Kind)))
       throw new ArgumentException("The source anchor must identify an entry in the requested revision.", nameof(anchor));
 
-    await viewport.WaitAsync(cancellation);
+    lock (lifetime) {
+      ObjectDisposedException.ThrowIf(disposed, this);
+      readers++;
+    }
     try {
-      ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-      return await Task.Run(() => Read(sessionId, revision, anchor, cancellation), cancellation);
+      using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, stopping.Token);
+      return await BuildWindowAsync(sessionId, revision, anchor, linked.Token);
     } finally {
-      viewport.Release();
+      lock (lifetime) {
+        if (--readers == 0 && disposed)
+          readersDrained.TrySetResult();
+      }
     }
   }
 
-  private TranscriptBlockWindow Read(Guid sessionId, long revision, TranscriptSourceAnchor? anchor,
-      CancellationToken cancellation) {
+  // Read authoritative facts and cached pages on the request path. Only cache misses
+  // admit formatter work; no viewport can hold a reader-wide permit while it waits.
+  private async Task<TranscriptBlockWindow> BuildWindowAsync(Guid sessionId, long revision,
+      TranscriptSourceAnchor? anchor, CancellationToken cancellation) {
+    cancellation.ThrowIfCancellationRequested();
     const int neighbors = WindowBlocks;
     var plan = storage.Read(sessionId, revision, anchor?.Entry, neighbors);
     var window = new TranscriptWindowBuilder(WindowBlocks, WindowBytes);
@@ -63,14 +75,15 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
       const int entryAllowance = 256;
       if (anchor is { } requested && requested.Utf8Offset > (target.Entry.Text is null ? 0 : target.Weight - entryAllowance))
         throw new ArgumentOutOfRangeException(nameof(anchor), "The anchor lies outside the committed source extent.");
-      var selected = ReadEntry(sessionId, target, anchor, cancellation);
+      var selected = await ReadEntryAsync(sessionId, target, anchor, cancellation);
       window.AddTarget(selected, fromTail: anchor is null);
       for (int index = plan.Target + 1; !window.IsFull && !window.HasAfter && index < plan.Entries.Count; index++)
-        window.AddNext(ReadEntry(sessionId, plan.Entries[index], null, cancellation, fromStart: true));
+        window.AddNext(await ReadEntryAsync(sessionId, plan.Entries[index], null, cancellation, fromStart: true));
       for (int index = plan.Target - 1; !window.IsFull && !window.HasBefore && index >= 0; index--)
-        window.AddPrevious(ReadEntry(sessionId, plan.Entries[index], null, cancellation));
+        window.AddPrevious(await ReadEntryAsync(sessionId, plan.Entries[index], null, cancellation));
     }
 
+    cancellation.ThrowIfCancellationRequested();
     long[] ordinals = window.Rows.Select(item => item.Ordinal).ToArray();
     var images = storage.ReadManagedImages(window.ImageKeys());
     if (!storage.StillCurrent(plan.State, ordinals))
@@ -78,14 +91,14 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     return window.Finish(plan, images);
   }
 
-  private TranscriptProjectedEntry ReadEntry(Guid sessionId, TranscriptProjectionEntry row,
+  private async Task<TranscriptProjectedEntry> ReadEntryAsync(Guid sessionId, TranscriptProjectionEntry row,
       TranscriptSourceAnchor? anchor, CancellationToken cancellation, bool fromStart = false) {
     cancellation.ThrowIfCancellationRequested();
     if (row.Entry.Text is null)
       return new(row, new([], false, false));
     if (fromStart)
       anchor = new(row.Entry.Entry, -1); // Before even zero-width records at the start.
-    return new(row, messages.Read(sessionId, row, anchor, WindowBlocks, cancellation));
+    return new(row, await messages.ReadAsync(sessionId, row, anchor, WindowBlocks, cancellation));
   }
 
   // Commit observers enqueue only bounded keys and never wait for formatting, SQLite or compression.
@@ -107,7 +120,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
         }
         foreach (var notice in pending.Values) {
           cancellation.ThrowIfCancellationRequested();
-          Warm(notice, versions, cancellation);
+          await WarmAsync(notice, versions, cancellation);
         }
       }
     } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
@@ -115,7 +128,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     }
   }
 
-  private void Warm(TranscriptProjectionNotice notice, Dictionary<Guid, TranscriptWarmState> versions,
+  private async Task WarmAsync(TranscriptProjectionNotice notice, Dictionary<Guid, TranscriptWarmState> versions,
       CancellationToken cancellation) {
     if (notice.Invalidate || notice.Closed) {
       messages.RetractSession(notice.SessionId);
@@ -135,7 +148,8 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
       if (prior?.OpenEntry is { } open && open.HistoryRevision == notice.Revision
           && !plan.Entries.Any(row => row.Entry.Entry == open)) {
         var previous = storage.Read(notice.SessionId, notice.Revision, open, neighbors: 0);
-        messages.Read(notice.SessionId, previous.Entries[previous.Target], null, 1, cancellation);
+        await messages.ReadAsync(notice.SessionId, previous.Entries[previous.Target], null, WindowBlocks,
+            cancellation, background: true);
       }
       var current = new Dictionary<TranscriptEntryRef, TranscriptTextFacts>();
       foreach (var row in plan.Entries) {
@@ -143,7 +157,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
           continue;
         current.Add(row.Entry.Entry, text);
         if (prior?.Entries.GetValueOrDefault(row.Entry.Entry) != text)
-          messages.Read(notice.SessionId, row, null, 1, cancellation);
+          await messages.ReadAsync(notice.SessionId, row, null, WindowBlocks, cancellation, background: true);
       }
       if (versions.Count >= 64)
         versions.Clear();
@@ -156,20 +170,25 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   }
 
   public async ValueTask DisposeAsync() {
-    if (Interlocked.Exchange(ref disposed, 1) != 0)
-      return;
+    lock (lifetime) {
+      if (disposed)
+        return;
+      disposed = true;
+      if (readers == 0)
+        readersDrained.TrySetResult();
+    }
     store.TranscriptProjectionChanged -= Observe;
     changes.Writer.TryComplete();
     await stopping.CancelAsync();
     try {
       await warming;
     } finally {
-      await viewport.WaitAsync(CancellationToken.None);
+      await readersDrained.Task;
+      await formats.DisposeAsync();
       try {
         messages.Dispose();
       } finally {
         stopping.Dispose();
-        viewport.Release();
         store.ReleaseTranscriptProjection();
       }
     }

@@ -6,7 +6,7 @@ namespace Urd.Core.TranscriptProjection;
 // One instance consumes a single committed append-only source identity. The
 // caller serializes Apply and keeps any settled blocks it needs for publication.
 internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity, bool localImages = true,
-    bool stamp = true, bool deferReferenceRebuild = false) {
+    bool stamp = true, bool deferUnprovedSettlement = false) {
   internal const int MaximumRetainedSourceBytes = 64 * 1024;
   static readonly Encoding Utf8 = new UTF8Encoding(false, true);
   readonly TranscriptMarkdownReferences references = new(identity, localImages, stamp);
@@ -59,14 +59,14 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
     bool tracksReferences = readRange is not null && syntheticBytes == 0 && paragraph is null && repair is null;
     int barrier = input.Length;
     int barrierOffset = syntheticBytes == 0 ? 0 : sourceOffset;
-    if (!complete || deferReferenceRebuild)
+    if (!complete || deferUnprovedSettlement)
       barrier = tracksReferences ? TranscriptMarkdownReferences.FindBarrier(input, data)
           : TranscriptMarkdownReferenceGate.FindBarrier(input, data, barrierOffset);
     // Storage reads ≤16 KiB chunks. Yield before slicing or repairing old
     // dependents if this unproved suffix has outgrown the retained-source budget.
-    if (deferReferenceRebuild && barrier < input.Length
+    if (deferUnprovedSettlement && barrier < input.Length
         && Utf8.GetByteCount(input.AsSpan(barrier)) > MaximumRetainedSourceBytes)
-      throw new TranscriptReferenceRebuildException();
+      throw new TranscriptSettlementRebuildException();
     var referenceRepairs = readRange is null ? null : references.Observe(data.References, readRange, ref formattedBytes, cancellation);
     int reflow = referenceRepairs?.Sum(item => item.Delta) ?? 0;
     if (reflow != 0) {
@@ -98,8 +98,9 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
       }
     }
     var retainedBytes = ReferenceEquals(retained, input) ? extent - sourceOffset : Utf8.GetByteCount(retained);
-    if (deferReferenceRebuild && barrier < input.Length && retainedBytes > MaximumRetainedSourceBytes)
-      throw new TranscriptReferenceRebuildException();
+    // A syntactically valid open construct can still lack a restart seam.
+    if (deferUnprovedSettlement && retainedBytes > MaximumRetainedSourceBytes)
+      throw new TranscriptSettlementRebuildException();
     source = retained;
     sourceOffset = extent - retainedBytes;
     firstOrder = checked(firstOrder + count);
@@ -133,6 +134,9 @@ internal sealed class TranscriptMarkdownTail(TranscriptMarkdownIdentity identity
       formattedBytes -= extent - sourceOffset;
       return (checkpoint.RemovePrefix(resumed, sourceOffset), null, null);
     }
+    // A late structural flip can make a small suffix depend on megabytes of settled source.
+    if (deferUnprovedSettlement && extent - checkpoint.Start > MaximumRetainedSourceBytes)
+      throw new TranscriptSettlementRebuildException();
 
     var repair = new ParagraphRepair(checkpoint, input);
     int? replacing = checkpoint.FirstOrder < originalOrder ? checkpoint.FirstOrder : null;

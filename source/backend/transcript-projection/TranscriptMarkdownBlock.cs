@@ -33,8 +33,7 @@ internal readonly record struct TranscriptMarkdownText(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Part,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Continued);
 
-// Inline values are complete when Key is null. A non-null Key on a layout
-// block refers to ordered Value-block fragments for this owner and kind.
+// Values are self-contained; optional legacy fields remain for wire compatibility.
 internal readonly record struct TranscriptMarkdownValue(
     int Context, MarkdownValueKind Kind, string Text, MarkdownSourceRange Source,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Key = null,
@@ -46,8 +45,5 @@ internal sealed record TranscriptMarkdownBlock(
     TranscriptMarkdownBlockKind Kind, MarkdownSourceRange Source, string ContentStamp,
     TranscriptMarkdownGeometry Geometry, IReadOnlyList<TranscriptMarkdownContext> Contexts,
     IReadOnlyList<TranscriptMarkdownText> Text, IReadOnlyList<TranscriptMarkdownValue> Values) {
-  // Formatter-local origin of a complete, independently packed reference root.
-  internal int? ReferenceRoot { get; init; }
-  internal IReadOnlyDictionary<TranscriptSupportKey, TranscriptMarkdownValue[]>? LocalSupport { get; init; }
   internal int RecordCount => Contexts.Count + Text.Count + Values.Count;
 }

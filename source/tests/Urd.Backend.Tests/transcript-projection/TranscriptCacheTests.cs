@@ -147,7 +147,7 @@ public sealed class TranscriptCacheTests {
       var token = cache.BeginMessage(cache.Open(source))!;
       var publication = new TranscriptCachePublication(cache, token);
       var block = Urd.Core.TranscriptProjection.TranscriptMarkdownFormatter.Format("text",
-          new(Guid.NewGuid(), Guid.NewGuid(), 0)).Single();
+          new(Guid.NewGuid(), Guid.NewGuid(), 0), true, CancellationToken.None).Single();
       // A successful runner with a missing ordinal cannot certify the manifest.
       publication.Add(block with { Order = 1 }, Urd.Core.TranscriptProjection.TranscriptMarkdownFormatter.Encode(block));
       Assert.False(publication.Complete());

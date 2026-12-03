@@ -6,14 +6,14 @@ using System.Text.Json.Serialization;
 namespace Urd.Server;
 
 // Encode without allocating a whole logical board or an unbounded individual record.
-internal static class SimpleTranscriptFrames {
+internal static class TranscriptFrameEncoding {
   private const int PayloadLimit = TranscriptFrame.MaxBytes - TranscriptFrame.RequestEnvelopeBytes;
   private static readonly JsonSerializerOptions Json = new(TranscriptFrame.Json) { Converters = { new BoundedString() } };
 
   internal static TranscriptFrame[] Batch(string name, TranscriptFrameData data) {
     using var buffer = new FrameBuffer();
     if (buffer.TryWrite(data))
-      return [Frame(data)];
+      return [Frame()];
 
     var first = data with { Window = TranscriptFrame.WithoutRecords(data.Window), Drafts = [] };
     var empty = first with {
@@ -34,11 +34,11 @@ internal static class SimpleTranscriptFrames {
       bytes += buffer.Measure(part) + TranscriptFrame.RequestEnvelopeBytes;
       if (bytes > SessionEventQueue.MaxTranscriptBytes)
         throw TooLarge();
-      frames[index] = Frame(part);
+      frames[index] = Frame();
     }
     return frames;
 
-    TranscriptFrame Frame(TranscriptFrameData part) => new(name, buffer.Written.ToArray(), part.Window is not null);
+    TranscriptFrame Frame() => new(name, buffer.Written.ToArray());
 
     void Add<T>(IReadOnlyList<T> records, Func<TranscriptFrameData, IReadOnlyList<T>, TranscriptFrameData> fill) {
       if (records.Count == 0)

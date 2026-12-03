@@ -20,7 +20,7 @@ public sealed class TranscriptFoldProjectionTests {
     await using var reader = store.OpenTranscriptProjection();
 
     var closed = await Read(reader, session, target, []);
-    Assert.Equal(turn.First, closed.Projection!.Target!.Entry);
+    Assert.Equal(turn.First, closed.Projection.Target!.Entry);
     Assert.Equal(new TranscriptSourceAnchor(turn.First, 0), closed.Projection.Anchor);
     var marker = Assert.Single(closed.Blocks, block => block.Kind == TranscriptProjectedKind.WorkedFor);
     Assert.Equal(turn.First, Assert.Single(closed.Rows, row => row.EntryOrder == marker.EntryOrder).Entry.Entry);
@@ -28,7 +28,7 @@ public sealed class TranscriptFoldProjectionTests {
     Assert.DoesNotContain(closed.Blocks, block => block.Kind == TranscriptProjectedKind.Tool);
 
     var opened = await Read(reader, session, target, [turn.Run.ExecutionId]);
-    Assert.Equal(hidden, opened.Projection!.Target!.Entry);
+    Assert.Equal(hidden, opened.Projection.Target!.Entry);
     Assert.Equal(new TranscriptSourceAnchor(hidden, 0), opened.Projection.Anchor);
     Assert.Contains(opened.Rows, row => row.Entry.Entry == hidden);
     Assert.Equal(2, opened.Blocks.Count(block => block.Kind == TranscriptProjectedKind.Tool));
@@ -46,15 +46,15 @@ public sealed class TranscriptFoldProjectionTests {
 
     var start = await Read(reader, session, new(TranscriptProjectionTargetKind.Fraction, Fraction: 0), []);
     var end = await Read(reader, session, new(TranscriptProjectionTargetKind.Fraction, Fraction: 1), []);
-    Assert.Equal(TranscriptEntryKind.User, start.Projection!.Target!.Entry.Kind);
-    Assert.Equal(turn.Answer, end.Projection!.Target!.Entry);
+    Assert.Equal(TranscriptEntryKind.User, start.Projection.Target!.Entry.Kind);
+    Assert.Equal(turn.Answer, end.Projection.Target!.Entry);
     Assert.Equal(3, end.Projection.State.EntryCount);
     var next = await Read(reader, session, new(TranscriptProjectionTargetKind.Neighbor,
         new(turn.First, 0), Direction: 1), []);
-    Assert.Equal(turn.Answer, next.Projection!.Target!.Entry);
+    Assert.Equal(turn.Answer, next.Projection.Target!.Entry);
     var previous = await Read(reader, session, new(TranscriptProjectionTargetKind.Neighbor,
         new(turn.Answer, 0), Direction: -1), []);
-    Assert.Equal(turn.First, previous.Projection!.Target!.Entry);
+    Assert.Equal(turn.First, previous.Projection.Target!.Entry);
   }
 
   [Fact]
@@ -70,10 +70,9 @@ public sealed class TranscriptFoldProjectionTests {
         .First(row => row.Position.Entry.ExecutionId == second.Run.ExecutionId
             && row.Position.Entry.Kind == TranscriptEntryKind.User).Position.Entry;
     await using var reader = store.OpenTranscriptProjection();
-    var window = await reader.ReadAsync(session, 0,
-        new(TranscriptProjectionTargetKind.Neighbor, new(secondPrompt, 0), Direction: -1),
-        new(new HashSet<Guid>()), null, 2, default);
-    Assert.Equal(new TranscriptSourceAnchor(first.Answer, 6, Before: true), window.Projection!.Anchor);
+    var window = await Read(reader, session,
+        new(TranscriptProjectionTargetKind.Neighbor, new(secondPrompt, 0), Direction: -1), [], maximumBlocks: 2);
+    Assert.Equal(new TranscriptSourceAnchor(first.Answer, 6, Before: true), window.Projection.Anchor);
     Assert.Equal(first.Answer, window.Projection.Target!.Entry);
     Assert.Contains(window.Blocks, block => block.Kind == TranscriptProjectedKind.WorkedFor);
     Assert.DoesNotContain(window.Rows, row => row.Entry.Entry == secondPrompt);
@@ -91,7 +90,7 @@ public sealed class TranscriptFoldProjectionTests {
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, new string('x', 16_000), true)));
     await using var reader = store.OpenTranscriptProjection();
     var window = await Read(reader, session, new(TranscriptProjectionTargetKind.Fraction, Fraction: 0.5), []);
-    var anchor = window.Projection!.Anchor!;
+    var anchor = window.Projection.Anchor!;
     Assert.Equal(reply, anchor.Entry.EntryId);
     Assert.InRange(anchor.Utf8Offset, 7_000, 9_000);
     Assert.Contains(window.Blocks, block => block.Markdown is { } text
@@ -99,7 +98,7 @@ public sealed class TranscriptFoldProjectionTests {
   }
 
   [Fact]
-  public async Task LegacyReadRemainsUnfoldedAndHasNoProjectionMetadata() {
+  public async Task RawPositionsStillIncludeToolsHiddenByProjection() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
@@ -107,9 +106,8 @@ public sealed class TranscriptFoldProjectionTests {
     turn.Settle(store);
     await using var reader = store.OpenTranscriptProjection();
 
-    var legacy = await reader.ReadAsync(session, 0, (TranscriptSourceAnchor?)null);
-    Assert.Null(legacy.Projection);
-    Assert.Equal(2, legacy.Blocks.Count(block => block.Kind == TranscriptProjectedKind.Tool));
+    var legacy = store.Positions.LocateFraction(session, 0, 1);
+    Assert.Equal(2, legacy.Entries.Count(row => row.Position.Entry.Kind == TranscriptEntryKind.Tool));
     var folded = await Read(reader, session, new(TranscriptProjectionTargetKind.Tail), []);
     Assert.NotNull(folded.Projection);
     Assert.DoesNotContain(folded.Blocks, block => block.Kind == TranscriptProjectedKind.Tool);
@@ -124,9 +122,9 @@ public sealed class TranscriptFoldProjectionTests {
     var tail = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Tail);
     var closed = new TranscriptFoldOptions(new HashSet<Guid>());
 
-    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.ReadAsync(session, 0, tail, closed, null, 0, default));
-    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.ReadAsync(session, 0, tail, closed, null,
-        TranscriptProjectionReader.WindowBlocks + 1, default));
+    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.ReadWindowAsync(session, 0, tail, closed, 0, default));
+    await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => reader.ReadWindowAsync(session, 0, tail, closed,
+        TranscriptProjectionReader.DenseWindowBlocks + 1, default));
     await Assert.ThrowsAsync<ArgumentException>(() => Read(reader, session,
         new(TranscriptProjectionTargetKind.Fraction, Fraction: double.NaN), []));
     await Assert.ThrowsAsync<ArgumentException>(() => Read(reader, session,
@@ -136,10 +134,11 @@ public sealed class TranscriptFoldProjectionTests {
     await Assert.ThrowsAsync<ArgumentException>(() => Read(reader, session, tail, [Guid.Empty]));
     await Assert.ThrowsAsync<ArgumentException>(() => Read(reader, session, tail,
         Enumerable.Range(0, TranscriptFoldOptions.MaximumOpenExecutions + 1).Select(_ => Guid.NewGuid()).ToHashSet()));
-    await Assert.ThrowsAsync<ArgumentNullException>(() => reader.ReadAsync(session, 0, tail, null!, null, 1, default));
+    await Assert.ThrowsAsync<ArgumentNullException>(() => reader.ReadWindowAsync(session, 0, tail, null!, 1, default));
   }
 
-  private static Task<TranscriptBlockWindow> Read(TranscriptProjectionReader reader, Guid session,
-      TranscriptProjectionTarget target, HashSet<Guid> open) =>
-      reader.ReadAsync(session, 0, target, new(open), null, TranscriptProjectionReader.WindowBlocks, default);
+  private static async Task<TranscriptBlockWindow> Read(TranscriptProjectionReader reader, Guid session,
+      TranscriptProjectionTarget target, HashSet<Guid> open, int maximumBlocks = TranscriptProjectionReader.WindowBlocks) =>
+      Assert.IsType<TranscriptWindowResult.Ready>(await reader.ReadWindowAsync(session, 0, target, new(open),
+          maximumBlocks, default)).Window;
 }

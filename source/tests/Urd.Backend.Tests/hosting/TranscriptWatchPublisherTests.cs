@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Urd.Backend.Tests.Hosting;
 
-public sealed class SimpleTranscriptPublisherTests {
+public sealed class TranscriptWatchPublisherTests {
   [Fact]
   public async Task TallWatchReceivesMoreDenseRowsWithoutWideningOrdinaryWatch() {
     using var database = new TemporaryDatabase();
@@ -23,11 +23,11 @@ public sealed class SimpleTranscriptPublisherTests {
     await ordinary.UpdateAsync(sessions, [session], [session], deadline.Token);
     await tall.UpdateAsync(sessions, [session], [session], deadline.Token);
 
-    var small = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, session, Guid.NewGuid(),
+    var small = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session, Guid.NewGuid(),
         TranscriptWatchTarget.Tail, ViewportHeight: 800, Command: 1);
     var large = small with { RequestId = Guid.NewGuid(), ViewportHeight = 1600 };
-    Assert.Equal(204, await ordinary.SetSimpleTranscriptAsync(small, deadline.Token));
-    Assert.Equal(204, await tall.SetSimpleTranscriptAsync(large, deadline.Token));
+    Assert.Equal(204, await ordinary.SetTranscriptAsync(small, deadline.Token));
+    Assert.Equal(204, await tall.SetTranscriptAsync(large, deadline.Token));
 
     long[] ordinaryRows = await ReadRowsAsync(ordinary, small.RequestId);
     long[] tallRows = await ReadRowsAsync(tall, large.RequestId);
@@ -60,7 +60,7 @@ public sealed class SimpleTranscriptPublisherTests {
   }
 
   [Fact]
-  public async Task FreshSimpleSnapshotTakesOnlyExactScopedReferencesFromAnAuthorizedWatch() {
+  public async Task FreshSnapshotTakesOnlyExactScopedReferencesFromAnAuthorizedWatch() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
     await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
@@ -69,9 +69,9 @@ public sealed class SimpleTranscriptPublisherTests {
     using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
     Guid session = (await sessions.CreatePrimaryAsync()).Id;
     TranscriptWorkFixture.Append(store, session, toolCount: 0).Settle(store);
-    var request = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, session, Guid.NewGuid(),
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session, Guid.NewGuid(),
         TranscriptWatchTarget.Tail, Command: 1);
-    Assert.Equal(403, await page.SetSimpleTranscriptAsync(request, deadline.Token));
+    Assert.Equal(403, await page.SetTranscriptAsync(request, deadline.Token));
     await page.UpdateAsync(sessions, [session], [session], deadline.Token);
 
     var cold = await SnapshotAsync(request with { Command = 2 });
@@ -99,26 +99,26 @@ public sealed class SimpleTranscriptPublisherTests {
     var stale = await SnapshotAsync(request with { Command = 5, RetainedBlocks = retained with { FormatterVersion = retained.FormatterVersion + 1 } });
     Assert.All(stale.GetProperty("window").GetProperty("blocks").EnumerateArray(), block =>
         Assert.True(block.TryGetProperty("kind", out _)));
-    Assert.Equal(403, await page.SetSimpleTranscriptAsync(request with {
+    Assert.Equal(403, await page.SetTranscriptAsync(request with {
       Command = 6, RequestId = Guid.NewGuid(), Session = Guid.NewGuid(), RetainedBlocks = retained
     }, deadline.Token));
 
     async Task<JsonElement> SnapshotAsync(TranscriptWatchRequest watch) {
       watch = watch with { RequestId = Guid.NewGuid() };
       Assert.True(watch.IsValid());
-      Assert.Equal(204, await page.SetSimpleTranscriptAsync(watch, deadline.Token));
+      Assert.Equal(204, await page.SetTranscriptAsync(watch, deadline.Token));
       return await ReadFrameAsync(page, "transcriptSnapshot", watch.RequestId, deadline.Token);
     }
   }
 
   [Fact]
-  public void RetainedBlocksAreBoundedUniqueAndOnlyAllowedOnSimpleWatches() {
+  public void RetainedBlocksAreBoundedUniqueAndNotAcceptedOnClearOrV3() {
     var block = new TranscriptBlockVersion("id", "stamp");
-    var request = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, Guid.NewGuid(), Guid.NewGuid(),
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, Guid.NewGuid(), Guid.NewGuid(),
         TranscriptWatchTarget.Tail, Command: 1, RetainedBlocks: new(0, 1, [block]));
     Assert.True(request.IsValid());
-    Assert.False((request with { Version = TranscriptWatchRequest.CurrentVersion }).IsValid());
-    var clear = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, Command: 2);
+    Assert.False((request with { Version = 3 }).IsValid());
+    var clear = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, Command: 2);
     Assert.True(clear.IsValid());
     Assert.False((clear with { RetainedBlocks = request.RetainedBlocks }).IsValid());
     Assert.False((request with { RetainedBlocks = new(0, 1, [block, block]) }).IsValid());
@@ -140,9 +140,9 @@ public sealed class SimpleTranscriptPublisherTests {
     Assert.True(store.LlmResponses.Append(run, new(provider, message, 0, "original", false)));
 
     await page.UpdateAsync(sessions, [session.Id], [session.Id], deadline.Token);
-    var request = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, session.Id, Guid.NewGuid(),
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session.Id, Guid.NewGuid(),
         TranscriptWatchTarget.Tail, Command: 1);
-    Assert.Equal(204, await page.SetSimpleTranscriptAsync(request, deadline.Token));
+    Assert.Equal(204, await page.SetTranscriptAsync(request, deadline.Token));
     JsonElement initial = await ReadAsync("transcriptSnapshot", request.RequestId);
     long applied = initial.GetProperty("sequence").GetInt64();
     string? watermark = initial.GetProperty("watermark").GetString();
@@ -171,7 +171,7 @@ public sealed class SimpleTranscriptPublisherTests {
     Assert.Equal("historyChanged", reset.GetProperty("reason").GetString());
 
     Guid next = Guid.NewGuid();
-    Assert.Equal(204, await page.SetSimpleTranscriptAsync(request with { RequestId = next, Command = 2 }, deadline.Token));
+    Assert.Equal(204, await page.SetTranscriptAsync(request with { RequestId = next, Command = 2 }, deadline.Token));
     JsonElement snapshot = await ReadAsync("transcriptSnapshot", next);
     Assert.NotEqual(epoch, snapshot.GetProperty("epoch").GetGuid());
     Assert.False(snapshot.TryGetProperty("baseSequence", out _));
@@ -202,9 +202,9 @@ public sealed class SimpleTranscriptPublisherTests {
     Guid provider = TranscriptWorkFixture.StartRequest(store, run), message = Guid.NewGuid();
     Assert.True(store.LlmResponses.Append(run, new(provider, message, 0, "initial prefix", false)));
     await page.UpdateAsync(sessions, [session.Id], [session.Id], deadline.Token);
-    var request = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, session.Id, Guid.NewGuid(),
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session.Id, Guid.NewGuid(),
         TranscriptWatchTarget.Tail, Command: 1);
-    Assert.Equal(204, await page.SetSimpleTranscriptAsync(request, deadline.Token));
+    Assert.Equal(204, await page.SetTranscriptAsync(request, deadline.Token));
     var initial = await ReadFrameAsync(page, "transcriptSnapshot", request.RequestId, deadline.Token);
     Assert.Contains("initial prefix", initial.GetRawText(), StringComparison.Ordinal);
 
@@ -244,16 +244,16 @@ public sealed class SimpleTranscriptPublisherTests {
     Assert.True(store.LlmResponses.Append(run, new(provider, Guid.NewGuid(), 0, "provisional", false)));
 
     await page.UpdateAsync(sessions, [displayed, destination], [displayed], deadline.Token);
-    var request = new TranscriptWatchRequest(TranscriptWatchRequest.SimpleVersion, displayed, Guid.NewGuid(),
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, displayed, Guid.NewGuid(),
         TranscriptWatchTarget.Tail, Command: 1);
-    Assert.Equal(204, await page.SetSimpleTranscriptAsync(request, deadline.Token));
+    Assert.Equal(204, await page.SetTranscriptAsync(request, deadline.Token));
     var snapshot = await ReadFrameAsync(page, "transcriptSnapshot", request.RequestId, deadline.Token);
     long[] ordinals = snapshot.GetProperty("window").GetProperty("rows").EnumerateArray()
         .Select(row => row.GetProperty("entryOrder").GetInt64()).ToArray();
     var missing = new TranscriptEntryRef(Guid.NewGuid(), Guid.NewGuid(), TranscriptEntryKind.Text, 0);
     var seek = request with { Command = 2, RequestId = Guid.NewGuid(), Session = destination,
       Target = new("anchor", missing, 0), RetainedBoards = [new(displayed, 0, ordinals)] };
-    Assert.Equal(204, await page.SetSimpleTranscriptAsync(seek, deadline.Token));
+    Assert.Equal(204, await page.SetTranscriptAsync(seek, deadline.Token));
     var reset = await ReadFrameAsync(page, "transcriptReset", seek.RequestId, deadline.Token);
     Assert.Equal("targetUnavailable", reset.GetProperty("reason").GetString());
 

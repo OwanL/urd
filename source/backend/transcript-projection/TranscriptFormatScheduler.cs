@@ -1,7 +1,6 @@
 namespace Urd.Core.TranscriptProjection;
 
-// Cold work shares two workers. Only one off-foreground job may run at once.
-// Viewports can promote queued demand. Exact rebuilds use a separate queue.
+// Ordinary viewport misses share two formatter slots. Large formats use a separate lane.
 internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
   internal const int Capacity = 2;
   private readonly Lock gate = new();
@@ -10,34 +9,15 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
   private readonly Dictionary<TranscriptFormatRequest, Job> shared = new();
   private readonly HashSet<long> runningEntries = new();
   private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
-  private Job? cacheFill;
-  private int foregroundWindows;
   private bool stopping;
 
-  // A window reads several rows in sequence. A moment with no queued row job
-  // is not an idle formatter lane if that window still needs more rows.
-  internal IDisposable PrioritizeViewport() {
-    lock (gate) {
-      ObjectDisposedException.ThrowIf(stopping, this);
-      foregroundWindows++;
-    }
-    return new ViewportLease(this);
-  }
-
-  private void FinishViewport() {
-    lock (gate) {
-      foregroundWindows--;
-      StartAvailable();
-    }
-  }
-
   internal async Task<TranscriptMessagePage> RunAsync(TranscriptFormatRequest request,
-      Func<CancellationToken, TranscriptMessagePage> format, bool background, CancellationToken cancellation) {
+      Func<CancellationToken, TranscriptMessagePage> format, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     Job? job;
     lock (gate) {
       ObjectDisposedException.ThrowIf(stopping, this);
-      job = Join(request, background);
+      job = Join(request);
     }
     if (job is null) {
       await queueSpace.WaitAsync(cancellation);
@@ -46,9 +26,9 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
           queueSpace.Release();
           throw new ObjectDisposedException(nameof(TranscriptFormatScheduler));
         }
-        job = Join(request, background);
+        job = Join(request);
         if (job is null) {
-          job = new(request, format, background);
+          job = new(request, format);
           Enqueue(job);
         } else {
           queueSpace.Release();
@@ -63,29 +43,16 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
     }
   }
 
-  // Cache filling is disposable. Never queue raw source or wait for a speculative slot.
-  internal void TryWarm(TranscriptFormatRequest request, Func<CancellationToken, TranscriptMessagePage> format) {
-    lock (gate) {
-      if (stopping || shared.ContainsKey(request) || !queueSpace.Wait(0))
-        return;
-      Enqueue(new(request, format, background: true) { Waiters = 0 });
-    }
-  }
-
   private void Enqueue(Job job) {
     job.Queued = waiting.AddLast(job);
     shared.Add(job.Request, job);
     StartAvailable();
   }
 
-  private Job? Join(TranscriptFormatRequest request, bool background) {
+  private Job? Join(TranscriptFormatRequest request) {
     if (!shared.TryGetValue(request, out var job))
       return null;
     job.Waiters++;
-    if (job.Background && !background) {
-      job.Background = false;
-      StartAvailable();
-    }
     return job;
   }
 
@@ -107,32 +74,14 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
   }
 
   private void StartAvailable() {
-    if (cacheFill is { } filling && waiting.Any(job => !job.Background &&
-        (runningEntries.Count == Capacity ||
-            job.Request.EntryOrder == filling.Request.EntryOrder)))
-      _ = filling.Cancellation.CancelAsync();
     while (!stopping && runningEntries.Count < Capacity) {
-      Job? foreground = null, background = null;
-      for (var node = waiting.First; node is not null && foreground is null; node = node.Next) {
-        Job job = node.Value;
-        if (runningEntries.Contains(job.Request.EntryOrder))
-          continue;
-        if (job.Background) {
-          if (!job.Request.CompleteCache || foregroundWindows == 0)
-            background ??= job;
-        } else {
-          foreground = job;
-        }
-      }
-      Job? next = foreground ?? (runningEntries.Count == 0 ? background : null);
+      var next = waiting.FirstOrDefault(job => !runningEntries.Contains(job.Request.EntryOrder));
       if (next is null)
         return;
       waiting.Remove(next.Queued!);
       next.Queued = null;
       queueSpace.Release();
       runningEntries.Add(next.Request.EntryOrder);
-      if (next.Request.CompleteCache)
-        cacheFill = next;
       _ = Task.Run(() => Run(next), CancellationToken.None);
     }
   }
@@ -151,8 +100,6 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
         if (shared.GetValueOrDefault(job.Request) == job)
           shared.Remove(job.Request);
         runningEntries.Remove(job.Request.EntryOrder);
-        if (cacheFill == job)
-          cacheFill = null;
         job.Cancellation.Dispose();
         if (stopping && runningEntries.Count == 0)
           drained.TrySetResult();
@@ -180,19 +127,12 @@ internal sealed class TranscriptFormatScheduler : IAsyncDisposable {
     queueSpace.Dispose();
   }
 
-  private sealed class ViewportLease(TranscriptFormatScheduler scheduler) : IDisposable {
-    private TranscriptFormatScheduler? owner = scheduler;
-    public void Dispose() => Interlocked.Exchange(ref owner, null)?.FinishViewport();
-  }
-
-  private sealed class Job(TranscriptFormatRequest request, Func<CancellationToken, TranscriptMessagePage> format,
-      bool background) {
+  private sealed class Job(TranscriptFormatRequest request, Func<CancellationToken, TranscriptMessagePage> format) {
     internal TranscriptFormatRequest Request { get; } = request;
     internal Func<CancellationToken, TranscriptMessagePage> Format { get; } = format;
     internal CancellationTokenSource Cancellation { get; } = new();
     internal TaskCompletionSource<TranscriptMessagePage> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal LinkedListNode<Job>? Queued { get; set; }
     internal int Waiters { get; set; } = 1;
-    internal bool Background { get; set; } = background;
   }
 }

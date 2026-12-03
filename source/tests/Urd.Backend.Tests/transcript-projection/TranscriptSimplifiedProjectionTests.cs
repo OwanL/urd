@@ -29,7 +29,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
     var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor, anchor);
     TranscriptMarkdownBlock[] finished;
 
-    await using (var reader = store.OpenTranscriptProjection(warmLegacy: false)) {
+    await using (var reader = store.OpenTranscriptProjection()) {
       Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, head, false)));
       var initial = Blocks(await ReadReady(reader, session, target), reply);
       Assert.NotEmpty(initial);
@@ -43,7 +43,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
       AssertMatchesWholeFormat(head + tail, finished);
     }
 
-    await using var reopened = store.OpenTranscriptProjection(warmLegacy: false);
+    await using var reopened = store.OpenTranscriptProjection();
     var saved = Blocks(await ReadReady(reopened, session, target), reply);
     Assert.Equal(finished.Select(TranscriptMarkdownFormatter.Encode), saved.Select(TranscriptMarkdownFormatter.Encode));
   }
@@ -64,7 +64,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
     var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor, anchor);
     byte[][] expected;
 
-    await using (var reader = store.OpenTranscriptProjection(warmLegacy: false)) {
+    await using (var reader = store.OpenTranscriptProjection()) {
       using var process = Process.GetCurrentProcess();
       process.Refresh();
       long initialWorkingSet = process.WorkingSet64;
@@ -86,14 +86,14 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
     int duplicateFormats = 0;
     await using (var reopened = store.OpenTranscriptProjection((id, _, _) => {
       if (id == reply) Interlocked.Increment(ref duplicateFormats);
-    }, warmLegacy: false)) {
+    })) {
       var blocks = Blocks(await ReadReady(reopened, session, target), reply);
       Assert.Equal(expected, blocks.Select(TranscriptMarkdownFormatter.Encode));
     }
     Assert.Equal(0, Volatile.Read(ref duplicateFormats));
     foreach (string file in Directory.GetFiles(Path.GetDirectoryName(database.Path)!, "urd.sqlite.transcript-cache.sqlite.simple.v*"))
       File.Delete(file);
-    await using var rebuilt = store.OpenTranscriptProjection(warmLegacy: false);
+    await using var rebuilt = store.OpenTranscriptProjection();
     var afterLoss = Blocks(await ReadReady(rebuilt, session, target), reply);
     Assert.Equal(expected, afterLoss.Select(TranscriptMarkdownFormatter.Encode));
   }
@@ -110,7 +110,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
     var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor,
         new(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0));
     using var connection = new SqliteConnection(new SqliteConnectionStringBuilder {
-      DataSource = database.Path + $".transcript-cache.sqlite.simple.v{TranscriptSimplifiedMessages.RepresentationVersion}",
+      DataSource = database.Path + $".transcript-cache.sqlite.simple.v{TranscriptMessages.RepresentationVersion}",
       Pooling = false,
     }.ToString());
     bool locked = false;
@@ -122,7 +122,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
       command.CommandText = "BEGIN EXCLUSIVE;";
       command.ExecuteNonQuery();
       locked = true;
-    }, warmLegacy: false)) {
+    })) {
       try {
         var window = await Task.Run(() => ReadReady(reader, session, target)).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(locked);
@@ -141,7 +141,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
     int duplicateFormats = 0;
     await using (var reopened = store.OpenTranscriptProjection((id, _, _) => {
       if (id == reply) Interlocked.Increment(ref duplicateFormats);
-    }, warmLegacy: false)) {
+    })) {
       var blocks = Blocks(await ReadReady(reopened, session, target), reply);
       Assert.Equal(expected, blocks.Select(TranscriptMarkdownFormatter.Encode));
     }
@@ -178,7 +178,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
           releaseSecond.Wait(cancellation);
           break;
       }
-    }, warmLegacy: false);
+    });
     try {
       Assert.IsType<TranscriptWindowResult.Deferred>(await Read(reader, session, target).WaitAsync(Timeout));
       Assert.True(await entered.Task.WaitAsync(Timeout));
@@ -220,7 +220,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, "discarded reply", true)));
     var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
     var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor, anchor);
-    await using var reader = store.OpenTranscriptProjection(warmLegacy: false);
+    await using var reader = store.OpenTranscriptProjection();
     Assert.NotEmpty(Blocks(await ReadReady(reader, session, target), reply));
 
     Assert.Equal((true, true), store.LlmResponses.DiscardProvisionalResponse(run, request));
@@ -232,7 +232,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
   }
 
   [Fact]
-  public async Task OversizedAttributesNeverRequireSupportOrChangeTheFormattedBody() {
+  public async Task OversizedAttributesStayInlineWithoutChangingTheFormattedBody() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
@@ -244,9 +244,8 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
     string source = $"[ordinary]({fullLink}) [**long label**](https://example.test/{overlongPath}) ![picture alt]({overlongPath})\n\n"
         + $"~~~{new string('x', 1000)}\nvar code = 1;\n~~~\n";
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, source, true)));
-    await using var reader = store.OpenTranscriptProjection(warmLegacy: false);
+    await using var reader = store.OpenTranscriptProjection();
     var window = await ReadReady(reader, session, new(TranscriptProjectionTargetKind.Tail));
-    Assert.Null(window.Support);
     var blocks = Blocks(window, reply);
     Assert.NotEmpty(blocks);
     Assert.All(blocks, block => {
@@ -283,7 +282,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
   }
 
   private static Task<TranscriptWindowResult> Read(TranscriptProjectionReader reader, Guid session,
-      TranscriptProjectionTarget target) => reader.ReadSimplifiedWindowAsync(session, 0, target, Closed, null,
+      TranscriptProjectionTarget target) => reader.ReadWindowAsync(session, 0, target, Closed,
           TranscriptProjectionReader.WindowBlocks, default);
 
   private static async Task<TranscriptBlockWindow> ReadReady(TranscriptProjectionReader reader, Guid session,
@@ -304,9 +303,7 @@ public sealed class TranscriptSimplifiedProjectionTests(ITestOutputHelper output
       .Where(block => block.Identity.MessageId == reply).ToArray();
 
   private static void AssertMatchesWholeFormat(string source, TranscriptMarkdownBlock[] blocks) {
-    var oracle = TranscriptMarkdownFormatter.Format(source, blocks[0].Identity)
-        .Where(block => block.Kind == TranscriptMarkdownBlockKind.Markdown)
-        .Select((block, index) => block with { Order = index }).ToArray();
+    var oracle = TranscriptMarkdownFormatter.Format(source, blocks[0].Identity, localImages: true, default).ToArray();
     Assert.All(blocks, block => Assert.Equal(TranscriptMarkdownFormatter.Encode(oracle[block.Order]),
         TranscriptMarkdownFormatter.Encode(block)));
   }

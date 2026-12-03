@@ -2,52 +2,40 @@ using System.Threading.Channels;
 
 namespace Urd.Core.TranscriptProjection;
 
-// Work descriptors contain no source bodies, anchors or waiter registrations.
-// The exact lane never shares a formatter permit or an admission wait with viewport work.
-internal sealed class TranscriptExactQueue : IAsyncDisposable {
+// Large-format descriptors contain no source bodies or waiters. This serial lane
+// never shares a permit or an admission wait with ordinary viewport formatting.
+internal sealed class TranscriptLargeFormatQueue : IAsyncDisposable {
   private const int Capacity = 16;
-  private const int WarmCapacity = 4;
   private const int RecentCapacity = 128;
   private readonly Lock gate = new();
-  private readonly LinkedList<Job> waiting = new();
-  private readonly LinkedList<(TranscriptExactKey Key, TranscriptProjectionError? Error, long Version)> outcomes = new();
+  private readonly LinkedList<TranscriptProjectionKey> waiting = new();
+  private readonly LinkedList<(TranscriptProjectionKey Key, TranscriptProjectionError? Error, long Version)> outcomes = new();
   private readonly HashSet<Guid> retractions = new();
   private readonly Channel<bool> wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { SingleReader = true });
   private readonly CancellationTokenSource stopping = new();
-  private readonly Func<TranscriptExactKey, CancellationToken, Task<TranscriptProjectionError?>> rebuild;
+  private readonly Func<TranscriptProjectionKey, CancellationToken, Task<TranscriptProjectionError?>> format;
   private readonly Action<Guid?> retract;
   private readonly Task worker;
   private bool retractAll;
-  private TranscriptExactKey? active;
-  private Action<TranscriptExactCompletion>? completedHandlers;
-  private Action<TranscriptExactCompletion>? readChangedHandlers;
+  private TranscriptProjectionKey? active;
+  private Action<TranscriptProjectionCompletion>? readChangedHandlers;
   private long version;
   private bool disposed;
 
-  internal TranscriptExactQueue(Func<TranscriptExactKey, CancellationToken, Task<TranscriptProjectionError?>> rebuild,
+  internal TranscriptLargeFormatQueue(Func<TranscriptProjectionKey, CancellationToken, Task<TranscriptProjectionError?>> format,
       Action<Guid?> retract) {
-    this.rebuild = rebuild;
+    this.format = format;
     this.retract = retract;
     worker = Task.Run(WorkAsync, CancellationToken.None);
   }
 
-  internal event Action<TranscriptExactCompletion> Completed {
-    add { lock (gate) completedHandlers += value; }
-    remove { lock (gate) completedHandlers -= value; }
-  }
-  internal event Action<TranscriptExactCompletion> ReadChanged {
+  internal event Action<TranscriptProjectionCompletion> ReadChanged {
     add { lock (gate) readChangedHandlers += value; }
     remove { lock (gate) readChangedHandlers -= value; }
   }
   internal long Version => Volatile.Read(ref version);
 
-  internal bool Knows(TranscriptExactKey key) {
-    lock (gate)
-      return active == key || waiting.Any(job => job.Key == key) || FindOutcome(key) is not null;
-  }
-
-  internal TranscriptWindowResult Request(TranscriptExactKey key, bool warm, bool retry, long observedVersion,
-      bool cacheBusy = false) {
+  internal TranscriptWindowResult Request(TranscriptProjectionKey key, bool retry, long observedVersion) {
     var deferred = new TranscriptWindowResult.Deferred(key);
     lock (gate) {
       if (disposed)
@@ -63,45 +51,24 @@ internal sealed class TranscriptExactQueue : IAsyncDisposable {
           return deferred;
         }
       }
-      if (cacheBusy || (active is { } running && (running == key
-          || (running.SessionId == key.SessionId && running.EntryOrder == key.EntryOrder && IsOlder(key, running)))))
+      if (active is { } running && (running == key
+          || (running.SessionId == key.SessionId && running.EntryOrder == key.EntryOrder && IsOlder(key, running))))
         return deferred;
       var queued = FindWaiting(key.SessionId);
-      if (queued is not null && queued.Value.Key.EntryOrder == key.EntryOrder) {
-        Job prior = queued.Value;
-        if (IsOlder(key, prior.Key) || (warm && !prior.Warm))
-          return deferred;
-        // Preserve demand order. A promotion joins the back of the demand queue.
-        if (prior.Warm && !warm) {
-          waiting.Remove(queued);
-          waiting.AddLast(new Job(key, false));
-        } else {
-          queued.Value = new(key, warm);
-        }
-        return deferred;
-      }
-      // One waiting descriptor per session. The active job is separate. A
-      // visible request may displace speculation, but not another visible seek.
       if (queued is not null) {
-        if (warm || !queued.Value.Warm)
-          return deferred;
-        waiting.Remove(queued);
-      }
-      if (warm && waiting.Count(job => job.Warm) >= WarmCapacity)
+        if (queued.Value.EntryOrder == key.EntryOrder && !IsOlder(key, queued.Value))
+          queued.Value = key;
         return deferred;
-      if (waiting.Count == Capacity) {
-        var hint = warm ? null : waiting.FirstOrDefault(job => job.Warm);
-        if (hint is null)
-          return deferred;
-        waiting.Remove(hint);
       }
-      waiting.AddLast(new Job(key, warm));
+      if (waiting.Count == Capacity)
+        return deferred;
+      waiting.AddLast(key);
       wake.Writer.TryWrite(true);
       return deferred;
     }
   }
 
-  private static bool IsOlder(TranscriptExactKey candidate, TranscriptExactKey prior) {
+  private static bool IsOlder(TranscriptProjectionKey candidate, TranscriptProjectionKey prior) {
     long revision = candidate.Facts.From.Message.HistoryRevision;
     long priorRevision = prior.Facts.From.Message.HistoryRevision;
     if (revision != priorRevision)
@@ -112,15 +79,15 @@ internal sealed class TranscriptExactQueue : IAsyncDisposable {
         || (!candidate.Facts.FinalOutputCommitted && prior.Facts.FinalOutputCommitted)));
   }
 
-  private LinkedListNode<Job>? FindWaiting(Guid sessionId) {
+  private LinkedListNode<TranscriptProjectionKey>? FindWaiting(Guid sessionId) {
     for (var node = waiting.First; node is not null; node = node.Next) {
-      if (node.Value.Key.SessionId == sessionId)
+      if (node.Value.SessionId == sessionId)
         return node;
     }
     return null;
   }
 
-  private LinkedListNode<(TranscriptExactKey Key, TranscriptProjectionError? Error, long Version)>? FindOutcome(TranscriptExactKey key) {
+  private LinkedListNode<(TranscriptProjectionKey Key, TranscriptProjectionError? Error, long Version)>? FindOutcome(TranscriptProjectionKey key) {
     for (var node = outcomes.Last; node is not null; node = node.Previous) {
       if (node.Value.Key == key)
         return node;
@@ -130,16 +97,16 @@ internal sealed class TranscriptExactQueue : IAsyncDisposable {
 
   // Called with gate held so completing a job and freeing the next admission slot
   // are a single transition for reconciling callers.
-  private TranscriptExactKey? ReserveNext() {
+  private TranscriptProjectionKey? ReserveNext() {
     if (disposed || waiting.Count == 0)
       return null;
-    Job next = waiting.FirstOrDefault(job => !job.Warm) ?? waiting.First!.Value;
-    waiting.Remove(next);
-    return active = next.Key;
+    var next = waiting.First!.Value;
+    waiting.RemoveFirst();
+    return active = next;
   }
 
   // Retraction is already authoritative in the source database. Sweeping the
-  // disposable cache is deferred to this lane, not the ordinary warm loop.
+  // disposable cache is deferred to the background.
   internal void Retract(Guid? sessionId) {
     lock (gate) {
       if (disposed)
@@ -169,17 +136,17 @@ internal sealed class TranscriptExactQueue : IAsyncDisposable {
     while (await wake.Reader.WaitToReadAsync(CancellationToken.None)) {
       wake.Reader.TryRead(out _);
       Sweep();
-      TranscriptExactKey? next;
+      TranscriptProjectionKey? next;
       lock (gate) next = ReserveNext();
       while (next is { } key) {
         TranscriptProjectionError? outcome;
         try {
           stopping.Token.ThrowIfCancellationRequested();
-          outcome = await rebuild(key, stopping.Token);
+          outcome = await format(key, stopping.Token);
         } catch (OperationCanceledException) when (stopping.IsCancellationRequested) {
           outcome = new(TranscriptProjectionErrorReason.Disposed, false);
         } catch (Exception error) when (error is not OutOfMemoryException) {
-          outcome = new(TranscriptProjectionErrorReason.WorkerFailed, true);
+          outcome = new(TranscriptProjectionErrorReason.BackgroundFormatFailed, true);
         }
         Sweep();
         next = CompleteAndReserveNext(key, outcome);
@@ -187,10 +154,10 @@ internal sealed class TranscriptExactQueue : IAsyncDisposable {
     }
   }
 
-  private TranscriptExactKey? CompleteAndReserveNext(TranscriptExactKey key, TranscriptProjectionError? outcome) {
+  private TranscriptProjectionKey? CompleteAndReserveNext(TranscriptProjectionKey key, TranscriptProjectionError? outcome) {
     long completed;
-    Action<TranscriptExactCompletion>? handlers;
-    TranscriptExactKey? next;
+    Action<TranscriptProjectionCompletion>? handlers;
+    TranscriptProjectionKey? next;
     lock (gate) {
       active = null;
       completed = Interlocked.Increment(ref version);
@@ -198,26 +165,13 @@ internal sealed class TranscriptExactQueue : IAsyncDisposable {
       if (outcomes.Count > RecentCapacity)
         outcomes.RemoveFirst();
       next = ReserveNext();
-      handlers = completedHandlers + readChangedHandlers;
+      handlers = readChangedHandlers;
     }
     Notify(handlers, new(key.SessionId, completed));
     return next;
   }
 
-  // A cache turn can make a completed generation readable without another worker outcome.
-  internal void NotifyCacheReadable() {
-    Action<TranscriptExactCompletion>? handlers;
-    long available;
-    lock (gate) {
-      if (disposed)
-        return;
-      available = Interlocked.Increment(ref version);
-      handlers = readChangedHandlers;
-    }
-    Notify(handlers, new(Guid.Empty, available));
-  }
-
-  private static void Notify(Action<TranscriptExactCompletion>? handlers, TranscriptExactCompletion notice) {
+  private static void Notify(Action<TranscriptProjectionCompletion>? handlers, TranscriptProjectionCompletion notice) {
     // Callbacks only enqueue reconciliation; exceptions cannot strand the queue.
     if (handlers is null)
       return;
@@ -245,6 +199,4 @@ internal sealed class TranscriptExactQueue : IAsyncDisposable {
       stopping.Dispose();
     }
   }
-
-  private sealed record Job(TranscriptExactKey Key, bool Warm);
 }

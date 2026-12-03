@@ -1,4 +1,5 @@
 import { createElement, type ComponentChildren } from "preact";
+import { memo } from "preact/compat";
 import { safeMarkdownLink } from "../../markdown-rendering/MarkdownLinkPolicy.ts";
 import { isMarkdownImageKey } from "../../markdown-rendering/MarkdownRenderModel.ts";
 import type {
@@ -9,7 +10,7 @@ import { projectedMarkdownValue, type ProjectedMarkdownValues } from "./Projecte
 import "../../markdown-rendering/markdown-renderer.css";
 import "./projected-markdown.css";
 
-export function ProjectedMarkdown({
+function renderProjectedMarkdown({
   markdown,
   values,
   renderImage,
@@ -215,3 +216,14 @@ export function ProjectedMarkdown({
   }
   return <div className="markdown-renderer projected-markdown">{contents(0)}</div>;
 }
+
+export const ProjectedMarkdown = memo(
+  renderProjectedMarkdown,
+  (prior, next) =>
+    prior.markdown === next.markdown &&
+    prior.values === next.values &&
+    // Plain markup can be promoted from staging without rebuilding its tree. Images
+    // must still receive the live scrollport and activation state through renderImage.
+    (prior.renderImage === next.renderImage ||
+      !next.markdown.contexts.some(({ kind }) => kind === "image")),
+);

@@ -1,3 +1,4 @@
+import { memo } from "preact/compat";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type {
   ProjectedTranscriptBlock,
@@ -20,7 +21,7 @@ import type { projectedMarkdownValues } from "./ProjectedMarkdownModel.ts";
 import { ProjectedSubagentRow } from "./ProjectedSubagentRow.tsx";
 import "./projected-content.css";
 
-export function ProjectedBlockContent({
+export const ProjectedBlockContent = memo(function ProjectedBlockContent({
   block,
   row,
   first,
@@ -198,4 +199,4 @@ export function ProjectedBlockContent({
       {last && status?.after}
     </div>
   );
-}
+});

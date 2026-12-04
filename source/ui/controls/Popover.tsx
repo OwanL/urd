@@ -1,4 +1,4 @@
-import type { ComponentChildren, RefObject } from "preact";
+import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { placePopover } from "./PopoverGeometry.ts";
 import type { PopoverPlacement } from "./PopoverGeometry.ts";
@@ -28,6 +28,33 @@ export function scrollOptionIntoView(option: HTMLElement | null) {
   const bounds = list.getBoundingClientRect();
   if (row.top < bounds.top) list.scrollTop -= bounds.top - row.top;
   else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+}
+
+function menuItems(menu: HTMLElement) {
+  return Array.from(
+    menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:enabled'),
+  ).filter((item) => item.closest('[role="menu"]') === menu);
+}
+
+function focusPopover(element: HTMLElement, initialFocus?: RefObject<HTMLElement | null>) {
+  const firstItem = element.matches('[role="menu"]') ? menuItems(element)[0] : undefined;
+  (initialFocus?.current ?? firstItem ?? element).focus({ preventScroll: true });
+}
+
+function moveMenuFocus(event: TargetedKeyboardEvent<HTMLDivElement>) {
+  if (event.defaultPrevented || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key))
+    return;
+  const menu = event.currentTarget;
+  if (!(event.target instanceof Element) || event.target.closest('[role="menu"]') !== menu) return;
+  const items = menuItems(menu);
+  if (!items.length) return;
+  event.preventDefault();
+  const index = items.findIndex((item) => item === document.activeElement);
+  const first = event.key === "Home" || (event.key === "ArrowDown" && index < 0);
+  const last = event.key === "End" || (event.key === "ArrowUp" && index < 0);
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  const next = first ? 0 : last ? items.length - 1 : (index + step + items.length) % items.length;
+  items[next]?.focus();
 }
 
 // Mount only while open. The browser top layer avoids clipping without a portal or a modal.
@@ -133,8 +160,7 @@ export function Popover({
     position();
     if (interactive) {
       document.dispatchEvent(new Event("urd:popover-open"));
-      if (latest.current.autoFocus)
-        (latest.current.initialFocus?.current ?? element).focus({ preventScroll: true });
+      if (latest.current.autoFocus) focusPopover(element, latest.current.initialFocus);
     }
     const observer = new ResizeObserver(schedule);
     observer.observe(control);
@@ -161,7 +187,7 @@ export function Popover({
     const element = surface.current;
     if (!autoFocus || role === "tooltip" || !element?.matches(":popover-open")) return;
     if (element.contains(document.activeElement)) return;
-    (latest.current.initialFocus?.current ?? element).focus({ preventScroll: true });
+    focusPopover(element, latest.current.initialFocus);
   }, [autoFocus, role]);
 
   return (
@@ -173,6 +199,7 @@ export function Popover({
       role={role}
       aria-label={label}
       tabIndex={role === "tooltip" ? undefined : -1}
+      onKeyDown={role === "menu" ? moveMenuFocus : undefined}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
     >

@@ -74,14 +74,29 @@ void test("transcript tool rows retain drafts, inspection and file actions", asy
   await page.getByText("Complete output").waitFor();
   assert.equal(requests[1]?.searchParams.get("full"), "true");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "File actions: file.txt" }).press("Shift+F10");
-  await page.getByRole("menuitem", { name: "Copy path" }).waitFor();
-  await page.keyboard.press("ArrowDown");
-  assert.equal(
-    await page
-      .getByRole("menuitem", { name: "Reveal in Explorer" })
-      .evaluate((node) => node === document.activeElement),
-    true,
-  );
+  const file = page.getByRole("button", { name: "File actions: file.txt" });
+  await file.press("Shift+F10");
+  const copy = page.getByRole("menuitem", { name: "Copy path" });
+  const reveal = page.getByRole("menuitem", { name: "Reveal in Explorer" });
+  const focused = () => page.locator(":focus").textContent();
+  await copy.waitFor();
+  assert.equal(await focused(), "Copy path");
+  for (const [key, action] of [
+    ["ArrowDown", "Reveal in Explorer"],
+    ["ArrowDown", "Copy path"],
+    ["ArrowUp", "Reveal in Explorer"],
+    ["Home", "Copy path"],
+    ["End", "Reveal in Explorer"],
+  ] as const) {
+    await page.keyboard.press(key);
+    assert.equal(await focused(), action);
+  }
+  const first = (await copy.boundingBox())!;
+  const second = (await reveal.boundingBox())!;
+  assert.equal(first.height, 32);
+  assert.equal(second.height, 32);
+  assert.equal(second.y - first.y - first.height, 4);
+  assert.equal(await reveal.evaluate((node) => getComputedStyle(node).borderTopWidth), "1px");
   await page.keyboard.press("Escape");
+  assert.equal(await file.evaluate((node) => node === document.activeElement), true);
 });

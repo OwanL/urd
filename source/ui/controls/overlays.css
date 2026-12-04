@@ -48,6 +48,32 @@
   outline-offset: -2px;
 }
 
+.popover[role="menu"] {
+  padding: 4px;
+}
+
+.popover[role="menu"] button[role="menuitem"] {
+  display: flex;
+  width: 100%;
+  min-height: var(--menu-item-height, 32px);
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  text-align: start;
+}
+
+.popover[role="menu"] button[role="menuitem"] + button[role="menuitem"] {
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.popover[role="menu"] button[role="menuitem"]:hover:enabled:not([aria-disabled="true"]) {
+  background: var(--surface-hover);
+}
+
 .popover[role="tooltip"] {
   --popover-max-width: 22rem;
   padding: 6px 9px;

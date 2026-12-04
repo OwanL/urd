@@ -68,7 +68,6 @@ export function ModelPicker({
   const label = useRef<HTMLSpanElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const activeRow = useRef<HTMLDivElement>(null);
-  const hideAction = useRef<HTMLButtonElement>(null);
   const rows = useRef(new Map<string, HTMLDivElement>());
   const hoveredRow = useRef<ModelContext | null>(null);
   const enterTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -622,28 +621,12 @@ export function ModelPicker({
           {context && contextModel && (
             <Popover
               anchor={context.anchor}
-              initialFocus={hideAction}
               role="menu"
               label={`Actions for ${contextModel.modelLabel}`}
               class="model-picker-menu"
               onClose={closeContext}
             >
               <button
-                ref={hideAction}
-                class="model-picker-hide"
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const row = context.anchor.current;
-                  setContext(null);
-                  search.current?.focus({ preventScroll: true });
-                  reveal(contextModel, row);
-                }}
-              >
-                Details
-              </button>
-              <button
-                class="model-picker-hide"
                 type="button"
                 role="menuitem"
                 aria-disabled={!canChangeVisibility}

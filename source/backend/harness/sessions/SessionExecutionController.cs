@@ -40,12 +40,15 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
   // Caller holds the session lock.
   internal bool IsCurrent(Guid executionId) => Current?.ExecutionId == executionId;
 
-  // Caller holds the session lock; retain the task after settlement for shutdown.
-  internal void Clear() => Current = null;
+  // Caller holds the session lock. Keep the task so shutdown can still join the driver.
+  internal void ReleaseDriver(SessionExecutionDriver driver, bool interrupted = false) {
+    if (!ReferenceEquals(Current, driver))
+      throw new InvalidOperationException("Only the current execution driver can be released.");
 
-  internal void ReleaseInterruptedDriver(Guid executionId) {
-    interruptedExecutionId = executionId;
-    Clear();
+    driver.Release();
+    if (interrupted)
+      interruptedExecutionId = driver.ExecutionId;
+    Current = null;
   }
 
   // The caller holds the root and live descendant session locks.

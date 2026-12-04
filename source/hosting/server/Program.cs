@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Console;
@@ -240,6 +241,8 @@ internal static class Program {
     });
     builder.Host.UseConsoleLifetime(lifetime => lifetime.SuppressStatusMessages = true);
     builder.Services.AddRouting();
+    builder.Services.AddResponseCompression(options =>
+        options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(["text/event-stream"]));
     builder.Services.ConfigureHttpJsonOptions(json => {
       json.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
       json.SerializerOptions.RespectRequiredConstructorParameters = true;
@@ -252,6 +255,7 @@ internal static class Program {
     WebApplication app = builder.Build();
     app.Use(next => new HttpErrorLogging(next, errorLog, lan).InvokeAsync);
     app.Use(next => new LocalBrowserGate(next, servedOrigin, lanAccess).InvokeAsync);
+    app.UseResponseCompression();
     app.UseWebSockets();
     if (Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot"))) {
       app.UseDefaultFiles();

@@ -27,7 +27,7 @@ public sealed class SessionEventRoutesTests {
     using HttpResponseMessage stream = await OpenStreamAsync(server.Client);
     Assert.Equal("text/event-stream", stream.Content.Headers.ContentType?.MediaType);
     AssertPrivateResponse(stream);
-    Assert.Equal("identity", stream.Content.Headers.ContentEncoding.Single());
+    Assert.Empty(stream.Content.Headers.ContentEncoding);
     Assert.Equal("no", stream.Headers.GetValues("X-Accel-Buffering").Single());
     using var reader = new StreamReader(await stream.Content.ReadAsStreamAsync());
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Page } from "playwright";
+import { deferred } from "../workspace/WorkspaceCommandsFixture.ts";
 import { chatId, registrationLimit, startMembershipHost } from "./WorkspaceMembershipHost.ts";
 
 const readingId = chatId(1);
@@ -589,5 +590,176 @@ void test(
     });
     assert.ok(Math.abs(bounds.tab.width - bounds.avatar.width) <= 1);
     assert.ok(Math.abs(bounds.tab.height - bounds.avatar.height) <= 1);
+  },
+);
+
+void test(
+  "menu-opened working chats share a stable slot until navigation restores their order",
+  { timeout: 20_000 },
+  async (t) => {
+    const first = chatId(2);
+    const second = chatId(4);
+    const ids = [readingId, first, chatId(3), second, chatId(5)];
+    const host = await startMembershipHost(t, ids);
+    host.status(first, "running");
+    host.status(second, "waiting");
+    const { page, url } = await host.view(readingId);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
+    const trigger = page.getByRole("button", { name: "Working sessions" });
+    const dialog = page.getByRole("dialog", { name: "Working sessions" });
+    const slot = page.locator(".working-tab-slot");
+    await page.getByRole("button", { name: "Working sessions: 2", exact: true }).waitFor();
+
+    const openWorking = async (number: number) => {
+      await trigger.click();
+      await dialog.getByRole("button", { name: `Chat ${number}` }).click();
+    };
+    const layout = () =>
+      page.locator(".chat-tab").evaluateAll((tabs) =>
+        tabs.map((element) => ({
+          id: element.getAttribute("data-tab-id"),
+          left: element.getBoundingClientRect().left,
+        })),
+      );
+    await openWorking(2);
+    await assertSelection(page, first);
+    await slot.getByRole("tab", { selected: true }).waitFor();
+    assert.equal(
+      await slot.getByRole("tab", { selected: true }).getAttribute("id"),
+      `tab-${first}`,
+    );
+    const firstBounds = await slot.boundingBox();
+    assert.ok(firstBounds);
+    const launcherBounds = await trigger.boundingBox();
+    assert.ok(launcherBounds);
+    assert.ok(
+      Math.abs(firstBounds.x - (launcherBounds.x + launcherBounds.width)) <= 1,
+      "the selected tab joins the launcher edge",
+    );
+    const before = (await layout()).filter((entry) => entry.id !== first);
+
+    const transcript = /\/api\/events\/[^/]+\/transcript$/;
+    const started = deferred<void>();
+    const released = deferred<void>();
+    await page.route(transcript, async (route) => {
+      const { session } = route.request().postDataJSON() as { session?: string };
+      if (session === second) {
+        started.resolve();
+        await released.promise;
+      }
+      await route.continue();
+    });
+    try {
+      await openWorking(4);
+      await started.promise;
+      assert.equal(
+        await slot.getByRole("tab", { selected: true }).getAttribute("id"),
+        `tab-${first}`,
+      );
+      await page.locator(`#chat-view[aria-labelledby="tab-${first}"]`).waitFor();
+    } finally {
+      released.resolve();
+    }
+    await assertSelection(page, second);
+    assert.equal(
+      await slot.getByRole("tab", { selected: true }).getAttribute("id"),
+      `tab-${second}`,
+    );
+    await tab(page, first).waitFor({ state: "detached" });
+    const secondBounds = await slot.boundingBox();
+    assert.ok(secondBounds);
+    assert.ok(Math.abs(firstBounds.width - secondBounds.width) <= 1, "slot width remains stable");
+    const after = (await layout()).filter((entry) => entry.id !== second);
+    assert.deepEqual(
+      after.map((entry) => entry.id),
+      before.map((entry) => entry.id),
+    );
+    for (const [index, entry] of after.entries())
+      assert.ok(Math.abs(entry.left - before[index]!.left) <= 1, `${entry.id} moved horizontally`);
+
+    await tab(page, second).locator(".tab-activity-dot").waitFor();
+    host.status(second, "idle");
+    await tab(page, second).locator(".tab-activity-dot").waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Working sessions: 1", exact: true }).waitFor();
+    assert.equal(
+      await slot.getByRole("tab", { selected: true }).getAttribute("id"),
+      `tab-${second}`,
+    );
+    await tab(page, readingId).click();
+    await assertSelection(page, readingId);
+    await tab(page, second).waitFor();
+    assert.deepEqual(
+      (await layout()).map((entry) => entry.id),
+      [readingId, ids[2], second, ids[4]],
+    );
+    await trigger.click();
+    await dialog.getByRole("button", { name: "Chat 2" }).waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "Chat 4" }).count(), 0);
+  },
+);
+
+void test(
+  "the last menu-opened working chat keeps an empty launcher until navigation",
+  { timeout: 20_000 },
+  async (t) => {
+    const working = chatId(2);
+    const host = await startMembershipHost(t, [readingId, working]);
+    host.status(working, "running");
+    const { page, url } = await host.view(readingId);
+    await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
+    const trigger = page.getByRole("button", { name: "Working sessions" });
+    const dialog = page.getByRole("dialog", { name: "Working sessions" });
+    await trigger.click();
+    await dialog.getByRole("button", { name: "Chat 2" }).press("Enter");
+    await assertSelection(page, working);
+    const slot = page.locator(".working-tab-slot");
+    await slot.getByRole("tab", { selected: true }).waitFor();
+    await trigger.waitFor();
+    assert.equal((await trigger.textContent())?.trim(), "", "empty launcher has no count");
+    await trigger.press("Enter");
+    await dialog.waitFor();
+    assert.equal(await dialog.getByRole("button", { name: /Chat \d/ }).count(), 0);
+    await page.keyboard.press("Escape");
+    await tab(page, working).locator(".tab-activity-dot").waitFor();
+    host.status(working, "idle");
+    await tab(page, working).locator(".tab-activity-dot").waitFor({ state: "detached" });
+    await assertSelection(page, working);
+    assert.equal(
+      await slot.getByRole("tab", { selected: true }).getAttribute("id"),
+      `tab-${working}`,
+    );
+    await tab(page, readingId).click();
+    await assertSelection(page, readingId);
+    await tab(page, working).waitFor();
+    await trigger.waitFor({ state: "detached" });
+  },
+);
+
+void test(
+  "direct-linked and pinned working chats remain ordinary tabs",
+  { timeout: 20_000 },
+  async (t) => {
+    const direct = chatId(2);
+    const pinned = chatId(3);
+    const host = await startMembershipHost(t, [readingId, direct, pinned]);
+    host.pin(pinned);
+    host.status(direct, "running");
+    host.status(pinned, "running");
+    const { page, url } = await host.view(direct);
+    await Promise.all([page.goto(url), waitForRegistration(page, direct)]);
+    await assertSelection(page, direct);
+    await page.locator(`.is-pinned #tab-${pinned}`).waitFor();
+    assert.equal(await page.locator(`.working-tab-slot #tab-${direct}`).count(), 0);
+    assert.equal(await page.locator(`.working-tab-slot #tab-${pinned}`).count(), 0);
+    await tab(page, readingId).click();
+    await assertSelection(page, readingId);
+    await tab(page, direct).waitFor({ state: "detached" });
+    await page.locator(`.is-pinned #tab-${pinned}`).waitFor();
+    const trigger = page.getByRole("button", { name: "Working sessions" });
+    await trigger.click();
+    const dialog = page.getByRole("dialog", { name: "Working sessions" });
+    await dialog.getByRole("button", { name: "Chat 2" }).waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "Chat 3" }).count(), 0);
   },
 );

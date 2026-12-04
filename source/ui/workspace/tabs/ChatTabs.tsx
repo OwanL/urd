@@ -1,4 +1,4 @@
-import type { RefObject, TargetedWheelEvent } from "preact";
+import type { RefObject, TargetedKeyboardEvent, TargetedWheelEvent } from "preact";
 import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.ts";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
@@ -14,6 +14,7 @@ import { SubagentMenu, useSubagentMenu } from "./SubagentMenu.tsx";
 import { TabContextMenu } from "./TabContextMenu.tsx";
 import { moveTab } from "./TabOrder.ts";
 import { useTabDrag } from "./useTabDrag.ts";
+import { useWorkingTabMotion } from "./useWorkingTabMotion.ts";
 import { WorkingSessionsMenu, type WorkingSessionsMode } from "./WorkingSessionsMenu.tsx";
 import "./chat-tabs.css";
 
@@ -37,6 +38,8 @@ export interface ChatTabsProps {
   unread: ReadonlySet<string>;
   emptyFocusTarget: RefObject<HTMLButtonElement | null>;
   onOpen(id: string): void;
+  workingTabId?: string | null;
+  onOpenWorkingTab?(id: string): boolean;
   canArrange: boolean;
   onTogglePin(id: string): boolean;
   onClose(id: string): Promise<void>;
@@ -75,6 +78,8 @@ export function ChatTabs({
   unread,
   emptyFocusTarget,
   onOpen,
+  workingTabId,
+  onOpenWorkingTab,
   canArrange,
   onTogglePin,
   onClose,
@@ -84,7 +89,16 @@ export function ChatTabs({
   loadSubagents,
   onOpenSubagent,
 }: ChatTabsProps) {
+  const tabList = useRef<HTMLDivElement>(null);
   const workingToggle = useRef<HTMLButtonElement>(null);
+  const workingFocusRequest = useRef<string | null>(null);
+  const attachedTab = tabs.find((tab) => tab.id === workingTabId);
+  const lastAttachedTitle = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (attachedTab) lastAttachedTitle.current = attachedTab.title;
+  }, [attachedTab]);
+  const stripTabs = attachedTab ? tabs.filter((tab) => tab !== attachedTab) : tabs;
+  const tabOrder = attachedTab ? [attachedTab, ...stripTabs] : stripTabs;
   const [workingMenu, setWorkingMenu] = useState<WorkingSessionsMode>(null);
   const [announcement, setAnnouncement] = useState("");
   const [context, setContext] = useState<{
@@ -92,7 +106,7 @@ export function ChatTabs({
     anchor: RefObject<HTMLElement | null>;
   } | null>(null);
   const drag = useTabDrag(
-    tabs,
+    stripTabs,
     (id, beforeId) => {
       reorder(id, beforeId);
       focusTab(id);
@@ -101,18 +115,42 @@ export function ChatTabs({
   );
   const focused = document.activeElement;
   const focusedTabId =
-    focused?.matches('[role="tab"]') && drag.strip.current?.contains(focused) ? focused.id : null;
+    focused?.matches('[role="tab"]') && tabList.current?.contains(focused) ? focused.id : null;
   useLayoutEffect(() => {
     // Remote moves may move or replace a focused tab node. Never steal focus from the chat.
     if (focusedTabId && document.activeElement === document.body)
-      (document.getElementById(focusedTabId) ?? workingToggle.current)?.focus({
+      (document.getElementById(focusedTabId) ?? workingToggle.current ?? selectedTab())?.focus({
         preventScroll: true,
       });
   });
+  useLayoutEffect(() => {
+    if (!attachedTab || workingFocusRequest.current !== attachedTab.id) return;
+    workingFocusRequest.current = null;
+    if (
+      document.activeElement === workingToggle.current ||
+      document.activeElement === document.body
+    )
+      selectedTab()?.focus({ preventScroll: true });
+  }, [attachedTab]);
 
   const subagents = useSubagentMenu();
   const { target, close: closeMenu } = subagents;
   const dragging = drag.draggedId !== null;
+  const cancelTabMotion = useWorkingTabMotion(
+    drag.strip,
+    JSON.stringify(
+      stripTabs.map(({ id, title, pinned, status, questionStatus }) => [
+        id,
+        title,
+        pinned,
+        status,
+        questionStatus,
+      ]),
+    ),
+    workingTabs.map(({ id }) => id).join(","),
+    !!attachedTab,
+    dragging,
+  );
   const menuTab = target && tabs.find((tab) => tab.id === target.rootId);
   const menuUnavailable = !!target && !isBusySessionStatus(menuTab?.status);
   const contextTab = context && tabs.find((tab) => tab.id === context.id);
@@ -134,19 +172,21 @@ export function ChatTabs({
     requestAnimationFrame(restoreTabFocus);
   }
 
+  function selectedTab() {
+    return tabList.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+  }
+
   function restoreTabFocus() {
     if (document.activeElement !== document.body) return;
-    const selected = drag.strip.current?.querySelector<HTMLButtonElement>(
-      '[role="tab"][aria-selected="true"]',
-    );
-    (selected ?? emptyFocusTarget.current)?.focus({ preventScroll: true });
+    (selectedTab() ?? emptyFocusTarget.current)?.focus({ preventScroll: true });
   }
 
   function focusTab(id: string) {
     requestAnimationFrame(() => {
-      const tab = drag.strip.current?.querySelector<HTMLButtonElement>(`#tab-${CSS.escape(id)}`);
+      const tab = tabList.current?.querySelector<HTMLButtonElement>(`#tab-${CSS.escape(id)}`);
       (tab ?? workingToggle.current)?.focus({ preventScroll: true });
-      tab?.closest(".chat-tab")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (tab && drag.strip.current?.contains(tab))
+        tab.scrollIntoView({ block: "nearest", inline: "nearest" });
     });
   }
   async function closeTab(id: string) {
@@ -180,320 +220,352 @@ export function ChatTabs({
   }, [activeId, activeTitle, drag.strip, drag.draggedId]);
 
   function reorder(id: string, beforeId: string | null) {
-    const next = moveTab(tabs, id, beforeId);
-    if (next === tabs || !onReorder(id, beforeId)) return;
+    const next = moveTab(stripTabs, id, beforeId);
+    if (next === stripTabs || !onReorder(id, beforeId)) return;
     const index = next.findIndex((tab) => tab.id === id);
     setAnnouncement(`${next[index]!.title}, position ${index + 1} of ${next.length}`);
   }
 
-  const strip = (
-    <div
-      ref={drag.strip}
-      class="chat-tabs"
-      role="tablist"
-      aria-label="Chats"
-      onWheel={dragging ? undefined : scrollTabs}
-      onPointerDownCapture={drag.resetClick}
-      onClickCapture={drag.suppressClick}
-      onKeyDown={(event) => {
-        if (drag.draggedId || !(event.target as HTMLElement).matches('[role="tab"]')) return;
-        const focused = (event.target as HTMLElement).closest<HTMLElement>(".chat-tab")?.dataset
-          .tabId;
-        const index = tabs.findIndex((tab) => tab.id === (focused ?? activeId));
-        if (event.altKey && event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
-          event.preventDefault();
-          if (!canArrange) return;
-          const from = tabs.findIndex((tab) => tab.id === focused);
-          const to = from + (event.key === "ArrowLeft" ? -1 : 1);
-          if (from >= 0 && to >= 0 && to < tabs.length && tabs[from]!.pinned === tabs[to]!.pinned) {
-            reorder(
-              focused!,
-              event.key === "ArrowLeft" ? tabs[to]!.id : (tabs[to + 1]?.id ?? null),
-            );
-            focusTab(focused!);
+  function renderTab(tab: ChatTab, attached = false) {
+    const { id, title, pinned, status, knownStatus, questionStatus, closeAvailable, closing } = tab;
+    const busy = isBusySessionStatus(status);
+    const canShowAgents = busy && !!loadSubagents && !!onOpenSubagent;
+    const questionLabel =
+      closing || !questionStatus
+        ? null
+        : questionStatus === "last-known"
+          ? "Updates paused; last observed answer needed"
+          : "Answer needed";
+    const canClose = closeAvailable && !questionLabel;
+    const shortcuts = canArrange && !attached ? ["Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"] : []; // gitleaks:allow -- public keyboard shortcuts, not a credential
+    if (canClose) shortcuts.push("Delete");
+    shortcuts.push("Shift+F10");
+    const pausedBusy = status === "updates-paused" && isBusySessionStatus(knownStatus);
+    const hasActivitySlot = !!questionLabel || busy || pausedBusy;
+    const completed =
+      !questionLabel && status === "idle" && (attached || (unread.has(id) && id !== activeId));
+    const lastKnownLabel = knownStatus ? (sessionStatusLabels[knownStatus] ?? knownStatus) : null;
+    const statusLabel = closing
+      ? "Closing…"
+      : completed
+        ? "Completed"
+        : status === "updates-paused" && lastKnownLabel
+          ? `Updates paused; last observed ${lastKnownLabel}`
+          : status
+            ? (sessionStatusLabels[status] ?? status)
+            : null;
+    const indicatorStatus =
+      status === "updates-paused" &&
+      ["paused", "failed", "fenced", "needs-attention", "faulted-can-close"].includes(
+        knownStatus ?? "",
+      )
+        ? knownStatus
+        : status;
+    const indicator =
+      indicatorStatus === "paused" ? (
+        <Icon name="pause" />
+      ) : indicatorStatus === "failed" || indicatorStatus === "faulted-can-close" ? (
+        "!"
+      ) : indicatorStatus === "fenced" ? (
+        "⊘"
+      ) : indicatorStatus === "needs-attention" ? (
+        "?"
+      ) : indicatorStatus &&
+        !busy &&
+        indicatorStatus !== "idle" &&
+        indicatorStatus !== "updates-paused" ? (
+        "?"
+      ) : null;
+    const tabLabel = [
+      title,
+      pinned ? "Pinned" : null,
+      questionLabel,
+      !questionLabel || indicator ? statusLabel : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const hoverAgents =
+      canShowAgents && !dragging && !context && !workingMenu
+        ? (event: PointerEvent) => {
+            const tab = (event.currentTarget as Element)
+              .closest(".chat-tab")
+              ?.querySelector<HTMLButtonElement>('[role="tab"]');
+            if (tab) subagents.hover(id, tab, event);
           }
-          return;
-        }
-        if (!tabs.length || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-        event.preventDefault();
-        const next =
-          event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? tabs.length - 1
-              : (index + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
-        const id = tabs[next]!.id;
-        onOpen(id);
-        focusTab(id);
-      }}
-    >
-      {tabs.map((tab) => {
-        const { id, title, pinned, status, knownStatus, questionStatus, closeAvailable, closing } =
-          tab;
-        const busy = isBusySessionStatus(status);
-        const canShowAgents = busy && !!loadSubagents && !!onOpenSubagent;
-        const questionLabel =
-          closing || !questionStatus
-            ? null
-            : questionStatus === "last-known"
-              ? "Updates paused; last observed answer needed"
-              : "Answer needed";
-        const canClose = closeAvailable && !questionLabel;
-        const shortcuts = canArrange ? ["Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"] : []; // gitleaks:allow -- public keyboard shortcuts, not a credential
-        if (canClose) shortcuts.push("Delete");
-        shortcuts.push("Shift+F10");
-        const pausedBusy = status === "updates-paused" && isBusySessionStatus(knownStatus);
-        const hasActivitySlot = !!questionLabel || busy || pausedBusy;
-        const completed = !questionLabel && unread.has(id) && id !== activeId && status === "idle";
-        const lastKnownLabel = knownStatus
-          ? (sessionStatusLabels[knownStatus] ?? knownStatus)
-          : null;
-        const statusLabel = closing
-          ? "Closing…"
-          : completed
-            ? "Completed"
-            : status === "updates-paused" && lastKnownLabel
-              ? `Updates paused; last observed ${lastKnownLabel}`
-              : status
-                ? (sessionStatusLabels[status] ?? status)
-                : null;
-        const indicatorStatus =
-          status === "updates-paused" &&
-          ["paused", "failed", "fenced", "needs-attention", "faulted-can-close"].includes(
-            knownStatus ?? "",
-          )
-            ? knownStatus
-            : status;
-        const indicator =
-          indicatorStatus === "paused" ? (
-            <Icon name="pause" />
-          ) : indicatorStatus === "failed" || indicatorStatus === "faulted-can-close" ? (
-            "!"
-          ) : indicatorStatus === "fenced" ? (
-            "⊘"
-          ) : indicatorStatus === "needs-attention" ? (
-            "?"
-          ) : indicatorStatus &&
-            !busy &&
-            indicatorStatus !== "idle" &&
-            indicatorStatus !== "updates-paused" ? (
-            "?"
-          ) : null;
-        const tabLabel = [
-          title,
-          pinned ? "Pinned" : null,
-          questionLabel,
-          !questionLabel || indicator ? statusLabel : null,
-        ]
-          .filter(Boolean)
-          .join(", ");
-        const hoverAgents =
-          canShowAgents && !dragging && !context && !workingMenu
-            ? (event: PointerEvent) => {
-                const tab = (event.currentTarget as Element)
-                  .closest(".chat-tab")
-                  ?.querySelector<HTMLButtonElement>('[role="tab"]');
-                if (tab) subagents.hover(id, tab, event);
-              }
-            : undefined;
-        const tabButton = (
-          <button
-            type="button"
-            id={`tab-${id}`}
-            role="tab"
-            aria-label={tabLabel}
-            aria-selected={id === activeId}
-            aria-busy={closing}
-            aria-controls="chat-view"
-            aria-haspopup="menu"
-            aria-expanded={context?.id === id}
-            aria-keyshortcuts={shortcuts.join(" ")}
-            tabIndex={id === (activeId ?? tabs[0]?.id) ? 0 : -1}
-            onPointerDown={(event) => {
-              if (event.button === 0) closeMenu();
-              if (canArrange) drag.start(event, id);
-            }}
-            onDragStart={(event) => event.preventDefault()}
-            onClick={() => onOpen(id)}
-            onContextMenu={(event) => {
-              if (dragging) return;
-              event.preventDefault();
-              openTabMenu(id, event.currentTarget);
-            }}
-            onKeyDown={(event) => {
-              if (dragging) return;
-              if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-                event.preventDefault();
-                if (!event.repeat) openTabMenu(id, event.currentTarget);
-              } else if (event.key === "Delete" && !event.repeat) {
-                event.preventDefault();
-                if (canClose) void closeTab(id);
-              }
-            }}
-          >
-            <span
-              class="tab-label"
-              onPointerEnter={questionLabel ? hoverAgents : undefined}
-              onPointerLeave={hoverAgents && questionLabel ? subagents.leave : undefined}
-            >
-              {pinned ? (
-                <PinnedTabAvatar id={id} title={title} />
-              ) : (
-                <span class="tab-title">{title}</span>
-              )}
-              {indicator && (
-                <span class={`tab-status status-${indicatorStatus}`} aria-hidden="true">
-                  {indicator}
-                </span>
-              )}
+        : undefined;
+    const tabButton = (
+      <button
+        type="button"
+        id={`tab-${id}`}
+        role="tab"
+        aria-label={tabLabel}
+        aria-selected={id === activeId}
+        aria-busy={closing}
+        aria-controls="chat-view"
+        aria-haspopup="menu"
+        aria-expanded={context?.id === id}
+        aria-keyshortcuts={shortcuts.join(" ")}
+        tabIndex={id === (activeId ?? tabs[0]?.id) ? 0 : -1}
+        onPointerDown={(event) => {
+          if (event.button === 0) closeMenu();
+          if (canArrange && !attached) {
+            cancelTabMotion();
+            drag.start(event, id);
+          }
+        }}
+        onDragStart={(event) => event.preventDefault()}
+        onClick={() => {
+          workingFocusRequest.current = null;
+          onOpen(id);
+        }}
+        onContextMenu={(event) => {
+          if (dragging) return;
+          event.preventDefault();
+          openTabMenu(id, event.currentTarget);
+        }}
+        onKeyDown={(event) => {
+          if (dragging) return;
+          if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+            event.preventDefault();
+            if (!event.repeat) openTabMenu(id, event.currentTarget);
+          } else if (event.key === "Delete" && !event.repeat) {
+            event.preventDefault();
+            if (canClose) void closeTab(id);
+          }
+        }}
+      >
+        <span
+          class="tab-label"
+          onPointerEnter={questionLabel ? hoverAgents : undefined}
+          onPointerLeave={hoverAgents && questionLabel ? subagents.leave : undefined}
+        >
+          {pinned ? (
+            <PinnedTabAvatar id={id} title={title} />
+          ) : (
+            <span class="tab-title">{title}</span>
+          )}
+          {indicator && (
+            <span class={`tab-status status-${indicatorStatus}`} aria-hidden="true">
+              {indicator}
             </span>
-            {hasActivitySlot && (
-              <span class="tab-end-slot" aria-hidden="true" title={questionLabel ?? undefined}>
-                {questionLabel ? (
-                  <span
-                    class={`tab-question-marker ${questionStatus === "last-known" ? "is-last-known" : ""}`}
-                  >
-                    ?
-                  </span>
-                ) : busy ? (
-                  <span class="tab-activity-dot" />
-                ) : null}
+          )}
+        </span>
+        {hasActivitySlot && (
+          <span class="tab-end-slot" aria-hidden="true" title={questionLabel ?? undefined}>
+            {questionLabel ? (
+              <span
+                class={`tab-question-marker ${questionStatus === "last-known" ? "is-last-known" : ""}`}
+              >
+                ?
               </span>
-            )}
-            {pinned && completed && (
-              <span class="tab-pin-completed" aria-hidden="true">
+            ) : busy ? (
+              <span class="tab-activity-dot" />
+            ) : null}
+          </span>
+        )}
+        {pinned && completed && (
+          <span class="tab-pin-completed" aria-hidden="true">
+            <Icon name="check" />
+          </span>
+        )}
+      </button>
+    );
+    return (
+      <div
+        key={id}
+        data-tab-id={id}
+        class={`chat-tab ${id === activeId ? "is-active" : ""} ${drag.draggedId === id ? "is-dragging" : ""} ${completed ? "has-unread" : ""} ${context?.id === id ? "is-context-target" : ""} ${pinned ? "is-pinned" : ""}`}
+        onPointerEnter={!questionLabel ? hoverAgents : undefined}
+        onPointerLeave={hoverAgents && !questionLabel ? subagents.leave : undefined}
+      >
+        {pinned || attached ? (
+          <Tooltip
+            content={indicatorStatus === "paused" ? `${title} · ${statusLabel}` : title}
+            placement="below"
+            canOpen={() => {
+              if (!attached) return true;
+              const label = document.getElementById(`tab-${id}`)?.querySelector(".tab-title");
+              return !!label && label.scrollWidth > label.clientWidth;
+            }}
+            disabled={dragging || (target?.rootId === id && target.explicit) || context?.id === id}
+          >
+            {tabButton}
+          </Tooltip>
+        ) : (
+          tabButton
+        )}
+        {!pinned && !hasActivitySlot && (
+          <div class="tab-end-slot">
+            {completed && (
+              <span
+                class="tab-activity-slot tab-completion-marker"
+                role="img"
+                aria-label="Completed"
+              >
                 <Icon name="check" />
               </span>
             )}
-          </button>
-        );
-        return (
-          <div
-            key={id}
-            data-tab-id={id}
-            class={`chat-tab ${id === activeId ? "is-active" : ""} ${drag.draggedId === id ? "is-dragging" : ""} ${completed ? "has-unread" : ""} ${context?.id === id ? "is-context-target" : ""} ${pinned ? "is-pinned" : ""}`}
-            onPointerEnter={!questionLabel ? hoverAgents : undefined}
-            onPointerLeave={hoverAgents && !questionLabel ? subagents.leave : undefined}
-          >
-            {pinned ? (
-              <Tooltip
-                content={indicatorStatus === "paused" ? `${title} · ${statusLabel}` : title}
-                placement="below"
-                disabled={
-                  dragging || (target?.rootId === id && target.explicit) || context?.id === id
-                }
-              >
-                {tabButton}
-              </Tooltip>
-            ) : (
-              tabButton
-            )}
-            {!pinned && !hasActivitySlot && (
-              <div class="tab-end-slot">
-                {completed && (
-                  <span
-                    class="tab-activity-slot tab-completion-marker"
-                    role="img"
-                    aria-label="Completed"
-                  >
-                    <Icon name="check" />
-                  </span>
-                )}
-                <IconButton
-                  icon="close"
-                  class="close-tab"
-                  label={closing ? "Closing chat…" : `Close ${title}`}
-                  disabled={!closeAvailable}
-                  hint={
-                    closing ? (
-                      "Closing chat…"
-                    ) : closeAvailable ? (
-                      <>
-                        Close chat permanently <kbd>Delete</kbd>
-                      </>
-                    ) : (
-                      "Close unavailable"
-                    )
-                  }
-                  placement="below"
-                  onClick={() => void closeTab(id)}
-                />
-              </div>
-            )}
+            <IconButton
+              icon="close"
+              class="close-tab"
+              label={closing ? "Closing chat…" : `Close ${title}`}
+              disabled={!closeAvailable}
+              hint={
+                closing ? (
+                  "Closing chat…"
+                ) : closeAvailable ? (
+                  <>
+                    Close chat permanently <kbd>Delete</kbd>
+                  </>
+                ) : (
+                  "Close unavailable"
+                )
+              }
+              placement="below"
+              onClick={() => void closeTab(id)}
+            />
           </div>
+        )}
+      </div>
+    );
+  }
+
+  function navigateTabs(event: TargetedKeyboardEvent<HTMLDivElement>) {
+    if (dragging || !(event.target instanceof HTMLElement) || !event.target.matches('[role="tab"]'))
+      return;
+    const focused = event.target.closest<HTMLElement>(".chat-tab")?.dataset.tabId;
+    if (event.altKey && event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+      event.preventDefault();
+      if (!canArrange) return;
+      const from = stripTabs.findIndex((tab) => tab.id === focused);
+      const to = from + (event.key === "ArrowLeft" ? -1 : 1);
+      if (
+        from >= 0 &&
+        to >= 0 &&
+        to < stripTabs.length &&
+        stripTabs[from]!.pinned === stripTabs[to]!.pinned
+      ) {
+        reorder(
+          focused!,
+          event.key === "ArrowLeft" ? stripTabs[to]!.id : (stripTabs[to + 1]?.id ?? null),
         );
-      })}
-      {context && contextTab && !dragging && (
-        <TabContextMenu
-          key={context.id}
-          anchor={context.anchor}
-          title={contextTab.title}
-          pinned={contextTab.pinned}
-          canPin={canArrange && !contextTab.closing}
-          togglePin={() => {
-            setContext(null);
-            if (onTogglePin(context.id))
-              setAnnouncement(`${contextTab.title} ${contextTab.pinned ? "unpinned" : "pinned"}`);
-            focusTab(context.id);
-          }}
-          showAgents={
-            isBusySessionStatus(contextTab.status) && !!loadSubagents && !!onOpenSubagent
-              ? () => {
-                  const button = context.anchor.current;
-                  setContext(null);
-                  if (button instanceof HTMLButtonElement) subagents.open(context.id, button);
-                }
-              : undefined
-          }
-          canSnooze={contextTab.snoozeAvailable}
-          canClose={contextTab.closeAvailable && !contextTab.questionStatus}
-          close={() => {
-            setContext(null);
-            void closeTab(context.id);
-          }}
-          snooze={(until) => onSnooze(context.id, until)}
-          dismiss={() => setContext(null)}
-          onSnoozed={() => finishSnooze(context.anchor)}
-        />
-      )}
-      {target && menuTab && !menuUnavailable && !dragging && loadSubagents && onOpenSubagent && (
-        <SubagentMenu
-          key={target.rootId}
-          target={target}
-          title={menuTab.title}
-          pinned={menuTab.pinned}
-          modelOptions={modelOptions}
-          load={loadSubagents}
-          onOpen={onOpenSubagent}
-          onStay={subagents.stay}
-          onLeave={subagents.leave}
-          onClose={closeMenu}
-        />
-      )}
-      <span class="tab-order-announcement" aria-live="polite" aria-atomic="true">
-        {announcement}
-      </span>
-    </div>
-  );
+        focusTab(focused!);
+      }
+      return;
+    }
+    if (!tabOrder.length || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const index = tabOrder.findIndex((tab) => tab.id === (focused ?? activeId));
+    const next =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? tabOrder.length - 1
+          : (index + (event.key === "ArrowLeft" ? -1 : 1) + tabOrder.length) % tabOrder.length;
+    const id = tabOrder[next]!.id;
+    workingFocusRequest.current = null;
+    onOpen(id);
+    focusTab(id);
+  }
+
+  const launcherVisible = workingTabs.length > 0 || !!attachedTab;
   return (
-    <>
-      <WorkingSessionsMenu
-        anchor={workingToggle}
-        tabs={workingTabs}
-        metricsStore={metricsStore}
-        mode={workingMenu}
-        setMode={setWorkingMenu}
-        canHover={!dragging && !context}
-        onOpen={(id) => {
-          onOpen(id);
-          focusTab(id);
-        }}
-        focusFallback={() => {
-          const active = activeId && document.getElementById(`tab-${activeId}`);
-          (active || emptyFocusTarget.current)?.focus({ preventScroll: true });
-        }}
-      />
-      {strip}
-    </>
+    <div
+      class={`chat-tab-bar${launcherVisible ? " has-working-sessions" : ""}${attachedTab ? " has-working-tab" : ""}`}
+    >
+      <div class="working-sessions-anchor">
+        <WorkingSessionsMenu
+          anchor={workingToggle}
+          tabs={workingTabs}
+          retainAnchor={!!attachedTab}
+          metricsStore={metricsStore}
+          mode={workingMenu}
+          setMode={setWorkingMenu}
+          canHover={!dragging && !context}
+          onOpen={(id) => {
+            if (!onOpenWorkingTab) {
+              onOpen(id);
+              focusTab(id);
+              return;
+            }
+            workingFocusRequest.current = onOpenWorkingTab(id) ? id : null;
+            workingToggle.current?.focus({ preventScroll: true });
+          }}
+          focusFallback={restoreTabFocus}
+        />
+      </div>
+      <div
+        ref={tabList}
+        class="chat-tab-list"
+        role="tablist"
+        aria-label="Chats"
+        onPointerDownCapture={drag.resetClick}
+        onClickCapture={drag.suppressClick}
+        onKeyDown={navigateTabs}
+      >
+        <div class="working-tab-slot">
+          {attachedTab ? (
+            renderTab(attachedTab, true)
+          ) : lastAttachedTitle.current !== null ? (
+            <div class="working-tab-exit" aria-hidden="true">
+              <span class="tab-title">{lastAttachedTitle.current}</span>
+            </div>
+          ) : null}
+        </div>
+        <div class="chat-tabs" ref={drag.strip} onWheel={dragging ? undefined : scrollTabs}>
+          {stripTabs.map((tab) => renderTab(tab))}
+        </div>
+        {context && contextTab && !dragging && (
+          <TabContextMenu
+            key={context.id}
+            anchor={context.anchor}
+            title={contextTab.title}
+            pinned={contextTab.pinned}
+            canPin={canArrange && !contextTab.closing}
+            togglePin={() => {
+              setContext(null);
+              if (onTogglePin(context.id))
+                setAnnouncement(`${contextTab.title} ${contextTab.pinned ? "unpinned" : "pinned"}`);
+              focusTab(context.id);
+            }}
+            showAgents={
+              isBusySessionStatus(contextTab.status) && !!loadSubagents && !!onOpenSubagent
+                ? () => {
+                    const button = context.anchor.current;
+                    setContext(null);
+                    if (button instanceof HTMLButtonElement) subagents.open(context.id, button);
+                  }
+                : undefined
+            }
+            canSnooze={contextTab.snoozeAvailable}
+            canClose={contextTab.closeAvailable && !contextTab.questionStatus}
+            close={() => {
+              setContext(null);
+              void closeTab(context.id);
+            }}
+            snooze={(until) => onSnooze(context.id, until)}
+            dismiss={() => setContext(null)}
+            onSnoozed={() => finishSnooze(context.anchor)}
+          />
+        )}
+        {target && menuTab && !menuUnavailable && !dragging && loadSubagents && onOpenSubagent && (
+          <SubagentMenu
+            key={target.rootId}
+            target={target}
+            title={menuTab.title}
+            pinned={menuTab.pinned}
+            modelOptions={modelOptions}
+            load={loadSubagents}
+            onOpen={onOpenSubagent}
+            onStay={subagents.stay}
+            onLeave={subagents.leave}
+            onClose={closeMenu}
+          />
+        )}
+        <span class="tab-order-announcement" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </span>
+      </div>
+    </div>
   );
 }

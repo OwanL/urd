@@ -1,4 +1,5 @@
 .chat-tabs {
+  position: relative;
   display: flex;
   align-items: stretch;
   flex: 1 1 0;

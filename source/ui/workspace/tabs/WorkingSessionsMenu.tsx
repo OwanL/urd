@@ -14,6 +14,7 @@ export type WorkingSessionsMode = "hover" | "explicit" | null;
 export function WorkingSessionsMenu({
   anchor,
   tabs,
+  retainAnchor,
   metricsStore,
   mode,
   setMode,
@@ -23,6 +24,7 @@ export function WorkingSessionsMenu({
 }: {
   anchor: RefObject<HTMLButtonElement | null>;
   tabs: readonly { id: string; title: string; status?: string | undefined }[];
+  retainAnchor: boolean;
   metricsStore?: WorkingSessionMetricsStore | undefined;
   mode: WorkingSessionsMode;
   setMode(mode: WorkingSessionsMode): void;
@@ -31,7 +33,7 @@ export function WorkingSessionsMenu({
   focusFallback(): void;
 }) {
   const count = tabs.length;
-  const available = count > 0;
+  const available = count > 0 || retainAnchor;
   const open = mode !== null;
   const { cancel, enter, leave } = useTabMenuHover();
   useLayoutEffect(() => {
@@ -42,7 +44,10 @@ export function WorkingSessionsMenu({
   const first = useRef<HTMLButtonElement>(null);
   const rows = useRef<HTMLDivElement>(null);
   const focused = document.activeElement;
-  const hadFocus = focused === anchor.current || (focused && rows.current?.contains(focused));
+  const hadFocus =
+    focused === anchor.current ||
+    focused?.id === menuId ||
+    (focused && rows.current?.contains(focused));
   useLayoutEffect(() => {
     // A live status can remove the focused row or the whole control. Leave all other focus alone.
     if (!hadFocus || document.activeElement !== document.body) return;
@@ -88,9 +93,11 @@ export function WorkingSessionsMenu({
           }}
         >
           <Icon name="chats" />
-          <span class="working-sessions-count" aria-hidden="true">
-            {count}
-          </span>
+          {count > 0 && (
+            <span class="working-sessions-count" aria-hidden="true">
+              {count}
+            </span>
+          )}
         </button>
       </Tooltip>
       {open && (
@@ -115,6 +122,7 @@ export function WorkingSessionsMenu({
               buttons[nextOptionIndex(event.key, index, buttons.length)]?.focus();
             }}
           >
+            {count === 0 && <p class="working-sessions-empty">No other working sessions</p>}
             {tabs.map(({ id, title, status }, index) => (
               <button
                 key={id}

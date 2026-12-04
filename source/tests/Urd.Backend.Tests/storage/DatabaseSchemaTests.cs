@@ -5,11 +5,11 @@ using Urd.Core.Preferences;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Xunit;
+using static Urd.Backend.Tests.Support.TemporaryDatabase;
 
 namespace Urd.Backend.Tests.Storage;
 
 public sealed class DatabaseSchemaTests {
-  private const long CurrentSchemaVersion = 65;
   private const string RemoveSessionPreparations = """
       DROP TRIGGER IF EXISTS session_preparation_closed;
       DROP TRIGGER IF EXISTS session_preparation_id_reserved;
@@ -55,6 +55,61 @@ public sealed class DatabaseSchemaTests {
       INSERT INTO sessions (session_id, history_revision, kind, parent_session_id, owning_call_id, owning_request_id)
       VALUES ('{Guid.NewGuid():D}', 0, 1, '{primary:D}', 'empty-call', '');
       """)); // raw-sql: current schema must reject an empty request identity
+  }
+
+  [Fact]
+  public void Schema65MarkdownImageMigrationRollsBackAndPreservesImages() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid(), run = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(session);
+      Assert.True(store.UserMessages.Submit(session, 0,
+          new(Guid.NewGuid(), 0, "retained prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
+      var execution = new ExecutionIdentity(session, run, 0);
+      Guid request = store.Executions.CreateNextRequest(execution)!.RequestId;
+      Assert.True(store.Executions.StartRequest(execution, request));
+    }
+    database.Execute("""
+      INSERT INTO markdown_images SELECT ordinal, 'fresh-gif', 'fresh-hash', 'image/gif', 42, NULL, NULL FROM execution_messages LIMIT 1;
+      """); // raw-sql: fresh schema must accept a GIF before reconstructing the older schema
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM markdown_images WHERE image_key = 'fresh-gif';")); // raw-sql: confirm the fresh GIF was inserted
+    database.Execute("""
+      DROP TABLE markdown_images;
+      CREATE TABLE markdown_images (
+          message_ordinal INTEGER NOT NULL REFERENCES execution_messages(ordinal) ON DELETE CASCADE,
+          image_key TEXT NOT NULL,
+          file_hash TEXT NOT NULL,
+          media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg', 'image/webp')),
+          byte_length INTEGER NOT NULL CHECK (byte_length > 0),
+          width INTEGER CHECK (width > 0),
+          height INTEGER CHECK (height > 0),
+          PRIMARY KEY (message_ordinal, image_key)
+      ) STRICT;
+      INSERT INTO markdown_images SELECT ordinal, 'unknown', 'hash-a', 'image/png', 123, NULL, NULL FROM execution_messages LIMIT 1;
+      INSERT INTO markdown_images SELECT ordinal, 'known', 'hash-b', 'image/webp', 456, 20, 30 FROM execution_messages LIMIT 1;
+      CREATE VIEW markdown_images_file AS SELECT 1;
+      PRAGMA user_version = 65;
+      """); // raw-sql: reconstruct the old table and obstruct creation of its replacement index
+    string original = Assert.IsType<string>(database.Scalar("SELECT sql FROM sqlite_schema WHERE name = 'markdown_images';")); // raw-sql: capture the source table definition
+    var failure = Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Contains("markdown_images_file", failure.Message, StringComparison.Ordinal);
+    Assert.Equal(65L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade retains the source version
+    Assert.Equal(original, database.Scalar("SELECT sql FROM sqlite_schema WHERE name = 'markdown_images';")); // raw-sql: replacement is rolled back
+    Assert.Equal(2L, database.Scalar("SELECT COUNT(*) FROM markdown_images;")); // raw-sql: both source rows survive failure
+    Assert.Equal("view", database.Scalar("SELECT type FROM sqlite_schema WHERE name = 'markdown_images_file';")); // raw-sql: the conflict survives rollback
+    database.Execute("DROP VIEW markdown_images_file; CREATE INDEX markdown_images_file ON markdown_images(file_hash);");
+
+    using UrdStore upgraded = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the version
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM markdown_images WHERE image_key = 'unknown' AND file_hash = 'hash-a' AND media_type = 'image/png' AND byte_length = 123 AND width IS NULL AND height IS NULL;")); // raw-sql: unknown dimensions and metadata survive
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM markdown_images WHERE image_key = 'known' AND file_hash = 'hash-b' AND media_type = 'image/webp' AND byte_length = 456 AND width = 20 AND height = 30;")); // raw-sql: known dimensions and metadata survive
+    Assert.Equal("file_hash", database.Scalar("SELECT name FROM pragma_index_info('markdown_images_file');")); // raw-sql: file hash lookup remains indexed
+    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM pragma_foreign_key_check;")); // raw-sql: rebuilt table has valid references
+    database.Execute("INSERT INTO markdown_images SELECT ordinal, 'gif', 'hash-gif', 'image/gif', 42, NULL, NULL FROM execution_messages LIMIT 1;");
+    Assert.Throws<SqliteException>(() => database.Execute("INSERT INTO markdown_images SELECT ordinal, 'bad', 'hash-bad', 'image/svg+xml', 42, NULL, NULL FROM execution_messages LIMIT 1;"));
+    Assert.Throws<SqliteException>(() => database.Execute($"INSERT INTO user_images VALUES ('{session:D}', 'gif', 'source', 'file', 'image/gif', 42, 1, 1);"));
+    database.Execute("PRAGMA foreign_keys = ON; DELETE FROM execution_messages WHERE ordinal IN (SELECT message_ordinal FROM markdown_images);");
+    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM markdown_images;")); // raw-sql: message deletion cascades to every image
   }
 
   [Fact]

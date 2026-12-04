@@ -96,6 +96,7 @@ internal sealed class MarkdownImageStorage(Database database, string directory) 
       SKEncodedImageFormat.Png => "image/png",
       SKEncodedImageFormat.Jpeg => "image/jpeg",
       SKEncodedImageFormat.Webp => "image/webp",
+      SKEncodedImageFormat.Gif => "image/gif",
       _ => null
     };
     return mime is null ? null : (new DataContent(bytes, mime), codec.Info.Width, codec.Info.Height);

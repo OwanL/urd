@@ -4,6 +4,7 @@ namespace Urd.Backend.Tests.Support;
 
 // Isolated SQLite file in a temp directory, with raw SQL helpers for test setup and checks.
 internal sealed class TemporaryDatabase : IDisposable {
+  internal const long CurrentSchemaVersion = 66;
   private readonly string directory;
 
   internal TemporaryDatabase(string directoryPrefix = "urd-identity-tests") {

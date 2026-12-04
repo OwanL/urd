@@ -118,7 +118,11 @@ export function TranscriptImage({
           const path = `/api/sessions/${encodeURIComponent(sessionId)}/markdown-images/${encodeURIComponent(executionId)}/${encodeURIComponent(entryId)}/${key}`;
           const address = new URL(path, window.location.origin);
           address.searchParams.set("historyRevision", String(historyRevision));
-          blob = await requestBlob(address, ["image/png", "image/jpeg", "image/webp"], signal);
+          blob = await requestBlob(
+            address,
+            ["image/png", "image/jpeg", "image/webp", "image/gif"],
+            signal,
+          );
         }
         signal.throwIfAborted();
         objectUrl = URL.createObjectURL(blob);

@@ -6,6 +6,9 @@ Core is an ASP.NET-free .NET library. The [server](server.md) composes it with S
 
 `UrdStore` owns the shared SQLite database. `DatabaseSchema` defines the current schema; schema 36 is the durable-data baseline, including development builds. Fresh/version-0 databases create current tables and indexes transactionally and start setup incomplete. Schema 36 profiles upgrade with setup complete. Every later durable schema change must bump the version and register a migration from the previous supported version. `DatabaseMigrations` applies required steps and the version change together in one startup transaction before using data. Steps must not manage transactions, change the version themselves or modify sidecar files. Failed upgrades must leave prior data recoverable; unsupported or newer versions are refused, never reset or downgraded. Verify upgrades and failure recovery with owned test profiles, not live data.
 
+Schema 66 permits GIFs in managed Markdown images. Its transactional table rebuild preserves
+image references and dimensions without reading sidecar files; user-image formats are unchanged.
+
 Schema 65 stores nullable width and height for managed Markdown images. New captures save
 the dimensions from the existing image header probe; older images remain unknown without
 reading or rewriting their files during migration.

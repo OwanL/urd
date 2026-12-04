@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 65;
+  private const int SchemaVersion = 66;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
 
@@ -124,6 +124,21 @@ internal static class DatabaseSchema {
       ) STRICT;
       CREATE INDEX user_images_file ON user_images(file_hash);
       """;
+
+  private const string MarkdownImagesTable = """
+      CREATE TABLE markdown_images (
+          message_ordinal INTEGER NOT NULL REFERENCES execution_messages(ordinal) ON DELETE CASCADE,
+          image_key TEXT NOT NULL,
+          file_hash TEXT NOT NULL,
+          media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif')),
+          byte_length INTEGER NOT NULL CHECK (byte_length > 0),
+          width INTEGER CHECK (width > 0),
+          height INTEGER CHECK (height > 0),
+          PRIMARY KEY (message_ordinal, image_key)
+      ) STRICT;
+      """;
+
+  private const string MarkdownImagesIndex = "CREATE INDEX markdown_images_file ON markdown_images(file_hash);";
 
   private const string ClosedUsageSchema = """
       CREATE TABLE closed_session_usage (
@@ -360,7 +375,17 @@ internal static class DatabaseSchema {
     [62] = [],
     [63] = [UsageRollups.Schema, UsageRollups.Backfill],
     [64] = ["ALTER TABLE markdown_images ADD COLUMN width INTEGER CHECK (width > 0);",
-        "ALTER TABLE markdown_images ADD COLUMN height INTEGER CHECK (height > 0);"]
+        "ALTER TABLE markdown_images ADD COLUMN height INTEGER CHECK (height > 0);"],
+    [65] = [
+      "ALTER TABLE markdown_images RENAME TO legacy_markdown_images;",
+      MarkdownImagesTable,
+      """
+      INSERT INTO markdown_images (message_ordinal, image_key, file_hash, media_type, byte_length, width, height)
+      SELECT message_ordinal, image_key, file_hash, media_type, byte_length, width, height FROM legacy_markdown_images;
+      DROP TABLE legacy_markdown_images;
+      """,
+      MarkdownImagesIndex
+    ]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -617,17 +642,8 @@ internal static class DatabaseSchema {
               OR (role = 4 AND input_id IS NULL AND request_id IS NULL
                       AND call_id IS NULL AND tool_name IS NULL AND end_chunk_index IS NULL))
       ) STRICT;
-      CREATE TABLE markdown_images (
-          message_ordinal INTEGER NOT NULL REFERENCES execution_messages(ordinal) ON DELETE CASCADE,
-          image_key TEXT NOT NULL,
-          file_hash TEXT NOT NULL,
-          media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg', 'image/webp')),
-          byte_length INTEGER NOT NULL CHECK (byte_length > 0),
-          width INTEGER CHECK (width > 0),
-          height INTEGER CHECK (height > 0),
-          PRIMARY KEY (message_ordinal, image_key)
-      ) STRICT;
-      CREATE INDEX markdown_images_file ON markdown_images(file_hash);
+      {{MarkdownImagesTable}}
+      {{MarkdownImagesIndex}}
       CREATE TABLE transcript_position_totals (
           session_id TEXT NOT NULL REFERENCES sessions(session_id),
           history_revision INTEGER NOT NULL CHECK (history_revision >= 0),

@@ -1,3 +1,7 @@
+.message-user .transcript-markdown > :last-child {
+  margin-bottom: 0;
+}
+
 .transcript-markdown [data-continues-before="true"] {
   margin-top: 0;
 }

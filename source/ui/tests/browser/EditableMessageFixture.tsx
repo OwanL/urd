@@ -2,17 +2,19 @@ import { render } from "preact";
 import { useState } from "preact/hooks";
 import "../../base.css";
 import { newChat } from "../../chat/ChatState.ts";
-import {
-  EditableMessage,
-  MessageEditingContext,
-} from "../../chat/message-editing/EditableMessage.tsx";
+import { MessageEditingContext } from "../../chat/message-editing/EditableMessage.tsx";
 import { MessageEditing } from "../../chat/message-editing/MessageEditing.ts";
+import { BlockContent } from "../../chat/transcript/BlockContent.tsx";
 import "../../chat/transcript/transcript.css";
+import { ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
 import { useImageUploads } from "../../chat/user-images/useImageUploads.ts";
 import { SessionClient } from "../../sessions/SessionClient.ts";
 
 const entry = { executionId: "run", entryId: "message", kind: "user", historyRevision: 1 } as const;
 const client = new SessionClient(new URL(location.href));
+const viewport = new ViewportActivity();
+const text = "Example prompt";
+const source = { start: 0, end: text.length };
 
 function Fixture() {
   const [chat, setChat] = useState(() => newChat(null));
@@ -42,11 +44,41 @@ function Fixture() {
           canEdit: true,
         }}
       >
-        <EditableMessage entry={entry}>
-          <div class="message message-user" style={{ marginBottom: 0 }}>
-            Example prompt
-          </div>
-        </EditableMessage>
+        <BlockContent
+          client={client}
+          sessionId="chat"
+          viewport={viewport}
+          first
+          last
+          editable
+          row={{
+            entryOrder: 0,
+            entry: { entry, text: null, tool: null, createdAt: null },
+            toolLabel: null,
+            child: null,
+            fold: null,
+            managedImages: [],
+          }}
+          block={{
+            id: entry.entryId,
+            entryOrder: 0,
+            contentStamp: entry.entryId,
+            kind: "markdown",
+            markdown: {
+              id: entry.entryId,
+              representationVersion: 1,
+              identity: { entryId: entry.entryId, messageId: entry.entryId, entryOrder: 0 },
+              order: 0,
+              kind: "markdown",
+              source,
+              contentStamp: entry.entryId,
+              geometry: { textUtf8Bytes: text.length, lineBreaks: 0 },
+              contexts: [{ kind: "paragraph", sourceStart: 0 }],
+              text: [{ context: 1, kind: "text", text, source }],
+              values: [],
+            },
+          }}
+        />
       </MessageEditingContext.Provider>
     </div>
   );

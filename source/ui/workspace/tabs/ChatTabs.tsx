@@ -14,7 +14,7 @@ import { SubagentMenu, useSubagentMenu } from "./SubagentMenu.tsx";
 import { TabContextMenu } from "./TabContextMenu.tsx";
 import { moveTab } from "./TabOrder.ts";
 import { useTabDrag } from "./useTabDrag.ts";
-import { WorkingSessionsMenu } from "./WorkingSessionsMenu.tsx";
+import { WorkingSessionsMenu, type WorkingSessionsMode } from "./WorkingSessionsMenu.tsx";
 import "./chat-tabs.css";
 
 interface ChatTab {
@@ -85,7 +85,7 @@ export function ChatTabs({
   onOpenSubagent,
 }: ChatTabsProps) {
   const workingToggle = useRef<HTMLButtonElement>(null);
-  const [workingOpen, setWorkingOpen] = useState(false);
+  const [workingMenu, setWorkingMenu] = useState<WorkingSessionsMode>(null);
   const [announcement, setAnnouncement] = useState("");
   const [context, setContext] = useState<{
     id: string;
@@ -117,8 +117,8 @@ export function ChatTabs({
   const menuUnavailable = !!target && !isBusySessionStatus(menuTab?.status);
   const contextTab = context && tabs.find((tab) => tab.id === context.id);
   useLayoutEffect(() => {
-    if (dragging || menuUnavailable || workingOpen) closeMenu();
-  }, [dragging, menuUnavailable, workingOpen, closeMenu]);
+    if (dragging || menuUnavailable || workingMenu) closeMenu();
+  }, [dragging, menuUnavailable, workingMenu, closeMenu]);
   useLayoutEffect(() => {
     if (context && (dragging || !contextTab || !context.anchor.current?.isConnected))
       setContext(null);
@@ -288,7 +288,7 @@ export function ChatTabs({
           .filter(Boolean)
           .join(", ");
         const hoverAgents =
-          canShowAgents && !dragging && !context && !workingOpen
+          canShowAgents && !dragging && !context && !workingMenu
             ? (event: PointerEvent) => {
                 const tab = (event.currentTarget as Element)
                   .closest(".chat-tab")
@@ -481,8 +481,9 @@ export function ChatTabs({
         anchor={workingToggle}
         tabs={workingTabs}
         metricsStore={metricsStore}
-        open={workingOpen}
-        setOpen={setWorkingOpen}
+        mode={workingMenu}
+        setMode={setWorkingMenu}
+        canHover={!dragging && !context}
         onOpen={(id) => {
           onOpen(id);
           focusTab(id);

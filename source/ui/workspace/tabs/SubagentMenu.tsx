@@ -1,5 +1,5 @@
 import type { RefObject } from "preact";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
 import { modelDisplayName, uniqueModelNames } from "../../chat/prepass/PrepassPresentation.ts";
 import {
@@ -11,6 +11,7 @@ import type { ModelOption } from "../../providers/models/ModelOptions.ts";
 import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
 import { Popover } from "../../controls/Popover.tsx";
 import { subagentPaths } from "./SubagentPaths.ts";
+import { useTabMenuHover } from "./useTabMenuHover.ts";
 import "./subagent-menu.css";
 
 const maxVisibleBranches = 6;
@@ -23,8 +24,7 @@ interface MenuTarget {
 
 export function useSubagentMenu() {
   const [target, setTarget] = useState<MenuTarget | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const stay = useCallback(() => clearTimeout(timer.current), []);
+  const { cancel: stay, enter, leave } = useTabMenuHover();
   const close = useCallback(() => {
     stay();
     setTarget(null);
@@ -35,24 +35,20 @@ export function useSubagentMenu() {
       if (document.hidden) close();
     };
     document.addEventListener("visibilitychange", visibilityChanged);
-    return () => {
-      document.removeEventListener("visibilitychange", visibilityChanged);
-      stay();
-    };
-  }, [close, stay]);
+    return () => document.removeEventListener("visibilitychange", visibilityChanged);
+  }, [close]);
 
   return {
     target,
     stay,
     close,
     hover(rootId: string, anchor: HTMLButtonElement, event: PointerEvent) {
-      if (target?.explicit || event.pointerType === "touch" || event.buttons || document.hidden)
-        return;
-      stay();
-      if (target?.rootId === rootId) return;
-      timer.current = setTimeout(
-        () => setTarget({ rootId, anchor: { current: anchor }, explicit: false }),
-        150,
+      if (target?.explicit) return;
+      enter(
+        event,
+        target?.rootId === rootId
+          ? undefined
+          : () => setTarget({ rootId, anchor: { current: anchor }, explicit: false }),
       );
     },
     open(rootId: string, anchor: HTMLButtonElement) {
@@ -64,9 +60,7 @@ export function useSubagentMenu() {
       });
     },
     leave() {
-      if (target?.explicit) return;
-      stay();
-      if (target) timer.current = setTimeout(close, 250);
+      if (!target?.explicit) leave(target ? close : undefined);
     },
   };
 }

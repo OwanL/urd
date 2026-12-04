@@ -9,6 +9,7 @@ import {
   useState,
 } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
+import { isOptionNavigationKey, nextOptionIndex } from "../../controls/OptionNavigation.ts";
 import { Popover, scrollOptionIntoView } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { PreferencesContext } from "../../preferences/usePreferences.ts";
@@ -352,27 +353,10 @@ export function ModelPicker({
       if (activeModel) choose(activeModel.key);
       return;
     }
-    if (event.key === "Home" || event.key === "End") {
-      event.preventDefault();
-      const next = event.key === "Home" ? options[0] : options.at(-1);
-      if (next) {
-        setActiveKey(next.key);
-        const row = rows.current.get(next.key);
-        if (row) reveal(next, row);
-      }
-      return;
-    }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (!isOptionNavigationKey(event.key)) return;
     event.preventDefault();
-    if (!options.length) return;
-    const direction = event.key === "ArrowDown" ? 1 : -1;
-    const next =
-      activeIndex < 0
-        ? direction > 0
-          ? 0
-          : options.length - 1
-        : (activeIndex + direction + options.length) % options.length;
-    const model = options[next]!;
+    const model = options[nextOptionIndex(event.key, activeIndex, options.length)];
+    if (!model) return;
     setActiveKey(model.key);
     const row = rows.current.get(model.key);
     if (row) reveal(model, row);

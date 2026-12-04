@@ -206,7 +206,14 @@ void test("Copilot chat and bucket pickers show only sendable efforts without re
   await effort.click();
   const options = page.getByRole("listbox", { name: "Reasoning effort" }).getByRole("option");
   assert.deepEqual(await options.allTextContents(), ["None", "Medium", "Extra high"]);
-  await options.getByText("Medium", { exact: true }).click();
+  const focusedEffort = () => options.and(page.locator(":focus")).textContent();
+  assert.equal(await focusedEffort(), "None");
+  await page.keyboard.press("ArrowUp");
+  assert.equal(await focusedEffort(), "Extra high");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focusedEffort(), "Medium");
+  await page.keyboard.press("Enter");
   await chooseModel("Chat Second");
   assert.equal((await stored()).chats[sessionId]?.selection?.reasoningEffort, "medium");
   await chooseModel("Responses Third");

@@ -522,6 +522,13 @@ void test(
     assert.match(await dialog.innerText(), /\$2\.34/);
     assert.deepEqual(dropdownReads, []);
     await page.unroute(isDropdownRead);
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowUp");
+    assert.equal(
+      await dialog.getByRole("button", { name: /Chat 4/ }).evaluate((row) => row.matches(":focus")),
+      true,
+    );
+    await page.keyboard.press("Home");
     await page.keyboard.press("ArrowDown");
     assert.equal(
       await dialog

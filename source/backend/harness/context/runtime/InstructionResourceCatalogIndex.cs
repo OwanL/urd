@@ -33,6 +33,7 @@ internal sealed class InstructionResourceCatalogIndex : IDisposable {
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        // Retain scanned_roots for compatibility with v3 catalogs; discovery no longer writes it.
         command.CommandText = """
           CREATE TABLE resource_paths(path TEXT PRIMARY KEY COLLATE path_identity) WITHOUT ROWID;
           CREATE TABLE scanned_roots(path TEXT PRIMARY KEY COLLATE path_identity) WITHOUT ROWID;
@@ -76,8 +77,8 @@ internal sealed class InstructionResourceCatalogIndex : IDisposable {
 
   internal string[] Read(string directory) => ReadDescendants(directory, transaction: null);
 
-  internal void Apply(string? scannedRoot, IReadOnlyList<InstructionResourcePathUpdate> updates) {
-    if (updates.Count == 0 && scannedRoot is null)
+  internal void Apply(IReadOnlyList<InstructionResourcePathUpdate> updates) {
+    if (updates.Count == 0)
       return;
 
     using var transaction = connection.BeginTransaction();
@@ -113,17 +114,6 @@ internal sealed class InstructionResourceCatalogIndex : IDisposable {
       }
     }
 
-    if (scannedRoot is not null) {
-      using var mark = connection.CreateCommand();
-      mark.Transaction = transaction;
-      mark.CommandText = """
-        DELETE FROM scanned_roots WHERE path >= $start AND path < $end;
-        INSERT INTO scanned_roots(path) VALUES ($path) ON CONFLICT(path) DO NOTHING;
-        """;
-      BindDescendantRange(mark, scannedRoot);
-      mark.Parameters.AddWithValue("$path", scannedRoot);
-      mark.ExecuteNonQuery();
-    }
     transaction.Commit();
   }
 

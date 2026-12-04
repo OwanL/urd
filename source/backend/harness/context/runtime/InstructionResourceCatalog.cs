@@ -186,14 +186,13 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
             continue;
           }
           if (root.Pending.Count == 0) {
-            var storage = Index();
             if (baseline is not null) {
               // A narrower root may have completed while this scan was running. Retire its
               // writer before publishing the overlapping snapshot.
               RetireDescendants(root.Path);
-              storage.Apply(root.Path, [new(root.Path, baseline)]);
+              Index().Apply([new(root.Path, baseline)]);
             }
-            RefreshTracked(root, storage.Read(root.Path));
+            // Tracking already reflects the reconciled baseline or the last committed delta.
             root.Ready = true;
             root.Work = null;
             return;
@@ -223,7 +222,7 @@ internal sealed class InstructionResourceCatalog : IAsyncDisposable {
           }
           if (baseline is null) {
             var storage = Index();
-            storage.Apply(null, updates);
+            storage.Apply(updates);
             RefreshTracked(root, storage.Read(root.Path));
           } else {
             foreach (var update in updates) {

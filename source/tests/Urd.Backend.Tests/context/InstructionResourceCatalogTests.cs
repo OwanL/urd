@@ -112,6 +112,10 @@ public sealed class InstructionResourceCatalogTests : IDisposable {
     Assert.Equal([replacement], (await broad.WaitAsync(deadline)).Paths);
     Assert.Equal([replacement],
         (await catalog.FindPathsAsync(area, CancellationToken.None).WaitAsync(deadline)).Paths);
+
+    Directory.Delete(area, recursive: true);
+    broadChanged(area, null);
+    Assert.Empty((await SettledAsync(catalog, Project)).Paths);
   }
 
   [Fact]
@@ -327,25 +331,32 @@ public sealed class InstructionResourceCatalogTests : IDisposable {
   public async Task IrrelevantNotificationsDoNotOverflowCoverageAndMissingTrackedDirectoriesAreRemoved() {
     string tracked = Write("area/AGENTS.md");
     string area = Path.GetDirectoryName(tracked)!;
-    int scans = 0;
+    int fullScans = 0;
     var watch = new ManualWatch();
     await using var catalog = new InstructionResourceCatalog(Database, (directory, _, _) => {
-      Interlocked.Increment(ref scans);
+      if (directory == Project)
+        Interlocked.Increment(ref fullScans);
       return Task.FromResult(Fresh(directory));
     }, watch.Open);
     Assert.Equal([tracked], (await catalog.FindPathsAsync(Project, CancellationToken.None).WaitAsync(deadline)).Paths);
 
     for (int i = 0; i < 5000; i++)
       watch.Changed(Path.Combine(Project, $"unrelated-{i}.tmp"));
-    Assert.Equal([tracked], (await MatchesIndexAsync(catalog, [tracked])).Paths);
-    Assert.Equal(1, scans);
+    Assert.Equal([tracked], (await SettledAsync(catalog, Project)).Paths);
+    Assert.Equal(1, fullScans);
 
     Directory.Delete(area, recursive: true);
     watch.Changed(area);
     Assert.Empty((await MatchesIndexAsync(catalog, [])).Paths);
     string added = Write("new/sub/SKILL.md");
-    watch.Changed(Path.Combine(Project, "new"));
+    string newArea = Path.Combine(Project, "new");
+    watch.Changed(newArea);
     Assert.Equal([added], (await MatchesIndexAsync(catalog, [added])).Paths);
+
+    Directory.Delete(newArea, recursive: true);
+    watch.Changed(newArea);
+    Assert.Empty((await SettledAsync(catalog, Project)).Paths);
+    Assert.Equal(1, fullScans);
   }
 
   [Fact]
@@ -412,7 +423,9 @@ public sealed class InstructionResourceCatalogTests : IDisposable {
     Assert.Equal([initial], (await SettledAsync(catalog, Project)).Paths);
 
     await File.WriteAllTextAsync(ignore, "/output/\n");
-    Assert.Empty((await MatchesIndexAsync(catalog, [])).Paths);
+    InstructionResourceCatalogResult empty = await MatchesIndexAsync(catalog, []);
+    Assert.Empty(empty.Paths);
+    Assert.Equal(InstructionResourceIndexPhase.Complete, empty.State.Phase);
     await File.WriteAllTextAsync(ignore, "# Nothing ignored\n");
     Assert.Equal([initial], (await MatchesIndexAsync(catalog, [initial])).Paths);
   }

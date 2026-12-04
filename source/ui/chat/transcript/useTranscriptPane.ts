@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from "preact/hooks";
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import type {
+  TranscriptAnchor,
   TranscriptPosition,
   TranscriptTarget,
   TranscriptWindow,
@@ -63,6 +64,11 @@ export function useTranscriptPane(
       [sync, session],
     ),
     onSeek: useCallback((target: TranscriptTarget) => sync.seek(session, target), [sync, session]),
+    onLoadAdjacent: useCallback(
+      (window: TranscriptWindow, anchor: TranscriptAnchor, mountedBlocks: number) =>
+        sync.loadAdjacent(session, window, anchor, mountedBlocks),
+      [sync, session],
+    ),
     onToggleFold: useCallback(
       (entry: TranscriptEntryRef, offset: number, reading?: TranscriptPosition) =>
         sync.toggleFold(session, entry, offset, reading),

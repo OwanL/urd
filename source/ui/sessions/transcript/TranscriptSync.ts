@@ -16,6 +16,7 @@ import {
 import { markTranscript, measureTranscriptTiming } from "./TranscriptTiming.ts";
 import { maximumReusedBlocks, maximumViewportBlocks } from "./TranscriptProtocol.ts";
 import type {
+  TranscriptAnchor,
   TranscriptBlock,
   TranscriptCoverageRequest,
   TranscriptCursor,
@@ -28,7 +29,13 @@ import type {
   TranscriptClear,
   TranscriptWatch,
 } from "./TranscriptProtocol.ts";
-import { coversTarget, sameEpoch, samePosition, sameTarget } from "./TranscriptBoardCoverage.ts";
+import {
+  coversAnchor,
+  coversTarget,
+  sameEpoch,
+  samePosition,
+  sameTarget,
+} from "./TranscriptBoardCoverage.ts";
 export interface TranscriptPublication {
   readonly cursor: TranscriptCursor;
   readonly window: TranscriptWindow | null;
@@ -85,10 +92,12 @@ interface CachedChat {
   reading: TranscriptPosition;
 }
 
-interface CoverageRepair {
+interface CoveragePlan {
   readonly size: TranscriptCoverageRequest;
-  readonly target: TranscriptTarget;
-  readonly placement: TranscriptPosition;
+  readonly repair?: {
+    readonly target: TranscriptTarget;
+    readonly placement: TranscriptPosition;
+  };
 }
 
 export interface TranscriptUnderfill {
@@ -107,7 +116,7 @@ type Register = (
 interface Watch {
   readonly request: TranscriptWatch;
   readonly explicit: boolean;
-  readonly coverage: CoverageRepair | undefined;
+  readonly coverage: CoveragePlan | undefined;
   readonly frames: TranscriptFrames;
   pins: ReadonlyMap<string, TranscriptBlock> | null;
   rejectedLayout: boolean;
@@ -285,6 +294,32 @@ export class TranscriptSync {
     else this.deferred = target;
   }
 
+  loadAdjacent(
+    session: string,
+    displayed: TranscriptWindow,
+    anchor: TranscriptAnchor,
+    mountedBlocks: number,
+  ): void {
+    const watch = this.watch;
+    if (
+      watch?.request.session !== session ||
+      watch.failed ||
+      this.read(session).ready?.window !== displayed
+    )
+      return;
+    if (this.isPending(watch) && (watch.explicit || watch.coverage)) return;
+    if (watch.coverage && !watch.coverage.repair && sameTarget(watch.request.target, anchor))
+      return;
+    // Reserve earlier blocks without taking space from the normal forward window.
+    const beforeBlocks = Math.min(
+      Math.floor(maximumViewportBlocks / 3),
+      Math.max(8, mountedBlocks),
+    );
+    this.open(anchor, false, 0, false, {
+      size: { maximumBlocks: Math.max(48, beforeBlocks * 3), beforeBlocks },
+    });
+  }
+
   toggleFold(
     session: string,
     entry: TranscriptEntryRef,
@@ -359,14 +394,14 @@ export class TranscriptSync {
     if (commanded || followChanged || !chat) this.publish(session, { ...view, position });
     const watch = this.watch;
     if (!rewatch || !watch || watch.failed || session !== this.session) return;
-    if (this.isPending(watch)) {
-      if (view.ready && watch.coverage && !watch.explicit) {
-        const reading = this.readingTarget(session);
-        if (!sameTarget(watch.request.target, reading)) this.open(reading, false);
-      }
-      return;
+    const pending = this.isPending(watch);
+    if (pending && watch.explicit) return;
+    if (followChanged || (pending && view.ready && watch.coverage?.repair)) {
+      const reading = this.readingTarget(session);
+      if (!sameTarget(watch.request.target, reading)) this.open(reading, false);
+    } else if (view.staging?.window) {
+      this.recenterAdjacent(watch, view.staging.window);
     }
-    if (followChanged) this.open(this.readingTarget(session), false);
   }
 
   flushPosition(): void {
@@ -450,8 +485,7 @@ export class TranscriptSync {
     }
     this.open(target, watch.explicit && !view.current, 0, false, {
       size: { maximumBlocks, beforeBlocks },
-      target: offer.target,
-      placement,
+      repair: { target: offer.target, placement },
     });
   }
 
@@ -632,9 +666,9 @@ export class TranscriptSync {
           : !frame.snapshot && prior
             ? prior.snapshotNotice
             : `${frame.epoch}:${frame.sequence}`,
-      target: watch.coverage?.target ?? target,
-      ...(watch.coverage && watch.explicit && !view.current
-        ? { placement: watch.coverage.placement }
+      target: watch.coverage?.repair?.target ?? target,
+      ...(watch.coverage?.repair && watch.explicit && !view.current
+        ? { placement: watch.coverage.repair.placement }
         : {}),
       bytes: window ? Math.max(confirmed?.bytes ?? 0, bytes) : (prior?.bytes ?? 0),
     };
@@ -648,6 +682,7 @@ export class TranscriptSync {
     const next = watch.received;
     if (!next || view.staging) return;
     if (next.window !== view.ready?.window && next.window) {
+      if (this.recenterAdjacent(watch, next.window)) return;
       this.publish(session, { ...view, staging: next, projection: null, error: null });
     } else if (next !== view.ready) {
       watch.repairs = 0;
@@ -660,6 +695,22 @@ export class TranscriptSync {
         error: null,
       });
     }
+  }
+
+  // An overlapping read extends the current view; it must not restore an old scroll position.
+  private recenterAdjacent(watch: Watch, window: TranscriptWindow): boolean {
+    const { coverage, request } = watch;
+    if (!coverage || coverage.repair) return false;
+    const reading = this.readingTarget(request.session);
+    if (
+      reading.kind !== "anchor" ||
+      reading.entry.historyRevision !== window.state.historyRevision ||
+      sameTarget(request.target, reading) ||
+      coversAnchor(reading, window)
+    )
+      return false;
+    this.open(reading, false, 0, false, coverage);
+    return true;
   }
 
   private admit(watch: Watch, extra: number, nextWindow: TranscriptWindow | null = null): void {
@@ -704,7 +755,7 @@ export class TranscriptSync {
   private pendingExplicitTarget(): TranscriptTarget | null {
     const watch = this.watch;
     return watch?.explicit && this.isPending(watch)
-      ? (watch.coverage?.target ?? watch.request.target)
+      ? (watch.coverage?.repair?.target ?? watch.request.target)
       : this.deferred;
   }
 
@@ -802,7 +853,7 @@ export class TranscriptSync {
     explicit: boolean,
     repairs = 0,
     retry = false,
-    coverage?: CoverageRepair,
+    coverage?: CoveragePlan,
   ): void {
     const { session, stream } = this;
     if (!session || !stream || !this.registered) return;

@@ -998,9 +998,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   }
 
   const shown = committed?.segment.window;
-  const jump = Boolean(
-    interactive && shown && (props.seekingLatest || !followsLatest || shown.hasAfter),
-  );
+  const seekingLatest = props.seekingLatest || readPendingSeek?.()?.kind === "tail";
+  const jump = Boolean(interactive && shown && (seekingLatest || !followsLatest || shown.hasAfter));
   const touchTop = useRef<number | null>(null);
 
   function renderSurface(surface: Surface, pending: boolean) {

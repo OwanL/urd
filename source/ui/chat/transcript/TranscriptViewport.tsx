@@ -70,7 +70,7 @@ export interface TranscriptViewportProps {
   // A prepared pane must be laid out at its final width even while inactive.
   active: boolean;
   seekingLatest?: boolean | undefined;
-  failedSeek?: boolean;
+  readPendingSeek?: () => TranscriptTarget | null;
   beforeNavigate?: (() => boolean) | undefined;
   onPositionChange: (position: TranscriptPosition) => void;
   onSeek: (target: TranscriptTarget) => void;
@@ -117,6 +117,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     target,
     position,
     readPosition,
+    readPendingSeek,
     placement,
     active,
     client,
@@ -187,7 +188,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const placed = useRef<Surface | null>(null);
   const [pinnedWork, setPinnedWork] = useState<TranscriptItem | null>(null);
   const workFocus = useRef<string | null>(null);
-  const [seekingTail, setSeekingTail] = useState(false);
   const programmatic = useRef<number | null>(null);
   const lastTop = useRef(0);
   const portOrigin = useRef<{ key: number; top: number } | null>(null);
@@ -197,8 +197,13 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const frame = useRef(0);
   const cancelOverscan = useRef<(() => void) | null>(null);
   const markedStage = useRef(0);
-  const seekIntent = useRef<TranscriptTarget | null>(null);
-  const seekCoordinate = useRef<number | null>(null);
+  const nativeSeek = useRef<{ target: TranscriptTarget; top: number } | null>(null);
+  const nativeSeekTop = useCallback(() => {
+    const request = nativeSeek.current;
+    if (request && sameTarget(readPendingSeek?.() ?? null, request.target)) return request.top;
+    nativeSeek.current = null;
+    return null;
+  }, [readPendingSeek]);
   const restoreFocus = useRef<FocusPoint | null>(null);
   // A seek can supersede a measured candidate before its promotion renders.
   const committed =
@@ -219,19 +224,11 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     };
   }, []);
 
-  useLayoutEffect(() => {
-    if (!props.failedSeek) return;
-    seekIntent.current = null;
-    seekCoordinate.current = null;
-    setSeekingTail(false);
-  }, [props.failedSeek]);
-
   const seekNative = useCallback(
     (top: number, limit: number) => {
       const next =
         top >= limit - 1 ? latest : ({ kind: "fraction", fraction: top / limit } as const);
-      seekIntent.current = next;
-      seekCoordinate.current = top;
+      nativeSeek.current = { target: next, top };
       onSeek(next);
     },
     [onSeek],
@@ -247,7 +244,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     const preferCanonical =
       !placement &&
       target?.kind === "fraction" &&
-      (!sameTarget(committed?.target ?? null, target) || sameTarget(seekIntent.current, target));
+      (!sameTarget(committed?.target ?? null, target) ||
+        sameTarget(readPendingSeek?.() ?? null, target));
     const destination = destinationFor(
       segment.items,
       segment.window,
@@ -291,6 +289,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     staging,
     target,
     placement,
+    readPendingSeek,
     visible,
     validateViewport,
     tailDraftsChanged,
@@ -447,8 +446,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           return;
         }
       }
-      const requested = seekCoordinate.current;
-      if (requested !== null && sameTarget(seekIntent.current, staging.target)) {
+      const requested = nativeSeekTop();
+      if (requested !== null && sameTarget(readPendingSeek?.() ?? null, staging.target)) {
         const top = scroll.scrollTop;
         const limit = scroll.scrollHeight - viewportHeight;
         if (limit > 0 && Math.abs(top - requested) > viewportHeight) {
@@ -489,6 +488,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     active,
     stagedDrafts,
     seekNative,
+    nativeSeekTop,
+    readPendingSeek,
   ]);
 
   const followsLatest = reading.current.followsLatest;
@@ -536,8 +537,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       const total = window.state.totalWeight;
       const prior = geometry.current;
       const dragging = scrollbarPointer.current !== null;
-      const jumpingToTail =
-        fallback?.tail && props.seekingLatest && seekCoordinate.current === null;
+      const pendingSeek = readPendingSeek?.() ?? null;
+      const nativeTop = nativeSeekTop();
+      const jumpingToTail = fallback?.tail && props.seekingLatest && nativeTop === null;
       const moving = dragging || (!jumpingToTail && performance.now() <= motion.current.through);
       if (!moving) alignAfterMotion.current = false;
       const sameScale = prior && prior.width === width && prior.totalWeight === total;
@@ -573,7 +575,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       const shift =
         !following &&
         previousPort &&
-        (previousPort.key === surface.key || (active && keptReading && !seekIntent.current))
+        (previousPort.key === surface.key || (active && keptReading && !pendingSeek))
           ? previousPort.top - portTop
           : 0;
       if (
@@ -611,8 +613,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
           ? surface.target.fraction
           : scrollFraction(window, items[index], anchor);
       const oldTop = node.scrollTop;
-      const sought = fallback && sameTarget(seekIntent.current, surface.target);
-      const requestedCoordinate = sought ? seekCoordinate.current : null;
+      const sought = fallback && sameTarget(pendingSeek, surface.target);
+      const requestedCoordinate = sought ? nativeTop : null;
       const native = following
         ? limit
         : requestedCoordinate !== null
@@ -646,7 +648,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       // A banner can move the port itself. Keep the reading point still on screen.
       if (active && shift) report({ ...reading.current, viewportOffset: offset });
     },
-    [active, programScroll, props.seekingLatest, report],
+    [active, nativeSeekTop, programScroll, props.seekingLatest, readPendingSeek, report],
   );
 
   useLayoutEffect(() => {
@@ -660,17 +662,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     appliedSurface.current = committed;
     align(scroll, committed, pending ? committed.destination : undefined);
     if (!pending) return;
-    if (sameTarget(seekIntent.current, committed.target)) {
-      seekIntent.current = null;
-      seekCoordinate.current = null;
-    }
     const focus = restoreFocus.current;
     restoreFocus.current = null;
     if (focus && active) restoreSurfaceFocus(scroll, committed.viewport.node, focus);
     // Publish the measured window before reporting new reading intent.
     if (!accepted) onApplied(committed.segment.window);
     if (committed.destination.tail && coversTail(committed)) {
-      setSeekingTail(false);
       if (active && !reading.current.followsLatest) report(followLatest);
     } else if (active) {
       const saved = remember(scroll, committed);
@@ -720,13 +717,13 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   useEffect(() => {
     if (!scroll || !committed || !interactive) return;
     const settle = () => {
-      if (scrollbarPointer.current !== null || seekIntent.current) return;
+      if (scrollbarPointer.current !== null || readPendingSeek?.()) return;
       motion.current = { direction: null, through: 0 };
       if (alignAfterMotion.current) align(scroll, committed);
     };
     scroll.addEventListener("scrollend", settle);
     return () => scroll.removeEventListener("scrollend", settle);
-  }, [scroll, committed, interactive, align]);
+  }, [scroll, committed, interactive, align, readPendingSeek]);
 
   const requestNeighbor = useCallback(
     (surface: Surface, direction: Direction, node: HTMLDivElement) => {
@@ -758,7 +755,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       const limit = Math.max(0, placement.height - placement.viewport);
       const hasBefore = current.window.hasBefore || range.start > 0;
       const hasAfter = current.window.hasAfter || range.end < current.items.length;
-      if (intended && !staging && !seekIntent.current && limit > 0) {
+      const seeking = Boolean(readPendingSeek?.());
+      if (intended && !staging && !seeking && limit > 0) {
         const before =
           intended === "before" &&
           hasBefore &&
@@ -796,7 +794,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       if (!direction) return;
       const next = growBlocks(current.items, range, direction, initialWorkBudget);
       if (next.start === range.start && next.end === range.end) {
-        if (!staging && !seekIntent.current) {
+        if (!staging && !seeking) {
           if (intended) requestNeighbor(surface, direction, node);
           else if (coverageDirection && current.window === appliedWindow) {
             const destination = destinationFor(
@@ -836,7 +834,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         reading.current = remember(node, surface) ?? reading.current;
       setSurface((shown) => (shown === surface ? { ...surface, range: trim } : shown));
     },
-    [appliedWindow, onIncomplete, seekNative, requestNeighbor, staging],
+    [appliedWindow, onIncomplete, readPendingSeek, seekNative, requestNeighbor, staging],
   );
 
   const scheduleGrowth = useCallback(
@@ -963,7 +961,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     // unowned scroll changes, but never save the stale view of a distant seek.
     if (
       !placement ||
-      seekCoordinate.current === null ||
+      nativeSeekTop() === null ||
       (top >= placement.nativeStart && top <= placement.nativeEnd)
     ) {
       const nearLatest = coversTail(surface) && node.scrollHeight - top - node.clientHeight <= 24;
@@ -979,9 +977,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   function seekLatest() {
     if (props.beforeNavigate?.() === false) return;
     motion.current = { direction: null, through: 0 };
-    setSeekingTail(true);
-    seekIntent.current = latest;
-    seekCoordinate.current = null;
+    nativeSeek.current = null;
     onSeek(latest);
     report(followLatest);
   }
@@ -990,8 +986,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (fraction >= 1) return seekLatest();
     if (props.beforeNavigate?.() === false) return;
     const next = { kind: "fraction", fraction } as const;
-    seekIntent.current = next;
-    seekCoordinate.current = null;
+    nativeSeek.current = null;
     motion.current = { direction: null, through: 0 };
     // Register the explicit seek before saving the old position: leaving follow mode
     // may otherwise start a redundant watch around the old tail.
@@ -1004,9 +999,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
   const shown = committed?.segment.window;
   const jump = Boolean(
-    interactive &&
-    shown &&
-    (props.seekingLatest || seekingTail || !followsLatest || shown.hasAfter),
+    interactive && shown && (props.seekingLatest || !followsLatest || shown.hasAfter),
   );
   const touchTop = useRef<number | null>(null);
 

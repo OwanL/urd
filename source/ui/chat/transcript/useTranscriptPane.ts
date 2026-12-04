@@ -44,7 +44,7 @@ export function useTranscriptPane(
     incoming,
     appliedWindow,
     placement: view.staging?.placement,
-    failedSeek: Boolean(view.error),
+    readPendingSeek: useCallback(() => sync.pendingSeekTarget(session), [sync, session]),
     onApplied: useCallback(
       (window: TranscriptWindow) => {
         measured.current.add(window);

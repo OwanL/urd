@@ -174,6 +174,33 @@ void test("Transcript watches supersede held posts and clear with increasing com
   }
 });
 
+void test("only the current pending navigation owns the explicit scroll destination", () => {
+  const { sync, frame, watch, apply } = fixture();
+  const home = { kind: "fraction", fraction: 0 } as const;
+  const tail = { kind: "tail" } as const;
+  try {
+    sync.select("chat", "stream", null, false, undefined, undefined, false);
+    sync.seek("chat", home);
+    assert.equal(sync.pendingSeekTarget("chat"), home, "registration can still be pending");
+    sync.select("chat", "stream");
+    const superseded = watch();
+    assert.equal(sync.pendingSeekTarget("chat"), home);
+
+    sync.toggleFold("chat", row(1).entry.entry, 32);
+    assert.equal(sync.pendingSeekTarget("chat"), null, "fold replaces the navigation watch");
+    sync.receive("transcriptSnapshot", frame(1, superseded), 100);
+    assert.equal(sync.read("chat").staging, null);
+
+    sync.seek("chat", tail);
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    assert.equal(sync.pendingSeekTarget("chat"), tail, "receipt is not yet an applied position");
+    apply("chat");
+    assert.equal(sync.pendingSeekTarget("chat"), null);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 void test("Transcript repeated fold changes supersede a pending watch of the same anchor", () => {
   const { sync, watch } = fixture();
   const entry = { entryId: "tool", executionId: "turn", kind: "tool", historyRevision: 0 } as const;
@@ -885,6 +912,33 @@ void test("underfilled seek reprojects its measured edge without replacing the v
     assert.deepEqual(sync.read("chat").staging?.placement, placement);
     apply("chat");
     assert.equal(sync.read("chat").current, true);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("a reconnect retries the destination, not the intermediate coverage anchor", () => {
+  const { sync, frame, watch } = fixture();
+  const destination = { kind: "fraction", fraction: 0.5 } as const;
+  const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
+  try {
+    sync.select("chat", "stream");
+    sync.seek("chat", destination);
+    sync.receive("transcriptSnapshot", { ...board(frame(1), body(1)), anchor }, 100);
+    const window = sync.read("chat").staging?.window;
+    assert.ok(window);
+    sync.failLayout("chat", window, {
+      direction: "before",
+      placement: { target: anchor, viewportOffset: 0, followsLatest: false },
+      extraBlocks: 4,
+      beforeBlocks: 0,
+    });
+    assert.equal(watch().target, anchor);
+    assert.equal(sync.pendingSeekTarget("chat"), destination);
+    sync.select("chat", null);
+    assert.equal(sync.pendingSeekTarget("chat"), destination);
+    sync.select("chat", "new-stream");
+    assert.equal(watch().target, destination);
   } finally {
     sync.select(null, null);
   }

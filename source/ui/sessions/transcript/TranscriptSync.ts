@@ -207,9 +207,7 @@ export class TranscriptSync {
       this.registered !== registered
     ) {
       if (switching && session) markTranscript("open");
-      const prior = this.watch;
-      if (switching) this.deferred = null;
-      else if (prior?.explicit && this.isPending(prior)) this.deferred = prior.request.target;
+      this.deferred = switching ? null : this.pendingExplicitTarget();
       // Destination registration can lag; the displayed composer still owns its commands.
       const handoff =
         switching && session !== null && displayed === this.session && connectionContinues;
@@ -268,6 +266,13 @@ export class TranscriptSync {
       if (chat) chat.view = { ...chat.view, openWork: initialView.openWork, foldGeneration: 0 };
     }
     forgetTranscriptPosition(session);
+  }
+
+  pendingSeekTarget(session: string): TranscriptTarget | null {
+    if (session !== this.session) return null;
+    const target = this.pendingExplicitTarget();
+    // Adjacent history and disclosure watches keep a source anchor, not a scrollbar destination.
+    return target?.kind === "fraction" || target?.kind === "tail" ? target : null;
   }
 
   seek(session: string, target: TranscriptTarget): void {
@@ -696,6 +701,13 @@ export class TranscriptSync {
     }
   }
 
+  private pendingExplicitTarget(): TranscriptTarget | null {
+    const watch = this.watch;
+    return watch?.explicit && this.isPending(watch)
+      ? (watch.coverage?.target ?? watch.request.target)
+      : this.deferred;
+  }
+
   private isPending(watch: Watch): boolean {
     return !watch.failed && (!watch.received || !this.read(watch.request.session).current);
   }
@@ -861,8 +873,6 @@ export class TranscriptSync {
       error: null,
       projection: null,
     });
-    if (measureTranscriptTiming)
-      markTranscript("watch-sent", { requestId: request.requestId, target: target.kind });
     this.post(stream, request, watch);
   }
 
@@ -935,16 +945,19 @@ function sameRetainedLayout(before: TranscriptWindow, next: TranscriptWindow): b
 }
 
 export function createTranscriptSync(origin: URL): TranscriptSync {
-  return new TranscriptSync(
-    (stream, watch, signal) =>
-      requestEmpty(
-        new URL(`/api/events/${encodeURIComponent(stream)}/transcript`, origin),
-        "POST",
-        watch,
-        AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      ),
-    measureTranscriptViewport,
-  );
+  return new TranscriptSync(async (stream, watch, signal) => {
+    // Let synchronous selection and navigation settle before sending the surviving command.
+    await Promise.resolve();
+    signal.throwIfAborted();
+    if (measureTranscriptTiming && "target" in watch)
+      markTranscript("watch-sent", { requestId: watch.requestId, target: watch.target.kind });
+    await requestEmpty(
+      new URL(`/api/events/${encodeURIComponent(stream)}/transcript`, origin),
+      "POST",
+      watch,
+      AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    );
+  }, measureTranscriptViewport);
 }
 
 function measureTranscriptViewport() {

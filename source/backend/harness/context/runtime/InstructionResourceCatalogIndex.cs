@@ -6,7 +6,7 @@ namespace Urd.Core.Context;
 // This is a derived cache, not part of the session store. The catalog serializes all access.
 internal sealed class InstructionResourceCatalogIndex : IDisposable {
   private const int applicationId = 0x55524449; // URDI
-  private const int version = 3; // The filename scan now includes CLAUDE.md and GEMINI.md.
+  private const int version = 4;
   private readonly SqliteConnection connection;
 
   private InstructionResourceCatalogIndex(SqliteConnection connection) => this.connection = connection;
@@ -25,7 +25,7 @@ internal sealed class InstructionResourceCatalogIndex : IDisposable {
         throw new InvalidOperationException("The instruction-resource index path belongs to another database.");
       if (owner == applicationId && (schema != version ||
           !Equals(Scalar(connection, "PRAGMA quick_check"), "ok") ||
-          (long)Scalar(connection, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('resource_paths', 'scanned_roots')") != 2)) {
+          (long)Scalar(connection, "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = 'resource_paths'") != 1)) {
         connection.Dispose();
         return Rebuild(path, names);
       }
@@ -33,12 +33,10 @@ internal sealed class InstructionResourceCatalogIndex : IDisposable {
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        // Retain scanned_roots for compatibility with v3 catalogs; discovery no longer writes it.
         command.CommandText = """
           CREATE TABLE resource_paths(path TEXT PRIMARY KEY COLLATE path_identity) WITHOUT ROWID;
-          CREATE TABLE scanned_roots(path TEXT PRIMARY KEY COLLATE path_identity) WITHOUT ROWID;
           PRAGMA application_id = 0x55524449;
-          PRAGMA user_version = 3;
+          PRAGMA user_version = 4;
           """;
         command.ExecuteNonQuery();
         transaction.Commit();

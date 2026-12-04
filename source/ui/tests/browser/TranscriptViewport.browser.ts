@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { chromium, type Page } from "playwright";
+import { chromium, type Page, type Request } from "playwright";
 import type { UserMessageReceipt } from "../../sessions/inputs/UserMessageSubmission.ts";
 import type {
   TranscriptTarget,
@@ -23,14 +23,18 @@ const tab = (page: Page, id: string) => page.locator(`#tab-${id}`);
 const jump = (page: Page) => page.getByRole("button", { name: "Jump to latest" });
 const watchPath = /\/api\/events\/[^/]+\/transcript$/;
 
+function transcriptWatch(request: Request): TranscriptWatch | null {
+  if (request.method() !== "POST" || !watchPath.test(new URL(request.url()).pathname)) return null;
+  const body = request.postDataJSON() as Partial<TranscriptWatch> | null;
+  return body?.session && body.target ? (body as TranscriptWatch) : null;
+}
+
 async function waitForWatch(page: Page, session: string, kind: TranscriptTarget["kind"]) {
   const request = await page.waitForRequest((request) => {
-    if (request.method() !== "POST" || !watchPath.test(new URL(request.url()).pathname))
-      return false;
-    const body = request.postDataJSON() as Partial<TranscriptWatch> | null;
-    return body?.session === session && body.target?.kind === kind;
+    const watch = transcriptWatch(request);
+    return watch?.session === session && watch.target.kind === kind;
   });
-  return request.postDataJSON() as TranscriptWatch;
+  return transcriptWatch(request)!;
 }
 
 async function afterPaint(page: Page) {
@@ -629,6 +633,89 @@ void test("retained return waits for current control facts", options, async (t) 
   }
 });
 
+void test(
+  "Work disclosure leaves native scrolling usable after a held seek",
+  options,
+  async (t) => {
+    const host = await startTranscriptHost(t);
+    const session = await host.create();
+    const opening = "Opening before the work disclosure";
+    const latest = "Reply after the work disclosure";
+    const history = Array.from(
+      { length: 170 },
+      (_, i) => `Earlier paragraph ${i}: ${"synthetic history ".repeat(14)}`,
+    ).join("\n\n");
+    await waitForRun(host.client, session, await host.run(session, opening, { text: history }));
+    for (let i = 0; i < 7; i++)
+      host.model.enqueue({
+        text: "",
+        toolCall: { id: `held-seek-${i}`, name: "read", arguments: { path: "missing-fixture" } },
+      });
+    await waitForRun(
+      host.client,
+      session,
+      await host.run(session, "Work prompt", { text: latest }),
+    );
+
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    for (const pending of ["none", "Home", "Jump to latest"] as const) {
+      await t.test(pending, async () => {
+        const context = await browser.newContext({
+          viewport: { width: 1000, height: 650 },
+          reducedMotion: "reduce",
+        });
+        try {
+          const page = await host.browserPage(context, session, installHeldTranscriptSnapshot);
+          await visibleTranscriptText(page, latest);
+          const port = page.getByRole("region", { name: "Conversation" });
+          const work = port.locator("[data-work-trigger]").first();
+          await work.waitFor();
+          if (pending === "Jump to latest") {
+            await port.evaluate((node) => (node.scrollTop -= 48));
+            await jump(page).waitFor();
+          }
+          let held: TranscriptWatch | undefined;
+          if (pending !== "none") {
+            const kind = pending === "Home" ? "fraction" : "tail";
+            await page.evaluate<void, typeof kind>(
+              (target) => window.transcriptSnapshotGate.arm(target),
+              kind,
+            );
+            [held] = await Promise.all([
+              waitForWatch(page, session, kind),
+              pending === "Home" ? port.press("Home") : jump(page).click(),
+            ]);
+            await waitForHeldSnapshot(page);
+          }
+
+          await work.click();
+          await port.locator('[data-transcript-kind="tool"]').first().waitFor();
+          assert.equal(await work.getAttribute("aria-expanded"), "true");
+          await afterPaint(page);
+          await port.evaluate((node) => (node.scrollTop = 0));
+          await visibleTranscriptText(page, opening);
+
+          if (held) {
+            const parts = await page.evaluate(() => {
+              window.transcriptSnapshotGate.release();
+              return window.transcriptSnapshotGate.parts;
+            });
+            await waitForParsedSnapshot(page, held.requestId, parts);
+            await afterPaint(page);
+            await visibleTranscriptText(page, opening);
+          }
+          await jump(page).click();
+          await visibleTranscriptText(page, latest);
+          await jump(page).waitFor({ state: "hidden" });
+        } finally {
+          await context.close();
+        }
+      });
+    }
+  },
+);
+
 void test("Jump to latest during handoff navigates the displayed chat", options, async (t) => {
   const host = await startTranscriptHost(t);
   const displayed = await host.create();
@@ -663,6 +750,11 @@ void test("Jump to latest during handoff navigates the displayed chat", options,
   ]);
   await waitForHeldSnapshot(page);
   assert.equal(await tab(page, displayed).getAttribute("aria-selected"), "true");
+  const displayedWatches: TranscriptTarget[] = [];
+  page.on("request", (request) => {
+    const watch = transcriptWatch(request);
+    if (watch?.session === displayed) displayedWatches.push(watch.target);
+  });
   try {
     await jump(page).click();
     await visibleTranscriptText(page, latest);
@@ -678,6 +770,7 @@ void test("Jump to latest during handoff navigates the displayed chat", options,
   assert.equal(await tab(page, displayed).getAttribute("aria-selected"), "true");
   assert.equal(await tab(page, destination).getAttribute("aria-selected"), "false");
   await visibleTranscriptText(page, latest);
+  assert.deepEqual(displayedWatches, [{ kind: "tail" }]);
 });
 
 void test(

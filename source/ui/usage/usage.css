@@ -84,7 +84,6 @@
 .usage-popover {
   --popover-max-width: 21rem;
   width: min(21rem, calc(100vw - 16px));
-  padding: 10px 12px;
 }
 
 .usage-model-popover,

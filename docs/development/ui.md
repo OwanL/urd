@@ -515,6 +515,10 @@ It uses the browser's manual top layer with entirely custom markup/styles, not O
 menus or dialogs; current browsers with the Popover API are required. Interactive
 panels focus their initial control and return focus on Escape, but outside clicks
 keep their destination. Selection controls keep their own keyboard/value semantics.
+Rich detail panels opt into the compact detail-card styles in `controls/overlays.css`.
+Share padding, typography, headings and label/value styles where they fit. Keep
+panel width, charts and interaction controls with the feature; these styles do
+not change how a panel opens or takes focus.
 
 `Tooltip` accepts formatted descriptive content and links it to the actual control
 with `aria-describedby`; interactive details belong in `Popover`. Hints appear on

@@ -64,8 +64,8 @@ export function ToolInspection({
 
   return (
     <div class="tool-inspection" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
-      <div class="tool-inspection-header">
-        <span>{active.label}</span>
+      <header class="detail-card-heading tool-inspection-header">
+        <h2 class="detail-card-title">{active.label}</h2>
         <button
           type="button"
           class="tool-overlay-action"
@@ -81,7 +81,7 @@ export function ToolInspection({
                 ? "Copy failed"
                 : "Copy"}
         </button>
-      </div>
+      </header>
       {shownPreview?.state === "missing" && (
         <p class="tool-inspection-message">Tool call is no longer available.</p>
       )}

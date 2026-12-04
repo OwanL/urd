@@ -43,10 +43,10 @@ function TimeHeading({
   children?: ComponentChildren;
 }) {
   return (
-    <header class="working-time-heading">
+    <header class="detail-card-heading">
       {children}
-      <h2>{title}</h2>
-      <span>{value}</span>
+      <h2 class="detail-card-title">{title}</h2>
+      <span class="detail-card-total">{value}</span>
     </header>
   );
 }
@@ -252,7 +252,7 @@ export function WorkingTimeDetails({
           key={`${selection?.section}-${selected.key}`}
           anchor={anchor}
           id={id}
-          class="working-time-detail"
+          class="working-time-detail detail-card detail-card-text"
           label={`${selected.label} timing breakdown`}
           placement="beside"
           autoFocus={selection?.pinned ?? false}

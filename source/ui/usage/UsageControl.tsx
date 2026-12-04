@@ -46,7 +46,7 @@ export function UsageControl({
       label={`${scope} API-equivalent cost: ${value}${staleLabel}`}
       surfaceLabel={`Usage details: ${sessionId ? "this session" : label}`}
       class={`usage-control${className ? ` ${className}` : ""}`}
-      surfaceClass="usage-popover"
+      surfaceClass="usage-popover detail-card"
       enabled={active}
       content={
         <UsageDetails

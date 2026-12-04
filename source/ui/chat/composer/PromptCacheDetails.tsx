@@ -11,7 +11,7 @@ export function PromptCacheDetails({
     <div class="prompt-cache-details">
       {showTitle && <span>Cache</span>}
       {summary && (
-        <dl class="prompt-cache-rows">
+        <dl class="detail-card-fields prompt-cache-rows">
           <PromptCacheRow label="Last turn" totals={summary.lastTurn} />
           <PromptCacheRow label="Session" totals={summary.session} />
         </dl>
@@ -27,7 +27,7 @@ export function PromptCacheDetails({
 
 function PromptCacheRow({ label, totals }: { label: string; totals: PromptCacheTotals | null }) {
   return (
-    <div class="prompt-cache-row">
+    <div class="detail-card-field">
       <dt>{label}</dt>
       <dd>{promptCacheText(totals)}</dd>
     </div>

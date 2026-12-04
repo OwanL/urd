@@ -3,14 +3,6 @@
   color: var(--text-primary);
 }
 
-.popover.working-time-popover,
-.popover.working-time-detail {
-  padding: 12px 14px;
-  font-size: 13px;
-  line-height: 1.4;
-  font-variant-numeric: tabular-nums;
-}
-
 .working-time-popover {
   width: 288px;
   max-height: calc(100dvh - 24px);
@@ -25,25 +17,6 @@
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
-}
-
-.working-time-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.working-time-heading h2 {
-  margin: 0;
-  font: inherit;
-  font-weight: 600;
-}
-
-.working-time-heading > span {
-  margin-inline-start: auto;
-  font-size: 15px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 .working-time-strip {
@@ -155,6 +128,7 @@ button.working-time-row[aria-expanded="true"] {
 
 .working-time-back {
   display: none;
+  align-self: center;
   place-items: center;
   width: 32px;
   height: 32px;

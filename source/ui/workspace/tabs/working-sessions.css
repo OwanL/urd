@@ -1,26 +1,34 @@
 .top-strip:has(> .tooltip-anchor > .working-sessions-toggle) {
   padding-inline-start: 4px;
 }
+.top-strip > .tooltip-anchor:has(> .working-sessions-toggle) {
+  border-inline-end: 1px solid var(--border-subtle);
+}
 
 .working-sessions-toggle {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 24px;
+  min-width: 36px;
   height: 32px;
-  margin-inline-end: -2px;
-  padding: 0;
+  padding-block: 0;
+  padding-inline: 10px 4px;
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #737373;
-}
-.working-sessions-toggle .icon {
-  width: 18px;
-  height: 18px;
+  color: var(--text-secondary);
 }
 .working-sessions-toggle:is(:hover, :focus-visible, [aria-expanded="true"]) {
-  color: var(--text-secondary);
+  color: var(--text-primary);
+}
+.working-sessions-count {
+  margin-inline-start: -1px;
+  transform: translateY(-8px);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .working-sessions-menu.popover {
@@ -74,7 +82,6 @@
 }
 @media (pointer: coarse) {
   .working-sessions-toggle {
-    width: 36px;
     height: 36px;
   }
   .working-session-row {

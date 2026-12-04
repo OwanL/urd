@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import { Popover } from "../../controls/Popover.tsx";
@@ -36,18 +37,58 @@ export function LocalSubagentProviderControl({
   disabled: boolean;
   onChange(ids: SubagentProviderConnectionIds): void;
 }) {
+  return (
+    <SubagentProviderPopover disabled={disabled}>
+      <SubagentProviderFields
+        label="Subagent providers"
+        connections={connections}
+        selection={selection}
+        disabled={disabled}
+        onChange={onChange}
+      />
+    </SubagentProviderPopover>
+  );
+}
+
+export function SubagentProviderControl(props: SubagentProviderControlProps) {
+  return (
+    <SubagentProviderPopover saving={props.saving} saveError={props.saveError}>
+      {props.ready ? (
+        <SubagentProviderMenu {...props} />
+      ) : (
+        <p role="status">Subagent providers unavailable while disconnected.</p>
+      )}
+    </SubagentProviderPopover>
+  );
+}
+
+function SubagentProviderPopover({
+  disabled,
+  saving,
+  saveError,
+  children,
+}: {
+  disabled?: boolean;
+  saving?: boolean;
+  saveError?: string | null;
+  children: ComponentChildren;
+}) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const label = saveError ? "Subagent providers: save unconfirmed" : "Subagent providers";
+
   return (
     <div class="composer-subagent-providers">
-      <Tooltip content="Subagent providers" disabled={open}>
+      <Tooltip content={saving ? "Saving subagent providers…" : label} disabled={open}>
         <button
           ref={anchor}
           type="button"
           class="icon-button composer-subagent-trigger"
-          aria-label="Subagent providers"
+          aria-label={label}
           aria-disabled={disabled || undefined}
+          aria-busy={saving}
+          data-save-error={saveError ? "true" : undefined}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? id : undefined}
@@ -67,66 +108,17 @@ export function LocalSubagentProviderControl({
           placement="above"
           onClose={() => setOpen(false)}
         >
-          <SubagentProviderFields
-            label="Subagent providers"
-            connections={connections}
-            selection={selection}
-            disabled={disabled}
-            onChange={onChange}
-          />
-        </Popover>
-      )}
-    </div>
-  );
-}
-
-export function SubagentProviderControl(props: SubagentProviderControlProps) {
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<HTMLButtonElement>(null);
-  const id = useId();
-  const label = props.saveError ? "Subagent providers: save unconfirmed" : "Subagent providers";
-  return (
-    <div class="composer-subagent-providers">
-      <Tooltip content={props.saving ? "Saving subagent providers…" : label} disabled={open}>
-        <button
-          ref={anchor}
-          type="button"
-          class="icon-button composer-subagent-trigger"
-          aria-label={label}
-          aria-busy={props.saving}
-          data-save-error={props.saveError ? "true" : undefined}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          aria-controls={open ? id : undefined}
-          onClick={() => setOpen((value) => !value)}
-        >
-          <Icon name="subagents" />
-        </button>
-      </Tooltip>
-      {open && (
-        <Popover
-          id={id}
-          anchor={anchor}
-          label="Session subagent providers"
-          class="composer-subagent-popover"
-          placement="above"
-          onClose={() => setOpen(false)}
-        >
-          {props.ready ? (
-            <SubagentProviderMenu {...props} />
-          ) : (
-            <p role="status">Subagent providers unavailable while disconnected.</p>
-          )}
-          {props.saveError && (
+          {children}
+          {saveError && (
             <p class="composer-subagent-error" role="alert">
-              {props.saveError}
+              {saveError}
             </p>
           )}
         </Popover>
       )}
-      {!open && props.saveError && (
+      {!open && saveError && (
         <span class="composer-subagent-announcement" role="alert">
-          {props.saveError}
+          {saveError}
         </span>
       )}
     </div>

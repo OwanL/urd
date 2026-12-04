@@ -516,7 +516,9 @@ menus or dialogs; current browsers with the Popover API are required. Interactiv
 panels focus their initial control and return focus on Escape, but outside clicks
 keep their destination. Action menus (`role="menu"`) share 32px rows, dividers between
 adjacent actions, first-item focus and Arrow Up/Down, Home and End navigation.
-Selection controls keep their own keyboard/value semantics.
+`controls/OptionNavigation.ts` shares the index calculation with vertical pickers and
+lists. Each control decides which options are eligible and keeps its own focus and
+selection behavior.
 Rich detail panels opt into the compact detail-card styles in `controls/overlays.css`.
 Share padding, typography, headings and label/value styles where they fit. Keep
 panel width, charts and interaction controls with the feature; these styles do
@@ -525,8 +527,9 @@ not change how a panel opens or takes focus.
 `Tooltip` accepts formatted descriptive content and links it to the actual control
 with `aria-describedby`; interactive details belong in `Popover`. Hints appear on
 keyboard focus or brief hover, remain reachable across the gap and dismiss on Escape
-or action. `IconButton` combines an accessible label, SVG icon and custom hint. Do not
-add native `title` hints or native select menus alongside these controls.
+or action. `IconButton` combines an accessible label, an icon and a custom hint.
+Use a custom glyph when a feature has its own icon set. Do not add native `title`
+hints or native select menus alongside these controls.
 
 ## Transport and selection ownership
 

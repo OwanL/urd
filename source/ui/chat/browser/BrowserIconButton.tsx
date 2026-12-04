@@ -1,8 +1,7 @@
 import type { ButtonHTMLAttributes } from "preact";
-import { Tooltip } from "../../controls/Tooltip.tsx";
+import { IconButton } from "../../controls/IconButton.tsx";
 import { BrowserIcon } from "./BrowserIcon.tsx";
 import type { BrowserIconName } from "./BrowserIcon.tsx";
-import "../../controls/icon-button.css";
 
 interface BrowserIconButtonProps extends Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
@@ -19,10 +18,6 @@ export function BrowserIconButton({
   ...props
 }: BrowserIconButtonProps) {
   return (
-    <Tooltip content={label}>
-      <button type="button" {...props} class={`icon-button ${className ?? ""}`} aria-label={label}>
-        <BrowserIcon name={icon} />
-      </button>
-    </Tooltip>
+    <IconButton {...props} glyph={<BrowserIcon name={icon} />} label={label} class={className} />
   );
 }

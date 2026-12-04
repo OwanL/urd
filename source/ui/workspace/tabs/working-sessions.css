@@ -1,8 +1,123 @@
-.top-strip:has(> .tooltip-anchor > .working-sessions-toggle) {
-  padding-inline-start: 4px;
+.chat-tab-bar {
+  --working-toggle-size: 38px;
+  --working-tab-size: clamp(0px, calc(100cqi - 100px), clamp(76px, 23vw, 154px));
+  --working-motion: 160ms cubic-bezier(0.2, 0.7, 0.3, 1);
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
+  container-type: inline-size;
 }
-.top-strip > .tooltip-anchor:has(> .working-sessions-toggle) {
-  border-inline-end: 1px solid var(--border-subtle);
+
+.chat-tab-list {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
+}
+
+.working-sessions-anchor,
+.working-tab-slot {
+  flex: none;
+  inline-size: 0;
+  overflow: clip;
+  transition:
+    inline-size var(--working-motion),
+    margin-inline-end var(--working-motion);
+}
+
+.has-working-sessions .working-sessions-anchor {
+  inline-size: var(--working-toggle-size);
+  margin-inline-end: 6px;
+  box-shadow: inset -1px 0 var(--border-subtle);
+}
+
+.has-working-tab .working-sessions-anchor {
+  margin-inline-end: 0;
+  box-shadow: none;
+}
+
+.has-working-tab .working-sessions-toggle {
+  border: 1px solid #424242;
+  border-radius: 7px 0 0 7px;
+  background: #1e1e1e;
+}
+
+.has-working-tab .working-tab-slot {
+  inline-size: var(--working-tab-size);
+  margin-inline-end: 6px;
+}
+
+.working-tab-slot .chat-tab.is-active,
+.working-tab-exit {
+  inline-size: var(--working-tab-size);
+  max-width: none;
+  min-height: 32px;
+  border-inline-start: 0;
+  border-radius: 0 7px 7px 0;
+}
+
+.working-tab-slot .chat-tab.is-active {
+  animation: working-tab-appear var(--working-motion);
+}
+
+.working-tab-exit {
+  display: flex;
+  align-items: center;
+  padding-inline: 10px;
+  background: #262626;
+  color: var(--text-secondary);
+  font-size: 12px;
+  pointer-events: none;
+  animation: working-tab-exit var(--working-motion) both;
+}
+
+.working-tab-slot .chat-tab > .tooltip-anchor {
+  flex: 1;
+}
+
+.working-tab-slot [role="tab"]:focus-visible,
+.working-sessions-toggle:focus-visible {
+  outline-offset: -2px;
+}
+
+.working-tab-slot .has-unread:not(:hover):has([role="tab"]:focus) .tab-completion-marker {
+  opacity: 1;
+}
+
+.working-tab-slot .has-unread:not(:hover):has([role="tab"]:focus) .close-tab {
+  opacity: 0;
+}
+
+.working-tab-slot .tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes working-tab-appear {
+  from {
+    opacity: 0.45;
+  }
+}
+
+@keyframes working-tab-exit {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .working-tab-exit {
+    display: none;
+  }
+  .working-sessions-anchor,
+  .working-tab-slot {
+    transition: none;
+  }
+  .working-tab-slot .chat-tab.is-active {
+    animation: none;
+  }
 }
 
 .working-sessions-toggle {
@@ -10,11 +125,11 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  min-width: 36px;
+  position: relative;
+  width: var(--working-toggle-size);
   height: 32px;
-  padding-block: 0;
-  padding-inline: 10px 4px;
-  border: 0;
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   color: var(--text-secondary);
@@ -23,8 +138,9 @@
   color: var(--text-primary);
 }
 .working-sessions-count {
-  margin-inline-start: -1px;
-  transform: translateY(-8px);
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 2px;
   font-size: 11px;
   font-weight: 500;
   line-height: 12px;
@@ -40,6 +156,12 @@
   max-height: min(60dvh, 24rem);
   padding: 4px;
   border-radius: 7px;
+}
+.working-sessions-empty {
+  margin: 0;
+  padding: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 .working-session-row {
   display: grid;
@@ -81,7 +203,9 @@
   }
 }
 @media (pointer: coarse) {
-  .working-sessions-toggle {
+  .working-sessions-toggle,
+  .working-tab-slot .chat-tab.is-active,
+  .working-tab-exit {
     height: 36px;
   }
   .working-session-row {

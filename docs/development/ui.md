@@ -248,8 +248,12 @@ Unselected, unpinned chats that are running, waiting for tools or compacting mov
 strip. The far-left **Working sessions** icon counts only those off-strip chats and appears as soon
 as they are known, independently of metrics. Briefly hover the icon to open the menu without
 moving focus. It stays open while the pointer moves into it; click, tap or keyboard activation
-also opens it. Rows show their status; working time, cost and context appear as metrics arrive.
-Opening the menu does not fetch snapshots or usage reports. A single local clock updates live
+also opens it. A chat opened from the menu gets a temporary tab joined to the Working sessions
+button when its transcript is ready. Switching to another working chat reuses that slot without
+moving the regular tabs. If the chat finishes while selected, it stays attached until you leave
+it. The menu button stays available while a tab is attached, even when no other chats are working.
+The layout of the saved strip does not change. Rows show their status; working time, cost and
+context appear as metrics arrive. Opening the menu does not fetch snapshots or usage reports. A single local clock updates live
 time only while its rows are visible. Failed reads label a retained value stale or show Unavailable.
 Chats with an unanswered question, a finished run or unconfirmed activity return to the strip
 without switching chats or moving focus out of the composer.

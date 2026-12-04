@@ -234,6 +234,21 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     events.registered,
   );
   const shownActiveId = handoff.visible?.rootId ?? null;
+  const requestedWorkingTab = useRef<string | null>(null);
+  const attachedWorkingTab = useRef<string | null>(null);
+  const workingTabId =
+    shownActiveId !== null &&
+    !pinnedTabs.has(shownActiveId) &&
+    (attachedWorkingTab.current === shownActiveId ||
+      (requestedWorkingTab.current === shownActiveId && activeId === shownActiveId))
+      ? shownActiveId
+      : null;
+  useLayoutEffect(() => {
+    // Attach at transcript reveal, and keep the old attachment during a staged handoff.
+    attachedWorkingTab.current = workingTabId;
+    if (requestedWorkingTab.current !== activeId || requestedWorkingTab.current === workingTabId)
+      requestedWorkingTab.current = null;
+  }, [activeId, workingTabId]);
   const visibleSession = conversationId(handoff.visible);
   const stagingSession = conversationId(handoff.staging);
   const { visibleTabs, workingTabs } = projectWorkspaceTabs(
@@ -246,8 +261,20 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   const { recordVisibleStrip, selectAfterTabDisappears } = navigation;
   useLayoutEffect(() => {
     if (tabsReady && selectedId && isSnoozed(selectedId)) selectAfterTabDisappears(selectedId);
-    recordVisibleStrip(visibleTabs);
-  }, [isSnoozed, recordVisibleStrip, selectAfterTabDisappears, selectedId, tabsReady, visibleTabs]);
+    recordVisibleStrip(
+      workingTabId
+        ? [workingTabId, ...visibleTabs.filter((id) => id !== workingTabId)]
+        : visibleTabs,
+    );
+  }, [
+    isSnoozed,
+    recordVisibleStrip,
+    selectAfterTabDisappears,
+    selectedId,
+    tabsReady,
+    visibleTabs,
+    workingTabId,
+  ]);
   const inspected = handoff.visible?.path.length ? handoff.visible : null;
   const stagingChild = handoff.staging?.path.length ? handoff.staging : null;
   const stagingPrimary = stagingChild ? null : stagingSession;
@@ -262,6 +289,12 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     setInspection(path.length ? next : null);
     return watching;
   };
+  function openWorkingTab(id: string) {
+    requestedWorkingTab.current = id;
+    if (inspect(id, [])) return true;
+    requestedWorkingTab.current = null;
+    return false;
+  }
   function navigateDisplayedTranscript() {
     // Explicit navigation belongs to the pane the user can see, not a tab still loading.
     const shown = handoff.visible;
@@ -351,6 +384,8 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           activeId={shownActiveId}
           unread={events.unread}
           onOpen={(id) => inspect(id, [])}
+          workingTabId={workingTabId}
+          onOpenWorkingTab={openWorkingTab}
           modelOptions={models.options}
           loadSubagents={loadSubagents}
           onOpenSubagent={inspect}

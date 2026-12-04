@@ -5,6 +5,7 @@ import { RequestError } from "../../http/RequestError.ts";
 import type { UserMessageReceipt } from "../../sessions/inputs/UserMessageSubmission.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 import { testSessionMappings, type MappingCase } from "./SessionClientMapping.ts";
+import { deferred } from "./SessionEventFixtures.ts";
 import {
   sessionId,
   executionId,
@@ -162,11 +163,66 @@ void test(
   },
 );
 
-void test("a disconnected submission is not retried", { timeout: 5_000 }, async (t) => {
-  const server = await startHttpServer((_request, response) => response.destroy());
-  t.after(() => server.close());
+for (const { name, call, method, partialBody } of [
+  {
+    name: "first Send preparation",
+    call: (client: SessionClient) =>
+      client.prepareSession(sessionId, { workingDirectory: null, connectionIds: null }),
+    method: "PUT",
+    partialBody: false,
+  },
+  {
+    name: "Send before headers",
+    call: (client: SessionClient) => client.submitMessage(sessionId, submission),
+    method: "POST",
+    partialBody: false,
+  },
+  {
+    name: "Send while reading the receipt",
+    call: (client: SessionClient) => client.submitMessage(sessionId, submission),
+    method: "POST",
+    partialBody: true,
+  },
+  {
+    name: "Send receipt lookup",
+    call: (client: SessionClient) =>
+      client.getMessageReceipt(sessionId, submissionId, new AbortController().signal),
+    method: "GET",
+    partialBody: false,
+  },
+]) {
+  void test(`${name} times out without retrying`, { timeout: 5_000 }, async (t) => {
+    const deadline = new AbortController();
+    const timeout = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+    const received = deferred<void>();
+    const headersReceived = deferred<void>();
+    if (partialBody) {
+      const fetchResponse = globalThis.fetch;
+      t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+        const response = await fetchResponse(...args);
+        headersReceived.resolve();
+        return response;
+      });
+    }
+    const server = await startHttpServer((_request, response) => {
+      if (partialBody) {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.write("{");
+      }
+      received.resolve();
+    });
+    t.after(() => server.close());
 
-  await assert.rejects(new SessionClient(server.origin).submitMessage(sessionId, submission));
-  assert.equal(server.requests.length, 1);
-  assert.equal(server.requests[0]?.method, "POST");
-});
+    const result = call(new SessionClient(server.origin));
+    void result.catch(() => {});
+    await received.promise;
+    assert.equal(timeout.mock.callCount(), 1, "The request must set its own deadline");
+    if (partialBody) await headersReceived.promise;
+    deadline.abort(new DOMException("Deadline expired", "TimeoutError"));
+    await assert.rejects(result, { name: "TimeoutError" });
+    assert.deepEqual(
+      server.requests.map((request) => request.method),
+      [method],
+    );
+  });
+}

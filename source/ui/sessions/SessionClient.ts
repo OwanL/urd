@@ -32,6 +32,8 @@ import type { UserQuestion } from "./inputs/UserQuestion.ts";
 import type { StopAction, StopReceipt } from "./inputs/Stop.ts";
 import type { UserMessageReceipt, UserMessageSubmission } from "./inputs/UserMessageSubmission.ts";
 
+const sendRequestTimeout = 15_000;
+
 // Typed bounded HTTP reads and commands. Page events and receipt reconciliation stay with callers.
 export class SessionClient {
   private readonly origin: string;
@@ -66,6 +68,7 @@ export class SessionClient {
       this.url(`/${encodeURIComponent(sessionId)}/preparation`),
       "PUT",
       preparation,
+      AbortSignal.timeout(sendRequestTimeout),
     );
     return checkPreparationReceipt(sessionId, receipt);
   }
@@ -311,11 +314,12 @@ export class SessionClient {
   }
 
   submitMessage(sessionId: string, submission: UserMessageSubmission): Promise<UserMessageReceipt> {
-    // A caller must match the full original submission before resolving an unknown Send.
+    // A missing acknowledgement does not establish whether the server accepted the Send.
     return requestJson(
       this.url(`/${encodeURIComponent(sessionId)}/message-submissions`),
       "POST",
       submission,
+      AbortSignal.timeout(sendRequestTimeout),
     );
   }
 
@@ -325,7 +329,13 @@ export class SessionClient {
     signal?: AbortSignal,
   ): Promise<UserMessageReceipt | null> {
     const path = `/${encodeURIComponent(sessionId)}/message-submissions/${encodeURIComponent(submissionId)}`;
-    return requestJson(this.url(path), "GET", undefined, signal);
+    const deadline = AbortSignal.timeout(sendRequestTimeout);
+    return requestJson(
+      this.url(path),
+      "GET",
+      undefined,
+      signal ? AbortSignal.any([signal, deadline]) : deadline,
+    );
   }
 
   async getPendingInputText(

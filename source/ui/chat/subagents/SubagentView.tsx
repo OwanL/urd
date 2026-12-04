@@ -21,6 +21,7 @@ interface SubagentViewProps {
   active?: boolean;
   staging?: boolean;
   onTranscriptReady?(session: string): void;
+  onTranscriptNavigate?(): boolean;
   connected: boolean;
   questionsNotice: string | null;
 }
@@ -37,6 +38,7 @@ export function SubagentView({
   active = true,
   staging = false,
   onTranscriptReady,
+  onTranscriptNavigate,
   connected,
   questionsNotice,
 }: SubagentViewProps) {
@@ -147,6 +149,7 @@ export function SubagentView({
                 drafts={transcript.ready?.drafts}
                 stagedDrafts={incoming?.drafts}
                 {...pane}
+                beforeNavigate={onTranscriptNavigate}
                 notice={
                   active &&
                   transcript.error && (

@@ -22,7 +22,11 @@ The server sends a bounded snapshot and ordered splices for its exact preceding 
 
 A tab change or subagent inspection keeps the previously applied pane, selected tab and composer target together until the new viewport is measured. The browser stages only the rows needed at actual width and grows the range in scheduled slices. A stable native scrollport estimates the full extent from projected row weights and measured content; it mounts only a bounded segment with small overscan. A distant native scroll seeks without loading intervening messages. The old content remains visible until a measured replacement is ready. Source identity, UTF-8 offset and pixel offset retain position across updates and resize. Only reading intent detaches follow; Send and Jump to latest restore it.
 
-A same-chat reading seek retains confirmed session indicators while its destination is measured. Retaining those values does not enable commands or provide new evidence that an input was accepted or placed. Unconfirmed cached boards, disconnects and history invalidations do not supply those values.
+Explicit viewport navigation (Jump to latest, Home/End, and work folding) targets the displayed conversation and supersedes a tab change that has not been revealed. A seek that does not own the watch cannot change the saved position.
+
+Scrolling records the exact reading point without notifying chat-wide subscribers. Follow transitions and explicit placement still notify them.
+
+A same-chat reading seek retains confirmed indicators and execution controls while its destination is measured. Stop names the confirmed execution and expected action; the server rejects a stale target. Actions that depend on the applied viewport, including input placement, still require the current watch. Unconfirmed cached boards, disconnects and history invalidations do not supply those values.
 
 When a bounded board contains the destination but does not fill the viewport, the page requests more coverage toward the measured shortfall and remeasures at the same destination. A short transcript at its real edges is already complete. The 192-block safety ceiling is separate from cache reuse; Markdown, frame bytes and client memory retain their existing bounds. Coverage that cannot fit those budgets reports a limit, does not publish a clipped offer as complete, and keeps any usable board already on screen.
 

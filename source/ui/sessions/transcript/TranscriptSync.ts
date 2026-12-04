@@ -48,6 +48,7 @@ export interface TranscriptPublication {
 export interface TranscriptChatView {
   readonly ready: TranscriptPublication | null;
   readonly staging: TranscriptPublication | null;
+  // Placement commands and follow mode are observable; scrolling is not.
   readonly position: TranscriptPosition;
   readonly openWork: ReadonlySet<string>;
   readonly foldGeneration: number;
@@ -78,6 +79,11 @@ const initialView: TranscriptChatView = {
   projection: null,
   invalidation: 0,
 };
+
+interface CachedChat {
+  view: TranscriptChatView;
+  reading: TranscriptPosition;
+}
 
 interface CoverageRepair {
   readonly size: TranscriptCoverageRequest;
@@ -114,7 +120,7 @@ interface Watch {
 
 // One watch owns the exact received splice base. Only measured offers update applied chat facts.
 export class TranscriptSync {
-  private readonly chats = new Map<string, TranscriptChatView>();
+  private readonly chats = new Map<string, CachedChat>();
   private readonly foldStates = new Map<
     string,
     Pick<TranscriptChatView, "openWork" | "foldGeneration"> & { root: string }
@@ -135,7 +141,7 @@ export class TranscriptSync {
 
   private readonly register: Register;
   private readonly measure: () => { width: number; height: number };
-  private readonly readPosition: typeof readTranscriptPosition;
+  private readonly loadPosition: typeof readTranscriptPosition;
   private readonly writePosition: typeof saveTranscriptPosition;
   private readonly makeId: () => string;
 
@@ -148,13 +154,17 @@ export class TranscriptSync {
   ) {
     this.register = register;
     this.measure = measure;
-    this.readPosition = readPosition;
+    this.loadPosition = readPosition;
     this.writePosition = writePosition;
     this.makeId = makeId;
   }
 
   read(session: string): TranscriptChatView {
-    return this.chats.get(session) ?? initialView;
+    return this.chats.get(session)?.view ?? initialView;
+  }
+
+  readingPosition(session: string): TranscriptPosition {
+    return this.chats.get(session)?.reading ?? followLatest;
   }
 
   listen(session: string, listener: () => void): () => void {
@@ -214,15 +224,15 @@ export class TranscriptSync {
       if (session) {
         const remembered = this.chats.get(session);
         this.chats.delete(session);
-        const folds = this.foldStates.get(session);
-        this.publish(
-          session,
-          remembered ?? {
+        if (remembered) this.chats.set(session, remembered);
+        else {
+          const folds = this.foldStates.get(session);
+          this.publish(session, {
             ...initialView,
             ...(folds && { openWork: folds.openWork, foldGeneration: folds.foldGeneration }),
-            position: this.readPosition(session),
-          },
-        );
+            position: this.loadPosition(session),
+          });
+        }
       }
       if (session && registered) {
         const target = this.deferred;
@@ -254,15 +264,15 @@ export class TranscriptSync {
     for (const [id, folds] of this.foldStates) {
       if (id !== session && folds.root !== session) continue;
       this.foldStates.delete(id);
-      const view = this.chats.get(id);
-      if (view) this.chats.set(id, { ...view, openWork: initialView.openWork, foldGeneration: 0 });
+      const chat = this.chats.get(id);
+      if (chat) chat.view = { ...chat.view, openWork: initialView.openWork, foldGeneration: 0 };
     }
     forgetTranscriptPosition(session);
   }
 
   seek(session: string, target: TranscriptTarget): void {
-    if (target.kind === "tail") this.setPosition(session, followLatest, false);
     if (session !== this.session) return;
+    if (target.kind === "tail") this.setPosition(session, followLatest, false);
     const watch = this.watch;
     if (watch?.explicit && this.isPending(watch) && sameTarget(watch.request.target, target))
       return;
@@ -319,12 +329,29 @@ export class TranscriptSync {
   }
 
   setPosition(session: string, position: TranscriptPosition, rewatch = true): void {
+    this.updatePosition(session, position, rewatch, true);
+  }
+
+  recordPosition(session: string, position: TranscriptPosition): void {
+    this.updatePosition(session, position, true, false);
+  }
+
+  private updatePosition(
+    session: string,
+    position: TranscriptPosition,
+    rewatch: boolean,
+    commanded: boolean,
+  ): void {
+    const prior = this.readingPosition(session);
+    if (samePosition(prior, position)) return;
     const view = this.read(session);
-    if (samePosition(view.position, position)) return;
-    this.publish(session, { ...view, position });
+    const chat = this.chats.get(session);
+    if (chat) chat.reading = position;
     if (this.pendingPosition?.session !== session) this.flushPosition();
     this.pendingPosition = { session, position };
     this.positionTimer ??= setTimeout(() => this.flushPosition(), 250);
+    const followChanged = prior.followsLatest !== position.followsLatest;
+    if (commanded || followChanged || !chat) this.publish(session, { ...view, position });
     const watch = this.watch;
     if (!rewatch || !watch || watch.failed || session !== this.session) return;
     if (this.isPending(watch)) {
@@ -334,8 +361,7 @@ export class TranscriptSync {
       }
       return;
     }
-    if (view.position.followsLatest !== position.followsLatest)
-      this.open(this.readingTarget(session), false);
+    if (followChanged) this.open(this.readingTarget(session), false);
   }
 
   flushPosition(): void {
@@ -659,10 +685,10 @@ export class TranscriptSync {
   // Budget optional boards after visible, received and staging data. Evict oldest first.
   private trimReady(budget: number, paused: boolean, optionalOnly = false): void {
     let bytes = 0;
-    for (const [id, view] of this.chats)
+    for (const [id, { view }] of this.chats)
       if (!optionalOnly || (id !== this.session && id !== this.displayed))
         bytes += view.ready?.bytes ?? 0;
-    for (const [id, view] of this.chats) {
+    for (const [id, { view }] of this.chats) {
       if (bytes <= budget) break;
       if (!view.ready || (!paused && (id === this.session || id === this.displayed))) continue;
       bytes -= view.ready.bytes;
@@ -686,7 +712,7 @@ export class TranscriptSync {
             ...target,
             entry: { ...target.entry, historyRevision: frame.historyRevision },
           };
-          this.setPosition(session, { ...this.read(session).position, target: anchor }, false);
+          this.setPosition(session, { ...this.readingPosition(session), target: anchor }, false);
           this.open(anchor, false, 1);
         } else {
           // Editing truncates the changed suffix. Stay a reader at its surviving boundary.
@@ -755,8 +781,8 @@ export class TranscriptSync {
   }
 
   private readingTarget(session: string): TranscriptTarget {
-    const { position } = this.read(session);
-    return position.followsLatest ? latest : (position.target ?? latest);
+    const { followsLatest, target } = this.readingPosition(session);
+    return followsLatest ? latest : (target ?? latest);
   }
 
   private open(
@@ -880,7 +906,9 @@ export class TranscriptSync {
   }
 
   private publish(session: string, view: TranscriptChatView): void {
-    this.chats.set(session, view);
+    const chat = this.chats.get(session);
+    if (chat) chat.view = view;
+    else this.chats.set(session, { view, reading: view.position });
     for (const listener of this.listeners.get(session) ?? []) listener();
   }
 }

@@ -61,6 +61,7 @@ interface ChatProps {
   transcriptPaused?: boolean;
   onTranscriptReady?(sessionId: string): void;
   onTranscriptSend?(sessionId: string): void;
+  onTranscriptNavigate?(): boolean;
   chat: ChatState;
   defaultSelection: LlmSelection | null;
   commands: ChatCommands;
@@ -102,6 +103,7 @@ export function Chat({
   transcriptPaused = false,
   onTranscriptReady,
   onTranscriptSend,
+  onTranscriptNavigate,
   chat,
   defaultSelection,
   commands,
@@ -338,7 +340,7 @@ export function Chat({
     !compactionPending,
   );
   const selection = state.selection;
-  const manualCompaction = state.active && isRunningManualCompaction(snapshot);
+  const manualCompaction = indicatorState.active && isRunningManualCompaction(indicatorSnapshot);
   const contextSelection =
     indicatorState.active && isRunningManualCompaction(indicatorSnapshot)
       ? (indicatorSnapshot?.latestLlmSelection ?? null)
@@ -350,16 +352,28 @@ export function Chat({
   const paused = state.executionStatus === "paused";
   const composerSelection = state.selectedProviderUnavailable && !paused ? null : selection;
   const watching = active && visible && ready && notice !== null;
+  const executionPaused = indicatorState.executionStatus === "paused";
   const retrying =
-    watching && (state.executionStatus === "running" || state.executionStatus === "compacting");
+    watching &&
+    (indicatorState.executionStatus === "running" ||
+      indicatorState.executionStatus === "compacting");
   const providerWait =
-    retrying || (watching && paused) ? providerWaitRows(providerHealth, sessionId, Date.now()) : [];
-  const canStop = ready && Boolean(snapshot) && state.active && !snapshot?.requiresRecovery;
+    retrying || (watching && executionPaused)
+      ? providerWaitRows(providerHealth, sessionId, Date.now())
+      : [];
+  // A confirmed same-session board remains valid for execution presentation and the
+  // execution-fenced Stop command while its replacement viewport is being applied.
+  const canStop =
+    ready &&
+    Boolean(indicatorSnapshot) &&
+    indicatorState.active &&
+    !indicatorSnapshot?.requiresRecovery;
   const stopRun = () => {
-    if (snapshot && canStop) void commands.stop(sessionId, snapshot, state.stopId);
+    if (indicatorSnapshot && canStop)
+      void commands.stop(sessionId, indicatorSnapshot, indicatorState.stopId);
   };
   const stopPaused =
-    paused && canStop && !chat.pending && !chat.pendingContinuation
+    executionPaused && canStop && !chat.pending && !chat.pendingContinuation
       ? () => {
           composerInput.current?.focus({ preventScroll: true });
           stopRun();
@@ -468,14 +482,19 @@ export function Chat({
         workingDirectoryLocked={workingDirectoryLocked}
         onRefresh={refreshSession}
         provisioning={provisioning}
-        state={state}
-        settlementError={snapshot?.lastSettlement?.error}
+        state={{ ...state, executionStatus: indicatorState.executionStatus }}
+        settlementError={indicatorSnapshot?.lastSettlement?.error}
         providerWait={providerWait}
-        pauses={paused ? (snapshot?.pauses ?? []) : []}
+        pauses={executionPaused ? (indicatorSnapshot?.pauses ?? []) : []}
         canResume={state.canContinue && !workingDirectoryLocked && !executionSettingsSaving}
         onStopPaused={stopPaused}
         rateLimitRetryTime={
-          retrying ? rateLimitRetryTime(state.executionStatus, snapshot?.rateLimitRetryAt) : null
+          retrying
+            ? rateLimitRetryTime(
+                indicatorState.executionStatus,
+                indicatorSnapshot?.rateLimitRetryAt,
+              )
+            : null
         }
         continuationStatus={chat.pendingContinuation?.status ?? null}
         editStatus={
@@ -513,6 +532,7 @@ export function Chat({
             drafts={live.ready?.drafts}
             stagedDrafts={incoming?.drafts}
             {...pane}
+            beforeNavigate={onTranscriptNavigate}
             responseStatusContext={statusContext}
             emptyState={renderEmptyState()}
             renderPrepass={renderPrepass()}
@@ -672,27 +692,31 @@ export function Chat({
           !executionSettingsSaving
         }
         continuationAvailable={state.continuationAvailable}
-        working={Boolean(snapshot?.unsettledExecutionId) && !paused}
+        working={Boolean(indicatorSnapshot?.unsettledExecutionId) && !executionPaused}
         manualCompaction={manualCompaction}
-        stopping={state.executionStatus === "stopping"}
+        stopping={indicatorState.executionStatus === "stopping"}
         canStop={canStop}
-        executionId={paused ? null : (snapshot?.unsettledExecutionId ?? chat.knownExecutionId)}
+        executionId={
+          executionPaused
+            ? null
+            : (indicatorSnapshot?.unsettledExecutionId ?? chat.knownExecutionId)
+        }
         activityEnabled={active}
         activityClient={ready ? client : null}
         activitySessionId={sessionId}
         starting={
-          (!snapshot?.unsettledExecutionId || paused) &&
-          (state.executionStatus === "accepted" ||
+          (!indicatorSnapshot?.unsettledExecutionId || executionPaused) &&
+          (indicatorState.executionStatus === "accepted" ||
             chat.pending?.status === "sending" ||
             chat.pendingContinuation?.status === "sending")
         }
         backgroundWork={
-          state.active &&
-          snapshot?.isWaitingForBackgroundTools === true &&
-          !snapshot.isCompacting &&
-          !snapshot.requiresRecovery
+          indicatorState.active &&
+          indicatorSnapshot?.isWaitingForBackgroundTools === true &&
+          !indicatorSnapshot.isCompacting &&
+          !indicatorSnapshot.requiresRecovery
         }
-        backgroundTools={ready ? (snapshot?.backgroundTools ?? null) : null}
+        backgroundTools={ready ? (indicatorSnapshot?.backgroundTools ?? null) : null}
         onSend={() => {
           if (
             !workingDirectoryGate.current &&

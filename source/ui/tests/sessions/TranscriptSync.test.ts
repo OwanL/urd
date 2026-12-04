@@ -5,6 +5,7 @@ import { snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
 import { followLatest } from "../../sessions/transcript/TranscriptPosition.ts";
 import type {
   TranscriptFrame,
+  TranscriptPosition,
   TranscriptBlock,
   TranscriptRow,
   TranscriptClear,
@@ -16,6 +17,7 @@ type Request = TranscriptWatch | TranscriptClear;
 
 function fixture(register?: (request: Request) => Promise<void>) {
   const posted: Request[] = [];
+  const saved = new Map<string, TranscriptPosition>();
   let id = 0;
   const sync = new TranscriptSync(
     (_stream, request) => {
@@ -23,8 +25,8 @@ function fixture(register?: (request: Request) => Promise<void>) {
       return register?.(request) ?? Promise.resolve();
     },
     () => ({ width: 800, height: 600 }),
-    () => followLatest,
-    () => {},
+    (session) => saved.get(session) ?? followLatest,
+    (session, position) => saved.set(session, position),
     () => String(++id),
   );
   function watch(): TranscriptWatch {
@@ -71,8 +73,70 @@ function fixture(register?: (request: Request) => Promise<void>) {
     sync.apply(session, window);
   }
   const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
-  return { sync, posted, watch, frame, apply, settled };
+  return { sync, posted, saved, watch, frame, apply, settled };
 }
+
+void test("detached scrolling saves exact reading points without publishing chat changes", () => {
+  const { sync, posted, saved, watch, frame, apply } = fixture();
+  const reading = (order: number, viewportOffset: number) =>
+    ({
+      target: { kind: "anchor", entry: row(order).entry.entry, utf8Offset: order },
+      viewportOffset,
+      followsLatest: false,
+    }) as const;
+  try {
+    sync.select("chat", "stream");
+    sync.receive("transcriptSnapshot", board(frame(1), body(1), body(2)), 100);
+    apply("chat");
+    let notifications = 0;
+    const stopListening = sync.listen("chat", () => ++notifications);
+    try {
+      // Detaching is observable, but a wheel step within the same board is not.
+      sync.recordPosition("chat", reading(1, 24));
+      assert.ok(notifications > 0);
+      assert.equal(sync.read("chat").position.followsLatest, false);
+      sync.receive(
+        "transcriptSnapshot",
+        { ...board(frame(1), body(1), body(2)), anchor: reading(1, 24).target },
+        100,
+      );
+      apply("chat");
+      notifications = 0;
+      const observable = sync.read("chat");
+      const watchCount = posted.length;
+      for (let index = 0; index < 12; index++)
+        sync.recordPosition("chat", reading(index < 6 ? 1 : 2, 23 - index));
+      assert.equal(notifications, 0);
+      assert.equal(sync.read("chat"), observable);
+      assert.equal(posted.length, watchCount);
+      const final = reading(2, 12);
+      assert.deepEqual(sync.readingPosition("chat"), final);
+      sync.select("other", "stream");
+      assert.deepEqual(
+        saved.get("chat"),
+        final,
+        "switching flushes the exact latest anchor and offset",
+      );
+      sync.select("chat", "stream");
+      assert.deepEqual(watch().target, final.target, "a warm reopen uses the exact latest anchor");
+      assert.deepEqual(sync.readingPosition("chat"), final);
+      for (const session of ["one", "two", "three", "four"]) sync.select(session, "stream");
+      sync.select("chat", "stream");
+      assert.deepEqual(
+        sync.read("chat").position,
+        final,
+        "cold reopen restores the exact saved offset",
+      );
+      sync.seek("chat", { kind: "tail" });
+      assert.equal(sync.read("chat").position, followLatest);
+      assert.equal(watch().target.kind, "tail");
+    } finally {
+      stopListening();
+    }
+  } finally {
+    sync.select(null, null);
+  }
+});
 
 void test("Transcript watches supersede held posts and clear with increasing commands", async () => {
   let rejectFirst!: (error: Error) => void;
@@ -477,6 +541,28 @@ function board(frame: TranscriptFrame, ...blocks: WindowPart["blocks"]) {
   };
 }
 
+void test("Seeking a pane that no longer owns the watch leaves its reading position intact", () => {
+  const { sync, watch, saved } = fixture();
+  const previous: TranscriptPosition = {
+    followsLatest: false,
+    target: { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 },
+    viewportOffset: 12,
+  };
+  try {
+    sync.select("first", "stream");
+    sync.setPosition("first", previous);
+    sync.select("second", "stream", "first");
+    const pending = watch();
+    sync.seek("first", { kind: "tail" });
+    assert.equal(watch(), pending);
+    sync.select("first", "stream", "second");
+    assert.deepEqual(watch().target, previous.target);
+    assert.deepEqual(saved.get("first"), previous);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 void test("Transcript handoff holds only the displayed facts and confirms revisits atomically", () => {
   const { sync, frame, watch, apply } = fixture();
   const block = body(1);
@@ -831,7 +917,7 @@ void test("scrolling supersedes a pending background coverage repair", () => {
     });
     const repair = watch();
     assert.ok(repair.coverage);
-    sync.setPosition("chat", reading(2));
+    sync.recordPosition("chat", reading(2));
     assert.deepEqual(watch().target, reading(2).target);
     assert.equal(watch().coverage, undefined);
     sync.receive(

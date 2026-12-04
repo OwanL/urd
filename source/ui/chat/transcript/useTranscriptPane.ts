@@ -68,8 +68,9 @@ export function useTranscriptPane(
         sync.toggleFold(session, entry, offset, reading),
       [sync, session],
     ),
+    readPosition: useCallback(() => sync.readingPosition(session), [sync, session]),
     onPositionChange: useCallback(
-      (position: TranscriptPosition) => sync.setPosition(session, position),
+      (position: TranscriptPosition) => sync.recordPosition(session, position),
       [sync, session],
     ),
   };

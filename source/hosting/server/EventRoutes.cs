@@ -31,7 +31,6 @@ internal static class EventRoutes {
       http.Response.StatusCode = StatusCodes.Status200OK;
       http.Response.ContentType = "text/event-stream; charset=utf-8";
       http.Response.Headers.CacheControl = "no-cache, no-store, no-transform";
-      http.Response.Headers.ContentEncoding = "identity";
       http.Response.Headers["X-Accel-Buffering"] = "no";
       http.Response.Headers["X-Content-Type-Options"] = "nosniff";
       JsonSerializerOptions json = http.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;

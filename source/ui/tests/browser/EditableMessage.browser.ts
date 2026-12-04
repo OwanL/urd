@@ -19,8 +19,16 @@ void test("the edit action follows the prompt, not the empty transcript row", as
   const url = `${server.resolvedUrls!.local[0]}editable-message-test`;
   const page = await browser.newPage({ viewport: { width: 1200, height: 400 } });
   await page.goto(url);
-  const prompt = page.getByText("Example prompt", { exact: true });
+  const prompt = page.locator(".message-user").filter({ hasText: "Example prompt" });
   await prompt.waitFor();
+  await t.test("the Markdown paragraph sits evenly inside the bubble", async () => {
+    const { top, bottom } = await prompt.evaluate((element) => {
+      const bubble = element.getBoundingClientRect();
+      const paragraph = element.querySelector("p")!.getBoundingClientRect();
+      return { top: paragraph.top - bubble.top, bottom: bubble.bottom - paragraph.bottom };
+    });
+    assert.equal(bottom, top, "the final paragraph must not add space below the text");
+  });
   const bubble = (await prompt.boundingBox())!;
   const edit = page.getByRole("button", { name: "Edit message" });
   const opacity = () => edit.evaluate((button) => getComputedStyle(button).opacity);

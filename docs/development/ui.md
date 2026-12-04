@@ -59,8 +59,8 @@ details does not select a model or steal search focus.
 Search matches model names, identifiers and providers. Models sort by Models.dev release date,
 newest first, with undated models last and reference output price and identity as stable fallbacks.
 All models stay selectable in the main list unless explicitly hidden.
-Right-click a model, or press Shift+F10 / Context Menu on the highlighted or focused row, for its
-actions. Touch users can long-press a row for the same menu and deliberate access to details.
+Right-click a model, press Shift+F10 / Context Menu on its row, or long-press on touch for
+Hide model or Unhide. Pricing stays on hover and keyboard navigation, not in the menu.
 Hidden models are excluded from the normal list and recoverable from a collapsed Hidden models
 section. A search automatically reveals matching hidden entries below the visible results; their
 names are dimmed and providers remain readable. Hidden rows have no inline action button and are
@@ -514,7 +514,9 @@ not-sent input inspector in the workspace.
 It uses the browser's manual top layer with entirely custom markup/styles, not OS
 menus or dialogs; current browsers with the Popover API are required. Interactive
 panels focus their initial control and return focus on Escape, but outside clicks
-keep their destination. Selection controls keep their own keyboard/value semantics.
+keep their destination. Action menus (`role="menu"`) share 32px rows, dividers between
+adjacent actions, first-item focus and Arrow Up/Down, Home and End navigation.
+Selection controls keep their own keyboard/value semantics.
 Rich detail panels opt into the compact detail-card styles in `controls/overlays.css`.
 Share padding, typography, headings and label/value styles where they fit. Keep
 panel width, charts and interaction controls with the feature; these styles do

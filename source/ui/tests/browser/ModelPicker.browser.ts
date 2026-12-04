@@ -396,18 +396,19 @@ void test("keeps keyboard-revealed details with a model scrolled into view", asy
   await page.getByRole("dialog", { name: `${hoveredLabel} details` }).waitFor();
 });
 
-void test("opens details and hide actions from the row context menu", async () => {
+void test("offers only Hide model from the row context menu", async () => {
   await page.goto(url());
   await trigger().click();
   await model(/Model A, Provider One/).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Details" }).click();
-  const details = page.getByRole("dialog", { name: "Model A details" });
-  await details.waitFor();
-  assert.equal(await selection().textContent(), "");
+  const menu = page.getByRole("menu", { name: "Actions for Model A" });
+  await hide().waitFor();
+  assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["Hide model"]);
+  assert.equal(await focused(hide()), true);
+  assert.equal(await page.getByRole("dialog", { name: "Model A details" }).count(), 0);
   await page.keyboard.press("Escape");
-  await details.waitFor({ state: "hidden" });
+  assert.equal(await focused(search()), true);
   await search().press("Shift+F10");
-  assert.equal(await hide().isVisible(), true);
+  assert.equal(await focused(hide()), true);
   assert.equal(await selection().textContent(), "");
 });
 
@@ -423,16 +424,10 @@ void test("long press opens row actions on touch without selecting", async () =>
   const touch = await context.newCDPSession(page);
   const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
   await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-  await page.getByRole("menuitem", { name: "Details" }).waitFor();
+  await hide().waitFor();
   await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   assert.equal(await selection().textContent(), "");
-  assert.equal(await hide().isVisible(), true);
-  await page.getByRole("menuitem", { name: "Details" }).tap();
-  const details = page.getByRole("dialog", { name: "Model A details" });
-  const detailBounds = await details.boundingBox();
-  assert.ok(detailBounds && detailBounds.x >= 8 && detailBounds.x + detailBounds.width <= 312);
-  await page.keyboard.press("Escape");
-  await model(/Model A, Provider One/).click({ button: "right" });
+  assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Hide model"]);
   await saveHidden(() => hide().tap());
   await model(/Model A, Provider One/).waitFor({ state: "detached" });
   await hidden().tap();
@@ -462,7 +457,7 @@ void test("hides one connection's model, synchronizes tabs and restores after re
   await otherTab.getByRole("button", { name: "Model: Choose model" }).click();
 
   await model(/Model A, Provider One/).click({ button: "right" });
-  assert.equal(await focused(page.getByRole("menuitem", { name: "Details" })), true);
+  assert.equal(await focused(hide()), true);
   await page.keyboard.press("Escape");
   assert.equal(await focused(search()), true);
   assert.equal(await hide().count(), 0);
@@ -518,7 +513,8 @@ void test("retains selected models and closes interactions when the picker locks
   await chosen.click();
   await search().press("Shift+F10");
   assert.equal(await hide().getAttribute("aria-disabled"), "true");
-  await hide().press("Enter");
+  assert.equal(await focused(hide()), true);
+  await page.keyboard.press("Enter");
   assert.deepEqual(saves, []);
   assert.equal(await hidden().count(), 0);
   await page

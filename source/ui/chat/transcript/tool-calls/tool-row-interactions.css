@@ -9,23 +9,17 @@
   margin-bottom: 8px;
 }
 
-.tool-overlay-action,
-.tool-file-menu-item {
-  color: var(--text-primary);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 5px;
-}
-
 .tool-overlay-action {
   flex: none;
   padding: 2px 7px;
-  border-color: var(--border-subtle);
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
   font-size: 12px;
 }
 
-.tool-overlay-action:hover,
-.tool-file-menu-item:hover {
+.tool-overlay-action:hover {
   background: var(--surface-hover);
 }
 
@@ -97,24 +91,10 @@
 
 .tool-file-menu {
   --popover-max-width: 16rem;
-  width: max-content;
   min-width: 12rem;
-  padding: 4px;
-}
-
-.tool-file-menu-items {
-  display: grid;
-  gap: 2px;
-}
-
-.tool-file-menu-item {
-  width: 100%;
-  padding: 5px 8px;
-  text-align: left;
   font-size: 12px;
 }
 
-.tool-file-menu-item:focus-visible,
 .tool-overlay-action:focus-visible {
   outline: var(--focus-outline);
   outline-offset: 0;

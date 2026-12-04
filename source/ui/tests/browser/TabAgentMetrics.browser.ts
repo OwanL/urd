@@ -112,7 +112,23 @@ void test("live agents show inline own metrics and assigned bucket colors in a n
   await tab.press("Shift+F10");
   const actions = page.getByRole("menu", { name: "Parent chat actions" });
   await actions.getByRole("menuitem", { name: "Pin tab" }).waitFor();
-  await actions.getByRole("menuitem", { name: "Live agents" }).click();
+  assert.equal(await actions.getByRole("menuitem", { name: "Snooze…" }).isDisabled(), true);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(
+    await actions
+      .getByRole("menuitem", { name: "Close chat" })
+      .evaluate((item) => item.matches(":focus")),
+    true,
+  );
+  await page.keyboard.press("ArrowUp");
+  assert.equal(
+    await actions
+      .getByRole("menuitem", { name: "Live agents" })
+      .evaluate((item) => item.matches(":focus")),
+    true,
+  );
+  await page.keyboard.press("Enter");
   await menu.waitFor({ timeout: 5_000 });
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden", timeout: 5_000 });

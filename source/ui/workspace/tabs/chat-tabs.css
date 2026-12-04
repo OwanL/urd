@@ -254,29 +254,6 @@
 
 .chat-tab-menu {
   width: 174px;
-  padding: 4px;
-}
-
-.chat-tab-menu button {
-  display: flex;
-  width: 100%;
-  min-height: 32px;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  text-align: start;
-}
-
-.chat-tab-menu button + button {
-  margin-top: 4px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.chat-tab-menu button:hover:enabled {
-  background: var(--surface-hover);
 }
 
 .chat-tab.is-pinned {

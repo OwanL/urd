@@ -79,8 +79,6 @@ export function ToolRowInteractionsProvider({
   const announcementTimer = useRef<number | undefined>(undefined);
   const copyController = useRef<AbortController | null>(null);
   const popoverAnchor = useRef<HTMLElement | null>(null);
-  const firstMenuItem = useRef<HTMLButtonElement>(null);
-  const secondMenuItem = useRef<HTMLButtonElement>(null);
   popoverAnchor.current = active?.anchor ?? null;
 
   const dismiss = useCallback((returnFocus: boolean) => {
@@ -360,7 +358,6 @@ export function ToolRowInteractionsProvider({
           label={active.kind === "inspection" ? "Tool call details" : "File actions"}
           role={active.kind === "inspection" ? "dialog" : "menu"}
           placement="below"
-          {...(active.kind === "menu" ? { initialFocus: firstMenuItem } : {})}
           autoFocus={active.kind === "menu" || active.pinned}
           onClose={(returnFocus) => {
             if (activeRef.current?.id === active.id) dismiss(returnFocus);
@@ -382,8 +379,6 @@ export function ToolRowInteractionsProvider({
             />
           ) : (
             <ToolFileMenu
-              firstMenuItem={firstMenuItem}
-              secondMenuItem={secondMenuItem}
               shownMenuMessage={shownMenuMessage}
               onCopy={() => void copyPath(active)}
               onReveal={() => void revealPath(active)}

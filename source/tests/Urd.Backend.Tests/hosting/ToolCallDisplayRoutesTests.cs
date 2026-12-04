@@ -11,26 +11,6 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class ToolCallDisplayRoutesTests {
   [Fact]
-  public async Task HistoryExposesDeduplicatedLabelsWithoutExcerpts() {
-    using var database = new TemporaryDatabase();
-    SeedToolCall(database, out Guid sessionId, out _, out Guid requestId,
-        out string callId, out _, out _, out _, out _);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
-    await server.WaitForReadyAsync();
-
-    using (HttpResponseMessage history = await RequestAsync(server.Client, HttpMethod.Get,
-        $"/api/sessions/{sessionId}/history?mode=latest&expectedHistoryRevision=0")) {
-      Assert.Equal(HttpStatusCode.OK, history.StatusCode);
-      AssertPrivateResponse(history);
-      string text = await history.Content.ReadAsStringAsync();
-      using JsonDocument body = JsonDocument.Parse(text);
-      AssertLabel(body.RootElement.GetProperty("toolLabels"), requestId, callId);
-      Assert.DoesNotContain("argumentsExcerpt", text, StringComparison.OrdinalIgnoreCase);
-      Assert.DoesNotContain("do-not-send", text, StringComparison.Ordinal);
-    }
-  }
-
-  [Fact]
   public async Task ToolCallTranscriptReturnsFoundMissingAndBoundedPreviewResponses() {
     using var database = new TemporaryDatabase();
     SeedToolCall(database, out Guid sessionId, out _, out Guid requestId, out string callId,
@@ -105,7 +85,7 @@ public sealed class ToolCallDisplayRoutesTests {
     string parent = $"/api/sessions/{parentId:D}";
 
     string[] reads = [
-      "/subagent-view", "/history?mode=latest&expectedHistoryRevision=0", "/positions?expectedHistoryRevision=0",
+      "/subagent-view",
       $"/content?executionId={runId:D}&messageId={promptId:D}&role=user&historyRevision=0&segmentIndex=0&utf8Offset=0",
       $"/tool-calls/{requestId:D}/{callId}?expectedHistoryRevision=0&returned=true&full=false",
       $"/prepass/{Guid.Empty:D}/title?historyRevision=0", $"/compactions/{compactionId:D}?expectedHistoryRevision=0"
@@ -129,9 +109,6 @@ public sealed class ToolCallDisplayRoutesTests {
       Assert.Equal(HttpStatusCode.Forbidden, unmarked.StatusCode);
     using (HttpResponseMessage primaryView = await RequestAsync(server.Client, HttpMethod.Get, parent + reads[0]))
       Assert.Equal(HttpStatusCode.NotFound, primaryView.StatusCode);
-    using (HttpResponseMessage stale = await RequestAsync(server.Client, HttpMethod.Get,
-        child + "/history?mode=latest&expectedHistoryRevision=1"))
-      Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
     using (HttpResponseMessage snapshot = await RequestAsync(server.Client, HttpMethod.Get, child + "/snapshot"))
       Assert.Equal(HttpStatusCode.NotFound, snapshot.StatusCode);
     using (HttpResponseMessage mutation = await RequestAsync(server.Client, HttpMethod.Post,
@@ -177,14 +154,6 @@ public sealed class ToolCallDisplayRoutesTests {
     Assert.Equal($"/select,\"{path}\"", start.Arguments);
     Assert.Empty(start.ArgumentList);
     Assert.False(start.UseShellExecute);
-  }
-
-  private static void AssertLabel(JsonElement labels, Guid requestId, string callId) {
-    Assert.Single(labels.EnumerateObject());
-    JsonElement label = labels.GetProperty($"{requestId:D}/{callId}");
-    Assert.Equal("read", label.GetProperty("icon").GetString());
-    Assert.Equal("file.txt", label.GetProperty("title").GetString());
-    Assert.NotNull(label.GetProperty("path").GetString());
   }
 
   private static void SeedToolCall(TemporaryDatabase database, out Guid sessionId, out Guid runId,

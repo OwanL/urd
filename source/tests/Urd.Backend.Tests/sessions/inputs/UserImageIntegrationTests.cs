@@ -32,7 +32,7 @@ public sealed class UserImageIntegrationTests {
     var page = await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
     var user = Assert.Single(page.Entries, item => item.Entry.Kind == TranscriptEntryKind.User);
     Assert.Equal(new[] { first, second }, user.Images);
-    var positioned = await session.Transcript.ReadEntryPositionAsync(0, user.Entry);
+    var positioned = fixture.Store.Positions.LocateEntry(session.Id, 0, user.Entry);
     Assert.Equal(new[] { first, second }, Assert.Single(positioned.Entries, item => item.Descriptor.Entry == user.Entry).Descriptor.Images);
     var imageOnlyMessage = Assert.Single(client.Requests[0], message => message.Role == ChatRole.User);
     Assert.All(imageOnlyMessage.Contents, content => Assert.IsType<DataContent>(content));

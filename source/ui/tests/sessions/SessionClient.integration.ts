@@ -9,6 +9,7 @@ import { SessionClient } from "../../sessions/SessionClient.ts";
 import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import { RequestError } from "../../http/RequestError.ts";
 import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
+import { readTranscript } from "../support/ReadTranscript.ts";
 import { ServerProcess } from "../support/ServerProcess.ts";
 import { startLocalModelServer } from "../support/LocalModelServer.ts";
 
@@ -192,20 +193,15 @@ void test(
     assert.equal(model.calls[0]!.request.model, "fixture-a");
     assert.equal(model.calls[0]!.request.reasoning_effort, "high");
 
-    const history = await request(
-      client.getHistory(
-        id,
-        { mode: "latest", expectedHistoryRevision: initial.historyRevision },
-        signal,
-      ),
-    );
-    assert.equal(history.sessionId, id);
-    assert.equal(history.historyRevision, initial.historyRevision);
-    assert.equal(history.hasBefore, false);
-    assert.equal(history.hasAfter, false);
-    assert.deepEqual(history.settlements, [{ executionId, outcome: "completed", error: null }]);
-    const user = history.entries.find((entry) => entry.entry.kind === "user");
-    const assistant = history.entries.find((entry) => entry.entry.kind === "text");
+    const window = await request(readTranscript(server.origin, id, signal));
+    assert.equal(window.state.sessionId, id);
+    assert.equal(window.state.historyRevision, initial.historyRevision);
+    assert.equal(window.hasBefore, false);
+    assert.equal(window.hasAfter, false);
+    assert.deepEqual(settled.lastSettlement, { executionId, outcome: "completed", error: null });
+    const entries = window.rows.map((row) => row.entry);
+    const user = entries.find((entry) => entry.entry.kind === "user");
+    const assistant = entries.find((entry) => entry.entry.kind === "text");
     assert.ok(user?.text);
     assert.ok(assistant?.text);
     assert.equal(user.entry.executionId, executionId);
@@ -279,11 +275,9 @@ void test(
       client.getMessageContent(id, user.text.from, signal),
       (error) => error instanceof RequestError && error.status === 409,
     );
-    const revised = await request(
-      client.getHistory(id, { mode: "latest", expectedHistoryRevision: 1 }, signal),
-    );
-    assert.equal(revised.entries.length, 2);
-    assert.equal(revised.entries[0]!.entry.entryId, edit.operationId);
+    const revised = await request(readTranscript(server.origin, id, signal));
+    assert.equal(revised.rows.length, 2);
+    assert.equal(revised.rows[0]!.entry.entry.entryId, edit.operationId);
     assert.deepEqual(
       (await request(client.list(undefined, signal))).latestLlmSelection,
       edit.llmSelection,
@@ -312,9 +306,7 @@ void test(
     const continuedMessages = model.calls[2]!.request.messages as { role: string }[];
     assert.equal(continuedMessages.filter((message) => message.role === "user").length, 1);
     assert.equal(continuedMessages.at(-1)?.role, "assistant");
-    const continuedHistory = await request(
-      client.getHistory(id, { mode: "latest", expectedHistoryRevision: 1 }, signal),
-    );
-    assert.equal(continuedHistory.entries.filter((entry) => entry.entry.kind === "user").length, 1);
+    const continuedWindow = await request(readTranscript(server.origin, id, signal));
+    assert.equal(continuedWindow.rows.filter((row) => row.entry.entry.kind === "user").length, 1);
   },
 );

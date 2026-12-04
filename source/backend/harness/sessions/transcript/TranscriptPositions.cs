@@ -24,7 +24,3 @@ public sealed record TranscriptPositionWindow(
     TranscriptPositionState State, TranscriptPosition? Target,
     IReadOnlyList<TranscriptPositionedEntry> Entries, bool HasBefore, bool HasAfter,
     IReadOnlyList<SessionExecutionResult> Settlements, long? WorkVersion = null);
-
-// NextAfterRank is an exclusive keyset cursor in this history revision, not an ordinal.
-public sealed record TranscriptPromptPage(
-    TranscriptPositionState State, IReadOnlyList<TranscriptPosition> Prompts, long? NextAfterRank);

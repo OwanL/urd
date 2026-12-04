@@ -111,13 +111,6 @@ public sealed class SessionRoutesTests {
     Guid sessionId = createdBody.RootElement.GetProperty("sessionId").GetGuid();
     Assert.Equal($"/api/sessions/{sessionId}/snapshot", created.Headers.Location?.OriginalString);
 
-    using (HttpResponseMessage emptySummary = await RequestAsync(server.Client, HttpMethod.Get,
-        $"/api/sessions/{sessionId}/positions?expectedHistoryRevision=0")) {
-      Assert.Equal(HttpStatusCode.OK, emptySummary.StatusCode);
-      using JsonDocument body = JsonDocument.Parse(await emptySummary.Content.ReadAsStringAsync());
-      Assert.Equal(0L, body.RootElement.GetProperty("entryCount").GetInt64());
-      Assert.Equal(0L, body.RootElement.GetProperty("totalWeight").GetInt64());
-    }
     using (HttpResponseMessage absent = await RequestAsync(server.Client, HttpMethod.Get,
         $"/api/sessions/{sessionId}/message-submissions/{Guid.NewGuid()}")) {
       Assert.Equal(HttpStatusCode.OK, absent.StatusCode);
@@ -168,24 +161,6 @@ public sealed class SessionRoutesTests {
     Assert.InRange(snapshot.FirstUserPreview.Length, 1, 256);
     Assert.StartsWith(snapshot.FirstUserPreview, text, StringComparison.Ordinal);
 
-    string positionPath = $"/api/sessions/{sessionId}/positions?expectedHistoryRevision={snapshot.HistoryRevision}";
-    using HttpResponseMessage summaryResponse = await RequestAsync(server.Client, HttpMethod.Get, positionPath);
-    Assert.Equal(HttpStatusCode.OK, summaryResponse.StatusCode);
-    AssertPrivateResponse(summaryResponse);
-    using JsonDocument summary = JsonDocument.Parse(await summaryResponse.Content.ReadAsStringAsync());
-    JsonElement state = summary.RootElement;
-    Assert.Equal(sessionId, state.GetProperty("sessionId").GetGuid());
-    Assert.Equal(snapshot.HistoryRevision, state.GetProperty("historyRevision").GetInt64());
-    Assert.True(state.GetProperty("positionVersion").GetInt64() > 0);
-    Assert.True(state.GetProperty("entryCount").GetInt64() > 0);
-    Assert.True(state.GetProperty("totalWeight").GetInt64() > 0);
-
-    using (HttpResponseMessage stale = await RequestAsync(server.Client, HttpMethod.Get,
-        $"/api/sessions/{sessionId}/positions?expectedHistoryRevision={snapshot.HistoryRevision + 1}"))
-      Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
-    using (HttpResponseMessage missingSession = await RequestAsync(server.Client, HttpMethod.Get,
-        $"/api/sessions/{Guid.NewGuid()}/positions?expectedHistoryRevision=0"))
-      Assert.Equal(HttpStatusCode.NotFound, missingSession.StatusCode);
     var message = new MessageRef(receipt.ExecutionId.Value, submission.SubmissionId, MessageRole.User, snapshot.HistoryRevision);
     var cursor = new MessageContentCursor(message, 0, 0);
     string contentPath = $"/api/sessions/{sessionId}/content?executionId={cursor.Message.ExecutionId}"

@@ -3,7 +3,7 @@ import { json } from "node:stream/consumers";
 import type { TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { createServer } from "vite";
-import type { TranscriptHistoryPage } from "../../sessions/transcript/Messages.ts";
+import type { TranscriptEntryDescriptor } from "../../sessions/transcript/Messages.ts";
 import type {
   TranscriptClear,
   TranscriptWatch,
@@ -46,35 +46,24 @@ function sendJson(response: ServerResponse, data: unknown) {
   response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(data));
 }
 
-function history(sessionId: string): TranscriptHistoryPage {
-  const historyRevision = snapshot().historyRevision;
-  return {
-    sessionId,
-    historyRevision,
-    entries:
-      sessionId === chatId(1)
-        ? Array.from({ length: 40 }, (_, index) => ({
-            entry: {
-              executionId: firstExecutionId,
-              entryId: `marker-${index}`,
-              kind: "compaction",
-              historyRevision,
-            },
-            createdAt: null,
-            text: null,
-            tool: null,
-            compaction: {
-              reason: "manual",
-              estimatedContextTokensBefore: 100,
-              estimatedContextTokensAfter: 50,
-            },
-          }))
-        : [],
-    toolLabels: {},
-    hasBefore: false,
-    hasAfter: false,
-    settlements: [],
-  };
+function transcriptEntries(session: string, historyRevision: number): TranscriptEntryDescriptor[] {
+  if (session !== chatId(1)) return [];
+  return Array.from({ length: 40 }, (_, index) => ({
+    entry: {
+      executionId: firstExecutionId,
+      entryId: `marker-${index}`,
+      kind: "compaction",
+      historyRevision,
+    },
+    createdAt: null,
+    text: null,
+    tool: null,
+    compaction: {
+      reason: "manual",
+      estimatedContextTokensBefore: 100,
+      estimatedContextTokensAfter: 50,
+    },
+  }));
 }
 
 export async function startMembershipHost(t: TestContext, initialSessions: string[]) {
@@ -146,25 +135,26 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     ) {
       const watch = (await json(request)) as TranscriptWatch | TranscriptClear;
       if ("session" in watch && sessions.has(watch.session)) {
-        const page = history(watch.session);
-        const entries = page.entries;
+        const snapshot = sessionSnapshot(watch.session);
+        const { historyRevision } = snapshot;
+        const entries = transcriptEntries(watch.session, historyRevision);
         view.stream?.write(
           sse("transcriptSnapshot", {
             session: watch.session,
             requestId: watch.requestId,
             epoch: watch.requestId,
-            historyRevision: page.historyRevision,
+            historyRevision,
             formatterVersion: 10,
             sequence: 1,
             watermark: "1",
-            snapshot: sessionSnapshot(watch.session),
+            snapshot,
             snapshotVersion: 1,
             questionsVersion: 0,
             target: watch.target,
             window: {
               state: {
                 sessionId: watch.session,
-                historyRevision: page.historyRevision,
+                historyRevision,
                 positionVersion: 0,
                 entryCount: entries.length,
                 totalWeight: entries.length,
@@ -258,7 +248,7 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     }
     if (path === "/api/providers" || path === "/api/providers/health")
       return sendJson(response, []);
-    const match = /^\/api\/sessions\/([^/]+)\/(close|snapshot|history|user-questions)$/.exec(path);
+    const match = /^\/api\/sessions\/([^/]+)\/(close|snapshot|user-questions)$/.exec(path);
     const id = match?.[1];
     const operation = match?.[2];
     if (id && sessions.has(id)) {
@@ -277,7 +267,6 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
         return;
       }
       if (operation === "snapshot") return sendJson(response, sessionSnapshot(id));
-      if (operation === "history") return sendJson(response, history(id));
       if (operation === "user-questions") return sendJson(response, []);
     }
     response.writeHead(404).end();

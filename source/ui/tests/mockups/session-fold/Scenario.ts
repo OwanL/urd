@@ -1,7 +1,6 @@
 import type {
   ToolCallLabel,
   ToolCallTranscript,
-  TranscriptHistoryPage,
   TranscriptToolFacts,
 } from "../../../sessions/transcript/Messages.ts";
 
@@ -299,54 +298,6 @@ export const sessions: readonly {
     ],
   },
 ];
-
-export function historyPage(sessionId: string): TranscriptHistoryPage {
-  const session = sessions.find((item) => item.id === sessionId);
-  if (!session) throw new Error(`Unknown session: ${sessionId}`);
-  const entries = session.turns.flatMap((turn) =>
-    (["user", "text"] as const).map((kind) => {
-      const entryId = `${turn.id}-${kind}`;
-      const entry = { executionId: `execution-${turn.id}`, entryId, kind, historyRevision: 1 };
-      const cursor = {
-        message: {
-          executionId: entry.executionId,
-          messageId: entryId,
-          role: kind === "user" ? ("user" as const) : ("assistant" as const),
-          historyRevision: 1,
-        },
-        segmentIndex: 0,
-        utf8Offset: 0,
-      };
-      return {
-        entry,
-        createdAt: turn.startedAt,
-        text: {
-          from: cursor,
-          availableThrough: {
-            ...cursor,
-            utf8Offset: new TextEncoder().encode(kind === "user" ? turn.prompt : turn.answer)
-              .length,
-          },
-          isClosed: true,
-          finalOutputCommitted: true,
-        },
-        tool: null,
-        ...(kind === "user"
-          ? { response: { modelId: "gpt-5.4", reasoningEffort: "high", startedAt: turn.startedAt } }
-          : {}),
-      };
-    }),
-  );
-  return {
-    sessionId,
-    historyRevision: 1,
-    entries,
-    toolLabels: {},
-    hasBefore: false,
-    hasAfter: false,
-    settlements: [],
-  };
-}
 
 export function toolPayload(sessionId: string, callId: string): ToolCallTranscript {
   const work = sessions

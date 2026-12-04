@@ -451,23 +451,6 @@ export async function runTranscriptBaseline() {
         "Heavy session's bounded stage-1 latest window; no 100k-row virtualization or automatic older-history traversal",
       longTasks: summarizeTasks((await probe(page, clock)).tasks, scrollStart, scrollEnd),
     };
-    const http = [];
-    for (const id of ids.slice(0, 5)) {
-      const samples = [];
-      for (let sample = 0; sample < 10; sample++) {
-        const start = performance.now();
-        const history = await client.getHistory(id, { mode: "latest", expectedHistoryRevision: 0 });
-        samples.push(performance.now() - start);
-        assert.equal(history.entries.length, 60);
-        assert.equal(history.hasBefore, true);
-      }
-      http.push({ session: id, milliseconds: samples });
-    }
-    report.latestWindowHTTP = {
-      scope:
-        "Node typed-client loopback request through JSON decode; first sample and nine warm reads, not cold disk/cache",
-      sessions: http,
-    };
     report.pageErrors = pageErrors;
     assert.deepEqual(pageErrors, []);
     report.completed = true;

@@ -9,10 +9,7 @@ import type {
   MessageContentCursor,
   MessageContentPage,
   NotSentPage,
-  TranscriptHistoryPage,
-  TranscriptHistoryQuery,
   ToolCallTranscript,
-  TranscriptPositionSummary,
 } from "./transcript/Messages.ts";
 import type {
   CompactionReceipt,
@@ -227,25 +224,6 @@ export class SessionClient {
     return requestJson(url, "GET", undefined, signal);
   }
 
-  getHistory(
-    sessionId: string,
-    query: TranscriptHistoryQuery,
-    signal?: AbortSignal,
-  ): Promise<TranscriptHistoryPage> {
-    const url = this.url(`/${encodeURIComponent(sessionId)}/history`);
-    url.searchParams.set("mode", query.mode);
-    url.searchParams.set("expectedHistoryRevision", String(query.expectedHistoryRevision));
-    if (query.mode !== "latest") {
-      const { anchor } = query;
-      if (anchor.historyRevision !== query.expectedHistoryRevision)
-        throw new TypeError("History anchor must belong to the expected revision.");
-      url.searchParams.set("executionId", anchor.executionId);
-      url.searchParams.set("entryId", anchor.entryId);
-      url.searchParams.set("kind", anchor.kind);
-    }
-    return requestJson(url, "GET", undefined, signal);
-  }
-
   async readToolCallTranscript(
     sessionId: string,
     requestId: string,
@@ -272,16 +250,6 @@ export class SessionClient {
 
   revealPath(path: string): Promise<void> {
     return requestEmpty(new URL("/api/files/reveal", this.origin), "POST", { path });
-  }
-
-  getPositionSummary(
-    sessionId: string,
-    expectedHistoryRevision: number,
-    signal?: AbortSignal,
-  ): Promise<TranscriptPositionSummary> {
-    const url = this.url(`/${encodeURIComponent(sessionId)}/positions`);
-    url.searchParams.set("expectedHistoryRevision", String(expectedHistoryRevision));
-    return requestJson(url, "GET", undefined, signal);
   }
 
   getMessageContent(

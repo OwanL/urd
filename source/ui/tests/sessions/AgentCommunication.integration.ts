@@ -10,6 +10,7 @@ import { requestJson } from "../../http/Requests.ts";
 import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
 import { SessionClient } from "../../sessions/SessionClient.ts";
 import { SessionEvents } from "../../sessions/SessionEvents.ts";
+import { readTranscript } from "../support/ReadTranscript.ts";
 import { ServerProcess } from "../support/ServerProcess.ts";
 import { startLocalModelServer, type ModelRequest } from "../support/LocalModelServer.ts";
 
@@ -114,12 +115,10 @@ async function setup(t: TestContext) {
     input: object,
     output: string,
   ) => {
-    const history = await client.getHistory(
-      id,
-      { mode: "latest", expectedHistoryRevision: 0 },
-      signal,
-    );
-    const entry = history.entries.find((candidate) => candidate.tool?.callId === callId);
+    const window = await readTranscript(server.origin, id, signal);
+    const entry = window.rows
+      .map((row) => row.entry)
+      .find((candidate) => candidate.tool?.callId === callId);
     assert.ok(entry?.tool);
     assert.equal(entry.tool.name, name);
     assert.equal(entry.tool.outcome, "completed");
@@ -285,22 +284,19 @@ void test(
     assert.ok(question);
     assert.ok(text(question).includes('[QUESTION FROM agent "Fixture Asker"'));
     assert.ok(text(question).endsWith(prompt));
-    const history = await f.client.getHistory(
-      recipient,
-      { mode: "latest", expectedHistoryRevision: 0 },
-      f.signal,
-    );
-    const questionEntry = history.entries.find(
+    const window = await readTranscript(f.origin, recipient, f.signal);
+    const entries = window.rows.map((row) => row.entry);
+    const questionEntry = entries.find(
       (entry) => entry.entry.executionId === wakeId && entry.entry.kind === "user",
     );
     assert.ok(questionEntry);
     assert.equal(questionEntry.agentQuestion?.senderTitle, askerTitle);
     assert.equal(
-      history.entries.find((entry) => entry.entry.executionId === recipientBoot)?.agentQuestion,
+      entries.find((entry) => entry.entry.executionId === recipientBoot)?.agentQuestion,
       null,
     );
     assert.deepEqual(
-      history.entries
+      entries
         .filter((entry) => entry.entry.kind === "user" && entry.agentQuestion === null)
         .map((entry) => entry.entry.executionId),
       [recipientBoot],
@@ -610,12 +606,10 @@ void test("ask_user is offered only to the primary agent", { timeout: 90_000 }, 
   const childUsers = messages(childRequest).filter((message) => message.role === "user");
   assert.equal(childUsers.length, 1);
   assert.equal(text(childUsers[0]!), args.task);
-  const history = await f.client.getHistory(
-    id,
-    { mode: "latest", expectedHistoryRevision: 0 },
-    f.signal,
-  );
-  const call = history.entries.find((entry) => entry.tool?.callId === "call-child");
+  const window = await readTranscript(f.origin, id, f.signal);
+  const call = window.rows
+    .map((row) => row.entry)
+    .find((entry) => entry.tool?.callId === "call-child");
   assert.ok(call?.tool);
   const child = await f.client.getSubagentForCall(
     id,
@@ -635,12 +629,8 @@ void test("ask_user is offered only to the primary agent", { timeout: 90_000 }, 
   assert.deepEqual(view.contextUsage, { usedTokens: 30, source: "measured" });
   assert.equal(view.workingTime?.startedAt, null);
   assert.equal(view.workingTime?.hasUnknownDuration, false);
-  const childHistory = await f.client.getHistory(
-    child.id,
-    { mode: "latest", expectedHistoryRevision: view.historyRevision },
-    f.signal,
-  );
-  assert.ok(childHistory.entries.length > 0);
+  const childWindow = await readTranscript(f.origin, child.id, f.signal, id);
+  assert.ok(childWindow.rows.length > 0);
   assert.deepEqual(await f.client.getLiveSubagents(id, f.signal), []);
   assert.deepEqual(await f.questions(id), []);
 });

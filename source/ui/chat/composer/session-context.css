@@ -16,6 +16,10 @@
   cursor: default;
 }
 
+.session-context-indicator[aria-disabled="true"] .session-context-action {
+  color: var(--text-secondary);
+}
+
 .session-context-status {
   margin-inline-start: 5px;
   color: var(--text-secondary);

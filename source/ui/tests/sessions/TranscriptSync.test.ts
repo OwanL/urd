@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { RequestError } from "../../http/RequestError.ts";
+import { snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
 import { followLatest } from "../../sessions/transcript/TranscriptPosition.ts";
 import type {
   TranscriptFrame,
@@ -309,7 +311,7 @@ void test("Transcript gap or wrong splice base repairs from a fresh watch withou
   }
 });
 
-void test("Transcript heartbeat watermark mismatch repairs even without a sequence gap", async () => {
+void test("Transcript heartbeat watermark mismatch retains rows but requires fresh facts", async () => {
   const { sync, watch, frame, apply, settled } = fixture();
   try {
     sync.select("chat", "stream");
@@ -326,6 +328,130 @@ void test("Transcript heartbeat watermark mismatch repairs even without a sequen
     assert.equal("resume" in watch(), false);
     assert.equal(sync.read("chat").ready?.cursor.sequence, 1);
     assert.equal(sync.read("chat").staging, null);
+    assert.equal(sync.read("chat").sessionFacts, "unconfirmed");
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("chat");
+    assert.equal(sync.read("chat").sessionFacts, "confirmed");
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("same-session watch replacement keeps applied facts, not viewport readiness", () => {
+  const { sync, frame, apply } = fixture();
+  const initial = snapshot({ sessionId: "chat", historyRevision: 0 });
+  const metadata = { snapshotVersion: 4, questionsVersion: 2 };
+  try {
+    sync.select("chat", "stream");
+    sync.receive("transcriptSnapshot", { ...frame(1), ...metadata, snapshot: initial }, 100);
+    apply("chat");
+    const { ready } = sync.read("chat");
+    assert.ok(ready);
+    assert.equal(sync.read("chat").sessionFacts, "confirmed");
+
+    sync.seek("chat", { kind: "tail" });
+    assert.equal(
+      sync.read("chat").current,
+      false,
+      "the explicit destination still needs measurement",
+    );
+    assert.equal(sync.read("chat").sessionFacts, "confirmed");
+    assert.equal(
+      sync.read("chat").ready,
+      ready,
+      "the same applied snapshot and order stay available",
+    );
+    const changed = { ...initial, contextUsage: { source: "measured", usedTokens: 1200 } } as const;
+    sync.receive(
+      "transcriptSnapshot",
+      { ...frame(1), ...metadata, epoch: "replacement", snapshot: changed },
+      100,
+    );
+    assert.equal(sync.read("chat").ready, ready, "received facts are not yet applied");
+    apply("chat");
+    const next = sync.read("chat").ready;
+    assert.equal(
+      next?.snapshot,
+      changed,
+      "changed snapshot contents are not deduplicated by version",
+    );
+    assert.equal(next?.snapshotNotice, ready.snapshotNotice);
+    assert.equal(next?.questionsNotice, ready.questionsNotice);
+    assert.ok(
+      next && next.snapshotOrder > ready.snapshotOrder,
+      "only an applied replacement contributes a new snapshot observation",
+    );
+
+    sync.receive(
+      "transcriptDelta",
+      { ...frame(2), ...metadata, epoch: "replacement", window: null, snapshotVersion: 5 },
+      100,
+    );
+    assert.notEqual(sync.read("chat").ready?.snapshotNotice, ready.snapshotNotice);
+    assert.equal(sync.read("chat").ready?.questionsNotice, ready.questionsNotice);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("a newer history fences the older applied snapshot until the new board applies", () => {
+  const { sync, frame, apply } = fixture();
+  try {
+    sync.select("chat", "stream");
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("chat");
+    const retained = sync.read("chat").ready;
+    assert.ok(retained?.window);
+    sync.seek("chat", { kind: "tail" });
+    const revised = frame(1);
+    assert.ok(revised.window);
+    sync.receive(
+      "transcriptSnapshot",
+      {
+        ...revised,
+        historyRevision: 1,
+        window: { ...revised.window, state: { ...revised.window.state, historyRevision: 1 } },
+      },
+      100,
+    );
+    assert.equal(sync.read("chat").ready, retained);
+    assert.equal(sync.read("chat").sessionFacts, "unconfirmed");
+    sync.apply("chat", retained.window);
+    assert.equal(sync.read("chat").sessionFacts, "unconfirmed");
+    apply("chat");
+    assert.equal(sync.read("chat").sessionFacts, "confirmed");
+    assert.equal(sync.read("chat").ready?.cursor.historyRevision, 1);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("retained invalidation and access failure fence applied facts", async () => {
+  let denied = false;
+  const { sync, frame, apply, settled } = fixture((request) =>
+    denied && "session" in request
+      ? Promise.reject(new RequestError(403, null))
+      : Promise.resolve(),
+  );
+  try {
+    sync.select("first", "stream");
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("first");
+    sync.select("second", "stream", "first");
+    sync.receive("transcriptInvalidate", { ...frame(1), invalidatedSessions: ["first"] }, 100);
+    assert.equal(sync.read("first").ready, null);
+    assert.equal(sync.read("first").sessionFacts, "unconfirmed");
+
+    sync.receive("transcriptSnapshot", frame(1), 100);
+    apply("second");
+    assert.equal(sync.read("second").sessionFacts, "confirmed");
+
+    denied = true;
+    sync.seek("second", { kind: "tail" });
+    await settled();
+    assert.equal(sync.read("second").ready, null);
+    assert.equal(sync.read("second").sessionFacts, "unconfirmed");
+    assert.match(sync.read("second").error ?? "", /403/);
   } finally {
     sync.select(null, null);
   }
@@ -351,26 +477,44 @@ function board(frame: TranscriptFrame, ...blocks: WindowPart["blocks"]) {
   };
 }
 
-void test("Transcript revisits a last-known board and atomically confirms exact multipart references", () => {
+void test("Transcript handoff holds only the displayed facts and confirms revisits atomically", () => {
   const { sync, frame, watch, apply } = fixture();
   const block = body(1);
   try {
     sync.select("first", "stream");
+    const first = watch();
     sync.receive("transcriptSnapshot", board(frame(1), block), 100);
     apply("first");
     const retained = sync.read("first").ready?.window;
     assert.ok(retained);
-    sync.select("second", "stream", "first");
+    sync.select("second", "stream", "first", false, undefined, undefined, false);
+    assert.equal(sync.read("first").sessionFacts, "held");
+    assert.equal(sync.read("second").sessionFacts, "unconfirmed");
+    sync.receive("transcriptSnapshot", frame(1, first), 100);
+    assert.equal(sync.read("first").ready?.window, retained);
+    assert.equal(sync.read("first").sessionFacts, "held");
+    sync.select("second", null, "first");
+    assert.equal(sync.read("first").sessionFacts, "unconfirmed", "disconnect ends the hold");
+
+    sync.select("second", "resumed", "first");
     assert.equal(watch().retainedBlocks, undefined, "different sessions cannot share client pins");
     sync.receive("transcriptSnapshot", frame(1), 100);
     apply("second");
-    sync.select("second", "stream", "second");
-    sync.select("first", "stream", "second");
+    sync.select("second", "resumed", "second");
+    sync.select("first", "resumed", "second");
+    assert.equal(sync.read("second").sessionFacts, "held");
     assert.equal(sync.read("first").ready?.window, retained);
     assert.equal(sync.read("first").current, false);
     assert.equal(sync.canApply("first", retained), true);
     sync.apply("first", retained);
+    sync.select("first", "resumed", "first");
     assert.equal(sync.read("first").current, false, "local layout cannot confirm freshness");
+    assert.equal(sync.read("first").sessionFacts, "unconfirmed");
+    assert.equal(
+      sync.read("second").sessionFacts,
+      "unconfirmed",
+      "revealing another chat ends the hold",
+    );
     assert.deepEqual(watch().retainedBlocks, {
       historyRevision: 0,
       formatterVersion: 2,

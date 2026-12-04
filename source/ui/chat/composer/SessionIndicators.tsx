@@ -24,12 +24,13 @@ interface SessionIndicatorsProps {
   pushedUsage?: SessionMetricsValue | null | undefined;
   promptCache: PromptCacheState;
   compaction?: {
-    canCompact: boolean;
+    offerCompact: boolean;
+    offerCancel: boolean;
     status: "requesting" | "queued" | "running" | null;
     message: string | null;
     unavailableReason: string | null;
     onCheck: (() => void) | undefined;
-    onCompact(): void;
+    onCompact: (() => void) | undefined;
     onCancel: (() => void) | undefined;
   };
 }
@@ -66,7 +67,8 @@ export function SessionIndicators({
     status: compactionStatus = null,
     message: compactionMessage,
     unavailableReason: compactionUnavailableReason,
-    canCompact = false,
+    offerCompact = false,
+    offerCancel = false,
     onCheck: onCheckCompaction,
     onCompact,
     onCancel: onCancelCompaction,
@@ -83,19 +85,23 @@ export function SessionIndicators({
     compactionStatus === "queued"
       ? onCancelCompaction
       : compactionStatus === null
-        ? (onCheckCompaction ?? (canCompact ? onCompact : undefined))
+        ? (onCheckCompaction ?? onCompact)
         : undefined;
+  const showCompactionAction =
+    compactionStatus === "queued"
+      ? offerCancel
+      : compactionStatus === null && (Boolean(onCheckCompaction) || offerCompact);
   const actionLabel =
     compactionStatus === "queued" ? "Cancel" : onCheckCompaction ? "Check" : "Compact";
   const compactionHelp =
-    !compactStatus && !onCompactionAction && compactionUnavailableReason !== compactionMessage
+    !compactStatus && !showCompactionAction && compactionUnavailableReason !== compactionMessage
       ? compactionUnavailableReason
       : null;
   const accessibleLabel = [
     `Context window: ${contextLabel}`,
     contextDetail?.toLowerCase(),
     compactStatus,
-    onCompactionAction && (actionLabel === "Compact" ? actionLabel : `${actionLabel} compaction`),
+    showCompactionAction && (actionLabel === "Compact" ? actionLabel : `${actionLabel} compaction`),
   ]
     .filter(Boolean)
     .join(", ");
@@ -149,7 +155,7 @@ export function SessionIndicators({
           >
             <button
               type="button"
-              class={`session-indicator session-context-indicator ${onCompactionAction ? "has-compaction-action" : ""} ${ratio >= 0.85 ? "is-critical" : ratio >= 0.7 ? "is-warning" : ""}`}
+              class={`session-indicator session-context-indicator ${showCompactionAction ? "has-compaction-action" : ""} ${ratio >= 0.85 ? "is-critical" : ratio >= 0.7 ? "is-warning" : ""}`}
               aria-label={accessibleLabel}
               aria-disabled={compaction ? !onCompactionAction : undefined}
               onClick={onCompactionAction}
@@ -158,7 +164,7 @@ export function SessionIndicators({
                 {contextLabel}
                 {compactStatus && <span class="session-context-status">{compactStatus}</span>}
               </span>
-              {onCompactionAction && (
+              {showCompactionAction && (
                 <span class="session-context-action" aria-hidden="true">
                   {actionLabel}
                 </span>

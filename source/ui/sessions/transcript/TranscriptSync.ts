@@ -52,6 +52,8 @@ export interface TranscriptChatView {
   readonly openWork: ReadonlySet<string>;
   readonly foldGeneration: number;
   readonly current: boolean;
+  // Only an applied publication can supply session facts. A cached board is not confirmation.
+  readonly sessionFacts: "unconfirmed" | "confirmed" | "held";
   readonly seekingLatest: boolean;
   readonly error: string | null;
   readonly projection: TranscriptRebuild | null;
@@ -70,6 +72,7 @@ const initialView: TranscriptChatView = {
   openWork: new Set(),
   foldGeneration: 0,
   current: false,
+  sessionFacts: "unconfirmed",
   seekingLatest: false,
   error: null,
   projection: null,
@@ -119,6 +122,7 @@ export class TranscriptSync {
   private readonly listeners = new Map<string, Set<() => void>>();
   private session: string | null = null;
   private stream: string | null = null;
+  private registered = false;
   private displayed: string | null = null;
   private root: string | undefined;
   private displayedRoot: string | undefined;
@@ -170,23 +174,43 @@ export class TranscriptSync {
     paused = false,
     root?: string,
     displayedRoot?: string,
+    registered = true,
   ): void {
+    if (paused) stream = null;
+    registered = Boolean(session && stream && registered);
+    const priorStream = this.stream;
+    const connectionContinues = stream !== null && stream === priorStream;
+    const priorDisplayed = this.displayed;
+    if (
+      priorDisplayed &&
+      this.read(priorDisplayed).sessionFacts === "held" &&
+      (!connectionContinues || priorDisplayed !== displayed || priorDisplayed === session)
+    )
+      this.unconfirm(priorDisplayed);
     this.displayed = displayed;
     this.displayedRoot = displayedRoot;
-    const priorStream = this.stream;
-    if (paused) stream = null;
-    if (this.session !== session || this.root !== root || priorStream !== stream) {
-      if (this.session !== session && session) markTranscript("open");
+    const switching = this.session !== session;
+    if (
+      switching ||
+      this.root !== root ||
+      priorStream !== stream ||
+      this.registered !== registered
+    ) {
+      if (switching && session) markTranscript("open");
       const prior = this.watch;
-      if (this.session !== session) this.deferred = null;
+      if (switching) this.deferred = null;
       else if (prior?.explicit && this.isPending(prior)) this.deferred = prior.request.target;
-      this.stop();
+      // Destination registration can lag; the displayed composer still owns its commands.
+      const handoff =
+        switching && session !== null && displayed === this.session && connectionContinues;
+      this.stopWatch(handoff ? "held" : "unconfirmed");
       this.flushPosition();
+      if (priorStream && this.registered && !registered)
+        this.post(priorStream, { version: 4, command: ++this.command });
       this.session = session;
       this.root = root;
       this.stream = stream;
-      if (priorStream && (!stream || !session))
-        this.post(priorStream, { version: 4, command: ++this.command });
+      this.registered = registered;
       if (session) {
         const remembered = this.chats.get(session);
         this.chats.delete(session);
@@ -200,7 +224,7 @@ export class TranscriptSync {
           },
         );
       }
-      if (session && stream) {
+      if (session && registered) {
         const target = this.deferred;
         this.deferred = null;
         this.open(target ?? this.readingTarget(session), target !== null);
@@ -224,6 +248,9 @@ export class TranscriptSync {
   // Keep a displayed board intact during a remote close handoff, but do not reuse its folds.
   forgetReadingState(session: string): void {
     if (this.pendingPosition?.session === session) this.flushPosition();
+    this.unconfirm(session);
+    if (this.session && this.root === session) this.unconfirm(this.session);
+    if (this.displayed && this.displayedRoot === session) this.unconfirm(this.displayed);
     for (const [id, folds] of this.foldStates) {
       if (id !== session && folds.root !== session) continue;
       this.foldStates.delete(id);
@@ -239,7 +266,7 @@ export class TranscriptSync {
     const watch = this.watch;
     if (watch?.explicit && this.isPending(watch) && sameTarget(watch.request.target, target))
       return;
-    if (this.stream) this.open(target, true);
+    if (this.registered) this.open(target, true);
     else this.deferred = target;
   }
 
@@ -271,7 +298,7 @@ export class TranscriptSync {
       },
       false,
     );
-    if (this.stream) this.open(target, true);
+    if (this.registered) this.open(target, true);
     else this.deferred = target;
   }
 
@@ -353,6 +380,7 @@ export class TranscriptSync {
       staging: null,
       // Later ordered batches do not make this complete in-view target obsolete.
       current: true,
+      sessionFacts: "confirmed",
       seekingLatest: false,
     });
     watch.repairs = 0;
@@ -423,6 +451,7 @@ export class TranscriptSync {
       this.invalidate(frame.session);
     if (watch.failed) return;
     if (name === "transcriptReset") {
+      this.unconfirm(frame.session);
       this.reset(watch, frame);
       return;
     }
@@ -524,6 +553,8 @@ export class TranscriptSync {
         frame.snapshot.historyRevision !== frame.historyRevision)
     )
       throw new Error("The chat state does not match the transcript.");
+    if (before && frame.historyRevision > before.cursor.historyRevision)
+      this.unconfirm(frame.session);
     const rowStamp = window ? frame.rowStamp : prior?.rowStamp;
     // The same blocks can cover a new reading position. Explicit seeks still need layout.
     const confirmed =
@@ -562,8 +593,14 @@ export class TranscriptSync {
       questionsNotice:
         frame.questionsVersion === undefined
           ? (prior?.questionsNotice ?? null)
-          : `${frame.epoch}:${frame.questionsVersion}`,
-      snapshotNotice: `${frame.epoch}:${frame.snapshotVersion ?? frame.sequence}`,
+          : `${this.stream}:${frame.questionsVersion}`,
+      // Server change versions are scoped to the connection, not the viewport epoch.
+      snapshotNotice:
+        frame.snapshotVersion !== undefined
+          ? `${this.stream}:${frame.historyRevision}:${frame.snapshotVersion}`
+          : !frame.snapshot && prior
+            ? prior.snapshotNotice
+            : `${frame.epoch}:${frame.sequence}`,
       target: watch.coverage?.target ?? target,
       ...(watch.coverage && watch.explicit && !view.current
         ? { placement: watch.coverage.placement }
@@ -583,7 +620,14 @@ export class TranscriptSync {
       this.publish(session, { ...view, staging: next, projection: null, error: null });
     } else if (next !== view.ready) {
       watch.repairs = 0;
-      this.publish(session, { ...view, ready: next, current: true, projection: null, error: null });
+      this.publish(session, {
+        ...view,
+        ready: next,
+        current: true,
+        sessionFacts: "confirmed",
+        projection: null,
+        error: null,
+      });
     }
   }
 
@@ -622,7 +666,7 @@ export class TranscriptSync {
       if (bytes <= budget) break;
       if (!view.ready || (!paused && (id === this.session || id === this.displayed))) continue;
       bytes -= view.ready.bytes;
-      this.publish(id, { ...view, ready: null, current: false });
+      this.publish(id, { ...view, ready: null, current: false, sessionFacts: "unconfirmed" });
     }
   }
 
@@ -667,6 +711,7 @@ export class TranscriptSync {
       const pending = this.isPending(watch);
       const explicit = watch.explicit && pending;
       const coverage = pending ? watch.coverage : undefined;
+      this.unconfirm(watch.request.session);
       this.open(
         explicit || coverage ? watch.request.target : this.readingTarget(watch.request.session),
         explicit,
@@ -684,7 +729,13 @@ export class TranscriptSync {
     watch.received = null;
     watch.failed = true;
     const session = watch.request.session;
-    this.publish(session, { ...this.read(session), staging: null, current: false, error });
+    this.publish(session, {
+      ...this.read(session),
+      staging: null,
+      current: false,
+      sessionFacts: "unconfirmed",
+      error,
+    });
   }
 
   private invalidate(session: string): void {
@@ -698,6 +749,7 @@ export class TranscriptSync {
       staging: null,
       ready: null,
       current: false,
+      sessionFacts: "unconfirmed",
       invalidation: view.invalidation + 1,
     });
   }
@@ -715,8 +767,8 @@ export class TranscriptSync {
     coverage?: CoverageRepair,
   ): void {
     const { session, stream } = this;
-    if (!session || !stream) return;
-    this.stop();
+    if (!session || !stream || !this.registered) return;
+    this.stopWatch();
     const view = this.read(session);
     const size = this.measure();
     const retainedBoards = [...new Set([session, this.displayed])].flatMap((id) => {
@@ -788,7 +840,7 @@ export class TranscriptSync {
     this.post(stream, request, watch);
   }
 
-  private stop(): void {
+  private stopWatch(sessionFacts?: "unconfirmed" | "held"): void {
     const watch = this.watch;
     this.watch = null;
     this.registration?.abort();
@@ -799,12 +851,21 @@ export class TranscriptSync {
     watch.pins = null;
     watch.received = null;
     const session = watch.request.session;
+    const view = this.read(session);
     this.publish(session, {
-      ...this.read(session),
+      ...view,
       staging: null,
       current: false,
+      sessionFacts:
+        view.sessionFacts === "unconfirmed" ? "unconfirmed" : (sessionFacts ?? view.sessionFacts),
       seekingLatest: false,
     });
+  }
+
+  private unconfirm(session: string): void {
+    const view = this.read(session);
+    if (view.sessionFacts !== "unconfirmed")
+      this.publish(session, { ...view, sessionFacts: "unconfirmed" });
   }
 
   private post(stream: string, request: TranscriptWatch | TranscriptClear, watch?: Watch): void {

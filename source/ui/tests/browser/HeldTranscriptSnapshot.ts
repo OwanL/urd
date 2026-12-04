@@ -1,7 +1,7 @@
 import type { Page } from "playwright";
 
 type SnapshotGate = {
-  arm: (target: "anchor" | "tail") => void;
+  arm: (target: "anchor" | "tail" | "fraction") => void;
   release: () => void;
   received: number;
   parts: number;
@@ -22,7 +22,7 @@ export async function installHeldTranscriptSnapshot(page: Page) {
     const held: string[] = [];
     let output: TransformStreamDefaultController<Uint8Array> | undefined;
     const encode = new TextEncoder();
-    let watchKind: "anchor" | "tail" | null = null;
+    let watchKind: "anchor" | "tail" | "fraction" | null = null;
     let requestId: string | undefined;
     let heldSequence: number | undefined;
     let session: string | undefined;

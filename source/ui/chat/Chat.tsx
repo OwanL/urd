@@ -143,23 +143,24 @@ export function Chat({
     incoming,
     ...pane
   } = useTranscriptPane(sync, sessionId, staging, onTranscriptReady);
-  const notice = live.ready?.snapshotNotice ?? null;
   const visible = !transcriptPaused;
-  const questionCursor = live.ready?.questionsNotice ?? questionsNotice;
+  const confirmed = ready && visible && live.sessionFacts === "confirmed" ? live.ready : null;
+  const heldFacts =
+    ready && visible && active && held && live.sessionFacts === "held" ? live.ready : null;
+  const facts = confirmed ?? heldFacts;
+  // Commands and input placement still observe only the current, applied watch.
+  const observed = live.current ? confirmed : null;
+  const notice = facts?.snapshotNotice ?? null;
+  const questionCursor = facts?.questionsNotice ?? questionsNotice;
   const refreshSession = () => {
     onRefresh();
     sync.refresh(sessionId);
   };
   const acceptSnapshot = () => sync.refresh(sessionId);
-  const observed = live.current ? live.ready : null;
   const appliedSnapshot = observed?.snapshot;
   const appliedSnapshotOrder = observed?.snapshotOrder;
-  // The displayed chat keeps its applied controls during a held switch. A newly
-  // staged retained board must not supply control facts before its watch applies.
-  const displayedSnapshot = useRef<SessionSnapshot | null>(null);
-  if (!active || !connected || transcriptPaused) displayedSnapshot.current = null;
-  else if (appliedSnapshot) displayedSnapshot.current = appliedSnapshot;
-  const snapshot = appliedSnapshot ?? (held ? displayedSnapshot.current : null);
+  const snapshot = appliedSnapshot ?? heldFacts?.snapshot ?? null;
+  const indicatorSnapshot = facts?.snapshot ?? null;
   useLayoutEffect(() => {
     if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
   }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
@@ -268,7 +269,7 @@ export function Chat({
   const compaction = commands.status.compactions[sessionId];
   const compactionPending =
     compaction?.phase === "starting" || (compaction?.phase === "observing" && !compaction.queued);
-  const currentCompactionStatus = compactionStatus(snapshot, compaction);
+  const currentCompactionStatus = compactionStatus(indicatorSnapshot, compaction);
   const statusContext: ResponseStatusContext = useMemo(
     () => ({
       client,
@@ -285,41 +286,47 @@ export function Chat({
     [client, sessionId, models.options, visible, notice, chooseModels],
   );
   const pendingResponse = snapshot?.pendingResponse ?? null;
-  const state = deriveChatStatus(
-    chat,
-    snapshot,
-    stop,
-    ready,
-    canPersist,
-    pendingInputRemoval || compactionBlocksSend(snapshot, compaction),
-    defaultSelection,
-    models.availableProviderIds,
-  );
-  const usageBusy = state.active || chat.pending?.status === "sending";
+  const statusFor = (snapshot: SessionSnapshot | null) =>
+    deriveChatStatus(
+      chat,
+      snapshot,
+      stop,
+      ready,
+      canPersist,
+      pendingInputRemoval || compactionBlocksSend(snapshot, compaction),
+      defaultSelection,
+      models.availableProviderIds,
+    );
+  const state = statusFor(snapshot);
+  const indicatorState = indicatorSnapshot === snapshot ? state : statusFor(indicatorSnapshot);
+  const usageBusy = indicatorState.active || chat.pending?.status === "sending";
   const usageRefresh = `${refresh}:${usageBusy ? "" : (notice ?? "")}`;
   const promptCache = usePromptCache(
     sessionId,
-    active && visible && snapshot?.sessionId === sessionId,
-    `${usageRefresh}:${snapshot?.historyRevision ?? ""}`,
+    active && visible && indicatorSnapshot?.sessionId === sessionId,
+    `${usageRefresh}:${indicatorSnapshot?.historyRevision ?? ""}`,
   );
-  const canCompact = Boolean(
+  const offerCompact = Boolean(
     active &&
     visible &&
     ready &&
     notice !== null &&
-    snapshot?.canCompact === true &&
+    indicatorSnapshot?.canCompact === true &&
     (!compaction || compaction.phase === "settled") &&
     canPersist &&
-    state.selection &&
+    indicatorState.selection &&
     !chat.pending &&
     !chat.pendingContinuation &&
     !chat.messageEdit &&
     !pendingInputRemoval &&
-    !snapshot.admissionFenced &&
-    !snapshot.stopRequested &&
+    !indicatorSnapshot.admissionFenced &&
+    !indicatorSnapshot.stopRequested &&
     !stop &&
     !workingDirectoryLocked &&
     !executionSettingsSaving,
+  );
+  const offerCancel = Boolean(
+    ready && indicatorSnapshot && !(compaction?.phase === "observing" && compaction.cancelling),
   );
   const showWorkingDirectory = Boolean(
     snapshot?.canChangeWorkingDirectory === true &&
@@ -332,7 +339,10 @@ export function Chat({
   );
   const selection = state.selection;
   const manualCompaction = state.active && isRunningManualCompaction(snapshot);
-  const contextSelection = manualCompaction ? (snapshot?.latestLlmSelection ?? null) : selection;
+  const contextSelection =
+    indicatorState.active && isRunningManualCompaction(indicatorSnapshot)
+      ? (indicatorSnapshot?.latestLlmSelection ?? null)
+      : indicatorState.selection;
   const hasComposerImages = chat.draftImages.length > 0 || composerUploads.images.length > 0;
   const imageBlocked = hasComposerImages && selection?.supportsImages === false;
   const tooManyImages = chat.draftImages.length > maxUserImages;
@@ -579,35 +589,39 @@ export function Chat({
         indicators={
           <SessionIndicators
             contextUsage={
-              sameContextModel(contextSelection, snapshot?.latestLlmSelection ?? null)
-                ? (snapshot?.contextUsage ?? null)
+              sameContextModel(contextSelection, indicatorSnapshot?.latestLlmSelection ?? null)
+                ? (indicatorSnapshot?.contextUsage ?? null)
                 : null
             }
             contextWindow={contextSelection?.contextWindow ?? null}
             compaction={{
-              canCompact,
+              offerCompact,
+              offerCancel,
               status: currentCompactionStatus,
               message: compaction && "message" in compaction ? compaction.message : null,
-              unavailableReason: snapshot?.compactionUnavailableReason ?? null,
+              unavailableReason: indicatorSnapshot?.compactionUnavailableReason ?? null,
               onCheck: compaction?.phase === "uncertain" && ready ? refreshSession : undefined,
               onCancel:
-                ready && snapshot && !(compaction?.phase === "observing" && compaction.cancelling)
+                snapshot && offerCancel
                   ? () => void commands.cancelCompaction(sessionId, snapshot)
                   : undefined,
-              onCompact: () => {
-                if (!workingDirectoryGate.current && snapshot)
-                  void commands.compact(sessionId, snapshot, canCompact, defaultSelection);
-              },
+              onCompact:
+                snapshot && offerCompact
+                  ? () => {
+                      if (!workingDirectoryGate.current)
+                        void commands.compact(sessionId, snapshot, true, defaultSelection);
+                    }
+                  : undefined,
             }}
-            workingTime={snapshot?.workingTime ?? null}
+            workingTime={indicatorSnapshot?.workingTime ?? null}
             agentTimeClient={client}
             active={active && visible && notice !== null}
-            fenced={snapshot?.admissionFenced ?? true}
+            fenced={indicatorSnapshot?.admissionFenced ?? true}
             sessionId={sessionId}
             usageActive={active && visible}
             usageBusy={usageBusy}
             usageRefresh={usageRefresh}
-            pushedUsage={observed?.metrics ?? null}
+            pushedUsage={facts?.metrics ?? null}
             promptCache={promptCache}
           />
         }

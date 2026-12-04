@@ -352,7 +352,11 @@ export function ToolRowInteractionsProvider({
         <Popover
           key={active.id}
           anchor={popoverAnchor}
-          class={active.kind === "inspection" ? "tool-inspection-popover" : "tool-file-menu"}
+          class={
+            active.kind === "inspection"
+              ? "detail-card detail-card-text tool-inspection-popover"
+              : "tool-file-menu"
+          }
           label={active.kind === "inspection" ? "Tool call details" : "File actions"}
           role={active.kind === "inspection" ? "dialog" : "menu"}
           placement="below"

@@ -26,22 +26,26 @@ export function SubagentCostControl({
         label={label}
         surfaceLabel="Subagent cost breakdown"
         class="subagent-metric-control"
-        surfaceClass="subagent-cost-popover"
+        surfaceClass="detail-card detail-card-text subagent-cost-popover"
         enabled={visible}
         content={
           <>
-            <strong>Cost breakdown</strong>
-            <dl class="subagent-cost-breakdown">
-              <dt>This subagent</dt>
-              <dd>{formatCostUsd(cost.own.usd)}</dd>
+            <h2 class="detail-card-title">Cost breakdown</h2>
+            <dl class="detail-card-fields subagent-cost-breakdown">
+              <div class="detail-card-field">
+                <dt>This subagent</dt>
+                <dd>{formatCostUsd(cost.own.usd)}</dd>
+              </div>
               {cost.hasDescendants && (
-                <>
+                <div class="detail-card-field">
                   <dt>Nested subagents</dt>
                   <dd>{formatCostUsd(cost.descendants.usd)}</dd>
-                </>
+                </div>
               )}
-              <dt class="subagent-cost-total">{cost.total.partial ? "Subtotal" : "Total"}</dt>
-              <dd class="subagent-cost-total">{formatCostUsd(cost.total.usd)}</dd>
+              <div class="detail-card-field subagent-cost-total">
+                <dt>{cost.total.partial ? "Subtotal" : "Total"}</dt>
+                <dd>{formatCostUsd(cost.total.usd)}</dd>
+              </div>
             </dl>
             {cost.total.partial && <p>Some usage data is incomplete.</p>}
           </>

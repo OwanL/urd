@@ -65,6 +65,7 @@ export function UsageDetails({ client, sessionId, range }: UsageDetailsProps) {
       )}
       <div
         id={`${id}-panel`}
+        class={scope === "session" ? "detail-card-text" : undefined}
         role={sessionId ? "tabpanel" : undefined}
         aria-labelledby={sessionId ? `${id}-${scope}` : undefined}
         tabIndex={sessionId ? 0 : undefined}
@@ -94,11 +95,13 @@ function UsageSnapshot({ client, sessionId, range }: UsageDetailsProps) {
   const summary = snapshot.current;
   return (
     <>
-      <header class="usage-row usage-heading">
-        <h2>
+      <header class={sessionId ? "detail-card-heading" : "usage-row usage-heading"}>
+        <h2 class={sessionId ? "detail-card-title" : undefined}>
           {sessionId ? "Session cost" : range === "sevenDays" ? "7d API cost" : "24h API cost"}
         </h2>
-        <strong>{summary ? formatSummaryCost(summary) : "…"}</strong>
+        <strong class={sessionId ? "detail-card-total" : undefined}>
+          {summary ? formatSummaryCost(summary) : "…"}
+        </strong>
       </header>
       {state.stale && (
         <p class="usage-warning" role="status">

@@ -68,6 +68,57 @@
     monospace;
 }
 
+.popover.detail-card {
+  padding: 10px 12px;
+}
+
+.detail-card-text {
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.detail-card-heading) {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.detail-card-title,
+.detail-card-total {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.detail-card-total {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+:where(.detail-card-fields) {
+  display: grid;
+  grid-template-columns: var(--detail-card-field-columns, minmax(0, 1fr) auto);
+  gap: 2px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.detail-card-field {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  color: var(--text-secondary);
+}
+
+.detail-card-field dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: var(--detail-card-value-align, end);
+}
+
 @keyframes popover-appear {
   from {
     opacity: 0;

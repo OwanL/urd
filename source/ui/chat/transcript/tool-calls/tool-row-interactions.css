@@ -1,17 +1,12 @@
 .tool-inspection-popover {
   --popover-max-width: 34rem;
   width: min(34rem, calc(100vw - 16px));
-  padding: 10px;
 }
 
 .tool-inspection-header {
-  display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
   margin-bottom: 8px;
-  color: var(--text-secondary);
-  font-size: 12px;
 }
 
 .tool-overlay-action,

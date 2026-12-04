@@ -1,4 +1,5 @@
 import type {
+  TranscriptAnchor,
   TranscriptCursor,
   TranscriptPosition,
   TranscriptTarget,
@@ -28,9 +29,13 @@ export function coversTarget(
 ): boolean {
   if (!sameTarget(request, target)) return false;
   if (request.kind === "tail") return !window.hasAfter;
-  const resolved = window.anchor;
-  if (!resolved) return request.kind === "fraction" && window.state.entryCount === 0;
-  const row = window.rows.find(({ entry }) => entry.entry.entryId === resolved.entry.entryId);
+  return window.anchor
+    ? coversAnchor(window.anchor, window)
+    : request.kind === "fraction" && window.state.entryCount === 0;
+}
+
+export function coversAnchor(anchor: TranscriptAnchor, window: TranscriptWindow): boolean {
+  const row = window.rows.find(({ entry }) => entry.entry.entryId === anchor.entry.entryId);
   return Boolean(
     row &&
     window.blocks.some(
@@ -38,8 +43,8 @@ export function coversTarget(
         block.entryOrder === row.entryOrder &&
         (block.kind !== "markdown" ||
           (block.markdown &&
-            block.markdown.source.start <= resolved.utf8Offset &&
-            resolved.utf8Offset <= block.markdown.source.end)),
+            block.markdown.source.start <= anchor.utf8Offset &&
+            anchor.utf8Offset <= block.markdown.source.end)),
     ),
   );
 }

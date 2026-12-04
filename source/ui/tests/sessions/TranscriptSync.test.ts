@@ -944,6 +944,81 @@ void test("a reconnect retries the destination, not the intermediate coverage an
   }
 });
 
+void test("an overlapping history watch survives scrolling but not an explicit seek", () => {
+  const { sync, frame, watch, apply } = fixture();
+  const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
+  const reading = { target: anchor, viewportOffset: 20, followsLatest: false };
+  try {
+    sync.select("chat", "stream");
+    sync.setPosition("chat", reading, false);
+    sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
+    apply("chat");
+    const displayed = sync.read("chat").ready?.window;
+    assert.ok(displayed);
+
+    sync.loadAdjacent("chat", displayed, anchor, 20);
+    const adjacent = watch();
+    assert.equal(adjacent.target, anchor);
+    assert.deepEqual(adjacent.coverage, { maximumBlocks: 60, beforeBlocks: 20 });
+    const moved = { ...anchor, utf8Offset: 1 };
+    sync.recordPosition("chat", { ...reading, target: moved });
+    sync.loadAdjacent("chat", displayed, moved, 20);
+    assert.equal(watch(), adjacent);
+
+    const destination = { kind: "fraction", fraction: 0 } as const;
+    sync.seek("chat", destination);
+    sync.loadAdjacent("chat", displayed, moved, 20);
+    assert.equal(watch().target, destination);
+    assert.equal(sync.pendingSeekTarget("chat"), destination);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("an adjacent offer cannot replace the reader's position outside its overlap", () => {
+  const reading = (entryOrder: number) =>
+    ({
+      target: { kind: "anchor", entry: row(entryOrder).entry.entry, utf8Offset: 0 },
+      viewportOffset: 20,
+      followsLatest: false,
+    }) as const;
+  for (const alreadyStaged of [false, true]) {
+    const { sync, frame, watch, apply } = fixture();
+    const edge = reading(2);
+    const reversed = reading(1);
+    try {
+      sync.select("chat", "stream");
+      sync.setPosition("chat", edge, false);
+      sync.receive("transcriptSnapshot", board(frame(1), body(1), body(2)), 100);
+      apply("chat");
+      const displayed = sync.read("chat").ready?.window;
+      assert.ok(displayed);
+      sync.loadAdjacent("chat", displayed, edge.target, 10);
+      const adjacent = watch();
+      const projected = board(frame(1), body(2));
+      const offer = {
+        ...projected,
+        anchor: edge.target,
+        window: { ...projected.window, rows: [row(2)] },
+      };
+      if (alreadyStaged) {
+        sync.receive("transcriptSnapshot", offer, 100);
+        assert.ok(sync.read("chat").staging?.window);
+      }
+      sync.recordPosition("chat", reversed);
+      if (!alreadyStaged) sync.receive("transcriptSnapshot", offer, 100);
+
+      assert.equal(sync.read("chat").ready?.window, displayed);
+      assert.equal(sync.read("chat").staging, null);
+      assert.equal(watch().target, reversed.target);
+      assert.equal(sync.read("chat").error, null);
+      assert.deepEqual(watch().coverage, adjacent.coverage);
+    } finally {
+      sync.select(null, null);
+    }
+  }
+});
+
 void test("scrolling supersedes a pending background coverage repair", () => {
   const { sync, frame, watch, apply } = fixture();
   const reading = (entryOrder: number) =>

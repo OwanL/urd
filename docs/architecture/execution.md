@@ -12,9 +12,11 @@ estimate. Revisit only if real integration recreates substantial machinery.
 
 `LlmResponseRunner` supplies stream validation, timed output flush and cleanup; `ToolInvoker`
 supplies definition-checked invocation against an explicit capability set. The
-[session](sessions.md) owns admission and lifetime; its driver owns request order, background waits
-and settlement. Compaction uses request-only model I/O. Tool-capable title/pruning reuse turn
-mechanics through `ConversationRunner`, with isolated durable snapshots, histories and usage, the
+[session](sessions.md) owns admission. Its `SessionExecutionController` starts and tracks the
+current driver and decides how to stop the run, including when a paused run has no live driver.
+`SessionExecutionDriver` owns request order, background waits and settlement. Compaction uses
+request-only model I/O. Tool-capable title/pruning reuse turn mechanics through
+`ConversationRunner`, with isolated durable snapshots, histories and usage, the
 parent's execution guard and only their supplied exploration capabilities. They do not claim main
 input or deliver completions to main history. Join all owned branches before settlement; a late
 title does not block main requests. See [providers](../features/providers.md) for route/auth and

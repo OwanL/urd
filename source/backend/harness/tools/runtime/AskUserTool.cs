@@ -36,8 +36,12 @@ internal sealed class AskUserTool(IUserQuestions userQuestions) : HarnessTool {
     if (answers.Distinct(StringComparer.Ordinal).Count() != answers.Length)
       throw new ArgumentException("Suggested answers must be distinct.");
 
-    string answer = await userQuestions.AskUserAsync(context, question, explanation, answers, cancellation);
-    return new ToolOutput(answer, []);
+    try {
+      string answer = await userQuestions.AskUserAsync(context, question, explanation, answers, cancellation);
+      return new ToolOutput(answer, []);
+    } finally {
+      context.SetWaitingForUser?.Invoke(false);
+    }
   }
 
   internal static string ReadRequiredText(string? text, string label) =>

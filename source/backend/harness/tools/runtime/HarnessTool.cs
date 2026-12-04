@@ -20,6 +20,9 @@ internal sealed record HarnessToolContext(Guid SessionId, Guid ExecutionId, stri
   // argument rules such as an ask with wake false.
   internal bool Background { get; init; }
 
+  // Excludes this call from working time while it waits for a human response.
+  internal Action<bool>? SetWaitingForUser { get; init; }
+
   // The invoking request's ContextStamp, so consumers can tell when a baseline they captured has
   // left the model context. Null when the executing pipeline could not stamp the call; consumers
   // must then fail closed.

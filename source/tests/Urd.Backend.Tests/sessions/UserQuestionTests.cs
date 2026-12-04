@@ -60,6 +60,79 @@ public sealed class UserQuestionTests {
   }
 
   [Fact]
+  public async Task InterruptRefusesQuestionBeforeToolCancellationArrives() {
+    var askToken = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var publish = new TaskCompletionSource<PrimarySession>(TaskCreationOptions.RunContinuationsAsynchronously);
+    var askEnded = Signal();
+    var ask = new AskUserTool(new ForwardUserQuestions(async (caller, question, context, choices, token) => {
+      askToken.TrySetResult(token);
+      try {
+        PrimarySession session = await publish.Task.WaitAsync(TestTimeout, CancellationToken.None);
+        return await session.AskUserAsync(question, context, choices, caller.Background, token, caller: caller);
+      } finally {
+        askEnded.TrySetResult();
+      }
+    }));
+
+    var siblingStarted = Signal();
+    var cancellationHeld = Signal();
+    var releaseCancellation = Signal();
+    // The sibling starts last, so its cancellation callback can hold up delivery to the ask.
+    var sibling = new TestAgentTool("hold", async (_, _, token) => {
+      using var registration = token.Register(() => {
+        cancellationHeld.TrySetResult();
+        releaseCancellation.Task.WaitAsync(TestTimeout).GetAwaiter().GetResult();
+      });
+      siblingStarted.TrySetResult();
+      await releaseCancellation.Task;
+      token.ThrowIfCancellationRequested();
+      return new ToolOutput("done", []);
+    });
+    int requests = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) == 1
+        ? ToolBatch(token, new FunctionCallContent("ask", "ask_user", new Dictionary<string, object?> {
+          ["question"] = "Which option?", ["choices"] = Array.Empty<string>()
+        }), new FunctionCallContent("hold", "hold", new Dictionary<string, object?>()))
+        : Complete(token));
+    await using var fixture = new ExecutionFixture(client, new AgentTool[] { ask, sibling });
+    PrimarySession primary = fixture.Session;
+    Guid execution = await fixture.StartExecutionAsync("choose");
+    var questionPublished = Signal();
+    using IDisposable subscription = await primary.SubscribeAsync(change => {
+      if (change.HasPendingUserQuestion)
+        questionPublished.TrySetResult();
+    }, watched: true);
+    try {
+      CancellationToken pendingAsk = await askToken.Task.WaitAsync(TestTimeout);
+      await siblingStarted.Task.WaitAsync(TestTimeout);
+      Assert.Equal(StopStatus.Requested,
+          (await primary.RequestStopAsync(execution, StopAction.Interrupt).WaitAsync(TestTimeout)).Status);
+      await cancellationHeld.Task.WaitAsync(TestTimeout);
+      Assert.False(pendingAsk.IsCancellationRequested);
+
+      publish.TrySetResult(primary);
+      await Task.WhenAny(askEnded.Task, questionPublished.Task).WaitAsync(TestTimeout);
+      Assert.False(questionPublished.Task.IsCompleted);
+    } finally {
+      publish.TrySetResult(primary);
+      releaseCancellation.TrySetResult();
+    }
+
+    SessionSnapshot paused = await WaitForPauseAsync(primary, execution);
+    Assert.Empty(await primary.ReadUserQuestionsAsync());
+    var result = Assert.Single(StoredTools.Read(fixture.Database), tool => tool.CallId == "ask");
+    Assert.True(result.Started);
+    Assert.Equal("interrupted; may or may not have run", result.Error);
+
+    Assert.NotNull(await primary.ContinueAsync(new(Guid.NewGuid(), paused.HistoryRevision, execution,
+        TestLlmSelection.Default, ResumePaused: true)));
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await primary.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+    Assert.Equal(2, client.Calls);
+    Assert.False(questionPublished.Task.IsCompleted);
+  }
+
+  [Fact]
   public async Task PrimaryHasPendingQuestionsUntilEachSettles() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
@@ -135,7 +208,8 @@ public sealed class UserQuestionTests {
   public async Task ManagerNotifiesForEachCommittedQuestionDespiteObserverFailure() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
-    await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
+    using var client = new ScriptedChatClient(token => Paused(Signal(), Signal(), token));
+    await using var manager = new SessionManager(store, _ => client);
     PrimarySession primary = await manager.CreatePrimaryAsync();
     var notices = new ConcurrentQueue<AttentionKind>();
     var bothNotified = Signal();
@@ -146,7 +220,7 @@ public sealed class UserQuestionTests {
         bothNotified.TrySetResult();
     };
     using var cancellation = new CancellationTokenSource(TestTimeout);
-    HarnessToolContext caller = Caller(store, manager, primary.Id, "ask");
+    HarnessToolContext caller = await StartCallerAsync(primary, store, manager);
     Task<string> first = manager.AskUserAsync(caller, "First?", null, [], cancellation.Token);
     Task<string> second = manager.AskUserAsync(caller with { Background = true }, "Second?", null, [], cancellation.Token);
     try {
@@ -171,7 +245,8 @@ public sealed class UserQuestionTests {
   public async Task ManagerChecksOnlyTheExactOpenAskingSession() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
-    await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
+    using var client = new ScriptedChatClient(token => Paused(Signal(), Signal(), token));
+    await using var manager = new SessionManager(store, _ => client);
     PrimarySession primary = await manager.CreatePrimaryAsync();
     PrimarySession other = await manager.CreatePrimaryAsync();
     Guid closedId = (await manager.CreatePrimaryAsync()).Id;
@@ -186,7 +261,7 @@ public sealed class UserQuestionTests {
     });
     Guid unknownId = Guid.NewGuid();
     using var cancellation = new CancellationTokenSource(TestTimeout);
-    HarnessToolContext caller = Caller(store, manager, primary.Id, "ask") with { Background = true };
+    HarnessToolContext caller = (await StartCallerAsync(primary, store, manager)) with { Background = true };
     Task<string> ask = manager.AskUserAsync(caller, "Choose?", "Context", ["one", "two"], cancellation.Token);
     try {
       PendingUserQuestion question = Assert.Single(await WaitForQuestionsAsync(primary, 1));
@@ -280,6 +355,18 @@ public sealed class UserQuestionTests {
         ["question"] = "Which option?", ["choices"] = new[] { "option A", "option B" }
       }));
     }
+  }
+
+  private sealed class ForwardUserQuestions(
+      Func<HarnessToolContext, string, string?, IReadOnlyList<string>, CancellationToken, Task<string>> ask) : IUserQuestions {
+    public Task<string> AskUserAsync(HarnessToolContext caller, string question, string? context,
+        IReadOnlyList<string> answers, CancellationToken cancellation) => ask(caller, question, context, answers, cancellation);
+  }
+
+  private static async Task<HarnessToolContext> StartCallerAsync(PrimarySession primary, UrdStore store, SessionManager manager) {
+    UserMessageReceipt receipt = await primary.SubmitUserMessageAsync(
+        new(Guid.NewGuid(), 0, "own a test question", TestLlmSelection.Default)).WaitAsync(TestTimeout);
+    return Caller(store, manager, primary.Id, "ask") with { ExecutionId = Assert.IsType<Guid>(receipt.ExecutionId) };
   }
 
   private static HarnessToolContext Caller(UrdStore store, SessionManager manager, Guid sessionId, string callId) =>

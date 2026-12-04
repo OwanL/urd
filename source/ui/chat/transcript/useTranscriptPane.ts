@@ -22,15 +22,22 @@ export function useTranscriptPane(
   const incoming = view.staging ?? view.ready;
   const appliedWindow = view.current ? view.ready?.window : null;
   const measured = useRef(new WeakSet<TranscriptWindow>());
+  const revealMeasured = useCallback(
+    (window: TranscriptWindow) => {
+      if (
+        staging &&
+        measured.current.has(window) &&
+        sync.read(session).ready?.window === window &&
+        sync.canApply(session, window)
+      )
+        reveal?.(session);
+    },
+    [sync, session, staging, reveal],
+  );
+  // Confirming a retained window can make it eligible without another measurement.
   useLayoutEffect(() => {
-    if (
-      staging &&
-      appliedWindow &&
-      measured.current.has(appliedWindow) &&
-      sync.canApply(session, appliedWindow)
-    )
-      reveal?.(session);
-  }, [staging, appliedWindow, sync, session, reveal]);
+    if (appliedWindow) revealMeasured(appliedWindow);
+  }, [appliedWindow, revealMeasured]);
 
   return {
     view,
@@ -42,15 +49,9 @@ export function useTranscriptPane(
       (window: TranscriptWindow) => {
         measured.current.add(window);
         sync.apply(session, window);
-        // A measured retained board can reveal before confirming its watch.
-        if (
-          staging &&
-          sync.read(session).ready?.window === window &&
-          sync.canApply(session, window)
-        )
-          reveal?.(session);
+        revealMeasured(window);
       },
-      [sync, session, staging, reveal],
+      [sync, session, revealMeasured],
     ),
     validateViewport: useCallback(
       (window: TranscriptWindow) => sync.canApply(session, window),

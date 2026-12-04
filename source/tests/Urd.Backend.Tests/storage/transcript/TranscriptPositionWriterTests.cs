@@ -27,8 +27,9 @@ public sealed class TranscriptPositionWriterTests {
     Assert.Equal(new long[] { 262, 256 }, users.Entries.Select(entry => entry.Position.Weight));
     Assert.True(store.Executions.StartRequest(identity, request));
     Assert.Equal(users.State, ReadPositionState(store, session));
-    Assert.Equal(new[] { first.SubmissionId, second.SubmissionId },
-        store.Positions.Prompts(session, 0).Prompts.Select(prompt => prompt.Entry.EntryId));
+    Assert.Equal(new[] { first.SubmissionId, second.SubmissionId }, new[] { first, second }
+        .Select(input => store.Positions.LocateEntry(session, 0,
+            new(run, input.SubmissionId, TranscriptEntryKind.User, 0)).Target!.Entry.EntryId));
 
     Guid output = Guid.NewGuid();
     var firstChunk = new LlmResponseChunk(request, output, 0, "🙂", false);
@@ -174,7 +175,7 @@ public sealed class TranscriptPositionWriterTests {
   }
 
   [Fact]
-  public async Task PromptActivationKeepsStateWeightsAndDescriptorsInOneSnapshotDuringStreaming() {
+  public async Task LocateEntryKeepsStateWeightsAndDescriptorsInOneSnapshotDuringStreaming() {
     using var database = new TemporaryDatabase();
     using UrdStore writer = UrdStore.Open(database.Path);
     Guid session = writer.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid(), output = Guid.NewGuid();
@@ -194,7 +195,7 @@ public sealed class TranscriptPositionWriterTests {
     start.Set();
     int reads = 0;
     while (!appends.IsCompleted || reads < 50) {
-      TranscriptPositionWindow window = reader.Positions.ActivatePrompt(session, 0, prompt);
+      TranscriptPositionWindow window = reader.Positions.LocateEntry(session, 0, prompt);
       Assert.Equal(prompt, window.Target!.Entry);
       AssertPrefixes(window);
       TranscriptPositionedEntry? text = window.Entries.SingleOrDefault(entry => entry.Position.Entry.Kind == TranscriptEntryKind.Text);

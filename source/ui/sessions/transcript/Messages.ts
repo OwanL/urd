@@ -1,5 +1,5 @@
 import type { CompactionReason } from "../inputs/Compaction.ts";
-import type { ExecutionOutcome, SessionExecutionResult } from "../SessionExecutionResult.ts";
+import type { ExecutionOutcome } from "../SessionExecutionResult.ts";
 import type { ResponseHeaderInfo, PrepassSummary } from "./Prepass.ts";
 
 // Identifies one message within a session's history revision.
@@ -19,14 +19,6 @@ export interface TranscriptEntryRef {
   readonly kind: TranscriptEntryKind;
   readonly historyRevision: number;
 }
-
-export type TranscriptHistoryQuery =
-  | { readonly mode: "latest"; readonly expectedHistoryRevision: number }
-  | {
-      readonly mode: "before" | "after" | "around";
-      readonly expectedHistoryRevision: number;
-      readonly anchor: TranscriptEntryRef;
-    };
 
 export interface TranscriptEntryDescriptor {
   readonly entry: TranscriptEntryRef;
@@ -100,16 +92,6 @@ export interface ToolCallLabel {
   readonly title: string;
   readonly detail: string | null;
   readonly path: string | null;
-}
-
-export interface TranscriptHistoryPage {
-  readonly sessionId: string;
-  readonly historyRevision: number;
-  readonly entries: readonly TranscriptEntryDescriptor[];
-  readonly toolLabels: Readonly<Record<string, ToolCallLabel>>;
-  readonly hasBefore: boolean;
-  readonly hasAfter: boolean;
-  readonly settlements: readonly SessionExecutionResult[];
 }
 
 export interface TranscriptPositionSummary {

@@ -132,7 +132,7 @@ public sealed class MessageEditingTests {
         Assert.Equal(index, client.LastRequest.Count(message => message.Role == ChatRole.Assistant));
         var current = await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 1));
         Assert.Equal((index + 1) * 2, current.Entries.Count);
-        Assert.Equal(current.Entries.Count, (await session.Transcript.ReadPositionSummaryAsync(1)).EntryCount);
+        Assert.Equal(current.Entries.Count, store.Positions.Summary(session.Id, 1).EntryCount);
         Guid removedRequest = Assert.Single(StoredExecutions.ReadRequests(database), row => row.ExecutionId == target.ExecutionId).RequestId;
         Assert.Empty(StoredLlmResponses.Read(database, removedRequest));
         foreach (var removed in inputs.Skip(index))

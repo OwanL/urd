@@ -21,15 +21,6 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
     WHERE m.run_id = $run AND m.role = $kind AND m.message_id = $entry
         AND m.session_id = $session AND m.history_revision = $revision;
     """;
-  internal static readonly string PromptsSql = $"""
-    SELECT p.rank, p.weight, p.prefix_weight, m.run_id, m.message_id, p.kind
-    FROM transcript_positions p JOIN execution_messages m ON m.ordinal = p.entry_ordinal
-    WHERE p.session_id = $session AND p.history_revision = $revision AND p.kind = {(int)TranscriptEntryKind.User}
-        AND p.rank > $after AND NOT EXISTS (SELECT 1 FROM execution_inputs i
-            WHERE i.session_id = m.session_id AND i.input_id = m.input_id
-                AND i.provenance = {(int)InputProvenance.AgentQuestion})
-    ORDER BY p.rank LIMIT $limit;
-    """;
   internal const string WindowSql = """
     SELECT p.rank, p.weight, p.prefix_weight, m.run_id, m.message_id, p.kind
     FROM transcript_positions p JOIN execution_messages m ON m.ordinal = p.entry_ordinal
@@ -78,27 +69,6 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
     });
   }
 
-  internal TranscriptPromptPage Prompts(Guid sessionId, long expectedHistoryRevision,
-      long? afterRank = null, int limit = 60) {
-    Validate(sessionId, expectedHistoryRevision);
-    if (afterRank is < 0)
-      throw new ArgumentOutOfRangeException(nameof(afterRank));
-    if (limit is < 1 or > 60)
-      throw new ArgumentOutOfRangeException(nameof(limit));
-    return database.Read<TranscriptPromptPage>(transaction => {
-      TranscriptPositionState state = State(transaction, sessionId, expectedHistoryRevision);
-      using SqliteCommand command = database.Command(transaction, PromptsSql,
-          ("$session", sessionId), ("$revision", state.HistoryRevision), ("$after", afterRank ?? -1),
-          ("$limit", limit + 1));
-      using SqliteDataReader reader = command.ExecuteReader();
-      var prompts = new List<TranscriptPosition>(limit);
-      while (prompts.Count < limit && reader.Read())
-        prompts.Add(Position(reader, state.HistoryRevision));
-      long? next = reader.Read() ? prompts[^1].Rank : null;
-      return new(state, prompts, next);
-    });
-  }
-
   // Exact identity resolution, state, weights and descriptors share one read snapshot.
   internal TranscriptPositionWindow LocateEntry(Guid sessionId, long expectedHistoryRevision,
       TranscriptEntryRef entry, IReadOnlySet<Guid>? openWork = null) {
@@ -109,17 +79,6 @@ internal sealed class TranscriptPositionReader(Database database, TranscriptHist
       throw new ArgumentException("Transcript positioning requires an exact entry in the expected revision.", nameof(entry));
     return LocateEntry(sessionId, expectedHistoryRevision, entry,
         "The entry does not belong to this session history.", openWork);
-  }
-
-  // Prompt activation remains deliberately user-only; general positioning shares its exact resolver.
-  internal TranscriptPositionWindow ActivatePrompt(Guid sessionId, long expectedHistoryRevision,
-      TranscriptEntryRef prompt) {
-    Validate(sessionId, expectedHistoryRevision);
-    ArgumentNullException.ThrowIfNull(prompt);
-    if (prompt.Kind != TranscriptEntryKind.User || prompt.ExecutionId == Guid.Empty || prompt.EntryId == Guid.Empty
-        || prompt.HistoryRevision != expectedHistoryRevision)
-      throw new ArgumentException("Prompt activation requires an exact user entry in the expected revision.", nameof(prompt));
-    return LocateEntry(sessionId, expectedHistoryRevision, prompt, "The prompt does not belong to this session history.");
   }
 
   private TranscriptPositionWindow LocateEntry(Guid sessionId, long expectedHistoryRevision,

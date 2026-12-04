@@ -17,10 +17,9 @@ public sealed class TranscriptPositionQueryTests {
     store.Sessions.CreatePrimary(otherSession);
 
     SeedUsers(database, session, 0, 2);
-    TranscriptEntryRef[] otherFirst = SeedUsers(database, otherSession, 0, 5);
+    SeedUsers(database, otherSession, 0, 5);
     SeedUsers(database, session, 0, 3);
-    TranscriptEntryRef[] otherRest = SeedUsers(database, otherSession, 0, 7, 11);
-    TranscriptEntryRef[] otherEntries = [.. otherFirst, .. otherRest];
+    SeedUsers(database, otherSession, 0, 7, 11);
     database.Execute($"UPDATE sessions SET history_revision = 1 WHERE session_id = '{session:D}';");
     TranscriptEntryRef[] currentEntries = SeedUsers(database, session, 1, 13, 17);
 
@@ -30,21 +29,13 @@ public sealed class TranscriptPositionQueryTests {
     Assert.Equal(2L, summary.EntryCount);
     Assert.Equal(30L, summary.TotalWeight);
 
-    TranscriptPosition[] sessionOne = store.Positions.Prompts(session, 1).Prompts.ToArray();
-    TranscriptPosition[] sessionTwo = store.Positions.Prompts(otherSession, 0).Prompts.ToArray();
-    Assert.Equal(currentEntries, sessionOne.Select(position => position.Entry));
-    Assert.Equal(new long[] { 0, 1 }, sessionOne.Select(position => position.Rank));
-    Assert.Equal(new long[] { 0, 13 }, sessionOne.Select(position => position.PrefixWeight));
-    Assert.Equal(otherEntries, sessionTwo.Select(position => position.Entry));
-    Assert.Equal(new long[] { 0, 1, 2 }, sessionTwo.Select(position => position.Rank));
-    Assert.Equal(new long[] { 0, 5, 12 }, sessionTwo.Select(position => position.PrefixWeight));
-
     Assert.Equal(new long[] { 0, 0, 1, 1, 2, 0, 1 }, ReadOnlyPositions(database)
         .Select(position => position.Rank));
     Assert.All(ReadOnlyPositions(database), position => Assert.NotEqual(position.Rank, position.Ordinal));
 
     TranscriptPositionWindow located = store.Positions.Locate(session, 1, 0);
     Assert.Equal(currentEntries[0], located.Target!.Entry);
+    Assert.Equal(0L, located.Target.Rank);
     Assert.Equal(2L, located.State.EntryCount);
     Assert.Equal(30L, located.State.TotalWeight);
   }
@@ -91,7 +82,7 @@ public sealed class TranscriptPositionQueryTests {
   }
 
   [Fact]
-  public void WindowsAndPromptPagesStayBoundedAndUseExclusiveRankCursors() {
+  public void WindowsStayBoundedAroundWeightedTargets() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
     Guid session = Guid.NewGuid();
@@ -110,52 +101,6 @@ public sealed class TranscriptPositionQueryTests {
       Assert.Equal(hasBefore, window.HasBefore);
       Assert.Equal(hasAfter, window.HasAfter);
     }
-
-    TranscriptPromptPage first = store.Positions.Prompts(session, 0);
-    TranscriptPromptPage second = store.Positions.Prompts(session, 0, first.NextAfterRank);
-    TranscriptPromptPage third = store.Positions.Prompts(session, 0, second.NextAfterRank);
-    Assert.Equal(entries[..60], first.Prompts.Select(prompt => prompt.Entry));
-    Assert.Equal(entries[60..120], second.Prompts.Select(prompt => prompt.Entry));
-    Assert.Equal(entries[120..], third.Prompts.Select(prompt => prompt.Entry));
-    Assert.Equal(60, first.Prompts.Count);
-    Assert.Equal(60, second.Prompts.Count);
-    Assert.Equal(17, third.Prompts.Count);
-    Assert.Equal(59L, first.NextAfterRank);
-    Assert.Equal(119L, second.NextAfterRank);
-    Assert.Null(third.NextAfterRank);
-    Assert.All(new[] { first, second, third }, page => Assert.InRange(page.Prompts.Count, 0, 60));
-    TranscriptPromptPage bounded = store.Positions.Prompts(session, 0, limit: 7);
-    Assert.Equal(entries[..7], bounded.Prompts.Select(prompt => prompt.Entry));
-    Assert.Equal(6L, bounded.NextAfterRank);
-  }
-
-  [Fact]
-  public void PromptActivationUsesExactIdentityAndRevisionConflictPrecedesLookup() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
-    Guid session = Guid.NewGuid(), otherSession = Guid.NewGuid();
-    store.Sessions.CreatePrimary(session);
-    store.Sessions.CreatePrimary(otherSession);
-    TranscriptEntryRef[] entries = SeedUsers(database, session, 0, Enumerable.Repeat(1, 75).ToArray());
-    TranscriptEntryRef foreignEntry = Assert.Single(SeedUsers(database, otherSession, 0, 1));
-
-    TranscriptPositionWindow activated = store.Positions.ActivatePrompt(session, 0, entries[35]);
-    TranscriptPosition activatedTarget = activated.Target!;
-    Assert.Equal(entries[35], activatedTarget.Entry);
-    Assert.Equal(35L, activatedTarget.Rank);
-    Assert.Contains(activated.Entries, entry => entry.Descriptor.Entry == entries[35]);
-
-    TranscriptEntryRef missing = entries[35] with { EntryId = Guid.NewGuid() };
-    Assert.Throws<KeyNotFoundException>(() => store.Positions.ActivatePrompt(session, 0, missing));
-    Assert.Throws<KeyNotFoundException>(() => store.Positions.ActivatePrompt(session, 0, foreignEntry));
-    Assert.Throws<ArgumentException>(() => store.Positions.ActivatePrompt(session, 0,
-        entries[35] with { Kind = TranscriptEntryKind.Text }));
-
-    database.Execute($"UPDATE sessions SET history_revision = 1 WHERE session_id = '{session:D}';");
-    HistoryRevisionConflictException conflict = Assert.Throws<HistoryRevisionConflictException>(() =>
-        store.Positions.ActivatePrompt(session, 0, missing));
-    Assert.Equal(0L, conflict.ExpectedRevision);
-    Assert.Equal(1L, conflict.ActualRevision);
   }
 
   [Theory]
@@ -197,8 +142,6 @@ public sealed class TranscriptPositionQueryTests {
     Assert.Equal(outcome, completion.Tool.Outcome);
     Assert.True(completion.Tool.Started);
     Assert.True(completion.Tool.IsClosed);
-    Assert.Equal(entries[0], Assert.Single(store.Positions.Prompts(session, 0).Prompts).Entry);
-    Assert.Throws<ArgumentException>(() => store.Positions.ActivatePrompt(session, 0, entries[3]));
     Assert.Throws<KeyNotFoundException>(() => store.Positions.LocateEntry(session, 0,
         entries[3] with { Kind = TranscriptEntryKind.Tool }));
 
@@ -215,7 +158,6 @@ public sealed class TranscriptPositionQueryTests {
         entries[1] with { Kind = (TranscriptEntryKind)99 }));
     Assert.Throws<ArgumentException>(() => store.Positions.LocateEntry(session, 0,
         entries[1] with { HistoryRevision = 1 }));
-    Assert.Throws<ArgumentException>(() => store.Positions.ActivatePrompt(session, 0, entries[1]));
 
     database.Execute($"UPDATE sessions SET history_revision = 1 WHERE session_id = '{session:D}';");
     HistoryRevisionConflictException conflict = Assert.Throws<HistoryRevisionConflictException>(() =>
@@ -237,9 +179,6 @@ public sealed class TranscriptPositionQueryTests {
       (Sql: TranscriptPositionReader.AnchorSql, Index: "execution_messages", Parameters: new (string, object)[] {
         ("$run", entry.ExecutionId), ("$kind", (int)entry.Kind), ("$entry", entry.EntryId),
         ("$session", session), ("$revision", 0L)
-      }),
-      (Sql: TranscriptPositionReader.PromptsSql, Index: "transcript_positions_prompts", Parameters: new (string, object)[] {
-        ("$session", session), ("$revision", 0L), ("$after", -1L), ("$limit", 61)
       }),
       (Sql: TranscriptPositionReader.WindowSql, Index: "transcript_positions", Parameters: new (string, object)[] {
         ("$session", session), ("$revision", 0L), ("$first", 0L)

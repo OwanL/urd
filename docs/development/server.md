@@ -2,8 +2,8 @@
 
 The local ASP.NET Core server composes Urd's Core, SQLite and provider manager; it is not a
 second backend. Session routes cover creation, saved-ID listing, Send/receipt, addressed Stop,
-slim snapshots, paged transcript history, steering removal, manual Continue, not-sent inputs and bounded content reads. Separate
-event routes provide server-sent updates for the browser workspace. Provider management and
+slim snapshots, transcript watches, steering removal, manual Continue, not-sent inputs and
+bounded content reads. Separate event routes provide server-sent updates for the browser workspace. Provider management and
 its settings UI are integrated; production sessions borrow provider-managed clients. Startup
 records interrupted work without replay. Prompts can queue during compaction, but there is no
 general after-run queue.
@@ -221,13 +221,11 @@ provider calls.
 | POST `/api/sessions/{sessionId}/activity/cancel` | `{rootExecutionId,sessionId,executionId,requestId,callId}` → 200 `{requested:true}` on admission; 409 when the exact call is no longer cancellable in that primary execution tree |
 | GET `/api/sessions/{sessionId}/user-questions` | 200 pending `ask_user` calls from this primary session |
 | POST `/api/sessions/{sessionId}/user-questions/{questionId}/answer` | `{answer}` → 200 `{answer}`; 400 for invalid text, 409 if no longer pending |
-| GET `/api/sessions/{sessionId}/history` | Mode/revision and optional entry anchor → 200 bounded `TranscriptHistoryPage` with `toolLabels` |
 | GET `/api/sessions/{sessionId}/markdown-images/{executionId}/{messageId}/{key}` | `historyRevision` and an image key from the assistant Markdown projection → 200 managed raster bytes, or 404 if unavailable |
 | GET `/api/sessions/{sessionId}/prepass/{boundaryId}/{category}` | `historyRevision`, optional `candidateOffset` and `resultOffset` → 200 paged `PrepassDetails`, or 404 |
 | GET `/api/sessions/{sessionId}/tool-calls/{requestId}/{callId}` | `expectedHistoryRevision`, `returned`, `full` → 200 `ToolCallTranscript`, or 404 |
 | GET `/api/sessions/{sessionId}/not-sent?cursor=...` | Optional opaque cursor → 200 page of known-not-sent inputs |
 | GET `/api/sessions/{sessionId}/content` | Segment-local cursor → 200 `MessageContentPage` |
-| GET `/api/sessions/{sessionId}/positions` | `expectedHistoryRevision` → 200 `TranscriptPositionSummary` |
 
 ### New chat preparation
 
@@ -306,10 +304,8 @@ the answer later. Pending questions are live state, scoped to the primary sessio
 through watched-session changes.
 Stopping the owning call removes the question; restarting the server does not restore it.
 
-Raw history pages attach `toolLabels`; full arguments,
-results and storage excerpts are never included. Tool inspection requires explicit `returned`
-and `full` booleans. Previews (`full=false`) cap each field at 65,536 characters and report
-truncation; Copy requests full text. `inputTokens`/`outputTokens` estimate each full field
+Tool inspection requires explicit `returned` and `full` booleans. Previews (`full=false`) cap
+each field at 65,536 characters and report truncation; Copy requests full text. `inputTokens`/`outputTokens` estimate each full field
 with o200k, scaled from its first 65,536 characters. Image references render without reading image bytes.
 
 GET `/api/files/directories` lists immediate subfolders for an optional absolute `path`;
@@ -411,9 +407,9 @@ server checks current ownership and registration before reading or publishing. T
 carries bounded snapshot/splice frames and recovery hints; see
 [transcript architecture](../architecture/transcript.md).
 
-The browser uses this watch unconditionally. The old Markdown lease and position-navigation
-routes are removed; raw history and position summary still serve bounded read callers. Reload
-old tabs after upgrading; there is no query switch or legacy-route fallback.
+The browser uses this watch unconditionally. The old Markdown lease, history, position summary
+and position-navigation routes are removed. Reload old tabs after upgrading; there is no query
+switch or legacy-route fallback.
 
 Current vocabulary: there are no legacy route/member aliases.
 A submission body is `{submissionId, expectedHistoryRevision, text, llmSelection}`.
@@ -521,19 +517,17 @@ Legacy rows use a fixed descending binary-ID fallback, not recovered creation ch
 The first page includes `latestLlmSelection` if there is a saved human-initiated primary run or
 explicit Continue. It is ordered by run creation, not session creation, and omits compaction and
 agent-initiated runs. This reads existing run data; it adds no mutable preference or recovery.
-Raw transcript history has a separate bounded API; the browser uses the transcript watch.
+The browser uses the transcript watch for transcript metadata.
 
 POST and preparation PUT require JSON. Encoded bodies are limited to 128 KiB, including chunked requests;
 Core no longer applies the old separate 16 KiB submission-text cap. Missing required submission members,
 null text, empty/malformed GUIDs and invalid cursors are rejected before admission.
 JSON uses camelCase properties and enum names, string GUIDs and integer revisions.
-History GET requires `mode` and `expectedHistoryRevision`; `before`, `after` and `around` also
-require the exact `executionId`, `entryId` and `kind` anchor. Pages contain at most 60 entry
-metadata records, not text bodies. Not-sent GET accepts an optional opaque positive-ordinal
-cursor and returns bounded previews; the browser retrieves the retained receipt before offering
+Not-sent GET accepts an optional opaque positive-ordinal cursor and returns bounded previews;
+the browser retrieves the retained receipt before offering
 an explicit resend. Content GET requires `executionId`, `messageId`, `role` (`user` or `assistant`),
 `historyRevision`, `segmentIndex` and `utf8Offset`. Offsets are bytes, not string indices.
-Snapshots contain slim current facts; history metadata and content use their own bounded reads.
+Snapshots contain slim current facts; transcript metadata uses the watch and content uses bounded reads.
 Closed, final-output and settlement facts remain distinct; see [Core](backend.md).
 
 In another terminal, set `$origin` to the actual readiness origin and choose
@@ -553,7 +547,7 @@ $receipt # A durable admission decision, not a completed answer.
 ```
 
 Status events update tab status. The [transcript watch](#transcript-watch) supplies the active
-chat. Bounded raw reads remain available through `/history` for metadata and `/content` for text.
+chat. Bounded reads remain available through `/content` for text.
 A distinct busy Send can receive an Accepted receipt for durable steering in the owned execution,
 up to eight nonterminal input deliveries. At the next safe request boundary, tool results
 precede separate user messages in admission order; pending steering also continues after a

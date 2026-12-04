@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium, type Page } from "playwright";
 import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { readTranscript } from "../support/ReadTranscript.ts";
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 
 // Run explicitly with a Release Server containing the built production UI.
@@ -46,12 +47,8 @@ void test(
     );
     await waitForRun(host.client, root, await host.run(root, "Delegate a child report"));
     const signal = AbortSignal.timeout(10_000);
-    const history = await host.client.getHistory(
-      root,
-      { mode: "latest", expectedHistoryRevision: 0 },
-      signal,
-    );
-    const tool = history.entries.find((entry) => entry.tool?.callId === callId)?.tool;
+    const window = await readTranscript(host.origin, root, signal);
+    const tool = window.rows.find((row) => row.entry.tool?.callId === callId)?.entry.tool;
     assert.ok(tool, "fixture must contain the delegation tool call");
     const child = await host.client.getSubagentForCall(root, tool.requestId, callId, signal);
     assert.ok(child, "fixture must have a registered child");

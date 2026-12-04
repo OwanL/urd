@@ -797,9 +797,8 @@ public sealed class ProviderSessionExecutionTests {
         Assert.Equal(1, first.StreamDisposals);
         Assert.True(Volatile.Read(ref structureVersion) > seenVersion);
         Assert.True(Volatile.Read(ref removalVersion) > seenVersion);
-        TranscriptPositionWindow position = await session.Transcript.LocatePositionAsync(0, 1, timeout.Token);
-        Assert.Equal(1, position.State.EntryCount);
-        Assert.Equal(TranscriptEntryKind.User, Assert.Single(position.Entries).Position.Entry.Kind);
+        TranscriptHistoryPage history = await session.Transcript.ReadHistoryAsync(query, timeout.Token);
+        Assert.Equal(TranscriptEntryKind.User, Assert.Single(history.Entries).Entry.Kind);
         Assert.Empty(StoredLlmResponses.Read(database));
         Assert.Empty(StoredTools.Read(database));
       }

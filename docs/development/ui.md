@@ -7,8 +7,8 @@ The browser uses Preact components and ordinary state/effects over typed
 `SessionClient` and `ProviderClient` HTTP access. Vite builds static assets served
 by the same loopback Server; there is no second production server, API proxy or
 browser-side provider SDK. Provider credentials remain in the backend. Live session
-changes arrive through a bounded server-sent event stream; the browser then reads slim
-snapshot/history metadata and loads message text on demand.
+changes and bounded transcript windows arrive through a server-sent event stream;
+separate detail reads load content on demand.
 
 Keyboard focus uses a shared thin, muted outline instead of the selection/accent color. Focus
 remains visible on dark surfaces, with a contrasting outline on filled primary buttons and a

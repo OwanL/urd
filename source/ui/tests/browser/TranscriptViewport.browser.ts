@@ -6,6 +6,7 @@ import type {
   TranscriptTarget,
   TranscriptWatch,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { readTranscript } from "../support/ReadTranscript.ts";
 import { installHeldTranscriptSnapshot } from "./HeldTranscriptSnapshot.ts";
 import {
   assertStableAnchor,
@@ -453,6 +454,8 @@ async function verifyIndependentAnchors(
     commits,
   );
   await jump(second).waitFor();
+  // The first wheel detaches at the tail; move into the committed archive window.
+  await second.mouse.wheel(0, -300);
   await afterPaint(second);
 
   const [stopHead, stopArchive] = await Promise.all([
@@ -463,11 +466,9 @@ async function verifyIndependentAnchors(
     text: "Committed beyond both readers",
   });
   await waitForRun(host.client, session, execution);
-  const { positionVersion } = await host.client.getPositionSummary(
-    session,
-    0,
-    AbortSignal.timeout(10_000),
-  );
+  const {
+    state: { positionVersion },
+  } = await readTranscript(host.origin, session, AbortSignal.timeout(10_000));
   await Promise.all(
     [first, second].map(async (page) => {
       try {
@@ -493,7 +494,16 @@ async function verifyIndependentAnchors(
   );
   const [headFrames, archiveFrames] = await Promise.all([stopHead(), stopArchive()]);
   assert.ok(headFrames[0]?.rows.some(({ text }) => text.includes(opening)));
-  assert.ok(archiveFrames[0]?.rows.some(({ text }) => /Archive paragraph \d+:/.test(text)));
+  const archive = archiveFrames[0];
+  assert.ok(archive?.viewport);
+  const viewportHeight = archive.viewport.bottom - archive.viewport.top;
+  assert.ok(
+    archive.rows.some(
+      ({ text, top, height }) =>
+        /Archive paragraph \d+:/.test(text) && top + height > viewportHeight + 10,
+    ),
+    "the archived content must extend below the viewport before the append",
+  );
   assertStableRows(headFrames, positionVersion);
   assertStableRows(archiveFrames, positionVersion);
 }
@@ -529,12 +539,8 @@ function firstPaintedTitle() {
     );
     await waitForRun(host.client, parent, await host.run(parent, "Delegate a child report"));
     const signal = AbortSignal.timeout(10_000);
-    const history = await host.client.getHistory(
-      parent,
-      { mode: "latest", expectedHistoryRevision: 0 },
-      signal,
-    );
-    const tool = history.entries.find((entry) => entry.tool?.callId === callId)?.tool;
+    const transcript = await readTranscript(host.origin, parent, signal);
+    const tool = transcript.rows.find(({ entry }) => entry.tool?.callId === callId)?.entry.tool;
     assert.ok(tool);
     const child = await host.client.getSubagentForCall(parent, tool.requestId, callId, signal);
     assert.ok(

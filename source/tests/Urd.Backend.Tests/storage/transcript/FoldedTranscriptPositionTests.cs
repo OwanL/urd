@@ -146,6 +146,8 @@ public sealed class FoldedTranscriptPositionTests {
         "transcript_positions_weight", "history_revision=? AND prefix_weight<?", ("$offset", 4200L));
     Check(FoldedTranscriptPositionReader.PagePositionsSql,
         "sqlite_autoindex_transcript_positions", "rank>? AND rank<?", ("$ranges", "[[3,3],[41,99]]"));
+    Check(FoldedTranscriptPositionReader.PagePositionsSql,
+        "sqlite_autoindex_transcript_folds", "run_id=?", ("$ranges", "[[3,3],[41,99]]"));
 
     void Check(string sql, string index, string bounds, params (string Name, object Value)[] parameters) {
       string[] plan = database.ExplainQueryPlan(sql, [("$session", session), ("$revision", 0L), .. parameters]);

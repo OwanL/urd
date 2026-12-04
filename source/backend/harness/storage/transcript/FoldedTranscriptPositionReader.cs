@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Urd.Core.Execution;
 using Urd.Core.Sessions;
+using Urd.Core.TranscriptProjection;
 using static Urd.Core.Storage.TranscriptFoldIndex;
 
 namespace Urd.Core.Storage;
@@ -19,11 +21,15 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
     ORDER BY prefix_weight DESC LIMIT 1;
     """;
   internal const string PagePositionsSql = """
-    SELECT p.entry_ordinal, p.rank, p.weight, p.prefix_weight, p.kind, m.run_id, m.message_id
+    SELECT p.entry_ordinal, p.rank, p.weight, p.prefix_weight, p.kind, m.run_id, m.message_id,
+        f.first_entry_ordinal, f.answer_entry_ordinal, r.working_ms
     FROM json_each($ranges) span
     CROSS JOIN transcript_positions p ON p.session_id = $session AND p.history_revision = $revision
         AND p.rank BETWEEN json_extract(span.value, '$[0]') AND json_extract(span.value, '$[1]')
     CROSS JOIN execution_messages m ON m.ordinal = p.entry_ordinal
+    LEFT JOIN transcript_folds f ON f.run_id = m.run_id
+        AND p.entry_ordinal BETWEEN f.first_entry_ordinal AND f.answer_entry_ordinal
+    LEFT JOIN execution_runs r ON r.run_id = f.run_id
     ORDER BY p.rank;
     """;
 
@@ -31,6 +37,15 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
       database.Scalar<long>(transaction, VersionSql, ("$session", state.SessionId), ("$revision", state.HistoryRevision));
 
   internal TranscriptPositionWindow Read(SqliteTransaction transaction, TranscriptPositionState state, long workVersion,
+      IReadOnlySet<Guid> openWork, double fraction, TranscriptPosition? exact = null,
+      int direction = 0, int pageSize = PageSize) {
+    Window window = ReadRows(transaction, state, workVersion, openWork, fraction, exact, direction, pageSize);
+    return new(window.State, window.Target,
+        window.Rows.Select(row => new TranscriptPositionedEntry(row.Descriptor, row.Position, row.Work)).ToArray(),
+        window.HasBefore, window.HasAfter, window.Settlements, workVersion);
+  }
+
+  internal Window ReadRows(SqliteTransaction transaction, TranscriptPositionState state, long workVersion,
       IReadOnlySet<Guid> openWork, double fraction, TranscriptPosition? exact = null,
       int direction = 0, int pageSize = PageSize) {
     var index = new TranscriptFoldIndex(database, transaction, state);
@@ -41,7 +56,7 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
       TotalWeight = state.TotalWeight - (last?.WeightRemovedThrough ?? 0) + openings.WeightAdded
     };
     if (state.EntryCount == 0)
-      return new(state, null, [], false, false, [], workVersion);
+      return new(state, null, [], false, false, []);
     long target = exact is not null
         ? ProjectRank(exact.Rank, index.ThroughRawRank(exact.Rank), openings)
         : SeekWeight(transaction, state, index, openings, fraction);
@@ -52,33 +67,37 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
     int count = (int)Math.Min(pageSize, state.EntryCount - first);
     PageRow[] selected = SelectPage(index, openings, first, count);
     var ordinals = new List<long>(count);
-    List<TranscriptPosition> positions = database.Query(transaction, PagePositionsSql, row => {
+    var positions = database.Query(transaction, PagePositionsSql, row => {
       int offset = ordinals.Count;
       TranscriptPosition raw = TranscriptPositionReader.Position(row, state.HistoryRevision);
       if (offset >= count || raw.Rank != selected[offset].RawRank)
         throw new InvalidOperationException("Folded transcript positions do not match history order.");
       PageRow pick = selected[offset];
       ordinals.Add(row.Long("entry_ordinal"));
-      return raw with {
+      var projected = raw with {
         Rank = first + offset,
         Weight = pick.Weight(raw.Weight),
         PrefixWeight = raw.PrefixWeight + pick.WeightShift
       };
+      TranscriptFoldFacts? fold = row.NullableLong("first_entry_ordinal") is long foldFirst
+          ? new(foldFirst, row.Long("answer_entry_ordinal"), row.NullableLong("working_ms")) : null;
+      return (Position: projected, RawWeight: raw.Weight, Fold: fold);
     }, ("$session", state.SessionId), ("$revision", state.HistoryRevision), ("$ranges", RawRanges(selected)));
 
     TranscriptHistoryPage page = history.ReadSelected(transaction, state.SessionId, state.HistoryRevision, ordinals,
         first > 0, first + count < state.EntryCount);
     if (positions.Count != count || page.Entries.Count != count)
       throw new InvalidOperationException("Folded transcript positions do not match history.");
-    var entries = new TranscriptPositionedEntry[count];
+    var entries = new Row[count];
     for (int offset = 0; offset < count; offset++) {
-      TranscriptPosition position = positions[offset];
+      TranscriptPosition position = positions[offset].Position;
       TranscriptEntryDescriptor descriptor = page.Entries[offset];
       if (position.Entry != descriptor.Entry)
         throw new InvalidOperationException("Folded transcript positions do not match history order.");
-      entries[offset] = new(descriptor, position, selected[offset].Work);
+      entries[offset] = new(descriptor, position, selected[offset].Work, ordinals[offset],
+          positions[offset].RawWeight, positions[offset].Fold);
     }
-    return new(state, entries[(int)(target - first)].Position, entries, page.HasBefore, page.HasAfter, page.Settlements, workVersion);
+    return new(state, entries[(int)(target - first)].Position, entries, page.HasBefore, page.HasAfter, page.Settlements);
   }
 
   private long SeekWeight(SqliteTransaction transaction, TranscriptPositionState state, TranscriptFoldIndex index,
@@ -176,6 +195,11 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
     }
     return JsonSerializer.Serialize(ranges);
   }
+
+  internal readonly record struct Row(TranscriptEntryDescriptor Descriptor, TranscriptPosition Position,
+      TranscriptWork? Work, long Ordinal, long RawWeight, TranscriptFoldFacts? Fold);
+  internal sealed record Window(TranscriptPositionState State, TranscriptPosition? Target, IReadOnlyList<Row> Rows,
+      bool HasBefore, bool HasAfter, IReadOnlyList<SessionExecutionResult> Settlements);
 
   private readonly record struct PageRow(long RawRank, long WeightShift, TranscriptWork? Work, bool Open) {
     internal long Weight(long rawWeight) {

@@ -31,43 +31,23 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
     var folded = new FoldedTranscriptPositionReader(database, history);
     long version = folded.Version(transaction, rawState);
     double fraction = target.Kind == TranscriptProjectionTargetKind.Tail ? 1 : target.Fraction;
-    var selected = folded.Read(transaction, rawState, version, folds.OpenExecutions, fraction, exact,
+    var selected = folded.ReadRows(transaction, rawState, version, folds.OpenExecutions, fraction, exact,
         target.Kind == TranscriptProjectionTargetKind.Neighbor ? target.Direction : 0, neighbors * 2 + 1);
     string? directory = database.Scalar<string?>(transaction,
         "SELECT working_directory FROM sessions WHERE session_id = $session;", ("$session", sessionId));
     if (selected.Target is null)
       return new(rawState, directory, [], 0, new(selected.State, version, null), null);
 
-    var keys = selected.Entries.Select(entry => entry.Descriptor.Entry).ToArray();
-    var rows = database.Query(transaction, """
-        SELECT p.entry_ordinal, p.weight, f.first_entry_ordinal, f.answer_entry_ordinal, r.working_ms
-        FROM json_each($keys) key
-        CROSS JOIN execution_messages m ON m.run_id = key.value ->> 'ExecutionId'
-            AND m.message_id = key.value ->> 'EntryId' AND m.role = key.value ->> 'Kind'
-            AND m.session_id = $session AND m.history_revision = $revision
-        CROSS JOIN transcript_positions p ON p.entry_ordinal = m.ordinal
-        LEFT JOIN transcript_folds f ON f.run_id = m.run_id AND p.entry_ordinal BETWEEN f.first_entry_ordinal AND f.answer_entry_ordinal
-        LEFT JOIN execution_runs r ON r.run_id = f.run_id
-        ORDER BY CAST(key.key AS INTEGER);
-        """, row => new ProjectionPosition(row.Long("entry_ordinal"), row.Long("weight"),
-            row.NullableLong("first_entry_ordinal") is long first
-                ? new(first, row.Long("answer_entry_ordinal"), row.NullableLong("working_ms")) : null),
-        ("$keys", JsonSerializer.Serialize(keys)), ("$session", sessionId), ("$revision", revision));
-    if (rows.Count != selected.Entries.Count)
-      throw new InvalidOperationException("Folded transcript positions do not match history.");
-    var page = new TranscriptHistoryPage(sessionId, revision, selected.Entries.Select(entry => entry.Descriptor).ToArray(),
-        selected.HasBefore, selected.HasAfter, selected.Settlements);
-    Dictionary<long, TranscriptChildFacts> children = ReadChildren(transaction, rawState, rows, page);
-    var entries = new TranscriptProjectionEntry[rows.Count];
+    Dictionary<long, TranscriptChildFacts> children = ReadChildren(transaction, rawState, selected.Rows);
+    var entries = new TranscriptProjectionEntry[selected.Rows.Count];
     for (int index = 0; index < entries.Length; index++) {
-      var row = rows[index];
-      var entry = selected.Entries[index];
-      bool collapsed = entry.Work is { First: true } && !folds.OpenExecutions.Contains(entry.Work.ExecutionId);
-      long sourceBytes = entry.Descriptor.Text is null || collapsed ? 0 : row.Weight - 256;
-      entries[index] = new(row.Ordinal, entry.Position.Rank, sourceBytes, entry.Position.PrefixWeight,
-          entry.Position.Weight, entry.Descriptor, children.GetValueOrDefault(row.Ordinal), row.Fold, collapsed);
+      var row = selected.Rows[index];
+      bool collapsed = row.Work is { First: true } && !folds.OpenExecutions.Contains(row.Work.ExecutionId);
+      long sourceBytes = row.Descriptor.Text is null || collapsed ? 0 : row.RawWeight - 256;
+      entries[index] = new(row.Ordinal, row.Position.Rank, sourceBytes, row.Position.PrefixWeight,
+          row.Position.Weight, row.Descriptor, children.GetValueOrDefault(row.Ordinal), row.Fold, collapsed);
     }
-    int targetIndex = (int)(selected.Target.Rank - selected.Entries[0].Position.Rank);
+    int targetIndex = (int)(selected.Target.Rank - selected.Rows[0].Position.Rank);
     var canonical = target.Anchor;
     var targetEntry = entries[targetIndex];
     long extent = targetEntry.SourceBytes;
@@ -76,7 +56,7 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
       canonical = new(selected.Target.Entry, checked((int)extent), Before: extent > 0);
     } else if (target.Kind == TranscriptProjectionTargetKind.Fraction) {
       long weight = target.Fraction >= 1 ? selected.State.TotalWeight - 1 : (long)(target.Fraction * selected.State.TotalWeight);
-      long header = selected.Entries[targetIndex].Work is { First: true } && !targetEntry.Collapsed ? 512 : 256;
+      long header = selected.Rows[targetIndex].Work is { First: true } && !targetEntry.Collapsed ? 512 : 256;
       int offset = checked((int)Math.Clamp(weight - selected.Target.PrefixWeight - header, 0, extent));
       canonical = new(selected.Target.Entry, offset);
     } else if (canonical is null || canonical.Entry != selected.Target.Entry || targetEntry.Collapsed) {
@@ -116,8 +96,8 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
   }
 
   private Dictionary<long, TranscriptChildFacts> ReadChildren(SqliteTransaction transaction,
-      TranscriptPositionState state, List<ProjectionPosition> positions, TranscriptHistoryPage page) {
-    long[] ordinals = positions.Where((_, index) => page.Entries[index].Tool?.Name == "subagent")
+      TranscriptPositionState state, IReadOnlyList<FoldedTranscriptPositionReader.Row> rows) {
+    long[] ordinals = rows.Where(row => row.Descriptor.Tool?.Name == "subagent")
         .Select(row => row.Ordinal).ToArray();
     if (ordinals.Length == 0)
       return [];
@@ -156,6 +136,4 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
       LEFT JOIN session_usage_rollups nested ON nested.session_id = child.session_id AND nested.descendants = 1
       WHERE m.session_id = $session;
       """;
-
-  private readonly record struct ProjectionPosition(long Ordinal, long Weight, TranscriptFoldFacts? Fold);
 }

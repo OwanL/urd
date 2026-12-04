@@ -40,13 +40,14 @@ function Fixture() {
         usageRefresh={refresh}
         promptCache={promptCache}
         compaction={{
-          canCompact: mode === "compact",
+          offerCompact: mode === "compact",
+          offerCancel: mode === "queued",
           status: mode === "queued" || mode === "running" ? mode : null,
           message: null,
           unavailableReason: mode === "unavailable" ? "No history to compact" : null,
           onCheck: mode === "check" ? () => setCompactions((n) => n + 1) : undefined,
           onCancel: mode === "queued" ? () => setCompactions((n) => n + 1) : undefined,
-          onCompact: () => setCompactions((n) => n + 1),
+          onCompact: mode === "compact" ? () => setCompactions((n) => n + 1) : undefined,
         }}
       />
     </>

@@ -32,11 +32,12 @@ export function useTranscriptHandoff(
       const root = conversation?.rootId;
       sync.select(
         conversationId(conversation),
-        root && registered?.has(root) ? stream : null,
+        stream,
         visibleId,
         paused,
         conversation?.path.length ? root : undefined,
         visible?.path.length ? visible.rootId : undefined,
+        root !== undefined && registered?.has(root) === true,
       );
     },
     [sync, stream, registered, visibleId, paused, visible],

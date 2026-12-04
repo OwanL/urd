@@ -3,6 +3,13 @@ import { errors, type Page } from "playwright";
 
 export const transcriptPort = "[data-transcript]";
 
+export async function afterPaint(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+}
+
 // Locator visibility alone includes elements that are clipped by the scrollport.
 export async function visibleTranscriptText(page: Page, marker: string) {
   const visible = page.waitForFunction(

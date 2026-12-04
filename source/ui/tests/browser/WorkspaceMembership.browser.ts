@@ -320,21 +320,65 @@ void test(
   },
 );
 
-void test("pending working rows are navigable", { timeout: 20_000 }, async (t) => {
-  const background = chatId(2);
-  const host = await startMembershipHost(t, [readingId, background]);
-  host.holdMetrics(background);
-  const { page, url } = await host.view(readingId);
-  await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
-  host.status(background, "running");
-  await page.getByRole("button", { name: "Working sessions" }).press("Enter");
-  await page
-    .getByRole("dialog", { name: "Working sessions" })
-    .getByRole("button", { name: /Chat 2/ })
-    .press("Enter");
-  await tab(page, background).waitFor();
-  assert.equal(await tab(page, background).getAttribute("aria-selected"), "true");
-});
+void test(
+  "working rows open on deliberate hover without taking focus",
+  { timeout: 20_000 },
+  async (t) => {
+    const background = chatId(2);
+    const host = await startMembershipHost(t, [readingId, background]);
+    host.holdMetrics(background);
+    const { page, url } = await host.view(readingId);
+    await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
+    host.status(background, "running");
+    const trigger = page.getByRole("button", { name: "Working sessions" });
+    const dialog = page.getByRole("dialog", { name: "Working sessions" });
+    const row = dialog.getByRole("button", { name: /Chat 2/ });
+    const composer = draft(page);
+    await composer.focus();
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 1_000));
+
+    await trigger.hover();
+    assert.equal(
+      await dialog.count(),
+      0,
+      "crossing the trigger does not immediately open the menu",
+    );
+    await composer.hover();
+    await page.clock.runFor(500);
+    assert.equal(await dialog.count(), 0, "leaving the trigger cancels the pending open");
+
+    await trigger.hover();
+    await page.clock.runFor(500);
+    await row.waitFor();
+    assert.equal(await composer.evaluate((element) => element === document.activeElement), true);
+    await row.hover();
+    await page.clock.runFor(500);
+    assert.equal(await row.count(), 1, "the menu stays open while the pointer is inside it");
+    await composer.hover();
+    await page.clock.runFor(500);
+    await dialog.waitFor({ state: "detached" });
+
+    await trigger.hover();
+    await page.clock.runFor(500);
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+    await page.clock.runFor(500);
+    assert.equal(
+      await dialog.count(),
+      0,
+      "Escape dismisses the menu without reopening under the pointer",
+    );
+    assert.equal(await composer.evaluate((element) => element === document.activeElement), true);
+
+    await trigger.click();
+    await row.waitFor();
+    assert.equal(await row.evaluate((element) => element === document.activeElement), true);
+    await row.click();
+    await tab(page, background).waitFor();
+    assert.equal(await tab(page, background).getAttribute("aria-selected"), "true");
+  },
+);
 
 void test("working time ticks after delayed metrics arrive", { timeout: 20_000 }, async (t) => {
   const background = chatId(2);

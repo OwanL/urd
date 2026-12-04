@@ -5,29 +5,37 @@ import { Icon } from "../../controls/Icon.tsx";
 import { Popover } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { WorkingSessionMetrics } from "./WorkingSessionMetrics.tsx";
+import { useTabMenuHover } from "./useTabMenuHover.ts";
 import "./working-sessions.css";
+
+export type WorkingSessionsMode = "hover" | "explicit" | null;
 
 export function WorkingSessionsMenu({
   anchor,
   tabs,
   metricsStore,
-  open,
-  setOpen,
+  mode,
+  setMode,
+  canHover,
   onOpen,
   focusFallback,
 }: {
   anchor: RefObject<HTMLButtonElement | null>;
   tabs: readonly { id: string; title: string; status?: string | undefined }[];
   metricsStore?: WorkingSessionMetricsStore | undefined;
-  open: boolean;
-  setOpen(open: boolean): void;
+  mode: WorkingSessionsMode;
+  setMode(mode: WorkingSessionsMode): void;
+  canHover: boolean;
   onOpen(id: string): void;
   focusFallback(): void;
 }) {
   const available = tabs.length > 0;
+  const open = mode !== null;
+  const { cancel, enter, leave } = useTabMenuHover();
   useLayoutEffect(() => {
-    if (open && !available) setOpen(false);
-  }, [open, available, setOpen]);
+    if (!available || !canHover) cancel();
+    if ((!available && open) || (!canHover && mode === "hover")) setMode(null);
+  }, [available, canHover, cancel, mode, open, setMode]);
   const menuId = useId();
   const first = useRef<HTMLButtonElement>(null);
   const rows = useRef<HTMLDivElement>(null);
@@ -40,6 +48,21 @@ export function WorkingSessionsMenu({
     if (target) target.focus({ preventScroll: true });
     else focusFallback();
   });
+  function close() {
+    cancel();
+    setMode(null);
+  }
+
+  function pointerLeave() {
+    leave(
+      mode === "hover"
+        ? () => {
+            if (!rows.current?.contains(document.activeElement)) close();
+          }
+        : undefined,
+    );
+  }
+
   if (!available) return null;
   return (
     <>
@@ -52,7 +75,15 @@ export function WorkingSessionsMenu({
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
-          onClick={() => setOpen(!open)}
+          onPointerEnter={(event) => {
+            if (canHover && mode !== "explicit")
+              enter(event, open ? undefined : () => setMode("hover"));
+          }}
+          onPointerLeave={pointerLeave}
+          onClick={() => {
+            cancel();
+            setMode(mode === "explicit" ? null : "explicit");
+          }}
         >
           <Icon name="chevron" />
         </button>
@@ -64,7 +95,10 @@ export function WorkingSessionsMenu({
           class="working-sessions-menu"
           label="Working sessions"
           initialFocus={first}
-          onClose={() => setOpen(false)}
+          autoFocus={mode === "explicit"}
+          onPointerEnter={cancel}
+          onPointerLeave={pointerLeave}
+          onClose={close}
         >
           <div
             ref={rows}
@@ -90,7 +124,7 @@ export function WorkingSessionsMenu({
                 type="button"
                 class="working-session-row"
                 onClick={() => {
-                  setOpen(false);
+                  close();
                   onOpen(id);
                 }}
               >

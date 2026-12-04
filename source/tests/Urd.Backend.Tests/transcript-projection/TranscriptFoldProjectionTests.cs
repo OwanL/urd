@@ -36,6 +36,37 @@ public sealed class TranscriptFoldProjectionTests {
   }
 
   [Fact]
+  public void FoldFactsIncludeAnswerAndUseRawTextExtent() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var turn = TranscriptWorkFixture.Append(store, session, 2);
+    turn.Settle(store, workingMs: 1450);
+    var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Tail);
+
+    foreach (HashSet<Guid> open in new HashSet<Guid>[] { [], [turn.Run.ExecutionId] }) {
+      var plan = store.TranscriptSources.ReadProjected(session, 0, target, new(open), 30);
+      var first = Assert.Single(plan.Entries, row => row.Entry.Entry == turn.First);
+      var answer = Assert.Single(plan.Entries, row => row.Entry.Entry == turn.Answer);
+      Assert.Equal(new TranscriptFoldFacts(first.Ordinal, answer.Ordinal, 1450), answer.Fold);
+      Assert.Equal(answer.Fold, first.Fold);
+      Assert.Equal(6, answer.SourceBytes);
+      Assert.Equal(262, answer.ProjectedWeight);
+      Assert.Null(Assert.Single(plan.Entries, row => row.Entry.Entry.Kind == TranscriptEntryKind.User).Fold);
+      if (open.Count == 0) {
+        Assert.True(first.Collapsed);
+        Assert.Equal(0, first.SourceBytes);
+        Assert.Equal(256, first.ProjectedWeight);
+      } else {
+        Assert.False(first.Collapsed);
+        Assert.Equal(first.SourceBytes + 512, first.ProjectedWeight);
+        Assert.All(plan.Entries.Where(row => row.Entry.Entry.Kind == TranscriptEntryKind.Tool),
+            row => Assert.Equal(answer.Fold, row.Fold));
+      }
+    }
+  }
+
+  [Fact]
   public async Task FractionAndNeighborSeekInTheVisibleSequence() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);

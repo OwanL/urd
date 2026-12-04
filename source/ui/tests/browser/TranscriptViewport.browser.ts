@@ -629,6 +629,57 @@ void test("retained return waits for current control facts", options, async (t) 
   }
 });
 
+void test("Jump to latest during handoff navigates the displayed chat", options, async (t) => {
+  const host = await startTranscriptHost(t);
+  const displayed = await host.create();
+  const destination = await host.create();
+  const opening = "Displayed chat opening";
+  const latest = "Displayed paragraph 179";
+  const destinationText = "Held destination reply";
+  const history = Array.from(
+    { length: 180 },
+    (_, i) => `Displayed paragraph ${i}: ${"synthetic history ".repeat(12)}`,
+  ).join("\n\n");
+  await waitForRun(host.client, displayed, await host.run(displayed, opening, { text: history }));
+  await waitForRun(
+    host.client,
+    destination,
+    await host.run(destination, "Destination chat", { text: destinationText }),
+  );
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await host.browserPage(
+    await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" }),
+    displayed,
+    installHeldTranscriptSnapshot,
+  );
+  await visibleTranscriptText(page, latest);
+  await openOlderHistory(page, opening);
+  await page.evaluate(() => window.transcriptSnapshotGate.arm("tail"));
+  const [held] = await Promise.all([
+    waitForWatch(page, destination, "tail"),
+    tab(page, destination).click(),
+  ]);
+  await waitForHeldSnapshot(page);
+  assert.equal(await tab(page, displayed).getAttribute("aria-selected"), "true");
+  try {
+    await jump(page).click();
+    await visibleTranscriptText(page, latest);
+    await jump(page).waitFor({ state: "hidden" });
+  } finally {
+    const parts = await page.evaluate(() => {
+      window.transcriptSnapshotGate.release();
+      return window.transcriptSnapshotGate.parts;
+    });
+    await waitForParsedSnapshot(page, held.requestId, parts);
+  }
+  await afterPaint(page);
+  assert.equal(await tab(page, displayed).getAttribute("aria-selected"), "true");
+  assert.equal(await tab(page, destination).getAttribute("aria-selected"), "false");
+  await visibleTranscriptText(page, latest);
+});
+
 void test(
   "switch superseded by Send keeps the displayed chat and follows its tail",
   options,

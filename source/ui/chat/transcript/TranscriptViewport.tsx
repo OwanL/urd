@@ -19,6 +19,7 @@ import {
   measureTranscriptTiming,
 } from "../../sessions/transcript/TranscriptTiming.ts";
 import { followLatest } from "../../sessions/transcript/TranscriptPosition.ts";
+import { samePosition } from "../../sessions/transcript/TranscriptBoardCoverage.ts";
 import type {
   TranscriptPosition,
   TranscriptTarget,
@@ -64,11 +65,13 @@ export interface TranscriptViewportProps {
   window: TranscriptWindow | null;
   target: TranscriptTarget | null;
   position: TranscriptPosition | undefined;
+  readPosition?: () => TranscriptPosition;
   placement?: TranscriptPosition | undefined;
   // A prepared pane must be laid out at its final width even while inactive.
   active: boolean;
   seekingLatest?: boolean | undefined;
   failedSeek?: boolean;
+  beforeNavigate?: (() => boolean) | undefined;
   onPositionChange: (position: TranscriptPosition) => void;
   onSeek: (target: TranscriptTarget) => void;
   onApplied: (window: TranscriptWindow) => void;
@@ -113,6 +116,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     window,
     target,
     position,
+    readPosition,
     placement,
     active,
     client,
@@ -140,6 +144,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     [window],
   );
   const area = useRef<HTMLDivElement>(null);
+  const reading = useRef<TranscriptPosition>(position ?? followLatest);
+  const incomingPosition = useRef<TranscriptPosition | undefined | null>(null);
+  if (incomingPosition.current !== position) {
+    incomingPosition.current = position;
+    reading.current = readPosition?.() ?? position ?? followLatest;
+  }
   const id = useRef(0);
   const [surface, setSurface] = useState<Surface | null>(null);
   const appliedSurface = useRef<Surface | null>(null);
@@ -159,7 +169,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       segment.items,
       segment.window,
       target,
-      position ?? followLatest,
+      reading.current,
       preferCanonical,
       placement,
     );
@@ -169,16 +179,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   });
   const [visible, setVisible] = useState(() => typeof document === "undefined" || !document.hidden);
   const [layoutVersion, resize] = useState(0);
-  const [positionChanged, setPositionChanged] = useState(0);
+  const [readingChanged, setReadingChanged] = useState(0);
   const canvas = useRef<HTMLDivElement>(null);
   const geometry = useRef<ScrollGeometry | null>(null);
   const estimatedSurface = useRef(0);
+  const alignAfterMotion = useRef(false);
   const placed = useRef<Surface | null>(null);
   const [pinnedWork, setPinnedWork] = useState<TranscriptItem | null>(null);
   const workFocus = useRef<string | null>(null);
   const [seekingTail, setSeekingTail] = useState(false);
-  const reading = useRef(position ?? followLatest);
-  const incomingPosition = useRef(position);
   const programmatic = useRef<number | null>(null);
   const lastTop = useRef(0);
   const portOrigin = useRef<{ key: number; top: number } | null>(null);
@@ -201,11 +210,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       : surface;
   const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
   const interactive = active && visible;
-
-  if (incomingPosition.current !== position) {
-    incomingPosition.current = position;
-    reading.current = position ?? followLatest;
-  }
 
   useEffect(() => {
     const update = () => setVisible(!document.hidden);
@@ -475,7 +479,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     visible,
     scroll,
     layoutVersion,
-    positionChanged,
+    readingChanged,
     position,
     placement,
     validateViewport,
@@ -487,13 +491,19 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     seekNative,
   ]);
 
+  const followsLatest = reading.current.followsLatest;
+  const hasCandidate = staging !== null;
   const report = useCallback(
     (next: TranscriptPosition) => {
+      const previous = reading.current;
+      const followChanged = previous.followsLatest !== next.followsLatest;
       reading.current = next;
       onPositionChange(next);
-      setPositionChanged((value) => value + 1);
+      // A candidate may need a new measurement; the live surface already scrolled.
+      if (followChanged || (hasCandidate && !samePosition(previous, next)))
+        setReadingChanged((value) => value + 1);
     },
-    [onPositionChange],
+    [onPositionChange, hasCandidate],
   );
 
   const programScroll = useCallback((node: HTMLElement, top: number) => {
@@ -529,6 +539,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       const jumpingToTail =
         fallback?.tail && props.seekingLatest && seekCoordinate.current === null;
       const moving = dragging || (!jumpingToTail && performance.now() <= motion.current.through);
+      if (!moving) alignAfterMotion.current = false;
       const sameScale = prior && prior.width === width && prior.totalWeight === total;
       let height = prior?.height ?? 0;
       if (
@@ -577,6 +588,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         (!following || node.scrollTop >= limit - 1)
       )
         return;
+      // Settle only layout work deferred during scrolling; ordinary scroll needs no alignment.
+      alignAfterMotion.current = moving;
       placed.current = surface;
       portOrigin.current = { key: surface.key, top: portTop };
       const index = fallback?.index ?? (anchor ? anchorIndex(items, anchor) : -1);
@@ -675,7 +688,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     validateViewport,
     report,
     position,
-    positionChanged,
+    followsLatest,
     align,
     props.children,
     props.drafts,
@@ -709,7 +722,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     const settle = () => {
       if (scrollbarPointer.current !== null || seekIntent.current) return;
       motion.current = { direction: null, through: 0 };
-      align(scroll, committed);
+      if (alignAfterMotion.current) align(scroll, committed);
     };
     scroll.addEventListener("scrollend", settle);
     return () => scroll.removeEventListener("scrollend", settle);
@@ -964,6 +977,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   }
 
   function seekLatest() {
+    if (props.beforeNavigate?.() === false) return;
     motion.current = { direction: null, through: 0 };
     setSeekingTail(true);
     seekIntent.current = latest;
@@ -974,6 +988,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
   function seekFraction(fraction: number) {
     if (fraction >= 1) return seekLatest();
+    if (props.beforeNavigate?.() === false) return;
     const next = { kind: "fraction", fraction } as const;
     seekIntent.current = next;
     seekCoordinate.current = null;
@@ -991,7 +1006,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const jump = Boolean(
     interactive &&
     shown &&
-    (props.seekingLatest || seekingTail || !reading.current.followsLatest || shown.hasAfter),
+    (props.seekingLatest || seekingTail || !followsLatest || shown.hasAfter),
   );
   const touchTop = useRef<number | null>(null);
 
@@ -1053,6 +1068,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   }
 
   function toggleInlineWork(entry: TranscriptEntryRef, offset: number) {
+    if (props.beforeNavigate?.() === false) return;
     // Seek from the top of the visible conversation, not from a disclosure below it.
     // The new window spends its bounded lookahead after the seek anchor.
     const position = offset > 0 && scroll && committed ? remember(scroll, committed) : null;
@@ -1151,6 +1167,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               }}
               open
               onToggle={(_, trigger) => {
+                if (props.beforeNavigate?.() === false) return;
                 workFocus.current = pinnedWork.row.entry.entry.executionId;
                 props.onToggleFold?.(
                   pinnedWork.row.entry.entry,

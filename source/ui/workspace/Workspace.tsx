@@ -252,14 +252,21 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   const stagingChild = handoff.staging?.path.length ? handoff.staging : null;
   const stagingPrimary = stagingChild ? null : stagingSession;
   const inspect = (rootId: string, path: readonly SubagentLink[]) => {
-    if (isClosed(rootId) || isClosing(rootId) || isSnoozed(rootId)) return;
+    if (isClosed(rootId) || isClosing(rootId) || isSnoozed(rootId)) return false;
     navigation.open(rootId);
     // Only start ahead of the effect for known visible tabs; the effect handles
     // navigation that must first reconcile tab membership.
     const next = { rootId, path };
-    if (openTabs.includes(rootId) && access.read().activeId === rootId) handoff.begin(next);
+    const watching = openTabs.includes(rootId) && access.read().activeId === rootId;
+    if (watching) handoff.begin(next);
     setInspection(path.length ? next : null);
+    return watching;
   };
+  function navigateDisplayedTranscript() {
+    // Explicit navigation belongs to the pane the user can see, not a tab still loading.
+    const shown = handoff.visible;
+    return shown !== null && inspect(shown.rootId, shown.path);
+  }
   useEffect(() => {
     if (inspection && !openTabs.includes(inspection.rootId) && !closing.has(inspection.rootId))
       setInspection(null);
@@ -505,6 +512,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
                 active={id === visibleSession}
                 staging={id === stagingSession}
                 onTranscriptReady={handoff.reveal}
+                onTranscriptNavigate={navigateDisplayedTranscript}
               />
             );
           })}
@@ -524,6 +532,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
                 held={id === shownActiveId && stagingSession !== null}
                 transcriptPaused={transcriptPaused}
                 onTranscriptReady={handoff.reveal}
+                onTranscriptNavigate={navigateDisplayedTranscript}
                 onTranscriptSend={(session) => {
                   // Selection is intent. A journaled Send belongs to the composer that dispatched it.
                   if (session !== conversationId(destination)) {

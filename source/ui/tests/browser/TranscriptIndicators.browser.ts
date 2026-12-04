@@ -103,3 +103,59 @@ void test(
     await page.getByRole("button", { name: /^Context window: 2\.8k\// }).waitFor();
   },
 );
+
+void test(
+  "seeking during a run keeps Stop and Activity on the confirmed execution",
+  { timeout: 120_000 },
+  async (t) => {
+    const host = await startTranscriptHost(t);
+    const id = await host.create();
+    const history = Array.from(
+      { length: 180 },
+      (_, index) => `Paragraph ${index}: ${"Synthetic text. ".repeat(12)}`,
+    ).join("\n\n");
+    await waitForRun(host.client, id, await host.run(id, "Opening prompt", { text: history }));
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await host.browserPage(
+      await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true }),
+      id,
+      installHeldTranscriptSnapshot,
+    );
+    await visibleTranscriptText(page, "Paragraph 179:");
+    const executionId = await host.run(id, "Running prompt", {
+      text: "A long scripted response. ".repeat(100),
+      chunkSize: 25,
+      delayMs: 1_000,
+    });
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    await stop.waitFor();
+    await visibleTranscriptText(page, "A long scripted response.");
+    await page.evaluate(() => window.transcriptSnapshotGate.arm("fraction"));
+    await page.getByRole("region", { name: "Conversation" }).press("Home");
+    await page.waitForFunction(
+      () =>
+        window.transcriptSnapshotGate.parts > 0 &&
+        window.transcriptSnapshotGate.parts === window.transcriptSnapshotGate.received,
+    );
+    await afterPaint(page);
+    assert.equal(
+      await stop.isVisible(),
+      true,
+      `Stop remains visible during replacement: ${(await page.evaluate(() => window.transcriptSnapshotGate.trace)).join(", ")}`,
+    );
+    assert.equal(await stop.getAttribute("aria-disabled"), "false");
+    const activity = page.getByRole("button", { name: "Activity", exact: true });
+    assert.equal(await activity.isVisible(), true, "Activity remains available during replacement");
+    await activity.click();
+    await page.getByRole("dialog", { name: "Activity" }).waitFor();
+    const request = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().includes("/stop"),
+    );
+    await stop.click();
+    const sent = await request;
+    assert.ok(sent.url().includes(executionId), sent.url());
+    assert.deepEqual(sent.postDataJSON(), { expectedAction: "interrupt" });
+    await page.evaluate(() => window.transcriptSnapshotGate.release());
+  },
+);

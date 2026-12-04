@@ -25,7 +25,7 @@ public sealed class HiddenModelsMigrationTests {
     database.Execute("ALTER TABLE preferences DROP COLUMN ui_preferences_json;");
 
     using UrdStore upgraded = UrdStore.Open(database.Path);
-    Assert.Equal(65L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry applies the remaining migrations
+    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry applies the remaining migrations
     Assert.Equal(new[] { favorite }, new PreferenceManager(upgraded).Read().ModelFavorites);
     Assert.Empty(new PreferenceManager(upgraded).Read().HiddenModels);
     Assert.Equal(1L, database.Scalar("SELECT ui_preferences_json IS NULL FROM preferences;")); // raw-sql: existing row gets a null default
@@ -54,7 +54,7 @@ public sealed class HiddenModelsMigrationTests {
     database.Execute("ALTER TABLE preferences DROP COLUMN hidden_models_json;");
     using (UrdStore store = UrdStore.Open(database.Path)) {
       var preferences = new PreferenceManager(store);
-      Assert.Equal(65L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry must advance the original profile
+      Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry must advance the original profile
       Assert.Empty(preferences.Read().HiddenModels);
       Assert.Equal(new[] { favorite }, preferences.Read().ModelFavorites);
       Assert.Equal(4096, preferences.Read().CompactionTriggerTokenCount);

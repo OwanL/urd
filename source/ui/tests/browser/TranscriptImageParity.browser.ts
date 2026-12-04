@@ -4,7 +4,7 @@ import { chromium, type Browser } from "playwright";
 import { createServer } from "vite";
 
 void test(
-  "managed and pasted images reserve space and decode on demand, including an oversized visible legacy image",
+  "managed GIFs animate and pasted images decode on demand without shifting layout",
   { timeout: 30_000 },
   async (t) => {
     const server = await createServer({
@@ -41,6 +41,13 @@ void test(
       }
       return { small: png(40, 20), large: png(3000, 2200) };
     });
+    // Two differently colored frames in a looping 40 × 20 GIF.
+    const gif = Buffer.from(
+      "R0lGODlhKAAUAHD/MSH/C05FVFNDQVBFMi4wAwEAAAAh+QQFMgACACwAAAAAKAAUAIEAAP79AAAA/wD///8I" +
+        "MAADCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkxQDAgAh+QQFMgACACwAAAAA" +
+        "KAAUAIEAAP79AAAA/wD///8IMAABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjyBDihxJsqTJkxQDAgA7",
+      "base64",
+    );
     const requests: string[] = [];
     let managedStarted!: () => void;
     let pastedStarted!: () => void;
@@ -63,8 +70,11 @@ void test(
         });
       }
       await route.fulfill({
-        contentType: "image/png",
-        body: Buffer.from(name === "legacy" ? images.large : images.small, "base64"),
+        contentType: name === "managed" ? "image/gif" : "image/png",
+        body:
+          name === "managed"
+            ? gif
+            : Buffer.from(name === "legacy" ? images.large : images.small, "base64"),
       });
     });
     await page.goto(`${server.resolvedUrls!.local[0]}transcript-image-parity`);
@@ -105,8 +115,15 @@ void test(
     assert.equal(await managed.locator("img").count(), 0);
     assert.deepEqual(requests, ["managed"], "offscreen images must not be fetched");
     releases.get("managed")!();
-    await managed.getByAltText("Managed").waitFor();
+    const image = managed.getByAltText("Managed");
+    await image.waitFor();
     assert.deepEqual(await dimensions(managed), [40, 20]);
+    const firstFrame = await image.screenshot();
+    const animationDeadline = performance.now() + 2_000;
+    let frame = firstFrame;
+    while (frame.equals(firstFrame) && performance.now() < animationDeadline)
+      frame = await image.screenshot();
+    assert.ok(!frame.equals(firstFrame), "the managed GIF should advance to a different frame");
 
     // Keep the second image mounted while removing the first observer target.
     await page.getByRole("button", { name: "Unmount first image" }).click();

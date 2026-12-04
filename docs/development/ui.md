@@ -344,8 +344,9 @@ streaming, subagent inspection, image layout, and held chat changes; see
 
 Use `![Before](<C:/path to/before.png>)` in an assistant reply to show a local
 screenshot inline. Relative paths use the session's working directory. Urd
-captures standard PNG, JPEG and WebP files while the reply streams and keeps a
-copy for history; missing or unsupported files leave an alt-text fallback.
+captures PNG, JPEG, WebP and GIF files while the reply streams and keeps a copy
+for history. Animated images play inline; missing or unsupported files leave an
+alt-text fallback.
 This does not apply to external URLs, user messages, or tool-output text.
 
 ## Source layout

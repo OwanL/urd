@@ -165,7 +165,7 @@ public sealed class UsageRollupTests {
     database.Execute($"DELETE FROM usage_requests WHERE id = '{blocker:D}';");
 
     using (UrdStore upgraded = UrdStore.Open(database.Path)) {
-      Assert.Equal(65L, database.Scalar("PRAGMA user_version;")); // raw-sql: retry upgrades the original profile
+      Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry upgrades the original profile
       AssertLifetime(upgraded, primary, openReport.Totals);
       AssertLifetime(upgraded, helper, new(0m, 1, 0, 1, 0));
       AssertLifetime(upgraded, nested, new(0.000000002m, 1, 0, 0, 1));

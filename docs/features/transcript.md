@@ -22,7 +22,7 @@ Click a user message or activate **Edit message** to open its editor. Enter/Save
 
 Pasted attachments support preview and editing before Send. The transcript reserves room for managed and pasted images where dimensions are known. It loads them near the viewport, without moving the row when the bytes arrive. Image loading and unavailability are indicated within the reserved box. Tool-returned images load on demand in inspection.
 
-Assistant Markdown can show a supported local raster image using the session working directory for relative paths. Urd retains an owned copy during capture; reopening does not reread the original file. This applies to Markdown image nodes in assistant text, not paths in code, user text or tool output. Missing images keep an alt-text fallback. External URLs are not fetched automatically.
+Assistant Markdown can show local PNG, JPEG, WebP and GIF images, including animations. Relative paths use the session working directory. Urd keeps a copy during capture; reopening does not reread the original file. This applies to Markdown image nodes in assistant text, not paths in code, user text or tool output. Missing images keep an alt-text fallback. External URLs are not fetched automatically.
 
 See [transcript architecture](../architecture/transcript.md) for the delivery, cache and watch behavior.
 

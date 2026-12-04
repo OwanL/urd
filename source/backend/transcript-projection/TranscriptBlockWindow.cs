@@ -6,10 +6,13 @@ namespace Urd.Core.TranscriptProjection;
 // A seek is independent of storage ranks and formatter-local IDs.
 internal sealed record TranscriptSourceAnchor(TranscriptEntryRef Entry, int Utf8Offset, bool Before = false);
 
+internal sealed record TranscriptWindowNeighbor(TranscriptSourceAnchor Source, bool AdjacentEntry = false);
+
 // Render rows and their separately resolved, mutable facts form one flat window.
 internal sealed record TranscriptBlockWindow(TranscriptPositionState State, int FormatterVersion,
     IReadOnlyList<TranscriptBlock> Blocks, IReadOnlyList<TranscriptRowFacts> Rows,
-    bool HasBefore, bool HasAfter, TranscriptFoldProjection Projection, bool ProjectionPending = false);
+    bool HasBefore, bool HasAfter, TranscriptFoldProjection Projection, bool ProjectionPending = false,
+    TranscriptSourceAnchor? Anchor = null, TranscriptWindowNeighbor? Before = null, TranscriptWindowNeighbor? After = null);
 
 internal enum TranscriptBlockKind { Markdown, User, Text, Tool, ToolCompletion, Compaction, WorkedFor }
 

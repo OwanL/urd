@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 using Urd.Core.Sessions;
 using Urd.Core.TranscriptProjection;
@@ -59,6 +60,7 @@ internal sealed record TranscriptRetainedBoard(Guid Session, long HistoryRevisio
 
 internal sealed record TranscriptWatchTarget(string Kind, TranscriptEntryRef? Entry = null,
     int? Utf8Offset = null, bool? Before = null, double? Fraction = null, string? Cursor = null) {
+  private const string EntryNeighborPrefix = "n:";
   internal static TranscriptWatchTarget Tail { get; } = new("tail");
   internal bool IsTail => Kind == "tail";
 
@@ -72,5 +74,47 @@ internal sealed record TranscriptWatchTarget(string Kind, TranscriptEntryRef? En
     _ => false
   };
 
-  internal TranscriptSourceAnchor? SourceAnchor => Kind == "anchor" ? new(Entry!, Utf8Offset!.Value, Before == true) : null;
+  internal TranscriptProjectionTarget Read(long revision) {
+    if (Kind == "anchor") {
+      if (Entry!.HistoryRevision != revision)
+        throw new HistoryRevisionConflictException(Entry.HistoryRevision, revision);
+      return new(TranscriptProjectionTargetKind.Anchor, new(Entry, Utf8Offset!.Value, Before == true));
+    }
+    if (Kind == "fraction")
+      return new(TranscriptProjectionTargetKind.Fraction, Fraction: Fraction!.Value);
+    if (Kind is "before" or "after")
+      return ReadCursor(Cursor!, revision, before: Kind == "before");
+    return new(TranscriptProjectionTargetKind.Tail);
+  }
+
+  internal static TranscriptWatchTarget? FromAnchor(TranscriptSourceAnchor? anchor) => anchor is null ? null
+      : new("anchor", anchor.Entry, anchor.Utf8Offset, anchor.Before);
+
+  internal static string? FormatCursor(TranscriptWindowNeighbor? neighbor) {
+    if (neighbor is null)
+      return null;
+    var anchor = neighbor.Source;
+    string prefix = neighbor.AdjacentEntry ? EntryNeighborPrefix : "";
+    return string.Create(CultureInfo.InvariantCulture,
+        $"{prefix}{(anchor.Before ? 0 : 1)}:{anchor.Entry.HistoryRevision}:{anchor.Entry.ExecutionId:N}:{anchor.Entry.EntryId:N}:{(int)anchor.Entry.Kind}:{anchor.Utf8Offset}");
+  }
+
+  private static TranscriptProjectionTarget ReadCursor(string cursor, long revision, bool before) {
+    bool adjacent = cursor.StartsWith(EntryNeighborPrefix, StringComparison.Ordinal);
+    string[] fields = (adjacent ? cursor[EntryNeighborPrefix.Length..] : cursor).Split(':');
+    if (fields.Length != 6 || fields[0] != (before ? "0" : "1")
+        || !long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out long savedRevision)
+        || !Guid.TryParseExact(fields[2], "N", out Guid execution) || execution == Guid.Empty
+        || !Guid.TryParseExact(fields[3], "N", out Guid entry) || entry == Guid.Empty
+        || !int.TryParse(fields[4], NumberStyles.None, CultureInfo.InvariantCulture, out int kind)
+        || !Enum.IsDefined((TranscriptEntryKind)kind)
+        || !int.TryParse(fields[5], NumberStyles.None, CultureInfo.InvariantCulture, out int offset))
+      throw new ArgumentException("The transcript neighbor cursor is invalid.", nameof(cursor));
+    if (savedRevision != revision)
+      throw new HistoryRevisionConflictException(savedRevision, revision);
+    var anchor = new TranscriptSourceAnchor(new(execution, entry, (TranscriptEntryKind)kind, revision), offset, Before: before);
+    int direction = before ? -1 : 1;
+    return adjacent ? new(TranscriptProjectionTargetKind.Neighbor, anchor, Direction: direction)
+        : new(TranscriptProjectionTargetKind.Anchor, anchor);
+  }
 }

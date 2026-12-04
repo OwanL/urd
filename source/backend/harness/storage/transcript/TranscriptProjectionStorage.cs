@@ -8,6 +8,15 @@ namespace Urd.Core.Storage;
 // Bounded source windows use the durable position index without opening a live session.
 internal sealed class TranscriptProjectionStorage(Database database, TranscriptHistoryReader history,
     TranscriptPositionReader positions, MessageContentReader content) {
+  private int readerOpen;
+
+  internal void AcquireReader() {
+    if (Interlocked.Exchange(ref readerOpen, 1) != 0)
+      throw new InvalidOperationException("A transcript projection reader is already open for this store.");
+  }
+
+  internal void ReleaseReader() => Volatile.Write(ref readerOpen, 0);
+
   internal TranscriptProjectionPlan ReadProjected(Guid sessionId, long revision, TranscriptProjectionTarget target,
       TranscriptFoldOptions folds, int neighbors) => database.Read<TranscriptProjectionPlan>(transaction => {
     TranscriptPositionState rawState = positions.State(transaction, sessionId, revision);
@@ -27,7 +36,7 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
     string? directory = database.Scalar<string?>(transaction,
         "SELECT working_directory FROM sessions WHERE session_id = $session;", ("$session", sessionId));
     if (selected.Target is null)
-      return new(rawState, directory, [], 0, new(selected.State, version, null, null));
+      return new(rawState, directory, [], 0, new(selected.State, version, null), null);
 
     var keys = selected.Entries.Select(entry => entry.Descriptor.Entry).ToArray();
     var rows = database.Query(transaction, """
@@ -54,13 +63,14 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
       var row = rows[index];
       var entry = selected.Entries[index];
       bool collapsed = entry.Work is { First: true } && !folds.OpenExecutions.Contains(entry.Work.ExecutionId);
-      entries[index] = new(row.Ordinal, entry.Position.Rank, row.Weight, entry.Position.PrefixWeight,
+      long sourceBytes = entry.Descriptor.Text is null || collapsed ? 0 : row.Weight - 256;
+      entries[index] = new(row.Ordinal, entry.Position.Rank, sourceBytes, entry.Position.PrefixWeight,
           entry.Position.Weight, entry.Descriptor, children.GetValueOrDefault(row.Ordinal), row.Fold, collapsed);
     }
     int targetIndex = (int)(selected.Target.Rank - selected.Entries[0].Position.Rank);
     var canonical = target.Anchor;
     var targetEntry = entries[targetIndex];
-    long extent = targetEntry.Entry.Text is null || targetEntry.Collapsed ? 0 : targetEntry.Weight - 256;
+    long extent = targetEntry.SourceBytes;
     if (target.Kind == TranscriptProjectionTargetKind.Tail
         || target.Kind == TranscriptProjectionTargetKind.Neighbor && target.Direction < 0) {
       canonical = new(selected.Target.Entry, checked((int)extent), Before: extent > 0);
@@ -72,7 +82,7 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
     } else if (canonical is null || canonical.Entry != selected.Target.Entry || targetEntry.Collapsed) {
       canonical = new(selected.Target.Entry, 0);
     }
-    return new(rawState, directory, entries, targetIndex, new(selected.State, version, selected.Target, canonical));
+    return new(rawState, directory, entries, targetIndex, new(selected.State, version, selected.Target), canonical);
   });
 
   private static void ValidateAnchorExtent(TranscriptProjectionTarget target, TranscriptPosition exact) {
@@ -83,13 +93,13 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
 
   // A whole-message parse can revise an earlier slice when a late definition arrives.
   // Recheck both the formatted source extents and the exact folded viewport facts.
-  internal (bool Current, TranscriptProjectionKey? StaleSource) ReadWindowFence(TranscriptPositionState state,
-      long workVersion, List<TranscriptProjectionKey> sources) => database.Read<(bool, TranscriptProjectionKey?)>(transaction => {
-    if (sources.Find(key => !content.IsProjectionSourceCurrent(transaction, key)) is { } stale)
-      return (false, stale);
+  internal (bool Current, bool SourceChanged) ReadWindowFence(TranscriptPositionState state,
+      long workVersion, List<TranscriptProjectionKey> sources) => database.Read<(bool, bool)>(transaction => {
+    if (sources.Any(key => !content.IsProjectionSourceCurrent(transaction, key)))
+      return (false, true);
     var current = positions.State(transaction, state.SessionId, state.HistoryRevision);
     return (current.PositionVersion == state.PositionVersion
-        && new FoldedTranscriptPositionReader(database, history).Version(transaction, current) == workVersion, null);
+        && new FoldedTranscriptPositionReader(database, history).Version(transaction, current) == workVersion, false);
   });
 
   internal Dictionary<long, TranscriptManagedImage[]> ReadManagedImages(TranscriptImageKey[] keys) {

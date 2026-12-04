@@ -7,7 +7,7 @@ namespace Urd.Core.Storage;
 
 // Replaces visible history and model context together. Retained command hashes and usage
 // are not a deleted-conversation archive; removed input and provider/tool bodies are erased.
-internal sealed class MessageEditStorage(Database database, UserMessageStorage messages) {
+internal sealed class MessageEditStorage(Database database, UserMessageStorage messages, Action<Guid> historyRetracted) {
   private const string SuffixRequests = """
     SELECT q.request_id FROM execution_requests q JOIN execution_runs r ON r.run_id = q.run_id
     WHERE r.session_id = $session AND (r.ordinal > $runOrdinal
@@ -46,11 +46,19 @@ internal sealed class MessageEditStorage(Database database, UserMessageStorage m
     return receipt;
   });
 
-  internal MessageEditReceipt Replace(Guid sessionId, MessageEditSubmission submission, string? hash = null) => database.Write(transaction => {
+  internal MessageEditReceipt Replace(Guid sessionId, MessageEditSubmission submission, string? hash = null) {
+    var (receipt, replaced) = database.Write(transaction => Replace(transaction, sessionId, submission, hash));
+    if (replaced)
+      historyRetracted(sessionId);
+    return receipt;
+  }
+
+  private (MessageEditReceipt Receipt, bool Replaced) Replace(SqliteTransaction transaction, Guid sessionId,
+      MessageEditSubmission submission, string? hash) {
     hash ??= Hash(submission);
     MessageEditReceipt? retained = ReadReceipt(transaction, sessionId, submission.OperationId, hash);
     if (retained is not null)
-      return retained;
+      return (retained, false);
     var target = ReadTarget(transaction, sessionId, submission.Message);
     IReadOnlyList<Guid>? imageIds = submission.ImageIds ?? target.ImageIds;
     ValidateReplacement(transaction, sessionId, submission, imageIds);
@@ -74,9 +82,9 @@ internal sealed class MessageEditStorage(Database database, UserMessageStorage m
       VALUES ($session, $operation, $hash, $revision, $run);
       """, ("$session", sessionId), ("$operation", submission.OperationId), ("$hash", hash),
         ("$revision", revision), ("$run", executionId));
-    return new MessageEditReceipt(SessionId: sessionId, OperationId: submission.OperationId,
-        HistoryRevision: revision, ExecutionId: executionId);
-  });
+    return (new(SessionId: sessionId, OperationId: submission.OperationId,
+        HistoryRevision: revision, ExecutionId: executionId), true);
+  }
 
   private void ValidateReplacement(SqliteTransaction transaction, Guid sessionId, MessageEditSubmission submission,
       IReadOnlyList<Guid>? imageIds) {

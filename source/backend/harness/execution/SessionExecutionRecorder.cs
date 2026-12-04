@@ -200,6 +200,8 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
     // The fallback is a prompt excerpt, which can be raw delegation arguments for a child.
     if (!isFallback)
       session.SetActivityTitle(title);
+    if (session is SubagentSession child)
+      store.PublishChildSummaryChange(child.ParentSessionId);
     session.PublishChange(title);
     return true;
   }

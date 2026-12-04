@@ -5,7 +5,7 @@ using Urd.Core.Sessions;
 namespace Urd.Core.Storage;
 
 // Appends ordered output segments and records explicit request completion.
-internal sealed class LlmResponseStorage(Database database) {
+internal sealed class LlmResponseStorage(Database database, Action<Guid> historyRetracted) {
   internal bool Append(ExecutionIdentity execution, LlmResponseChunk chunk) => Append(execution, chunk, out _);
 
   internal bool Append(ExecutionIdentity execution, LlmResponseChunk chunk, out TranscriptTailExtent? extent) {
@@ -87,8 +87,12 @@ internal sealed class LlmResponseStorage(Database database) {
   }
 
   // Remove only an unfinished request's provisional response, preserving its inputs and context.
-  internal (bool Accepted, bool RemovedEntries) DiscardProvisionalResponse(ExecutionIdentity execution, Guid requestId) =>
-      database.Write(transaction => DiscardProvisionalResponse(transaction, execution, requestId));
+  internal (bool Accepted, bool RemovedEntries) DiscardProvisionalResponse(ExecutionIdentity execution, Guid requestId) {
+    var result = database.Write(transaction => DiscardProvisionalResponse(transaction, execution, requestId));
+    if (result.RemovedEntries)
+      historyRetracted(execution.SessionId);
+    return result;
+  }
 
   internal (bool Accepted, bool RemovedEntries) DiscardProvisionalResponse(SqliteTransaction transaction,
       ExecutionIdentity execution, Guid requestId) {

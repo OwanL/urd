@@ -10,7 +10,7 @@ using Urd.Core.Sessions;
 namespace Urd.Core.Storage;
 
 // Creates and reads durable session identities, creation order and history revisions.
-internal sealed partial class SessionStorage(Database database) {
+internal sealed partial class SessionStorage(Database database, Action<Guid> childSummaryChanged) {
   internal SessionRecord CreatePrimary(Guid sessionId, string? workingDirectory = null,
       IReadOnlyList<Guid>? subagentProviders = null) =>
       Create(sessionId, workingDirectory, SessionKind.Primary, null, null, null, subagentProviders);
@@ -22,7 +22,9 @@ internal sealed partial class SessionStorage(Database database) {
     if (owningRequestId == Guid.Empty)
       throw new ArgumentException("Owning request ID cannot be empty.", nameof(owningRequestId));
     ArgumentException.ThrowIfNullOrWhiteSpace(owningCallId);
-    return Create(sessionId, workingDirectory, SessionKind.Subagent, parentSessionId, owningCallId, owningRequestId, null);
+    var child = Create(sessionId, workingDirectory, SessionKind.Subagent, parentSessionId, owningCallId, owningRequestId, null);
+    childSummaryChanged(parentSessionId);
+    return child;
   }
 
   private SessionRecord Create(Guid sessionId, string? workingDirectory, SessionKind kind, Guid? parentSessionId,

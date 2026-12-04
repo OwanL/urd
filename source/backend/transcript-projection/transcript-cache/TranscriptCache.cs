@@ -202,21 +202,6 @@ internal sealed class TranscriptCache : IDisposable {
     }
   }
 
-  // Retain the generation tombstone so an in-flight writer cannot resurrect data.
-  internal void Retract(Guid sessionId, Guid entryId) {
-    lock (gate) {
-      using SqliteTransaction transaction = connection.BeginTransaction();
-      var source = new TranscriptCacheSource(sessionId, entryId, "");
-      Execute(transaction, "DELETE FROM blocks WHERE session=$s AND entry=$e", source);
-      Execute(transaction, """
-        INSERT INTO sources(session,entry,identity,generation) VALUES($s,$e,'',1)
-        ON CONFLICT(session,entry) DO UPDATE SET identity='',generation=generation+1,complete=0
-        """, source);
-      DeleteEmptyPacks(transaction);
-      transaction.Commit();
-    }
-  }
-
   // Begin hides the old manifest and fences other builders. A crash before completion is a miss.
   internal TranscriptCacheToken? BeginMessage(TranscriptCacheToken token) {
     lock (gate) {
@@ -275,33 +260,11 @@ internal sealed class TranscriptCache : IDisposable {
     }
   }
 
-  internal bool Invalidate(TranscriptCacheToken token) {
-    lock (gate) {
-      using var command = Command(null, """
-        UPDATE sources SET complete=0,generation=generation+1 WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=1
-        """, token.Source);
-      command.Parameters.AddWithValue("$g", token.Generation);
-      return command.ExecuteNonQuery() == 1;
-    }
-  }
-
   internal int? TotalLayoutBlocks(TranscriptCacheToken token) {
     lock (gate) {
       using SqliteCommand command = Command(null, """
         SELECT layout_total FROM sources WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=1
         AND (layout_total > 0 OR (total=0 AND NOT EXISTS (SELECT 1 FROM blocks WHERE session=$s AND entry=$e)))
-        """, token.Source);
-      command.Parameters.AddWithValue("$g", token.Generation);
-      return command.ExecuteScalar() is long count and >= 0 and <= int.MaxValue ? (int)count : null;
-    }
-  }
-
-  internal int? TotalBlocks(TranscriptCacheToken token) {
-    lock (gate) {
-      using SqliteCommand command = Command(null, """
-        SELECT total FROM sources
-        WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=1
-        AND (total <> 0 OR NOT EXISTS (SELECT 1 FROM blocks WHERE session=$s AND entry=$e))
         """, token.Source);
       command.Parameters.AddWithValue("$g", token.Generation);
       return command.ExecuteScalar() is long count and >= 0 and <= int.MaxValue ? (int)count : null;
@@ -374,7 +337,7 @@ internal sealed class TranscriptCache : IDisposable {
       SqliteParameter start = insert.Parameters.Add("$start", SqliteType.Integer);
       SqliteParameter end = insert.Parameters.Add("$end", SqliteType.Integer);
       SqliteParameter stamp = insert.Parameters.Add("$stamp", SqliteType.Text);
-      SqliteParameter anchorable = insert.Parameters.Add("$anchorable", SqliteType.Integer);
+      insert.Parameters.AddWithValue("$anchorable", 1);
       SqliteParameter offset = insert.Parameters.Add("$offset", SqliteType.Integer);
       SqliteParameter length = insert.Parameters.Add("$length", SqliteType.Integer);
       SqliteParameter decoded = insert.Parameters.Add("$decoded", SqliteType.Integer);
@@ -386,7 +349,6 @@ internal sealed class TranscriptCache : IDisposable {
         start.Value = page.Record.SourceStart;
         end.Value = page.Record.SourceEnd;
         stamp.Value = page.Record.ContentStamp;
-        anchorable.Value = page.Record.Anchorable ? 1 : 0;
         offset.Value = page.Offset;
         length.Value = page.Length;
         decoded.Value = page.Record.Body.Length;
@@ -401,28 +363,21 @@ internal sealed class TranscriptCache : IDisposable {
   }
 
   // Tail when offset is null; otherwise begin at the block containing or preceding it.
-  internal IReadOnlyList<TranscriptCacheRecord> Read(TranscriptCacheToken token, int? offset, int count) =>
-      ReadPages(token, offset, count, layoutOnly: false) ?? [];
-
   internal IReadOnlyList<TranscriptCacheRecord> ReadLayout(TranscriptCacheToken token, int? offset, int count, int before = 0) =>
-      ReadPages(token, offset, count, layoutOnly: true, before) ?? [];
+      ReadPages(token, offset, count, before) ?? [];
 
-  private List<TranscriptCacheRecord>? ReadPages(TranscriptCacheToken token, int? offset, int count, bool layoutOnly, int before = 0) {
+  private List<TranscriptCacheRecord>? ReadPages(TranscriptCacheToken token, int? offset, int count, int before) {
     ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
     ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 193);
-    var pages = new List<(string Id, int Order, int Start, int End, string Stamp, byte[] Data, int Decoded, byte[] Hash, bool Anchorable, int? LayoutOrder)>();
+    var pages = new List<(string Id, int Order, int Start, int End, string Stamp, byte[] Data, int Decoded, byte[] Hash, int LayoutOrder)>();
     bool tail = offset is null;
     lock (gate) {
-      string position = layoutOnly ? """
+      string position = """
         AND b.layout_order >= MAX(0, COALESCE(
           (SELECT layout_order FROM blocks WHERE session=$s AND entry=$e AND anchorable=1 AND start <= $offset ORDER BY start DESC, ordinal DESC LIMIT 1), 0) - $before)
-        """ : """
-        AND b.ordinal >= COALESCE(
-          (SELECT ordinal FROM blocks WHERE session=$s AND entry=$e AND anchorable=1 AND start <= $offset ORDER BY start DESC, ordinal DESC LIMIT 1),
-          (SELECT MIN(ordinal) FROM blocks WHERE session=$s AND entry=$e AND ($layoutOnly=0 OR anchorable=1)))
         """;
       if (offset is null) position = "";
-      string order = layoutOnly ? "b.layout_order" : "b.ordinal";
+      string order = "b.layout_order";
       string direction = tail ? " DESC" : " ASC";
       order += direction;
       using SqliteCommand query = Command(null, $"""
@@ -432,13 +387,12 @@ internal sealed class TranscriptCache : IDisposable {
         FROM blocks b JOIN sources s ON s.session=b.session AND s.entry=b.entry
         JOIN packs p ON p.id=b.pack
         WHERE b.session=$s AND b.entry=$e AND s.identity=$i AND s.generation=$generation AND s.complete=1
-        {(layoutOnly ? "AND b.anchorable=1" : "")}
+        AND b.anchorable=1
         {position}
         ORDER BY {order} LIMIT $count
         """, token.Source);
       query.Parameters.AddWithValue("$generation", token.Generation);
       query.Parameters.AddWithValue("$offset", (object?)offset ?? DBNull.Value);
-      query.Parameters.AddWithValue("$layoutOnly", layoutOnly ? 1 : 0);
       query.Parameters.AddWithValue("$count", count);
       query.Parameters.AddWithValue("$before", before);
       query.Parameters.AddWithValue("$pageBytes", BrotliEncoder.GetMaxCompressedLength(MaxBody));
@@ -451,11 +405,10 @@ internal sealed class TranscriptCache : IDisposable {
         if (start is < 0 or > MaxPack || decoded is <= 0 or > MaxBody || reader[9] is not byte[] data
             || data.Length != length || start + length > reader.GetInt64(12) || reader[8] is not byte[] hash
             || reader.GetInt64(15) != reader.GetInt64(1)
-            || (layoutOnly && (reader.IsDBNull(14) || reader.GetInt64(14) is < 0 or > int.MaxValue)))
+            || reader.IsDBNull(14) || reader.GetInt64(14) is < 0 or > int.MaxValue)
           return null;
         pages.Add((reader.GetString(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3),
-          reader.GetString(4), data, (int)decoded, hash, reader.GetInt32(11) != 0,
-          reader.IsDBNull(14) ? null : reader.GetInt32(14)));
+          reader.GetString(4), data, (int)decoded, hash, reader.GetInt32(14)));
         if (reader.GetInt64(13) < refreshBefore) {
           long id = reader.GetInt64(10);
           if (pendingTouches.Count < MaximumPendingTouches || pendingTouches.ContainsKey(id))
@@ -469,7 +422,7 @@ internal sealed class TranscriptCache : IDisposable {
       if (!BrotliDecoder.TryDecompress(page.Data, body, out int written) || written != page.Decoded
           || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(body), page.Hash))
         return null;
-      result.Add(new(page.Id, page.Order, page.Start, page.End, page.Stamp, body, page.Anchorable, page.LayoutOrder));
+      result.Add(new(page.Id, page.Order, page.Start, page.End, page.Stamp, body, page.LayoutOrder));
     }
     if (tail)
       result.Reverse();

@@ -30,7 +30,7 @@ public sealed class MarkdownImageExecutionTests {
     await File.WriteAllBytesAsync(Path.Combine(directory, "screen.png"), png);
     await File.WriteAllBytesAsync(Path.Combine(directory, "code.png"), png);
 
-    await using var projection = fixture.Store.OpenTranscriptProjection();
+    await using var projection = TranscriptProjectionReader.Open(fixture.Store);
     Guid executionId = await fixture.StartExecutionAsync("Show the screenshot");
     try {
       MessageRef message = await WaitForOpenTextAsync(first);

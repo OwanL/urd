@@ -9,7 +9,7 @@ namespace Urd.Core.Storage;
 // Creates execution requests and retains stop and settlement facts. The caller joins request cleanup first.
 internal sealed class SessionExecutionStorage(Database database, ToolResultCodec toolResults,
     AuxiliaryConversationStorage auxiliaryConversations, UserMessageStorage userMessages, LlmResponseStorage responses,
-    UserImageStorage userImages) {
+    UserImageStorage userImages, Action<Guid> historyRetracted) {
   private readonly LlmContextReader contextReader = new(database, toolResults, userImages);
 
   // Eager storage callers use the same claim and preparation as the driver.
@@ -369,14 +369,19 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     return tree.Select(run => run.ExecutionId).ToHashSet();
   });
 
-  internal bool FinishInterrupt(ExecutionIdentity run, WorkingTimeCheckpoint? checkpoint = null) => database.Write(transaction => {
-    if (!database.Scalar<bool>(transaction, """
-        SELECT EXISTS (SELECT 1 FROM execution_pauses
-            WHERE run_id = $run AND reason = $reason);
-        """, ("$run", run.ExecutionId), ("$reason", (int)PauseReason.Interrupted)))
-      throw new InvalidOperationException("The execution's interrupt checkpoint was revoked.");
-    return CheckpointPausedExecution(transaction, run, interrupted: true, restarting: false, checkpoint);
-  });
+  internal bool FinishInterrupt(ExecutionIdentity run, WorkingTimeCheckpoint? checkpoint = null) {
+    bool removed = database.Write(transaction => {
+      if (!database.Scalar<bool>(transaction, """
+          SELECT EXISTS (SELECT 1 FROM execution_pauses
+              WHERE run_id = $run AND reason = $reason);
+          """, ("$run", run.ExecutionId), ("$reason", (int)PauseReason.Interrupted)))
+        throw new InvalidOperationException("The execution's interrupt checkpoint was revoked.");
+      return CheckpointPausedExecution(transaction, run, interrupted: true, restarting: false, checkpoint);
+    });
+    if (removed)
+      historyRetracted(run.SessionId);
+    return removed;
+  }
 
   // Revoke the checkpoint without settling anything: cleanup may still be running or have
   // failed. Startup will use ordinary unfinished-work recovery, not the paused ownership path.

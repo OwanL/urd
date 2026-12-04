@@ -17,11 +17,11 @@ public sealed class TranscriptFoldProjectionTests {
     var hidden = store.Positions.LocateFraction(session, 0, 0).Entries
         .First(row => row.Position.Entry.Kind == TranscriptEntryKind.Tool).Position.Entry;
     var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor, new(hidden, 0));
-    await using var reader = store.OpenTranscriptProjection();
+    await using var reader = TranscriptProjectionReader.Open(store);
 
     var closed = await Read(reader, session, target, []);
     Assert.Equal(turn.First, closed.Projection.Target!.Entry);
-    Assert.Equal(new TranscriptSourceAnchor(turn.First, 0), closed.Projection.Anchor);
+    Assert.Equal(new TranscriptSourceAnchor(turn.First, 0), closed.Anchor);
     var marker = Assert.Single(closed.Blocks, block => block.Kind == TranscriptBlockKind.WorkedFor);
     Assert.Equal(turn.First, Assert.Single(closed.Rows, row => row.EntryOrder == marker.EntryOrder).Entry.Entry);
     Assert.DoesNotContain(closed.Rows, row => row.Entry.Entry == hidden);
@@ -29,7 +29,7 @@ public sealed class TranscriptFoldProjectionTests {
 
     var opened = await Read(reader, session, target, [turn.Run.ExecutionId]);
     Assert.Equal(hidden, opened.Projection.Target!.Entry);
-    Assert.Equal(new TranscriptSourceAnchor(hidden, 0), opened.Projection.Anchor);
+    Assert.Equal(new TranscriptSourceAnchor(hidden, 0), opened.Anchor);
     Assert.Contains(opened.Rows, row => row.Entry.Entry == hidden);
     Assert.Equal(2, opened.Blocks.Count(block => block.Kind == TranscriptBlockKind.Tool));
     Assert.Contains(opened.Blocks, block => block.Kind == TranscriptBlockKind.WorkedFor);
@@ -42,7 +42,7 @@ public sealed class TranscriptFoldProjectionTests {
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 2);
     turn.Settle(store);
-    await using var reader = store.OpenTranscriptProjection();
+    await using var reader = TranscriptProjectionReader.Open(store);
 
     var start = await Read(reader, session, new(TranscriptProjectionTargetKind.Fraction, Fraction: 0), []);
     var end = await Read(reader, session, new(TranscriptProjectionTargetKind.Fraction, Fraction: 1), []);
@@ -69,10 +69,10 @@ public sealed class TranscriptFoldProjectionTests {
     var secondPrompt = store.Positions.LocateEntry(session, 0, second.First).Entries
         .First(row => row.Position.Entry.ExecutionId == second.Run.ExecutionId
             && row.Position.Entry.Kind == TranscriptEntryKind.User).Position.Entry;
-    await using var reader = store.OpenTranscriptProjection();
+    await using var reader = TranscriptProjectionReader.Open(store);
     var window = await Read(reader, session,
         new(TranscriptProjectionTargetKind.Neighbor, new(secondPrompt, 0), Direction: -1), [], maximumBlocks: 2);
-    Assert.Equal(new TranscriptSourceAnchor(first.Answer, 6, Before: true), window.Projection.Anchor);
+    Assert.Equal(new TranscriptSourceAnchor(first.Answer, 6, Before: true), window.Anchor);
     Assert.Equal(first.Answer, window.Projection.Target!.Entry);
     Assert.Contains(window.Blocks, block => block.Kind == TranscriptBlockKind.WorkedFor);
     Assert.DoesNotContain(window.Rows, row => row.Entry.Entry == secondPrompt);
@@ -88,9 +88,9 @@ public sealed class TranscriptFoldProjectionTests {
     Guid request = TranscriptWorkFixture.StartRequest(store, run);
     Guid reply = Guid.NewGuid();
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, new string('x', 16_000), true)));
-    await using var reader = store.OpenTranscriptProjection();
+    await using var reader = TranscriptProjectionReader.Open(store);
     var window = await Read(reader, session, new(TranscriptProjectionTargetKind.Fraction, Fraction: 0.5), []);
-    var anchor = window.Projection.Anchor!;
+    var anchor = window.Anchor!;
     Assert.Equal(reply, anchor.Entry.EntryId);
     Assert.InRange(anchor.Utf8Offset, 7_000, 9_000);
     Assert.Contains(window.Blocks, block => block.Markdown is { } text
@@ -104,7 +104,7 @@ public sealed class TranscriptFoldProjectionTests {
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 2);
     turn.Settle(store);
-    await using var reader = store.OpenTranscriptProjection();
+    await using var reader = TranscriptProjectionReader.Open(store);
 
     var legacy = store.Positions.LocateFraction(session, 0, 1);
     Assert.Equal(2, legacy.Entries.Count(row => row.Position.Entry.Kind == TranscriptEntryKind.Tool));
@@ -118,7 +118,7 @@ public sealed class TranscriptFoldProjectionTests {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    await using var reader = store.OpenTranscriptProjection();
+    await using var reader = TranscriptProjectionReader.Open(store);
     var tail = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Tail);
     var closed = new TranscriptFoldOptions(new HashSet<Guid>());
 

@@ -175,19 +175,21 @@ public sealed class TranscriptPositionQueryTests {
       TranscriptPositionWindow window = store.Positions.LocateEntry(session, 0, entry);
       Assert.Equal(entry, window.Target!.Entry);
       Assert.Equal((long)index, window.Target.Rank);
-      Assert.Contains(window.Entries, positioned => positioned.Descriptor.Entry == entry
-          && positioned.Position.Entry == entry);
       Assert.Equal((TranscriptEntryKind)index, window.Target.Entry.Kind);
+      TranscriptPositionedEntry positioned = window.Entries.Single(positioned => positioned.Descriptor.Entry == entry);
+      Assert.Equal(entry, positioned.Position.Entry);
+      Assert.Equal((TranscriptEntryKind)index, positioned.Position.Entry.Kind);
+      Assert.Equal((long)index * 256, positioned.Position.PrefixWeight);
+      Assert.Equal(256L, positioned.Position.Weight);
+
+      if (entry.Kind is TranscriptEntryKind.User or TranscriptEntryKind.Text) {
+        MessageRole role = entry.Kind == TranscriptEntryKind.User ? MessageRole.User : MessageRole.Assistant;
+        var message = new MessageRef(entry.ExecutionId, entry.EntryId, role, 0);
+        var expectedText = new TranscriptTextFacts(new(message, 0, 0), new(message, 1, 0),
+            IsClosed: true, FinalOutputCommitted: entry.Kind == TranscriptEntryKind.Text);
+        Assert.Equal(expectedText, positioned.Descriptor.Text);
+      }
     }
-    foreach (TranscriptEntryRef textEntry in entries.Take(2)) {
-      TranscriptPositionedEntry full = store.Positions.LocateEntry(session, 0, textEntry).Entries
-          .Single(entry => entry.Descriptor.Entry == textEntry);
-      TranscriptPositionedText text = store.Positions.ReadText(session, textEntry);
-      Assert.Equal(full.Position, text.Position);
-      Assert.Equal(full.Descriptor.Text, text.Text);
-    }
-    Assert.Throws<KeyNotFoundException>(() => store.Positions.ReadText(session, entries[1] with { Kind = TranscriptEntryKind.User }));
-    Assert.Throws<KeyNotFoundException>(() => store.Positions.ReadText(session, foreignEntry));
     TranscriptEntryDescriptor completion = store.History.Read(session,
         new(TranscriptHistoryMode.Around, 0, entries[3])).Entries.Single(entry => entry.Entry == entries[3]);
     Assert.Null(completion.Text);
@@ -220,7 +222,6 @@ public sealed class TranscriptPositionQueryTests {
         store.Positions.LocateEntry(session, 0, entries[2]));
     Assert.Equal(0L, conflict.ExpectedRevision);
     Assert.Equal(1L, conflict.ActualRevision);
-    Assert.Throws<HistoryRevisionConflictException>(() => store.Positions.ReadText(session, entries[1]));
   }
 
   [Fact]
@@ -234,10 +235,6 @@ public sealed class TranscriptPositionQueryTests {
         ("$session", session), ("$revision", 0L), ("$offset", 0L)
       }),
       (Sql: TranscriptPositionReader.AnchorSql, Index: "execution_messages", Parameters: new (string, object)[] {
-        ("$run", entry.ExecutionId), ("$kind", (int)entry.Kind), ("$entry", entry.EntryId),
-        ("$session", session), ("$revision", 0L)
-      }),
-      (Sql: TranscriptPositionReader.PositionedTextSql, Index: "execution_messages", Parameters: new (string, object)[] {
         ("$run", entry.ExecutionId), ("$kind", (int)entry.Kind), ("$entry", entry.EntryId),
         ("$session", session), ("$revision", 0L)
       }),

@@ -4,8 +4,8 @@ internal abstract record TranscriptWindowResult {
   private TranscriptWindowResult() { }
 
   internal sealed record Ready(TranscriptBlockWindow Window) : TranscriptWindowResult;
-  internal sealed record Deferred(TranscriptProjectionKey Key) : TranscriptWindowResult;
-  internal sealed record Unavailable(TranscriptProjectionKey Key, TranscriptProjectionError Error) : TranscriptWindowResult;
+  internal sealed record Deferred : TranscriptWindowResult;
+  internal sealed record Unavailable(TranscriptProjectionError Error) : TranscriptWindowResult;
 }
 
 internal readonly record struct TranscriptProjectionError(TranscriptProjectionErrorReason Reason, bool Retryable);

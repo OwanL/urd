@@ -1,5 +1,6 @@
 import type { ComponentChildren, RefObject, TargetedKeyboardEvent } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
+import { isOptionNavigationKey, nextOptionIndex } from "./OptionNavigation.ts";
 import { placePopover } from "./PopoverGeometry.ts";
 import type { PopoverPlacement } from "./PopoverGeometry.ts";
 import "./overlays.css";
@@ -42,19 +43,14 @@ function focusPopover(element: HTMLElement, initialFocus?: RefObject<HTMLElement
 }
 
 function moveMenuFocus(event: TargetedKeyboardEvent<HTMLDivElement>) {
-  if (event.defaultPrevented || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key))
-    return;
+  if (event.defaultPrevented || !isOptionNavigationKey(event.key)) return;
   const menu = event.currentTarget;
   if (!(event.target instanceof Element) || event.target.closest('[role="menu"]') !== menu) return;
   const items = menuItems(menu);
   if (!items.length) return;
   event.preventDefault();
   const index = items.findIndex((item) => item === document.activeElement);
-  const first = event.key === "Home" || (event.key === "ArrowDown" && index < 0);
-  const last = event.key === "End" || (event.key === "ArrowUp" && index < 0);
-  const step = event.key === "ArrowDown" ? 1 : -1;
-  const next = first ? 0 : last ? items.length - 1 : (index + step + items.length) % items.length;
-  items[next]?.focus();
+  items[nextOptionIndex(event.key, index, items.length)]?.focus();
 }
 
 // Mount only while open. The browser top layer avoids clipping without a portal or a modal.

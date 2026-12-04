@@ -2,6 +2,7 @@ import "../../controls/selector.css";
 import type { TargetedKeyboardEvent } from "preact";
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
+import { isOptionNavigationKey, nextOptionIndex } from "../../controls/OptionNavigation.ts";
 import { Popover, scrollOptionIntoView } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import type { ReasoningEffort } from "../../providers/models/ReasoningEfforts.ts";
@@ -90,17 +91,11 @@ export function ReasoningPicker({
       }
       return;
     }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    if (!isOptionNavigationKey(event.key)) return;
     event.preventDefault();
     const available = choices.flatMap((choice, index) => (choice.disabled ? [] : [index]));
-    const current = available.indexOf(index);
-    const next =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? available.length - 1
-          : (current + (event.key === "ArrowDown" ? 1 : -1) + available.length) % available.length;
-    setActiveIndex(available[next]!);
+    const next = available[nextOptionIndex(event.key, available.indexOf(index), available.length)];
+    if (next !== undefined) setActiveIndex(next);
   }
 
   return (

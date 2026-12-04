@@ -170,7 +170,12 @@ void test("searches model label, raw ID and provider without unintended selectio
   await search().fill("Provider One");
   assert.equal(await page.getByRole("option").count(), 2);
   await search().fill("Model A");
-  await search().press("End");
+  await search().press("ArrowUp");
+  assert.equal(await focused(search()), true);
+  assert.equal(
+    await search().getAttribute("aria-activedescendant"),
+    await model(/Model A, Provider Two/).getAttribute("id"),
+  );
   await search().press("Enter");
   assert.equal(await selection().textContent(), "two/model-a");
   const chosen = page.getByRole("button", { name: "Model: Model A · Provider Two" });

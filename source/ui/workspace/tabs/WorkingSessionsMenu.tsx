@@ -2,6 +2,7 @@ import type { RefObject } from "preact";
 import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.ts";
 import { useId, useLayoutEffect, useRef } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
+import { isOptionNavigationKey, nextOptionIndex } from "../../controls/OptionNavigation.ts";
 import { Popover } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { WorkingSessionMetrics } from "./WorkingSessionMetrics.tsx";
@@ -107,18 +108,11 @@ export function WorkingSessionsMenu({
           <div
             ref={rows}
             onKeyDown={(event) => {
-              if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+              if (!isOptionNavigationKey(event.key)) return;
               event.preventDefault();
-              const buttons = event.currentTarget.querySelectorAll("button");
-              const index = Array.from(buttons).indexOf(event.target as HTMLButtonElement);
-              const step = event.key === "ArrowDown" ? 1 : -1;
-              const next =
-                event.key === "Home"
-                  ? 0
-                  : event.key === "End"
-                    ? buttons.length - 1
-                    : (index + step + buttons.length) % buttons.length;
-              buttons[next]?.focus();
+              const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+              const index = buttons.findIndex((button) => button === event.target);
+              buttons[nextOptionIndex(event.key, index, buttons.length)]?.focus();
             }}
           >
             {tabs.map(({ id, title, status }, index) => (

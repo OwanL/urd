@@ -96,8 +96,7 @@ public abstract partial class SessionBase {
     WorkingTimeCheckpoint? checkpoint = execution.WorkingTime?.Finish();
     bool removed = WriteToStore(() => store.Executions.FinishInterrupt(execution.Identity, checkpoint));
     Questions.FinishExecution(failedConversation: false);
-    execution.Release();
-    executionController.ReleaseInterruptedDriver(execution.ExecutionId);
+    executionController.ReleaseDriver(execution, interrupted: true);
     notifications.ClearToolDrafts();
     completionPending = false;
     status.Update(store.Snapshots.ReadPersisted(Id), execution: null);

@@ -388,8 +388,7 @@ public abstract partial class SessionBase {
   internal TaskCompletionSource? FinishExecution(SessionExecutionDriver execution, SessionExecutionResult saved,
       QueuedInputStart? next, out bool notifyCompletion) {
     Questions.FinishExecution(failedConversation: saved.Outcome == ExecutionOutcome.Failed && !execution.IsManualCompaction);
-    execution.Release();
-    executionController.Clear();
+    executionController.ReleaseDriver(execution);
     notifications.ClearToolDrafts();
     status.Settled(saved);
     if (pauses.Length != 0)

@@ -245,12 +245,12 @@ its own phases. The parent popover loads their combined Agent time on demand, se
 from Wall time: concurrent descendants can each contribute, and their time is not added
 to the headline.
 Unselected, unpinned chats that are running, waiting for tools or compacting move out of the tab
-strip. The far-left **Working sessions** chevron and its rows appear as soon as working sessions
-are known, independently of metrics. Briefly hover the chevron to open the menu without moving
-focus. It stays open while the pointer moves into it; click, tap or keyboard activation also opens
-it. Rows show their status; working time, cost and context appear as metrics arrive. Opening the
-menu does not fetch snapshots or usage reports. A single local clock updates live time only while
-its rows are visible. Failed reads label a retained value stale or show Unavailable.
+strip. The far-left **Working sessions** icon counts only those off-strip chats and appears as soon
+as they are known, independently of metrics. Briefly hover the icon to open the menu without
+moving focus. It stays open while the pointer moves into it; click, tap or keyboard activation
+also opens it. Rows show their status; working time, cost and context appear as metrics arrive.
+Opening the menu does not fetch snapshots or usage reports. A single local clock updates live
+time only while its rows are visible. Failed reads label a retained value stale or show Unavailable.
 Chats with an unanswered question, a finished run or unconfirmed activity return to the strip
 without switching chats or moving focus out of the composer.
 

@@ -29,7 +29,8 @@ export function WorkingSessionsMenu({
   onOpen(id: string): void;
   focusFallback(): void;
 }) {
-  const available = tabs.length > 0;
+  const count = tabs.length;
+  const available = count > 0;
   const open = mode !== null;
   const { cancel, enter, leave } = useTabMenuHover();
   useLayoutEffect(() => {
@@ -71,7 +72,7 @@ export function WorkingSessionsMenu({
           type="button"
           ref={anchor}
           class="working-sessions-toggle"
-          aria-label="Working sessions"
+          aria-label={`Working sessions: ${count}`}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
@@ -85,7 +86,10 @@ export function WorkingSessionsMenu({
             setMode(mode === "explicit" ? null : "explicit");
           }}
         >
-          <Icon name="chevron" />
+          <Icon name="chats" />
+          <span class="working-sessions-count" aria-hidden="true">
+            {count}
+          </span>
         </button>
       </Tooltip>
       {open && (

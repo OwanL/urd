@@ -426,6 +426,12 @@ void test(
     await tab(page, ids[3]!).waitFor({ state: "detached" });
     assert.equal(await tab(page, ids[0]!).count(), 1, "active work stays in the strip");
     assert.equal(await tab(page, ids[4]!).count(), 1, "pinned work stays in the strip");
+    await page.getByRole("button", { name: "Working sessions: 3", exact: true }).waitFor();
+    assert.equal(
+      await trigger.textContent(),
+      "3",
+      "the visible count excludes active and pinned work",
+    );
     assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
     await trigger.press("Enter");
     const initialDialog = page.getByRole("dialog", { name: "Working sessions" });
@@ -545,6 +551,8 @@ void test(
     host.status(ids[2]!, "waiting", true);
     await tab(page, ids[1]!).waitFor();
     await tab(page, ids[2]!).waitFor();
+    await page.getByRole("button", { name: "Working sessions: 1", exact: true }).waitFor();
+    assert.equal(await trigger.textContent(), "1", "the count updates while the menu is closed");
     assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
 
     await page.evaluate((id) => (window.location.hash = id), ids[3]!);

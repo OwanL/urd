@@ -44,11 +44,9 @@ public sealed class TranscriptPublicationTests {
     Assert.All(edge.Window.Blocks, block => Assert.IsType<TranscriptBlockBody>(block));
     Assert.Equal(new[] { "b", "c", "d" }, edge.Window.Blocks.Select(block => block.Id));
 
-    static TranscriptViewport Viewport(params TranscriptBlock[] blocks) {
+    static TranscriptBlockWindow Viewport(params TranscriptBlock[] blocks) {
       var state = new TranscriptPositionState(Guid.Empty, 0, 0, 0, 0);
-      var window = new TranscriptBlockWindow(state, TranscriptMessages.RepresentationVersion, blocks, [], false, false,
-          new(state, 0, null, null));
-      return new(TranscriptWatchTarget.Tail, null, window, null, null);
+      return new(state, TranscriptProjectionReader.FormatterVersion, blocks, [], false, false, new(state, 0, null));
     }
   }
 }

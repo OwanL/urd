@@ -159,7 +159,6 @@ public abstract partial class SessionBase {
   // Caller holds the session lock.
   internal void ReplaceHistoryRevision(long revision) {
     HistoryRevision = revision;
-    store.PublishTranscriptProjectionChange(Id, revision, invalidate: true);
     manualCompaction.Invalidate("Queued compaction skipped because history changed.");
     status.Replaced(revision);
   }
@@ -513,7 +512,6 @@ public abstract partial class SessionBase {
   // Caller holds the session lock.
   internal void PublishChange(string? publishedTitle = null, bool questionsChanged = false,
       TranscriptTailExtent? tailExtent = null, bool transcriptRemoved = false) {
-    store.PublishTranscriptProjectionChange(Id, HistoryRevision, invalidate: transcriptRemoved);
     notifications.Publish(status.ReadCurrent(IsAcceptingWork, needsAttention, CurrentExecution, pauses), publishedTitle,
         HasPendingUserQuestion, questionsChanged, tailExtent, transcriptRemoved, pauses);
   }

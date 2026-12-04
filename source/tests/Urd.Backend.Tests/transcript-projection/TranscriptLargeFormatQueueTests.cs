@@ -14,7 +14,7 @@ public sealed class TranscriptLargeFormatQueueTests {
       await started.Writer.WriteAsync(key, cancellation);
       await release.Reader.ReadAsync(cancellation);
       return new TranscriptProjectionError(TranscriptProjectionErrorReason.BudgetExceeded, true);
-    }, _ => { });
+    });
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     var overflow = Key(19);
     var completed = new TaskCompletionSource<TranscriptProjectionCompletion>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -48,7 +48,7 @@ public sealed class TranscriptLargeFormatQueueTests {
     }
 
     void Request(TranscriptProjectionKey key) =>
-        Assert.Equal(key, Assert.IsType<TranscriptWindowResult.Deferred>(queue.Request(key, retry: false, queue.Version)).Key);
+        Assert.IsType<TranscriptWindowResult.Deferred>(queue.Request(key, retry: false, queue.Version));
   }
 
   private static TranscriptProjectionKey Key(int order) {

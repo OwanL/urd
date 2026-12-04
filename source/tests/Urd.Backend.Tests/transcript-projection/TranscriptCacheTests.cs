@@ -13,18 +13,19 @@ public sealed class TranscriptCacheTests {
     try {
       using (var cache = new TranscriptCache(path, 1)) {
         TranscriptCacheToken token = cache.BeginMessage(cache.Open(source))!;
-        Assert.True(cache.Publish(token, [Record(0), Record(1, anchorable: false), Record(2)]));
-        Assert.Null(cache.TotalBlocks(token));
-        Assert.Empty(cache.Read(token, null, 10));
+        Assert.True(cache.Publish(token, [Record(0), Record(1), Record(2)]));
+        Assert.Null(cache.TotalLayoutBlocks(token));
+        Assert.Empty(cache.ReadLayout(token, null, 10));
         Assert.True(cache.CompleteMessage(token, 3));
-        Assert.Equal(3, cache.TotalBlocks(token));
-        Assert.Equal([1, 2], cache.Read(token, null, 2).Select(block => block.Order));
-        Assert.Equal([0, 1], cache.Read(token, 10, 2).Select(block => block.Order));
+        Assert.Equal(3, cache.TotalLayoutBlocks(token));
+        Assert.Equal([1, 2], cache.ReadLayout(token, null, 2).Select(block => block.Order));
+        Assert.Equal([1, 2], cache.ReadLayout(token, 10, 2).Select(block => block.Order));
+        Assert.Equal([0, 1], cache.ReadLayout(token, 10, 2, before: 1).Select(block => block.Order));
       }
       using var reopened = new TranscriptCache(path, 1);
       TranscriptCacheToken current = reopened.Open(source);
-      Assert.Equal(3, reopened.TotalBlocks(current));
-      Assert.Equal([0, 1, 2], reopened.Read(current, null, 3).Select(block => block.Order));
+      Assert.Equal(3, reopened.TotalLayoutBlocks(current));
+      Assert.Equal([0, 1, 2], reopened.ReadLayout(current, null, 3).Select(block => block.Order));
     } finally {
       Directory.Delete(directory, recursive: true);
     }
@@ -47,7 +48,7 @@ public sealed class TranscriptCacheTests {
       Assert.Equal(1, access.ExecuteNonQuery());
       access.CommandText = "SELECT accessed FROM packs ORDER BY id LIMIT 1";
 
-      Assert.Single(cache.Read(token, null, 1));
+      Assert.Single(cache.ReadLayout(token, null, 1));
       Assert.Equal(0L, access.ExecuteScalar());
 
       TranscriptCacheToken next = cache.BeginMessage(cache.Open(source with { EntryId = Guid.NewGuid() }))!;
@@ -69,7 +70,7 @@ public sealed class TranscriptCacheTests {
         Assert.True(cache.Publish(token, [Record(0)]));
         Assert.True(cache.CompleteMessage(token, 1));
         Assert.ThrowsAny<IOException>(() => TranscriptCache.OpenRecovering(path, 2));
-        Assert.Equal(1, cache.TotalBlocks(token));
+        Assert.Equal(1, cache.TotalLayoutBlocks(token));
       }
       File.WriteAllText(path + ".v1-journal", "obsolete rollback journal");
       File.WriteAllText(path + ".v1-wal", "obsolete WAL");
@@ -99,8 +100,8 @@ public sealed class TranscriptCacheTests {
       TranscriptCacheToken current = cache.BeginMessage(cache.Open(source with { Identity = "new" }))!;
       Assert.True(cache.Publish(current, [Record(0)]));
       Assert.True(cache.CompleteMessage(current, 1));
-      cache.Retract(source.SessionId, source.EntryId);
-      Assert.Empty(cache.Read(current, null, 1));
+      cache.RetractSession(source.SessionId);
+      Assert.Empty(cache.ReadLayout(current, null, 1));
     } finally {
       Directory.Delete(directory, recursive: true);
     }
@@ -121,13 +122,13 @@ public sealed class TranscriptCacheTests {
       using (var connection = new SqliteConnection($"Data Source={path}.v1;Pooling=False")) {
         connection.Open();
         using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "UPDATE blocks SET hash=zeroblob(32); UPDATE sources SET total=0";
+        command.CommandText = "UPDATE blocks SET hash=zeroblob(32); UPDATE sources SET total=0,layout_total=0";
         command.ExecuteNonQuery();
       }
       using var reopened = new TranscriptCache(path, 1);
       var damaged = reopened.Open(source);
-      Assert.Null(reopened.TotalBlocks(damaged));
-      Assert.Empty(reopened.Read(damaged, null, 1));
+      Assert.Null(reopened.TotalLayoutBlocks(damaged));
+      Assert.Empty(reopened.ReadLayout(damaged, null, 1));
     } finally {
       Directory.Delete(directory, recursive: true);
     }
@@ -152,13 +153,13 @@ public sealed class TranscriptCacheTests {
       publication.Add(block with { Order = 1 }, Urd.Core.TranscriptProjection.TranscriptMarkdownFormatter.Encode(block));
       Assert.False(publication.Complete());
       Assert.True(publication.Failed);
-      Assert.Null(cache.TotalBlocks(token));
+      Assert.Null(cache.TotalLayoutBlocks(token));
       Assert.True(cache.AbandonMessage(token));
       var next = cache.BeginMessage(cache.Open(source))!;
       Assert.True(cache.Publish(next, [Record(0)]));
       Assert.False(cache.AbandonMessage(token));
       Assert.True(cache.CompleteMessage(next, 1));
-      Assert.Single(cache.Read(ready, null, 1));
+      Assert.Single(cache.ReadLayout(ready, null, 1));
     } finally {
       Directory.Delete(directory, recursive: true);
     }
@@ -174,7 +175,7 @@ public sealed class TranscriptCacheTests {
       var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "source");
       using var cache = TranscriptCache.OpenRecovering(path, 1);
       TranscriptCacheToken token = cache.BeginMessage(cache.Open(source))!;
-      Assert.Null(cache.TotalBlocks(token));
+      Assert.Null(cache.TotalLayoutBlocks(token));
       Assert.True(cache.Publish(token, [Record(0)]));
       Assert.True(cache.CompleteMessage(token, 1));
     } finally {
@@ -201,9 +202,9 @@ public sealed class TranscriptCacheTests {
       TranscriptCacheToken second = cache.BeginMessage(cache.Open(other))!;
       Assert.True(cache.Publish(second, pack));
       Assert.True(cache.CompleteMessage(second, pack.Length));
-      Assert.Null(cache.TotalBlocks(first));
-      Assert.Empty(cache.Read(first, null, 10));
-      Assert.Equal(10, cache.TotalBlocks(second));
+      Assert.Null(cache.TotalLayoutBlocks(first));
+      Assert.Empty(cache.ReadLayout(first, null, 10));
+      Assert.Equal(10, cache.TotalLayoutBlocks(second));
     } finally {
       Directory.Delete(directory, recursive: true);
     }
@@ -219,7 +220,7 @@ public sealed class TranscriptCacheTests {
       TranscriptCacheToken token = cache.Open(source);
       Assert.Equal(token, cache.Find(source));
       Assert.Null(cache.Find(source with { Identity = "other" }));
-      cache.Retract(source.SessionId, source.EntryId);
+      cache.RetractSession(source.SessionId);
       Assert.Null(cache.Find(source));
     } finally {
       Directory.Delete(directory, recursive: true);
@@ -266,6 +267,6 @@ public sealed class TranscriptCacheTests {
     }
   }
 
-  private static TranscriptCacheRecord Record(int order, bool anchorable = true) =>
-      new($"block-{order}", order, order * 10, order * 10 + 10, "stamp", [1, 2, (byte)order], anchorable);
+  private static TranscriptCacheRecord Record(int order) =>
+      new($"block-{order}", order, order * 10, order * 10 + 10, "stamp", [1, 2, (byte)order]);
 }

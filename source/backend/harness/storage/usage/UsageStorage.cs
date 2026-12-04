@@ -22,6 +22,8 @@ internal sealed class UsageStorage(Database database) {
 
   // Post-commit invalidation for the attributed session and, for helpers, its owning primary.
   internal event Action<Guid>? Changed;
+  // Invalidate child summary rows at each ancestor whose descendant rollup changed.
+  internal event Action<Guid>? DescendantChanged;
 
   internal void Begin(UsageRequest request) {
     Validate(request);
@@ -87,28 +89,32 @@ internal sealed class UsageStorage(Database database) {
       || (prior.FinishedAt is null) != (next.FinishedAt is null)
       || (prior.CostUsd is null || prior.Problem is not null) != (next.CostUsd is null || next.Problem is not null);
 
-  private (Guid Session, Guid? Primary)? ReadChange(SqliteTransaction transaction, Guid? sessionId) {
-    if (Changed is null || sessionId is not Guid id)
+  private List<(Guid Session, bool Primary)>? ReadChange(SqliteTransaction transaction, Guid? sessionId) {
+    if ((Changed is null && DescendantChanged is null) || sessionId is not Guid id)
       return null;
 
-    Guid? primary = database.QuerySingleOrDefault<Guid?>(transaction, """
-      WITH RECURSIVE ancestry(session_id, parent_session_id, kind) AS (
-        SELECT session_id, parent_session_id, kind FROM sessions WHERE session_id = $session
+    return database.Query(transaction, """
+      WITH RECURSIVE ancestry(session_id, depth) AS (
+        SELECT $session, 0
         UNION ALL
-        SELECT s.session_id, s.parent_session_id, s.kind FROM sessions s JOIN ancestry a
-          ON s.session_id = a.parent_session_id
+        SELECT s.parent_session_id, a.depth + 1 FROM ancestry a JOIN sessions s USING (session_id)
+        WHERE s.parent_session_id IS NOT NULL
       )
-      SELECT session_id FROM ancestry WHERE kind = $primary;
-      """, row => row.Guid("session_id"), ("$session", id), ("$primary", (int)SessionKind.Primary));
-    return (id, primary == id ? null : primary);
+      SELECT a.session_id, COALESCE(s.kind = $primary, 0) AS is_primary
+      FROM ancestry a LEFT JOIN sessions s USING (session_id) ORDER BY a.depth;
+      """, row => (row.Guid("session_id"), row.Bool("is_primary")), ("$session", id), ("$primary", (int)SessionKind.Primary));
   }
 
-  private void Publish((Guid Session, Guid? Primary)? change) {
-    if (change is not { } ids)
+  private void Publish(List<(Guid Session, bool Primary)>? change) {
+    if (change is null)
       return;
-    Changed?.Invoke(ids.Session);
-    if (ids.Primary is Guid primary)
-      Changed?.Invoke(primary);
+    Changed?.Invoke(change[0].Session);
+    for (int index = 1; index < change.Count; index++) {
+      var ancestor = change[index];
+      if (ancestor.Primary)
+        Changed?.Invoke(ancestor.Session);
+      DescendantChanged?.Invoke(ancestor.Session);
+    }
   }
 
   internal void RecoverInterrupted() => database.Write(transaction => {

@@ -14,5 +14,4 @@ internal sealed record TranscriptFoldOptions(IReadOnlySet<Guid> OpenExecutions) 
 }
 
 // Positions use the projected rank and source-weight coordinate space.
-internal sealed record TranscriptFoldProjection(TranscriptPositionState State, long WorkVersion,
-    TranscriptPosition? Target, TranscriptSourceAnchor? Anchor);
+internal sealed record TranscriptFoldProjection(TranscriptPositionState State, long WorkVersion, TranscriptPosition? Target);

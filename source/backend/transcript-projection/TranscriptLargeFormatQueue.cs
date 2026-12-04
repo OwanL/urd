@@ -7,25 +7,21 @@ namespace Urd.Core.TranscriptProjection;
 internal sealed class TranscriptLargeFormatQueue : IAsyncDisposable {
   private const int Capacity = 16;
   private const int RecentCapacity = 128;
+  private static readonly TranscriptWindowResult Deferred = new TranscriptWindowResult.Deferred();
   private readonly Lock gate = new();
   private readonly LinkedList<TranscriptProjectionKey> waiting = new();
   private readonly LinkedList<(TranscriptProjectionKey Key, TranscriptProjectionError? Error, long Version)> outcomes = new();
-  private readonly HashSet<Guid> retractions = new();
   private readonly Channel<bool> wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { SingleReader = true });
   private readonly CancellationTokenSource stopping = new();
   private readonly Func<TranscriptProjectionKey, CancellationToken, Task<TranscriptProjectionError?>> format;
-  private readonly Action<Guid?> retract;
   private readonly Task worker;
-  private bool retractAll;
   private TranscriptProjectionKey? active;
   private Action<TranscriptProjectionCompletion>? readChangedHandlers;
   private long version;
   private bool disposed;
 
-  internal TranscriptLargeFormatQueue(Func<TranscriptProjectionKey, CancellationToken, Task<TranscriptProjectionError?>> format,
-      Action<Guid?> retract) {
+  internal TranscriptLargeFormatQueue(Func<TranscriptProjectionKey, CancellationToken, Task<TranscriptProjectionError?>> format) {
     this.format = format;
-    this.retract = retract;
     worker = Task.Run(WorkAsync, CancellationToken.None);
   }
 
@@ -36,35 +32,34 @@ internal sealed class TranscriptLargeFormatQueue : IAsyncDisposable {
   internal long Version => Volatile.Read(ref version);
 
   internal TranscriptWindowResult Request(TranscriptProjectionKey key, bool retry, long observedVersion) {
-    var deferred = new TranscriptWindowResult.Deferred(key);
     lock (gate) {
       if (disposed)
-        return new TranscriptWindowResult.Unavailable(key, new(TranscriptProjectionErrorReason.Disposed, false));
+        return new TranscriptWindowResult.Unavailable(new(TranscriptProjectionErrorReason.Disposed, false));
       if (FindOutcome(key) is { } done) {
         outcomes.Remove(done);
         outcomes.AddLast(done);
         if (done.Value.Error is { } error) {
           if (!retry || !error.Retryable)
-            return new TranscriptWindowResult.Unavailable(key, error);
+            return new TranscriptWindowResult.Unavailable(error);
           outcomes.Remove(done);
         } else if (done.Value.Version > observedVersion) {
-          return deferred;
+          return Deferred;
         }
       }
       if (active is { } running && (running == key
           || (running.SessionId == key.SessionId && running.EntryOrder == key.EntryOrder && IsOlder(key, running))))
-        return deferred;
+        return Deferred;
       var queued = FindWaiting(key.SessionId);
       if (queued is not null) {
         if (queued.Value.EntryOrder == key.EntryOrder && !IsOlder(key, queued.Value))
           queued.Value = key;
-        return deferred;
+        return Deferred;
       }
       if (waiting.Count == Capacity)
-        return deferred;
+        return Deferred;
       waiting.AddLast(key);
       wake.Writer.TryWrite(true);
-      return deferred;
+      return Deferred;
     }
   }
 
@@ -105,37 +100,9 @@ internal sealed class TranscriptLargeFormatQueue : IAsyncDisposable {
     return active = next;
   }
 
-  // Retraction is already authoritative in the source database. Sweeping the
-  // disposable cache is deferred to the background.
-  internal void Retract(Guid? sessionId) {
-    lock (gate) {
-      if (disposed)
-        return;
-      if (sessionId is null || retractions.Count >= Capacity) {
-        retractAll = true;
-        retractions.Clear();
-      } else if (!retractAll) {
-        retractions.Add(sessionId.Value);
-      }
-      wake.Writer.TryWrite(true);
-    }
-  }
-
-  private void Sweep() {
-    Guid?[] sessions;
-    lock (gate) {
-      sessions = retractAll ? [null] : retractions.Select(session => (Guid?)session).ToArray();
-      retractAll = false;
-      retractions.Clear();
-    }
-    foreach (Guid? session in sessions)
-      retract(session);
-  }
-
   private async Task WorkAsync() {
     while (await wake.Reader.WaitToReadAsync(CancellationToken.None)) {
       wake.Reader.TryRead(out _);
-      Sweep();
       TranscriptProjectionKey? next;
       lock (gate) next = ReserveNext();
       while (next is { } key) {
@@ -148,7 +115,6 @@ internal sealed class TranscriptLargeFormatQueue : IAsyncDisposable {
         } catch (Exception error) when (error is not OutOfMemoryException) {
           outcome = new(TranscriptProjectionErrorReason.BackgroundFormatFailed, true);
         }
-        Sweep();
         next = CompleteAndReserveNext(key, outcome);
       }
     }
@@ -188,8 +154,6 @@ internal sealed class TranscriptLargeFormatQueue : IAsyncDisposable {
     lock (gate) {
       disposed = true;
       waiting.Clear();
-      retractions.Clear();
-      retractAll = false;
       wake.Writer.TryComplete();
     }
     await stopping.CancelAsync();

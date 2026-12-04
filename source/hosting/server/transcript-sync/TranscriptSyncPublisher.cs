@@ -20,7 +20,6 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
   private readonly CancellationTokenSource stopping = new();
   private readonly Action<Guid, Exception> onFailure = reportFailure;
   private TranscriptProjectionReader? projection;
-  private TranscriptViewportReader? viewports;
   private Task[] tasks = [];
   private int watches;
   private bool disposed;
@@ -57,24 +56,30 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
   private void Start() {
     if (projection is not null)
       return;
-    projection = store.OpenTranscriptProjection(beforeFormatting);
+    projection = TranscriptProjectionReader.Open(store, beforeFormatting);
     projection.ReadChanged += ObserveReadChange;
-    viewports = new(store, projection);
-    store.TranscriptProjectionChanged += Observe;
+    store.HistoryRetracted += ObserveRetraction;
+    store.ChildSummaryChanged += ObserveChildSummary;
     store.Usage.Changed += ObserveUsage;
+    store.Usage.DescendantChanged += ObserveChildSummary;
     tasks = [Task.Run(WorkAsync, CancellationToken.None), Task.Run(WorkAsync, CancellationToken.None),
         Task.Run(HeartbeatsAsync, CancellationToken.None)];
   }
 
-  private void Observe(TranscriptProjectionNotice notice) {
+  private void ObserveRetraction(Guid session) {
     lock (gate) {
-      if (chats.TryGetValue(notice.SessionId, out Chat? direct)) {
-        if (notice.Invalidate || notice.Closed)
-          Invalidate(direct);
-        Mark(direct);
-      }
-      foreach (Chat chat in chats.Values.Where(chat => chat.Children.Contains(notice.SessionId)
-          || chat.Watches.Any(watch => watch.Retained.Any(board => board.Session == notice.SessionId))))
+      if (chats.TryGetValue(session, out Chat? direct))
+        Invalidate(direct);
+      foreach (Chat chat in chats.Values.Where(chat => chat.Watches.Any(watch =>
+          (!watch.Blocked && watch.Latest?.Children.Contains(session) == true)
+          || watch.Retained.Any(board => board.Session == session))))
+        Mark(chat, reconcile: true);
+    }
+  }
+
+  private void ObserveChildSummary(Guid parent) {
+    lock (gate) {
+      if (chats.TryGetValue(parent, out Chat? chat))
         Mark(chat, reconcile: true);
     }
   }
@@ -222,11 +227,9 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
   }
 
   private void CheckRetained(Watch watch, TranscriptSyncSource source) {
-    Guid[] discarded = watch.Retained.Where(board => {
-      TranscriptSyncSource? current = board.Session == watch.Chat.Session ? source : store.ReadTranscriptSyncSource(board.Session);
-      return current?.HistoryRevision != board.HistoryRevision
-          || !store.HasTranscriptSyncEntries(board.Session, board.HistoryRevision, board.Ordinals);
-    }).Select(board => board.Session).ToArray();
+    Guid[] discarded = watch.Retained
+        .Where(board => !store.HasTranscriptBoardSource(board.Session, board.HistoryRevision, board.Ordinals))
+        .Select(board => board.Session).ToArray();
     if (discarded.Length == 0)
       return;
     lock (gate) {
@@ -244,7 +247,7 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
 
   private bool Retracted(Guid session, Publication previous, TranscriptSyncSource source) =>
       source.HistoryRevision != previous.Source.HistoryRevision || (source != previous.Source
-          && !store.HasTranscriptSyncEntries(session, source.HistoryRevision, previous.Ordinals));
+          && !store.HasTranscriptBoardSource(session, source.HistoryRevision, previous.Ordinals));
 
   private void Retry(Chat chat, Run run) {
     lock (gate) {
@@ -336,15 +339,8 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
       && left.Status.Title == right.Status.Title && left.SnapshotStamp == right.SnapshotStamp
       && left.Metrics == right.Metrics && left.Drafts.SequenceEqual(right.Drafts);
 
-  private static HashSet<Guid> ReadChildIds(TranscriptViewport viewport) =>
-      viewport.Window.Rows.Where(row => row.Child is not null).Select(row => row.Child!.SessionId).ToHashSet();
-
-  private static void SetChildren(Chat chat) {
-    chat.Children.Clear();
-    foreach (Watch watch in chat.Watches)
-      if (watch.Latest is { } latest)
-        chat.Children.UnionWith(latest.Children);
-  }
+  private static HashSet<Guid> ReadChildIds(TranscriptBlockWindow viewport) =>
+      viewport.Rows.Where(row => row.Child is not null).Select(row => row.Child!.SessionId).ToHashSet();
 
   private static void SendNotice(Watch watch, TranscriptFrameCursor cursor, TranscriptFrame notice) {
     if (!watch.Queue.EnqueueTranscript(watch.Request.RequestId, [notice]))
@@ -365,7 +361,6 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
   private static void ResetChat(Chat chat, string reason) {
     foreach (Watch watch in chat.Watches)
       Reset(watch, watch.Latest?.Cursor ?? new(chat.Session, watch.Epoch, 0, 0), reason);
-    chat.Children.Clear();
   }
 
   private void Remove(Watch watch) {
@@ -374,7 +369,6 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
         return;
       watches--;
       watch.Queue.RemoveTranscript(watch.Request.RequestId);
-      SetChildren(watch.Chat);
       if (watch.Chat.Watches.Count != 0)
         return;
       if (watch.Chat.ActiveWork is { } work)
@@ -388,7 +382,6 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
     chat.Subscription?.Dispose();
     chat.Subscription = null;
     chat.LiveSession = null;
-    chat.Children.Clear();
   }
 
   private void TrimIdle(int maximum) {
@@ -403,8 +396,10 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
       if (disposed)
         return;
       disposed = true;
-      store.TranscriptProjectionChanged -= Observe;
+      store.HistoryRetracted -= ObserveRetraction;
+      store.ChildSummaryChanged -= ObserveChildSummary;
       store.Usage.Changed -= ObserveUsage;
+      store.Usage.DescendantChanged -= ObserveChildSummary;
       if (projection is not null)
         projection.ReadChanged -= ObserveReadChange;
       foreach (Chat chat in chats.Values)
@@ -454,7 +449,6 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
     internal Guid Session { get; } = session;
     internal List<Watch> Watches { get; } = [];
     internal bool HasListeners => Watches.Any(watch => watch.NeedsReconciliation);
-    internal HashSet<Guid> Children { get; set; } = [];
     internal SessionBase? LiveSession { get; set; }
     internal IDisposable? Subscription { get; set; }
     internal CancellationTokenSource? ActiveWork { get; set; }
@@ -471,7 +465,7 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
 
   internal sealed record Publication(TranscriptFrameCursor Cursor, TranscriptSyncSource Source,
       TranscriptBlockVersion[] Versions, string RowStamp,
-      TranscriptControlFrame Control, long[] Ordinals, TranscriptWatchTarget? Anchor, long EntryCount,
+      TranscriptControlFrame Control, long[] Ordinals, TranscriptSourceAnchor? Anchor, long EntryCount,
       HashSet<Guid> Children);
 
   private sealed record Run(long Fence, bool Invalidated, bool Reconcile, bool UsageDirty,

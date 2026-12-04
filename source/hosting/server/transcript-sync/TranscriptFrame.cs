@@ -30,11 +30,12 @@ internal sealed record TranscriptFrame(string Name, byte[] Body) {
           formatter, cursor.Sequence, Projection: new(error?.Reason, error?.Retryable ?? false)));
 
   internal static TranscriptFrameData BatchData(TranscriptFrameCursor cursor, int formatterVersion,
-      TranscriptViewportUpdate? update, TranscriptControlFrame control, bool includeSnapshot) {
-    var viewport = update?.Viewport;
+      TranscriptViewportUpdate? update, TranscriptWatchTarget target, TranscriptControlFrame control, bool includeSnapshot) {
+    var window = update?.Board;
     return new(cursor.Session, cursor.Epoch, cursor.HistoryRevision,
-        formatterVersion, cursor.Sequence, viewport?.Target,
-        viewport?.Anchor, viewport?.BeforeCursor, viewport?.AfterCursor, 0, 1, update?.Window,
+        formatterVersion, cursor.Sequence, window is null ? null : target,
+        TranscriptWatchTarget.FromAnchor(window?.Anchor), TranscriptWatchTarget.FormatCursor(window?.Before),
+        TranscriptWatchTarget.FormatCursor(window?.After), 0, 1, update?.Window,
         includeSnapshot ? control.Snapshot : null, control.SnapshotVersion, control.QuestionsVersion,
         control.Status, control.Drafts, control.Metrics, control.PlacedInputIds, ReplaceRange: update?.ReplaceRange);
   }
@@ -73,9 +74,6 @@ internal sealed record TranscriptStatusFrame(Guid Session, Guid Boot, long Versi
 
 internal sealed record TranscriptDraftFrame(Guid Session, Guid Boot, long Version, Guid ExecutionId, Guid RequestId,
     Guid EntryId, string CallId, string Name, int Order, string State, long ArgumentBytes, string Head, string Tail, string? Field);
-
-internal sealed record TranscriptViewport(TranscriptWatchTarget Target, TranscriptWatchTarget? Anchor,
-    TranscriptBlockWindow Window, string? BeforeCursor, string? AfterCursor);
 
 internal sealed record TranscriptPageFrame(Guid RequestId, TranscriptFrame Frame);
 

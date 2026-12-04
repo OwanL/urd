@@ -4,22 +4,20 @@ using Urd.Core.Context;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
-using Urd.Core.TranscriptProjection;
 
 namespace Urd.Core.Storage;
 
 // Opens the shared database and exposes its focused storage operations.
 public sealed partial class UrdStore : IDisposable {
   private readonly Database database;
-  private readonly string databasePath;
+  private readonly TranscriptProjectionStorage transcriptSources;
   private readonly SessionImageCleanup sessionImages;
   private readonly SessionClosureStorage sessionClosure;
   private readonly InstructionResourceCatalog instructionCatalog;
   private int disposed;
-  private int projectionOpen;
 
   private UrdStore(SqliteConnection connection, string databasePath, Action<ToolImageReference>? beforeUserImageRead) {
-    this.databasePath = databasePath;
+    DatabasePath = databasePath;
     database = new(connection);
     instructionCatalog = new(databasePath + ".instructions.sqlite", new FdResourceScanner());
     InstructionDiscovery = new(instructionCatalog, InstructionResourceDiscovery.PackagedDirectory);
@@ -30,20 +28,20 @@ public sealed partial class UrdStore : IDisposable {
     UserImages = new(database, userImagesPath, beforeUserImageRead);
     sessionClosure = new(database, sessionImages);
     var toolResults = new ToolResultCodec(new ToolImageStore(toolImagesPath));
-    Sessions = new(database);
+    Sessions = new(database, PublishChildSummaryChange);
     WorkspaceTabs = new(database);
     StartingContexts = new(database);
     Prepass = new(database);
     Compactions = new(database, toolResults, UserImages);
     UserMessages = new(database, Sessions);
     Continuations = new(database, toolResults, Compactions);
-    MessageEdits = new(database, UserMessages);
-    LlmResponses = new(database);
+    MessageEdits = new(database, UserMessages, PublishHistoryRetraction);
+    LlmResponses = new(database, PublishHistoryRetraction);
     MarkdownImageFiles = new(database, markdownImagesPath);
     MarkdownImageImports = new(MarkdownImageFiles);
     AuxiliaryConversations = new(database, toolResults);
     Pauses = new(database);
-    Executions = new(database, toolResults, AuxiliaryConversations, UserMessages, LlmResponses, UserImages);
+    Executions = new(database, toolResults, AuxiliaryConversations, UserMessages, LlmResponses, UserImages, PublishHistoryRetraction);
     Tools = new(database, toolResults);
     Content = new(database);
     Subagents = new(database);
@@ -51,6 +49,7 @@ public sealed partial class UrdStore : IDisposable {
     Snapshots = new(database, Content, PrepassDetails);
     History = new(database, PrepassDetails);
     Positions = new(database, History);
+    transcriptSources = new(database, History, Positions, Content);
     NotSentInputs = new(database);
     Providers = new(database);
     McpServers = new(database);
@@ -89,26 +88,21 @@ public sealed partial class UrdStore : IDisposable {
   internal NotSentInputReader NotSentInputs { get; }
   internal SubagentContextReader Subagents { get; }
 
-  internal event Action<TranscriptProjectionNotice>? TranscriptProjectionChanged;
+  // Raised after the durable write, without reading or formatting a transcript.
+  internal event Action<Guid>? HistoryRetracted;
+  internal event Action<Guid>? ChildSummaryChanged;
 
-  // The caller owns the projection and drains it before disposing this store.
-  internal TranscriptProjectionReader OpenTranscriptProjection(Action<Guid, bool, CancellationToken>? beforeFormatting = null) {
-    ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
-    if (Interlocked.Exchange(ref projectionOpen, 1) != 0)
-      throw new InvalidOperationException("A transcript projection reader is already open for this store.");
-    try {
-      // Keep the existing cache path so upgraded hosts can reuse formatted blocks.
-      return new(this, new(database, History, Positions, Content), databasePath + ".transcript-cache.sqlite.simple", beforeFormatting);
-    } catch {
-      ReleaseTranscriptProjection();
-      throw;
+  internal string DatabasePath { get; }
+  internal TranscriptProjectionStorage TranscriptSources {
+    get {
+      ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+      return transcriptSources;
     }
   }
 
-  internal void ReleaseTranscriptProjection() => Volatile.Write(ref projectionOpen, 0);
+  private void PublishHistoryRetraction(Guid sessionId) => HistoryRetracted?.Invoke(sessionId);
 
-  internal void PublishTranscriptProjectionChange(Guid sessionId, long revision, bool invalidate = false) =>
-      TranscriptProjectionChanged?.Invoke(new(sessionId, revision, invalidate));
+  internal void PublishChildSummaryChange(Guid parentSessionId) => ChildSummaryChanged?.Invoke(parentSessionId);
 
   public static UrdStore Open(string databasePath) => Open(databasePath, beforeUserImageRead: null);
 
@@ -145,9 +139,9 @@ public sealed partial class UrdStore : IDisposable {
 
   internal IReadOnlyList<Guid>? DeletePrimarySessionTree(Guid sessionId, Guid? drainedRun, CancellationToken cancellationToken) {
     var deleted = sessionClosure.DeletePrimary(sessionId, drainedRun, cancellationToken);
-    if (TranscriptProjectionChanged is { } changed && deleted is not null) {
+    if (deleted is not null) {
       foreach (Guid id in deleted)
-        changed(new(id, 0, Invalidate: true, Closed: true));
+        PublishHistoryRetraction(id);
     }
     return deleted;
   }

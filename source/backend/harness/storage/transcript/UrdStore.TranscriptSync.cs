@@ -17,20 +17,12 @@ public sealed partial class UrdStore {
           ORDER BY p.rank DESC LIMIT 32;
           """, row => row.Guid("message_id"), ("$session", sessionId), ("$revision", revision)).ToArray());
 
-  internal long ReadTranscriptSyncSourceExtent(Guid session, TranscriptEntryRef entry) {
-    const int rowAllowance = 256;
-    long weight = database.Read(transaction => database.Scalar<long>(transaction, """
-        SELECT p.weight FROM execution_messages m JOIN transcript_positions p ON p.entry_ordinal = m.ordinal
-        WHERE m.session_id = $session AND m.history_revision = $revision AND m.run_id = $run
-            AND m.message_id = $entry AND m.role = $kind;
-        """, ("$session", session), ("$revision", entry.HistoryRevision), ("$run", entry.ExecutionId),
-        ("$entry", entry.EntryId), ("$kind", (int)entry.Kind)));
-    return Math.Max(0, weight - rowAllowance);
-  }
-
-  internal bool HasTranscriptSyncEntries(Guid sessionId, long revision, long[] ordinals) => ordinals.Length == 0
-      || database.Read(transaction => database.Scalar<long>(transaction, """
-          SELECT count(*) FROM json_each($ordinals) wanted CROSS JOIN execution_messages m ON m.ordinal = wanted.value
-          WHERE m.session_id = $session AND m.history_revision = $revision;
-          """, ("$ordinals", JsonSerializer.Serialize(ordinals)), ("$session", sessionId), ("$revision", revision)) == ordinals.Length);
+  internal bool HasTranscriptBoardSource(Guid sessionId, long revision, long[] ordinals) => database.Read(transaction =>
+      database.Scalar<long>(transaction, """
+          SELECT EXISTS(SELECT 1 FROM sessions s WHERE s.session_id = $session AND s.history_revision = $revision
+            AND $count = (SELECT count(*) FROM json_each($ordinals) wanted
+              CROSS JOIN execution_messages m ON m.ordinal = wanted.value
+              WHERE m.session_id = s.session_id AND m.history_revision = s.history_revision));
+          """, ("$session", sessionId), ("$revision", revision), ("$count", ordinals.Length),
+          ("$ordinals", JsonSerializer.Serialize(ordinals))) != 0);
 }

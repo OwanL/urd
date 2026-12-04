@@ -9,7 +9,6 @@ namespace Urd.Core.TranscriptProjection;
 // Format whole committed messages. A large cache miss uses a serialized background
 // lane so ordinary viewports do not await it.
 internal sealed class TranscriptMessages : IAsyncDisposable {
-  internal const int RepresentationVersion = 10;
   private const long BackgroundThreshold = 32 * 1024;
   private const long DiskBudget = 256L * 1024 * 1024;
   private const int HotBytes = 2 * 1024 * 1024;
@@ -31,15 +30,16 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
   private Task? writer;
   private int pendingBytes, pendingBlocks, pendingMessages;
   private long writeEpoch;
+  private long? backgroundEpoch;
   private bool retractAll, sweepRunning, cacheDisabled, stopping;
 
   internal TranscriptMessages(MessageContentReader content, string cachePath,
       Action<Guid, bool, CancellationToken>? beforeFormatting) {
     this.content = content;
     this.beforeFormatting = beforeFormatting;
-    cache = TranscriptCache.TryCache(() => TranscriptCache.OpenRecovering(cachePath, RepresentationVersion, DiskBudget));
+    cache = TranscriptCache.TryCache(() => TranscriptCache.OpenRecovering(cachePath, TranscriptProjectionReader.FormatterVersion, DiskBudget));
     large = new((key, cancellation) => Task.Factory.StartNew(() => FormatOnBackgroundThread(key, cancellation),
-        cancellation, TaskCreationOptions.LongRunning, TaskScheduler.Default), Sweep);
+        cancellation, TaskCreationOptions.LongRunning, TaskScheduler.Default));
   }
 
   internal event Action<TranscriptProjectionCompletion> ReadChanged {
@@ -48,8 +48,6 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
   }
 
   internal long ReadVersion => large.Version;
-
-  internal void Retract(Guid sessionId) => large.Retract(sessionId);
 
   internal async ValueTask<IDisposable> AdmitAsync(CancellationToken cancellation) {
     await viewports.WaitAsync(cancellation);
@@ -64,7 +62,7 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
     long observed = large.Version;
     if (Find(key) is { } cached)
       return new(cached, Source: key);
-    if (row.Weight - 256 > BackgroundThreshold || facts.AvailableThrough.SegmentIndex - facts.From.SegmentIndex > 128) {
+    if (row.SourceBytes > BackgroundThreshold || facts.AvailableThrough.SegmentIndex - facts.From.SegmentIndex > 128) {
       var pending = large.Request(key, retry, observed);
       if (pending is TranscriptWindowResult.Deferred && !facts.IsClosed && FindPrefix(key) is { } prefix)
         return new(prefix.Page, Source: prefix.Key with { AllowAppend = true });
@@ -78,14 +76,15 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
           cancellation);
       return new(page, Source: key);
     } catch (MarkdownAncestryLimitException) {
-      return new(null, Unavailable(key, TranscriptProjectionErrorReason.BudgetExceeded));
+      return new(null, Unavailable(TranscriptProjectionErrorReason.BudgetExceeded));
     } catch (InvalidDataException) {
-      return new(null, Unavailable(key, TranscriptProjectionErrorReason.FormatFailed));
+      return new(null, Unavailable(TranscriptProjectionErrorReason.FormatFailed));
     }
   }
 
   private TranscriptProjectionError? FormatOnBackgroundThread(TranscriptProjectionKey key, CancellationToken cancellation) {
     Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+    lock (writeGate) backgroundEpoch = writeEpoch;
     try {
       _ = Find(key) ?? Build(key, background: true, cancellation);
       return null;
@@ -95,11 +94,15 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
       return new(TranscriptProjectionErrorReason.BudgetExceeded, false);
     } catch (InvalidDataException) {
       return new(TranscriptProjectionErrorReason.FormatFailed, false);
+    } finally {
+      lock (writeGate) backgroundEpoch = null;
     }
   }
 
   private TranscriptMessagePage Build(TranscriptProjectionKey key, bool background, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
+    long epoch;
+    lock (writeGate) epoch = writeEpoch;
     var fence = key with { AllowAppend = background };
     MessageContentExtent extent = content.CaptureSourceExtent(key.SessionId, key.Facts.From.Message, key.Facts);
     Validate(fence, extent);
@@ -107,7 +110,7 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
     Validate(fence, extent);
     string source = TranscriptMessageSource.ReadWhole(content, extent, cancellation);
     TranscriptCacheToken? generation = !background || cache is null ? null : TranscriptCache.TryCache(() => cache.BeginMessage(cache.Open(Source(key))));
-    var staged = !background && cache is not null ? ReserveMessage(key, extent) : null;
+    var staged = !background && cache is not null ? ReserveMessage(key, extent, epoch) : null;
     try {
       var publication = generation is null ? null : new TranscriptCachePublication(cache!, generation);
       var seek = key.Seek;
@@ -131,8 +134,12 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
       // this immutable source key; a postcheck drops a raced cache generation.
       Validate(fence, extent);
       var page = window.Finish();
-      if (published) generation = null;
-      Remember(key, page);
+      lock (writeGate) {
+        if (epoch == writeEpoch) {
+          if (published) generation = null;
+          Remember(key, page);
+        }
+      }
       if (staged is not null) {
         Enqueue(staged);
         staged = null;
@@ -140,8 +147,9 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
       return page;
     } finally {
       if (staged is not null) Release(staged);
-      if (generation is { } abandoned)
-        TranscriptCache.TryCache(() => cache!.AbandonMessage(abandoned));
+      if (generation is { } abandoned && !TranscriptCache.TryCache(() => { cache!.AbandonMessage(abandoned); return true; })) {
+        lock (writeGate) cacheDisabled = true;
+      }
     }
   }
 
@@ -160,7 +168,9 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
       }
     }
     lock (writeGate) {
-      if (retractAll || retractions.Count != 0 || sweepRunning || cacheDisabled || pendingMessages != 0) return null;
+      // A sweep can finish before an older large formatter abandons its generation.
+      if (retractAll || retractions.Count != 0 || sweepRunning || cacheDisabled || pendingMessages != 0
+          || (backgroundEpoch is { } epoch && epoch != writeEpoch)) return null;
     }
     return cache is not null && cache.TryRead(() => ReadCachedPage(cache, key), out var cached) ? cached : null;
   }
@@ -190,7 +200,7 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
         var block = TranscriptMarkdownFormatter.Decode(record.Body);
         if (block.Id != record.BlockId || block.Identity != key.Identity || block.ContentStamp != record.ContentStamp
             || block.Source.Start != record.SourceStart || block.Source.End != record.SourceEnd || block.Order != record.Order
-            || !record.Anchorable || block.Kind != TranscriptMarkdownBlockKind.Markdown || block.Values.Any(value => value.Key is not null))
+            || block.Kind != TranscriptMarkdownBlockKind.Markdown || block.Values.Any(value => value.Key is not null))
           throw new InvalidDataException("A cached transcript block does not match its manifest.");
         return new TranscriptMessageBlock(block, record.Body.Length);
       }).ToArray();
@@ -240,33 +250,35 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
     hot.Remove(node);
   }
 
-  private void Sweep(Guid? sessionId) {
-    lock (hotGate) {
-      for (var node = hot.First; node is not null;) {
-        var next = node.Next;
-        if (sessionId is null || node.Value.Key.SessionId == sessionId)
-          Remove(node);
-        node = next;
-      }
-    }
+  // The commit callback evicts bounded hot data and queues disk cleanup.
+  internal void Retract(Guid sessionId) {
     lock (writeGate) {
+      if (stopping) return;
       writeEpoch++;
-      if (sessionId is null || retractions.Count >= 16) {
+      lock (hotGate) {
+        for (var node = hot.First; node is not null;) {
+          var next = node.Next;
+          if (node.Value.Key.SessionId == sessionId)
+            Remove(node);
+          node = next;
+        }
+      }
+      if (retractions.Count >= 16) {
         retractAll = true;
         retractions.Clear();
       } else if (!retractAll) {
-        retractions.Add(sessionId.Value);
+        retractions.Add(sessionId);
       }
       StartWriter();
     }
   }
 
   // Include active builders and the writer in the budget, not just the queue.
-  private PendingMessage? ReserveMessage(TranscriptProjectionKey key, MessageContentExtent extent) {
+  private PendingMessage? ReserveMessage(TranscriptProjectionKey key, MessageContentExtent extent, long epoch) {
     lock (writeGate) {
-      if (stopping || cacheDisabled || pendingMessages == PendingMessagesLimit) return null;
+      if (stopping || cacheDisabled || epoch != writeEpoch || pendingMessages == PendingMessagesLimit) return null;
       pendingMessages++;
-      return new(key, extent, writeEpoch);
+      return new(key, extent, epoch);
     }
   }
 
@@ -364,8 +376,9 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
     } catch (Exception error) when (error is KeyNotFoundException or HistoryRevisionConflictException or InvalidOperationException) {
       // Source changes turn a queued publication into a cache miss.
     } finally {
-      if (generation is not null)
-        TranscriptCache.TryCache(() => cache!.AbandonMessage(generation));
+      if (generation is not null && !TranscriptCache.TryCache(() => { cache!.AbandonMessage(generation); return true; })) {
+        lock (writeGate) cacheDisabled = true;
+      }
     }
   }
 
@@ -384,8 +397,8 @@ internal sealed class TranscriptMessages : IAsyncDisposable {
         $"{MarkdownParser.PipelineVersion}:{message.ExecutionId:N}:{message.MessageId:N}:{message.HistoryRevision}:{key.EntryOrder}:{facts.From.SegmentIndex}:{facts.AvailableThrough.SegmentIndex}:{facts.IsClosed}:{facts.FinalOutputCommitted}"));
   }
 
-  private static TranscriptWindowResult.Unavailable Unavailable(TranscriptProjectionKey key, TranscriptProjectionErrorReason reason) =>
-      new(key, new(reason, false));
+  private static TranscriptWindowResult.Unavailable Unavailable(TranscriptProjectionErrorReason reason) =>
+      new(new(reason, false));
 
   public async ValueTask DisposeAsync() {
     try {

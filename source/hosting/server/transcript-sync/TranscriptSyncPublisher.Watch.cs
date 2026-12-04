@@ -34,7 +34,7 @@ internal sealed partial class TranscriptSyncPublisher {
       if (watch.Blocked)
         return; // A terminal watch only keeps checking held boards for retractions.
       bool readWindow = run.Reconcile || source != last?.Source || watch.ProjectionPending;
-      TranscriptViewport? viewport = null;
+      TranscriptBlockWindow? viewport = null;
       long? readVersion = null;
       if (readWindow) {
         bool retry;
@@ -44,30 +44,31 @@ internal sealed partial class TranscriptSyncPublisher {
           retry = watch.RetryFormatting;
           watch.RetryFormatting = false;
         }
-        var target = !watch.Target.IsTail && last?.Anchor is { } anchor ? anchor : watch.Target;
+        TranscriptProjectionTarget target = !watch.Target.IsTail && last?.Anchor is { } anchor
+            ? new(TranscriptProjectionTargetKind.Anchor, anchor) : watch.Target.Read(source.HistoryRevision);
         // A tall port can need more small rows; the window still has the same byte budget.
         int maximumBlocks = watch.Request.Coverage?.MaximumBlocks ?? (watch.Request.ViewportHeight > TallViewportHeight
             ? TranscriptProjectionReader.DenseWindowBlocks : TranscriptProjectionReader.WindowBlocks);
-        bool shareTail = !retry && target.IsTail && watch.Folds.OpenExecutions.Count == 0;
+        bool shareTail = !retry && watch.Target.IsTail && watch.Folds.OpenExecutions.Count == 0;
         var shared = shareTail && run.SharedTail?.MaximumBlocks == maximumBlocks ? run.SharedTail : null;
         readVersion = shared?.ReadVersion ?? projection!.ReadVersion;
-        var result = shared?.Result ?? await viewports!.ReadFoldedAsync(chat.Session, source.HistoryRevision, target, watch.Folds,
-            maximumBlocks, retry, run.Cancellation.Token, watch.Request.Coverage?.BeforeBlocks ?? 0);
+        var result = shared?.Result ?? await projection!.ReadWindowAsync(chat.Session, source.HistoryRevision, target, watch.Folds,
+            maximumBlocks, run.Cancellation.Token, retry, watch.Request.Coverage?.BeforeBlocks ?? 0);
         if (shareTail && shared is null)
           run.SharedTail = new(maximumBlocks, readVersion.Value, result);
-        if (!SourceMatches(chat.Session, source) || (result.Viewport is { } candidate
+        if (!SourceMatches(chat.Session, source) || (result is TranscriptWindowResult.Ready candidate
             && candidate.Window.State.PositionVersion != source.PositionVersion)) {
           Retry(chat, run);
           return;
         }
-        if (result.Viewport is null) {
-          ReportProjection(watch, run, cursor, result.Error, readVersion.Value);
+        if (result is not TranscriptWindowResult.Ready projected) {
+          ReportProjection(watch, run, cursor, (result as TranscriptWindowResult.Unavailable)?.Error, readVersion.Value);
           return;
         }
-        viewport = result.Viewport with { Target = watch.Target };
+        viewport = projected.Window;
       }
       var control = await ReadControlAsync(chat.Session, session, retained, source, last, run,
-          readSnapshot: sessionChanged || run.Reconcile || (viewport is not null && last?.EntryCount != viewport.Window.State.EntryCount),
+          readSnapshot: sessionChanged || run.Reconcile || (viewport is not null && last?.EntryCount != viewport.State.EntryCount),
           run.Cancellation.Token);
       if (control.Snapshot.HistoryRevision != source.HistoryRevision) {
         Retry(chat, run);
@@ -110,14 +111,14 @@ internal sealed partial class TranscriptSyncPublisher {
   }
 
   private void Publish(Watch watch, Run run, TranscriptFrameCursor cursor, TranscriptSyncSource source,
-      Publication? last, TranscriptViewport? viewport, TranscriptControlFrame control, long? readVersion) {
+      Publication? last, TranscriptBlockWindow? viewport, TranscriptControlFrame control, long? readVersion) {
     var chat = watch.Chat;
     var versions = viewport is null ? last!.Versions : TranscriptViewportUpdate.Versions(viewport);
-    var stamp = viewport is null ? last!.RowStamp : TranscriptFrameEncoding.Stamp(viewport.Window.Rows);
-    int formatter = viewport?.Window.FormatterVersion ?? watch.FormatterVersion;
+    var stamp = viewport is null ? last!.RowStamp : TranscriptFrameEncoding.Stamp(viewport.Rows);
+    int formatter = viewport?.FormatterVersion ?? watch.FormatterVersion;
     bool windowChanged = last is null || (viewport is not null && (source != last.Source || stamp != last.RowStamp
         || !versions.SequenceEqual(last.Versions)));
-    bool changed = last is null || windowChanged || (watch.ProjectionPending && viewport is not null && !viewport.Window.ProjectionPending)
+    bool changed = last is null || windowChanged || (watch.ProjectionPending && viewport is not null && !viewport.ProjectionPending)
         || !SameControl(last.Control, control);
     string watermark = source.PositionVersion.ToString(CultureInfo.InvariantCulture);
     TranscriptFrame[] frames = [];
@@ -133,7 +134,7 @@ internal sealed partial class TranscriptSyncPublisher {
         update = TranscriptViewportUpdate.Replace(viewport!, versions, last.Versions);
       bool includeSnapshot = last is null || last.Control.SnapshotStamp != control.SnapshotStamp
           || last.Control.SnapshotVersion != control.SnapshotVersion;
-      var data = TranscriptFrame.BatchData(cursor, formatter, update, control, includeSnapshot) with {
+      var data = TranscriptFrame.BatchData(cursor, formatter, update, watch.Target, control, includeSnapshot) with {
         Watermark = watermark, BaseSequence = last is null ? null : baseline,
         RowStamp = update is null ? null : stamp
       };
@@ -155,20 +156,19 @@ internal sealed partial class TranscriptSyncPublisher {
         return;
       }
       watch.Latest = new(cursor, source, versions, stamp, control,
-          viewport?.Window.Rows.Select(row => row.EntryOrder).ToArray() ?? last!.Ordinals,
-          viewport?.Anchor ?? last?.Anchor, viewport?.Window.State.EntryCount ?? last!.EntryCount,
+          viewport?.Rows.Select(row => row.EntryOrder).ToArray() ?? last!.Ordinals,
+          viewport?.Anchor ?? last?.Anchor, viewport?.State.EntryCount ?? last!.EntryCount,
           viewport is not null ? ReadChildIds(viewport) : last!.Children);
       watch.FormatterVersion = formatter;
-      watch.ProjectionPending = viewport?.Window.ProjectionPending ?? watch.ProjectionPending;
+      watch.ProjectionPending = viewport?.ProjectionPending ?? watch.ProjectionPending;
       watch.ProjectionError = null;
       // Completion may race a ready provisional prefix before interest is registered.
       if (watch.ProjectionPending && readVersion != projection!.ReadVersion)
         Mark(chat, reconcile: true);
-      SetChildren(chat);
     }
   }
 
-  private sealed record TailRead(int MaximumBlocks, long ReadVersion, TranscriptViewportResult Result);
+  private sealed record TailRead(int MaximumBlocks, long ReadVersion, TranscriptWindowResult Result);
 
   // Caller holds the publisher gate; a replaced watch or invalidated read cannot publish.
   private bool CanPublish(Watch watch, Run run) => !watch.Blocked && Installed(watch, run);

@@ -5,6 +5,7 @@ namespace Urd.Core.TranscriptProjection;
 
 // The transcript watch uses this projection; raw history reads do not.
 internal sealed class TranscriptProjectionReader : IAsyncDisposable {
+  internal const int FormatterVersion = 10;
   internal const int WindowBlocks = 24;
   internal const int DenseWindowBlocks = 48;
   internal const int MaximumWindowBlocks = 192;
@@ -18,12 +19,24 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
   private int readers;
   private bool disposed;
 
-  internal TranscriptProjectionReader(UrdStore store, TranscriptProjectionStorage storage, string cachePath,
+  private TranscriptProjectionReader(UrdStore store, TranscriptProjectionStorage storage,
       Action<Guid, bool, CancellationToken>? beforeFormatting) {
     this.store = store;
     this.storage = storage;
-    messages = new(store.Content, cachePath, beforeFormatting);
-    store.TranscriptProjectionChanged += Observe;
+    messages = new(store.Content, store.DatabasePath + ".transcript-cache.sqlite.simple", beforeFormatting);
+    store.HistoryRetracted += messages.Retract;
+  }
+
+  // The host drains the reader before disposing its source store.
+  internal static TranscriptProjectionReader Open(UrdStore store, Action<Guid, bool, CancellationToken>? beforeFormatting = null) {
+    var sources = store.TranscriptSources;
+    sources.AcquireReader();
+    try {
+      return new(store, sources, beforeFormatting);
+    } catch {
+      sources.ReleaseReader();
+      throw;
+    }
   }
 
   internal event Action<TranscriptProjectionCompletion> ReadChanged {
@@ -78,7 +91,7 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
       int beforeBlocks, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     var plan = storage.ReadProjected(sessionId, revision, target, folds, maximumBlocks);
-    var anchor = target.Kind == TranscriptProjectionTargetKind.Tail ? null : plan.Projection.Anchor;
+    var anchor = target.Kind == TranscriptProjectionTargetKind.Tail ? null : plan.SourceAnchor;
     var window = new TranscriptWindowBuilder(maximumBlocks, WindowBytes);
     var sources = new List<TranscriptProjectionKey>();
     if (plan.Entries.Count != 0) {
@@ -136,11 +149,12 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     cancellation.ThrowIfCancellationRequested();
     var images = storage.ReadManagedImages(window.ImageKeys());
     var fence = storage.ReadWindowFence(plan.State, plan.Projection.WorkVersion, sources);
-    if (fence.StaleSource is { } stale)
-      return new TranscriptWindowResult.Unavailable(stale, new(TranscriptProjectionErrorReason.Stale, true));
+    if (fence.SourceChanged)
+      return new TranscriptWindowResult.Unavailable(new(TranscriptProjectionErrorReason.Stale, true));
     if (!fence.Current)
       throw new InvalidOperationException("The transcript window was retracted. Read it again.");
-    return new TranscriptWindowResult.Ready(window.Finish(plan, images, sources.Any(source => source.AllowAppend)));
+    return new TranscriptWindowResult.Ready(window.Finish(plan, images, sources.Any(source => source.AllowAppend),
+        tail: target.Kind == TranscriptProjectionTargetKind.Tail));
 
     async Task<TranscriptWindowResult?> AddPreviousAsync() {
       for (int index = plan.Target - 1; !window.IsFull && !window.HasBefore && index >= 0; index--) {
@@ -164,12 +178,6 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
     }
   }
 
-  // Commit observers enqueue only bounded keys and never wait for formatting, SQLite or compression.
-  private void Observe(TranscriptProjectionNotice notice) {
-    if (notice.Invalidate || notice.Closed)
-      messages.Retract(notice.SessionId);
-  }
-
   public async ValueTask DisposeAsync() {
     lock (lifetime) {
       if (disposed)
@@ -178,14 +186,14 @@ internal sealed class TranscriptProjectionReader : IAsyncDisposable {
       if (readers == 0)
         readersDrained.TrySetResult();
     }
-    store.TranscriptProjectionChanged -= Observe;
+    store.HistoryRetracted -= messages.Retract;
     await stopping.CancelAsync();
     try {
       await readersDrained.Task;
       await messages.DisposeAsync();
     } finally {
       stopping.Dispose();
-      store.ReleaseTranscriptProjection();
+      storage.ReleaseReader();
     }
   }
 }

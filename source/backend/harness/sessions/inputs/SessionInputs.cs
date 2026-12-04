@@ -135,6 +135,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
       if (lead.Acceptance != MessageAcceptance.Accepted)
         throw new InvalidOperationException($"The assignment was refused ({lead.RefusalReason}).");
 
+      store.PublishChildSummaryChange(parentSessionId);
       executionId = lead.ExecutionId!.Value;
       foreach (UserMessageSubmission steered in submissions.Skip(1)) {
         UserMessageReceipt receipt = session.WriteToStore(() => store.UserMessages.Submit(

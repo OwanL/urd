@@ -87,17 +87,6 @@ internal sealed class MessageContentReader {
     });
   }
 
-  // Called under the session gate before publishing the assembled source. Later
-  // appends may extend the request, but cannot change the captured identity/bounds.
-  internal void ValidateSourceExtent(MessageContentExtent extent) {
-    database.Read(transaction => {
-      CheckHistoryRevision(transaction, extent.SessionId, extent.From.Message.HistoryRevision);
-      MessageMetadata metadata = ReadMetadata(transaction, extent.SessionId, extent.From.Message);
-      ValidateSourceMetadata(extent, metadata);
-      return true;
-    });
-  }
-
   internal bool IsProjectionSourceCurrent(TranscriptProjectionKey key, MessageContentExtent captured) =>
       database.Read(transaction => IsProjectionSourceCurrent(transaction, key, captured));
 

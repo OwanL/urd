@@ -39,29 +39,6 @@ public sealed class SessionTranscript {
     return store.MarkdownImageFiles.Read(sessionId, message, key);
   }
 
-  internal Task<MessageContentExtent> CaptureContentExtentAsync(
-      MessageRef message, TranscriptTextFacts expected, CancellationToken cancellation = default) =>
-      ReadUnderLockAsync(() => store.Content.CaptureSourceExtent(sessionId, message, expected), cancellation);
-
-  // Each bounded storage read releases its database lock before caller-side assembly.
-  internal MessageContentSegment ReadContentSegment(MessageContentExtent extent, MessageContentCursor cursor) {
-    ValidateExtentSession(extent);
-    return store.Content.ReadSourceSegment(extent, cursor);
-  }
-
-  internal async Task ValidateContentExtentAsync(
-      MessageContentExtent extent, CancellationToken cancellation = default) {
-    ValidateExtentSession(extent);
-    using AsyncLock.Lease? held = sessionLock is null ? null : await sessionLock.AcquireAsync(cancellation);
-    cancellation.ThrowIfCancellationRequested();
-    store.Content.ValidateSourceExtent(extent);
-  }
-
-  private void ValidateExtentSession(MessageContentExtent extent) {
-    if (extent.SessionId != sessionId)
-      throw new ArgumentException("The content extent belongs to another session.", nameof(extent));
-  }
-
   public async Task<ToolCallTranscript?> ReadToolCallTranscriptAsync(
       long expectedHistoryRevision, Guid requestId, string callId, bool returned,
       int? characterLimit = null, CancellationToken cancellation = default) {
@@ -114,10 +91,6 @@ public sealed class SessionTranscript {
     return ReadUnderLockAsync(() => store.Positions.LocateEntry(sessionId, expectedHistoryRevision, entry, openWork),
         cancellation);
   }
-
-  internal Task<TranscriptPositionedText> ReadPositionedTextAsync(
-      TranscriptEntryRef entry, CancellationToken cancellation) =>
-      ReadUnderLockAsync(() => store.Positions.ReadText(sessionId, entry), cancellation);
 
   public Task<CompactionSummary?> ReadCompactionAsync(Guid id, long revision, CancellationToken cancellation = default) =>
       ReadUnderLockAsync(() => store.Compactions.Read(sessionId, revision, id), cancellation);

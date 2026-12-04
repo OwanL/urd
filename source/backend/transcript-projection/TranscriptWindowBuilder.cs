@@ -95,14 +95,54 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
       .Distinct().ToArray();
 
   internal TranscriptBlockWindow Finish(TranscriptProjectionPlan plan,
-      IReadOnlyDictionary<long, TranscriptManagedImage[]> images, bool pending) {
+      IReadOnlyDictionary<long, TranscriptManagedImage[]> images, bool pending, bool tail) {
     TranscriptRowFacts[] rows = Rows.Select(row => new TranscriptRowFacts(row.Ordinal, row.Entry,
         ToolLabel(row, plan.WorkingDirectory), row.Child, row.Fold, images.GetValueOrDefault(row.Ordinal) ?? [],
         row.PrefixWeight, row.ProjectedWeight)).ToArray();
     long count = plan.Projection.State.EntryCount;
-    return new(plan.State, TranscriptMessages.RepresentationVersion, blocks.ToArray(), rows,
-        HasBefore || Rows.First?.Value.Rank > 0, HasAfter || Rows.Last?.Value.Rank < count - 1, plan.Projection, pending);
+    bool before = HasBefore || Rows.First?.Value.Rank > 0;
+    bool after = HasAfter || Rows.Last?.Value.Rank < count - 1;
+    return new(plan.State, TranscriptProjectionReader.FormatterVersion, blocks.ToArray(), rows, before, after,
+        plan.Projection, pending, tail ? TailAnchor() : VisibleAnchor(plan.SourceAnchor),
+        before ? Neighbor(Rows.First?.Value, before: true) : null, after ? Neighbor(Rows.Last?.Value, before: false) : null);
   }
+
+  private TranscriptSourceAnchor? TailAnchor() => Rows.Last?.Value is { } row
+      ? new(row.Entry.Entry, Markdown(row.Ordinal).LastOrDefault()?.Source.End ?? 0, Before: true) : null;
+
+  private TranscriptSourceAnchor? VisibleAnchor(TranscriptSourceAnchor? anchor) {
+    if (anchor is null)
+      return null;
+    var row = Rows.FirstOrDefault(row => row.Entry.Entry == anchor.Entry)
+        ?? throw new KeyNotFoundException("The sought entry is not covered by the viewport.");
+    int offset = anchor.Utf8Offset;
+    if (anchor.Before && offset == 0 && HasMarker(row.Ordinal))
+      return anchor;
+    // Separators not represented by a layout block take the nearest visible point in this entry.
+    int? visible = Markdown(row.Ordinal).Select(block => (int?)Math.Clamp(offset, block.Source.Start, block.Source.End))
+        .MinBy(point => Math.Abs((long)point!.Value - offset));
+    return anchor with { Utf8Offset = visible ?? offset };
+  }
+
+  private TranscriptWindowNeighbor? Neighbor(TranscriptProjectionEntry? row, bool before) {
+    if (row is null)
+      return null;
+    var markdown = Markdown(row.Ordinal);
+    var edge = before ? markdown.FirstOrDefault() : markdown.LastOrDefault();
+    if (before && edge is not null && (edge.Source.Start > 0
+        || (row.Fold?.FirstOrder == row.Ordinal && !HasMarker(row.Ordinal))))
+      return new(new(row.Entry.Entry, edge.Source.Start, Before: true));
+    if (!before && edge is not null && edge.Source.End < row.SourceBytes)
+      return new(new(row.Entry.Entry, edge.Source.End));
+    // The adjacent raw entry may be hidden inside this fold. Resolve by projected rank.
+    return new(new(row.Entry.Entry, 0, Before: before), AdjacentEntry: true);
+  }
+
+  private IEnumerable<TranscriptMarkdownBlock> Markdown(long ordinal) => blocks
+      .Where(block => block.EntryOrder == ordinal && block.Kind == TranscriptBlockKind.Markdown)
+      .Select(block => block.Markdown!);
+
+  private bool HasMarker(long ordinal) => blocks.Any(block => block.EntryOrder == ordinal && block.Kind == TranscriptBlockKind.WorkedFor);
 
   private static ToolCallLabel? ToolLabel(TranscriptProjectionEntry row, string? directory) {
     if (row.Child is { } child) {

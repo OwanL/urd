@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Sessions;
@@ -18,44 +19,46 @@ public sealed class TranscriptFoldViewportTests {
     turn.Settle(store);
     var hidden = store.Positions.LocateFraction(session, 0, 0).Entries
         .First(row => row.Position.Entry.Kind == TranscriptEntryKind.Tool).Position.Entry;
-    await using var projection = store.OpenTranscriptProjection();
-    var viewports = new TranscriptViewportReader(store, projection);
+    await using var projection = TranscriptProjectionReader.Open(store);
     var closed = new TranscriptFoldOptions(new HashSet<Guid>());
     var opened = new TranscriptFoldOptions(new HashSet<Guid> { turn.Run.ExecutionId });
     var target = new TranscriptWatchTarget("anchor", hidden, 0);
 
     var marker = await ReadReadyAsync(target, closed);
     Assert.Equal(turn.First, marker.Anchor!.Entry);
-    Assert.Equal(TranscriptBlockKind.WorkedFor, Assert.Single(marker.Window.Blocks).Kind);
+    Assert.Equal(TranscriptBlockKind.WorkedFor, Assert.Single(marker.Blocks).Kind);
     AssertPublishedGeometry(marker);
-    Assert.Equal(256, marker.Window.Projection.Target!.Weight);
+    Assert.Equal(256, marker.Projection.Target!.Weight);
 
-    var answer = await ReadReadyAsync(new("after", Cursor: marker.AfterCursor), closed);
+    string? after = TranscriptWatchTarget.FormatCursor(marker.After);
+    Assert.Equal(string.Create(CultureInfo.InvariantCulture,
+        $"n:1:0:{turn.First.ExecutionId:N}:{turn.First.EntryId:N}:{(int)turn.First.Kind}:0"), after);
+    var answer = await ReadReadyAsync(new("after", Cursor: after), closed);
     Assert.Equal(turn.Answer, answer.Anchor!.Entry);
-    Assert.Null(answer.AfterCursor);
-    var previous = await ReadReadyAsync(new("before", Cursor: answer.BeforeCursor), closed);
+    Assert.Null(answer.After);
+    var previous = await ReadReadyAsync(new("before", Cursor: TranscriptWatchTarget.FormatCursor(answer.Before)), closed);
     Assert.Equal(turn.First, previous.Anchor!.Entry);
 
     var openMarker = await ReadReadyAsync(new("anchor", turn.First, 0), opened);
     AssertPublishedGeometry(openMarker);
-    Assert.True(openMarker.Window.Projection.Target!.Weight > marker.Window.Projection.Target.Weight);
+    Assert.True(openMarker.Projection.Target!.Weight > marker.Projection.Target.Weight);
 
     var original = await ReadReadyAsync(target, opened);
     Assert.Equal(hidden, original.Anchor!.Entry);
-    Assert.Equal(TranscriptBlockKind.Tool, Assert.Single(original.Window.Blocks).Kind);
+    Assert.Equal(TranscriptBlockKind.Tool, Assert.Single(original.Blocks).Kind);
     AssertPublishedGeometry(original);
 
-    static void AssertPublishedGeometry(TranscriptViewport viewport) {
+    static void AssertPublishedGeometry(TranscriptBlockWindow viewport) {
       var update = TranscriptViewportUpdate.Snapshot(viewport, TranscriptViewportUpdate.Versions(viewport));
       var row = Assert.Single(JsonSerializer.SerializeToElement(update.Window, TranscriptFrame.Json)
           .GetProperty("rows").EnumerateArray());
-      var position = viewport.Window.Projection.Target!;
+      var position = viewport.Projection.Target!;
       Assert.Equal(position.PrefixWeight, row.GetProperty("prefixWeight").GetInt64());
       Assert.Equal(position.Weight, row.GetProperty("weight").GetInt64());
     }
 
-    async Task<TranscriptViewport> ReadReadyAsync(TranscriptWatchTarget requested, TranscriptFoldOptions folds) =>
-        Assert.IsType<TranscriptViewport>((await viewports.ReadFoldedAsync(session, 0, requested, folds, 1,
-            retry: false, CancellationToken.None)).Viewport);
+    async Task<TranscriptBlockWindow> ReadReadyAsync(TranscriptWatchTarget requested, TranscriptFoldOptions folds) =>
+        Assert.IsType<TranscriptWindowResult.Ready>(await projection.ReadWindowAsync(session, 0, requested.Read(0), folds, 1,
+            CancellationToken.None)).Window;
   }
 }

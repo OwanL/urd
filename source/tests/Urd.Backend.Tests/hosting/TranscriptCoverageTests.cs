@@ -1,3 +1,4 @@
+using System.Globalization;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Sessions;
@@ -26,17 +27,19 @@ public sealed class TranscriptCoverageTests {
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var turn = TranscriptWorkFixture.Append(store, session, 1);
     turn.Settle(store);
-    await using var projection = store.OpenTranscriptProjection();
-    var reader = new TranscriptViewportReader(store, projection);
+    await using var projection = TranscriptProjectionReader.Open(store);
     var folds = new TranscriptFoldOptions(new HashSet<Guid> { turn.Run.ExecutionId });
-    var target = await reader.ReadFoldedAsync(session, 0, new("anchor", turn.First, 0), folds,
-        1, retry: false, CancellationToken.None);
-    var viewport = Assert.IsType<TranscriptViewport>(target.Viewport);
-    Assert.Equal(TranscriptBlockKind.Markdown, Assert.Single(viewport.Window.Blocks).Kind);
-    Assert.NotNull(viewport.BeforeCursor);
-    var previous = await reader.ReadFoldedAsync(session, 0, new("before", Cursor: viewport.BeforeCursor), folds,
-        1, retry: false, CancellationToken.None);
-    Assert.Equal(TranscriptBlockKind.WorkedFor, Assert.Single(previous.Viewport!.Window.Blocks).Kind);
+    var viewport = Assert.IsType<TranscriptWindowResult.Ready>(await projection.ReadWindowAsync(session, 0,
+        new(TranscriptProjectionTargetKind.Anchor, new(turn.First, 0)), folds, 1, CancellationToken.None)).Window;
+    Assert.Equal(TranscriptBlockKind.Markdown, Assert.Single(viewport.Blocks).Kind);
+    var before = TranscriptWatchTarget.FormatCursor(viewport.Before);
+    Assert.Equal(string.Create(CultureInfo.InvariantCulture,
+        $"0:0:{turn.First.ExecutionId:N}:{turn.First.EntryId:N}:{(int)turn.First.Kind}:0"), before);
+    var cursor = new TranscriptWatchTarget("before", Cursor: before);
+    Assert.Throws<HistoryRevisionConflictException>(() => cursor.Read(1));
+    var previous = Assert.IsType<TranscriptWindowResult.Ready>(await projection.ReadWindowAsync(session, 0,
+        cursor.Read(0), folds, 1, CancellationToken.None)).Window;
+    Assert.Equal(TranscriptBlockKind.WorkedFor, Assert.Single(previous.Blocks).Kind);
   }
 
   [Fact]
@@ -52,23 +55,26 @@ public sealed class TranscriptCoverageTests {
       Assert.True(store.LlmResponses.Append(run, new(request, message, index, chunks[index], index == chunks.Length - 1)));
     Assert.True(store.LlmResponses.CompleteRequest(run, new(request, ExecutionOutcome.Completed)));
     var entry = new TranscriptEntryRef(run.ExecutionId, message, TranscriptEntryKind.Text, 0);
-    await using var projection = store.OpenTranscriptProjection();
-    var reader = new TranscriptViewportReader(store, projection);
+    await using var projection = TranscriptProjectionReader.Open(store);
     var folds = new TranscriptFoldOptions(new HashSet<Guid>());
     int offset = text.Length / 2;
-    TranscriptViewportResult result;
+    TranscriptWindowResult result;
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
     do {
-      result = await reader.ReadFoldedAsync(session, 0, new("anchor", entry, offset), folds,
-          4, retry: false, timeout.Token, beforeBlocks: 1);
-      if (result.Viewport is null && result.Error is null)
+      result = await projection.ReadWindowAsync(session, 0, new(TranscriptProjectionTargetKind.Anchor, new(entry, offset)),
+          folds, 4, timeout.Token, beforeBlocks: 1);
+      if (result is TranscriptWindowResult.Deferred)
         await Task.Delay(20, timeout.Token);
-    } while (result.Viewport is null && result.Error is null);
-    var viewport = Assert.IsType<TranscriptViewport>(result.Viewport);
+    } while (result is TranscriptWindowResult.Deferred);
+    var viewport = Assert.IsType<TranscriptWindowResult.Ready>(result).Window;
     Assert.Equal(offset, viewport.Anchor!.Utf8Offset);
-    Assert.Equal(4, viewport.Window.Blocks.Count);
-    Assert.Equal(1, viewport.Window.Blocks.Count(block => block.Markdown!.Source.End <= offset));
-    Assert.Single(viewport.Window.Rows, row => row.Entry.Entry == entry);
+    Assert.Equal(4, viewport.Blocks.Count);
+    Assert.Equal(1, viewport.Blocks.Count(block => block.Markdown!.Source.End <= offset));
+    Assert.Single(viewport.Rows, row => row.Entry.Entry == entry);
+    int end = viewport.Blocks[^1].Markdown!.Source.End;
+    Assert.InRange(end, offset + 1, text.Length - 1);
+    Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"1:0:{run.ExecutionId:N}:{message:N}:{(int)entry.Kind}:{end}"),
+        TranscriptWatchTarget.FormatCursor(viewport.After));
   }
 
   [Fact]
@@ -80,16 +86,15 @@ public sealed class TranscriptCoverageTests {
     turn.Settle(store);
     var entry = store.Positions.LocateFraction(session, 0, 0.5).Entries
         .Where(row => row.Position.Entry.Kind == TranscriptEntryKind.Tool).Skip(8).First().Position.Entry;
-    await using var projection = store.OpenTranscriptProjection();
-    var reader = new TranscriptViewportReader(store, projection);
+    await using var projection = TranscriptProjectionReader.Open(store);
     var folds = new TranscriptFoldOptions(new HashSet<Guid> { turn.Run.ExecutionId });
-    var result = await reader.ReadFoldedAsync(session, 0, new("anchor", entry, 0), folds,
-        12, retry: false, CancellationToken.None, beforeBlocks: 5);
-    var viewport = Assert.IsType<TranscriptViewport>(result.Viewport);
+    var result = await projection.ReadWindowAsync(session, 0, new(TranscriptProjectionTargetKind.Anchor, new(entry, 0)),
+        folds, 12, CancellationToken.None, beforeBlocks: 5);
+    var viewport = Assert.IsType<TranscriptWindowResult.Ready>(result).Window;
     Assert.Equal(entry, viewport.Anchor!.Entry);
     Assert.Equal(0, viewport.Anchor.Utf8Offset);
-    Assert.Equal(12, viewport.Window.Blocks.Count);
-    var anchorRow = viewport.Window.Rows.Single(row => row.Entry.Entry == entry);
-    Assert.Equal(5, viewport.Window.Blocks.TakeWhile(block => block.EntryOrder != anchorRow.EntryOrder).Count());
+    Assert.Equal(12, viewport.Blocks.Count);
+    var anchorRow = viewport.Rows.Single(row => row.Entry.Entry == entry);
+    Assert.Equal(5, viewport.Blocks.TakeWhile(block => block.EntryOrder != anchorRow.EntryOrder).Count());
   }
 }

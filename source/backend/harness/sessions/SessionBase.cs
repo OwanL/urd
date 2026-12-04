@@ -12,7 +12,7 @@ using Urd.Core.Usage;
 
 namespace Urd.Core.Sessions;
 
-// Owns session identity, admission and execution lifetime. Collaborators share its session lock;
+// Owns session identity and admission. Collaborators share its session lock;
 // transcript source assembly, LLM work and cleanup joins run outside it.
 public abstract partial class SessionBase {
   private readonly UrdStore store;
@@ -23,7 +23,7 @@ public abstract partial class SessionBase {
   private readonly ManualCompaction manualCompaction;
   private readonly MessageEditing messageEditing;
   private readonly IChatProcesses? processes;
-  private readonly ActiveExecution activeExecution;
+  private readonly SessionExecutionController executionController;
   private readonly AsyncLock sessionLock = new();
   private readonly SessionNotifications notifications;
   private readonly SessionStatus status;
@@ -58,9 +58,9 @@ public abstract partial class SessionBase {
     inputs = new SessionInputs(this, store, sessionLock);
     manualCompaction = new ManualCompaction(this, store, sessionLock);
     Questions = new QuestionDelivery(this, store, sessionLock, manager?.Questions);
-    activeExecution = new ActiveExecution(this, store, sessionLock, createChatClient,
+    executionController = new SessionExecutionController(this, store, sessionLock, createChatClient,
         tools ?? new ToolCatalog([]), pending ?? new PendingToolCalls(), subagents);
-    messageEditing = new MessageEditing(this, store, sessionLock, activeExecution);
+    messageEditing = new MessageEditing(this, store, sessionLock, executionController);
     this.processes = processes;
   }
 
@@ -174,7 +174,7 @@ public abstract partial class SessionBase {
   }
 
   // Caller holds the session lock.
-  internal SessionExecutionDriver? CurrentExecution => activeExecution.Current;
+  internal SessionExecutionDriver? CurrentExecution => executionController.Current;
 
   // A cold pause or a faulted, fully drained driver is not live work.
   internal SessionExecutionDriver? ReadActivityExecution() =>
@@ -329,7 +329,7 @@ public abstract partial class SessionBase {
     Task? pendingEdit;
     using (await sessionLock.AcquireAsync())
       pendingEdit = messageEditing.PendingEdit;
-    await Task.WhenAll(activeExecution.StopAndDrainAsync(), MessageEditing.JoinPendingEditAsync(pendingEdit));
+    await Task.WhenAll(executionController.StopAndDrainAsync(), MessageEditing.JoinPendingEditAsync(pendingEdit));
   }
 
   public Task<StopReceipt> RequestStopAsync(Guid executionId, StopAction? expectedAction = null) {
@@ -346,7 +346,7 @@ public abstract partial class SessionBase {
     return StopTree(executionId, [this], expectedAction);
   }
   internal Task<SessionExecutionResult> WaitForExecutionFinishAsync(Guid executionId, CancellationToken cancellation = default) =>
-      activeExecution.WaitForFinishAsync(executionId, cancellation);
+      executionController.WaitForFinishAsync(executionId, cancellation);
 
   // Caller holds the session lock. Results may finish during Stop, but no new work may start.
   internal bool CanRecordExecution(Guid executionId, bool allowStopping = false) =>
@@ -375,7 +375,7 @@ public abstract partial class SessionBase {
   internal TaskCompletionSource StartExecutionAfterUnlock(Guid executionId, LlmSelection selection,
       ManualCompactionRequest? compaction = null, ClaimedLlmRequest? firstRequest = null, string? compactionSkipReason = null,
       bool recovering = false) =>
-      activeExecution.Register(executionId, selection, compaction, firstRequest, compactionSkipReason, recovering);
+      executionController.Register(executionId, selection, compaction, firstRequest, compactionSkipReason, recovering);
 
   // Caller holds the session lock. Save before releasing resources or publishing settlement.
   internal (SessionExecutionResult Saved, QueuedInputStart? Next) SaveSettlement(Guid executionId,
@@ -389,7 +389,7 @@ public abstract partial class SessionBase {
       QueuedInputStart? next, out bool notifyCompletion) {
     Questions.FinishExecution(failedConversation: saved.Outcome == ExecutionOutcome.Failed && !execution.IsManualCompaction);
     execution.Release();
-    activeExecution.Clear();
+    executionController.Clear();
     notifications.ClearToolDrafts();
     status.Settled(saved);
     if (pauses.Length != 0)
@@ -414,7 +414,7 @@ public abstract partial class SessionBase {
   internal void NotifyCompletion() => manager?.NotifyAttention(AttentionKind.Completion);
   internal void NotifyDiscovery() => manager?.NotifyPrimaryPromoted(Id);
 
-  private bool IsCurrentExecution(Guid executionId) => activeExecution.IsCurrent(executionId);
+  private bool IsCurrentExecution(Guid executionId) => executionController.IsCurrent(executionId);
 
   internal async Task<T> ReadUnderLockAsync<T>(Func<T> read, CancellationToken cancellation = default) {
     using var _ = await sessionLock.AcquireAsync(cancellation);

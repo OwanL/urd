@@ -61,6 +61,10 @@ internal sealed class SessionToolExecution {
       IReadOnlyList<AIFunctionDeclaration> offeredDefinitions, ContextStamp? contextStamp) {
     var foregroundTasks = new List<Task>(calls.Count);
     var failures = new List<Exception>();
+    HarnessToolContext CreateHarnessContext(string callId, bool background) =>
+        recorder.CreateHarnessToolContext(callId, background) with {
+          SetWaitingForUser = timing is null ? null : waiting => timing.SetUserWait(requestId, callId, waiting)
+        };
     try {
       foreach (LlmToolCall call in calls) {
         if (IsStopping)
@@ -76,7 +80,7 @@ internal sealed class SessionToolExecution {
         // admit to their shared path queue synchronously, preserving emitted order without Task.Run.
         RunTool run = (activity, reportProgress) => ToolInvoker.InvokeAsync(requestId, call, tools,
             offeredDefinitions, session.WorkingDirectory, supportsImages, runInBackground, recorder.IsInterrupted,
-            activity.Token, contextStamp, recorder.CreateHarnessToolContext, reportProgress, activity);
+            activity.Token, contextStamp, CreateHarnessContext, reportProgress, activity);
         if (runInBackground)
           StartBackgroundTool(requestId, call, canCancel: true, run);
         else

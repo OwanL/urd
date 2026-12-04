@@ -103,8 +103,10 @@ Stop addresses one execution. A request acknowledgement is saved intent, not com
 Wrong or stale IDs cannot stop later work. On an active, unpaused primary, Stop saves an interrupt
 checkpoint and cancels and joins the whole work tree: provider calls, tools, title/pruning and
 bounded descendants. Fresh Send and Continue wait for the drain (they are refused, not queued);
-repeating Stop during the drain acknowledges the same intent. If the tree is already paused, Stop
-ends it and retires queued input without changing the original receipts. A cold paused tree can
+repeating Stop during the drain acknowledges the same intent. Interruption fences new tool starts.
+A running `ask_user` also cannot publish a question after that fence, even if cancellation has
+not reached the call yet. If the tree is already paused, Stop ends it and retires queued input
+without changing the original receipts. A cold paused tree can
 be cancelled without starting a driver; other unowned unresolved work is unavailable, not
 fictitiously settled. Child registration and assignment start are fenced against the entire live
 owning lineage. Failed intent persistence still triggers local cancellation but not a durable

@@ -1,11 +1,10 @@
-using Urd.Core.Execution;
 using Urd.Core.Tools;
 
 namespace Urd.Core.Sessions;
 
 public sealed partial class PrimarySession {
   // The session lock owns publication and read/answer admission. Each waiter belongs to its invoking execution.
-  private readonly Dictionary<Guid, (PendingUserQuestion Question, UserQuestionReply Reply)> userQuestions = new();
+  private readonly Dictionary<Guid, (PendingUserQuestion Question, TaskCompletionSource<string> Reply)> userQuestions = new();
 
   protected override bool HasPendingUserQuestion => userQuestions.Count != 0;
 
@@ -19,7 +18,7 @@ public sealed partial class PrimarySession {
   public Task<bool> AnswerUserQuestionAsync(Guid questionId, string answer, CancellationToken cancellation = default) {
     AskUserTool.ReadRequiredText(answer, "Answer");
     return ReadUnderLockAsync(() => {
-      if (!userQuestions.TryGetValue(questionId, out var pending) || !pending.Reply.TryAnswer(answer))
+      if (!userQuestions.TryGetValue(questionId, out var pending) || !pending.Reply.TrySetResult(answer))
         return false;
 
       RemoveUserQuestion(questionId);
@@ -30,14 +29,16 @@ public sealed partial class PrimarySession {
   internal async Task<string> AskUserAsync(string question, string? context, IReadOnlyList<string> answers,
       bool background, CancellationToken cancellation, Action? onPending = null, HarnessToolContext? caller = null) {
     var pending = new PendingUserQuestion(Guid.NewGuid(), Id, question, context, answers, SourceTitle: null, Background: background);
-    var reply = new UserQuestionReply();
-    using var subscribed = cancellation.Register(() => reply.Cancel(cancellation));
+    var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+    using var subscribed = cancellation.Register(() => reply.TrySetCanceled(cancellation));
     await ReadUnderLockAsync(() => {
       cancellation.ThrowIfCancellationRequested();
+      // Stop fences the execution under this lock before the call's cancellation token is signalled.
+      if (caller is not null && !CanRecordExecution(caller.ExecutionId))
+        throw new OperationCanceledException(cancellation);
+
       userQuestions.Add(pending.Id, (pending, reply));
-      if (caller is not null && CurrentExecution is { WorkingTime: SessionWorkingTimer timing } execution
-          && execution.ExecutionId == caller.ExecutionId)
-        reply.Publish(waiting => timing.SetUserWait(caller.RequestId, caller.CallId, waiting));
+      caller?.SetWaitingForUser?.Invoke(true);
       PublishChange(questionsChanged: true);
       return true;
     }, cancellation);

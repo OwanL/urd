@@ -10,8 +10,6 @@ interface BrowserWindowProps {
   open: boolean;
   pages: readonly BrowserPage[];
   selected: BrowserPage | undefined;
-  showingBitwarden: boolean;
-  bitwardenControl: ComponentChildren;
   savedLoginControl: ComponentChildren;
   onSelect(id: string): void;
   onMinimize(): void;
@@ -26,8 +24,6 @@ export function BrowserWindow({
   open,
   pages,
   selected,
-  showingBitwarden,
-  bitwardenControl,
   savedLoginControl,
   onSelect,
   onMinimize,
@@ -49,11 +45,10 @@ export function BrowserWindow({
   useLayoutEffect(() => {
     if (!open) return;
     const surface = panel.current?.querySelector<HTMLElement>(".browser-page-surface");
-    const bitwarden = panel.current?.querySelector<HTMLElement>(".browser-bitwarden-control");
-    (surface ?? bitwarden)?.focus({ preventScroll: true });
+    surface?.focus({ preventScroll: true });
   }, [open, panel]);
   if (!open) return null;
-  const showTabs = pages.length > 1 || (!!bitwardenControl && pages.length > 0);
+  const showTabs = pages.length > 1;
   const docked = mode !== "floating" && mode !== "maximized";
 
   const moveTabFocus = (event: KeyboardEvent) => {
@@ -112,7 +107,7 @@ export function BrowserWindow({
                     role="tab"
                     id={`${id}-${page.id}`}
                     aria-controls={`${id}-page`}
-                    aria-selected={!showingBitwarden && page.id === selected?.id}
+                    aria-selected={page.id === selected?.id}
                     tabindex={page.id === selected?.id ? 0 : -1}
                     class="browser-viewer-tab"
                     onClick={() => onSelect(page.id)}
@@ -124,7 +119,7 @@ export function BrowserWindow({
             </nav>
           ) : (
             <span class="browser-viewer-title" title={selected?.url}>
-              {selected ? pageTitle(selected) : showingBitwarden ? "Bitwarden" : "Browser"}
+              {selected ? pageTitle(selected) : "Browser"}
             </span>
           )}
           <div class="browser-viewer-grip" aria-hidden="true" />
@@ -134,7 +129,6 @@ export function BrowserWindow({
             </button>
           )}
           {savedLoginControl}
-          {bitwardenControl}
           <BrowserIconButton icon="minimize" label="Minimize viewer" onClick={onMinimize} />
           <BrowserIconButton
             icon={mode === "maximized" ? "restore" : "maximize"}
@@ -145,11 +139,8 @@ export function BrowserWindow({
         <div
           class="browser-viewer-body"
           id={`${id}-page`}
-          role={showingBitwarden ? "region" : showTabs ? "tabpanel" : undefined}
-          aria-label={showingBitwarden ? "Bitwarden" : undefined}
-          aria-labelledby={
-            showTabs && !showingBitwarden && selected ? `${id}-${selected.id}` : undefined
-          }
+          role={showTabs ? "tabpanel" : undefined}
+          aria-labelledby={showTabs && selected ? `${id}-${selected.id}` : undefined}
         >
           {children}
         </div>

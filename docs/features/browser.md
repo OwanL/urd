@@ -121,27 +121,6 @@ with the current Windows account on this computer, outside the portable folder. 
 calls for it. The action fills without submitting or returning credentials. Once filled, the
 page can read the values, just as if they had been typed.
 
-## Bitwarden
-
-Bitwarden is off unless enabled in **Settings → General → Bitwarden** on the local Urd address.
-Existing installations must opt in again; the extension and vault data are kept. Restart Urd
-after enabling it. Urd downloads and checksum-verifies a pinned Bitwarden extension
-from its official GitHub release. If installation fails, Urd starts without the extension and
-retries on the next startup while enabled. The extension does not auto-update. The browser
-stays headless. Autofill requires a Bitwarden account. While the chat has browser tabs, use
-**Open Bitwarden** in the browser viewer to sign in or unlock. Bitwarden owns its vault and
-save prompts; to select a saved login on a site, use Bitwarden's inline suggestions. If the
-inline menu is off, enable it in Bitwarden's autofill settings. Disabling the extension takes
-effect on restart and does not delete its profile data. Device approval is a sign-in option,
-not an unlock method for a locked vault.
-
-The vault tab is available only through the local viewer. It doesn't appear in agent page
-listings or consume an agent page slot. This is not a security boundary: Bitwarden runs in
-Urd's shared Chromium profile; agents with shell access are not isolated from that profile.
-Urd relays viewer input and frames but doesn't save vault credentials separately. Once a
-password is autofilled into a site, page scripts and agent browser tools can read it. Stop
-any agent you don't want observing a sensitive handoff.
-
 ## Agent tool
 
 One `browser` tool. Navigation, a new document and `snapshot` without a ref return the full page

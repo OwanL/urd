@@ -21,7 +21,7 @@ internal sealed class BrowserLoginFill(IBrowserLoginStore store) : IBrowserLogin
     }
   }
 
-  // Never echo a browser or vault exception: it may contain values observed on the page.
+  // Never echo a browser or credential store exception: it may contain sensitive values.
   internal static bool IsUnavailable(Exception error) =>
       error is PlaywrightException or TimeoutException or Win32Exception or InvalidDataException or ArgumentException;
 }

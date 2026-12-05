@@ -3,11 +3,9 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hook
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { pageTitle, readBrowserPages, type BrowserPage } from "./BrowserPage.ts";
 import { BrowserIcon } from "./BrowserIcon.tsx";
-import { BrowserIconButton } from "./BrowserIconButton.tsx";
 import { BrowserPageView } from "./BrowserPageView.tsx";
 import { BrowserWindow } from "./BrowserWindow.tsx";
 import { SavedLogin } from "./SavedLogin.tsx";
-import { useBitwardenPage } from "./useBitwardenPage.ts";
 import "./browser-viewer.css";
 
 interface BrowserViewerProps {
@@ -33,7 +31,6 @@ export function BrowserViewer({
 }: BrowserViewerProps) {
   const [pages, setPages] = useState<readonly BrowserPage[]>([]);
   const [savedLoginsAvailable, setSavedLoginsAvailable] = useState(false);
-  const [bitwardenAvailable, setBitwardenAvailable] = useState(false);
   const [readFailure, setReadFailure] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [fromQuestion, setFromQuestion] = useState(false);
@@ -44,11 +41,6 @@ export function BrowserViewer({
   const panelId = useId();
   const hasPages = pages.length > 0;
   const viewerOpen = active && open && hasPages;
-  const {
-    state: bitwarden,
-    close: closeBitwarden,
-    toggle: toggleBitwarden,
-  } = useBitwardenPage(sessionId, viewerOpen && bitwardenAvailable);
 
   useEffect(() => {
     if (!active) return;
@@ -63,7 +55,6 @@ export function BrowserViewer({
           for (const id of dismissed) if (!livePrompts.has(id)) dismissed.delete(id);
         }
         setPages(nextPages);
-        setBitwardenAvailable(result.bitwarden === true);
         setSavedLoginsAvailable(result.savedLogins === true);
         onOwnersChange([
           ...new Set(nextPages.filter((page) => page.active).map((page) => page.ownerId)),
@@ -88,11 +79,10 @@ export function BrowserViewer({
     const page = pages.find((item) => item.ownerId === openRequest.ownerId && item.active);
     if (!page) return;
     handledRequest.current = openRequest.sequence;
-    closeBitwarden();
     setSelectedPageId(page.id);
     setFromQuestion(true);
     setOpen(true);
-  }, [openRequest, pages, active, closeBitwarden]);
+  }, [openRequest, pages, active]);
 
   useLayoutEffect(() => {
     if (open || !returnFocus.current) return;
@@ -105,8 +95,6 @@ export function BrowserViewer({
     setOpen(false);
   };
   const selected = pages.find((page) => page.id === selectedPageId) ?? pages[0];
-  const showingBitwarden = bitwarden?.kind === "open";
-  const displayed = showingBitwarden ? bitwarden.page : selected;
   let origin: string | null = null;
   try {
     const url = new URL(selected?.url ?? "");
@@ -127,12 +115,6 @@ export function BrowserViewer({
       // Ignore invalid prompt origins.
     }
   }
-  const bitwardenNotice =
-    bitwarden?.kind === "opening"
-      ? "Opening Bitwarden…"
-      : bitwarden?.kind === "failed"
-        ? bitwarden.message
-        : null;
   const launcher = active && hasPages && (
     <Tooltip
       content={
@@ -182,13 +164,8 @@ export function BrowserViewer({
         open={viewerOpen}
         pages={pages}
         selected={selected}
-        showingBitwarden={showingBitwarden}
         savedLoginControl={
-          viewerOpen &&
-          savedLoginsAvailable &&
-          !showingBitwarden &&
-          selected &&
-          (origin || validPrompt) ? (
+          viewerOpen && savedLoginsAvailable && selected && (origin || validPrompt) ? (
             <SavedLogin
               key={JSON.stringify([sessionId, selected.id])}
               sessionId={sessionId}
@@ -199,28 +176,7 @@ export function BrowserViewer({
             />
           ) : undefined
         }
-        bitwardenControl={
-          bitwardenAvailable ? (
-            <BrowserIconButton
-              icon="key"
-              label={
-                showingBitwarden
-                  ? "Close Bitwarden"
-                  : bitwarden?.kind === "opening"
-                    ? "Cancel opening Bitwarden"
-                    : "Open Bitwarden"
-              }
-              aria-expanded={showingBitwarden}
-              aria-controls={`${panelId}-page`}
-              class="browser-bitwarden-control"
-              onClick={toggleBitwarden}
-            />
-          ) : undefined
-        }
-        onSelect={(id) => {
-          closeBitwarden();
-          setSelectedPageId(id);
-        }}
+        onSelect={setSelectedPageId}
         onMinimize={() => minimize()}
         onQuestion={
           fromQuestion && onReturnToQuestion ? () => minimize(onReturnToQuestion) : undefined
@@ -231,16 +187,11 @@ export function BrowserViewer({
             {readFailure}
           </p>
         )}
-        {bitwardenNotice && (
-          <p class="browser-viewer-notice" role="status">
-            {bitwardenNotice}
-          </p>
-        )}
-        {displayed && (
+        {selected && (
           <BrowserPageView
-            key={displayed.id}
+            key={selected.id}
             sessionId={sessionId}
-            page={displayed}
+            page={selected}
             enabled={active}
           />
         )}

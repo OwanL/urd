@@ -28,7 +28,6 @@ export function pageTitle(page: BrowserPage): string {
 
 interface BrowserPages {
   pages: readonly BrowserPage[];
-  bitwarden: boolean;
   savedLogins?: boolean;
 }
 

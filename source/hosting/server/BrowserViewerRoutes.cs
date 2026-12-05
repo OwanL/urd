@@ -15,10 +15,6 @@ internal static class BrowserViewerRoutes {
     app.MapBrowserLogins(sessions, origin, logins, loginPrompts);
     app.MapGet("/api/sessions/{primaryId:guid}/browser", (HttpContext http, Guid primaryId) =>
         ListAsync(http, sessions, primaryId, origin?.Invoke(), loginPrompts));
-    app.MapPost("/api/sessions/{primaryId:guid}/browser/bitwarden", (HttpContext http, Guid primaryId) =>
-        OpenBitwardenAsync(http, sessions, primaryId, origin?.Invoke()));
-    app.MapDelete("/api/sessions/{primaryId:guid}/browser/bitwarden/{pageId:guid}", (HttpContext http, Guid primaryId, Guid pageId) =>
-        CloseBitwardenAsync(http, sessions, primaryId, pageId, origin?.Invoke()));
     app.MapGet("/browser-view/{primaryId:guid}/{pageId:guid}", (HttpContext http, Guid primaryId, Guid pageId) =>
         ViewAsync(http, sessions, primaryId, pageId, origin?.Invoke(), loginPrompts));
   }
@@ -30,10 +26,9 @@ internal static class BrowserViewerRoutes {
       return Results.NotFound();
     BrowserHost? host = sessions.BrowserHost;
     bool local = LanHostingRoutes.IsLocal(http, origin);
-    bool bitwarden = local && host?.BitwardenEnabled == true;
     bool savedLogins = local && host is not null && loginPrompts is not null;
     if (host is null)
-      return Results.Ok(new { pages = Array.Empty<BrowserPageDto>(), bitwarden, savedLogins });
+      return Results.Ok(new { pages = Array.Empty<BrowserPageDto>(), savedLogins });
 
     var pages = owners.SelectMany(owner => {
       Guid? selected = host.Pages.Selected(owner)?.Id;
@@ -41,41 +36,7 @@ internal static class BrowserViewerRoutes {
     }).ToArray();
     BrowserPageDto?[] details = await Task.WhenAll(pages.Select(item =>
         DescribeAsync(host, item.Page, item.Active, local ? loginPrompts : null, http.RequestAborted)));
-    return Results.Ok(new { pages = details.OfType<BrowserPageDto>().ToArray(), bitwarden, savedLogins });
-  }
-
-  private static async Task<IResult> OpenBitwardenAsync(HttpContext http, SessionManager sessions, Guid primaryId, Uri? origin) {
-    if (!LanHostingRoutes.IsLocal(http, origin))
-      return Results.StatusCode(StatusCodes.Status403Forbidden);
-    BrowserHost? host = sessions.BrowserHost;
-    if (host?.BitwardenEnabled != true || !await sessions.CanOpenBrowserVaultAsync(primaryId, http.RequestAborted))
-      return Results.NotFound();
-    // A dispatched open outlives its HTTP request so it can always reconcile with session closure.
-    BrowserPage<IPage> page = await host.OpenBitwardenAsync(primaryId, CancellationToken.None);
-    bool admissible;
-    try {
-      admissible = await sessions.CanOpenBrowserVaultAsync(primaryId, CancellationToken.None);
-    } catch {
-      await host.CloseBitwardenAsync(primaryId, page.Id);
-      throw;
-    }
-    if (!admissible) {
-      await host.CloseBitwardenAsync(primaryId, page.Id);
-      return Results.NotFound();
-    }
-    return host.GetBitwarden(primaryId, page.Id) is null
-        ? Results.NotFound()
-        : Results.Ok(new BrowserPageDto(page.Id, primaryId, "Bitwarden", "", false));
-  }
-
-  private static async Task<IResult> CloseBitwardenAsync(HttpContext http, SessionManager sessions, Guid primaryId, Guid pageId, Uri? origin) {
-    if (!LanHostingRoutes.IsLocal(http, origin))
-      return Results.StatusCode(StatusCodes.Status403Forbidden);
-    BrowserHost? host = sessions.BrowserHost;
-    if (host is null || await sessions.BrowserViewerOwnersAsync(primaryId, http.RequestAborted) is null ||
-        !await host.CloseBitwardenAsync(primaryId, pageId))
-      return Results.NotFound();
-    return Results.NoContent();
+    return Results.Ok(new { pages = details.OfType<BrowserPageDto>().ToArray(), savedLogins });
   }
 
   private static async Task<BrowserPageDto?> DescribeAsync(BrowserHost host, BrowserPage<IPage> page, bool active,
@@ -107,17 +68,13 @@ internal static class BrowserViewerRoutes {
     BrowserHost? host = sessions.BrowserHost;
     BrowserPage<IPage>? page = host is null || owners is null ? null : owners
         .Select(owner => host.Pages.Get(owner, pageId)).FirstOrDefault(candidate => candidate is not null);
-    bool local = LanHostingRoutes.IsLocal(http, origin);
-    bool watchLogins = local && loginPrompts is not null && page is not null;
-    if (page is null && host is not null && owners is not null && local)
-      page = host.GetBitwarden(primaryId, pageId);
     if (page is null) {
       http.Response.StatusCode = StatusCodes.Status404NotFound;
       return;
     }
     using WebSocket socket = await http.WebSockets.AcceptWebSocketAsync();
-    using IDisposable? watching = watchLogins ? await loginPrompts!.WatchAsync(page.Page,
-        () => host!.NotifyChanged(page.OwnerId), http.RequestAborted) : null;
+    using IDisposable? watching = loginPrompts is not null && LanHostingRoutes.IsLocal(http, origin)
+        ? await loginPrompts.WatchAsync(page.Page, () => host!.NotifyChanged(page.OwnerId), http.RequestAborted) : null;
     await BrowserViewerStreams.Shared.RunAsync(host!, page.OwnerId, page, socket, http.RequestAborted);
   }
 

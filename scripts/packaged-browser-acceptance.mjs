@@ -204,8 +204,6 @@ try {
   await Promise.all([mkdir(profile, { recursive: true }), mkdir(work, { recursive: true }), mkdir(path.join(data, 'Urd'), { recursive: true })]);
   await cp(cache, path.join(data, 'Urd', 'browser'), { recursive: true });
   const capturedAt = new Date().toISOString();
-  await mkdir(path.join(profile, 'bitwarden'));
-  await writeFile(path.join(profile, 'bitwarden', 'disabled'), '');
   await writeFile(path.join(profile, 'model-prices.json'), JSON.stringify({ version: 2, capturedAt, rates: [{ model: 'fixture/' + model, source: 'fixture', capturedAt, input: 0, output: 0, cachedInput: 0 }], aliases: [{ scope: '', label: model, model: 'fixture/' + model, isId: true }] }));
   let accepted = false;
   let blockedRequests = 0;

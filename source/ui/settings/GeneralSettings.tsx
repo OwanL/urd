@@ -10,7 +10,6 @@ import { SourceSettings } from "./SourceSettings.tsx";
 import { UiPreferenceCheckbox } from "./UiPreferenceCheckbox.tsx";
 import { WorkingDirectorySetting } from "./WorkingDirectorySetting.tsx";
 import { LanHostingSetting } from "./LanHostingSetting.tsx";
-import { BitwardenSetting } from "./BitwardenSetting.tsx";
 
 interface GeneralSettingsProps {
   state: PreferencesState;
@@ -49,16 +48,7 @@ export function GeneralSettings({
         <DefaultSubagentProviders providers={providers} state={state} />
       </section>
       <SourceSettings active={active} />
-      {location.hostname === "127.0.0.1" && (
-        <section
-          class="general-settings-group host-browser-settings"
-          aria-labelledby={`${id}-host`}
-        >
-          <h3 id={`${id}-host`}>Host &amp; browser</h3>
-          <LanHostingSetting />
-          <BitwardenSetting />
-        </section>
-      )}
+      {location.hostname === "127.0.0.1" && <LanHostingSetting />}
       <UiPreferenceCheckbox state={state} preference="alwaysAnimate" label="Always animate" />
     </section>
   );

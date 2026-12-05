@@ -20,13 +20,10 @@ public sealed class StartingContextBuilderTests {
 
     Assert.Equal(3, primary.Instructions.Count);
     string shared = primary.Instructions[0].Text;
-    Assert.Contains("You are Urd", shared, StringComparison.Ordinal);
-    Assert.Contains("Read the full normative contract", shared, StringComparison.Ordinal);
+    Assert.Equal(SharedAgentGuidance.Text, shared);
     Assert.Equal(shared, subagent.Instructions[0].Text);
 
-    string primaryGuidance = primary.Instructions[1].Text;
-    Assert.Contains("# Default working guidance", primaryGuidance, StringComparison.Ordinal);
-    Assert.Contains("If there’s no useful follow-up, stop at the outcome.", primaryGuidance, StringComparison.Ordinal);
+    Assert.Equal(PrimarySessionGuidance.Text, primary.Instructions[1].Text);
     Assert.StartsWith($"Working directory: {workingDirectory}\n", primary.Instructions[2].Text, StringComparison.Ordinal);
 
     Assert.Equal(3, subagent.Instructions.Count);
@@ -53,14 +50,19 @@ public sealed class StartingContextBuilderTests {
   }
 
   [Fact]
-  public void ImportedGuidanceDoesNotClaimUnavailableToolsOrPieFeatures() {
+  public void GuidanceKeepsAskUserPrimaryOnlyAndOmitsUnsupportedFeatures() {
     var manager = CreateManager();
     foreach (SessionKind kind in new[] { SessionKind.Primary, SessionKind.Subagent }) {
       StartingContext context = manager.Create(
           new(kind, ModelFamily.Other, "C:\\workspace\\urd"), default);
       string text = InstructionText(context);
 
-      foreach (string unsupported in new[] { "ask_user", "session_resources", "session_changes", "request_capability", "invoke_tool", "Pie", "Pi runtime" })
+      if (kind == SessionKind.Primary)
+        Assert.Contains("ask_user", text, StringComparison.Ordinal);
+      else
+        Assert.DoesNotContain("ask_user", text, StringComparison.Ordinal);
+
+      foreach (string unsupported in new[] { "session_resources", "session_changes", "request_capability", "invoke_tool", "Pie", "Pi runtime" })
         Assert.DoesNotContain(unsupported, text, StringComparison.Ordinal);
     }
   }

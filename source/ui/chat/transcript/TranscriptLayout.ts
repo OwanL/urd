@@ -1,4 +1,5 @@
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
+import { sameTarget as sameRequestedTarget } from "../../sessions/transcript/TranscriptBoardCoverage.ts";
 import type {
   TranscriptAnchor,
   TranscriptBlock,
@@ -142,20 +143,7 @@ export function destinationFor(
 }
 
 export function sameTarget(left: TranscriptTarget | null, right: TranscriptTarget | null): boolean {
-  if (left?.kind !== right?.kind) return false;
-  if (!left || !right || left.kind === "tail") return true;
-  if (left.kind === "fraction")
-    return right.kind === "fraction" && left.fraction === right.fraction;
-  if (left.kind === "before" || left.kind === "after")
-    return right.kind === left.kind && left.cursor === right.cursor;
-  return (
-    right.kind === "anchor" &&
-    left.kind === "anchor" &&
-    left.entry.entryId === right.entry.entryId &&
-    left.entry.historyRevision === right.entry.historyRevision &&
-    left.utf8Offset === right.utf8Offset &&
-    left.before === right.before
-  );
+  return left && right ? sameRequestedTarget(left, right) : left === right;
 }
 
 function blockWork(item: TranscriptItem): number {

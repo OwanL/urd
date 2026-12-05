@@ -1,10 +1,11 @@
 using Microsoft.Data.Sqlite;
+using Urd.Core.Sessions;
 
 namespace Urd.Core.Storage;
 
 // The baseline assumes every fold is closed. Open folds are applied separately by readers.
 internal static class TranscriptFoldPositions {
-  internal const string Schema = """
+  internal const string LegacySchema = """
     CREATE TABLE transcript_fold_positions (
         first_entry_ordinal INTEGER PRIMARY KEY REFERENCES transcript_folds(first_entry_ordinal) ON DELETE CASCADE,
         session_id TEXT NOT NULL,
@@ -18,9 +19,7 @@ internal static class TranscriptFoldPositions {
     CREATE INDEX transcript_fold_positions_weight ON transcript_fold_positions(session_id, history_revision, closed_weight);
     """;
 
-  internal static readonly string Backfill = Build("1");
-
-  private static string Build(string scope) => $"""
+  internal const string LegacyBackfill = """
     INSERT INTO transcript_fold_positions (first_entry_ordinal, session_id, history_revision,
         closed_rank, closed_weight, rank_reduction, weight_reduction)
     SELECT first_entry_ordinal, session_id, history_revision,
@@ -34,65 +33,111 @@ internal static class TranscriptFoldPositions {
         FROM transcript_folds f
         LEFT JOIN transcript_positions start ON start.entry_ordinal = f.first_entry_ordinal
         LEFT JOIN transcript_positions answer ON answer.entry_ordinal = f.answer_entry_ordinal
-        WHERE {scope}
     )
     WINDOW fold_order AS (PARTITION BY session_id, history_revision ORDER BY first_entry_ordinal
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING);
+    """;
+
+  internal const string Schema = """
+    CREATE TABLE transcript_fold_positions (
+        first_entry_ordinal INTEGER PRIMARY KEY REFERENCES execution_messages(ordinal) ON DELETE CASCADE,
+        end_entry_ordinal INTEGER NOT NULL REFERENCES execution_messages(ordinal) ON DELETE CASCADE,
+        fold_first_entry_ordinal INTEGER NOT NULL REFERENCES transcript_folds(first_entry_ordinal) ON DELETE CASCADE,
+        session_id TEXT NOT NULL,
+        history_revision INTEGER NOT NULL CHECK (history_revision >= 0),
+        closed_rank INTEGER NOT NULL CHECK (closed_rank >= 0),
+        closed_weight INTEGER NOT NULL CHECK (closed_weight >= 0),
+        rank_reduction INTEGER NOT NULL CHECK (rank_reduction >= 0),
+        weight_reduction INTEGER NOT NULL CHECK (weight_reduction >= 0),
+        CHECK (fold_first_entry_ordinal <= first_entry_ordinal AND first_entry_ordinal < end_entry_ordinal)
+    ) STRICT;
+    CREATE INDEX transcript_fold_positions_rank ON transcript_fold_positions(session_id, history_revision, closed_rank);
+    CREATE INDEX transcript_fold_positions_weight ON transcript_fold_positions(session_id, history_revision, closed_weight);
+    CREATE INDEX transcript_fold_positions_history_order
+        ON transcript_fold_positions(session_id, history_revision, first_entry_ordinal);
+    CREATE INDEX transcript_fold_positions_group ON transcript_fold_positions(fold_first_entry_ordinal);
+    """;
+
+  internal static readonly string Backfill = Build("1");
+  private static readonly string Append = Build("f.session_id = $session AND f.run_id = $run", append: true);
+  private static readonly string BySession = Build("f.session_id = $session");
+
+  private const string Predecessor = """
+    SELECT raw.rank - p.closed_rank + p.rank_reduction AS rank,
+        raw.prefix_weight - p.closed_weight + p.weight_reduction AS weight
+    FROM selected f CROSS JOIN transcript_fold_positions p
+    CROSS JOIN transcript_positions raw ON raw.entry_ordinal = p.first_entry_ordinal
+    WHERE p.session_id = f.session_id AND p.history_revision = f.history_revision
+        AND p.first_entry_ordinal < f.first_entry_ordinal
+    ORDER BY p.first_entry_ordinal DESC LIMIT 1
+    """;
+
+  // Visible rows separate disjoint spans. Only the first span reserves a disclosure in the closed layout.
+  private static string Build(string scope, bool append = false) => $"""
+    WITH selected AS (
+        SELECT f.* FROM transcript_folds f WHERE {scope}
+    ), activity AS (
+        SELECT f.first_entry_ordinal AS fold_first, f.session_id, f.history_revision, m.ordinal,
+            CASE WHEN m.ordinal < f.answer_entry_ordinal AND m.run_id = f.run_id
+                AND m.role IN ({(int)TranscriptEntryKind.Text}, {(int)TranscriptEntryKind.Tool},
+                    {(int)TranscriptEntryKind.ToolCompletion}) THEN 0 ELSE 1 END AS visible
+        FROM selected f CROSS JOIN execution_messages m ON m.session_id = f.session_id
+            AND m.history_revision = f.history_revision AND m.ordinal BETWEEN f.first_entry_ordinal AND f.answer_entry_ordinal
+    ), edges AS (
+        SELECT *, lag(visible, 1, 1) OVER ordered AS previous_visible,
+            min(CASE WHEN visible = 1 THEN ordinal END) OVER tail AS span_end
+        FROM activity
+        WINDOW ordered AS (PARTITION BY fold_first ORDER BY ordinal),
+            tail AS (ordered ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
+    ), spans AS (
+        SELECT e.*, start.rank AS raw_rank, start.prefix_weight AS raw_weight,
+            finish.rank - start.rank - (e.ordinal = e.fold_first) AS rank_reduction,
+            finish.prefix_weight - start.prefix_weight -
+                CASE WHEN e.ordinal = e.fold_first THEN {TranscriptFoldIndex.HeaderWeight} ELSE 0 END AS weight_reduction
+        FROM edges e
+        LEFT JOIN transcript_positions start ON start.entry_ordinal = e.ordinal
+        LEFT JOIN transcript_positions finish ON finish.entry_ordinal = e.span_end
+        WHERE e.visible = 0 AND e.previous_visible = 1
+    ), prior AS ({(append ? Predecessor : "SELECT 0 AS rank, 0 AS weight")})
+    INSERT INTO transcript_fold_positions (first_entry_ordinal, end_entry_ordinal, fold_first_entry_ordinal,
+        session_id, history_revision, closed_rank, closed_weight, rank_reduction, weight_reduction)
+    SELECT ordinal, span_end, fold_first, session_id, history_revision,
+        raw_rank - coalesce((SELECT rank FROM prior), 0) - coalesce(sum(rank_reduction) OVER span_order, 0),
+        raw_weight - coalesce((SELECT weight FROM prior), 0) - coalesce(sum(weight_reduction) OVER span_order, 0),
+        rank_reduction, weight_reduction
+    FROM spans
+    WINDOW span_order AS (PARTITION BY session_id, history_revision ORDER BY ordinal
         ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING);
     """;
 
   internal static void Rebuild(Database database, SqliteTransaction transaction, Guid sessionId) {
     database.Execute(transaction, "DELETE FROM transcript_fold_positions WHERE session_id = $session;",
         ("$session", sessionId));
-    database.Execute(transaction, Build("f.session_id = $session"), ("$session", sessionId));
+    database.Execute(transaction, BySession, ("$session", sessionId));
   }
 
   internal static void RebuildAffected(Database database, SqliteTransaction transaction, Guid sessionId,
       long revision, long firstChangedOrdinal) {
-    // Folds are disjoint and ordered by their bounds. If the last surviving fold ends before
-    // the rebuilt raw suffix, every surviving baseline coordinate is still valid.
     bool affected = database.Scalar<bool>(transaction, """
-      SELECT coalesce((SELECT answer_entry_ordinal >= $ordinal FROM transcript_folds
-          WHERE session_id = $session AND history_revision = $revision
-          ORDER BY first_entry_ordinal DESC LIMIT 1), 0);
+      SELECT EXISTS (SELECT 1 FROM transcript_folds
+          WHERE session_id = $session AND history_revision = $revision AND answer_entry_ordinal >= $ordinal);
       """, ("$session", sessionId), ("$revision", revision), ("$ordinal", firstChangedOrdinal));
     if (affected)
       Rebuild(database, transaction, sessionId);
   }
 
   internal static void Record(Database database, SqliteTransaction transaction, Guid sessionId, Guid runId) {
-    // In normal settlement the new fold is last. A late settlement can insert in the middle;
-    // rebuild that session instead of leaving subsequent baseline coordinates stale.
+    // Normally this run's spans append to the baseline. An insertion before any indexed
+    // span changes the successor coordinates, so rebuild only this session in that case.
     bool hasSuccessor = database.Scalar<bool>(transaction, """
-      SELECT EXISTS (SELECT 1 FROM transcript_folds f JOIN transcript_folds later
+      SELECT EXISTS (SELECT 1 FROM transcript_folds f JOIN transcript_fold_positions later
           ON later.session_id = f.session_id AND later.history_revision = f.history_revision
           AND later.first_entry_ordinal > f.first_entry_ordinal
           WHERE f.session_id = $session AND f.run_id = $run);
       """, ("$session", sessionId), ("$run", runId));
-    if (hasSuccessor) {
+    if (hasSuccessor)
       Rebuild(database, transaction, sessionId);
-      return;
-    }
-
-    database.Execute(transaction, """
-      INSERT INTO transcript_fold_positions (first_entry_ordinal, session_id, history_revision,
-          closed_rank, closed_weight, rank_reduction, weight_reduction)
-      SELECT f.first_entry_ordinal, f.session_id, f.history_revision,
-          start.rank - CASE WHEN earlier.first_entry_ordinal IS NULL THEN 0
-              ELSE previous_start.rank - previous.closed_rank + previous.rank_reduction END,
-          start.prefix_weight - CASE WHEN earlier.first_entry_ordinal IS NULL THEN 0
-              ELSE previous_start.prefix_weight - previous.closed_weight + previous.weight_reduction END,
-          answer.rank - start.rank - 1, answer.prefix_weight - start.prefix_weight - 256
-      FROM transcript_folds f
-      LEFT JOIN transcript_positions start ON start.entry_ordinal = f.first_entry_ordinal
-      LEFT JOIN transcript_positions answer ON answer.entry_ordinal = f.answer_entry_ordinal
-      LEFT JOIN transcript_folds earlier ON earlier.first_entry_ordinal = (
-          SELECT candidate.first_entry_ordinal FROM transcript_folds candidate
-          WHERE candidate.session_id = f.session_id AND candidate.history_revision = f.history_revision
-              AND candidate.first_entry_ordinal < f.first_entry_ordinal
-          ORDER BY candidate.first_entry_ordinal DESC LIMIT 1)
-      LEFT JOIN transcript_fold_positions previous ON previous.first_entry_ordinal = earlier.first_entry_ordinal
-      LEFT JOIN transcript_positions previous_start ON previous_start.entry_ordinal = earlier.first_entry_ordinal
-      WHERE f.session_id = $session AND f.run_id = $run;
-      """, ("$session", sessionId), ("$run", runId));
+    else
+      database.Execute(transaction, Append, ("$session", sessionId), ("$run", runId));
   }
 }

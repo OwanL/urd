@@ -4,8 +4,8 @@ using Urd.Core.Sessions;
 
 namespace Urd.Core.Storage;
 
-// A fold is the contiguous tool-work suffix before the first visible text of the final request.
-// Store only stable entry identities; position weights and ranks are read from the revision's index.
+// One disclosure per run, from the first assistant activity to the final reply.
+// The position index splits this interval around rows that must stay visible.
 internal static class TranscriptFoldStorage {
   internal const string Schema = """
     CREATE TABLE transcript_folds (
@@ -20,7 +20,14 @@ internal static class TranscriptFoldStorage {
     CREATE INDEX transcript_folds_history_order ON transcript_folds(session_id, history_revision, first_entry_ordinal);
     """;
 
-  internal static readonly string Backfill = Insert("1") + """
+  internal const string IndexByAnswer = """
+    DROP INDEX transcript_folds_history_order;
+    CREATE INDEX transcript_folds_history_order ON transcript_folds(session_id, history_revision, answer_entry_ordinal);
+    """;
+
+  internal static readonly string Backfill = Insert("1") + InvalidateLayout;
+
+  private const string InvalidateLayout = """
     UPDATE sessions SET position_version = position_version + 1
     WHERE EXISTS (SELECT 1 FROM transcript_folds f WHERE f.session_id = sessions.session_id
         AND f.history_revision = sessions.history_revision);
@@ -36,7 +43,22 @@ internal static class TranscriptFoldStorage {
     }
   }
 
-  private static string Insert(string scope) => $"""
+  private static string Insert(string scope) => Answers(scope) + $"""
+    , first_activity AS (
+        SELECT a.*, (SELECT m.ordinal FROM execution_messages m
+            WHERE m.run_id = a.run_id AND m.session_id = a.session_id AND m.history_revision = a.history_revision
+                AND m.ordinal < a.answer_ordinal
+                AND m.role IN ({(int)TranscriptEntryKind.Text}, {(int)TranscriptEntryKind.Tool},
+                    {(int)TranscriptEntryKind.ToolCompletion})
+            ORDER BY m.ordinal LIMIT 1) AS first_ordinal
+        FROM answers a
+    )
+    INSERT INTO transcript_folds (session_id, history_revision, run_id, first_entry_ordinal, answer_entry_ordinal)
+    SELECT session_id, history_revision, run_id, first_ordinal, answer_ordinal
+    FROM first_activity WHERE first_ordinal IS NOT NULL;
+    """;
+
+  private static string Answers(string scope, bool requireTools = false) => $"""
     WITH answers AS (
         SELECT r.session_id, r.history_revision, r.run_id, answer.ordinal AS answer_ordinal
         FROM execution_runs r JOIN sessions s ON s.session_id = r.session_id AND s.history_revision = r.history_revision
@@ -49,7 +71,7 @@ internal static class TranscriptFoldStorage {
             AND r.stopping = 0 AND r.queued_after_compaction IS NULL AND r.kind <> {(int)ExecutionRunKind.Compaction}
             AND q.attempt = 2 AND q.outcome = {(int)ExecutionOutcome.Completed} AND q.response_final = 1
             AND answer.end_chunk_index = q.next_chunk_index AND answer.end_chunk_index > answer.first_chunk_index
-            AND EXISTS (SELECT 1 FROM execution_tools t WHERE t.run_id = r.run_id)
+            {(requireTools ? "AND EXISTS (SELECT 1 FROM execution_tools t WHERE t.run_id = r.run_id)" : "")}
             AND NOT EXISTS (SELECT 1 FROM execution_tools t WHERE t.run_id = r.run_id
                 AND (t.outcome IS NULL OR t.result_json IS NULL))
             AND NOT EXISTS (SELECT 1 FROM execution_requests earlier WHERE earlier.run_id = r.run_id
@@ -64,7 +86,11 @@ internal static class TranscriptFoldStorage {
                 AND trim(CAST(bytes.text_utf8 AS TEXT), char(9, 10, 11, 12, 13, 32, 133, 160, 5760,
                     8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202,
                     8232, 8233, 8239, 8287, 12288)) <> '')
-    ), suffixes AS (
+    )
+    """;
+
+  private static readonly string LegacySuffixes = $"""
+    , suffixes AS (
         SELECT a.*, coalesce((SELECT boundary.ordinal FROM execution_messages boundary
             WHERE boundary.session_id = a.session_id AND boundary.history_revision = a.history_revision
                 AND boundary.ordinal < a.answer_ordinal
@@ -87,4 +113,6 @@ internal static class TranscriptFoldStorage {
             AND tool.ordinal > a.boundary_ordinal AND tool.ordinal < a.answer_ordinal
             AND tool.role IN ({(int)TranscriptEntryKind.Tool}, {(int)TranscriptEntryKind.ToolCompletion}));
     """;
+
+  internal static readonly string LegacyBackfill = Answers("1", requireTools: true) + LegacySuffixes + InvalidateLayout;
 }

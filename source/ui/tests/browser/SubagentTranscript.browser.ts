@@ -73,6 +73,7 @@ void test(
     const rootPane = page.locator("#chat-view");
     const rootTranscript = rootPane.locator("[data-transcript]");
     await rootTranscript.getByText(rootMarker, { exact: true }).waitFor({ state: "visible" });
+    await rootTranscript.locator('[data-work-trigger][aria-expanded="false"]').click();
     const openChild = () =>
       page.locator(
         `#chat-view [data-subagent-row][data-tool-call-id="${callId}"] button.subagent-title`,

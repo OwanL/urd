@@ -130,14 +130,12 @@ public sealed class FoldedTranscriptPositionTests {
     using UrdStore store = UrdStore.Open(database.Path);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
 
-    Check(TranscriptFoldIndex.ThroughClosedRankSql,
-        "transcript_fold_positions_rank", "history_revision=? AND closed_rank<?", ("$coordinate", 42L));
+    Check(TranscriptFoldIndex.AtClosedRanksSql,
+        "transcript_fold_positions_rank", "history_revision=? AND closed_rank<?", ("$coordinates", "[42]"));
     Check(TranscriptFoldIndex.ThroughClosedWeightSql,
         "transcript_fold_positions_weight", "history_revision=? AND closed_weight<?", ("$coordinate", 4200L));
-    Check(TranscriptFoldIndex.PageSql,
-        "transcript_fold_positions_rank", "closed_rank>? AND closed_rank<?", ("$after", 42L), ("$last", 102L));
     Check(TranscriptFoldIndex.ThroughRawRankSql,
-        "transcript_folds_history_order", "first_entry_ordinal<?", ("$coordinate", 42L));
+        "transcript_fold_positions_history_order", "first_entry_ordinal<?", ("$coordinate", 42L));
     Check(TranscriptFoldIndex.ThroughRawRankSql,
         "sqlite_autoindex_transcript_positions", "history_revision=? AND rank=?", ("$coordinate", 42L));
     Check(TranscriptFoldIndex.OpenSql,

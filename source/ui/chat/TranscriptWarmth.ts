@@ -1,3 +1,5 @@
+import { visibleTranscriptArea } from "./transcript/TranscriptScrollGeometry.ts";
+
 export const Warmth = {
   outside: -1,
   paused: 0,
@@ -62,6 +64,7 @@ export function adjustTranscriptWarmthScroll(root: HTMLElement, adjustment: numb
 // are measured during scrolling; IntersectionObserver tracks arrivals and departures.
 class TranscriptWarmth {
   private readonly root: HTMLElement;
+  private readonly area: HTMLElement;
   private readonly targets = new Map<Element, Observer>();
   private readonly nearby = new Map<HTMLElement, boolean>();
   private readonly intersection: IntersectionObserver;
@@ -72,6 +75,7 @@ class TranscriptWarmth {
 
   constructor(root: HTMLElement) {
     this.root = root;
+    this.area = visibleTranscriptArea(root);
     this.top = root.scrollTop;
     this.intersection = new IntersectionObserver(
       (entries) => {
@@ -85,7 +89,7 @@ class TranscriptWarmth {
       { root, rootMargin: `${retentionMargin}px 0px` },
     );
     this.resize = new ResizeObserver(this.schedule);
-    this.resize.observe(root);
+    this.resize.observe(this.area);
     root.addEventListener("scroll", this.schedule, { passive: true });
   }
 
@@ -126,17 +130,17 @@ class TranscriptWarmth {
   };
 
   private measure() {
-    const { root, nearby } = this;
+    const { root, area, nearby } = this;
     // Display:none has no geometry and is not evidence of leaving the warm window.
     // Keep the last layout until the scrollport has a box again.
-    if (!root.clientHeight) return;
+    if (!area.clientHeight) return;
     const movement = root.scrollTop - this.top;
     this.top = root.scrollTop;
     if (movement !== 0) this.direction = movement > 0 ? "forward" : "backward";
     if (!nearby.size) return;
     const port = root.getBoundingClientRect();
     const top = port.top + root.clientTop;
-    const bottom = top + root.clientHeight;
+    const bottom = top + area.clientHeight;
     for (const [target, intersects] of nearby) {
       const rect = target.getBoundingClientRect();
       const distance = Math.max(top - rect.bottom, rect.top - bottom, 0);

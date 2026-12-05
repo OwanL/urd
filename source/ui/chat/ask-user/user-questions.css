@@ -1,9 +1,12 @@
 .user-question-tray {
+  --question-margin: 12px;
+  position: relative;
   flex: none;
   min-height: 0;
   height: 0;
   max-height: min(45%, 24rem);
-  margin-inline: 12px;
+  margin-inline-start: var(--question-margin);
+  margin-inline-end: max(var(--question-margin), var(--transcript-dock-gutter, 0px));
   overflow: auto;
   scrollbar-width: thin;
 }
@@ -173,7 +176,7 @@
 
 @media (max-width: 480px) {
   .user-question-tray {
-    margin-inline: 8px;
+    --question-margin: 8px;
   }
 }
 

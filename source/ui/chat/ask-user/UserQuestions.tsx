@@ -30,6 +30,7 @@ interface UserQuestionsProps {
   notice: string | null;
   browserOwners?: readonly string[];
   panelRef?: RefObject<HTMLElement | null>;
+  trayRef?: RefObject<HTMLDivElement | null>;
   onQuestionAvailability?(available: boolean): void;
   onOpenBrowser?(ownerId: string): void;
 }
@@ -41,6 +42,7 @@ export function UserQuestions({
   notice,
   browserOwners,
   panelRef,
+  trayRef,
   onQuestionAvailability,
   onOpenBrowser,
 }: UserQuestionsProps) {
@@ -146,7 +148,8 @@ export function UserQuestions({
   }
 
   const open = !!(question || readFailed || answerError);
-  const tray = useRef<HTMLDivElement>(null);
+  const internalTray = useRef<HTMLDivElement>(null);
+  const tray = trayRef ?? internalTray;
   useLayoutEffect(() => {
     const host = tray.current!;
     const body = panel.current;
@@ -161,7 +164,7 @@ export function UserQuestions({
     const observer = new ResizeObserver(measure);
     observer.observe(body);
     return () => observer.disconnect();
-  }, [open]);
+  }, [open, tray]);
 
   return (
     <div ref={tray} class="user-question-tray" data-open={open} inert={!open}>

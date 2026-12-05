@@ -1,23 +1,89 @@
-import { render } from "preact";
+import { createRef, render } from "preact";
 import { UserQuestions } from "../../chat/ask-user/UserQuestions.tsx";
+import { TranscriptViewport } from "../../chat/transcript/TranscriptViewport.tsx";
 import { startMotionPreference } from "../../preferences/MotionPreference.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
+import type {
+  TranscriptBlock,
+  TranscriptRow,
+  TranscriptWindow,
+} from "../../sessions/transcript/TranscriptProtocol.ts";
+import "../../base.css";
 
 const root = document.createElement("main");
 document.body.append(root);
 document.head.insertAdjacentHTML(
   "beforeend",
   `<style>
-    * { box-sizing: border-box; }
-    body { margin: 0; font: 14px sans-serif; }
-    main { height: 600px; width: 600px; display: flex; flex-direction: column; }
-    #history { flex: 1 1 0; min-height: 0; overflow: auto; overflow-anchor: none; }
-    #history p { height: 24px; margin: 0; }
+    main { height: 100%; width: min(100%, 760px); display: flex; flex-direction: column; }
+    .transcript-block { min-height: 40px; }
     #composer { flex: none; height: 56px; }
   </style>`,
 );
 
+function history(count: number): TranscriptWindow {
+  const rows: TranscriptRow[] = [];
+  const blocks: TranscriptBlock[] = [];
+  for (let index = 0; index < count; index++) {
+    const id = `row-${index}`;
+    const text = `Message ${index}`;
+    const source = { start: 0, end: text.length };
+    rows.push({
+      entryOrder: index,
+      entry: {
+        entry: { executionId: "run", entryId: id, kind: "text", historyRevision: count },
+        text: null,
+        tool: null,
+        createdAt: null,
+      },
+      toolLabel: null,
+      child: null,
+      fold: null,
+      managedImages: [],
+    });
+    blocks.push({
+      id,
+      entryOrder: index,
+      contentStamp: id,
+      kind: "text",
+      markdown: {
+        id,
+        representationVersion: 1,
+        identity: { entryId: id, messageId: id, entryOrder: index },
+        order: 0,
+        kind: "markdown",
+        source,
+        contentStamp: id,
+        geometry: { textUtf8Bytes: text.length, lineBreaks: 0 },
+        contexts: [{ kind: "paragraph", sourceStart: 0 }],
+        text: [{ context: 1, kind: "text", text, source }],
+        values: [],
+      },
+    });
+  }
+  return {
+    state: {
+      sessionId: "fixture",
+      historyRevision: count,
+      positionVersion: count,
+      entryCount: count,
+      totalWeight: count * 256,
+    },
+    formatterVersion: 1,
+    rows,
+    blocks,
+    hasBefore: false,
+    hasAfter: false,
+    anchor: null,
+    beforeCursor: null,
+    afterCursor: null,
+  };
+}
+
+const questionTray = createRef<HTMLDivElement>();
+const tall = history(26);
+const short = history(1);
 let questions: UserQuestion[] = [];
 let notice = 0;
 const client = {
@@ -28,17 +94,33 @@ const client = {
   },
 } as unknown as SessionClient;
 
-function show(next: UserQuestion[]) {
+function show(next: UserQuestion[], height: "tall" | "short" = "tall") {
   questions = next;
   notice++;
   render(
     <>
-      <div id="history">
-        {Array.from({ length: 100 }, (_, i) => (
-          <p id={`row-${i}`}>Row {i}</p>
-        ))}
-      </div>
-      <UserQuestions client={client} sessionId="fixture" connected notice={String(notice)} />
+      <TranscriptViewport
+        key={height}
+        client={client}
+        sessionId="fixture"
+        window={height === "tall" ? tall : short}
+        active
+        position={undefined}
+        target={{ kind: "tail" }}
+        onPositionChange={() => {}}
+        onSeek={() => {}}
+        onApplied={() => {}}
+        onIncomplete={() => {}}
+        validateViewport={() => true}
+        bottomDock={questionTray}
+      />
+      <UserQuestions
+        client={client}
+        sessionId="fixture"
+        connected
+        notice={String(notice)}
+        trayRef={questionTray}
+      />
       <div id="composer">
         <input aria-label="Composer" />
       </div>

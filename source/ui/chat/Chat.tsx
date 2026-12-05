@@ -210,6 +210,7 @@ export function Chat({
     if (active) onComposerMount?.(sessionId, composerInput.current);
   }, [active, onComposerMount, sessionId]);
   const questionPanel = useRef<HTMLElement>(null);
+  const questionTray = useRef<HTMLDivElement>(null);
   const [hasQuestion, setHasQuestion] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const editTarget = chat.messageEdit?.target ?? null;
@@ -536,6 +537,7 @@ export function Chat({
             responseStatusContext={statusContext}
             emptyState={renderEmptyState()}
             renderPrepass={renderPrepass()}
+            bottomDock={questionTray}
             notice={
               active && (
                 <>
@@ -580,6 +582,7 @@ export function Chat({
           notice={questionCursor}
           browserOwners={browserOwners}
           panelRef={questionPanel}
+          trayRef={questionTray}
           onQuestionAvailability={setHasQuestion}
           onOpenBrowser={(ownerId) =>
             setBrowserRequest((previous) => ({ ownerId, sequence: (previous?.sequence ?? 0) + 1 }))

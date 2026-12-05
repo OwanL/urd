@@ -17,7 +17,11 @@
 }
 /* An open question card shares this corner. Leave room beside it, not above the composer. */
 .chat-pane > .user-question-tray[data-open="true"] {
-  margin-right: 64px;
+  margin-right: max(64px, var(--transcript-dock-gutter, 0px));
+}
+.chat-pane > .message-editor {
+  position: relative;
+  margin-inline-end: var(--transcript-dock-gutter, 0px);
 }
 .browser-launcher {
   position: relative;

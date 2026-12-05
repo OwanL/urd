@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright";
-import { transcriptPort, visibleTranscriptText } from "./TranscriptFrames.ts";
+import { afterPaint, transcriptPort, visibleTranscriptText } from "./TranscriptFrames.ts";
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 
 // Run explicitly with a Release Server containing the built production UI.
@@ -99,12 +99,7 @@ void test(
     // Cross the old mounted edge with ordinary wheel steps, letting each one paint.
     for (let step = 0; step < 3; step++) {
       await page.mouse.wheel(0, -120);
-      await page.evaluate(
-        () =>
-          new Promise<void>((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => done())),
-          ),
-      );
+      await afterPaint(page);
     }
     await page.waitForFunction(
       ({ port, code, first }) => {

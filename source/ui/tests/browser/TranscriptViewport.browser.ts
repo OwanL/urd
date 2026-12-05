@@ -9,6 +9,7 @@ import type {
 import { readTranscript } from "../support/ReadTranscript.ts";
 import { installHeldTranscriptSnapshot } from "./HeldTranscriptSnapshot.ts";
 import {
+  afterPaint,
   assertStableAnchor,
   assertStableRows,
   transcriptPort,
@@ -35,13 +36,6 @@ async function waitForWatch(page: Page, session: string, kind: TranscriptTarget[
     return watch?.session === session && watch.target.kind === kind;
   });
   return transcriptWatch(request)!;
-}
-
-async function afterPaint(page: Page) {
-  await page.evaluate(
-    () =>
-      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
-  );
 }
 
 async function waitForParsedSnapshot(page: Page, requestId: string, parts: number) {

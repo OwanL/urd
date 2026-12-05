@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
 import { useEffect } from "preact/hooks";
+import { visibleTranscriptArea } from "../TranscriptScrollGeometry.ts";
 import type { ActiveTarget } from "./ToolRowInteractionTypes.ts";
 
 export function useToolAnchorVisibility(
@@ -20,7 +21,7 @@ export function useToolAnchorVisibility(
         return;
       }
       if (!root) return;
-      const bounds = root.getBoundingClientRect();
+      const bounds = visibleTranscriptArea(root).getBoundingClientRect();
       const rect = anchor.getBoundingClientRect();
       if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) dismiss(false);
     }

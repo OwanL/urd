@@ -111,19 +111,22 @@
 .transcript-scrollport {
   position: absolute;
   inset: 0;
+  bottom: calc(-1 * var(--transcript-dock-inset, 0px));
   container-type: size;
   scrollbar-gutter: stable;
   overscroll-behavior-y: contain;
 }
 
 .transcript-canvas {
+  /* Reserve the same inset in the canvas and port so the native scroll range is unchanged. */
+  height: calc(var(--transcript-height, 0px) + var(--transcript-dock-inset, 0px));
   min-height: 100%;
 }
 
 .transcript-presentation {
   position: sticky;
   top: 0;
-  height: 100cqh;
+  height: calc(100cqh - var(--transcript-dock-inset, 0px));
   overflow: clip;
 }
 

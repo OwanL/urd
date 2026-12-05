@@ -1,4 +1,4 @@
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, RefObject } from "preact";
 import {
   useCallback,
   useContext,
@@ -21,6 +21,7 @@ import {
 import { followLatest } from "../../sessions/transcript/TranscriptPosition.ts";
 import { samePosition } from "../../sessions/transcript/TranscriptBoardCoverage.ts";
 import type {
+  TranscriptAnchor,
   TranscriptPosition,
   TranscriptTarget,
   TranscriptWindow,
@@ -51,6 +52,7 @@ import {
   scrollContentTop,
   scrollEstimate,
   scrollFraction,
+  visibleTranscriptArea,
   type ScrollGeometry,
 } from "./TranscriptScrollGeometry.ts";
 import { anchorPoint, captureReadingPoint } from "./SourceGeometry.ts";
@@ -74,6 +76,11 @@ export interface TranscriptViewportProps {
   beforeNavigate?: (() => boolean) | undefined;
   onPositionChange: (position: TranscriptPosition) => void;
   onSeek: (target: TranscriptTarget) => void;
+  onLoadAdjacent?: (
+    window: TranscriptWindow,
+    anchor: TranscriptAnchor,
+    mountedBlocks: number,
+  ) => void;
   onApplied: (window: TranscriptWindow) => void;
   appliedWindow?: TranscriptWindow | null | undefined;
   validateViewport: (window: TranscriptWindow) => boolean;
@@ -81,6 +88,7 @@ export interface TranscriptViewportProps {
   emptyState?: ComponentChildren;
   // Seek/read failures must remain visible while reading away from the durable tail.
   notice?: ComponentChildren;
+  bottomDock?: RefObject<HTMLDivElement | null>;
   children?: ComponentChildren;
   renderPrepass?: RenderPrepass | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
@@ -124,6 +132,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     sessionId,
     onPositionChange,
     onSeek,
+    onLoadAdjacent,
     onApplied,
     appliedWindow,
     validateViewport,
@@ -193,7 +202,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const portOrigin = useRef<{ key: number; top: number } | null>(null);
   const motion = useRef({ direction: null as Direction | null, through: 0 });
   const scrollbarPointer = useRef<number | null>(null);
-  const adjacent = useRef<{ window: TranscriptWindow; direction: Direction } | null>(null);
   const frame = useRef(0);
   const cancelOverscan = useRef<(() => void) | null>(null);
   const markedStage = useRef(0);
@@ -215,6 +223,14 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       : surface;
   const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
   const interactive = active && visible;
+  const { bottomDock } = props;
+
+  useLayoutEffect(() => {
+    const host = area.current;
+    const tray = bottomDock?.current;
+    if (!active || !scroll || !host || !tray) return;
+    return extendPortToDock(scroll, host, tray);
+  }, [active, bottomDock, scroll]);
 
   useEffect(() => {
     const update = () => setVisible(!document.hidden);
@@ -309,14 +325,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       markedStage.current = staging.key;
       markTranscript("first-stage");
     }
-    const viewportHeight = scroll.clientHeight;
+    const viewport = visibleTranscriptArea(scroll);
+    const viewportHeight = viewport.clientHeight;
     if (!viewportHeight || !scroll.clientWidth) {
       // Committed rows have their own resize observer. A candidate only needs
       // another render for size if it cannot be measured yet.
       const observer = new ResizeObserver(([entry]) => {
         if (entry?.contentRect.height && entry.contentRect.width) resize((version) => version + 1);
       });
-      observer.observe(scroll);
+      observer.observe(viewport);
       return () => observer.disconnect();
     }
     const body = node.firstElementChild;
@@ -437,7 +454,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       if (yieldForHandoff) {
         const current = body.getBoundingClientRect();
         if (
-          scroll.clientHeight !== viewportHeight ||
+          viewport.clientHeight !== viewportHeight ||
           current.width !== bounds.width ||
           current.height !== contentHeight ||
           document.fonts.status === "loading"
@@ -449,7 +466,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       const requested = nativeSeekTop();
       if (requested !== null && sameTarget(readPendingSeek?.() ?? null, staging.target)) {
         const top = scroll.scrollTop;
-        const limit = scroll.scrollHeight - viewportHeight;
+        const limit = scroll.scrollHeight - scroll.clientHeight;
         if (limit > 0 && Math.abs(top - requested) > viewportHeight) {
           seekNative(top, limit);
           setStaging(null);
@@ -531,7 +548,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       const { range } = surface;
       const before = window.hasBefore || range.start > 0;
       const after = window.hasAfter || range.end < items.length;
-      const viewport = node.clientHeight;
+      const viewport = visibleTranscriptArea(node).clientHeight;
       const width = body.clientWidth;
       const content = body.offsetHeight;
       const total = window.state.totalWeight;
@@ -626,7 +643,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               : prior.height === height || moving
                 ? oldTop
                 : (oldTop * limit) / Math.max(1, prior.height - prior.viewport);
-      canvas.current.style.height = `${height}px`;
+      canvas.current.style.setProperty("--transcript-height", `${height}px`);
       if (!moving || !prior) programScroll(node, native);
       else if (node.scrollTop !== oldTop) programScroll(node, node.scrollTop);
       // Use the rounded native position so repeated reflows don't accumulate subpixel drift.
@@ -702,15 +719,16 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (!scroll || !interactive || !committed) return;
     const body = committed.viewport.node?.firstElementChild;
     if (!body) return;
-    let height = scroll.clientHeight;
+    const viewport = visibleTranscriptArea(scroll);
+    let height = viewport.clientHeight;
     const observer = new ResizeObserver(() => {
-      const next = scroll.clientHeight;
+      const next = viewport.clientHeight;
       align(scroll, committed);
       if (next > height) resize((version) => version + 1);
       height = next;
     });
     observer.observe(body);
-    observer.observe(scroll);
+    observer.observe(viewport);
     return () => observer.disconnect();
   }, [align, committed, interactive, scroll]);
 
@@ -727,21 +745,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
   const requestNeighbor = useCallback(
     (surface: Surface, direction: Direction, node: HTMLDivElement) => {
-      const { segment: current } = surface;
-      const source = remember(node, surface)?.target;
-      if (!source || !current.window[direction === "before" ? "hasBefore" : "hasAfter"]) return;
-      if (adjacent.current?.window === current.window && adjacent.current.direction === direction)
-        return;
-      const next = { ...source, before: direction === "before" };
-      const cursor =
-        direction === "before" ? current.window.beforeCursor : current.window.afterCursor;
-      const target =
-        sameTarget(next, surface.target) && cursor ? ({ kind: direction, cursor } as const) : next;
-      if (sameTarget(target, surface.target)) return;
-      adjacent.current = { window: current.window, direction };
-      onSeek(target);
+      const {
+        range,
+        segment: { window },
+      } = surface;
+      if (!onLoadAdjacent || !(direction === "before" ? window.hasBefore : window.hasAfter)) return;
+      const anchor = remember(node, surface)?.target;
+      if (anchor) onLoadAdjacent(window, anchor, range.end - range.start);
     },
-    [onSeek],
+    [onLoadAdjacent],
   );
 
   // Grow around the real edge in a frame slice and trim only out-of-view rows.
@@ -1182,6 +1194,40 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   );
 }
 
+function extendPortToDock(port: HTMLElement, area: HTMLElement, dock: HTMLElement) {
+  const parent = dock.parentElement;
+  let lastInset = 0;
+  let lastGutter = 0;
+  function measure() {
+    const bounds = dock.getBoundingClientRect();
+    const { marginTop, marginBottom } = getComputedStyle(dock);
+    const bottomMargin = parseFloat(marginBottom);
+    const inset =
+      bounds.height + parseFloat(marginTop) + bottomMargin > 0
+        ? Math.max(0, bounds.bottom + bottomMargin - area.getBoundingClientRect().bottom)
+        : 0;
+    const gutter = inset > 0 ? port.offsetWidth - port.clientWidth : 0;
+    if (inset !== lastInset) {
+      area.style.setProperty("--transcript-dock-inset", `${inset}px`);
+      lastInset = inset;
+    }
+    if (gutter !== lastGutter) {
+      parent?.style.setProperty("--transcript-dock-gutter", `${gutter}px`);
+      lastGutter = gutter;
+    }
+  }
+  measure();
+  const observer = new ResizeObserver(measure);
+  observer.observe(area);
+  observer.observe(dock);
+  observer.observe(port);
+  return () => {
+    observer.disconnect();
+    area.style.removeProperty("--transcript-dock-inset");
+    parent?.style.removeProperty("--transcript-dock-gutter");
+  };
+}
+
 function measuredUnderfill(
   direction: Direction,
   destination: Destination,
@@ -1315,7 +1361,7 @@ function trimRange(
   grow: Direction,
 ): BlockRange {
   if (viewportWork(items, range) <= mountedWorkBudget) return range;
-  const viewport = node.getBoundingClientRect();
+  const viewport = visibleTranscriptArea(node).getBoundingClientRect();
   const focused = node.ownerDocument.activeElement;
   const selection = node.ownerDocument.getSelection();
   const selected =

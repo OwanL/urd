@@ -3,10 +3,10 @@ import { after, before, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { createServer, type ViteDevServer } from "vite";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
+import { afterPaint } from "./TranscriptFrames.ts";
 
 let server: ViteDevServer;
 let browser: Browser;
-let page: Page;
 const short: UserQuestion = {
   id: "short",
   askingSessionId: "fixture",
@@ -24,21 +24,23 @@ const long: UserQuestion = {
 };
 
 before(async () => {
-  server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
+  server = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    server: { hmr: false, port: 0 },
+    appType: "custom",
+  });
   server.middlewares.use((request, response, next) => {
     if (request.url !== "/questions-test") return next();
     response.setHeader("Content-Type", "text/html");
     response.end(
-      '<!doctype html><script type="module" src="/tests/browser/UserQuestionsFixture.tsx"></script>',
+      '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><script type="module" src="/tests/browser/UserQuestionsFixture.tsx"></script>',
     );
   });
   await server.listen();
-  browser = await chromium.launch({ headless: true });
-  page = await browser.newPage();
-  await page.goto(`${server.resolvedUrls!.local[0]}questions-test`);
-  await page.waitForFunction(() => "showQuestions" in window);
-  await page.locator("#history").evaluate((element) => {
-    element.scrollTop = 500;
+  browser = await chromium.launch({
+    ignoreDefaultArgs: ["--hide-scrollbars"],
+    args: ["--disable-features=OverlayScrollbar,FluentOverlayScrollbar"],
   });
 });
 
@@ -47,20 +49,31 @@ after(async () => {
   await server?.close();
 });
 
-async function show(questions: UserQuestion[]) {
-  await page.evaluate((value) => {
-    (window as unknown as { showQuestions: (questions: UserQuestion[]) => void }).showQuestions(
-      value,
-    );
-  }, questions);
+async function openFixture(page: Page) {
+  await page.goto(`${server.resolvedUrls!.local[0]}questions-test`);
+  page.setDefaultTimeout(5_000);
+  await page.getByRole("region", { name: "Conversation" }).waitFor();
+}
+
+async function show(page: Page, questions: UserQuestion[], height: "tall" | "short" = "tall") {
+  await page.evaluate(
+    ({ questions, height }) => {
+      (
+        window as unknown as {
+          showQuestions: (questions: UserQuestion[], height: "tall" | "short") => void;
+        }
+      ).showQuestions(questions, height);
+    },
+    { questions, height },
+  );
 }
 
 // Sample the space occupied by the panel, including its margins, without relying on its markup.
-async function sample(action: () => Promise<void>, duration = 650) {
+async function sample(page: Page, action: () => Promise<void>, duration = 650) {
   await page.evaluate((duration) => {
-    const history = document.querySelector("#history")!;
+    const history = document.querySelector(".transcript-presentation")!;
     const composer = document.querySelector("#composer")!;
-    const row = document.querySelector("#row-22")!;
+    const row = document.querySelector('[data-transcript-block="row-15"]')!;
     const samples: { gap: number; composer: number; anchor: number }[] = [];
     (window as unknown as { samples: typeof samples }).samples = samples;
     const start = performance.now();
@@ -87,29 +100,143 @@ async function sample(action: () => Promise<void>, duration = 650) {
   );
 }
 
-void test("questions animate without moving composer or a scrolled-up history anchor", async () => {
-  const opening = await sample(() => show([short, long]));
-  const swap = await sample(() => page.getByRole("button", { name: "Next question" }).click());
+void test("the native transcript scrollbar reaches the composer beside pending questions", async (t) => {
+  const page = await browser.newPage({
+    viewport: { width: 760, height: 600 },
+    reducedMotion: "reduce",
+  });
+  t.after(() => page.close());
+  await openFixture(page);
+  await show(page, [long]);
+  await page.getByText(long.question).waitFor();
+  const port = page.getByRole("region", { name: "Conversation" });
+  const measure = () =>
+    port.evaluate((element: HTMLElement) => {
+      const rect = element.getBoundingClientRect();
+      const tray = document.querySelector(".user-question-tray")!.getBoundingClientRect();
+      const visible = document.querySelector(".transcript-presentation")!.getBoundingClientRect();
+      return {
+        bottom: rect.bottom,
+        right: rect.right,
+        width: element.offsetWidth - element.clientWidth,
+        top: element.scrollTop,
+        limit: element.scrollHeight - element.clientHeight,
+        trayLeft: tray.left,
+        trayRight: tray.right,
+        trayTop: tray.top,
+        visibleBottom: visible.bottom,
+        tail: document.querySelector('[data-transcript-block="row-25"]')!.getBoundingClientRect()
+          .bottom,
+        composerTop: document.querySelector("#composer")!.getBoundingClientRect().top,
+      };
+    });
+  await page.waitForFunction(
+    () => document.querySelector(".user-question-tray")!.clientHeight > 20,
+  );
+  const start = await measure();
+  assert.ok(start.limit > 0, "fixture must have a native vertical scroll range");
+  assert.ok(
+    Math.abs(start.bottom - start.composerTop) < 1,
+    `native port ends ${start.composerTop - start.bottom}px above the composer`,
+  );
+  assert.ok(start.visibleBottom < start.trayTop && start.tail <= start.visibleBottom);
+  assert.ok(Math.abs(start.top - start.limit) < 1, "latest did not stay aligned above the tray");
+  assert.ok(
+    start.width > 0 && start.trayRight <= start.right - start.width,
+    "tray overlaps the native gutter",
+  );
+  const gutterX = start.right - start.width / 2;
+  const y = start.bottom - 20;
+  assert.ok(y > start.trayTop);
+  await page.mouse.move(gutterX, y);
+  await page.mouse.down();
+  await page.mouse.move(gutterX, y - 150, { steps: 8 });
+  await page.mouse.up();
+  assert.ok((await measure()).top < start.top - 80, "native thumb did not drag alongside the tray");
+  await page.getByRole("button", { name: "Jump to latest" }).waitFor();
+  await page.mouse.move(start.trayLeft + 100, start.visibleBottom / 2);
+  await page.mouse.wheel(0, 2_000);
+  await page.getByRole("button", { name: "Jump to latest" }).waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 760, height: 510 });
+  await afterPaint(page);
+  const resized = await measure();
+  assert.ok(Math.abs(resized.bottom - resized.composerTop) < 1);
+  assert.ok(
+    resized.tail <= resized.visibleBottom && resized.visibleBottom < resized.trayTop,
+    `resized viewport did not place the tail above the tray: ${JSON.stringify(resized)}`,
+  );
+  assert.ok(Math.abs(resized.top - resized.limit) < 1, "resized viewport did not follow the tail");
+});
+
+void test("a capped mobile question scrolls above a short transcript", async (t) => {
+  const mobile = await browser.newPage({
+    viewport: { width: 390, height: 540 },
+    isMobile: true,
+    hasTouch: true,
+    reducedMotion: "reduce",
+  });
+  t.after(() => mobile.close());
+  await openFixture(mobile);
+  await show(mobile, [{ ...long, context: long.context!.repeat(10) }], "short");
+  const tray = mobile.locator(".user-question-tray");
+  await mobile.getByText(long.question).waitFor();
+  await mobile.locator('[data-transcript-position-version="1"]').waitFor();
+  const box = await tray.boundingBox();
+  assert.ok(box && box.height <= 540 * 0.45 + 1);
+  assert.ok(await tray.evaluate((element) => element.scrollHeight > element.clientHeight));
+  assert.ok(
+    await mobile.getByRole("region", { name: "Conversation" }).evaluate((element) => {
+      const composer = document.querySelector("#composer")!.getBoundingClientRect().top;
+      return (
+        Math.abs(element.getBoundingClientRect().bottom - composer) < 1 &&
+        element.scrollHeight === element.clientHeight
+      );
+    }),
+    "short history gained a native scroll range",
+  );
+  await mobile.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await mobile.mouse.wheel(0, 20_000);
+  await mobile.waitForFunction(() => document.querySelector(".user-question-tray")!.scrollTop > 0);
+  const answer = mobile.getByRole("button", { name: "Yes" });
+  assert.ok((await answer.boundingBox())!.height >= 40, "coarse-pointer answer target shrank");
+  await answer.tap();
+  await mobile.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
+});
+
+void test("questions animate without moving composer or a scrolled-up history anchor", async (t) => {
+  const page = await browser.newPage({ viewport: { width: 760, height: 600 } });
+  t.after(() => page.close());
+  await openFixture(page);
+  const port = page.getByRole("region", { name: "Conversation" });
+  await port.hover();
+  await page.mouse.wheel(0, -200);
+  await page.getByRole("button", { name: "Jump to latest" }).waitFor();
+  const opening = await sample(page, () => show(page, [short, long]));
+  const swap = await sample(page, () =>
+    page.getByRole("button", { name: "Next question" }).click(),
+  );
   await page.getByText("Long question?").waitFor();
   await page.getByRole("button", { name: "Other answer" }).click();
-  await page.getByRole("textbox", { name: "Custom answer" }).fill("draft");
-  assert.equal(await page.getByRole("textbox", { name: "Custom answer" }).inputValue(), "draft");
-  const closing = await sample(() => show([]));
+  const custom = page.getByRole("textbox", { name: "Custom answer" });
+  assert.ok(await custom.evaluate((element) => element === document.activeElement));
+  await custom.fill("draft");
+  assert.equal(await custom.inputValue(), "draft");
+  const closing = await sample(page, () => show(page, []));
   assert.equal(await page.getByRole("region", { name: "Pending questions" }).count(), 0);
-  const reopened = await sample(async () => {
-    await show([short]);
+  const reopened = await sample(page, async () => {
+    await show(page, [short]);
     await page.getByText("Short question?").waitFor();
-    await show([]);
+    await show(page, []);
     await page.evaluate(
       () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
     );
-    await show([short]);
+    await show(page, [short]);
   });
   await page.getByRole("button", { name: "Yes" }).click();
   await page.waitForFunction(() => !document.querySelector(".user-question-text"));
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const reduced = await sample(() => show([short]));
-  const reducedClose = await sample(() => show([]));
+  const reduced = await sample(page, () => show(page, [short]));
+  const reducedClose = await sample(page, () => show(page, []));
   const all = [...opening, ...swap, ...closing, ...reopened, ...reduced, ...reducedClose];
   assert.ok(
     all.every((point) => Math.abs(point.composer - all[0]!.composer) < 1),

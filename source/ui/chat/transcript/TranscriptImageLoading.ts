@@ -1,3 +1,5 @@
+import { visibleTranscriptArea } from "./TranscriptScrollGeometry.ts";
+
 type Priority = "outside" | "retained" | "near" | "visible";
 
 type ImageWork = {
@@ -154,9 +156,11 @@ class ImageWindow {
   private direction: "forward" | "backward" | null = null;
 
   private root: HTMLElement;
+  private area: HTMLElement;
 
   constructor(root: HTMLElement) {
     this.root = root;
+    this.area = visibleTranscriptArea(root);
     this.top = root.scrollTop;
     this.observer = new IntersectionObserver(
       (entries) => {
@@ -170,7 +174,7 @@ class ImageWindow {
       { root, rootMargin: "448px 0px" },
     );
     this.resize = new ResizeObserver(this.schedule);
-    this.resize.observe(root);
+    this.resize.observe(this.area);
     root.addEventListener("scroll", this.schedule, { passive: true });
   }
 
@@ -201,12 +205,12 @@ class ImageWindow {
   };
 
   private measure() {
-    if (!this.root.clientHeight) return;
+    if (!this.area.clientHeight) return;
     const movement = this.root.scrollTop - this.top;
     this.top = this.root.scrollTop;
     if (movement) this.direction = movement > 0 ? "forward" : "backward";
     const top = this.root.getBoundingClientRect().top + this.root.clientTop;
-    const bottom = top + this.root.clientHeight;
+    const bottom = top + this.area.clientHeight;
     for (const [target, intersects] of this.nearby) {
       const rect = target.getBoundingClientRect();
       const distance = Math.max(top - rect.bottom, rect.top - bottom, 0);

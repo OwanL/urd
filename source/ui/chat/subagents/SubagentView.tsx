@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { RequestError } from "../../http/RequestError.ts";
 import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
 import { TranscriptViewport } from "../transcript/TranscriptViewport.tsx";
@@ -94,6 +94,7 @@ export function SubagentView({
   }, [client, id, child?.parentId, connected, visible]);
 
   const current = view?.id === id ? view : null;
+  const questionTray = useRef<HTMLDivElement>(null);
   return (
     <section
       id={active ? "chat-view" : undefined}
@@ -150,6 +151,7 @@ export function SubagentView({
                 stagedDrafts={incoming?.drafts}
                 {...pane}
                 beforeNavigate={onTranscriptNavigate}
+                bottomDock={questionTray}
                 notice={
                   active &&
                   transcript.error && (
@@ -174,6 +176,7 @@ export function SubagentView({
           sessionId={rootId}
           connected={connected}
           notice={questionsNotice}
+          trayRef={questionTray}
         />
       )}
       {id && (

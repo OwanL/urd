@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Urd.Core.Tools;
 using Xunit;
 
@@ -47,6 +48,25 @@ public sealed class WebSearchYouTests {
     Assert.Equal(WebSearchStatus.Failed, result.Status);
     Assert.Empty(result.Hits);
     Assert.Contains("Query is required", result.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task ToolKeepsYouHitsWhenBingFails() {
+    FakeMcpHandler handler = new();
+    const string reply = """
+      {"result":{"content":[],"structuredContent":{"results":{"web":[{"url":"https://example.com/","title":"Result"}]}},"isError":false},"jsonrpc":"2.0","id":2}
+      """;
+    var tool = new WebSearchTool(
+      (query, _) => SearchAsync(handler, query, reply),
+      (_, _) => Task.FromResult(new WebSearchSourceResult(WebSearchStatus.Failed, [], "Chromium could not launch. Check the sandbox and retry.")));
+
+    ToolOutput output = await tool.RunAsync(JsonSerializer.SerializeToElement(new { query = "test" }),
+      new ToolContext("", Guid.NewGuid(), "call", false, _ => { }), CancellationToken.None);
+
+    Assert.False(output.IsError);
+    Assert.Contains("Partial results", output.Text);
+    Assert.Contains("https://example.com/", output.Text);
+    Assert.Contains("Check the sandbox and retry.", output.Text);
   }
 
   private const string EmptyResults =

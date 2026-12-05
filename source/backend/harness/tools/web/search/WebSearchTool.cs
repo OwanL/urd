@@ -54,7 +54,7 @@ internal sealed class WebSearchTool : AgentTool {
       if (failed)
         text.AppendLine("Search failed: neither source completed.");
       else if (youResult.Status != WebSearchStatus.Completed || bingResult.Status != WebSearchStatus.Completed)
-        text.AppendLine("Partial results: one source did not complete.");
+        text.AppendLine(hits.Count > 0 ? "Partial results: one source did not complete." : "No results from the completed source; the other source did not complete.");
       else if (hits.Count == 0)
         text.AppendLine("No results.");
       if (hits.Count > 0) {
@@ -97,11 +97,17 @@ internal sealed class WebSearchTool : AgentTool {
       WebSearchStatus.TimedOut => "timed out",
       _ => "failed"
     };
-    return string.IsNullOrWhiteSpace(result.Message) ? status : $"{status}: {Bound(result.Message, 300)}";
+    string advice = result.Status switch {
+      WebSearchStatus.RateLimited => "Wait and retry.",
+      WebSearchStatus.TimedOut => "Try again shortly.",
+      _ => ""
+    };
+    string details = string.Join(' ', new[] { advice, result.Message }.Where(message => !string.IsNullOrWhiteSpace(message)));
+    return Bound(details.Length == 0 ? status : $"{status}: {details}", 300);
   }
 
   private static string Bound(string value, int limit) {
     string singleLine = string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-    return singleLine.Length <= limit ? singleLine : singleLine[..limit] + "…";
+    return singleLine.Length <= limit ? singleLine : singleLine[..(limit - 1)] + "…";
   }
 }

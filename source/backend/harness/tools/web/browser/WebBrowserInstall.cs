@@ -107,7 +107,7 @@ internal static class WebBrowserInstall {
     }
     if (process.ExitCode == 127 && OperatingSystem.IsLinux()) {
       if (LinuxBrowserDependencies.MissingLibrary(await errors) is { } library)
-        throw new IOException($"The packaged Playwright driver could not start: missing system library {library}.");
+        throw new IOException($"The packaged Playwright driver could not start: {LinuxBrowserDependencies.MissingLibraryDiagnostic(library)}");
       throw new IOException($"The packaged Playwright driver '{node}' could not start (exit code 127).");
     }
     if (process.ExitCode != 0)

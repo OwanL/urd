@@ -109,7 +109,7 @@ void test("new chat stays local until an accepted first message, including while
   });
   await page.goto(`${server.resolvedUrls!.local[0]}new-chat-test`);
   const tabsInHeader = page.locator('[role="tablist"][aria-label="Chats"] [role="tab"]');
-  const existing = tabsInHeader.first();
+  const existing = page.locator(`#tab-${sessionId}`);
   await existing.waitFor();
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   const draft = page.getByRole("textbox", { name: "Message" });
@@ -178,7 +178,7 @@ void test("new chat stays local until an accepted first message, including while
     "background acceptance must not steal selection",
   );
   assert.equal(await draft.inputValue(), "Existing chat draft");
-  await tabsInHeader.nth(1).click();
+  await page.locator(`#tab-${submittedSession}`).click();
   const acceptedScreenshot = join(tmpdir(), "urd-untabbed-accepted-chat.png");
   await page.screenshot({ path: acceptedScreenshot });
   console.log(`Accepted chat screenshot: ${acceptedScreenshot}`);
@@ -190,11 +190,7 @@ void test("new chat stays local until an accepted first message, including while
     () =>
       document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]').length === 3,
   );
-  assert.equal(
-    await tabsInHeader.nth(2).getAttribute("aria-selected"),
-    "true",
-    "foreground acceptance selects the new chat",
-  );
+  await page.locator(`.working-tab-slot #tab-${submittedSession}[aria-selected="true"]`).waitFor();
 
   await existing.click();
   // An explicit tab selection supersedes a deep link whose snapshot is still pending.

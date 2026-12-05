@@ -311,8 +311,8 @@ export class WorkspaceCommands {
     canSend: boolean,
     defaultSelection: LlmSelection | null = null,
     onJournaled?: (submissionId: string) => void,
-  ): Promise<void> {
-    if (this.state.closing.has(id)) return Promise.resolve();
+  ): Promise<UserMessageReceipt | null> {
+    if (this.state.closing.has(id)) return Promise.resolve(null);
     return this.submissions.send(id, snapshot, active, canSend, defaultSelection, onJournaled);
   }
   continueSession(

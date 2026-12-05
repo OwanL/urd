@@ -117,7 +117,7 @@ export interface ChatCommands {
     canSend: boolean,
     defaultSelection: LlmSelection | null,
     onJournaled?: (submissionId: string) => void,
-  ): Promise<void>;
+  ): Promise<UserMessageReceipt | null>;
   continueSession(
     id: string,
     snapshot: SessionSnapshot,

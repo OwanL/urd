@@ -249,7 +249,8 @@ strip. The far-left **Working sessions** icon counts only those off-strip chats 
 as they are known, independently of metrics. Briefly hover the icon to open the menu without
 moving focus. It stays open while the pointer moves into it; click, tap or keyboard activation
 also opens it. A chat opened from the menu gets a temporary tab joined to the Working sessions
-button when its transcript is ready. Switching to another working chat reuses that slot without
+button when its transcript is ready. An unpinned chat also joins when its Send is accepted, using
+the same slide as the other tabs. Switching to another working chat reuses that slot without
 moving the regular tabs. If the chat finishes while selected, it stays attached until you leave
 it. The menu button stays available while a tab is attached, even when no other chats are working.
 The layout of the saved strip does not change. Rows show their status; working time, cost and

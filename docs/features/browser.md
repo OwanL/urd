@@ -209,6 +209,17 @@ Persistent cookies and site storage live in the shared profile. On normal browse
 session cookies are saved and restored on launch; a crash can lose cookies since the
 last save. Sites can end sessions server-side. `web_read` uses a separate browser.
 
+## Startup failures
+
+Urd requires Chromium's sandbox. On Ubuntu, AppArmor's user-namespace restriction can
+block the bundled executable. The launch error identifies it as a possible cause when
+that restriction is enabled, or names the missing system library if Chromium reports one.
+Urd does not change host policy, switch browsers, or retry without the sandbox.
+
+A startup failure affects `browser`, `web_read`, and Bing in `web_search`, but not other
+tools. `web_search` still returns any You.com results and reports what happened to Bing.
+For manual browsing, use your regular browser outside Urd.
+
 ## Output and qualification
 
 The shared tool runner caps inline UTF-8 text at 50 KiB / 2,000 lines, including the

@@ -68,6 +68,56 @@ public sealed class WebSearchTests {
     Assert.Contains("https://example.com/", output.Text);
   }
 
+  [Fact]
+  public async Task ForwardsBingDiagnosticAndKeepsYouResults() {
+    const string diagnostic = "Chromium could not start its sandbox. Run Urd as an ordinary user.";
+    var tool = new WebSearchTool(
+      (_, _) => Task.FromResult(Completed(new WebSearchHit("You result", "https://example.com/", "", null, 1))),
+      (_, _) => throw new InvalidOperationException(diagnostic + " " + new string('x', 400)));
+
+    ToolOutput output = await Run(tool, "query");
+
+    Assert.False(output.IsError);
+    Assert.Contains("Partial results", output.Text);
+    Assert.Contains("https://example.com/", output.Text);
+    string bingStatus = Assert.Single(output.Text.Split('\n'), line => line.StartsWith("Bing: ", StringComparison.Ordinal));
+    Assert.Contains(diagnostic, bingStatus);
+    Assert.True(bingStatus["Bing: ".Length..].Length <= 300);
+  }
+
+  [Theory]
+  [InlineData(true, true, "No results.")]
+  [InlineData(true, false, "No results from the completed source; the other source did not complete.")]
+  [InlineData(false, true, "No results from the completed source; the other source did not complete.")]
+  [InlineData(false, false, "Search failed: neither source completed.")]
+  public async Task DistinguishesFailedEmptyAndIncompleteSearches(bool youCompleted, bool bingCompleted, string summary) {
+    WebSearchSourceResult you = youCompleted ? Completed() : new(WebSearchStatus.RateLimited, [], "Limit reached.");
+    WebSearchSourceResult bing = bingCompleted ? Completed() : new(WebSearchStatus.TimedOut, [], "Bing timed out.");
+    var tool = new WebSearchTool((_, _) => Task.FromResult(you), (_, _) => Task.FromResult(bing));
+
+    ToolOutput output = await Run(tool, "query");
+
+    Assert.Equal(!youCompleted && !bingCompleted, output.IsError);
+    Assert.DoesNotContain("Partial results", output.Text);
+    Assert.Contains(summary, output.Text);
+    if (!youCompleted)
+      Assert.Contains("You.com: rate-limited: Wait and retry.", output.Text);
+    if (!bingCompleted)
+      Assert.Contains("Bing: timed out: Try again shortly.", output.Text);
+  }
+
+  [Fact]
+  public async Task PreservesCancellation() {
+    using CancellationTokenSource cancellation = new();
+    await cancellation.CancelAsync();
+    var tool = new WebSearchTool((_, token) => Task.FromCanceled<WebSearchSourceResult>(token), (_, _) => Task.FromResult(Completed()));
+
+    ToolOutput output = await Run(tool, "query", cancellation.Token);
+
+    Assert.True(output.IsError);
+    Assert.True(output.CancellationObserved);
+  }
+
   private static WebSearchSourceResult Completed(params WebSearchHit[] hits) => new(WebSearchStatus.Completed, hits);
   private static Task<ToolOutput> Run(WebSearchTool tool, string query, CancellationToken cancellation = default) =>
     tool.RunAsync(JsonSerializer.SerializeToElement(new { query }), new ToolContext("", Guid.NewGuid(), "call", false, _ => { }), cancellation);

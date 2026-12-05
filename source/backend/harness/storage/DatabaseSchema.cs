@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 66;
+  private const int SchemaVersion = 67;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
 
@@ -369,8 +369,8 @@ internal static class DatabaseSchema {
     [58] = ["ALTER TABLE preferences ADD COLUMN ui_preferences_json TEXT;"],
     [59] = [RunHistoryOrderIndex],
     [60] = [$"ALTER TABLE execution_runs ADD COLUMN {RunWorkingTimeColumn};", TranscriptFoldStorage.Schema,
-        TranscriptFoldStorage.Backfill],
-    [61] = [TranscriptFoldPositions.Schema, TranscriptFoldPositions.Backfill],
+        TranscriptFoldStorage.LegacyBackfill],
+    [61] = [TranscriptFoldPositions.LegacySchema, TranscriptFoldPositions.LegacyBackfill],
     // New reasoning effort strings use the existing JSON fields but aren't readable by older builds.
     [62] = [],
     [63] = [UsageRollups.Schema, UsageRollups.Backfill],
@@ -385,6 +385,11 @@ internal static class DatabaseSchema {
       DROP TABLE legacy_markdown_images;
       """,
       MarkdownImagesIndex
+    ],
+    [66] = [
+      "DROP TABLE transcript_fold_positions; DELETE FROM transcript_folds;",
+      TranscriptFoldStorage.Backfill, TranscriptFoldStorage.IndexByAnswer, TranscriptFoldPositions.Schema,
+      TranscriptFoldPositions.Backfill
     ]
   };
 

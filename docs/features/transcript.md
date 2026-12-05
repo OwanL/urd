@@ -10,7 +10,7 @@ The transcript is the readable history of a chat. It opens at your saved reading
 
 ## Work and replies
 
-A completed run with tool work before its final answer shows **Worked for …**, or **Finished work** when duration is unknown. Activate the disclosure with click, Enter or Space. Opening it reveals rows inline in the same scrollport, with the disclosure reachable while reading the group. The choice survives switching away and back. Active, failed and cancelled runs are not folded as completed work.
+When a run completes with a final reply, earlier assistant activity (including progress messages, tools and subagents) collapses into one **Worked for …** disclosure, or **Finished work** when duration is unknown. Your messages and the final reply stay visible. Activate the disclosure with click, Enter or Space to show the activity in its original order. The choice survives switching away and back. Active, failed and cancelled runs are not folded as completed work.
 
 Tool rows keep provider-observed order and distinguish draft arguments, calls and results. Open a row to see its input and the model-facing result. Long details first show a bounded preview; **Show more** loads the rest and **Copy** copies it. File rows expose their context actions. Selecting a subagent title opens its conversation; breadcrumbs return to the parent. Its elapsed-time control can show its report without opening the child. The transcript does not reconstruct provider data that was never recorded.
 

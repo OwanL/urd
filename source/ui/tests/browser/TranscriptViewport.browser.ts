@@ -576,12 +576,13 @@ function firstPaintedTitle() {
     ]);
     assert.equal(watch.version, 4);
     await visibleTranscriptText(page, final);
+    await page.locator('[data-work-trigger][aria-expanded="false"]').click();
     await visibleTranscriptText(page, child.title);
     const rows = (await end()).flatMap((frame) => frame.rows);
     const titled = rows.find((row) => row.titles.includes(child.title!));
     assert.ok(titled);
     assert.ok(
-      rows.find((row) => row.id === titled.id)?.titles.includes(child.title),
+      rows.find((row) => row.block === titled.block)?.titles.includes(child.title),
       "resolved title must be present on first row paint",
     );
     assert.ok(

@@ -11,7 +11,7 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
   private const int PageSize = TranscriptHistoryReader.PageSize;
 
   internal const string VersionSql = """
-    SELECT first_entry_ordinal FROM transcript_folds
+    SELECT first_entry_ordinal FROM transcript_fold_positions
     WHERE session_id = $session AND history_revision = $revision
     ORDER BY first_entry_ordinal DESC LIMIT 1;
     """;
@@ -58,7 +58,7 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
     if (state.EntryCount == 0)
       return new(state, null, [], false, false, []);
     long target = exact is not null
-        ? ProjectRank(exact.Rank, index.ThroughRawRank(exact.Rank), openings)
+        ? ProjectRank(exact.Rank, index.ThroughRawRank(exact.Rank), index, openings)
         : SeekWeight(transaction, state, index, openings, fraction);
     target += direction;
     if (target < 0 || target >= state.EntryCount)
@@ -79,7 +79,8 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
         Weight = pick.Weight(raw.Weight),
         PrefixWeight = raw.PrefixWeight + pick.WeightShift
       };
-      TranscriptFoldFacts? fold = row.NullableLong("first_entry_ordinal") is long foldFirst
+      TranscriptFoldFacts? fold = raw.Entry.Kind is not (TranscriptEntryKind.User or TranscriptEntryKind.Compaction)
+          && row.NullableLong("first_entry_ordinal") is long foldFirst
           ? new(foldFirst, row.Long("answer_entry_ordinal"), row.NullableLong("working_ms")) : null;
       return (Position: projected, RawWeight: raw.Weight, Fold: fold);
     }, ("$session", state.SessionId), ("$revision", state.HistoryRevision), ("$ranges", RawRanges(selected)));
@@ -109,76 +110,80 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
     Fold? fold;
     if (open is not null && weight < open.EndWeight) {
       fold = open.Fold;
-      rawWeight = fold.RawWeight + Math.Max(0, weight - open.FirstWeight - HeaderWeight);
+      rawWeight = fold.RawWeight + Math.Max(0, weight - open.FirstWeight - (fold.Primary ? HeaderWeight : 0));
     } else {
       long closedWeight = weight - (open?.WeightAddedThrough ?? 0);
       fold = index.ThroughClosedWeight(closedWeight);
       rawWeight = fold switch {
         null => closedWeight,
-        _ when closedWeight - fold.ClosedWeight < HeaderWeight => fold.RawWeight,
+        _ when fold.Primary && closedWeight - fold.ClosedWeight < HeaderWeight => fold.RawWeight,
         _ => closedWeight + fold.WeightRemovedThrough
       };
     }
     long rank = database.Scalar<long>(transaction, RawRankAtWeightSql,
         ("$session", state.SessionId), ("$revision", state.HistoryRevision), ("$offset", rawWeight));
-    return ProjectRank(rank, fold, openings);
+    return ProjectRank(rank, fold, index, openings);
   }
 
-  private static long ProjectRank(long rawRank, Fold? fold, OpenTranscriptFolds openings) {
+  private static long ProjectRank(long rawRank, Fold? fold, TranscriptFoldIndex index, OpenTranscriptFolds openings) {
     if (fold is null)
       return rawRank;
-    OpenTranscriptFolds.Opening? open = openings.ThroughClosedRank(fold.ClosedRank);
+    OpenTranscriptFolds.Opening? open = openings.ThroughRawRank(rawRank);
     long added = open?.RankAddedThrough ?? 0;
     if (rawRank >= fold.RawEndRank)
       return rawRank - fold.RankRemovedThrough + added;
-    return open is not null && open.Fold.ClosedRank == fold.ClosedRank
-        ? open.FirstRank + (rawRank - fold.RawRank)
-        : fold.ClosedRank + added;
-  }
-
-  private static (long ClosedRank, long RawRank, Fold? Fold) PageStart(TranscriptFoldIndex index,
-      OpenTranscriptFolds openings, long first) {
-    OpenTranscriptFolds.Opening? open = openings.ThroughProjectedRank(first);
-    if (open is not null && first < open.EndRank)
-      return (open.Fold.ClosedRank, open.Fold.RawRank + (first - open.FirstRank), open.Fold);
-
-    long closedRank = first - (open?.RankAddedThrough ?? 0);
-    Fold? fold = index.ThroughClosedRank(closedRank);
-    long rawRank = closedRank + (fold switch {
-      null => 0,
-      _ when closedRank == fold.ClosedRank => fold.RankRemovedBefore,
-      _ => fold.RankRemovedThrough
-    });
-    return (closedRank, rawRank, fold);
+    if (open?.Fold.SpanOrdinal == fold.SpanOrdinal)
+      return open.FirstRank + rawRank - fold.RawRank;
+    if (!fold.Primary) {
+      Fold primary = index.Last(fold.GroupOrdinal);
+      return ProjectRank(primary.RawRank, primary, index, openings);
+    }
+    return fold.ClosedRank + added;
   }
 
   private static PageRow[] SelectPage(TranscriptFoldIndex index, OpenTranscriptFolds openings, long first, int count) {
-    (long closedRank, long rawRank, Fold? fold) = PageStart(index, openings, first);
-    // A projected page can never span more closed coordinates than its length. Include
-    // the predecessor separately, so the range only visits folds near the requested page.
-    List<Fold> nearby = index.Page(fold?.ClosedRank ?? -1, closedRank + count - 1);
+    // Several closed spans can share a coordinate. Seek only the predecessors for this page's
+    // closed coordinates, and batch those indexed lookups instead of ranging over every span.
+    var ranks = new List<long>(count);
+    var openAt = new OpenTranscriptFolds.Opening?[count];
+    for (int offset = 0; offset < count; offset++) {
+      long projected = first + offset;
+      OpenTranscriptFolds.Opening? opening = openAt[offset] = openings.ThroughProjectedRank(projected);
+      if (opening is null || projected >= opening.EndRank)
+        ranks.Add(projected - (opening?.RankAddedThrough ?? 0));
+    }
+    var closed = index.AtClosedRanks(ranks);
     var rows = new PageRow[count];
-    int next = 0;
-    OpenTranscriptFolds.Opening? open = fold is null ? null : openings.ThroughClosedRank(fold.ClosedRank);
-    for (int offset = 0; offset < rows.Length; offset++, rawRank++) {
-      if (next < nearby.Count && rawRank == nearby[next].RawRank) {
-        fold = nearby[next++];
-        open = openings.ThroughClosedRank(fold.ClosedRank);
+    for (int offset = 0; offset < count; offset++) {
+      long projected = first + offset;
+      OpenTranscriptFolds.Opening? open = openAt[offset];
+      Fold? fold;
+      long rawRank;
+      if (open is not null && projected < open.EndRank) {
+        fold = open.Fold;
+        rawRank = fold.RawRank + projected - open.FirstRank;
+      } else {
+        long closedRank = projected - (open?.RankAddedThrough ?? 0);
+        fold = closed.GetValueOrDefault(closedRank);
+        rawRank = closedRank + (fold switch {
+          null => 0,
+          _ when fold.Primary && closedRank == fold.ClosedRank => fold.RankRemovedBefore,
+          _ => fold.RankRemovedThrough
+        });
       }
+      open = openings.ThroughRawRank(rawRank);
       long weightAdded = open?.WeightAddedThrough ?? 0;
       if (fold is null || rawRank >= fold.RawEndRank) {
         rows[offset] = new(rawRank, weightAdded - (fold?.WeightRemovedThrough ?? 0), null, false);
         continue;
       }
-      bool isFirst = rawRank == fold.RawRank;
-      bool isOpen = open is not null && open.Fold.ClosedRank == fold.ClosedRank;
+      bool isFirst = fold.Primary && rawRank == fold.RawRank;
+      bool isOpen = open?.Fold.SpanOrdinal == fold.SpanOrdinal;
       long shift = isOpen ? open!.WeightAddedBefore : weightAdded;
-      if (isOpen && !isFirst)
+      if (isOpen && fold.Primary && !isFirst)
         shift += HeaderWeight;
       rows[offset] = new(rawRank, shift - fold.WeightRemovedBefore,
           new(fold.FirstEntry.ExecutionId, fold.FirstEntry, isFirst, fold.WorkingMs), isOpen);
-      if (!isOpen)
-        rawRank = fold.RawEndRank - 1;
     }
     return rows;
   }

@@ -94,7 +94,21 @@ public sealed class TranscriptFoldPositionWriteTests {
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptWorkFixture work = TranscriptWorkFixture.Append(store, session, 2);
     work.Settle(store);
-    StoredTranscriptFold fold = Assert.Single(StoredTranscriptFolds.Read(database));
+    StoredTranscriptFold earlier = Assert.Single(StoredTranscriptFolds.Read(database));
+    TranscriptWorkFixture later = TranscriptWorkFixture.Append(store, session, 2);
+    later.Settle(store);
+    StoredTranscriptFold laterFold = Assert.Single(StoredTranscriptFolds.Read(database), fold => fold.RunId == later.Run.ExecutionId);
+    // Simulate an overlapping run: the earlier opener has the latest answer.
+    Guid moved = Guid.NewGuid();
+    database.Execute($"""
+      INSERT INTO execution_messages (session_id, history_revision, run_id, role, message_id, request_id)
+      SELECT session_id, history_revision, run_id, role, '{moved:D}', request_id
+      FROM execution_messages WHERE ordinal = {earlier.AnswerEntryOrdinal};
+      UPDATE transcript_folds SET answer_entry_ordinal = last_insert_rowid()
+      WHERE run_id = '{earlier.RunId:D}';
+      """);
+    long lastAnswer = Assert.Single(StoredTranscriptFolds.Read(database), fold => fold.RunId == earlier.RunId).AnswerEntryOrdinal;
+    Assert.True(lastAnswer > laterFold.AnswerEntryOrdinal);
     database.Execute("""
       CREATE TRIGGER reject_fold_rebuild BEFORE DELETE ON transcript_fold_positions
       BEGIN SELECT RAISE(ABORT, 'fold baseline rebuilt'); END;
@@ -103,11 +117,11 @@ public sealed class TranscriptFoldPositionWriteTests {
     connection.Open();
     using var writer = new Database(connection);
     writer.Write(transaction => {
-      TranscriptFoldPositions.RebuildAffected(writer, transaction, session, 0, fold.AnswerEntryOrdinal + 1);
+      TranscriptFoldPositions.RebuildAffected(writer, transaction, session, 0, lastAnswer + 1);
       return true;
     });
     Assert.Throws<SqliteException>(() => writer.Write(transaction => {
-      TranscriptFoldPositions.RebuildAffected(writer, transaction, session, 0, fold.FirstEntryOrdinal);
+      TranscriptFoldPositions.RebuildAffected(writer, transaction, session, 0, lastAnswer);
       return true;
     }));
   }

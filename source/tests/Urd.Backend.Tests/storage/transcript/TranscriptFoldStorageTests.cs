@@ -45,7 +45,7 @@ public sealed class TranscriptFoldStorageTests {
   [Theory]
   [InlineData("ask_agent", false)]
   [InlineData("fake", true)]
-  public void ConversationBoundariesExcludeEarlierWork(string firstTool, bool steering) {
+  public void ConversationBoundariesKeepAllWorkInOneFold(string firstTool, bool steering) {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
@@ -59,16 +59,34 @@ public sealed class TranscriptFoldStorageTests {
     Guid answer = Next(store, history.Identity);
     Answer(store, history.Identity, answer, "answer");
     Assert.NotNull(store.Executions.TryFinish(session, history.Identity.ExecutionId, ExecutionOutcome.Completed));
-    StoredTranscriptFold fold = Assert.Single(StoredTranscriptFolds.Read(database));
-    Assert.Equal(new StoredFoldEntry[] {
-      new(TranscriptEntryKind.Text, null), new(TranscriptEntryKind.Tool, "later"), new(TranscriptEntryKind.Text, null)
-    }, StoredTranscriptFolds.ReadEntries(database, fold));
+    Assert.Single(StoredTranscriptFolds.Read(database));
+    AssertWholeRunFolded(store, session, history.Identity.ExecutionId, steering ? 2 : 1);
+  }
+
+  [Fact]
+  public void SteeringCanLeaveFoldableCommentaryWithoutTools() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var history = Begin(store, session);
+    Answer(store, history.Identity, history.Request, "Earlier reply");
+    Guid run = history.Identity.ExecutionId;
+    Assert.True(store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "steer", TestLlmSelection.Default),
+        true, run, run).NewlyAccepted);
+    Answer(store, history.Identity, Next(store, history.Identity), "Final reply");
+    Assert.NotNull(store.Executions.TryFinish(session, run, ExecutionOutcome.Completed));
+
+    var closed = store.Positions.LocateFraction(session, 0, 1, new HashSet<Guid>());
+    Assert.Equal(4, closed.State.EntryCount);
+    Assert.Equal(2, closed.Entries.Count(row => row.Position.Entry.Kind == TranscriptEntryKind.User));
+    Assert.Equal(1, Assert.Single(closed.Entries, row => row.Work is { First: true }).Position.Rank);
+    Assert.Equal(3, closed.Target!.Rank);
   }
 
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
-  public void FoldStartsAfterCompactionOrForeignRunCompletion(bool compaction) {
+  public void CompactionOrForeignRunCompletionRemainsVisibleWithoutSplittingWork(bool compaction) {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
@@ -80,11 +98,8 @@ public sealed class TranscriptFoldStorageTests {
     Answer(store, history.Identity, Next(store, history.Identity), "answer");
     Assert.NotNull(store.Executions.TryFinish(session, history.Identity.ExecutionId, ExecutionOutcome.Completed));
 
-    StoredTranscriptFold fold = Assert.Single(StoredTranscriptFolds.Read(database),
-        fold => fold.RunId == history.Identity.ExecutionId);
-    Assert.Equal(new StoredFoldEntry[] {
-      new(TranscriptEntryKind.Text, null), new(TranscriptEntryKind.Tool, "later"), new(TranscriptEntryKind.Text, null)
-    }, StoredTranscriptFolds.ReadEntries(database, fold));
+    Assert.Single(StoredTranscriptFolds.Read(database), fold => fold.RunId == history.Identity.ExecutionId);
+    AssertWholeRunFolded(store, session, history.Identity.ExecutionId, 1, preceding.Identity.ExecutionId);
   }
 
   [Theory]
@@ -164,16 +179,57 @@ public sealed class TranscriptFoldStorageTests {
     Assert.Equal(answer, backfilled.AnswerEntryOrdinal);
     Assert.Null(backfilled.WorkingMilliseconds);
     Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the input schema version
-    Assert.Equal(version + 1, reopened.Positions.Summary(session, 0).PositionVersion);
+    Assert.Equal(version + 2, reopened.Positions.Summary(session, 0).PositionVersion);
+  }
+
+  private static void AssertWholeRunFolded(UrdStore store, Guid session, Guid run, int promptCount,
+      Guid? otherOpenRun = null) {
+    var raw = store.Positions.LocateFraction(session, 0, 0).Entries;
+    var own = raw.Where(row => row.Position.Entry.ExecutionId == run).ToArray();
+    var prompts = own.Where(row => row.Position.Entry.Kind == TranscriptEntryKind.User).ToArray();
+    Assert.Equal(promptCount, prompts.Length);
+    var answer = own.Last(row => row.Position.Entry.Kind == TranscriptEntryKind.Text).Position.Entry;
+    var work = own.Where(row => row.Position.Entry.Kind != TranscriptEntryKind.User &&
+        row.Position.Entry.Kind != TranscriptEntryKind.Compaction && row.Position.Entry != answer).ToArray();
+    Assert.Equal(2, work.Count(row => row.Position.Entry.Kind == TranscriptEntryKind.Tool));
+    var choices = otherOpenRun is Guid other ? new HashSet<Guid> { other } : new HashSet<Guid>();
+    var closed = store.Positions.LocateFraction(session, 0, 0, choices);
+    var marker = Assert.Single(closed.Entries, row => row.Work?.ExecutionId == run);
+    Assert.Equal(work[0].Position.Entry, marker.Position.Entry);
+    foreach (var row in work.Skip(1))
+      Assert.Equal(marker.Position.Entry, store.Positions.LocateEntry(session, 0, row.Position.Entry, choices).Target!.Entry);
+    AssertOrderAndSeeks(closed, raw.Except(work.Skip(1)));
+
+    choices.Add(run);
+    var expanded = store.Positions.LocateFraction(session, 0, 0, choices);
+    AssertOrderAndSeeks(expanded, raw);
+    foreach (var row in work)
+      Assert.Equal(row.Position.Entry, store.Positions.LocateEntry(session, 0, row.Position.Entry, choices).Target!.Entry);
+
+    void AssertOrderAndSeeks(TranscriptPositionWindow window, IEnumerable<TranscriptPositionedEntry> expected) {
+      Assert.Equal(expected.Select(row => row.Position.Entry), window.Entries.Select(row => row.Position.Entry));
+      foreach (var row in window.Entries) {
+        double fraction = (row.Position.PrefixWeight + 0.5) / window.State.TotalWeight;
+        Assert.Equal(row.Position, store.Positions.LocateFraction(session, 0, fraction, choices).Target);
+      }
+    }
   }
 
   private static void InsertHistoryBoundary(TemporaryDatabase database, ExecutionIdentity run, Guid precedingRun,
       bool compaction) {
     // Exercise timeline order without running a real compaction or orchestrating independently finishing tools.
     if (compaction) {
+      Guid id = Guid.NewGuid();
       database.Execute($"""
+        INSERT INTO session_compactions (compaction_id, session_id, history_revision, run_id,
+            first_kept_request_id, first_kept_message_index, first_kept_run_ordinal, first_kept_request_index,
+            reason, tokens_before, tokens_after, created_at, summary)
+        SELECT '{id:D}', '{run.SessionId:D}', 0, r.run_id, q.request_id, 0, r.ordinal, q.request_index,
+            0, 10, 5, '2026-01-01T00:00:00Z', 'summary'
+        FROM execution_runs r JOIN execution_requests q ON q.run_id = r.run_id
+        WHERE r.run_id = '{run.ExecutionId:D}' ORDER BY q.request_index LIMIT 1;
         INSERT INTO execution_messages (session_id, history_revision, run_id, role, message_id)
-        VALUES ('{run.SessionId:D}', 0, '{run.ExecutionId:D}', {(int)TranscriptEntryKind.Compaction}, '{Guid.NewGuid():D}');
+        VALUES ('{run.SessionId:D}', 0, '{run.ExecutionId:D}', {(int)TranscriptEntryKind.Compaction}, '{id:D}');
         """);
       return;
     }

@@ -23,7 +23,7 @@ internal sealed class OpenTranscriptFolds {
 
   internal Opening? ThroughProjectedRank(long rank) => Through(rank, static opening => opening.FirstRank);
   internal Opening? ThroughProjectedWeight(long weight) => Through(weight, static opening => opening.FirstWeight);
-  internal Opening? ThroughClosedRank(long rank) => Through(rank, static opening => opening.Fold.ClosedRank);
+  internal Opening? ThroughRawRank(long rank) => Through(rank, static opening => opening.Fold.RawRank);
 
   private Opening? Through(long coordinate, Func<Opening, long> first) {
     int low = 0, high = openings.Length;
@@ -39,10 +39,10 @@ internal sealed class OpenTranscriptFolds {
 
   internal sealed record Opening(Fold Fold, long RankAddedBefore, long WeightAddedBefore) {
     internal long FirstRank => Fold.ClosedRank + RankAddedBefore;
-    internal long EndRank => Fold.ClosedRank + RankAddedThrough + 1;
+    internal long EndRank => Fold.ClosedRank + RankAddedThrough + (Fold.Primary ? 1 : 0);
     internal long FirstWeight => Fold.ClosedWeight + WeightAddedBefore;
-    internal long EndWeight => Fold.ClosedWeight + WeightAddedThrough + HeaderWeight;
+    internal long EndWeight => Fold.ClosedWeight + WeightAddedThrough + (Fold.Primary ? HeaderWeight : 0);
     internal long RankAddedThrough => RankAddedBefore + Fold.RankReduction;
-    internal long WeightAddedThrough => WeightAddedBefore + Fold.WeightReduction + HeaderWeight;
+    internal long WeightAddedThrough => WeightAddedBefore + Fold.WeightReduction + (Fold.Primary ? HeaderWeight : 0);
   }
 }

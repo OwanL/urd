@@ -75,6 +75,45 @@ public sealed class TranscriptFoldPositionMigrationTests {
     Assert.Null(database.Scalar("SELECT name FROM sqlite_schema WHERE name = 'transcript_fold_positions';")); // raw-sql: table creation rolled back
   }
 
+  [Fact]
+  public void Schema67ReplacesSuffixFoldsWithoutRewritingTranscriptEntries() {
+    using var database = new TemporaryDatabase();
+    Guid session;
+    TranscriptWorkFixture turn;
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+      turn = TranscriptWorkFixture.Append(store, session, 2);
+      turn.Settle(store, 123);
+    }
+
+    // Reconstruct a legacy suffix with a worker between ordinary calls.
+    database.Execute("""
+      DROP TABLE transcript_fold_positions;
+      DELETE FROM transcript_folds;
+      UPDATE execution_messages SET tool_name = 'subagent'
+      WHERE ordinal = (SELECT min(ordinal) FROM execution_messages WHERE role = 2);
+      PRAGMA user_version = 66;
+      """ + TranscriptFoldStorage.LegacyBackfill + TranscriptFoldPositions.LegacySchema
+        + TranscriptFoldPositions.LegacyBackfill);
+    StoredTranscriptFold prior = Assert.Single(StoredTranscriptFolds.Read(database));
+    database.Execute("""
+      CREATE TRIGGER reject_turn_folds BEFORE UPDATE OF position_version ON sessions
+      BEGIN SELECT RAISE(ABORT, 'reject turn folds'); END;
+      """);
+    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
+    Assert.Equal(66L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade retains schema 66
+    Assert.Equal(prior, Assert.Single(StoredTranscriptFolds.Read(database)));
+
+    database.Execute("DROP TRIGGER reject_turn_folds;");
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry upgrades
+    var folded = reopened.Positions.LocateFraction(session, 0, 1, new HashSet<Guid>());
+    Assert.Equal(turn.First, Assert.Single(folded.Entries, row => row.Work is { First: true }).Position.Entry);
+    Assert.Equal(turn.Answer, folded.Target!.Entry);
+    Assert.Equal(3, folded.State.EntryCount);
+    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM pragma_foreign_key_check;")); // raw-sql: rebuilt indexes retain valid references
+  }
+
   private static List<FoldPosition> ExpectedPositions(TemporaryDatabase database) {
     List<RawFold> raw = database.ReadRows("""
       SELECT f.first_entry_ordinal, f.session_id, f.history_revision, start.rank, start.prefix_weight,

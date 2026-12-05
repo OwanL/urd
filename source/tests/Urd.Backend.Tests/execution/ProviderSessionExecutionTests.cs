@@ -9,6 +9,7 @@ using Microsoft.Extensions.AI;
 using SkiaSharp;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Compaction;
+using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
@@ -307,7 +308,7 @@ public sealed class ProviderSessionExecutionTests {
       });
       Assert.Equal("developer", (string?)inputs[0][0]!["role"]);
       Assert.Contains(inputs[0], item => (string?)item!["role"] == "developer" &&
-          WireText(JsonSerializer.SerializeToElement(item["content"])).Contains("# Default working guidance", StringComparison.Ordinal));
+          WireText(JsonSerializer.SerializeToElement(item["content"])) == PrimarySessionGuidance.Text);
       Assert.Equal("go", WireText(JsonSerializer.SerializeToElement(inputs[0][^1]!["content"])));
       for (int i = 1; i < inputs.Length; i++) {
         JsonObject baseline = (JsonObject)requests[0].DeepClone();

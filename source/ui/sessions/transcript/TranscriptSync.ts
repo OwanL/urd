@@ -63,6 +63,7 @@ export interface TranscriptChatView {
   // Only an applied publication can supply session facts. A cached board is not confirmation.
   readonly sessionFacts: "unconfirmed" | "confirmed" | "held";
   readonly seekingLatest: boolean;
+  readonly loadingAdjacent: "before" | "after" | null;
   readonly error: string | null;
   readonly projection: TranscriptRebuild | null;
   readonly invalidation: number;
@@ -82,6 +83,7 @@ const initialView: TranscriptChatView = {
   current: false,
   sessionFacts: "unconfirmed",
   seekingLatest: false,
+  loadingAdjacent: null,
   error: null,
   projection: null,
   invalidation: 0,
@@ -94,6 +96,7 @@ interface CachedChat {
 
 interface CoveragePlan {
   readonly size: TranscriptCoverageRequest;
+  readonly direction?: "before" | "after";
   readonly repair?: {
     readonly target: TranscriptTarget;
     readonly placement: TranscriptPosition;
@@ -299,6 +302,7 @@ export class TranscriptSync {
     displayed: TranscriptWindow,
     anchor: TranscriptAnchor,
     mountedBlocks: number,
+    direction: "before" | "after" = "before",
   ): void {
     const watch = this.watch;
     if (
@@ -307,8 +311,18 @@ export class TranscriptSync {
       this.read(session).ready?.window !== displayed
     )
       return;
-    if (this.isPending(watch) && (watch.explicit || watch.coverage)) return;
-    if (watch.coverage && !watch.coverage.repair && sameTarget(watch.request.target, anchor))
+    if (
+      this.isPending(watch) &&
+      (watch.explicit ||
+        (watch.coverage && (!watch.coverage.direction || watch.coverage.direction === direction)))
+    )
+      return;
+    if (
+      watch.coverage &&
+      !watch.coverage.repair &&
+      watch.coverage.direction === direction &&
+      sameTarget(watch.request.target, anchor)
+    )
       return;
     // Reserve earlier blocks without taking space from the normal forward window.
     const beforeBlocks = Math.min(
@@ -317,6 +331,7 @@ export class TranscriptSync {
     );
     this.open(anchor, false, 0, false, {
       size: { maximumBlocks: Math.max(48, beforeBlocks * 3), beforeBlocks },
+      direction,
     });
   }
 
@@ -448,6 +463,7 @@ export class TranscriptSync {
       current: true,
       sessionFacts: "confirmed",
       seekingLatest: false,
+      loadingAdjacent: null,
     });
     watch.repairs = 0;
     this.offer(watch);
@@ -485,6 +501,7 @@ export class TranscriptSync {
     }
     this.open(target, watch.explicit && !view.current, 0, false, {
       size: { maximumBlocks, beforeBlocks },
+      ...(watch.coverage?.direction && { direction: watch.coverage.direction }),
       repair: { target: offer.target, placement },
     });
   }
@@ -691,6 +708,7 @@ export class TranscriptSync {
         ready: next,
         current: true,
         sessionFacts: "confirmed",
+        loadingAdjacent: null,
         projection: null,
         error: null,
       });
@@ -823,6 +841,7 @@ export class TranscriptSync {
       staging: null,
       current: false,
       sessionFacts: "unconfirmed",
+      loadingAdjacent: null,
       error,
     });
   }
@@ -839,6 +858,7 @@ export class TranscriptSync {
       ready: null,
       current: false,
       sessionFacts: "unconfirmed",
+      loadingAdjacent: null,
       invalidation: view.invalidation + 1,
     });
   }
@@ -921,6 +941,7 @@ export class TranscriptSync {
     this.publish(session, {
       ...view,
       seekingLatest: target.kind === "tail" && (explicit || view.ready?.target.kind !== "tail"),
+      loadingAdjacent: coverage?.direction ?? null,
       error: null,
       projection: null,
     });
@@ -946,6 +967,7 @@ export class TranscriptSync {
       sessionFacts:
         view.sessionFacts === "unconfirmed" ? "unconfirmed" : (sessionFacts ?? view.sessionFacts),
       seekingLatest: false,
+      loadingAdjacent: null,
     });
   }
 

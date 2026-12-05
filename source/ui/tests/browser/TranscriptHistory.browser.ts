@@ -5,7 +5,7 @@ import { afterPaint, transcriptPort, visibleTranscriptText } from "./TranscriptF
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 
 void test(
-  "slow adjacent loads keep the visible source steady and sustained scrolling crosses windows",
+  "adjacent reads preserve the reading anchor without blocking native scrolling",
   { timeout: 120_000 },
   async (t) => {
     const host = await startTranscriptHost(t);
@@ -25,149 +25,153 @@ void test(
       session,
     );
     const port = page.locator(transcriptPort);
-    const readAnchor = () =>
+    await visibleTranscriptText(page, lines.at(-1)!);
+    await port.hover();
+    const anchor = () =>
       port.evaluate((node) => {
-        const { top, bottom } = node.getBoundingClientRect();
-        const lines = node.querySelectorAll(
+        const bounds = node.getBoundingClientRect();
+        for (const line of node.querySelectorAll(
           '.transcript-surface:not([data-transcript-staging]) [data-kind="codeLine"]',
-        );
-        for (const line of lines) {
-          const bounds = line.getBoundingClientRect();
-          if (bounds.bottom <= top || bounds.top >= bottom) continue;
+        )) {
+          const rect = line.getBoundingClientRect();
+          if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) continue;
           return {
             line: Number(line.textContent?.match(/history-line-(\d+)/)?.[1]),
-            offset: bounds.top - top,
+            offset: rect.top - bounds.top,
           };
         }
         throw new Error("No code line at the viewport anchor");
       });
-    const commitMark = "urd:transcript:viewport-commit";
     const commits = () =>
-      page.evaluate((name) => performance.getEntriesByName(name).length, commitMark);
-    const waitForCommit = (before: number) =>
-      page.waitForFunction(
-        ({ name, before }) => performance.getEntriesByName(name).length > before,
-        { name: commitMark, before },
-      );
-    const wheel = async (delta: number) => {
-      await page.mouse.wheel(0, delta);
-      await afterPaint(page);
-      return readAnchor();
+      page.evaluate(() => performance.getEntriesByName("urd:transcript:viewport-commit").length);
+    const assertBounded = async () => {
+      const count = await port
+        .locator('.transcript-surface:not([data-transcript-staging]) [data-kind="codeLine"]')
+        .count();
+      assert.ok(count > 0 && count < 2000, `mounted code lines must stay bounded, got ${count}`);
     };
-    const assertStationary = async (
-      before: number,
-      reversal: Awaited<ReturnType<typeof readAnchor>>,
-    ) => {
-      await waitForCommit(before);
-      await afterPaint(page);
-      const stationary = await readAnchor();
-      assert.equal(stationary.line, reversal.line, "the arriving window changed the reading line");
-      assert.ok(Math.abs(stationary.offset - reversal.offset) <= 1, "the reading line jumped");
-      return stationary;
-    };
+    await assertBounded();
 
-    await visibleTranscriptText(page, lines.at(-1)!);
-    await port.hover();
-    const initial = await commits();
-    await wheel(-40);
-    await waitForCommit(initial);
-
-    // Delay the registration itself, so no board for the first edge is in flight yet.
-    let held: Promise<void> | undefined;
-    const holdNextWatch = () => {
-      let release!: () => void;
-      held = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      return release;
-    };
-    const watches: string[] = [];
+    let release!: () => void;
+    let hold = false;
+    let requests = 0;
     await page.route("**/api/events/*/transcript", async (route) => {
-      const watch = route.request().postDataJSON() as { target?: { kind: string } };
-      if (watch.target) {
-        watches.push(watch.target.kind);
-        const gate = held;
-        held = undefined;
-        await gate;
+      const watch = route.request().postDataJSON() as { coverage?: object };
+      if (hold && watch.coverage) {
+        hold = false;
+        requests++;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
       }
       await route.continue();
     });
-    let release = holdNextWatch();
+    const moveToEdge = (direction: "before" | "after") =>
+      port.evaluate((node, edge) => {
+        node.scrollTop = edge === "before" ? 0 : node.scrollHeight - node.clientHeight;
+      }, direction);
+    const waitForHeld = async (direction: "before" | "after") => {
+      const previous = requests;
+      hold = true;
+      // Local rows may extend the native range before the server edge is reached.
+      for (let i = 0; i < 100 && requests === previous; i++) {
+        await moveToEdge(direction);
+        await page.mouse.wheel(0, direction === "before" ? -120 : 120);
+        await afterPaint(page);
+      }
+      assert.equal(requests, previous + 1, `expected ${direction} edge read`);
+      await moveToEdge(direction);
+      await afterPaint(page);
+    };
     try {
-      const before = await commits();
-      for (let step = 0; step < 25 && !watches.length; step++) await wheel(-80);
+      await waitForHeld("before");
+      const top = await port.evaluate((node) => node.scrollTop);
+      assert.ok(top <= 1, `the loaded top must be reachable during the request, got ${top}`);
       assert.equal(
-        watches.length,
-        1,
-        "expected an adjacent read while moving across bounded history",
+        await port.getByText("Show a long code block", { exact: true }).count(),
+        0,
+        "paging must not seek to the global beginning",
       );
-      let edge = await readAnchor();
-      for (let step = 0; step < 4; step++) edge = await wheel(-80);
-      let reversal = edge;
-      for (let step = 0; step < 4; step++) {
-        const next = await wheel(80);
-        assert.ok(next.line >= reversal.line, "downward scrolling moved to older source");
-        reversal = next;
-      }
-      assert.ok(reversal.line > edge.line, "reversing while a request is held must scroll visibly");
-      assert.equal(watches.length, 1, "movement must not repeatedly replace the held read");
-      assert.equal(await commits(), before, "the adjacent window is still held");
-
-      release();
-      const stationary = await assertStationary(before, reversal);
-      let previous = stationary;
-      for (let step = 0; step < 60; step++) {
-        const next = await wheel(-110);
-        assert.ok(next.line <= previous.line, "upward scrolling moved to newer source");
-        previous = next;
-      }
-      assert.ok(previous.line < stationary.line - 200, "older source must become visible");
+      const before = await commits();
+      await page.mouse.wheel(0, 240);
+      await afterPaint(page);
+      const reading = await anchor();
       assert.ok(
-        watches.length <= 3,
-        `adjacent scroll caused redundant reads: ${watches.join(", ")}`,
+        (await port.evaluate((node) => node.scrollTop)) > top + 20,
+        "reversing direction must move immediately while the read is held",
       );
-
-      const holdForwardRead = async () => {
-        await port.press("Home");
-        await visibleTranscriptText(page, "Show a long code block");
-        await wheel(120);
-        const before = await commits();
-        watches.length = 0;
-        release = holdNextWatch();
-        for (let step = 0; step < 55 && !watches.length; step++) await wheel(430);
-        assert.equal(watches.length, 1, "expected a bounded forward read");
-        return { before, edge: await readAnchor() };
-      };
-
-      // Reversing within the overlap must not jump back to the old edge.
-      const { before: fromStart, edge: forwardEdge } = await holdForwardRead();
-      let returned = forwardEdge;
-      for (let step = 0; step < 8; step++) returned = await wheel(-80);
-      assert.ok(returned.line < forwardEdge.line, "reversing must reveal earlier lines");
-      assert.equal(watches.length, 1);
-      assert.equal(await commits(), fromStart, "the adjacent window is still held");
+      const selected = await port.evaluate((node) => {
+        const viewport = node.getBoundingClientRect();
+        const line = [...node.querySelectorAll('[data-kind="codeLine"]')].find(
+          (row) => row.getBoundingClientRect().top > viewport.top + 16,
+        );
+        if (!line) throw new Error("Expected a visible line to select");
+        const range = new Range();
+        range.selectNodeContents(line);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return selection.toString();
+      });
+      assert.match(selected, /history-line-/);
       release();
-      const resumed = await assertStationary(fromStart, returned);
-      let forward = resumed;
-      for (let step = 0; step < 16; step++) {
-        const next = await wheel(110);
-        assert.ok(next.line >= forward.line, "forward scrolling moved to older source");
-        forward = next;
+      await page.waitForFunction(
+        (count) =>
+          document.querySelector("[data-transcript-staging]") ||
+          performance.getEntriesByName("urd:transcript:viewport-commit").length > count,
+        before,
+      );
+      await afterPaint(page);
+      assert.equal(await page.evaluate(() => window.getSelection()?.toString()), selected);
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+      await page.waitForFunction(
+        (count) => performance.getEntriesByName("urd:transcript:viewport-commit").length > count,
+        before,
+      );
+      await afterPaint(page);
+      const restored = await anchor();
+      assert.equal(restored.line, reading.line);
+      assert.ok(
+        Math.abs(restored.offset - reading.offset) <= 1,
+        "adjacent arrival moved the reading anchor",
+      );
+      await assertBounded();
+
+      // Move through enough older windows to evict the tail, then request a newer neighbour.
+      for (let i = 0; i < 8; i++) {
+        const count = await commits();
+        for (let attempt = 0; attempt < 100 && (await commits()) === count; attempt++) {
+          await moveToEdge("before");
+          await page.mouse.wheel(0, -120);
+          await afterPaint(page);
+        }
+        assert.ok((await commits()) > count, "expected another older window");
       }
-      assert.ok(forward.line > resumed.line + 30, "newer source must become visible");
-
-      // Reversing past the overlap must keep the displayed position and recenter the read.
-      const outside = await holdForwardRead();
-      let earlier = outside.edge;
-      for (let step = 0; step < 18; step++) earlier = await wheel(-400);
-      assert.ok(earlier.line < outside.edge.line - 200);
-      assert.equal(watches.length, 1);
-      assert.equal(await commits(), outside.before);
+      await assertBounded();
+      await waitForHeld("after");
+      const bottom = await port.evaluate((node) => node.scrollTop);
+      const forwardCommit = await commits();
+      await page.mouse.wheel(0, -240);
+      await afterPaint(page);
+      const forwardReading = await anchor();
+      assert.ok(
+        (await port.evaluate((node) => node.scrollTop)) < bottom - 20,
+        "reverse scrolling must work while the forward read is held",
+      );
       release();
-      await assertStationary(outside.before, earlier);
-      assert.deepEqual(watches, ["anchor", "anchor"], "only the recentered window can apply");
+      await page.waitForFunction(
+        (count) => performance.getEntriesByName("urd:transcript:viewport-commit").length > count,
+        forwardCommit,
+      );
+      await afterPaint(page);
+      const forwardRestored = await anchor();
+      assert.equal(forwardRestored.line, forwardReading.line);
+      assert.ok(Math.abs(forwardRestored.offset - forwardReading.offset) <= 1);
+      await assertBounded();
+      await page.getByRole("button", { name: "Jump to latest" }).click();
+      await visibleTranscriptText(page, lines.at(-1)!);
     } finally {
-      release();
+      release?.();
     }
   },
 );

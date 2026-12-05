@@ -71,7 +71,7 @@ async function show(page: Page, questions: UserQuestion[], height: "tall" | "sho
 // Sample the space occupied by the panel, including its margins, without relying on its markup.
 async function sample(page: Page, action: () => Promise<void>, duration = 650) {
   await page.evaluate((duration) => {
-    const history = document.querySelector(".transcript-presentation")!;
+    const history = document.querySelector(".transcript-viewport")!;
     const composer = document.querySelector("#composer")!;
     const row = document.querySelector('[data-transcript-block="row-15"]')!;
     const samples: { gap: number; composer: number; anchor: number }[] = [];
@@ -114,7 +114,7 @@ void test("the native transcript scrollbar reaches the composer beside pending q
     port.evaluate((element: HTMLElement) => {
       const rect = element.getBoundingClientRect();
       const tray = document.querySelector(".user-question-tray")!.getBoundingClientRect();
-      const visible = document.querySelector(".transcript-presentation")!.getBoundingClientRect();
+      const visible = document.querySelector(".transcript-viewport")!.getBoundingClientRect();
       return {
         bottom: rect.bottom,
         right: rect.right,

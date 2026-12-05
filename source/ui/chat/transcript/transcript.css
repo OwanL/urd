@@ -117,17 +117,16 @@
   overscroll-behavior-y: contain;
 }
 
-.transcript-canvas {
-  /* Reserve the same inset in the canvas and port so the native scroll range is unchanged. */
-  height: calc(var(--transcript-height, 0px) + var(--transcript-dock-inset, 0px));
-  min-height: 100%;
+.transcript-scrollport::after {
+  /* Extend the track beside the dock without scrolling the last message under it. */
+  content: "";
+  display: block;
+  height: var(--transcript-dock-inset, 0px);
 }
 
 .transcript-presentation {
-  position: sticky;
-  top: 0;
-  height: calc(100cqh - var(--transcript-dock-inset, 0px));
-  overflow: clip;
+  position: relative;
+  min-height: calc(100cqh - var(--transcript-dock-inset, 0px));
 }
 
 .transcript-empty .transcript-presentation {
@@ -152,6 +151,24 @@
 .transcript-block {
   display: flow-root;
   min-width: 0;
+}
+
+.transcript-edge-loading {
+  position: absolute;
+  inset: 8px auto auto 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-popover);
+  color: var(--text-secondary);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.transcript-edge-loading[data-edge="after"] {
+  inset-block: auto 8px;
 }
 
 .transcript-pinned-work {

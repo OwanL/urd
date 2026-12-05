@@ -40,7 +40,9 @@ public sealed class BrowserViewerRoutesTests {
       Assert.Equal(HttpStatusCode.OK, response.StatusCode);
       AssertPrivateResponse(response);
       using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+      Assert.Equal(2, body.RootElement.EnumerateObject().Count());
       Assert.Empty(body.RootElement.GetProperty("pages").EnumerateArray());
+      Assert.Equal(OperatingSystem.IsWindows(), body.RootElement.GetProperty("savedLogins").GetBoolean());
     }
     foreach (Guid id in new[] { child, Guid.NewGuid() }) {
       using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, $"/api/sessions/{id:D}/browser");

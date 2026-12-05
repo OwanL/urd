@@ -14,7 +14,7 @@ import { FixtureComposer } from "./FixtureComposer.tsx";
 
 function fixturePages() {
   const hash = location.hash;
-  if (hash === "#bitwarden-empty") return [];
+  if (hash === "#no-pages") return [];
   if (hash.startsWith("#login-prompt")) {
     const kind = hash === "#login-prompt-fill" || hash === "#login-prompt-stale" ? "fill" : "save";
     const targetOrigin =
@@ -40,7 +40,7 @@ function fixturePages() {
       },
     ];
   }
-  return [
+  const pages = [
     {
       id: "page",
       ownerId: "owner",
@@ -49,6 +49,15 @@ function fixturePages() {
       active: true,
     },
   ];
+  if (hash === "#multiple-pages")
+    pages.push({
+      id: "second",
+      ownerId: "owner",
+      title: "Second page",
+      url: "https://second.example",
+      active: false,
+    });
+  return pages;
 }
 
 const client = new SessionClient(new URL(location.origin));
@@ -80,17 +89,13 @@ window.fetch = async (input, init) => {
       status: action === "dismiss-prompt" ? "dismissed" : action === "fill" ? "filled" : "saved",
     });
   }
-  if (init?.method === "DELETE") return new Response(null, { status: 204 });
-  const body =
-    init?.method === "POST"
-      ? { id: "vault", ownerId: "session", title: "Bitwarden", url: "", active: false }
-      : {
-          bitwarden: location.hash.startsWith("#bitwarden"),
-          savedLogins:
-            location.hash.startsWith("#saved-login") || location.hash.startsWith("#login-prompt"),
-          pages: fixturePages(),
-        };
-  return Response.json(body);
+  if (String(input).endsWith("/browser"))
+    return Response.json({
+      savedLogins:
+        location.hash.startsWith("#saved-login") || location.hash.startsWith("#login-prompt"),
+      pages: fixturePages(),
+    });
+  return new Response(null, { status: 404 });
 };
 
 BrowserPageStream.prototype.send = () => true;

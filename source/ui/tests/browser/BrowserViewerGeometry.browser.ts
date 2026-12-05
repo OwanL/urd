@@ -60,21 +60,21 @@ void test("browser launcher keeps its contour on hover and open while retaining 
   }
 });
 
-void test("Bitwarden opens from the keyboard and returns to the selected browser page", async () => {
+void test("keyboard navigation switches between browser tabs", async () => {
   const page = await browser.newPage();
   try {
-    await page.goto(`${server.resolvedUrls!.local[0]}geometry-test#bitwarden`);
+    await page.goto(`${server.resolvedUrls!.local[0]}geometry-test#multiple-pages`);
     await page.getByRole("button", { name: "Join browser" }).click();
-    const normal = page.getByRole("tab", { name: "Example" });
-    const key = page.getByRole("button", { name: "Open Bitwarden" });
-    await key.focus();
-    await key.press("Enter");
-    await page.getByRole("region", { name: "Bitwarden" }).locator("canvas").waitFor();
-    assert.equal(await normal.getAttribute("aria-selected"), "false");
-    await normal.click();
+    const first = page.getByRole("tab", { name: "Example" });
+    const second = page.getByRole("tab", { name: "Second page" });
+    await first.press("ArrowRight");
+    await page.getByRole("tabpanel", { name: "Second page" }).locator("canvas").waitFor();
+    assert.equal(await first.getAttribute("aria-selected"), "false");
+    assert.equal(await second.evaluate((tab) => tab === document.activeElement), true);
+    await page.keyboard.press("ArrowLeft");
     await page.getByRole("tabpanel", { name: "Example" }).locator("canvas").waitFor();
-    await key.waitFor();
-    assert.equal(await normal.getAttribute("aria-selected"), "true");
+    assert.equal(await first.getAttribute("aria-selected"), "true");
+    assert.equal(await first.evaluate((tab) => tab === document.activeElement), true);
   } finally {
     await page.close();
   }
@@ -88,7 +88,7 @@ for (const hasTouch of [false, true]) {
     });
     try {
       const url = `${server.resolvedUrls!.local[0]}geometry-test${hasTouch ? "?question" : ""}`;
-      await page.goto(`${url}#bitwarden-empty`);
+      await page.goto(`${url}#no-pages`);
       if (hasTouch) {
         await page.getByRole("button", { name: "Other answer" }).waitFor();
         await page.locator(".user-question-tray").evaluate(async (tray) => {
@@ -96,7 +96,7 @@ for (const hasTouch of [false, true]) {
         });
       }
       const transcript = await rect(page, ".transcript");
-      await page.evaluate(() => (location.hash = "bitwarden"));
+      await page.evaluate(() => (location.hash = "multiple-pages"));
       const join = page.getByRole("button", { name: "Join browser" });
       await join.waitFor();
       const composer = await rect(page, ".composer");
@@ -118,7 +118,7 @@ for (const hasTouch of [false, true]) {
       await join.click({ position: { x: 1, y: 1 } });
       await page.getByRole("tab", { name: "Example" }).waitFor();
       sameRect(await rect(page, ".transcript"), transcript);
-      await page.evaluate(() => (location.hash = "bitwarden-empty"));
+      await page.evaluate(() => (location.hash = "no-pages"));
       await page.getByRole("tab", { name: "Example" }).waitFor({ state: "detached" });
       assert.equal(await page.locator(".browser-launcher").count(), 0);
       assert.equal(await page.locator(".browser-viewer-panel").count(), 0);
@@ -516,6 +516,8 @@ void test("viewer header has ordered minimize and maximize buttons with keyboard
     const header = page.locator(".browser-viewer-header");
     const maximize = page.getByRole("button", { name: "Maximize viewer" });
     assert.equal(await header.locator("select").count(), 0);
+    assert.equal(await header.getByRole("tablist").count(), 0);
+    assert.equal(await header.getByText("Example", { exact: true }).count(), 1);
     assert.deepEqual(
       await header
         .locator("button[aria-label]")

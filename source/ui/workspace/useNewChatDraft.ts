@@ -7,7 +7,11 @@ import { NewChatImages } from "./NewChatImages.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
 import { useNewChatImages } from "./useNewChatImages.ts";
 
-export function useNewChatDraft(client: SessionClient, workspace: WorkspaceCommandAccess) {
+export function useNewChatDraft(
+  client: SessionClient,
+  workspace: WorkspaceCommandAccess,
+  onForegroundPromotion: (id: string) => void,
+) {
   const input = useRef<HTMLTextAreaElement>(null);
   const handoffFocus = useRef<string | null>(null);
   const [, changed] = useState(0);
@@ -31,7 +35,7 @@ export function useNewChatDraft(client: SessionClient, workspace: WorkspaceComma
           const foreground = current.activeId === null;
           if (foreground && input.current?.closest(".chat-view")?.contains(document.activeElement))
             handoffFocus.current = id;
-          return workspace.save({
+          const saved = workspace.save({
             ...current,
             activeId: foreground ? id : current.activeId,
             tabs: [...current.tabs, id],
@@ -40,6 +44,8 @@ export function useNewChatDraft(client: SessionClient, workspace: WorkspaceComma
               [id]: { ...newChat(selection), knownExecutionId: receipt.executionId },
             },
           });
+          if (saved && foreground) onForegroundPromotion(id);
+          return saved;
         },
       }),
   );

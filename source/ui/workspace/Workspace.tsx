@@ -78,7 +78,8 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   const models = useModelOptions(providers, setupComplete);
   const preferences = usePreferences(preferencesClient);
   useMotionPreference(preferences.ui.alwaysAnimate);
-  const newChat = useNewChatDraft(sessions, workspace.access);
+  const [requestedWorkingTab, setRequestedWorkingTab] = useState<string | null>(null);
+  const newChat = useNewChatDraft(sessions, workspace.access, setRequestedWorkingTab);
   const [commandState, setCommandState] = useState<WorkspaceCommandState>(
     emptyWorkspaceCommandState,
   );
@@ -234,21 +235,25 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     events.registered,
   );
   const shownActiveId = handoff.visible?.rootId ?? null;
-  const requestedWorkingTab = useRef<string | null>(null);
   const attachedWorkingTab = useRef<string | null>(null);
   const workingTabId =
     shownActiveId !== null &&
     !pinnedTabs.has(shownActiveId) &&
     (attachedWorkingTab.current === shownActiveId ||
-      (requestedWorkingTab.current === shownActiveId && activeId === shownActiveId))
+      (requestedWorkingTab === shownActiveId && activeId === shownActiveId))
       ? shownActiveId
       : null;
   useLayoutEffect(() => {
     // Attach at transcript reveal, and keep the old attachment during a staged handoff.
     attachedWorkingTab.current = workingTabId;
-    if (requestedWorkingTab.current !== activeId || requestedWorkingTab.current === workingTabId)
-      requestedWorkingTab.current = null;
-  }, [activeId, workingTabId]);
+    if (
+      requestedWorkingTab &&
+      (requestedWorkingTab !== activeId ||
+        requestedWorkingTab === workingTabId ||
+        pinnedTabs.has(requestedWorkingTab))
+    )
+      setRequestedWorkingTab(null);
+  }, [activeId, pinnedTabs, requestedWorkingTab, workingTabId]);
   const visibleSession = conversationId(handoff.visible);
   const stagingSession = conversationId(handoff.staging);
   const { visibleTabs, workingTabs } = projectWorkspaceTabs(
@@ -290,10 +295,12 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     return watching;
   };
   function openWorkingTab(id: string) {
-    requestedWorkingTab.current = id;
-    if (inspect(id, [])) return true;
-    requestedWorkingTab.current = null;
-    return false;
+    const opened = inspect(id, []);
+    setRequestedWorkingTab(opened ? id : null);
+    return opened;
+  }
+  function onSendAccepted(id: string) {
+    if (access.read().activeId === id) setRequestedWorkingTab(id);
   }
   function navigateDisplayedTranscript() {
     // Explicit navigation belongs to the pane the user can see, not a tab still loading.
@@ -575,6 +582,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
                     inspect(session, []);
                   } else sync.seek(session, { kind: "tail" });
                 }}
+                onSendAccepted={onSendAccepted}
                 onComposerMount={newChat.focusPromotedComposer}
                 pasteEnabled={!settingsOpen}
                 onUploadsPendingChange={onUploadsPendingChange}

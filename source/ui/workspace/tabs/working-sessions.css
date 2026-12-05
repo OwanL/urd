@@ -61,6 +61,15 @@
   animation: working-tab-appear var(--working-motion);
 }
 
+.working-tab-slot.is-docking {
+  overflow: visible;
+}
+
+.working-tab-slot.is-docking > .chat-tab {
+  --working-start-opacity: 1;
+  z-index: 1;
+}
+
 .working-tab-exit {
   display: flex;
   align-items: center;
@@ -97,7 +106,7 @@
 
 @keyframes working-tab-appear {
   from {
-    opacity: 0.45;
+    opacity: var(--working-start-opacity, 0.45);
   }
 }
 
@@ -107,7 +116,7 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
+:where(:root[data-reduced-motion]) {
   .working-tab-exit {
     display: none;
   }

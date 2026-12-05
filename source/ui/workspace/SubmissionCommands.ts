@@ -67,14 +67,14 @@ export class SubmissionCommands {
     canSend: boolean,
     defaultSelection: LlmSelection | null,
     onJournaled?: (submissionId: string) => void,
-  ): Promise<void> {
+  ): Promise<UserMessageReceipt | null> {
     if (
       !canSend ||
       !this.access.canPersist() ||
       this.coordinator.compactionBlocksSend(id, snapshot) ||
       this.coordinator.executionSettingsSaving(id)
     )
-      return;
+      return null;
     const latest = this.access.read().chats[id];
     const useSavedSelection = usesSavedMessageSelection(snapshot, active);
     const selection = messageSelection(latest, snapshot, defaultSelection, useSavedSelection);
@@ -89,7 +89,7 @@ export class SubmissionCommands {
       (latest.draftImages.length > 0 && selection.supportsImages === false) ||
       submissionTextError(latest.draft)
     )
-      return;
+      return null;
 
     const original: UserMessageSubmission = {
       submissionId: newUuid(),
@@ -115,10 +115,10 @@ export class SubmissionCommands {
             }
           : previous,
       );
-      return;
+      return null;
     }
     onJournaled?.(original.submissionId);
-    await this.reconcile(id, true, true);
+    return this.reconcile(id, true, true);
   }
 
   async continueSession(

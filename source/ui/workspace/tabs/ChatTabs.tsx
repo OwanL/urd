@@ -90,6 +90,7 @@ export function ChatTabs({
   onOpenSubagent,
 }: ChatTabsProps) {
   const tabList = useRef<HTMLDivElement>(null);
+  const workingSlot = useRef<HTMLDivElement>(null);
   const workingToggle = useRef<HTMLButtonElement>(null);
   const workingFocusRequest = useRef<string | null>(null);
   const attachedTab = tabs.find((tab) => tab.id === workingTabId);
@@ -138,6 +139,7 @@ export function ChatTabs({
   const dragging = drag.draggedId !== null;
   const cancelTabMotion = useWorkingTabMotion(
     drag.strip,
+    workingSlot,
     JSON.stringify(
       stripTabs.map(({ id, title, pinned, status, questionStatus }) => [
         id,
@@ -148,7 +150,7 @@ export function ChatTabs({
       ]),
     ),
     workingTabs.map(({ id }) => id).join(","),
-    !!attachedTab,
+    attachedTab?.id ?? null,
     dragging,
   );
   const menuTab = target && tabs.find((tab) => tab.id === target.rootId);
@@ -503,7 +505,7 @@ export function ChatTabs({
         onClickCapture={drag.suppressClick}
         onKeyDown={navigateTabs}
       >
-        <div class="working-tab-slot">
+        <div class="working-tab-slot" ref={workingSlot}>
           {attachedTab ? (
             renderTab(attachedTab, true)
           ) : lastAttachedTitle.current !== null ? (

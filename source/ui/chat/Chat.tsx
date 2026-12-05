@@ -61,6 +61,7 @@ interface ChatProps {
   transcriptPaused?: boolean;
   onTranscriptReady?(sessionId: string): void;
   onTranscriptSend?(sessionId: string): void;
+  onSendAccepted?(sessionId: string): void;
   onTranscriptNavigate?(): boolean;
   chat: ChatState;
   defaultSelection: LlmSelection | null;
@@ -103,6 +104,7 @@ export function Chat({
   transcriptPaused = false,
   onTranscriptReady,
   onTranscriptSend,
+  onSendAccepted,
   onTranscriptNavigate,
   chat,
   defaultSelection,
@@ -727,17 +729,21 @@ export function Chat({
             !composerUploads.pending() &&
             snapshot
           )
-            void commands.send(
-              sessionId,
-              snapshot,
-              state.active,
-              state.canSend,
-              defaultSelection,
-              (submissionId) => {
-                setLocalSubmission(submissionId);
-                onTranscriptSend?.(sessionId);
-              },
-            );
+            void commands
+              .send(
+                sessionId,
+                snapshot,
+                state.active,
+                state.canSend,
+                defaultSelection,
+                (submissionId) => {
+                  setLocalSubmission(submissionId);
+                  onTranscriptSend?.(sessionId);
+                },
+              )
+              .then((receipt) => {
+                if (receipt?.acceptance === "accepted") onSendAccepted?.(sessionId);
+              });
         }}
         onContinue={() => {
           if (!workingDirectoryGate.current && !composerUploads.pending() && snapshot)

@@ -45,7 +45,7 @@ export function useTranscriptPane(
     incoming,
     appliedWindow,
     placement: view.staging?.placement,
-    readPendingSeek: useCallback(() => sync.pendingSeekTarget(session), [sync, session]),
+    loadingAdjacent: view.loadingAdjacent,
     onApplied: useCallback(
       (window: TranscriptWindow) => {
         measured.current.add(window);
@@ -65,8 +65,12 @@ export function useTranscriptPane(
     ),
     onSeek: useCallback((target: TranscriptTarget) => sync.seek(session, target), [sync, session]),
     onLoadAdjacent: useCallback(
-      (window: TranscriptWindow, anchor: TranscriptAnchor, mountedBlocks: number) =>
-        sync.loadAdjacent(session, window, anchor, mountedBlocks),
+      (
+        window: TranscriptWindow,
+        anchor: TranscriptAnchor,
+        mountedBlocks: number,
+        direction: "before" | "after",
+      ) => sync.loadAdjacent(session, window, anchor, mountedBlocks, direction),
       [sync, session],
     ),
     onToggleFold: useCallback(

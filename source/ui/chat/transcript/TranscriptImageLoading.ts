@@ -1,4 +1,4 @@
-import { visibleTranscriptArea } from "./TranscriptScrollGeometry.ts";
+import { visibleTranscriptArea } from "./TranscriptVisibleArea.ts";
 
 type Priority = "outside" | "retained" | "near" | "visible";
 

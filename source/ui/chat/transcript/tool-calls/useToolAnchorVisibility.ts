@@ -1,6 +1,6 @@
 import type { RefObject } from "preact";
 import { useEffect } from "preact/hooks";
-import { visibleTranscriptArea } from "../TranscriptScrollGeometry.ts";
+import { visibleTranscriptArea } from "../TranscriptVisibleArea.ts";
 import type { ActiveTarget } from "./ToolRowInteractionTypes.ts";
 
 export function useToolAnchorVisibility(

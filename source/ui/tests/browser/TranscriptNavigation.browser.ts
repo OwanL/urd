@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright";
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
-import { visibleTranscriptText } from "./TranscriptFrames.ts";
+import { transcriptPort, visibleTranscriptText } from "./TranscriptFrames.ts";
 
 // Run explicitly with a Release Server containing the built production UI.
 const options = { timeout: 120_000 };
@@ -34,33 +34,98 @@ void test(
     const port = page.getByRole("region", { name: "Conversation" });
     const jump = page.getByRole("button", { name: "Jump to latest" });
     await visibleTranscriptText(page, "Navigation paragraph 159");
-    await port.focus();
-    await page.keyboard.press("Home");
-    await visibleTranscriptText(page, opening);
-    await jump.waitFor();
-    assert.equal(await port.evaluate((node) => document.activeElement === node), true);
-    await page.keyboard.press("End");
-    await visibleTranscriptText(page, "Navigation paragraph 159");
-    await jump.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("[data-transcript]").count(), 1);
+    assert.equal(await page.getByRole("slider", { name: "Transcript position" }).count(), 0);
+    const presentation = port.locator(".transcript-presentation");
+    assert.equal(await presentation.count(), 1);
+    assert.notEqual(
+      await presentation.evaluate((node) => getComputedStyle(node).position),
+      "absolute",
+      "transcript rows must participate in native flow",
+    );
+
+    let release!: () => void;
+    let target: string | undefined;
+    let hold = true;
+    await page.route("**/api/events/*/transcript", async (route) => {
+      const watch = route.request().postDataJSON() as { target?: { kind: string } };
+      if (hold && !target && watch.target) {
+        target = watch.target.kind;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      await route.continue();
+    });
+    try {
+      await port.focus();
+      const tail = await port.evaluate((node) => node.scrollTop);
+      await page.keyboard.press("Home");
+      await page.waitForFunction(
+        ({ selector, tail }) => (document.querySelector(selector)?.scrollTop ?? tail) < tail,
+        { selector: transcriptPort, tail },
+      );
+      await jump.waitFor();
+      assert.equal(
+        await port.getByText(opening, { exact: true }).count(),
+        0,
+        "Home does not seek to the global start",
+      );
+      assert.equal(await port.evaluate((node) => document.activeElement === node), true);
+      assert.notEqual(target, "fraction", "Home must not issue a global fraction seek");
+    } finally {
+      hold = false;
+      release?.();
+    }
+    const returnToLatest = async (input: "Home" | "touch") => {
+      if (input === "touch") await jump.tap();
+      else await jump.click();
+      try {
+        await visibleTranscriptText(page, "Navigation paragraph 159");
+        await jump.waitFor({ state: "hidden" });
+      } catch (cause) {
+        const marks = await page.evaluate(() =>
+          performance
+            .getEntriesByType("mark")
+            .filter((entry) => entry.name.startsWith("urd:transcript:"))
+            .map((entry) => [entry.name, (entry as PerformanceMark).detail]),
+        );
+        throw new Error(`Jump to latest after ${input}: ${JSON.stringify(marks.slice(-30))}`, {
+          cause,
+        });
+      }
+    };
+    await returnToLatest("Home");
 
     // Dispatch a genuine touch gesture through Chromium, not a programmatic scroll.
     const box = await port.boundingBox();
     assert.ok(box);
     const cdp = await context.newCDPSession(page);
     const x = box.x + box.width / 2;
+    await port.evaluate((node) => {
+      node.addEventListener(
+        "scroll",
+        () => (node.dataset.testScrollAt = String(performance.now())),
+      );
+    });
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchStart",
       touchPoints: [{ x, y: box.y + 180 }],
     });
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchMove",
-      touchPoints: [{ x, y: box.y + 400 }],
-    });
+    for (const offset of [230, 280, 330, 380, 400]) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x, y: box.y + offset }],
+      });
+    }
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await jump.waitFor();
-    await jump.click();
-    await visibleTranscriptText(page, "Navigation paragraph 159");
-    await jump.waitFor({ state: "hidden" });
+    // Tap after the native gesture and any edge compensation have settled.
+    await page.waitForFunction((selector) => {
+      const node = document.querySelector<HTMLElement>(selector);
+      return node?.dataset.testScrollAt && performance.now() - +node.dataset.testScrollAt > 180;
+    }, transcriptPort);
+    await returnToLatest("touch");
 
     const desktop = await host.browserPage(
       await browser.newContext({ viewport: { width: 2000, height: 750 }, reducedMotion: "reduce" }),
@@ -80,8 +145,7 @@ void test(
     await desktop.mouse.move(thumb.x, thumb.y);
     await desktop.mouse.down();
     try {
-      // Hold a single native drag through multiple bounded windows; repeated clicks
-      // would mask losing the scrollbar's pointer interaction during a replacement.
+      // A native drag moves within the currently loaded extent.
       for (let step = 1; step <= 24; step++) {
         await desktop.mouse.move(thumb.x, thumb.y - step * 14);
         await desktop.evaluate(
@@ -99,7 +163,7 @@ void test(
         const bounds = paragraph.getBoundingClientRect();
         return (
           number !== undefined &&
-          +number < 130 &&
+          +number < 159 &&
           bounds.bottom > viewport.top &&
           bounds.top < viewport.bottom
         );
@@ -112,23 +176,6 @@ void test(
     );
     await desktop.getByRole("button", { name: "Jump to latest" }).click();
     await visibleTranscriptText(desktop, "Navigation paragraph 159");
-    await desktop.mouse.move(thumb.x - 100, thumb.top + 200);
-    let thumbPosition = 1;
-    for (let step = 0; step < 18; step++) {
-      await desktop.mouse.wheel(0, -120);
-      const next = await desktopPort.evaluate(async (node) => {
-        await new Promise<void>((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => done())),
-        );
-        return node.scrollTop / Math.max(1, node.scrollHeight - node.clientHeight);
-      });
-      assert.ok(
-        next <= thumbPosition + 0.025,
-        `upward wheel reversed the thumb: ${thumbPosition} to ${next}`,
-      );
-      thumbPosition = next;
-    }
-    assert.ok(thumbPosition < 0.95, "wheel input moves the thumb away from the tail");
     assert.equal(await desktop.getByRole("slider", { name: "Transcript position" }).count(), 0);
   },
 );

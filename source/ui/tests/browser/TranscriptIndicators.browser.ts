@@ -6,7 +6,7 @@ import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 import { afterPaint, visibleTranscriptText } from "./TranscriptFrames.ts";
 
 void test(
-  "seeking an idle transcript preserves confirmed session indicators",
+  "paging an idle transcript preserves confirmed session indicators",
   { timeout: 120_000 },
   async (t) => {
     const host = await startTranscriptHost(t);
@@ -64,7 +64,7 @@ void test(
     const cost = page.getByRole("button", { name: /^Session API-equivalent cost:/ });
     const workingTime = await time.getAttribute("aria-label");
     const sessionCost = await cost.getAttribute("aria-label");
-    await page.evaluate(() => window.transcriptSnapshotGate.arm("fraction"));
+    await page.evaluate(() => window.transcriptSnapshotGate.arm("anchor"));
     await page.getByRole("region", { name: "Conversation" }).press("Home");
     await page.waitForFunction(
       () =>
@@ -85,11 +85,9 @@ void test(
       "same-session Send still waits for an applied watch",
     );
     await page.evaluate(() => window.transcriptSnapshotGate.release());
-    await visibleTranscriptText(page, "Opening prompt");
-    await afterPaint(page);
+    await context.and(page.locator(":enabled")).waitFor();
+    await send.and(page.locator(":enabled")).waitFor();
     assert.equal(await composer.inputValue(), "Draft while reading");
-    assert.equal(await context.isEnabled(), true);
-    assert.equal(await send.isEnabled(), true);
     assert.equal(metadataReads.length, readsBefore, metadataReads.slice(readsBefore).join(", "));
 
     await waitForRun(
@@ -105,7 +103,7 @@ void test(
 );
 
 void test(
-  "seeking during a run keeps Stop and Activity on the confirmed execution",
+  "paging during a run keeps Stop and Activity on the confirmed execution",
   { timeout: 120_000 },
   async (t) => {
     const host = await startTranscriptHost(t);
@@ -131,7 +129,7 @@ void test(
     const stop = page.getByRole("button", { name: "Stop", exact: true });
     await stop.waitFor();
     await visibleTranscriptText(page, "A long scripted response.");
-    await page.evaluate(() => window.transcriptSnapshotGate.arm("fraction"));
+    await page.evaluate(() => window.transcriptSnapshotGate.arm("anchor"));
     await page.getByRole("region", { name: "Conversation" }).press("Home");
     await page.waitForFunction(
       () =>

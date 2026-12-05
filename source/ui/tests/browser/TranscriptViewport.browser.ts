@@ -50,9 +50,34 @@ async function waitForParsedSnapshot(page: Page, requestId: string, parts: numbe
 }
 
 async function openOlderHistory(page: Page, marker: string) {
-  await page.getByRole("region", { name: "Conversation" }).press("Home");
-  await visibleTranscriptText(page, marker);
-  await jump(page).waitFor();
+  const port = page.getByRole("region", { name: "Conversation" });
+  // Stay in the scrollport padding, outside nested scrollable work disclosures.
+  await port.hover({ position: { x: 5, y: 5 } });
+  for (let step = 0; step < 120; step++) {
+    const visible = await port.getByText(marker, { exact: true }).evaluateAll((nodes) =>
+      nodes.some((node) => {
+        const bounds = node.closest("[data-transcript]")?.getBoundingClientRect();
+        const rect = node.getBoundingClientRect();
+        return (
+          bounds &&
+          node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+          rect.top >= bounds.top - 1 &&
+          rect.bottom <= bounds.bottom + 1 &&
+          rect.width > 0
+        );
+      }),
+    );
+    if (visible) {
+      await visibleTranscriptText(page, marker);
+      await jump(page).waitFor();
+      return;
+    }
+    // A wheel can move within the loaded window without causing a commit. Keep
+    // scrolling through native edges instead of treating each input as a seek.
+    await page.mouse.wheel(0, -900);
+    await page.waitForTimeout(100);
+  }
+  assert.fail(`Could not reach older history: ${marker}`);
 }
 
 async function waitForHeldSnapshot(page: Page) {
@@ -184,12 +209,7 @@ function workspaceReading() {
     await verifySustainedScrolling(mobile, "touch");
     await mobileContext.close();
 
-    const [seek] = await Promise.all([
-      waitForWatch(page, id, "fraction"),
-      openOlderHistory(page, rootMarker),
-    ]);
-    assert.equal(seek.version, 4);
-    assert.deepEqual(seek.target, { kind: "fraction", fraction: 0 });
+    await openOlderHistory(page, rootMarker);
     for (const [index, neighbor] of neighbors.entries()) {
       await tab(page, neighbor).click();
       await visibleTranscriptText(page, `Neighbor ready ${index}`);
@@ -432,29 +452,19 @@ async function verifyIndependentAnchors(
     (selector) => (document.querySelector(selector)?.scrollTop ?? 0) > 80,
     transcriptPort,
   );
-  const commits = await second.evaluate(
-    () => performance.getEntriesByName("urd:transcript:viewport-commit").length,
-  );
   await port.hover();
-  const [anchor] = await Promise.all([
-    waitForWatch(second, session, "anchor"),
-    second.mouse.wheel(0, -80),
-  ]);
-  assert.equal(anchor.version, 4);
-  assert.ok(anchor.target.kind === "anchor");
-  assert.notEqual(
-    anchor.target.entry.entryId,
-    firstEntry,
-    "the second client chose a different source entry",
-  );
-  await second.waitForFunction(
-    (before) => performance.getEntriesByName("urd:transcript:viewport-commit").length > before,
-    commits,
-  );
-  await jump(second).waitFor();
-  // The first wheel detaches at the tail; move into the committed archive window.
   await second.mouse.wheel(0, -300);
   await afterPaint(second);
+  await jump(second).waitFor();
+  const visibleEntry = await port.evaluate((node) => {
+    const bounds = node.getBoundingClientRect();
+    return [...node.querySelectorAll<HTMLElement>("[data-transcript-row]")].find((row) => {
+      const rect = row.getBoundingClientRect();
+      return rect.bottom > bounds.top && rect.top < bounds.bottom;
+    })?.dataset.transcriptRow;
+  });
+  assert.ok(visibleEntry);
+  assert.notEqual(visibleEntry, firstEntry, "the second client reads a different entry");
 
   const [stopHead, stopArchive] = await Promise.all([
     recordTranscriptFrames(first, { recordMissing: true }),
@@ -653,7 +663,7 @@ void test(
 
     const browser = await chromium.launch();
     t.after(() => browser.close());
-    for (const pending of ["none", "Home", "Jump to latest"] as const) {
+    for (const pending of ["none", "Jump to latest"] as const) {
       await t.test(pending, async () => {
         const context = await browser.newContext({
           viewport: { width: 1000, height: 650 },
@@ -671,15 +681,12 @@ void test(
           }
           let held: TranscriptWatch | undefined;
           if (pending !== "none") {
-            const kind = pending === "Home" ? "fraction" : "tail";
+            const kind = "tail";
             await page.evaluate<void, typeof kind>(
               (target) => window.transcriptSnapshotGate.arm(target),
               kind,
             );
-            [held] = await Promise.all([
-              waitForWatch(page, session, kind),
-              pending === "Home" ? port.press("Home") : jump(page).click(),
-            ]);
+            [held] = await Promise.all([waitForWatch(page, session, kind), jump(page).click()]);
             await waitForHeldSnapshot(page);
           }
 
@@ -687,8 +694,7 @@ void test(
           await port.locator('[data-transcript-kind="tool"]').first().waitFor();
           assert.equal(await work.getAttribute("aria-expanded"), "true");
           await afterPaint(page);
-          await port.evaluate((node) => (node.scrollTop = 0));
-          await visibleTranscriptText(page, opening);
+          await openOlderHistory(page, opening);
 
           if (held) {
             const parts = await page.evaluate(() => {

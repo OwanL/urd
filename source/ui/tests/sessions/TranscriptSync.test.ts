@@ -957,6 +957,7 @@ void test("an overlapping history watch survives scrolling but not an explicit s
     assert.ok(displayed);
 
     sync.loadAdjacent("chat", displayed, anchor, 20);
+    assert.equal(sync.read("chat").loadingAdjacent, "before");
     const adjacent = watch();
     assert.equal(adjacent.target, anchor);
     assert.deepEqual(adjacent.coverage, { maximumBlocks: 60, beforeBlocks: 20 });
@@ -967,6 +968,7 @@ void test("an overlapping history watch survives scrolling but not an explicit s
 
     const destination = { kind: "fraction", fraction: 0 } as const;
     sync.seek("chat", destination);
+    assert.equal(sync.read("chat").loadingAdjacent, null);
     sync.loadAdjacent("chat", displayed, moved, 20);
     assert.equal(watch().target, destination);
     assert.equal(sync.pendingSeekTarget("chat"), destination);
@@ -993,7 +995,7 @@ void test("an adjacent offer cannot replace the reader's position outside its ov
       apply("chat");
       const displayed = sync.read("chat").ready?.window;
       assert.ok(displayed);
-      sync.loadAdjacent("chat", displayed, edge.target, 10);
+      sync.loadAdjacent("chat", displayed, edge.target, 10, "after");
       const adjacent = watch();
       const projected = board(frame(1), body(2));
       const offer = {
@@ -1013,6 +1015,65 @@ void test("an adjacent offer cannot replace the reader's position outside its ov
       assert.equal(watch().target, reversed.target);
       assert.equal(sync.read("chat").error, null);
       assert.deepEqual(watch().coverage, adjacent.coverage);
+      assert.equal(sync.read("chat").loadingAdjacent, "after");
+    } finally {
+      sync.select(null, null);
+    }
+  }
+});
+
+void test("an opposite adjacent direction supersedes a pending read at the same anchor", () => {
+  const { sync, frame, watch, apply } = fixture();
+  const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
+  try {
+    sync.select("chat", "stream");
+    sync.setPosition("chat", { target: anchor, viewportOffset: 0, followsLatest: false }, false);
+    sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
+    apply("chat");
+    const displayed = sync.read("chat").ready?.window;
+    assert.ok(displayed);
+    sync.loadAdjacent("chat", displayed, anchor, 10, "before");
+    const prior = frame(1);
+    sync.loadAdjacent("chat", displayed, anchor, 10, "after");
+    assert.notEqual(watch().requestId, prior.requestId);
+    assert.equal(sync.read("chat").loadingAdjacent, "after");
+    sync.receive("transcriptSnapshot", { ...board(prior, body(1)), anchor }, 100);
+    assert.equal(sync.read("chat").staging, null);
+    assert.equal(sync.read("chat").ready?.window, displayed);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
+void test("adjacent direction survives coverage repair and clears when applied or failed", () => {
+  for (const fail of [false, true]) {
+    const { sync, frame, apply } = fixture();
+    const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
+    const placement = { target: anchor, viewportOffset: 0, followsLatest: false };
+    try {
+      sync.select("chat", "stream");
+      sync.setPosition("chat", placement, false);
+      sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
+      apply("chat");
+      const displayed = sync.read("chat").ready?.window;
+      assert.ok(displayed);
+      sync.loadAdjacent("chat", displayed, anchor, 10, "after");
+      sync.receive("transcriptSnapshot", { ...board(frame(1), body(1)), anchor }, 100);
+      const staged = sync.read("chat").staging?.window;
+      assert.ok(staged);
+      sync.failLayout("chat", staged, {
+        direction: "before",
+        placement,
+        extraBlocks: 4,
+        beforeBlocks: 0,
+      });
+      assert.equal(sync.read("chat").loadingAdjacent, "after");
+      sync.receive("transcriptSnapshot", { ...board(frame(1), body(1)), anchor }, 100);
+      const repaired = sync.read("chat").staging?.window;
+      assert.ok(repaired);
+      if (fail) sync.failLayout("chat", repaired);
+      else sync.apply("chat", repaired);
+      assert.equal(sync.read("chat").loadingAdjacent, null);
     } finally {
       sync.select(null, null);
     }

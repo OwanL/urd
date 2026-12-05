@@ -1,4 +1,4 @@
-import { visibleTranscriptArea } from "./transcript/TranscriptScrollGeometry.ts";
+import { visibleTranscriptArea } from "./transcript/TranscriptVisibleArea.ts";
 
 export const Warmth = {
   outside: -1,

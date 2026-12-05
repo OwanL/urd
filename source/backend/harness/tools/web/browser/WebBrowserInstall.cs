@@ -99,18 +99,20 @@ internal static class WebBrowserInstall {
     info.ArgumentList.Add(package);
     using Process process = Process.Start(info) ?? throw new IOException("Could not start the packaged Playwright driver.");
     Task<string> output = process.StandardOutput.ReadToEndAsync(cancellation);
-    Task errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
+    Task<string> errors = process.StandardError.ReadToEndAsync(cancellation);
     try {
       await WaitAsync(process, cancellation);
     } finally {
       await Task.WhenAll(output, errors);
     }
-    string path = await output;
-    if (process.ExitCode == 127 && OperatingSystem.IsLinux())
-      throw new IOException($"The packaged Playwright driver could not start. Check '{node}' for missing shared libraries with ldd (including libatomic.so.1).");
+    if (process.ExitCode == 127 && OperatingSystem.IsLinux()) {
+      if (LinuxBrowserDependencies.MissingLibrary(await errors) is { } library)
+        throw new IOException($"The packaged Playwright driver could not start: missing system library {library}.");
+      throw new IOException($"The packaged Playwright driver '{node}' could not start (exit code 127).");
+    }
     if (process.ExitCode != 0)
       throw new IOException($"The packaged Playwright driver could not locate Chromium (exit code {process.ExitCode}).");
-    return RelativeExecutable(staging, path);
+    return RelativeExecutable(staging, await output);
   }
 
   private static ProcessStartInfo StartInfo(string node, string staging) {

@@ -18,6 +18,18 @@ public sealed class ChromiumLaunchTests {
   }
 
   [Fact]
+  public async Task LaunchFailureNamesMissingSystemLibrary() {
+    var failure = new PlaywrightException("""
+        Browser logs:
+        [pid=123][err] ./chrome: error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory
+        """);
+    var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+      ChromiumLaunch.WithDiagnosticsAsync(Task.FromException<int>(failure)));
+    Assert.Contains("missing system library libatk-1.0.so.0", error.Message);
+    Assert.Same(failure, error.InnerException);
+  }
+
+  [Fact]
   public async Task UnrelatedLaunchFailureIsUnchanged() {
     var failure = new PlaywrightException("Target page, context or browser has been closed");
     var error = await Assert.ThrowsAsync<PlaywrightException>(() =>

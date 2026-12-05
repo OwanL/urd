@@ -35,6 +35,28 @@ public sealed class WebBrowserInstallTests {
   }
 
   [Fact]
+  public async Task DriverFailureNamesMissingSystemLibrary() {
+    if (!OperatingSystem.IsLinux())
+      return;
+
+    DirectoryInfo staging = Directory.CreateTempSubdirectory("urd-driver-");
+    try {
+      string node = Path.Combine(staging.FullName, "node");
+      await File.WriteAllTextAsync(node, """
+          #!/bin/sh
+          echo 'node: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory' >&2
+          exit 127
+          """);
+      File.SetUnixFileMode(node, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+      var error = await Assert.ThrowsAsync<IOException>(() =>
+        WebBrowserInstall.ResolveExecutableAsync(node, staging.FullName, staging.FullName, CancellationToken.None));
+      Assert.Contains("missing system library libatomic.so.1", error.Message);
+    } finally {
+      staging.Delete(recursive: true);
+    }
+  }
+
+  [Fact]
   public void RejectsPathsOutsideTheStagingDirectory() {
     string staging = Path.Combine(Path.GetTempPath(), "urd-staging");
     Assert.Throws<IOException>(() => WebBrowserInstall.RelativeExecutable(staging, Path.Combine(staging, "..", "chromium-123", "chrome")));

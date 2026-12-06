@@ -13,6 +13,8 @@
     <ProjectReference Include="../../hosting/server/Urd.Server.csproj" />
     <ProjectReference Include="../../hosting/launcher/Urd.Launcher.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" PrivateAssets="all" />
+    <!-- The test host is not a packaged app. Keep this pinned to Urd.Core's SkiaSharp version. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.155.0" PrivateAssets="all" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" PrivateAssets="all" />
   </ItemGroup>

@@ -35,14 +35,25 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
   await t.test("programmatically activated offscreen tab is revealed", async () => {
     await page.goto(url);
     await page.getByRole("button", { name: "Activate last chat" }).click();
-    const lastTab = page.getByRole("tab", { name: "Chat number 9", selected: true });
-    await lastTab.waitFor();
-    const stripBounds = (await strip.boundingBox())!;
-    const tabBounds = (await lastTab.locator("..").boundingBox())!;
-    assert.ok(tabBounds.x >= stripBounds.x);
-    assert.ok(tabBounds.x + tabBounds.width <= stripBounds.x + stripBounds.width);
-    assert.ok(await page.evaluate(() => document.querySelector(".chat-tabs")!.scrollLeft > 0));
-    assert.equal(await lastTab.getAttribute("aria-selected"), "true");
+    await page.waitForFunction(
+      () => {
+        const scroller = document.querySelector(".chat-tabs");
+        const tab = scroller
+          ?.querySelector('#tab-chat-9[aria-selected="true"]')
+          ?.closest(".chat-tab");
+        if (!scroller || !tab || scroller.scrollLeft <= 0) return false;
+        const scrollerBounds = scroller.getBoundingClientRect();
+        const tabBounds = tab.getBoundingClientRect();
+        // Chromium can round the maximum scroll offset differently from the tab's bounds.
+        const tolerance = 1;
+        return (
+          tabBounds.left >= scrollerBounds.left - tolerance &&
+          tabBounds.right <= scrollerBounds.right + tolerance
+        );
+      },
+      null,
+      { timeout: 2_000 },
+    );
   });
 
   await t.test("vertical wheel scrolls horizontally", async () => {

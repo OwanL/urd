@@ -168,37 +168,6 @@ export function Chat({
   useLayoutEffect(() => {
     if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
   }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
-  const [localSubmission, setLocalSubmission] = useState<string | null>(null);
-  const [paintedSubmission, setPaintedSubmission] = useState<string | null>(null);
-  const ackMaySettle = localSubmission === paintedSubmission;
-  // A loopback receipt/placement can arrive before the first paint. Keep feedback beside
-  // this composer for at least that paint, even if the transcript already knows the input.
-  useLayoutEffect(() => {
-    if (localSubmission === null) return;
-    let painted = 0;
-    const nextPaint = requestAnimationFrame(() => {
-      painted = requestAnimationFrame(() => setPaintedSubmission(localSubmission));
-    });
-    return () => {
-      cancelAnimationFrame(nextPaint);
-      cancelAnimationFrame(painted);
-    };
-  }, [localSubmission]);
-  const placed =
-    localSubmission !== null &&
-    (observed?.placedInputIds.includes(localSubmission) ||
-      observed?.window?.rows.some(
-        ({ entry }) => entry.entry.kind === "user" && entry.entry.entryId === localSubmission,
-      ));
-  useLayoutEffect(() => {
-    if ((placed && ackMaySettle) || (chat.error && !chat.pending)) setLocalSubmission(null);
-  }, [placed, ackMaySettle, chat.error, chat.pending]);
-  const acknowledged =
-    localSubmission !== null &&
-    !chat.error &&
-    (!ackMaySettle ||
-      (!placed &&
-        !appliedSnapshot?.pendingInputs.some((input) => input.submissionId === localSubmission)));
   const [browserRequest, setBrowserRequest] = useState<{
     ownerId: string;
     sequence: number;
@@ -651,13 +620,7 @@ export function Chat({
           />
         }
         text={chat.draft}
-        submissionNotice={
-          acknowledged && chat.pending?.status !== "uncertain"
-            ? chat.pending
-              ? "Sending…"
-              : "Input accepted"
-            : null
-        }
+        submissionNotice={chat.pending?.status === "sending" ? "Sending…" : null}
         hasImages={hasComposerImages}
         imagePreviews={
           <DraftImagePreviews
@@ -730,16 +693,8 @@ export function Chat({
             snapshot
           )
             void commands
-              .send(
-                sessionId,
-                snapshot,
-                state.active,
-                state.canSend,
-                defaultSelection,
-                (submissionId) => {
-                  setLocalSubmission(submissionId);
-                  onTranscriptSend?.(sessionId);
-                },
+              .send(sessionId, snapshot, state.active, state.canSend, defaultSelection, () =>
+                onTranscriptSend?.(sessionId),
               )
               .then((receipt) => {
                 if (receipt?.acceptance === "accepted") onSendAccepted?.(sessionId);

@@ -5,7 +5,10 @@ import type { SessionPause } from "../sessions/SessionSnapshot.ts";
 import { pauseLabel, type providerWaitRows } from "./ProviderWaitPresentation.ts";
 import { ResponseWarningRow } from "./prepass/ResponseWarningRow.tsx";
 
-const executionLabels: Record<Exclude<ChatExecutionStatus, "paused" | null>, string> = {
+const executionLabels: Record<
+  Exclude<ChatExecutionStatus, "paused" | "accepted" | null>,
+  string
+> = {
   "recovery-required":
     "Urd couldn’t safely finish this chat’s last operation. New messages are blocked. Restart Urd once your other chats are idle.",
   "recovery-can-close":
@@ -14,7 +17,6 @@ const executionLabels: Record<Exclude<ChatExecutionStatus, "paused" | null>, str
   blocked: "This chat can’t accept new messages right now.",
   stopping: "Stopping…",
   running: "Running…",
-  accepted: "Request accepted. Waiting for a status update…",
   compacting: "Compacting…",
   failed: "Run failed.",
   cancelled: "Cancelled.",
@@ -146,7 +148,8 @@ export function ChatStatusDisplay({
           <RateLimitStatus key={rateLimitRetryTime} retryAt={rateLimitRetryTime} />
         ) : (
           status &&
-          status !== "paused" && (
+          status !== "paused" &&
+          status !== "accepted" && (
             <span class={statusClass}>
               {status === "failed"
                 ? settlementError || executionLabels.failed

@@ -70,14 +70,10 @@
   overflow-wrap: anywhere;
 }
 
-.tab-opening {
-  color: var(--text-secondary);
+.tab-open-error {
+  color: var(--danger);
   font-size: 11px;
   white-space: nowrap;
-}
-
-.tab-opening.is-failed {
-  color: var(--danger);
 }
 
 .tab-status {
@@ -297,7 +293,7 @@
   padding: 0;
 }
 
-.chat-tab.is-pinned .tab-opening {
+.chat-tab.is-pinned .tab-open-error {
   position: absolute;
   bottom: 0;
   left: 0;

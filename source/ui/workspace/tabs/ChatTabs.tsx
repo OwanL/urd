@@ -299,10 +299,10 @@ export function ChatTabs({
         "?"
       ) : null;
     const openingHere = id === opening?.tabId;
-    const openingLabel = openingHere ? (openingFailed ? "Could not open" : "Opening…") : null;
+    const openError = openingHere && openingFailed ? "Could not open" : null;
     const tabLabel = [
       title,
-      openingLabel,
+      openError,
       pinned ? "Pinned" : null,
       questionLabel,
       !questionLabel || indicator ? statusLabel : null,
@@ -369,9 +369,9 @@ export function ChatTabs({
           ) : (
             <span class="tab-title">{title}</span>
           )}
-          {openingLabel && (
-            <span class={`tab-opening${openingFailed ? " is-failed" : ""}`} aria-hidden="true">
-              {pinned ? (openingFailed ? "!" : "…") : openingLabel}
+          {openError && (
+            <span class="tab-open-error" aria-hidden="true">
+              {pinned ? "!" : openError}
             </span>
           )}
           {indicator && (
@@ -411,8 +411,8 @@ export function ChatTabs({
         {pinned || attached ? (
           <Tooltip
             content={
-              openingLabel
-                ? `${title} · ${openingLabel}`
+              openError
+                ? `${title} · ${openError}`
                 : indicatorStatus === "paused"
                   ? `${title} · ${statusLabel}`
                   : title

@@ -131,9 +131,7 @@ export function NewChat(props: NewChatProps) {
       <Composer
         input={input}
         text={props.text}
-        submissionNotice={
-          props.accepted ? "Input accepted" : status.kind === "pending" ? status.message : null
-        }
+        submissionNotice={!props.accepted && status.kind === "pending" ? status.message : null}
         hasImages={props.hasImages}
         readOnly={!canEdit}
         imagePreviews={

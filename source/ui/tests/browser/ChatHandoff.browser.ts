@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { startTranscriptHost } from "./TranscriptHost.ts";
 
-void test("a slow chat switch acknowledges its destination and keeps New chat stable", async (t) => {
+void test("a slow chat switch keeps the tab label and New chat stable", async (t) => {
   const host = await startTranscriptHost(t);
   const first = await host.create();
   const second = await host.create();
@@ -35,6 +35,8 @@ void test("a slow chat switch acknowledges its destination and keeps New chat st
   await target.click();
   await watched;
   assert.equal(await target.getAttribute("aria-busy"), "true");
+  assert.doesNotMatch((await target.getAttribute("aria-label"))!, /Opening…/);
+  assert.doesNotMatch(await target.innerText(), /Opening…/);
   assert.equal(await target.getAttribute("aria-selected"), "false");
   assert.equal(await draft.isVisible(), true);
   assert.equal(await draft.inputValue(), "A retained draft");

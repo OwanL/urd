@@ -55,6 +55,7 @@ void test(
     const watch = await holdTranscriptWatch(t, page, session);
     acceptance.release();
     await watch.requested;
+    assert.equal(await page.getByText(/(?:input|request) accepted/i).count(), 0);
     const heldSource = await page.evaluate(() => {
       const button = Array.from(document.querySelectorAll<HTMLElement>(".composer-action")).find(
         (element) => element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),

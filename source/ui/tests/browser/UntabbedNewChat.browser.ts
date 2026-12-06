@@ -190,7 +190,7 @@ void test("new chat stays local until an accepted first message, including while
     () =>
       document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]').length === 3,
   );
-  await page.locator(`.working-tab-slot #tab-${submittedSession}[aria-selected="true"]`).waitFor();
+  await page.locator(`.chat-tabs #tab-${submittedSession}[aria-selected="true"]`).waitFor();
 
   await existing.click();
   // An explicit tab selection supersedes a deep link whose snapshot is still pending.

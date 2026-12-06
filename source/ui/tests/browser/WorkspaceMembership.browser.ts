@@ -427,7 +427,7 @@ void test(
     await tab(page, ids[1]!).waitFor({ state: "detached" });
     await tab(page, ids[2]!).waitFor({ state: "detached" });
     await tab(page, ids[3]!).waitFor({ state: "detached" });
-    assert.equal(await tab(page, ids[0]!).count(), 1, "active work stays in the strip");
+    await page.locator(`.working-tab-slot #tab-${ids[0]}[aria-selected="true"]`).waitFor();
     assert.equal(await tab(page, ids[4]!).count(), 1, "pinned work stays in the strip");
     await page.getByRole("button", { name: "Working sessions: 3", exact: true }).waitFor();
     assert.equal(
@@ -580,7 +580,7 @@ void test(
 );
 
 void test(
-  "menu-opened working chats share a stable slot until navigation restores their order",
+  "menu-opened working chats share a stable slot and return to their order when finished",
   { timeout: 20_000 },
   async (t) => {
     const first = chatId(2);
@@ -668,13 +668,8 @@ void test(
     host.status(second, "idle");
     await tab(page, second).locator(".tab-activity-dot").waitFor({ state: "detached" });
     await page.getByRole("button", { name: "Working sessions: 1", exact: true }).waitFor();
-    assert.equal(
-      await slot.getByRole("tab", { selected: true }).getAttribute("id"),
-      `tab-${second}`,
-    );
-    await tab(page, readingId).click();
-    await assertSelection(page, readingId);
-    await tab(page, second).waitFor();
+    await page.locator(`.chat-tabs #tab-${second}[aria-selected="true"]`).waitFor();
+    await assertSelection(page, second);
     assert.deepEqual(
       (await layout()).map((entry) => entry.id),
       [readingId, ids[2], second, ids[4]],
@@ -719,7 +714,7 @@ void test(
 );
 
 void test(
-  "the last menu-opened working chat keeps an empty launcher until navigation",
+  "the last working chat keeps an empty launcher only while working",
   { timeout: 20_000 },
   async (t) => {
     const working = chatId(2);
@@ -746,19 +741,15 @@ void test(
     host.status(working, "idle");
     await tab(page, working).locator(".tab-activity-dot").waitFor({ state: "detached" });
     await assertSelection(page, working);
-    assert.equal(
-      await slot.getByRole("tab", { selected: true }).getAttribute("id"),
-      `tab-${working}`,
-    );
-    await tab(page, readingId).click();
-    await assertSelection(page, readingId);
-    await tab(page, working).waitFor();
+    const ordinary = page.locator(`.chat-tabs #tab-${working}[aria-selected="true"]`);
+    await ordinary.waitFor();
     await trigger.waitFor({ state: "detached" });
+    assert.equal(await ordinary.evaluate((el) => el.matches(":focus")), true);
   },
 );
 
 void test(
-  "direct-linked and pinned working chats remain ordinary tabs",
+  "direct-linked work joins the launcher except while pinned or waiting for an answer",
   { timeout: 20_000 },
   async (t) => {
     const direct = chatId(2);
@@ -770,9 +761,23 @@ void test(
     const { page, url } = await host.view(direct);
     await Promise.all([page.goto(url), waitForRegistration(page, direct)]);
     await assertSelection(page, direct);
+    const joined = page.locator(`.working-tab-slot #tab-${direct}[aria-selected="true"]`);
+    const ordinary = page.locator(`.chat-tabs #tab-${direct}[aria-selected="true"]`);
+    await joined.waitFor();
     await page.locator(`.is-pinned #tab-${pinned}`).waitFor();
-    assert.equal(await page.locator(`.working-tab-slot #tab-${direct}`).count(), 0);
-    assert.equal(await page.locator(`.working-tab-slot #tab-${pinned}`).count(), 0);
+    await draft(page).focus();
+    host.status(direct, "waiting", true);
+    await ordinary.locator(".tab-question-marker").waitFor();
+    assert.equal(await draft(page).evaluate((el) => el.matches(":focus")), true);
+    host.status(direct, "compacting");
+    await joined.waitFor();
+    host.status(direct, "paused");
+    await ordinary.waitFor();
+    host.status(direct, "running");
+    await joined.waitFor();
+    await tab(page, pinned).click();
+    await assertSelection(page, pinned);
+    await page.locator(`.chat-tabs .is-pinned #tab-${pinned}[aria-selected="true"]`).waitFor();
     await tab(page, readingId).click();
     await assertSelection(page, readingId);
     await tab(page, direct).waitFor({ state: "detached" });

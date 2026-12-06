@@ -151,14 +151,14 @@ export function ChatTabs({
       });
   });
   useLayoutEffect(() => {
-    if (!attachedTab || workingFocusRequest.current !== attachedTab.id) return;
+    if (!activeId || workingFocusRequest.current !== activeId) return;
     workingFocusRequest.current = null;
     if (
       document.activeElement === workingToggle.current ||
       document.activeElement === document.body
     )
       selectedTab()?.focus({ preventScroll: true });
-  }, [attachedTab]);
+  }, [activeId]);
 
   const subagents = useSubagentMenu();
   const { target, close: closeMenu } = subagents;
@@ -245,7 +245,7 @@ export function ChatTabs({
     });
     observer.observe(strip);
     return () => observer.disconnect();
-  }, [activeId, activeTitle, drag.strip, drag.draggedId]);
+  }, [activeId, activeTitle, attachedTab?.id, drag.strip, drag.draggedId]);
 
   function reorder(id: string, beforeId: string | null) {
     const next = moveTab(stripTabs, id, beforeId);
@@ -270,8 +270,7 @@ export function ChatTabs({
     shortcuts.push("Shift+F10");
     const pausedBusy = status === "updates-paused" && isBusySessionStatus(knownStatus);
     const hasActivitySlot = !!questionLabel || busy || pausedBusy;
-    const completed =
-      !questionLabel && status === "idle" && (attached || (unread.has(id) && id !== activeId));
+    const completed = !questionLabel && status === "idle" && unread.has(id) && id !== activeId;
     const lastKnownLabel = knownStatus ? (sessionStatusLabels[knownStatus] ?? knownStatus) : null;
     const statusLabel = closing
       ? "Closing…"

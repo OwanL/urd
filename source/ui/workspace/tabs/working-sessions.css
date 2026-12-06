@@ -102,12 +102,20 @@
   outline-offset: -2px;
 }
 
-.working-tab-slot .has-unread:not(:hover):has([role="tab"]:focus) .tab-completion-marker {
-  opacity: 1;
-}
-
-.working-tab-slot .has-unread:not(:hover):has([role="tab"]:focus) .close-tab {
-  opacity: 0;
+.working-tab-preview {
+  position: fixed;
+  z-index: 1;
+  display: block;
+  align-content: center;
+  overflow: hidden;
+  padding-inline: 10px;
+  border-radius: 7px;
+  background: #151515;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .working-tab-slot .tab-title {
@@ -154,6 +162,13 @@
   border-radius: 4px;
   background: transparent;
   color: var(--text-secondary);
+  transition:
+    background-color var(--working-motion),
+    border-color var(--working-motion),
+    border-radius var(--working-motion);
+}
+:where(:root[data-reduced-motion]) .working-sessions-toggle {
+  transition: none;
 }
 .working-sessions-toggle:is(:hover, :focus-visible, [aria-expanded="true"]) {
   color: var(--text-primary);

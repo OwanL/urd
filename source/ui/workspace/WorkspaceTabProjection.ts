@@ -12,20 +12,24 @@ export function projectWorkspaceTabs(
   pinnedTabs: ReadonlySet<string>,
   layoutKnown: boolean,
   { statuses, questionStatuses }: TabActivity,
+  exposedTabId: string | null,
 ) {
-  if (!layoutKnown) return { visibleTabs: openTabs, workingTabs: [] };
+  if (!layoutKnown) return { visibleTabs: openTabs, workingTabs: [], workingTabId: null };
 
   const visibleTabs: string[] = [];
   const workingTabs: string[] = [];
+  let workingTabId: string | null = null;
   for (const id of openTabs) {
-    if (
-      id !== activeId &&
+    const working =
+      id !== exposedTabId &&
       !pinnedTabs.has(id) &&
       !questionStatuses[id] &&
-      isBusySessionStatus(statuses[id])
-    )
-      workingTabs.push(id);
-    else visibleTabs.push(id);
+      isBusySessionStatus(statuses[id]);
+    if (working && id !== activeId) workingTabs.push(id);
+    else {
+      if (working) workingTabId = id;
+      visibleTabs.push(id);
+    }
   }
-  return { visibleTabs, workingTabs };
+  return { visibleTabs, workingTabs, workingTabId };
 }

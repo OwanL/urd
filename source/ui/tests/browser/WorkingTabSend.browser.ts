@@ -2,15 +2,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright";
 import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
-import { promptQueuePath, startTranscriptHost } from "./TranscriptHost.ts";
+import { promptQueuePath, startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
+
+async function seedModelSelection(host: Awaited<ReturnType<typeof startTranscriptHost>>) {
+  const id = await host.create();
+  // Make the real composer pick the provider we can hold, regardless of catalog tie order.
+  await waitForRun(host.client, id, await host.run(id, "Use the fixture model"));
+}
 
 for (const reduced of [false, true]) {
   void test(
-    `accepted Send docks the selected tab (reduced motion: ${reduced})`,
+    `the selected tab docks during work and returns after Send (reduced motion: ${reduced})`,
     { timeout: 60_000 },
     async (t) => {
       const host = await startTranscriptHost(t);
-      await host.create(); // A preceding ordinary tab gives the selected tab a distinct origin.
+      await seedModelSelection(host); // The preceding tab gives the selected tab a distinct origin.
       const id = await host.create();
       const browser = await chromium.launch();
       t.after(() => browser.close());
@@ -22,17 +28,32 @@ for (const reduced of [false, true]) {
         await page.addInitScript(() => {
           const animate = Element.prototype.animate;
           Element.prototype.animate = function (keyframes, options) {
-            if (this.classList.contains("chat-tab") && this.closest(".working-tab-slot")) {
-              document.documentElement.dataset.docking = JSON.stringify({
+            let pauseReturn = false;
+            if (this.classList.contains("chat-tab")) {
+              const html = document.documentElement;
+              const animations = JSON.parse(html.dataset.tabAnimations ?? "[]") as unknown[];
+              const tab = this.querySelector('[role="tab"]');
+              const working = !!this.closest(".working-tab-slot");
+              const selected = tab?.getAttribute("aria-selected");
+              animations.push({
+                id: tab?.id,
+                location: working ? "working" : "ordinary",
+                selected,
                 keyframes,
                 options,
                 left: this.getBoundingClientRect().left,
               });
+              html.dataset.tabAnimations = JSON.stringify(animations);
+              pauseReturn = !working && selected === "true";
             }
-            return animate.call(this, keyframes, options);
+            const animation = animate.call(this, keyframes, options);
+            if (pauseReturn) animation.pause();
+            return animation;
           };
         });
       });
+      const work = host.model.enqueueHeld({ text: "Finished response" });
+      t.after(work.release);
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -61,22 +82,56 @@ for (const reduced of [false, true]) {
       );
       release();
       await page.locator(`.working-tab-slot #tab-${id}[aria-selected=true]`).waitFor();
-      const docking = await page.locator("html").evaluate((html) =>
-        html.dataset.docking
-          ? (JSON.parse(html.dataset.docking) as {
+      const animations = () =>
+        page.locator("html").evaluate(
+          (html) =>
+            JSON.parse(html.dataset.tabAnimations ?? "[]") as {
+              id: string;
+              location: string;
+              selected: string | null;
               keyframes: { translate: string }[];
               options: { duration: number };
               left: number;
-            })
-          : null,
+            }[],
+        );
+      const docking = (await animations()).find(
+        (animation) => animation.id === `tab-${id}` && animation.location === "working",
       );
-      if (reduced) assert.equal(docking, null);
+      if (reduced) assert.equal(docking, undefined);
       else {
         assert.ok(docking, "the reparented tab slides from its old position");
         assert.equal(docking.options.duration, 160);
         assert.equal(docking.keyframes[1]!.translate, "0px");
         assert.ok(
           Math.abs(parseFloat(docking.keyframes[0]!.translate) + docking.left - oldLeft) <= 1,
+        );
+      }
+      await tab.evaluate(async (element) => {
+        const animations = element.closest(".chat-tab")?.getAnimations() ?? [];
+        await Promise.all(animations.map((animation) => animation.finished));
+      });
+      const dockedLeft = (await tab.boundingBox())!.x;
+      await draft.focus();
+      work.release();
+      await page.locator(`.chat-tabs #tab-${id}[aria-selected=true]`).waitFor();
+      assert.equal(await draft.evaluate((input) => input === document.activeElement), true);
+      const returning = (await animations()).find(
+        (animation) => animation.id === `tab-${id}` && animation.location === "ordinary",
+      );
+      if (reduced) assert.equal(returning, undefined);
+      else {
+        assert.ok(returning, "the selected tab slides back to the ordinary tab strip");
+        assert.equal(returning.selected, "true");
+        assert.equal(returning.options.duration, 160);
+        assert.equal(returning.keyframes[1]!.translate, "0px");
+        assert.ok(
+          Math.abs(parseFloat(returning.keyframes[0]!.translate) + returning.left - dockedLeft) <=
+            1,
+        );
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.waitForFunction(
+          (id) => document.getElementById(id)?.closest(".chat-tab")?.getAnimations().length === 0,
+          `tab-${id}`,
         );
       }
     },
@@ -86,12 +141,14 @@ for (const reduced of [false, true]) {
 for (const lines of [1, 5]) {
   void test(`first Send keeps the composer through reveal (${lines} lines)`, async (t) => {
     const host = await startTranscriptHost(t);
-    await host.create();
+    await seedModelSelection(host);
     const existing = await host.create();
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await host.browserPage(context, existing);
+    const work = host.model.enqueueHeld({ text: "Finished response" });
+    t.after(work.release);
     const tabs = page.getByRole("tablist", { name: "Chats" });
     await tabs.getByRole("tab", { selected: true }).waitFor();
     const newChat = page.getByRole("button", { name: "New chat", exact: true });

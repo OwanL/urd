@@ -69,7 +69,6 @@ interface ChatProps {
   transcriptPaused?: boolean;
   onTranscriptReady?(sessionId: string): void;
   onTranscriptSend?(sessionId: string): void;
-  onSendAccepted?(sessionId: string): void;
   onTranscriptNavigate?(): boolean;
   chat: ChatState;
   defaultSelection: LlmSelection | null;
@@ -112,7 +111,6 @@ export function Chat({
   transcriptPaused = false,
   onTranscriptReady,
   onTranscriptSend,
-  onSendAccepted,
   onTranscriptNavigate,
   chat,
   defaultSelection,
@@ -447,12 +445,9 @@ export function Chat({
           },
           draft,
         )
-        .then((receipt) => {
-          refreshQueue();
-          if (receipt && !queueMode && receipt.status !== "removed") onSendAccepted?.(sessionId);
-        });
+        .then(() => refreshQueue());
     },
-    [commands, sessionId, active, onTranscriptSend, refreshQueue, queueMode, onSendAccepted],
+    [commands, sessionId, active, onTranscriptSend, refreshQueue],
   );
   useLayoutEffect(() => {
     if (

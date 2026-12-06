@@ -40,4 +40,4 @@ Install or extract the new release alongside the old one. To start clean, just u
    Resolve and stage conflicts, then run `git rebase --continue`; or run `git rebase --abort` and `git switch custom` to return to the new baseline. Review merge-heavy branches separately.
 4. Build and test with a fresh absolute temporary `--data-root`: on Windows run `Package.cmd`, extract its ZIP and launch `Start.exe`; on Linux or macOS run `./Build.sh` and launch `Start.sh` in the newly printed folder. Normal launches instead use the shared per-user profile, so stop the current build before switching. If satisfied, run `git switch custom` and `git merge --ff-only try-update`.
 
-Moving source does not move chats or change installer registration. Copy-local `data/` is ignored. Publishing to a remote is a separate deliberate Git action. See the [release guide](guide.md) for builds, activation and profile ownership.
+Moving source does not move chats. Copy-local `data/` is ignored. Publishing to a remote is a separate deliberate Git action. See the [release guide](guide.md) for builds, activation and profile ownership.

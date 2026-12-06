@@ -76,7 +76,7 @@ budget and pricing are different facts, not guesses from the model name.
 The platform rollout prioritizes Windows, then macOS, then Linux, separately from client-host
 choices. Cross-published artifacts do not establish native platform acceptance.
 Verify the complete workflows on each platform: host and remote access, credentials, process/browser
-ownership, installer and local source build. Target runtimes and filesystems must qualify
+ownership, portable launch and local source build. Target runtimes and filesystems must qualify
 single-owner locking; a successful Windows/NTFS check does not establish Unix advisory-lock
 behaviour. Public delivery, platform versions, desktop host/host reuse and representative resource
 and build costs remain open.

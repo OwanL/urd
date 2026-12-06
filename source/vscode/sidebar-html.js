@@ -41,7 +41,7 @@ function webviewHtml(content, frameOrigin) {
 }
 
 function welcomeHtml() {
-  return webviewHtml('<main><p><a href="command:urd.chooseCopy">Choose Urd Copy</a></p><p>Select the folder containing Start.exe.</p><details><summary>Set up Urd</summary><p>Run your private Windows installer or extract your Urd ZIP, then choose that folder.</p></details></main>');
+  return webviewHtml('<main><p><a href="command:urd.chooseCopy">Choose Urd Copy</a></p><p>Select the folder containing Start.exe.</p><details><summary>Set up Urd</summary><p>Extract your Urd ZIP, then choose that folder.</p></details></main>');
 }
 
 function selectedHtml(root) {

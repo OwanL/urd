@@ -23,7 +23,7 @@ Use the editable source in a writable copy, not generated `app/`, `custom/` or `
 | Stage | `Build.cmd` writes `staged/` and matching `staged/snapshot/` | `./Build.sh` prints a new runnable folder under `builds/` |
 | Package | `Package.cmd` writes a ZIP under `builds/` | `./Package.sh` writes a `.tar.gz` under `builds/` |
 
-Package rebuilds from current source, not the last stage; it does not require a prior Build. Windows commands run unattended and log each run under `builds/logs/`. Use the path printed by that run. Both package commands bundle `app/vscode/urd.vsix` but do not install it into VS Code.
+Package rebuilds from current source, not the last stage; it does not require a prior Build. Windows commands run unattended and log each run under `builds/logs/`. Use the path printed by that run. The Windows package bundles `app/vscode/urd.vsix` but does not install it into VS Code.
 
 ### Windows trial
 
@@ -41,7 +41,12 @@ On Windows with stable desktop VS Code, tray **Open in VS Code** installs the bu
 
 Run `./Package.sh`, extract the tarball in a writable folder, and run `./Start.sh --isolated-profile` from the extraction. Keep the terminal open; Ctrl+C stops the backend. For headless use `./Start.sh --no-open --isolated-profile` and open the printed loopback address on that host. Use `--data-root <absolute-path>` instead of `--isolated-profile` to reuse a test profile. Launch requires no SDK, Node, npm, Git or `sudo`.
 
-Edit extracted `source/` and run `./Build.sh`; start `Start.sh` in the newly printed folder with an isolated profile. To share the edits run `./Package.sh` in the copy containing them. Normal launches share the per-user profile and require stopping the previous host first. Linux uses a foreground launcher, with no desktop registration; macOS has no qualified signed app or native launch yet.
+Edit extracted `source/` and run `./Build.sh`; start `Start.sh` in the newly printed folder with an isolated profile. To share the edits run `./Package.sh` in the copy containing them. Normal launches share the per-user profile and require stopping the previous host first. Linux uses a foreground launcher, with no desktop registration.
+
+A historical Apple Silicon smoke run on macOS 15 covered native packaging, headless
+startup and serving the UI, not desktop launch, signing or edit/stage. That result
+does not qualify the current candidate. Run the native smoke check on the exact new
+release artifact.
 
 On Fedora 45 with only OpenSSL 4 installed, the bundled Git build helper can crash while
 seeding the editable repository. Install Fedora's `openssl3-libs` compatibility package from
@@ -59,6 +64,26 @@ node scripts/package.mjs --all --version 0.1.0
 Replace `--all` with `--target win-x64`, `--target linux-x64` or `--target osx-arm64` for one target. Omit `--version` to name artifacts with the short commit ID; it does not change app or installer versions. Use the Node and npm versions in `source/ui/package.json`, the SDK in `source/global.json`, Git and `tar` on the builder. A cold restore needs network access and several GiB; prefer a local temporary filesystem. PowerShell, Docker, target machines and signing credentials are not required.
 
 The command captures the selected Git commit, not local edits or ignored files, builds the UI once and cross-publishes targets sequentially. Archives, `SHA256SUMS` and `REVISION` go under `builds/releases/<version-or-commit>/`. A failed target leaves no partial release set, and an existing set is never overwritten. Inspect a reported `.lock` directory before removing it after an interrupted run. Native launch checks, signing, installer creation and upload are separate. Use the native Build or Package commands instead for uncommitted edits.
+
+## VS Code distribution
+
+**Decided, not implemented:** publish a thin VS Code extension that launches the same Urd build as the standalone download. Build Urd once per OS and architecture. Publish the portable archives, `SHA256SUMS` and `REVISION` under one versioned GitHub Release. Do not build a second Urd binary or a separate VSIX for each platform. The current private Windows VSIX can already launch a copy selected with **Choose Copy**; it does not download one.
+
+Generate a manifest for the VSIX from the release set. List the exact GitHub download URL, SHA-256 and byte size for each qualified OS and architecture. The extension selects the entry for the local desktop, not for an SSH, WSL or container workspace. Use the version pinned in the VSIX, not GitHub's `latest` endpoint: the extension and runtime should be tested together. Moving Marketplace users to a new Urd version requires one small VSIX update, not a repack of the platform archives. Independent runtime updates would need a separate decision about a signed release channel and compatibility.
+
+On the first sidebar open, the extension downloads the matching archive with progress and **Cancel**. Keep this in the extension's existing Node.js code; no separate runner or system toolchain. Verify the archived bytes before extraction, and make an install available only after it is complete. Cache it by version, separate from the [durable profile](#profiles-and-activation). Reopen without downloading again. The launcher uses `--no-open`, so Urd shows its normal setup or existing chats in the sidebar rather than opening a browser window. On failure, offer **Try again** and **Choose Copy**; the latter also remains available for custom builds.
+
+Start with Windows x64. On a clean Windows 11 x64 machine with no Urd installed, test the exact VSIX and matching archive: first open with no manual setup or browser window, a test chat, recovery from an interrupted download, and reopening with the download host unavailable. Reuse the profile without starting a second host against it. Measure time from opening the sidebar to a usable Urd screen before optimizing package size. Add Linux x64 and Apple Silicon only after the equivalent native sidebar flow is qualified; the standalone macOS smoke test does not cover it.
+
+For sizing only, a historical local release set had the following sizes (decimal MB). These are portable archives, including editable source, not measurements of the current candidate:
+
+| Platform | Download | Extracted files |
+| --- | ---: | ---: |
+| Windows x64 | 194.8 MB | 485.5 MB |
+| Linux x64 | 146.1 MB | 363.8 MB |
+| Apple Silicon macOS | 139.8 MB | 370.6 MB |
+
+The thin Windows VSIX was 32 KB. A 195 MB transfer at 100 Mbps takes about 16 seconds before extraction and launch; that is not a measured first-open time. Use the generated byte size for each release rather than hard-coding these measurements.
 
 ## Windows installer trial
 

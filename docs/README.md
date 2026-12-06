@@ -26,6 +26,7 @@
 ## Releases
 
 - [Release guide](releases/guide.md): building, packaging, isolated trials, installation and release gates.
+- [VS Code distribution](releases/guide.md#vs-code-distribution): Marketplace packaging decision and preview gates.
 - [Customization](releases/customization.md): shipped source, local changes and carrying edits to a newer release.
 
 Visual proposals and their assets live together under [mockups](mockups/). A mockup is not

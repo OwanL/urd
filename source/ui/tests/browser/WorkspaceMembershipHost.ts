@@ -16,7 +16,6 @@ const boot = "membership-fixture";
 const fixturePath = "/workspace-membership-test";
 export const chatId = (number: number) =>
   `10000000-0000-0000-0000-${String(number).padStart(12, "0")}`;
-const title = (id: string) => `Chat ${Number(id.slice(-12))}`;
 type Invalidation = "sessions-changed" | "workspace-tabs-changed";
 
 function sse(event: string, data: object = {}) {
@@ -74,6 +73,8 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
   const releaseOnCleanup = new Set<() => void>();
   const closed: string[] = [];
   const statuses = new Map<string, { status: string; question: boolean }>();
+  const titles = new Map<string, string>();
+  const title = (id: string) => titles.get(id) ?? `Chat ${Number(id.slice(-12))}`;
   const heldMetrics = new Set<string>();
   let version = 0;
   let revision = 0;
@@ -350,6 +351,10 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     closed,
     status(id: string, status: string, question = false) {
       statuses.set(id, { status, question });
+      for (const view of views.values()) if (view.open.includes(id)) writeStatus(view, id);
+    },
+    retitle(id: string, name: string) {
+      titles.set(id, name);
       for (const view of views.values()) if (view.open.includes(id)) writeStatus(view, id);
     },
     holdMetrics(id: string) {

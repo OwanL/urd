@@ -114,10 +114,16 @@ export function ChatTabs({
   const workingToggle = useRef<HTMLButtonElement>(null);
   const workingFocusRequest = useRef<string | null>(null);
   const attachedTab = tabs.find((tab) => tab.id === workingTabId);
-  const lastAttachedTitle = useRef<string | null>(null);
+  const lastAttachment = useRef<{ title: string; exitWidth?: number } | null>(null);
+  // Keep the outgoing width as the exit label has no status or action controls.
+  const departingWidth = attachedTab
+    ? undefined
+    : workingSlot.current?.querySelector(".chat-tab")?.getBoundingClientRect().width;
   useLayoutEffect(() => {
-    if (attachedTab) lastAttachedTitle.current = attachedTab.title;
-  }, [attachedTab]);
+    if (attachedTab) lastAttachment.current = { title: attachedTab.title };
+    else if (lastAttachment.current && departingWidth !== undefined)
+      lastAttachment.current.exitWidth = departingWidth;
+  }, [attachedTab, departingWidth]);
   const stripTabs = attachedTab ? tabs.filter((tab) => tab !== attachedTab) : tabs;
   const tabOrder = attachedTab ? [attachedTab, ...stripTabs] : stripTabs;
   const [workingMenu, setWorkingMenu] = useState<WorkingSessionsMode>(null);
@@ -542,9 +548,13 @@ export function ChatTabs({
         <div class="working-tab-slot" ref={workingSlot}>
           {attachedTab ? (
             renderTab(attachedTab, true)
-          ) : lastAttachedTitle.current !== null ? (
-            <div class="working-tab-exit" aria-hidden="true">
-              <span class="tab-title">{lastAttachedTitle.current}</span>
+          ) : lastAttachment.current ? (
+            <div
+              class="working-tab-exit"
+              aria-hidden="true"
+              style={{ inlineSize: departingWidth ?? lastAttachment.current.exitWidth }}
+            >
+              <span class="tab-title">{lastAttachment.current.title}</span>
             </div>
           ) : null}
         </div>

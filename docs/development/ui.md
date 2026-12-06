@@ -250,9 +250,11 @@ as they are known, independently of metrics. Briefly hover the icon to open the 
 moving focus. It stays open while the pointer moves into it; click, tap or keyboard activation
 also opens it. A chat opened from the menu gets a temporary tab joined to the Working sessions
 button when its transcript is ready. An unpinned chat also joins when its Send is accepted, using
-the same slide as the other tabs. Switching to another working chat reuses that slot without
-moving the regular tabs. If the chat finishes while selected, it stays attached until you leave
-it. The menu button stays available while a tab is attached, even when no other chats are working.
+the same slide as the other tabs. Switching to another working chat reuses that slot. The slot
+keeps a compact width for short titles and grows for longer ones, including when a title arrives
+mid-run. When space is tight, it leaves room for the regular tabs and shows the full title in a
+tooltip. If the chat finishes while selected, it stays attached until you leave it. The menu
+button stays available while a tab is attached, even when no other chats are working.
 The layout of the saved strip does not change. The menu uses the same rows and keyboard navigation
 as the tab context menu, with the chat name, working time and API-equivalent cost on one line.
 The cost is not a billing total. Uncertain values have a dotted underline;

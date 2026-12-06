@@ -686,6 +686,39 @@ void test(
 );
 
 void test(
+  "an attached working tab grows when its title arrives and truncates only when space runs out",
+  { timeout: 20_000 },
+  async (t) => {
+    const working = chatId(2);
+    const host = await startMembershipHost(t, [readingId, working]);
+    host.status(working, "running");
+    const { page, url } = await host.view(readingId);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
+    await page.getByRole("button", { name: "Working sessions: 1" }).click();
+    await page.getByRole("menuitem", { name: /^Chat 2\b/ }).click();
+    const slot = page.locator(".working-tab-slot");
+    await slot.getByRole("tab", { selected: true }).getByText("Chat 2").waitFor();
+    const before = (await slot.boundingBox())!.width;
+    await draft(page).focus();
+
+    const title = "Prompt Queue Blocks Follow-Up Messages";
+    host.retitle(working, title);
+    const label = slot.getByText(title, { exact: true });
+    await label.waitFor();
+    assert.ok((await slot.boundingBox())!.width > before, "the tab grows with the title");
+    assert.equal(await label.evaluate((el) => el.clientWidth >= el.scrollWidth), true);
+    assert.equal(await draft(page).evaluate((el) => el === document.activeElement), true);
+
+    await page.setViewportSize({ width: 320, height: 600 });
+    assert.equal(await label.evaluate((el) => el.clientWidth < el.scrollWidth), true);
+    assert.ok((await page.locator(".chat-tabs").boundingBox())!.width > 0);
+    await slot.getByRole("tab").focus();
+    await page.getByRole("tooltip").getByText(title, { exact: true }).waitFor();
+  },
+);
+
+void test(
   "the last menu-opened working chat keeps an empty launcher until navigation",
   { timeout: 20_000 },
   async (t) => {

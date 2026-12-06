@@ -2,8 +2,14 @@ import { render } from "preact";
 import { PrepassRows, type ResponseStatusContext } from "../../chat/prepass/PrepassRows.tsx";
 import type { PrepassSummary } from "../../sessions/transcript/Prepass.ts";
 
+let detailReads = 0;
 const context: ResponseStatusContext = {
-  client: null as unknown as ResponseStatusContext["client"],
+  client: {
+    getPrepassDetails: async () => {
+      detailReads++;
+      throw new Error("Fixture detail unavailable");
+    },
+  } as unknown as ResponseStatusContext["client"],
   sessionId: "test",
   modelNames: new Map(),
   visible: true,
@@ -31,4 +37,4 @@ function show(state: string, length: number, key: string) {
   );
 }
 
-Object.assign(window, { showPrepass: show });
+Object.assign(window, { showPrepass: show, prepassDetailReads: () => detailReads });

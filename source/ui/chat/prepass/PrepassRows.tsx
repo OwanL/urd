@@ -145,17 +145,18 @@ export function PrepassRows({
           )}
         </p>
       )}
-      <div class="response-status-list" id={listId}>
-        {open
-          ? rows.map((summary) => (
-              <PrepassRow
-                key={`${summary.boundaryId}/${summary.category}`}
-                summary={summary}
-                context={context}
-                historyRevision={historyRevision}
-              />
-            ))
-          : null}
+      <div class={`response-status-disclosure${open ? " is-open" : ""}`} id={listId} inert={!open}>
+        <div class="response-status-list">
+          {rows.map((summary) => (
+            <PrepassRow
+              key={`${summary.boundaryId}/${summary.category}`}
+              summary={summary}
+              context={context}
+              historyRevision={historyRevision}
+              open={open}
+            />
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -165,10 +166,12 @@ function PrepassRow({
   summary,
   context,
   historyRevision,
+  open,
 }: {
   summary: PrepassSummary;
   context: ResponseStatusContext;
   historyRevision: number;
+  open: boolean;
 }) {
   const row = prepassRowModel(summary);
   return (
@@ -186,7 +189,7 @@ function PrepassRow({
       }
       placement="below"
       dismissOnClick={false}
-      disabled={!context.visible}
+      disabled={!context.visible || !open}
     >
       <span
         class={`response-status-row${row.mood === "warned" ? " is-warned" : ""}`}

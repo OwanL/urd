@@ -45,10 +45,31 @@
   margin-inline-start: 12px;
 }
 
+.response-status-disclosure {
+  display: grid;
+  grid-template-rows: 0fr;
+  min-width: 0;
+  opacity: 0.55;
+  transition:
+    grid-template-rows 360ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 260ms ease;
+}
+
+.response-status-disclosure.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
 .response-status-list {
   display: grid;
   gap: 2px;
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.response-status-disclosure:not(.is-open) .response-status-icon.is-running {
+  animation-play-state: paused;
 }
 
 .response-status-toggle {
@@ -111,7 +132,8 @@
 }
 
 :where(:root[data-reduced-motion]) {
-  .response-status-toggle .icon {
+  .response-status-toggle .icon,
+  .response-status-disclosure {
     transition: none;
   }
 }

@@ -47,6 +47,58 @@ public sealed class AgentQuestionsTests {
     Assert.Empty(questions.Queued(Recipient));
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task WakingBackgroundChildDoesNotSkipAnEarlierQuestion(bool alreadyPresented) {
+    var questions = new AgentQuestions();
+    Guid parentRun = Guid.NewGuid();
+    questions.TrackDelegation(Sender, new(Recipient, parentRun, Background: true));
+    Task<AgentQuestionResult> earlier = questions.Enqueue(Recipient, Guid.NewGuid(), RequestId, "earlier", "first?", false, default);
+    Guid earlierRequest = Guid.NewGuid();
+    if (alreadyPresented)
+      Assert.NotNull(questions.Present(Recipient, earlierRequest));
+    questions.Park(Recipient, parentRun);
+
+    Task<AgentQuestionResult> childAsk = questions.Enqueue(Recipient, Sender, RequestId, "child-ask", "second?", true, default);
+    if (alreadyPresented) {
+      Assert.Contains("wait cycle", (await childAsk.WaitAsync(TestTimeout)).Error);
+      Assert.True(questions.AnswerPresented(Recipient, earlierRequest, "first answer"));
+    } else {
+      questions.Unpark(Recipient, parentRun); // QuestionDelivery wakes the waiting driver.
+      QuestionPresentation first = Assert.IsType<QuestionPresentation>(questions.Present(Recipient, earlierRequest));
+      Assert.Equal("first?", first.Prompt);
+      Assert.True(first.Wakes);
+      Assert.True(questions.AnswerPresented(Recipient, earlierRequest, "first answer"));
+      Guid childRequest = Guid.NewGuid();
+      QuestionPresentation second = Assert.IsType<QuestionPresentation>(questions.Present(Recipient, childRequest));
+      Assert.Equal("second?", second.Prompt);
+      Assert.True(questions.AnswerPresented(Recipient, childRequest, "second answer"));
+      Assert.Equal("second answer", (await childAsk.WaitAsync(TestTimeout)).Answer);
+    }
+    Assert.Equal("first answer", (await earlier.WaitAsync(TestTimeout)).Answer);
+    Assert.Empty(questions.Queued(Recipient));
+  }
+
+  [Fact]
+  public async Task WakingBackgroundChildDoesNotBypassAReciprocalAsk() {
+    var questions = new AgentQuestions();
+    Guid parentRun = Guid.NewGuid();
+    var owner = new AgentWaitSource(Recipient, parentRun, Background: true);
+    questions.TrackDelegation(Sender, owner);
+    Task<AgentQuestionResult> parentAsk = questions.Enqueue(Sender, owner, RequestId, "parent-ask", "first?", false,
+        default, out _);
+    questions.Park(Recipient, parentRun);
+
+    Task<AgentQuestionResult> childAsk = questions.Enqueue(Recipient, Sender, RequestId, "child-ask", "second?", true, default);
+    Assert.Contains("wait cycle", (await childAsk.WaitAsync(TestTimeout)).Error);
+    Assert.Empty(questions.Queued(Recipient));
+    Guid childRequest = Guid.NewGuid();
+    Assert.NotNull(questions.Present(Sender, childRequest));
+    Assert.True(questions.AnswerPresented(Sender, childRequest, "first answer"));
+    Assert.Equal("first answer", (await parentAsk.WaitAsync(TestTimeout)).Answer);
+  }
+
   [Fact]
   public async Task AnswerSettlesARecordExactlyOnce() {
     var questions = new AgentQuestions();

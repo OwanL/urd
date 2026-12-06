@@ -192,10 +192,11 @@ blocker; it cannot solicit or relay approval for another agent's protected actio
   backgrounded. `wake: false` always runs in the background: its answer is opportunistic and may
   never arrive. The eventual answer is the ask tool's result, using normal background delivery when
   applicable.
-- A foreground child's descendants cannot ask an ancestor waiting for that delegation, even via a
-  background ask. Reject blocking dependency cycles before waiting, including waits that would turn
-  an outstanding nonblocking ask into a cycle. Release dependencies on answer, failure or
-  cancellation.
+- A background child can wake its parked parent to ask a question. Delivery stays FIFO; an
+  already-presented unanswered head cannot trigger another turn on its own. A foreground child
+  or descendant cannot ask an ancestor blocked on that delegation, even via a background ask.
+  Reject other blocking dependency cycles, including waits that would turn an outstanding
+  nonblocking ask into a cycle. Release dependencies on answer, failure or cancellation.
 - Each recipient has one current question; queue others in arrival order. `answer_agent(answer)`
   answers that question once and lets the recipient continue. An unanswered presented question fails
   if its run ends. If the run fails before presenting a waking question, report it undelivered

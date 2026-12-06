@@ -44,7 +44,8 @@ internal sealed class AgentQuestions {
         return record.Completion.Task;
       }
 
-      string? rejection = RejectAsk(source, recipientId);
+      bool canWakeHead = wake && mailbox.Questions.FirstOrDefault()?.PresentedRequests is null;
+      string? rejection = RejectAsk(source, recipientId, canWakeHead);
       if (rejection is not null) {
         record.Completion.TrySetResult(new(null, rejection));
         return record.Completion.Task;
@@ -118,7 +119,7 @@ internal sealed class AgentQuestions {
   // All graph queries below run under stateLock. Walk ownership independently of the wait
   // graph: a descendant cannot reach a waiting foreground ancestor by backgrounding its ask
   // or by being delegated in the background at an intermediate level.
-  private string? RejectAsk(AgentWaitSource source, Guid recipientId) {
+  private string? RejectAsk(AgentWaitSource source, Guid recipientId, bool canWakeHead) {
     if (source.SessionId == recipientId)
       return SelfAsk;
     for (Guid childId = source.SessionId; delegations.TryGetValue(childId, out AgentWaitSource owner);
@@ -126,7 +127,7 @@ internal sealed class AgentQuestions {
       if (owner.SessionId == recipientId && !owner.Background)
         return ForegroundAncestor;
     }
-    return IsBlocking(source) && TryFindCycle(source.SessionId, recipientId, out _) ? WaitCycle : null;
+    return IsBlocking(source) && TryFindCycle(source.SessionId, recipientId, out _, canWakeHead) ? WaitCycle : null;
   }
 
   private bool IsBlocking(AgentWaitSource source) => !source.Background
@@ -145,7 +146,7 @@ internal sealed class AgentQuestions {
 
   // To check sender -> recipient, walk the incoming edges from sender back to recipient.
   // Mailboxes and ownership are already indexed by destination; no duplicate graph is needed.
-  private bool TryFindCycle(Guid senderId, Guid recipientId, out Question? implicatedAsk) {
+  private bool TryFindCycle(Guid senderId, Guid recipientId, out Question? implicatedAsk, bool canWakeHead = false) {
     var visited = new HashSet<Guid>();
     var pending = new Stack<(Guid SessionId, Question? Ask)>();
     pending.Push((senderId, null));
@@ -156,8 +157,14 @@ internal sealed class AgentQuestions {
         implicatedAsk = step.Ask;
         return true;
       }
-      if (delegations.TryGetValue(step.SessionId, out AgentWaitSource owner) && IsBlocking(owner))
-        pending.Push((owner.SessionId, step.Ask));
+      if (delegations.TryGetValue(step.SessionId, out AgentWaitSource owner) && IsBlocking(owner)) {
+        // Admission and wake share the recipient's session lock. A waking child can give its
+        // parked parent a request (possibly for an earlier FIFO head), so that delegation is
+        // not a deadlock by itself. Still walk every other path, including reciprocal asks.
+        bool wakesParent = canWakeHead && step.SessionId == senderId && owner.SessionId == recipientId && owner.Background;
+        if (!wakesParent)
+          pending.Push((owner.SessionId, step.Ask));
+      }
       if (mailboxes.TryGetValue(step.SessionId, out Mailbox? mailbox)) {
         foreach (Question question in mailbox.Questions.Where(question => IsBlocking(question.Source)))
           pending.Push((question.SenderId, question));

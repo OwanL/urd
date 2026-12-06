@@ -133,15 +133,18 @@ public sealed class AgentWaitCycleTests {
   }
 
   [Theory]
-  [InlineData(true)]
-  [InlineData(false)]
-  public async Task ParkingOnABackgroundChildRejectsItsReciprocalAsk(bool parkFirst) {
+  [InlineData(true, true, true)]
+  [InlineData(false, true, true)]
+  [InlineData(true, false, true)]
+  [InlineData(true, true, false)]
+  public async Task BackgroundChildCanWakeItsParkedParentAndGetAnAnswer(bool parkFirst, bool wake, bool answer) {
     const string childTask = "waiting child assignment";
     var alphaParked = Signal();
     var alphaEntered = Signal();
     var releaseAlpha = Signal();
     var childEntered = Signal();
     var releaseChild = Signal();
+    var questionPresented = Signal();
     await using var fixture = new WaitFixture(Route);
     await fixture.ConfigureBucketAsync();
     PrimarySession alpha = await fixture.BootAsync(Alpha);
@@ -159,9 +162,15 @@ public sealed class AgentWaitCycleTests {
         releaseAlpha.TrySetResult();
       }
       await AssertCompletedAsync(alpha, alphaRun);
+      Assert.Equal(wake, questionPresented.Task.IsCompleted);
       StoredTool ask = fixture.Call("child-ask");
-      Assert.Equal(ExecutionOutcome.Failed, ask.Outcome);
-      Assert.Contains("wait cycle", ask.Error!, StringComparison.Ordinal);
+      if (wake && answer) {
+        Assert.Equal(ExecutionOutcome.Completed, ask.Outcome);
+        Assert.Contains("verified answer", ask.ResultJson!, StringComparison.Ordinal);
+      } else {
+        Assert.Equal(ExecutionOutcome.Failed, ask.Outcome);
+        Assert.Contains("wait cycle", ask.Error!, StringComparison.Ordinal);
+      }
       Assert.Equal(ExecutionOutcome.Completed, fixture.Call("child").Outcome);
       Assert.Empty(fixture.Manager.Questions.Queued(alpha.Id));
     } finally {
@@ -171,7 +180,7 @@ public sealed class AgentWaitCycleTests {
 
     IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
       if (HasAssignment(request, childTask)) {
-        if (HasResult(request, "child-ask"))
+        if (HasResult(request, "child-ask") || HasBackgroundResult(request, "child-ask"))
           return Complete(token);
         return WaitThenAskAsync(token);
       }
@@ -179,6 +188,11 @@ public sealed class AgentWaitCycleTests {
         return Complete(token);
       if (!HasResult(request, "child"))
         return ToolBatch(token, Delegate("child", childTask, background: true));
+      if (HasText(request, BetaQuestion)) {
+        questionPresented.TrySetResult();
+        if (answer && !HasResult(request, "child-answer"))
+          return ToolBatch(token, Answer("child-answer"));
+      }
       if (!parkFirst && !HasText(request, BetaQuestion) && !HasBackgroundResult(request, "child"))
         return Paused(alphaEntered, releaseAlpha, token);
       return Complete(token);
@@ -188,7 +202,7 @@ public sealed class AgentWaitCycleTests {
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token) {
       childEntered.TrySetResult();
       await releaseChild.Task.WaitAsync(token);
-      await foreach (ChatResponseUpdate update in ToolBatch(token, Ask("child-ask", "parent", BetaQuestion)))
+      await foreach (ChatResponseUpdate update in ToolBatch(token, Ask("child-ask", "parent", BetaQuestion, wake)))
         yield return update;
     }
   }

@@ -54,6 +54,7 @@ import { MeasuredTranscript } from "./MeasuredTranscript.ts";
 import { TranscriptRows } from "./TranscriptRows.tsx";
 import { ViewportActivity } from "./ViewportActivity.ts";
 import { TranscriptTail } from "./TranscriptTail.tsx";
+import { useStreamingReveal } from "./useStreamingReveal.ts";
 import "./transcript.css";
 
 export interface TranscriptViewportProps {
@@ -559,6 +560,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   ]);
 
   const followsLatest = reading.current.followsLatest;
+  const streamingSurface =
+    interactive && followsLatest && !props.seekingLatest && committed && coversTail(committed)
+      ? committed
+      : null;
+  useStreamingReveal(
+    streamingSurface?.viewport,
+    scroll,
+    streamingSurface?.segment.items[streamingSurface.range.end - 1],
+  );
   const hasCandidate = staging !== null;
   const report = useCallback(
     (next: TranscriptPosition) => {

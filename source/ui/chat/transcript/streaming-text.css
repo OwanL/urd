@@ -1,0 +1,33 @@
+@media (forced-colors: none) {
+  :where(:root:not([data-reduced-motion])) ::highlight(urd-streaming-0) {
+    color: transparent;
+  }
+
+  :where(:root:not([data-reduced-motion])) ::highlight(urd-streaming-1) {
+    color: color-mix(in srgb, var(--text-primary) 12.5%, transparent);
+  }
+
+  :where(:root:not([data-reduced-motion])) ::highlight(urd-streaming-2) {
+    color: color-mix(in srgb, var(--text-primary) 25%, transparent);
+  }
+
+  :where(:root:not([data-reduced-motion])) ::highlight(urd-streaming-3) {
+    color: color-mix(in srgb, var(--text-primary) 37.5%, transparent);
+  }
+
+  :where(:root:not([data-reduced-motion])) ::highlight(urd-streaming-4) {
+    color: color-mix(in srgb, var(--text-primary) 50%, transparent);
+  }
+
+  :where(:root:not([data-reduced-motion])) ::highlight(urd-streaming-5) {
+    color: color-mix(in srgb, var(--text-primary) 62.5%, transparent);
+  }
+
+  :where(:root:not([data-reduced-motion])) ::highlight(urd-streaming-6) {
+    color: color-mix(in srgb, var(--text-primary) 75%, transparent);
+  }
+
+  :where(:root:not([data-reduced-motion])) ::highlight(urd-streaming-7) {
+    color: color-mix(in srgb, var(--text-primary) 87.5%, transparent);
+  }
+}

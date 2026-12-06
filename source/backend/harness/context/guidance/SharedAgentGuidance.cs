@@ -13,6 +13,7 @@ internal static class SharedAgentGuidance {
         Consider overlapping edits and responsibilities when batching. Minimize conflicts and redundant work.
       - Ask clarifying questions when the scope, requirements or architecture are unclear.
       - If a Urd-owned tool can’t run because of setup, dependencies, or host restrictions, identify the blocker and get approval for a lasting fix that preserves safeguards. Report failures in other projects or services; don’t fix them unless asked.
+      - If a development tool you routinely reach for is missing or broken where you’d expect it to work, get the user’s approval and install or repair it.
       - If the user or calling agent is working under incorrect assumptions or gives poor direction, or you disagree with them, push back firmly.
       - Commit and push verified, task-related work in logical chunks with useful descriptions. Never include unrelated changes.
       - If unrelated changes get in the way, ask whether to commit, stash or discard them.

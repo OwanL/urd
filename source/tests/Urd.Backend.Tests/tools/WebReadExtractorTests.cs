@@ -76,6 +76,19 @@ public sealed class WebReadExtractorTests {
   }
 
   [Fact]
+  public void ExtractionKeepsOnlyWebLinks() {
+    string html = """
+      <main><p><a href="//cdn.example.com/guide">Guide</a>,
+      <a href="https://example.org/docs">Docs</a>,
+      <a href="httpx://example.org/other">Other</a>,
+      <a href="file:///manual">Manual</a>.</p></main>
+      """;
+    WebPageExtraction extraction = WebPageExtractor.Extract(html, "https://example.com/final");
+    Assert.Equal("[Guide](https://cdn.example.com/guide), [Docs](https://example.org/docs), Other, Manual.",
+        extraction.Markdown);
+  }
+
+  [Fact]
   public void EmptyOrEmptyAfterStrippingDocumentsProduceEmptyMarkdown() {
     Assert.Equal("", WebPageExtractor.Extract("<html><body></body></html>", "https://example.com/").Markdown);
     Assert.Equal("", WebPageExtractor.Extract("<html><body><nav>only chrome</nav></body></html>", "https://example.com/").Markdown);

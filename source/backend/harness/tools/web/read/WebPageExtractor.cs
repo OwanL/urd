@@ -23,6 +23,7 @@ internal static class WebPageExtractor {
     if (root is null)
       return new WebPageExtraction("", false);
 
+    Uri.TryCreate(baseUrl, UriKind.Absolute, out Uri? pageUri);
     var builder = new StringBuilder();
     var inline = new StringBuilder();
     long bytes = 0;
@@ -136,26 +137,19 @@ internal static class WebPageExtractor {
     string? Href(IElement element) {
       if (element.TagName != "A" || links >= MaxLinks)
         return null;
-      string raw = element.GetAttribute("href") ?? "";
-      if (raw.Length == 0 || raw.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ||
-          raw.StartsWith("javascript:", StringComparison.OrdinalIgnoreCase))
+      string? raw = element.GetAttribute("href");
+      if (string.IsNullOrWhiteSpace(raw))
         return null;
-      string href = Resolve(baseUrl, raw);
-      return href.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? href : null;
+      bool resolved = pageUri is null
+        ? Uri.TryCreate(raw, UriKind.Absolute, out Uri? destination)
+        : Uri.TryCreate(pageUri, raw, out destination);
+      return resolved && destination is { Scheme: "http" or "https" } ? destination.ToString() : null;
     }
   }
 
   private static bool IsBlock(string tag) => tag is
     "H1" or "H2" or "H3" or "H4" or "H5" or "H6" or "P" or "LI" or "DT" or "DD" or
     "BLOCKQUOTE" or "PRE" or "TR" or "HR" or "DIV" or "SECTION";
-
-  private static string Resolve(string baseUri, string href) {
-    if (Uri.TryCreate(href, UriKind.Absolute, out Uri? absolute))
-      return absolute.ToString();
-    if (Uri.TryCreate(baseUri, UriKind.Absolute, out Uri? root) && Uri.TryCreate(root, href, out Uri? resolved))
-      return resolved.ToString();
-    return href;
-  }
 
   private static string Collapse(string text) => whitespace.Replace(text, " ").Trim();
 }

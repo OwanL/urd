@@ -3,6 +3,7 @@ import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.t
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
 import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
+import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
 import { sessionStatusLabels } from "../../sessions/SessionStatus.ts";
 import type { ModelOption } from "../../providers/models/ModelOptions.ts";
 import { Icon } from "../../controls/Icon.tsx";
@@ -33,6 +34,7 @@ interface ChatTab {
 export interface ChatTabsProps {
   tabs: readonly ChatTab[];
   activeId: string | null;
+  opening?: { tabId: string; session: string; sync: TranscriptSync } | null;
   workingTabs?: readonly { id: string; title: string; status?: string | undefined }[];
   metricsStore?: WorkingSessionMetricsStore;
   unread: ReadonlySet<string>;
@@ -73,6 +75,7 @@ const noWorkingTabs: readonly { id: string; title: string; status?: string | und
 export function ChatTabs({
   tabs,
   activeId,
+  opening,
   workingTabs = noWorkingTabs,
   metricsStore,
   unread,
@@ -89,6 +92,23 @@ export function ChatTabs({
   loadSubagents,
   onOpenSubagent,
 }: ChatTabsProps) {
+  const openingSession = opening?.session;
+  const sync = opening?.sync;
+  const [, invalidateOpening] = useState(0);
+  const openingFailed = !!(sync && openingSession && sync.read(openingSession).error);
+  useLayoutEffect(() => {
+    if (!sync || !openingSession) return;
+    let failed = openingFailed;
+    const update = () => {
+      const next = !!sync.read(openingSession).error;
+      if (next === failed) return;
+      failed = next;
+      invalidateOpening((version) => version + 1);
+    };
+    const unsubscribe = sync.listen(openingSession, update);
+    update();
+    return unsubscribe;
+  }, [sync, openingSession, openingFailed]);
   const tabList = useRef<HTMLDivElement>(null);
   const workingSlot = useRef<HTMLDivElement>(null);
   const workingToggle = useRef<HTMLButtonElement>(null);
@@ -278,8 +298,11 @@ export function ChatTabs({
         indicatorStatus !== "updates-paused" ? (
         "?"
       ) : null;
+    const openingHere = id === opening?.tabId;
+    const openingLabel = openingHere ? (openingFailed ? "Could not open" : "Opening…") : null;
     const tabLabel = [
       title,
+      openingLabel,
       pinned ? "Pinned" : null,
       questionLabel,
       !questionLabel || indicator ? statusLabel : null,
@@ -302,7 +325,7 @@ export function ChatTabs({
         role="tab"
         aria-label={tabLabel}
         aria-selected={id === activeId}
-        aria-busy={closing}
+        aria-busy={closing || (openingHere && !openingFailed)}
         aria-controls="chat-view"
         aria-haspopup="menu"
         aria-expanded={context?.id === id}
@@ -346,6 +369,11 @@ export function ChatTabs({
           ) : (
             <span class="tab-title">{title}</span>
           )}
+          {openingLabel && (
+            <span class={`tab-opening${openingFailed ? " is-failed" : ""}`} aria-hidden="true">
+              {pinned ? (openingFailed ? "!" : "…") : openingLabel}
+            </span>
+          )}
           {indicator && (
             <span class={`tab-status status-${indicatorStatus}`} aria-hidden="true">
               {indicator}
@@ -382,7 +410,13 @@ export function ChatTabs({
       >
         {pinned || attached ? (
           <Tooltip
-            content={indicatorStatus === "paused" ? `${title} · ${statusLabel}` : title}
+            content={
+              openingLabel
+                ? `${title} · ${openingLabel}`
+                : indicatorStatus === "paused"
+                  ? `${title} · ${statusLabel}`
+                  : title
+            }
             placement="below"
             canOpen={() => {
               if (!attached) return true;

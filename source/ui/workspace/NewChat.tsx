@@ -42,6 +42,7 @@ interface NewChatProps {
   providerSelection: SubagentProviderConnectionIds;
   onProviderChange(ids: SubagentProviderConnectionIds): void;
   status: NewChatSendStatus;
+  accepted: boolean;
   textError: string | null;
   canCheck: boolean;
   canRetry: boolean;
@@ -108,10 +109,8 @@ export function NewChat(props: NewChatProps) {
       </div>
       <div class="chat-status" aria-live="polite">
         {props.textError && <span class="inline-error">{props.textError} </span>}
-        {status.message && (
-          <span class={status.kind === "pending" ? undefined : "inline-error"}>
-            {status.message}{" "}
-          </span>
+        {status.message && status.kind !== "pending" && (
+          <span class="inline-error">{status.message} </span>
         )}
         {status.kind === "unknown" && (
           <>
@@ -132,6 +131,9 @@ export function NewChat(props: NewChatProps) {
       <Composer
         input={input}
         text={props.text}
+        submissionNotice={
+          props.accepted ? "Input accepted" : status.kind === "pending" ? status.message : null
+        }
         hasImages={props.hasImages}
         readOnly={!canEdit}
         imagePreviews={
@@ -179,7 +181,7 @@ export function NewChat(props: NewChatProps) {
         working={false}
         stopping={false}
         canStop={false}
-        starting={status.kind === "pending"}
+        starting={props.accepted || status.kind === "pending"}
         onSend={props.onSend}
         onContinue={() => {}}
         onStop={() => {}}

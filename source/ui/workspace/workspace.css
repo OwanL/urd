@@ -31,10 +31,6 @@
   min-width: 0;
 }
 
-.transcript-chat-stack[hidden] {
-  display: none;
-}
-
 .transcript-chat-stack .transcript-chat-candidate {
   position: absolute;
   inset: 0;

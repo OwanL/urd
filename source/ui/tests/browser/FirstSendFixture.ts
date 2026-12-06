@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
+import { chromium, type Page } from "playwright";
+import { emptyWorkspace, encodeWorkspace } from "../../workspace/WorkspaceState.ts";
+import type { FixtureReply } from "../support/LocalModelServer.ts";
+import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { startTranscriptHost } from "./TranscriptHost.ts";
+
+export async function firstSendFixture(
+  t: Pick<TestContext, "after">,
+  prompt: string,
+  reply: FixtureReply,
+) {
+  const host = await startTranscriptHost(t);
+  const existing = await host.create();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  const workspace = emptyWorkspace();
+  workspace.lastSelection = host.llmSelection;
+  const page = await host.browserPage(context, existing, async (page) => {
+    await page.addInitScript(
+      (json) => sessionStorage.setItem("urd.workspace.v1", json),
+      encodeWorkspace(workspace),
+    );
+  });
+  // Match the actual user turn, not preparation/title calls, which may precede it.
+  host.model.enqueue(
+    reply,
+    (request) =>
+      request.tools?.some((tool) => tool.function?.name === "write") === true &&
+      JSON.stringify(request.messages).includes(prompt),
+  );
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("textbox", { name: "Message" }).fill(prompt);
+  return { host, existing, page };
+}
+
+// Delay the watch, not a frame on its SSE stream; a missing frame would trigger recovery.
+export async function holdTranscriptWatch(
+  t: Pick<TestContext, "after">,
+  page: Page,
+  session: string,
+) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  t.after(release);
+  await page.route("**/api/events/*/transcript", async (route) => {
+    if ((route.request().postDataJSON() as TranscriptWatch).session === session) await gate;
+    await route.continue();
+  });
+  const requested = page.waitForRequest(
+    (request) =>
+      /\/api\/events\/[^/]+\/transcript$/.test(request.url()) &&
+      (request.postDataJSON() as TranscriptWatch).session === session,
+  );
+  return { requested, release };
+}
+
+export async function holdAcceptanceReceipt(t: Pick<TestContext, "after">, page: Page) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  t.after(release);
+  let accepted!: (receipt: { sessionId: string; executionId: string; acceptance: string }) => void;
+  const receipt = new Promise<{ sessionId: string; executionId: string; acceptance: string }>(
+    (resolve) => {
+      accepted = resolve;
+    },
+  );
+  await page.route("**/api/sessions/*/message-submissions", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      sessionId: string;
+      executionId: string;
+      acceptance: string;
+    };
+    assert.equal(body.acceptance, "accepted");
+    accepted(body);
+    await gate;
+    await route.fulfill({ response });
+  });
+  return { receipt, release };
+}

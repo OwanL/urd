@@ -78,8 +78,14 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   const models = useModelOptions(providers, setupComplete);
   const preferences = usePreferences(preferencesClient);
   useMotionPreference(preferences.ui.alwaysAnimate);
-  const [requestedWorkingTab, setRequestedWorkingTab] = useState<string | null>(null);
-  const newChat = useNewChatDraft(sessions, workspace.access, setRequestedWorkingTab);
+  const [workingTabRequest, setWorkingTabRequest] = useState<{
+    id: string;
+    fromNewChat?: boolean;
+    failed?: boolean;
+  } | null>(null);
+  const newChat = useNewChatDraft(sessions, workspace.access, (id) =>
+    setWorkingTabRequest({ id, fromNewChat: true }),
+  );
   const [commandState, setCommandState] = useState<WorkspaceCommandState>(
     emptyWorkspaceCommandState,
   );
@@ -235,6 +241,10 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     events.registered,
   );
   const shownActiveId = handoff.visible?.rootId ?? null;
+  const requestedWorkingTab = workingTabRequest?.id ?? null;
+  const promotedId =
+    workingTabRequest?.fromNewChat && requestedWorkingTab === activeId ? requestedWorkingTab : null;
+  const showingAcceptedDraft = promotedId !== null && shownActiveId !== promotedId;
   const attachedWorkingTab = useRef<string | null>(null);
   const workingTabId =
     shownActiveId !== null &&
@@ -250,15 +260,32 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
       requestedWorkingTab &&
       (requestedWorkingTab !== activeId ||
         requestedWorkingTab === workingTabId ||
-        pinnedTabs.has(requestedWorkingTab))
+        (pinnedTabs.has(requestedWorkingTab) && !showingAcceptedDraft))
     )
-      setRequestedWorkingTab(null);
-  }, [activeId, pinnedTabs, requestedWorkingTab, workingTabId]);
+      setWorkingTabRequest(null);
+  }, [activeId, pinnedTabs, requestedWorkingTab, showingAcceptedDraft, workingTabId]);
   const visibleSession = conversationId(handoff.visible);
   const stagingSession = conversationId(handoff.staging);
+  const promotedFailed = showingAcceptedDraft && workingTabRequest?.failed === true;
+  useLayoutEffect(() => {
+    if (!showingAcceptedDraft || promotedFailed || !stagingSession) return;
+    const exposeFailedTab = () => {
+      if (sync.read(stagingSession).error)
+        setWorkingTabRequest((request) =>
+          request && request.id === promotedId && !request.failed
+            ? { ...request, failed: true }
+            : request,
+        );
+    };
+    const unsubscribe = sync.listen(stagingSession, exposeFailedTab);
+    exposeFailedTab();
+    return unsubscribe;
+  }, [promotedFailed, promotedId, showingAcceptedDraft, stagingSession, sync]);
+  // A promoted tab appears at reveal, or on failure so the user can retry it.
+  // Keep the exposed tab in the strip during retries, even if its run is busy.
   const { visibleTabs, workingTabs } = projectWorkspaceTabs(
-    openTabs,
-    shownActiveId,
+    showingAcceptedDraft && !promotedFailed ? openTabs.filter((id) => id !== promotedId) : openTabs,
+    promotedFailed ? promotedId : shownActiveId,
     pinnedTabs,
     layout !== null && !tabView?.readFailed,
     events,
@@ -296,11 +323,11 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   };
   function openWorkingTab(id: string) {
     const opened = inspect(id, []);
-    setRequestedWorkingTab(opened ? id : null);
+    setWorkingTabRequest(opened ? { id } : null);
     return opened;
   }
   function onSendAccepted(id: string) {
-    if (access.read().activeId === id) setRequestedWorkingTab(id);
+    if (access.read().activeId === id) setWorkingTabRequest({ id });
   }
   function navigateDisplayedTranscript() {
     // Explicit navigation belongs to the pane the user can see, not a tab still loading.
@@ -333,8 +360,16 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   useEffect(() => {
     if (canCheckFirstSend) void localDraft.check();
   }, [canCheckFirstSend, localDraft]);
+  const lastPaneWasNewChat = useRef(false);
+  const retainingNewChat = lastPaneWasNewChat.current && !visibleSession && !!stagingSession;
   const showingNewChat =
-    setupComplete && activeId === null && (workspace.state.activeId === null || tabsReady);
+    setupComplete &&
+    (showingAcceptedDraft ||
+      retainingNewChat ||
+      (activeId === null && (selectedId === null || tabsReady)));
+  useLayoutEffect(() => {
+    lastPaneWasNewChat.current = showingNewChat;
+  }, [showingNewChat]);
   const newChatFocusRequested = useRef(false);
   useLayoutEffect(() => {
     if (!showingNewChat || !newChatFocusRequested.current) return;
@@ -389,6 +424,14 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           }))}
           metricsStore={events.metricsStore}
           activeId={shownActiveId}
+          opening={
+            (!showingAcceptedDraft || promotedFailed) &&
+            handoff.staging &&
+            stagingSession &&
+            handoff.staging.rootId !== shownActiveId
+              ? { tabId: handoff.staging.rootId, session: stagingSession, sync }
+              : null
+          }
           unread={events.unread}
           onOpen={(id) => inspect(id, [])}
           workingTabId={workingTabId}
@@ -518,25 +561,27 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           </button>
         </div>
       )}
-      {showingNewChat && (
-        <WorkspaceNewChat
-          local={newChat}
-          access={access}
-          defaultSelection={defaultSelection}
-          models={models}
-          preferences={preferences}
-          connected={connected}
-          pasteEnabled={!settingsOpen}
-          refresh={refresh}
-          onSetUpProvider={() => openSettings("providers")}
-        />
-      )}
       <SubagentNavigationContext.Provider
         value={(child) => {
           if (child.parentId === shownActiveId) inspect(shownActiveId, [child]);
         }}
       >
-        <div class="transcript-chat-stack" hidden={showingNewChat}>
+        <div class="transcript-chat-stack">
+          {showingNewChat && (
+            <WorkspaceNewChat
+              local={newChat}
+              accepted={showingAcceptedDraft}
+              suspended={retainingNewChat && !showingAcceptedDraft}
+              access={access}
+              defaultSelection={defaultSelection}
+              models={models}
+              preferences={preferences}
+              connected={connected}
+              pasteEnabled={!settingsOpen}
+              refresh={refresh}
+              onSetUpProvider={() => openSettings("providers")}
+            />
+          )}
           {[inspected, stagingChild].map((child) => {
             if (!child) return null;
             const id = conversationId(child)!;
@@ -562,7 +607,9 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
             shown.map((id) => (
               <WorkspaceChatPane
                 key={id}
-                waitForWindow={shownActiveId !== null && id === stagingPrimary}
+                waitForWindow={
+                  (shownActiveId !== null || showingAcceptedDraft) && id === stagingPrimary
+                }
                 client={sessions}
                 providerClient={providers}
                 sessionId={id}

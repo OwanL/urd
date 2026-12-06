@@ -44,12 +44,17 @@ export function useTranscriptHandoff(
   );
   const begin = useCallback(
     (conversation: Conversation) => {
-      if (conversationId(wanted.current) === conversationId(conversation)) return;
+      const id = conversationId(conversation)!;
+      if (conversationId(wanted.current) === id) {
+        // Reselecting a failed destination retries it without disturbing the visible pane.
+        if (id !== visibleId && sync.read(id).error) sync.retry(id);
+        return;
+      }
       // Start against the still-visible pane, before the destination mounts.
       wanted.current = conversation;
       watch(conversation);
     },
-    [watch],
+    [sync, visibleId, watch],
   );
   useLayoutEffect(() => watch(selected), [watch, selected]);
   useLayoutEffect(() => () => sync.select(null, null), [sync]);

@@ -8,6 +8,8 @@ import { NewChat } from "./NewChat.tsx";
 
 interface WorkspaceNewChatProps {
   local: ReturnType<typeof useNewChatDraft>;
+  accepted: boolean;
+  suspended: boolean;
   access: WorkspaceCommandAccess;
   defaultSelection: LlmSelection | null;
   models: ModelOptionsState;
@@ -20,6 +22,8 @@ interface WorkspaceNewChatProps {
 
 export function WorkspaceNewChat({
   local: { draft, view, images, input },
+  accepted,
+  suspended,
   access,
   defaultSelection,
   models,
@@ -45,7 +49,8 @@ export function WorkspaceNewChat({
   const configurationPending =
     preferences.saveBlocks("prepare") || preferences.saveBlocks("execute");
   const canContact = connected && access.canPersist() && !storageIssue;
-  const canEdit = draft.editable;
+  const canEdit = draft.editable && !accepted && !suspended;
+  const canResolve = canContact && !accepted && !suspended;
   const textError = submissionTextError(state.text);
   const canSend =
     canContact &&
@@ -99,14 +104,15 @@ export function WorkspaceNewChat({
       providerSelection={connectionIds}
       onProviderChange={(ids) => draft.selectProviders(ids)}
       status={status}
+      accepted={accepted}
       textError={textError}
-      canCheck={canContact}
-      canRetry={canContact && !configurationPending}
+      canCheck={canResolve}
+      canRetry={canResolve && !configurationPending}
       onCheck={() => {
-        if (canContact) void draft.check();
+        if (canResolve) void draft.check();
       }}
       onRetry={() => {
-        if (canContact && !configurationPending) void draft.retry();
+        if (canResolve && !configurationPending) void draft.retry();
       }}
       onKeepDraft={() => draft.keepDraft()}
       onSetUpProvider={onSetUpProvider}

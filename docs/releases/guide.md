@@ -2,6 +2,8 @@
 
 The portable release workflow publishes public GitHub prereleases. A prerelease is a preview, not a supported desktop release. Windows x64, Ubuntu Desktop x64 and Apple Silicon macOS are qualification targets; cross-publishing does not establish native support. Publishing, signing, installing, activating against real data and transferring an artifact are separate decisions.
 
+**Deferred desktop integration:** keep release packages portable. Consider offering OS-native app registration and desktop shortcuts as optional steps in Urd setup.
+
 ## Profiles and activation
 
 The runnable app, editable source, generated builds and durable profile are separate. Normal launches from every copy use the same per-user profile:
@@ -90,7 +92,7 @@ Generate a manifest for the VSIX from the release set. List the exact GitHub dow
 
 On the first sidebar open, the extension downloads the matching archive with progress and **Cancel**. Keep this in the extension's existing Node.js code; no separate runner or system toolchain. Verify the archived bytes before extraction, and make an install available only after it is complete. Cache it by version, separate from the [durable profile](#profiles-and-activation). Reopen without downloading again. The launcher uses `--no-open`, so Urd shows its normal setup or existing chats in the sidebar rather than opening a browser window. On failure, offer **Try again** and **Choose Copy**; the latter also remains available for custom builds.
 
-Start with Windows x64. On a clean Windows 11 x64 machine with no Urd installed, test the exact VSIX and matching archive: first open with no manual setup or browser window, a test chat, recovery from an interrupted download, and reopening with the download host unavailable. Reuse the profile without starting a second host against it. Measure time from opening the sidebar to a usable Urd screen before optimizing package size. Add Linux x64 and Apple Silicon only after the equivalent native sidebar flow is qualified; the standalone macOS smoke test does not cover it.
+Start with Windows x64. On a clean Windows 11 x64 machine with no Urd installed, test the exact VSIX and matching archive: first open with no manual setup or browser window, a test chat, recovery from an interrupted download, and reopening with the download host unavailable. Reuse the profile without starting a second host against it. Measure time from opening the sidebar to a usable Urd screen before optimizing package size. Linux x64 and Apple Silicon sidebar support is deferred until the equivalent native flows are qualified; the standalone macOS smoke test does not cover the sidebar.
 
 For sizing only, a historical local release set had the following sizes (decimal MB). These are portable archives, including editable source, not measurements of the current candidate:
 

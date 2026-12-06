@@ -31,6 +31,7 @@ import type {
 import type { UserQuestion } from "./inputs/UserQuestion.ts";
 import type { StopAction, StopReceipt } from "./inputs/Stop.ts";
 import type { UserMessageReceipt, UserMessageSubmission } from "./inputs/UserMessageSubmission.ts";
+import type { PendingUserMessagePresentation } from "./transcript/TranscriptProtocol.ts";
 
 const sendRequestTimeout = 15_000;
 
@@ -336,6 +337,15 @@ export class SessionClient {
       undefined,
       signal ? AbortSignal.any([signal, deadline]) : deadline,
     );
+  }
+
+  getPendingUserMessagePresentation(
+    sessionId: string,
+    submissionId: string,
+    signal: AbortSignal,
+  ): Promise<PendingUserMessagePresentation> {
+    const path = `/${encodeURIComponent(sessionId)}/message-submissions/${encodeURIComponent(submissionId)}/presentation`;
+    return requestJson(this.url(path), "GET", undefined, signal);
   }
 
   async getPendingInputText(

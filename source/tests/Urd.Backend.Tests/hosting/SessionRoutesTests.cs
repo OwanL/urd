@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SkiaSharp;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
@@ -18,6 +19,40 @@ public sealed class SessionRoutesTests {
     PropertyNameCaseInsensitive = false,
     Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
   };
+
+  [Fact]
+  public async Task SubmissionPresentationUsesTranscriptWireAndOnlyExposesAcceptedReceipts() {
+    using var database = new TemporaryDatabase();
+    Guid session, accepted = Guid.NewGuid(), refused = Guid.NewGuid(), attachment = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+      using var bitmap = new SKBitmap(8, 6);
+      using SKData png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+      await store.UserImages.SaveAsync(session, attachment, png.ToArray(), default);
+      store.UserMessages.Submit(session, 0,
+          new(accepted, 0, "**hello**", TestLlmSelection.Default with { SupportsImages = true }, [attachment]), true, Guid.NewGuid());
+      store.UserMessages.Submit(session, 0, new(refused, 1, "no", TestLlmSelection.Default), true, Guid.NewGuid());
+    }
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
+    await server.WaitForReadyAsync();
+    string PathFor(Guid id) => $"/api/sessions/{session}/message-submissions/{id}/presentation";
+
+    using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, PathFor(accepted));
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    Assert.False(body.RootElement.GetProperty("truncated").GetBoolean());
+    JsonElement image = Assert.Single(body.RootElement.GetProperty("images").EnumerateArray());
+    Assert.Equal(new UserImage(attachment, 8, 6), image.Deserialize<UserImage>(json));
+    JsonElement block = Assert.Single(body.RootElement.GetProperty("markdown").EnumerateArray());
+    Assert.Equal("markdown", block.GetProperty("kind").GetString());
+    Assert.Contains(block.GetProperty("contexts").EnumerateArray(), context =>
+        context.GetProperty("kind").GetString() == "strong");
+    Assert.Contains("hello", block.GetRawText());
+    using HttpResponseMessage missing = await RequestAsync(server.Client, HttpMethod.Get, PathFor(Guid.NewGuid()));
+    Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    using HttpResponseMessage rejected = await RequestAsync(server.Client, HttpMethod.Get, PathFor(refused));
+    Assert.Equal(HttpStatusCode.NotFound, rejected.StatusCode);
+  }
 
   [Fact]
   public async Task WorkingTimeSnapshotUsesCamelCaseCategories() {

@@ -13,6 +13,7 @@ import type {
   TranscriptEntryDescriptor,
   TranscriptEntryRef,
   TranscriptPositionSummary,
+  UserImage,
 } from "./Messages.ts";
 
 export interface TranscriptAnchor {
@@ -46,6 +47,12 @@ export interface TranscriptMarkdown {
   readonly contexts: readonly TranscriptMarkdownContext[];
   readonly text: readonly TranscriptMarkdownText[];
   readonly values: readonly TranscriptMarkdownValue[];
+}
+
+export interface PendingUserMessagePresentation {
+  readonly markdown: readonly TranscriptMarkdown[];
+  readonly images: readonly UserImage[];
+  readonly truncated: boolean;
 }
 
 export interface TranscriptMarkdownContext {

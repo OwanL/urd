@@ -11,6 +11,13 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
   internal Task<UserMessageReceipt?> ReadUserMessageReceiptAsync(Guid submissionId, CancellationToken cancellation = default) =>
       session.ReadUnderLockAsync(() => store.UserMessages.ReadReceipt(session.Id, submissionId), cancellation);
 
+  internal async Task<UserMessagePresentation?> ReadUserMessagePresentationAsync(Guid submissionId, CancellationToken cancellation) {
+    var source = await session.ReadUnderLockAsync(
+        () => store.UserMessages.ReadPresentationSource(session.Id, submissionId, UserMessagePresentation.MaxSourceBytes),
+        cancellation);
+    return source is { } input ? UserMessagePresentation.Create(submissionId, input.Text, input.Images, cancellation) : null;
+  }
+
   internal async Task<ContinuationReceipt?> ReadContinuationReceiptAsync(Guid operationId,
       CancellationToken cancellation = default) {
     if (operationId == Guid.Empty)

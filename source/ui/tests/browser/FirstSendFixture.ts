@@ -10,12 +10,13 @@ export async function firstSendFixture(
   t: Pick<TestContext, "after">,
   prompt: string,
   reply: FixtureReply,
+  options: { viewport?: { width: number; height: number } } = {},
 ) {
   const host = await startTranscriptHost(t);
   const existing = await host.create();
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext();
+  const context = await browser.newContext(options.viewport ? { viewport: options.viewport } : {});
   const workspace = emptyWorkspace();
   workspace.lastSelection = host.llmSelection;
   const page = await host.browserPage(context, existing, async (page) => {

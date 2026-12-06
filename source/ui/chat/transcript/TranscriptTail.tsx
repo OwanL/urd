@@ -7,18 +7,21 @@ import { presentToolDraft } from "./tool-calls/ToolDraftPresentation.ts";
 import { ToolRow } from "./tool-calls/ToolRow.tsx";
 import { ToolCallMotion } from "./tool-calls/ToolCallMotion.tsx";
 import { tailDrafts } from "./TranscriptTailDrafts.ts";
+import type { ViewportActivity } from "./ViewportActivity.ts";
 
 export const TranscriptTail = memo(function TranscriptTail({
   window,
   drafts,
   renderPrepass,
   emptyState,
+  viewport,
   children,
 }: {
   window: TranscriptWindow;
   drafts?: readonly ToolDraft[] | undefined;
   renderPrepass?: RenderPrepass | undefined;
   emptyState?: ComponentChildren;
+  viewport: ViewportActivity;
   children?: ComponentChildren;
 }) {
   const rows = window.rows.map(({ entry }) => entry);
@@ -62,7 +65,7 @@ export const TranscriptTail = memo(function TranscriptTail({
           </ToolCallMotion>
         );
       })}
-      {renderPrepass?.(rows)}
+      {renderPrepass?.(rows, viewport)}
       {children}
     </>
   );

@@ -63,6 +63,7 @@ export async function startTranscriptHost(t: Pick<TestContext, "after">) {
     origin: server.origin,
     client,
     model,
+    auxiliary,
     child,
     llmSelection,
     async create() {

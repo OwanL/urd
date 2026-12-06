@@ -33,6 +33,8 @@ export async function startLocalModelServer(onShutdown?: () => void) {
     reply: FixtureReply;
     matches?: (request: ModelRequest) => boolean;
     onTextWrite?: (content: string, at: number) => void;
+    gate?: Promise<void>;
+    onRequest?: () => void;
   }[] = [];
   const calls: { request: ModelRequest; cancelled: boolean }[] = [];
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -172,7 +174,9 @@ export async function startLocalModelServer(onShutdown?: () => void) {
       response.end("data: [DONE]\n\n");
     }
     frame({ role: "assistant" });
-    emit();
+    queued?.onRequest?.();
+    if (queued?.gate) void queued.gate.then(emit);
+    else emit();
   });
 
   return {
@@ -184,6 +188,14 @@ export async function startLocalModelServer(onShutdown?: () => void) {
       onTextWrite?: (content: string, at: number) => void,
     ) {
       replies.push({ reply, ...(matches && { matches }), ...(onTextWrite && { onTextWrite }) });
+    },
+    enqueueHeld(reply: FixtureReply, matches?: (request: ModelRequest) => boolean) {
+      let release!: () => void;
+      let onRequest!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const requested = new Promise<void>((resolve) => (onRequest = resolve));
+      replies.push({ reply, ...(matches && { matches }), gate, onRequest });
+      return { requested, release };
     },
     async install(urdOrigin: URL): Promise<ProviderConnection> {
       const connection = await requestJson<ProviderConnection>(

@@ -126,7 +126,7 @@ render(
       sessionId="session"
       viewport={viewport}
     />
-    <TranscriptTail window={window} drafts={drafts} />
+    <TranscriptTail window={window} drafts={drafts} viewport={viewport} />
     <section aria-label="Subagent grouping">
       <TranscriptRows
         window={subagentWindow}

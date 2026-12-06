@@ -19,6 +19,7 @@ import { ToolRow } from "./tool-calls/ToolRow.tsx";
 import type { SubagentRowPresentation } from "./tool-calls/SubagentPresentation.ts";
 import { toolRowStatus } from "./tool-calls/ToolRowPresentation.ts";
 import { TranscriptImage } from "./TranscriptImage.tsx";
+import { TranscriptUserImages } from "./TranscriptUserImages.tsx";
 import { MarkdownContent } from "./TranscriptMarkdown.tsx";
 import { SubagentRow } from "./SubagentRow.tsx";
 import { useViewport, type ViewportActivity } from "./ViewportActivity.ts";
@@ -58,11 +59,10 @@ export const BlockContent = memo(function BlockContent({
   const status =
     responseStatusContext &&
     boundaryResponseStatus(
-      entry.kind,
+      entry,
       descriptor.response,
       descriptor.preparation,
       responseStatusContext,
-      entry.historyRevision,
     );
   if (block.kind === "workedFor") {
     if (!row.fold) return null;
@@ -124,17 +124,8 @@ export const BlockContent = memo(function BlockContent({
       </div>
     );
     const images = entry.kind === "user" && first ? (descriptor.images ?? []) : [];
-    const imagesView = images.length > 0 && (
-      <div class="message message-user transcript-user-images">
-        {images.map((image) => (
-          <TranscriptImage
-            key={image.imageId}
-            sessionId={sessionId}
-            source={{ kind: "user", ...image }}
-            viewport={viewport}
-          />
-        ))}
-      </div>
+    const imagesView = (
+      <TranscriptUserImages images={images} sessionId={sessionId} viewport={viewport} />
     );
     content = descriptor.agentQuestion ? (
       <AgentQuestionExchange senderTitle={descriptor.agentQuestion.senderTitle} body={body} />

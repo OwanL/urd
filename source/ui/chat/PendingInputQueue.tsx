@@ -4,14 +4,12 @@ import type { ChatCommands } from "./ChatCommands.ts";
 import { PendingInputBubble } from "./PendingInputBubble.tsx";
 
 export function PendingInputQueue({
-  placement,
   client,
   sessionId,
   snapshot,
   commands,
   ready,
 }: {
-  placement: "preparing" | "queued";
   client: SessionClient;
   sessionId: string;
   snapshot: SessionSnapshot | null;
@@ -21,16 +19,13 @@ export function PendingInputQueue({
   const pendingInputs = snapshot?.pendingInputs ?? [];
   const pendingExecutionId =
     snapshot?.queuedInputExecutionId ?? snapshot?.unsettledExecutionId ?? null;
-  const inputs = pendingInputs.filter((input) => input.isClaimed === (placement === "preparing"));
-  const unlistedRemovals =
-    placement === "queued"
-      ? Object.values(commands.status.pendingInputRemovals).filter(
-          (removal) =>
-            removal.sessionId === sessionId &&
-            (pendingExecutionId !== removal.executionId ||
-              !pendingInputs.some((input) => input.submissionId === removal.submissionId)),
-        )
-      : [];
+  const inputs = pendingInputs.filter((input) => !input.isClaimed);
+  const unlistedRemovals = Object.values(commands.status.pendingInputRemovals).filter(
+    (removal) =>
+      removal.sessionId === sessionId &&
+      (pendingExecutionId !== removal.executionId ||
+        !pendingInputs.some((input) => input.submissionId === removal.submissionId)),
+  );
 
   function renderPendingInput(input: PendingInputPreview) {
     const executionId = pendingExecutionId;
@@ -68,16 +63,9 @@ export function PendingInputQueue({
 
   if (inputs.length === 0 && unlistedRemovals.length === 0) return null;
   return (
-    <section
-      class="chat-pending-inputs"
-      aria-label={placement === "preparing" ? "Preparing inputs" : "Queued inputs"}
-    >
+    <section class="chat-pending-inputs" aria-label="Queued inputs">
       <div class="chat-pending-inputs-label">
-        {placement === "preparing"
-          ? "Preparing…"
-          : inputs.length
-            ? `Queued · ${inputs.length}`
-            : "Queue update"}
+        {inputs.length ? `Queued · ${inputs.length}` : "Queue update"}
       </div>
       {inputs.map(renderPendingInput)}
       {unlistedRemovals.map((removal) => (

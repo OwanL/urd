@@ -1,8 +1,9 @@
 import type { ComponentChildren, TargetedKeyboardEvent } from "preact";
-import { useId, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useState } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { PrepassSummary, ResponseHeaderInfo } from "../../sessions/transcript/Prepass.ts";
-import type { TranscriptEntryKind } from "../../sessions/transcript/Messages.ts";
+import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
+import type { PreparationDisclosure } from "./usePreparationDisclosure.ts";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { Icon } from "../../controls/Icon.tsx";
 import { PrepassDetailsView } from "./PrepassDetails.tsx";
@@ -24,6 +25,7 @@ export interface ResponseStatusContext {
   readonly sessionId: string;
   readonly modelNames: ReadonlyMap<string, string>;
   readonly visible: boolean;
+  readonly disclosure?: PreparationDisclosure;
   // Opens Settings on the model-buckets tab; absent when the surface cannot open Settings.
   readonly onChooseModels?: (() => void) | undefined;
 }
@@ -106,16 +108,29 @@ export function PrepassRows({
   preparation,
   context,
   historyRevision,
+  executionId,
+  pending = false,
 }: {
   preparation: readonly PrepassSummary[];
   context: ResponseStatusContext;
   historyRevision: number;
+  executionId?: string | undefined;
+  pending?: boolean;
 }) {
   const rows = orderedPrepass(preparation);
   const outcome = prepassOutcome(preparation);
   const listId = useId();
-  // Keep the initial disclosure through completion; only the user changes it afterwards.
-  const [open, setOpen] = useState(() => outcome === null);
+  const boundary = rows[0]?.boundaryId;
+  const disclosureKey =
+    executionId && boundary ? `${historyRevision}/${executionId}/${boundary}` : null;
+  const remembered = disclosureKey ? context.disclosure?.choices.get(disclosureKey) : undefined;
+  const remember = context.disclosure?.remember;
+  // Keep the initial disclosure through completion and placement; only a click changes it.
+  const [initialOpen, setLocalOpen] = useState(() => outcome === null);
+  const open = remembered ?? initialOpen;
+  useLayoutEffect(() => {
+    if (pending && disclosureKey && remembered === undefined) remember?.(disclosureKey, open);
+  }, [pending, disclosureKey, remembered, remember, open]);
 
   if (rows.length === 0) return null;
   const usedSessionModel = prepassUsedSessionModel(preparation);
@@ -126,7 +141,10 @@ export function PrepassRows({
         class={`response-status-toggle${open ? " is-open" : ""}${outcome === "Finished with issues" ? " is-warned" : ""}`}
         aria-expanded={open}
         aria-controls={listId}
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (disclosureKey && remember) remember(disclosureKey, !open);
+          else setLocalOpen(!open);
+        }}
       >
         <Icon name="chevron" />
         <span class="response-status-kind">Preparation</span>
@@ -279,12 +297,12 @@ function RowStatusMood({ mood }: { mood: PrepassRowModel["mood"] }) {
 // Response header appears after user text or before the first response entry; a compaction
 // marker keeps its preparation rows after the marker and its header before it.
 export function boundaryResponseStatus(
-  kind: TranscriptEntryKind,
+  entry: TranscriptEntryRef,
   response: ResponseHeaderInfo | null | undefined,
   preparation: readonly PrepassSummary[] | null | undefined,
   context: ResponseStatusContext,
-  historyRevision: number,
 ): { before: ComponentChildren; after: ComponentChildren } {
+  const { kind, historyRevision, executionId } = entry;
   if (kind === "compaction") {
     return {
       before: response ? (
@@ -297,6 +315,7 @@ export function boundaryResponseStatus(
           preparation={preparation}
           context={context}
           historyRevision={historyRevision}
+          executionId={executionId}
         />
       ) : null,
     };
@@ -310,6 +329,7 @@ export function boundaryResponseStatus(
             preparation={preparation}
             context={context}
             historyRevision={historyRevision}
+            executionId={executionId}
           />
         ) : null}
       </div>
@@ -323,11 +343,13 @@ export function PendingResponseStatus({
   preparation,
   context,
   historyRevision,
+  executionId,
 }: {
   header: ResponseHeaderInfo;
   preparation: readonly PrepassSummary[];
   context: ResponseStatusContext;
   historyRevision: number;
+  executionId: string;
 }) {
   return (
     <div class="response-status">
@@ -337,6 +359,8 @@ export function PendingResponseStatus({
           preparation={preparation}
           context={context}
           historyRevision={historyRevision}
+          executionId={executionId}
+          pending
         />
       )}
     </div>

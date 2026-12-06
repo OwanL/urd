@@ -25,6 +25,8 @@ internal static class SessionRoutes {
         SubmitAsync(http, sessions, sessionId));
     routes.MapGet("/{sessionId}/message-submissions/{submissionId}", (HttpContext http, Guid sessionId, Guid submissionId) =>
         ReadReceiptAsync(http, sessions, sessionId, submissionId));
+    routes.MapGet("/{sessionId}/message-submissions/{submissionId}/presentation", (HttpContext http, Guid sessionId, Guid submissionId) =>
+        ReadPresentationAsync(http, sessions, sessionId, submissionId));
     routes.MapPost("/{sessionId}/continuations", (HttpContext http, Guid sessionId) =>
         ContinueAsync(http, sessions, sessionId));
     routes.MapGet("/{sessionId}/continuations/{operationId}", (HttpContext http, Guid sessionId, Guid operationId) =>
@@ -263,6 +265,16 @@ internal static class SessionRoutes {
     return WithSessionAsync(http, sessions, sessionId, async session => {
       UserMessageReceipt? receipt = await session.ReadUserMessageReceiptAsync(submissionId, http.RequestAborted);
       return JsonNullOrOk(receipt);
+    });
+  }
+
+  private static Task<IResult> ReadPresentationAsync(
+      HttpContext http, SessionManager sessions, Guid sessionId, Guid submissionId) {
+    if (submissionId == Guid.Empty)
+      return Task.FromResult<IResult>(Results.BadRequest());
+    return WithSessionAsync(http, sessions, sessionId, async session => {
+      UserMessagePresentation? presentation = await session.ReadUserMessagePresentationAsync(submissionId, http.RequestAborted);
+      return presentation is null ? Results.NotFound() : Results.Json(presentation, TranscriptFrame.Json);
     });
   }
 

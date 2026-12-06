@@ -1139,6 +1139,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                 drafts={pending ? (stagedDrafts ?? drafts) : drafts}
                 renderPrepass={props.renderPrepass}
                 emptyState={props.emptyState}
+                viewport={surface.viewport}
               >
                 {props.children}
               </TranscriptTail>
@@ -1164,7 +1165,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       {active && props.notice}
       <div class="transcript-area transcript-viewport" ref={area}>
         <div
-          class={`transcript transcript-scrollport${committed?.segment.window.state.entryCount === 0 ? " transcript-empty" : ""}`}
+          class={`transcript transcript-scrollport${shown?.state.entryCount === 0 && !props.renderPrepass ? " transcript-empty" : ""}`}
           ref={setScroll}
           data-transcript={committed ? "" : undefined}
           data-transcript-position-version={committed?.segment.window.state.positionVersion}

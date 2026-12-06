@@ -1,11 +1,123 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { join } from "node:path";
 import {
   firstSendFixture,
   holdAcceptanceReceipt,
   holdTranscriptWatch,
 } from "./FirstSendFixture.ts";
 import { waitForRun } from "./TranscriptHost.ts";
+
+for (const scenario of [
+  {
+    name: "desktop open",
+    viewport: { width: 1280, height: 900 },
+    disclosure: "open",
+    prompt: "First send geometry\nA second line for the handoff.",
+  },
+  {
+    name: "compact closed",
+    viewport: { width: 390, height: 844 },
+    disclosure: "closed",
+    prompt: `First send geometry ${"long text ".repeat(35)}end of full prompt`,
+  },
+  {
+    name: "desktop reopened",
+    viewport: { width: 1280, height: 900 },
+    disclosure: "reopened",
+    prompt: "First send **bold** disclosure",
+    displayed: "First send bold disclosure",
+  },
+] as const) {
+  void test(
+    `first send handoff retains prompt geometry and ${scenario.disclosure} disclosure (${scenario.name})`,
+    { timeout: 60_000 },
+    async (t) => {
+      const { host, page } = await firstSendFixture(
+        t,
+        scenario.prompt,
+        { text: "Synthetic response", delayMs: 40 },
+        { viewport: scenario.viewport },
+      );
+      const preparation = host.auxiliary.enqueueHeld({ text: '{"keptIds":[]}' }, (request) =>
+        JSON.stringify(request.messages).includes("keptIds"),
+      );
+      t.after(preparation.release);
+      for (let i = 0; i < 3; i++)
+        host.auxiliary.enqueue({ text: '{"keptIds":[]}' }, (request) =>
+          JSON.stringify(request.messages).includes("keptIds"),
+        );
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await preparation.requested;
+      const toggle = page.locator(".response-status-toggle");
+      await toggle.waitFor();
+      assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+      if (scenario.disclosure !== "open") {
+        await toggle.click();
+        if (scenario.disclosure === "reopened") await toggle.click();
+      }
+      await page.mouse.move(0, 0);
+      if (scenario.disclosure !== "closed")
+        assert.ok(
+          await page.locator(".response-status-row:visible").count(),
+          "preparation steps remain visible",
+        );
+      await page.locator(".response-status-disclosure").evaluate(async (element) => {
+        await Promise.all(element.getAnimations().map((animation) => animation.finished));
+      });
+      const pending = page.locator(".transcript-tail .message-user").first();
+      await pending.locator(".transcript-markdown").waitFor();
+      const before = await pending.boundingBox();
+      if (process.env.URD_HANDOFF_ARTIFACTS)
+        await page.screenshot({
+          path: join(
+            process.env.URD_HANDOFF_ARTIFACTS,
+            `${scenario.name.replaceAll(" ", "-")}-pending.png`,
+          ),
+        });
+      assert.ok(before);
+      const beforeText = await pending.innerText();
+      const legacy = await page.locator(".chat-pending-input-preview").count();
+      const preparing = await page.getByText("Preparing…", { exact: true }).count();
+      preparation.release();
+      const durable = page
+        .locator(".transcript-block .message-user")
+        .filter({ hasText: "displayed" in scenario ? scenario.displayed : scenario.prompt });
+      await durable.waitFor();
+      await durable.locator(".transcript-markdown").waitFor();
+      await page.locator(".response-status-disclosure").evaluate(async (element) => {
+        await Promise.all(element.getAnimations().map((animation) => animation.finished));
+      });
+      const after = await durable.boundingBox();
+      if (process.env.URD_HANDOFF_ARTIFACTS)
+        await page.screenshot({
+          path: join(
+            process.env.URD_HANDOFF_ARTIFACTS,
+            `${scenario.name.replaceAll(" ", "-")}-durable.png`,
+          ),
+        });
+      assert.ok(after);
+      assert.equal(legacy, 0, "claimed input must not render as a separate preview");
+      assert.equal(
+        beforeText.replaceAll(/\s+/g, " ").trim(),
+        ("displayed" in scenario ? scenario.displayed : scenario.prompt)
+          .replaceAll(/\s+/g, " ")
+          .trim(),
+        "the complete input is visible during preparation",
+      );
+      for (const dimension of ["x", "y", "width", "height"] as const)
+        assert.ok(
+          Math.abs(before[dimension] - after[dimension]) <= 1,
+          `${dimension} shifted from ${before[dimension]} to ${after[dimension]}`,
+        );
+      assert.equal(
+        await toggle.getAttribute("aria-expanded"),
+        scenario.disclosure === "closed" ? "false" : "true",
+      );
+      assert.equal(preparing, 0, "claimed input must not have a separate Preparing state");
+    },
+  );
+}
 
 void test(
   "first Send keeps a truthful busy action through transcript handoff",

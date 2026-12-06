@@ -124,6 +124,25 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
   internal UserMessageReceipt? ReadReceipt(Guid sessionId, Guid submissionId)
       => database.Read(transaction => ReadReceipt(sessionId, submissionId, transaction));
 
+  internal (string? Text, UserImage[] Images)? ReadPresentationSource(Guid sessionId, Guid submissionId, int maxBytes) =>
+      database.Read<(string? Text, UserImage[] Images)?>(transaction => {
+        var source = database.QuerySingleOrDefault(transaction, """
+            SELECT CASE WHEN length(original_text_utf8) <= $max THEN original_text_utf8 ELSE NULL END AS text,
+                image_ids_json
+            FROM input_decisions
+            WHERE session_id = $session AND input_id = $input AND decision = $accepted AND superseded = 0;
+            """, row => (
+                Text: row["text"] is DBNull ? null : StorageText.StrictUtf8.GetString((byte[])row["text"]),
+                ImageIds: UserImageIds.Read(row.NullableString("image_ids_json")) ?? []),
+            ("$max", maxBytes), ("$session", sessionId), ("$input", submissionId),
+            ("$accepted", (int)MessageAcceptance.Accepted));
+        if (source.ImageIds is null)
+          return null;
+        UserImage[] images = source.ImageIds.Select(id => UserImageStorage.Find(database, transaction, sessionId, id)
+            ?? throw new InvalidDataException("An accepted user image is missing.")).ToArray();
+        return (source.Text, images);
+      });
+
   private UserMessageReceipt? ReadReceipt(Guid sessionId, Guid submissionId, SqliteTransaction transaction) =>
       database.QuerySingleOrDefault(transaction, """
         SELECT expected_history_revision, original_text_utf8, decision, run_id, refusal_reason, llm_selection_json,

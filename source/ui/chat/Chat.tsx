@@ -18,9 +18,9 @@ import { PendingInputQueue } from "./PendingInputQueue.tsx";
 import { deriveChatStatus, rateLimitRetryTime } from "./ChatStatus.ts";
 import { ChatStatusDisplay } from "./ChatStatusDisplay.tsx";
 import { EmptyChatOverview } from "./EmptyChatOverview.tsx";
-import { PendingResponseStatus } from "./prepass/PrepassRows.tsx";
 import type { ResponseStatusContext } from "./prepass/PrepassRows.tsx";
-import { unanchoredPrepass, uniqueModelNames } from "./prepass/PrepassPresentation.ts";
+import { uniqueModelNames } from "./prepass/PrepassPresentation.ts";
+import { usePreparationDisclosure } from "./prepass/usePreparationDisclosure.ts";
 import { compactionBlocksSend, compactionStatus } from "./ChatCommands.ts";
 import type { ChatCommands, ChatStopState } from "./ChatCommands.ts";
 import { isRunningManualCompaction, type ChatState } from "./ChatState.ts";
@@ -30,7 +30,7 @@ import {
   preferredReasoningEffort,
   reasoningEffortOptions,
 } from "../providers/models/ReasoningEfforts.ts";
-import type { TranscriptEntryDescriptor, UserImage } from "../sessions/transcript/Messages.ts";
+import type { UserImage } from "../sessions/transcript/Messages.ts";
 import { DraftImagePreviews } from "./user-images/DraftImagePreviews.tsx";
 import {
   imageLimitError,
@@ -45,6 +45,8 @@ import { BrowserViewer } from "./browser/BrowserViewer.tsx";
 import { useTranscriptPane } from "./transcript/useTranscriptPane.ts";
 import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import { TranscriptViewport } from "./transcript/TranscriptViewport.tsx";
+import type { RenderPrepass } from "./transcript/RenderPrepass.ts";
+import { PendingTranscript } from "./transcript/PendingTranscript.tsx";
 import "./chat.css";
 
 interface ChatProps {
@@ -244,6 +246,7 @@ export function Chat({
   const compactionPending =
     compaction?.phase === "starting" || (compaction?.phase === "observing" && !compaction.queued);
   const currentCompactionStatus = compactionStatus(indicatorSnapshot, compaction);
+  const disclosure = usePreparationDisclosure();
   const statusContext: ResponseStatusContext = useMemo(
     () => ({
       client,
@@ -255,11 +258,11 @@ export function Chat({
         })),
       ),
       visible: visible && notice !== null,
+      disclosure,
       onChooseModels: chooseModels,
     }),
-    [client, sessionId, models.options, visible, notice, chooseModels],
+    [client, sessionId, models.options, visible, notice, disclosure, chooseModels],
   );
-  const pendingResponse = snapshot?.pendingResponse ?? null;
   const statusFor = (snapshot: SessionSnapshot | null) =>
     deriveChatStatus(
       chat,
@@ -392,31 +395,16 @@ export function Chat({
     if (!state.selectionLocked) selectModel(sessionId, next);
   }
 
-  const renderPrepass = () =>
-    snapshot?.pendingInputs.some((input) => input.isClaimed) || pendingResponse
-      ? (entries: readonly TranscriptEntryDescriptor[]) => (
-          <>
-            <PendingInputQueue
-              placement="preparing"
-              client={client}
-              sessionId={sessionId}
-              snapshot={snapshot}
-              commands={commands}
-              ready={ready}
-            />
-            {snapshot && pendingResponse && (
-              <PendingResponseStatus
-                header={pendingResponse.header}
-                preparation={unanchoredPrepass(
-                  pendingResponse.preparation,
-                  entries,
-                  snapshot.historyRevision,
-                )}
-                context={statusContext}
-                historyRevision={snapshot.historyRevision}
-              />
-            )}
-          </>
+  const renderPrepass: RenderPrepass | undefined =
+    snapshot &&
+    (snapshot.pendingResponse || snapshot.pendingInputs.some((input) => input.isClaimed))
+      ? (entries, viewport) => (
+          <PendingTranscript
+            snapshot={snapshot}
+            entries={entries}
+            viewport={viewport}
+            context={statusContext}
+          />
         )
       : undefined;
   const renderEmptyState = () =>
@@ -440,7 +428,6 @@ export function Chat({
   const renderPendingStatus = () => (
     <>
       <PendingInputQueue
-        placement="queued"
         client={client}
         sessionId={sessionId}
         snapshot={snapshot}
@@ -507,7 +494,7 @@ export function Chat({
             beforeNavigate={onTranscriptNavigate}
             responseStatusContext={statusContext}
             emptyState={renderEmptyState()}
-            renderPrepass={renderPrepass()}
+            renderPrepass={renderPrepass}
             bottomDock={questionTray}
             notice={
               active && (

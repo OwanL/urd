@@ -230,6 +230,9 @@ public abstract partial class SessionBase {
 
   public Task<UserMessageReceipt?> ReadUserMessageReceiptAsync(Guid submissionId, CancellationToken cancellation = default) =>
       inputs.ReadUserMessageReceiptAsync(submissionId, cancellation);
+
+  private protected Task<UserMessagePresentation?> ReadPresentationAsync(Guid submissionId, CancellationToken cancellation) =>
+      inputs.ReadUserMessagePresentationAsync(submissionId, cancellation);
   public Task<ContinuationReceipt?> ReadContinuationReceiptAsync(Guid operationId, CancellationToken cancellation = default) =>
       inputs.ReadContinuationReceiptAsync(operationId, cancellation);
   public Task<NotSentPage> ReadNotSentInputsAsync(string? cursor = null, CancellationToken cancellation = default) =>

@@ -115,6 +115,7 @@ export class WorkspaceCommands {
   private readonly continuationChecks = new Set<string>();
   private readonly continuationReceiptReads = new Map<string, AbortController>();
   private readonly stoppingRequests = new Set<string>();
+  private readonly settlementReads = new Set<string>();
 
   constructor(
     client: WorkspaceCommandClient,
@@ -514,15 +515,16 @@ export class WorkspaceCommands {
     )
       void this.compactions.check(snapshot.sessionId, compaction.operationId);
 
-    const saved = this.access.read().chats[snapshot.sessionId];
-    if (
-      saved?.knownExecutionId &&
-      executionSettled(snapshot, saved.knownExecutionId, knownWhenRead)
-    )
-      this.access.updateChat(snapshot.sessionId, (previous) => ({
-        ...previous,
-        knownExecutionId: null,
-      }));
+    const executionId = this.access.read().chats[snapshot.sessionId]?.knownExecutionId;
+    if (executionId) {
+      if (executionSettled(snapshot, executionId, knownWhenRead))
+        this.clearKnownExecution(snapshot.sessionId, executionId);
+      else if (
+        snapshot.unsettledExecutionId === null &&
+        snapshot.queuedInputExecutionId !== executionId
+      )
+        void this.checkExecutionSettlement(snapshot.sessionId, executionId);
+    }
 
     const stopping = this.state.stopping[snapshot.sessionId];
     if (!stopping || readOrder === undefined || readOrder <= stopping.observeAfter) return;
@@ -545,6 +547,28 @@ export class WorkspaceCommands {
       interruptionReplaced
     )
       this.setStopping(snapshot.sessionId, null);
+  }
+
+  private async checkExecutionSettlement(id: string, executionId: string): Promise<void> {
+    const key = `${id}:${executionId}`;
+    if (this.settlementReads.has(key)) return;
+    this.settlementReads.add(key);
+    try {
+      // A later run can replace the latest settlement. Unlike a streamed snapshot,
+      // this read starts after the tab recorded the execution receipt.
+      const snapshot = await this.client.getSnapshot(id, AbortSignal.timeout(5_000));
+      if (snapshot.sessionId === id && executionSettled(snapshot, executionId, executionId))
+        this.clearKnownExecution(id, executionId);
+    } catch {
+      // A failed read is not proof; the next snapshot can trigger another check.
+    } finally {
+      this.settlementReads.delete(key);
+    }
+  }
+
+  private clearKnownExecution(id: string, executionId: string): void {
+    if (this.access.read().chats[id]?.knownExecutionId === executionId)
+      this.access.updateChat(id, (previous) => ({ ...previous, knownExecutionId: null }));
   }
 
   watchPendingReceipts(): () => void {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { appendDraftImage, removeDraftImage, editDraft } from "../../chat/ChatState.ts";
+import { deriveChatStatus } from "../../chat/ChatStatus.ts";
 import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import {
   sessionId,
@@ -12,8 +13,59 @@ import {
   commands,
   receipt,
   emptyClient,
+  deferred,
   withVisibleDocument,
 } from "./WorkspaceCommandsFixture.ts";
+
+void test("a newer compaction settlement does not leave the original tab unable to send", async () => {
+  const workspace = fixture();
+  const compacted = snapshot({
+    lastSettlement: { executionId: nextExecutionId, outcome: "completed" },
+  });
+  const checked = deferred<typeof compacted>();
+  const snapshotReads: string[] = [];
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(async (_id, submission) => receipt(submission)),
+    getSnapshot: (id) => {
+      snapshotReads.push(id);
+      return checked.promise;
+    },
+  });
+  await coordinator.send(sessionId, snapshot(), false, true);
+  workspace.access.updateChat(sessionId, (chat) => editDraft(chat, "next prompt"));
+  const canSend = () =>
+    deriveChatStatus(workspace.read().chats[sessionId]!, compacted, undefined, true, true).canSend;
+
+  coordinator.observeSnapshot(compacted, null);
+  coordinator.observeSnapshot(compacted, null);
+  assert.equal(canSend(), false);
+  checked.resolve(compacted);
+  await checked.promise;
+
+  assert.equal(canSend(), true);
+  assert.deepEqual(snapshotReads, [sessionId]);
+  assert.equal(workspace.reload().chats[sessionId]?.draft, "next prompt");
+  assert.equal(workspace.read().chats[sessionId]?.knownExecutionId, null);
+});
+
+void test("an execution check cannot clear a newer accepted execution", async () => {
+  const workspace = fixture();
+  const checked = deferred<ReturnType<typeof snapshot>>();
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(async (_id, submission) => receipt(submission)),
+    getSnapshot: () => checked.promise,
+  });
+  await coordinator.send(sessionId, snapshot(), false, true);
+  coordinator.observeSnapshot(snapshot(), null);
+  workspace.access.updateChat(sessionId, (chat) => ({
+    ...chat,
+    knownExecutionId: nextExecutionId,
+  }));
+  checked.resolve(snapshot());
+  await checked.promise;
+
+  assert.equal(workspace.read().chats[sessionId]?.knownExecutionId, nextExecutionId);
+});
 
 void test("image sends journal ordered refs and preserve newer text and image edits", async () => {
   const workspace = fixture();

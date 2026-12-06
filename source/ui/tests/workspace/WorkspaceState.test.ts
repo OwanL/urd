@@ -71,6 +71,14 @@ void test("causal snapshot reads release accepted work outside the recent window
     false,
   );
   assert.equal(
+    executionSettled(
+      { ...snapshot, queuedInputExecutionId: executionId },
+      executionId,
+      executionId,
+    ),
+    false,
+  );
+  assert.equal(
     executionSettled({ ...snapshot, unsettledExecutionId: newer }, executionId, executionId),
     true,
   );

@@ -1,7 +1,6 @@
 // Maintainer workflow: build portable archives from one committed tree, on any supported build host.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { archiveName, checksum } from './release-files.mjs';
 import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -62,12 +61,6 @@ export async function captureCommit(root, revision, scratch) {
   await rm(snapshot, { recursive: true });
   await rm(tar);
   return capture;
-}
-
-async function checksum(file) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
-  return hash.digest('hex');
 }
 
 export async function writeRelease(releases, label, assemble) {
@@ -133,8 +126,7 @@ async function buildRelease(root, options) {
         const modes = target === 'win-x64' ? [] : ['--executables', join(scratch, 'executables')];
         command('dotnet', [seedDll, output, '--target', target, ...modes], tools);
         await buildTarget({ target, capture, work, output, archiveDll, run });
-        const extension = target === 'win-x64' ? '.zip' : '.tar.gz';
-        const name = `Urd-${target}-${label}${extension}`;
+        const name = archiveName(target, label);
         command('dotnet', [archiveDll, 'archive', target, output, join(pending, name)], tools);
         names.push(name);
         await rm(work, { recursive: true, force: true });

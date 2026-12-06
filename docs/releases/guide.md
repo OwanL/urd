@@ -1,6 +1,6 @@
 # Build, package and qualify releases
 
-These workflows produce private engineering trials, not supported public releases. Windows x64, Ubuntu Desktop x64 and Apple Silicon macOS are qualification targets; cross-publishing does not establish native support. Publishing, signing, installing, activating against real data and transferring an artifact are separate decisions.
+The portable release workflow publishes public GitHub prereleases. A prerelease is a preview, not a supported desktop release. Windows x64, Ubuntu Desktop x64 and Apple Silicon macOS are qualification targets; cross-publishing does not establish native support. Publishing, signing, installing, activating against real data and transferring an artifact are separate decisions.
 
 ## Profiles and activation
 
@@ -64,6 +64,23 @@ node scripts/package.mjs --all --version 0.1.0
 Replace `--all` with `--target win-x64`, `--target linux-x64` or `--target osx-arm64` for one target. Omit `--version` to name artifacts with the short commit ID; it does not change app or installer versions. Use the Node and npm versions in `source/ui/package.json`, the SDK in `source/global.json`, Git and `tar` on the builder. A cold restore needs network access and several GiB; prefer a local temporary filesystem. PowerShell, Docker, target machines and signing credentials are not required.
 
 The command captures the selected Git commit, not local edits or ignored files, builds the UI once and cross-publishes targets sequentially. Archives, `SHA256SUMS` and `REVISION` go under `builds/releases/<version-or-commit>/`. A failed target leaves no partial release set, and an existing set is never overwritten. Inspect a reported `.lock` directory before removing it after an interrupted run. Native launch checks, signing, installer creation and upload are separate. Use the native Build or Package commands instead for uncommitted edits.
+
+### Publish a portable preview
+
+In GitHub Actions, select **Portable release → Run workflow**, choose `main`, and enter a new version such as `0.1.0-preview.1` (without `v`). Alternatively, push a `v<version>` tag pointing at the intended commit. **Either trigger publishes** when all checks pass; merges to `main` do not release anything. Do not use both triggers for the same version.
+
+The workflow runs source tests and packaging in separate clean checkouts of the same commit. It transfers the resulting release set to hosted Linux x64, Windows x64 and Apple Silicon macOS runners. Each checks its archive digest, extracts to a fresh directory and probes a running host using an owned test profile. Unix exercises `Start.sh`; Windows starts `app/Urd.Server.exe` directly so the check owns its process. It does not exercise the detached `Start.exe` launcher. All three native checks and the source tests must pass. Only the final job has release write access. It publishes the tested files, `SHA256SUMS` and `REVISION` to a versioned GitHub prerelease, without rebuilding. This does not publish a VS Code extension, installer or stable release.
+
+The stages can also be run independently; the first three need no GitHub credentials:
+
+| Stage | Command |
+| --- | --- |
+| Source tests and release fixtures (Linux) | `bash scripts/test-release.sh` |
+| Build all archives (clean checkout, pinned tools) | `node scripts/package.mjs --all --version 0.1.0-preview.1` |
+| Smoke-test one native archive (matching desktop OS/architecture) | `node scripts/smoke-release.mjs builds/releases/0.1.0-preview.1` |
+| Publish a **previously tested** release set (authenticated GitHub CLI, matching checkout) | `node scripts/publish-release.mjs builds/releases/0.1.0-preview.1` |
+
+If a test fails, fix the failure rather than bypassing it. If publication fails, check the GitHub tag, draft and public release before retrying; use the original run's artifacts and never replace public assets or move an existing tag. For changed bytes, choose a new version. Hosted checks do not qualify a clean Windows desktop, browser opening, Gatekeeper, the editor sidebar, or an upgrade. See [release qualification gates](#release-qualification-gates) for those separate checks.
 
 ## VS Code distribution
 

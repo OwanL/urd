@@ -1,0 +1,111 @@
+name: Portable release
+run-name: Portable release ${{ inputs.version || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (for example 0.1.0-preview.1)
+        required: true
+        type: string
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash scripts/test-release.sh
+
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      artifact: ${{ steps.build.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build portable archives from the selected commit
+        id: build
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version=${INPUT_VERSION:-${GITHUB_REF_NAME#v}}
+          source scripts/unix-build-tools.sh
+          use_build_tools source
+          node scripts/package.mjs --all --version "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "artifact=portable-set-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ steps.build.outputs.artifact }}
+          path: builds/releases/${{ steps.build.outputs.version }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  smoke:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: source/ui/.node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ needs.package.outputs.artifact }}
+          path: builds/releases/${{ needs.package.outputs.version }}
+      - name: Test Windows launch and staging helpers
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          npm --prefix source/vscode test
+          node --test scripts/windows-entrypoints.test.mjs scripts/windows-staged-replacement.test.mjs
+      - name: Verify and launch the native archive
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+        shell: bash
+        run: node scripts/smoke-release.mjs "builds/releases/$VERSION"
+
+  publish:
+    needs: [test, package, smoke]
+    concurrency: portable-publish-${{ needs.package.outputs.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: source/ui/.node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ${{ needs.package.outputs.artifact }}
+          path: builds/releases/${{ needs.package.outputs.version }}
+      - name: Publish verified files as a GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: node scripts/publish-release.mjs "builds/releases/$VERSION"

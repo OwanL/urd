@@ -33,24 +33,30 @@ void test("compact metrics mark incomplete, estimated and stale values", () => {
     usageFailed: false,
   };
   const active = workingSessionMetrics(value, now);
-  assert.deepEqual(active.time, { text: "2m", label: "Working time: 2m" });
+  assert.deepEqual(active.time, { text: "2m", uncertain: false, label: "Working time: 2m" });
   assert.deepEqual(active.cost, {
-    text: "≈$1.50",
+    text: "$1.50",
+    uncertain: true,
     label: "Session API-equivalent cost: $1.50, incomplete, includes estimates",
   });
   const stale = workingSessionMetrics({ ...value, usageFailed: true, snapshotFailed: true }, now);
-  assert.equal(stale.time.text, "≈2m");
+  assert.equal(stale.time.uncertain, true);
   assert.match(stale.time.label, /stale$/);
   assert.match(stale.cost.label, /stale$/);
   const inFlight = usage(0);
   inFlight.totals.estimatedRequests = 0;
   inFlight.totals.activeRequests = 1;
   assert.deepEqual(workingSessionMetrics({ ...value, usage: inFlight }, now).cost, {
-    text: "≈$1.50",
+    text: "$1.50",
+    uncertain: true,
     label: "Session API-equivalent cost: $1.50, active requests",
   });
   const fenced = workingSessionMetrics({ ...value, metrics: snapshot(true) }, now);
-  assert.deepEqual(fenced.time, { text: "≥1m", label: "Working time: at least 1m" });
+  assert.deepEqual(fenced.time, {
+    text: "1m",
+    uncertain: true,
+    label: "Working time: at least 1m",
+  });
 });
 
 void test("unknown and incomplete totals are not presented as zero", () => {
@@ -60,6 +66,7 @@ void test("unknown and incomplete totals are not presented as zero", () => {
     const value = { metrics: null, usage: total, snapshotFailed: false, usageFailed: false };
     const metrics = workingSessionMetrics(value, 0);
     assert.equal(metrics.cost.text, "—");
+    assert.equal(metrics.cost.uncertain, false);
     assert.match(metrics.cost.label, /Unavailable/);
   }
   assert.equal(workingSessionMetrics(null, 0).time.text, "—");

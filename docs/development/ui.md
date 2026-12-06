@@ -255,8 +255,8 @@ moving the regular tabs. If the chat finishes while selected, it stays attached 
 it. The menu button stays available while a tab is attached, even when no other chats are working.
 The layout of the saved strip does not change. The menu uses the same rows and keyboard navigation
 as the tab context menu, with the chat name, working time and API-equivalent cost on one line.
-The cost is not a billing total. Estimated, incomplete or stale values have a compact marker;
-details remain in the value's accessible label.
+The cost is not a billing total. Uncertain values have a dotted underline;
+the accessible label explains why.
 Opening the menu does not fetch snapshots or usage reports. A single local clock updates live time
 only while its rows are visible.
 Chats with an unanswered question, a finished run or unconfirmed activity return to the strip

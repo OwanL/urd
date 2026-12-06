@@ -112,7 +112,7 @@ export function WorkingSessionsMenu({
           onPointerLeave={pointerLeave}
           onClose={close}
         >
-          <div ref={rows}>
+          <div ref={rows} class="working-sessions-rows">
             {count === 0 && (
               <p class="working-sessions-empty" role="menuitem" aria-disabled="true">
                 No other working sessions

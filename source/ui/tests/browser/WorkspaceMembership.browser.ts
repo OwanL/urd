@@ -313,12 +313,17 @@ void test(
     const row = menu.getByRole("menuitem", { name: /Chat 2/ });
     await row.waitFor();
     assert.equal(await row.locator(".working-session-metrics").textContent(), "——");
-    host.pushMetrics(background, 4.56);
-    await menu
-      .getByRole("menuitem", {
-        name: "Chat 2 Working time: 1m Session API-equivalent cost: $4.56",
-      })
-      .waitFor();
+    host.pushMetrics(background, 4.56, { estimated: true });
+    const estimatedRow = menu.getByRole("menuitem", {
+      name: "Chat 2 Working time: 1m Session API-equivalent cost: $4.56, includes estimates",
+      exact: true,
+    });
+    const cost = estimatedRow.getByText("$4.56", { exact: true });
+    await cost.waitFor();
+    assert.equal(
+      await cost.evaluate((value) => getComputedStyle(value).textDecorationStyle),
+      "dotted",
+    );
   },
 );
 
@@ -391,7 +396,7 @@ void test("working time ticks after delayed metrics arrive", { timeout: 20_000 }
     .getByRole("menu", { name: "Working sessions" })
     .getByRole("menuitem", { name: /Chat 2/ });
   await row.waitFor();
-  host.pushMetrics(background, 1.23, new Date(Date.now() - 58_000).toISOString());
+  host.pushMetrics(background, 1.23, { startedAt: new Date(Date.now() - 58_000).toISOString() });
   await row.getByLabel("Working time: 1m").waitFor();
   await row.getByLabel("Working time: 2m").waitFor({ timeout: 5_000 });
   await row.press("Enter");

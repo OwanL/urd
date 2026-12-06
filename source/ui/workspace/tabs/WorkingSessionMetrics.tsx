@@ -57,8 +57,12 @@ export function WorkingSessionMetrics({
   const metrics = workingSessionMetrics(value, now);
   return (
     <span class="working-session-metrics">
-      <span aria-label={metrics.time.label}>{metrics.time.text}</span>
-      <span aria-label={metrics.cost.label}>{metrics.cost.text}</span>
+      <span aria-label={metrics.time.label} data-uncertain={metrics.time.uncertain || undefined}>
+        {metrics.time.text}
+      </span>
+      <span aria-label={metrics.cost.label} data-uncertain={metrics.cost.uncertain || undefined}>
+        {metrics.cost.text}
+      </span>
     </span>
   );
 }

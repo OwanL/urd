@@ -11,7 +11,6 @@ export function workingSessionMetrics(value: SessionMetricsValue | null, now: nu
   const duration = time
     ? formatWorkingTime(fenced ? time.completedMilliseconds : workingMilliseconds(time, now))
     : "—";
-  const timeText = incompleteTime ? `≥${duration}` : staleTime ? `≈${duration}` : duration;
   const timeLabel = time
     ? `${incompleteTime ? "at least " : ""}${duration}${staleTime ? ", stale" : ""}`
     : value?.snapshotFailed
@@ -24,15 +23,18 @@ export function workingSessionMetrics(value: SessionMetricsValue | null, now: nu
   const estimatedCost = usage && usage.totals.estimatedRequests > 0;
   const activeCost = usage && usage.totals.activeRequests > 0;
   const staleCost = usage && value?.usageFailed;
-  const uncertainCost = partialCost || estimatedCost || activeCost || staleCost;
-  const costText = cost !== "—" && uncertainCost ? `≈${cost}` : cost;
   const costLabel =
     cost === "—" ? (usage || value?.usageFailed ? "Unavailable" : "Not available yet") : cost;
 
   return {
-    time: { text: timeText, label: `Working time: ${timeLabel}` },
+    time: {
+      text: duration,
+      uncertain: Boolean(incompleteTime || staleTime),
+      label: `Working time: ${timeLabel}`,
+    },
     cost: {
-      text: costText,
+      text: cost,
+      uncertain: cost !== "—" && Boolean(partialCost || estimatedCost || activeCost || staleCost),
       label: `Session API-equivalent cost: ${costLabel}${partialCost ? ", incomplete" : ""}${estimatedCost ? ", includes estimates" : ""}${activeCost ? ", active requests" : ""}${staleCost ? ", stale" : ""}`,
     },
   };

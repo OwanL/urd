@@ -34,6 +34,8 @@ class View {
   listGate: { started: () => void; released: Promise<void> } | null = null;
 }
 
+type MetricsOptions = { startedAt?: string; estimated?: boolean };
+
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((complete) => {
@@ -310,13 +312,17 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     );
   }
 
-  function metricsFrame(session: string, costUsd: number, startedAt: string | null = null) {
+  function metricsFrame(session: string, costUsd: number, options: MetricsOptions = {}) {
     return sse("session-metrics", {
       session,
       boot,
       metrics: {
         admissionFenced: false,
-        workingTime: { completedMilliseconds: 60_000, startedAt, hasUnknownDuration: false },
+        workingTime: {
+          completedMilliseconds: 60_000,
+          startedAt: options.startedAt ?? null,
+          hasUnknownDuration: false,
+        },
         contextUsage: { usedTokens: 2_000, source: "measured" },
         contextWindow: 100_000,
       },
@@ -324,7 +330,7 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
         totals: {
           costUsd,
           requests: 1,
-          estimatedRequests: 0,
+          estimatedRequests: options.estimated ? 1 : 0,
           unknownRequests: 0,
           activeRequests: 0,
         },
@@ -349,10 +355,10 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     holdMetrics(id: string) {
       heldMetrics.add(id);
     },
-    pushMetrics(id: string, costUsd: number, startedAt: string | null = null) {
+    pushMetrics(id: string, costUsd: number, options?: MetricsOptions) {
       heldMetrics.delete(id);
       for (const view of views.values())
-        if (view.metrics.includes(id)) view.stream?.write(metricsFrame(id, costUsd, startedAt));
+        if (view.metrics.includes(id)) view.stream?.write(metricsFrame(id, costUsd, options));
     },
     disconnect(view: View) {
       view.holdConnection = true;

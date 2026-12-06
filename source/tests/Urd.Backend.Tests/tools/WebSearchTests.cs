@@ -80,7 +80,8 @@ public sealed class WebSearchTests {
     Assert.False(output.IsError);
     Assert.Contains("Partial results", output.Text);
     Assert.Contains("https://example.com/", output.Text);
-    string bingStatus = Assert.Single(output.Text.Split('\n'), line => line.StartsWith("Bing: ", StringComparison.Ordinal));
+    string bingStatus = Assert.Single(output.Text.ReplaceLineEndings("\n").Split('\n'),
+        line => line.StartsWith("Bing: ", StringComparison.Ordinal));
     Assert.Contains(diagnostic, bingStatus);
     Assert.True(bingStatus["Bing: ".Length..].Length <= 300);
   }

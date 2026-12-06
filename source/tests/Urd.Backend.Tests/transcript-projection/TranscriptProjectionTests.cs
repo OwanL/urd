@@ -286,11 +286,19 @@ public sealed class TranscriptProjectionTests {
     var cold = AddReply(store, "independent cold reply");
     var warm = AddReply(store, "cached reply");
     Guid empty = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    TimeSpan deadline = TestAsync.TestTimeout;
+    TranscriptBlockWindow expected;
+    // Reopen after draining cache writes so only the disk page can serve the new anchor.
+    await using (var seed = TranscriptProjectionReader.Open(store))
+      expected = await Read(seed, warm.Session).WaitAsync(deadline);
+    var anchor = new TranscriptSourceAnchor(expected.Rows.Single(row => row.Entry.Entry.EntryId == warm.Reply).Entry.Entry, 1);
+
     using var release = new ManualResetEventSlim();
     using var cancelFirst = new CancellationTokenSource();
-    var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    var firstCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var firstStarted = TestAsync.Signal();
+    var secondStarted = TestAsync.Signal();
+    var firstCanceled = TestAsync.Signal();
+    int coldFormats = 0;
     await using var projection = TranscriptProjectionReader.Open(store, (id, _, cancellation) => {
       if (id == first.Reply) {
         firstStarted.TrySetResult();
@@ -303,29 +311,28 @@ public sealed class TranscriptProjectionTests {
       } else if (id == second.Reply) {
         secondStarted.TrySetResult();
         release.Wait(cancellation);
+      } else if (id == cold.Reply) {
+        Interlocked.Increment(ref coldFormats);
       }
     });
 
-    TimeSpan deadline = TimeSpan.FromSeconds(10);
-    var expected = await Read(projection, warm.Session).WaitAsync(deadline);
-    await WaitForCacheAsync(database.Path, warm.Reply, deadline);
-    var uncachedRequest = new TranscriptSourceAnchor(expected.Rows.Single(row => row.Entry.Entry.EntryId == warm.Reply).Entry.Entry, 1);
     Task<TranscriptBlockWindow> heldFirst = Read(projection, first.Session, cancellation: cancelFirst.Token);
     Task<TranscriptBlockWindow>? heldSecond = null;
     try {
       await firstStarted.Task.WaitAsync(deadline);
-      Assert.Contains((await Read(projection, cold.Session).WaitAsync(deadline)).Blocks,
-          block => block.Markdown?.Identity.MessageId == cold.Reply);
-      await WaitForCacheAsync(database.Path, cold.Reply, deadline);
       heldSecond = Read(projection, second.Session);
       await secondStarted.Task.WaitAsync(deadline);
-      Assert.Equal(Fingerprint(expected), Fingerprint(await Read(projection, warm.Session).WaitAsync(deadline)));
-      var fromDisk = await Read(projection, warm.Session, uncachedRequest).WaitAsync(deadline);
-      Assert.Contains(fromDisk.Blocks, block => block.Markdown?.Identity.MessageId == warm.Reply);
+      var fromDisk = await Read(projection, warm.Session, anchor).WaitAsync(deadline);
+      Assert.Equal(Fingerprint(expected), Fingerprint(fromDisk));
       Assert.Empty((await Read(projection, empty).WaitAsync(deadline)).Blocks);
       await cancelFirst.CancelAsync();
       await Assert.ThrowsAnyAsync<OperationCanceledException>(() => heldFirst.WaitAsync(deadline));
       await firstCanceled.Task.WaitAsync(deadline);
+
+      var formatted = await Read(projection, cold.Session).WaitAsync(deadline);
+      Assert.Contains(formatted.Blocks, block => block.Markdown?.Identity.MessageId == cold.Reply);
+      Assert.Equal(Fingerprint(formatted), Fingerprint(await Read(projection, cold.Session).WaitAsync(deadline)));
+      Assert.Equal(1, Volatile.Read(ref coldFormats));
     } finally {
       release.Set();
       if (heldSecond is not null)

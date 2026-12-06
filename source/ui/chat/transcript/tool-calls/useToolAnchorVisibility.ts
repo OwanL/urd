@@ -1,7 +1,23 @@
 import type { RefObject } from "preact";
-import { useEffect } from "preact/hooks";
+import { useLayoutEffect } from "preact/hooks";
 import { visibleTranscriptArea } from "../TranscriptVisibleArea.ts";
 import type { ActiveTarget } from "./ToolRowInteractionTypes.ts";
+
+export function isToolAnchorVisible(anchor: HTMLElement, root: HTMLElement | null) {
+  if (!anchor.isConnected || anchor.closest("[inert]") || (root && !root.contains(anchor)))
+    return false;
+  if (!anchor.checkVisibility({ visibilityProperty: true })) return false;
+  const bounds = root ? visibleTranscriptArea(root).getBoundingClientRect() : null;
+  const rect = anchor.getBoundingClientRect();
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.bottom > Math.max(0, bounds?.top ?? 0) &&
+    rect.top < Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight) &&
+    rect.right > Math.max(0, bounds?.left ?? 0) &&
+    rect.left < Math.min(window.innerWidth, bounds?.right ?? window.innerWidth)
+  );
+}
 
 export function useToolAnchorVisibility(
   active: ActiveTarget | null,
@@ -10,41 +26,42 @@ export function useToolAnchorVisibility(
   dismiss: (returnFocus: boolean) => void,
 ) {
   const activeId = active?.id;
-  useEffect(() => {
-    const currentTarget = activeRef.current;
-    if (!currentTarget || currentTarget.id !== activeId) return;
-    const targetId = currentTarget.id;
-    const anchor = currentTarget.anchor;
+  const anchor = active?.anchor;
+  useLayoutEffect(() => {
+    if (!anchor || activeId === undefined) return;
+    if (!isToolAnchorVisible(anchor, root)) {
+      dismiss(false);
+      return;
+    }
+    // Source registration reconciles a detached anchor after the surface commit.
+    function stillWatching() {
+      const current = activeRef.current;
+      return (
+        current !== null &&
+        current.id === activeId &&
+        current.anchor === anchor &&
+        anchor?.isConnected
+      );
+    }
     function outsideRoot() {
-      if (activeRef.current?.id !== targetId || !anchor.isConnected) {
-        dismiss(false);
-        return;
-      }
-      if (!root) return;
-      const bounds = visibleTranscriptArea(root).getBoundingClientRect();
-      const rect = anchor.getBoundingClientRect();
-      if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) dismiss(false);
+      if (anchor && stillWatching() && !isToolAnchorVisible(anchor, root)) dismiss(false);
     }
     const observer =
       typeof IntersectionObserver === "undefined"
         ? null
         : new IntersectionObserver(
             ([entry]) => {
-              if (entry && !entry.isIntersecting) dismiss(false);
+              if (entry && !entry.isIntersecting && stillWatching()) dismiss(false);
             },
             { root },
           );
     observer?.observe(anchor);
-    root?.addEventListener("scroll", outsideRoot, { passive: true });
     window.addEventListener("scroll", outsideRoot, true);
     window.addEventListener("resize", outsideRoot);
     return () => {
       observer?.disconnect();
-      root?.removeEventListener("scroll", outsideRoot);
       window.removeEventListener("scroll", outsideRoot, true);
       window.removeEventListener("resize", outsideRoot);
     };
-    // The ref checks the latest target without resubscribing on changes to its contents.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId, activeRef, dismiss, root]);
+  }, [activeId, activeRef, anchor, dismiss, root]);
 }

@@ -1,4 +1,4 @@
-import type { ComponentChildren, RefObject } from "preact";
+import type { ComponentChildren, RefObject, TargetedMouseEvent } from "preact";
 import {
   useCallback,
   useContext,
@@ -924,6 +924,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     programmatic.current = null;
     if ((program !== null && Math.abs(top - program) < 1) || top === previous) return;
     if (props.seekingLatest) return;
+    const maximumTop = node.scrollHeight - node.clientHeight;
+    // A growing port or shrinking tail can clamp native scrollTop before resize
+    // alignment runs. Only movement away from that bound is a reading gesture.
+    if (previous > maximumTop && Math.abs(top - maximumTop) < 1) return;
     const direction = top < previous ? "before" : "after";
     heading.current = direction;
     const wanted = measuredHistory.positionAt(top, node.scrollHeight);
@@ -954,7 +958,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     // Cancel a far seek if the reader returns to the mounted rows before it applies.
     if (spacerPosition) leaveSpacer(saved ?? reading.current);
     updatePinnedWork(node, surface);
-    const nearLatest = coversTail(surface) && node.scrollHeight - top - node.clientHeight <= 24;
+    const nearLatest = coversTail(surface) && maximumTop - top <= 24;
     if (nearLatest && direction === "after") report(followLatest);
     else if (saved) report(saved);
     scheduleGrowth(node, surface);
@@ -1076,8 +1080,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     };
   }, [atLoadedEdge, interactive, scroll]);
 
-  function seekLatest() {
+  function seekLatest(event: TargetedMouseEvent<HTMLButtonElement>) {
     if (props.beforeNavigate?.() === false) return;
+    if (scroll && event.currentTarget === scroll.ownerDocument.activeElement)
+      scroll.focus({ preventScroll: true });
     heading.current = null;
     requestedSpacer.current = null;
     setSpacerPosition(null);
@@ -1113,38 +1119,31 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             paddingBottom: endsHistory ? undefined : 0,
           }}
         >
-          <ToolRowInteractionsProvider
-            client={client}
-            sessionId={sessionId}
-            historyRevision={content.window.state.historyRevision}
-            root={rowActive ? scroll : null}
-          >
-            <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>
-              <TranscriptRows
-                window={content.window}
-                items={content.items}
-                range={range}
-                editTarget={editing?.draft?.target}
-                client={client}
-                sessionId={sessionId}
-                viewport={surface.viewport}
-                onToggleFold={props.onToggleFold && toggleInlineWork}
-                pinnedWork={!pending ? pinnedWork?.row.entry.entry.executionId : undefined}
-                responseStatusContext={props.responseStatusContext}
-              />
-            </MessageEditingContext.Provider>
-            {endsHistory && (
-              <TranscriptTail
-                window={content.window}
-                drafts={pending ? (stagedDrafts ?? drafts) : drafts}
-                renderPrepass={props.renderPrepass}
-                emptyState={props.emptyState}
-                viewport={surface.viewport}
-              >
-                {props.children}
-              </TranscriptTail>
-            )}
-          </ToolRowInteractionsProvider>
+          <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>
+            <TranscriptRows
+              window={content.window}
+              items={content.items}
+              range={range}
+              editTarget={editing?.draft?.target}
+              client={client}
+              sessionId={sessionId}
+              viewport={surface.viewport}
+              onToggleFold={props.onToggleFold && toggleInlineWork}
+              pinnedWork={!pending ? pinnedWork?.row.entry.entry.executionId : undefined}
+              responseStatusContext={props.responseStatusContext}
+            />
+          </MessageEditingContext.Provider>
+          {endsHistory && (
+            <TranscriptTail
+              window={content.window}
+              drafts={pending ? (stagedDrafts ?? drafts) : drafts}
+              renderPrepass={props.renderPrepass}
+              emptyState={props.emptyState}
+              viewport={surface.viewport}
+            >
+              {props.children}
+            </TranscriptTail>
+          )}
         </div>
       </div>
     );
@@ -1200,12 +1199,21 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             }
           }}
         >
-          <div class="transcript-presentation">
-            {[
-              committed && renderSurface(committed, false),
-              staging && renderSurface(staging, true),
-            ]}
-          </div>
+          <ToolRowInteractionsProvider
+            key={sessionId}
+            client={client}
+            sessionId={sessionId}
+            historyRevision={shown?.state.historyRevision ?? null}
+            root={scroll}
+            enabled={interactive}
+          >
+            <div class="transcript-presentation">
+              {[
+                committed && renderSurface(committed, false),
+                staging && renderSurface(staging, true),
+              ]}
+            </div>
+          </ToolRowInteractionsProvider>
         </div>
         {interactive && spacerPosition && !props.historyUnavailable && (
           <div class="transcript-edge-loading" role="status">
@@ -1449,16 +1457,16 @@ function trimRange(
 }
 
 interface FocusPoint {
-  readonly block: string | null;
+  readonly block: string;
   readonly control: number;
 }
 
 const focusControls = "button, a[href], input, textarea, [tabindex]";
 
 function focusPoint(scroll: HTMLElement): FocusPoint | null {
-  const focused = document.activeElement;
-  if (focused === scroll) return { block: null, control: 0 };
-  if (!focused || !scroll.contains(focused)) return null;
+  const focused = scroll.ownerDocument.activeElement;
+  // The port survives a surface swap; only a replaced row needs focus restored.
+  if (!focused || focused === scroll || !scroll.contains(focused)) return null;
   const row = focused.closest<HTMLElement>("[data-transcript-block]");
   const block = row?.dataset.transcriptBlock;
   const control = row ? [...row.querySelectorAll(focusControls)].indexOf(focused) : -1;
@@ -1466,9 +1474,7 @@ function focusPoint(scroll: HTMLElement): FocusPoint | null {
 }
 
 function restoreSurfaceFocus(scroll: HTMLElement, body: HTMLElement | null, point: FocusPoint) {
-  const row =
-    point.block !== null &&
-    rowsIn(body).find((element) => element.dataset.transcriptBlock === point.block);
+  const row = rowsIn(body).find((element) => element.dataset.transcriptBlock === point.block);
   const control = row ? row.querySelectorAll<HTMLElement>(focusControls)[point.control] : null;
   (control ?? scroll).focus({ preventScroll: true });
 }

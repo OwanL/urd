@@ -119,26 +119,13 @@ export function ToolRow({
   }, [flash, rail]);
   const running = status === "running";
   const failed = status === "failed";
-  const payloadFinished = Boolean(tool?.isClosed && tool.outcome !== null);
-  const sourceChanged = interactions.sourceChanged;
-  useEffect(() => {
-    if (icon.current) sourceChanged(icon.current, payloadFinished);
-  }, [payloadFinished, sourceChanged, tool?.outcome, tool?.isClosed, tool?.endedAt]);
-
-  const sourceUnmounted = interactions.sourceUnmounted;
-  const durable = tool !== undefined;
-  useEffect(() => {
-    const source = icon.current;
-    if (!durable || !source) return;
-    return () => sourceUnmounted(source);
-  }, [durable, sourceUnmounted]);
-
   const path = label?.path;
+  const fileMenuUnmounted = interactions.fileMenuUnmounted;
   useEffect(() => {
     const source = titleNode.current;
     if (!source || !path) return;
-    return () => sourceUnmounted(source);
-  }, [path, sourceUnmounted]);
+    return () => fileMenuUnmounted(source);
+  }, [path, fileMenuUnmounted]);
 
   useEffect(() => {
     const node = row.current;
@@ -182,6 +169,22 @@ export function ToolRow({
       : kind
         ? iconLabels[kind]
         : (tool?.name ?? "Tool");
+  const registerInspection = interactions.registerInspection;
+  const requestId = tool?.requestId;
+  const callId = tool?.callId;
+  const { isClosed, outcome, endedAt } = tool ?? {};
+  useLayoutEffect(() => {
+    if (!icon.current || requestId === undefined || callId === undefined) return;
+    return registerInspection(icon.current, {
+      requestId,
+      callId,
+      returned: completion,
+      label: iconLabel,
+      payloadFinished: Boolean(isClosed && outcome !== null),
+      resultStamp: JSON.stringify([isClosed, outcome, endedAt]),
+    });
+  }, [callId, completion, endedAt, iconLabel, isClosed, outcome, registerInspection, requestId]);
+
   const glyph = <Icon name={iconName} />;
   const title = isAskUser ? "Question" : (presentation?.title ?? tool?.name ?? "Tool");
   const detail = isAskUser ? null : (presentation?.detail ?? null);
@@ -231,27 +234,10 @@ export function ToolRow({
           aria-haspopup="dialog"
           aria-expanded={icon.current ? interactions.isOpen(icon.current, "inspection") : false}
           data-tool-icon={iconName}
-          onClick={(event) => {
-            interactions.openInspection(
-              event.currentTarget,
-              tool.requestId,
-              tool.callId,
-              completion,
-              iconLabel,
-              payloadFinished,
-              true,
-            );
-          }}
+          onClick={(event) => interactions.openInspection(event.currentTarget, true)}
           onPointerEnter={(event) => {
             if (event.pointerType === "touch") return;
-            interactions.scheduleInspection(
-              event.currentTarget,
-              tool.requestId,
-              tool.callId,
-              completion,
-              iconLabel,
-              payloadFinished,
-            );
+            interactions.scheduleInspection(event.currentTarget);
           }}
           onPointerLeave={(event) => interactions.leaveSource(event.currentTarget)}
         >

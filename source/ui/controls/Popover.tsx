@@ -12,6 +12,8 @@ export interface PopoverProps {
   role?: "dialog" | "listbox" | "menu" | "tooltip";
   label?: string;
   placement?: PopoverPlacement;
+  // Dynamic cards can keep their attached edge as asynchronously loaded content changes height.
+  growFromAnchor?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
   // Hover-opened surfaces must not take focus from what the user is doing.
   autoFocus?: boolean;
@@ -61,6 +63,7 @@ export function Popover({
   role = "dialog",
   label,
   placement = "below",
+  growFromAnchor = false,
   initialFocus,
   autoFocus = true,
   onClose,
@@ -69,18 +72,27 @@ export function Popover({
   children,
 }: PopoverProps) {
   const surface = useRef<HTMLDivElement>(null);
+  const refreshAnchor = useRef<(() => void) | null>(null);
   const latest = useRef({ onClose, initialFocus, autoFocus });
   latest.current = { onClose, initialFocus, autoFocus };
 
   useLayoutEffect(() => {
     const element = surface.current;
-    const control = anchor.current;
-    if (!element || !control) return;
+    if (!element || !anchor.current) return;
     let frame = 0;
     let closed = false;
+    let observedAnchor: HTMLElement | null = null;
     const interactive = role !== "tooltip";
     const position = () => {
+      cancelAnimationFrame(frame);
       frame = 0;
+      const control = anchor.current;
+      if (!control) return;
+      if (observedAnchor !== control) {
+        if (observedAnchor) observer.unobserve(observedAnchor);
+        observer.observe(control);
+        observedAnchor = control;
+      }
       const viewport = { width: window.innerWidth, height: window.innerHeight };
       // Measuring at the authored height can temporarily expand the surface and clamp scrollTop.
       const scrollTop = element.scrollTop;
@@ -107,7 +119,13 @@ export function Popover({
         placement,
       );
       element.style.left = `${placed.left}px`;
-      element.style.top = `${placed.top}px`;
+      // Use the attached bottom edge above an anchor so content grows upward
+      // before any ResizeObserver callback has run.
+      const useBottomEdge = growFromAnchor && placed.placement === "above";
+      element.style.top = useBottomEdge ? "" : `${placed.top}px`;
+      element.style.bottom = useBottomEdge
+        ? `${viewport.height - placed.top - Math.min(height, placed.maxHeight)}px`
+        : "";
       element.style.setProperty(
         "--popover-anchor-x",
         `${("anchorX" in placed ? placed.anchorX : (anchorBounds.left + anchorBounds.right) / 2) - placed.left}px`,
@@ -123,18 +141,19 @@ export function Popover({
     };
     const onAncestorScroll = (event: Event) => {
       // Only scrolling an ancestor can move the anchor. Leave the menu's own scroll alone.
-      if (event.target instanceof Node && event.target.contains(control)) schedule();
+      if (event.target instanceof Node && event.target.contains(anchor.current)) schedule();
     };
     const close = (returnFocus: boolean) => {
       if (closed) return;
       closed = true;
       // Restore synchronously, before a consumer can unmount or replace the anchor.
-      if (returnFocus && control.isConnected) control.focus({ preventScroll: true });
+      const control = anchor.current;
+      if (returnFocus && control?.isConnected) control.focus({ preventScroll: true });
       latest.current.onClose(returnFocus);
     };
     const inside = (event: Event) => {
       const path = event.composedPath();
-      return path.includes(element) || path.includes(control);
+      return path.includes(element) || (anchor.current !== null && path.includes(anchor.current));
     };
     const outside = (event: Event) => {
       if (!inside(event)) close(false);
@@ -151,6 +170,10 @@ export function Popover({
       close(interactive && element.contains(document.activeElement));
     };
 
+    const observer = new ResizeObserver(schedule);
+    refreshAnchor.current = () => {
+      if (anchor.current !== observedAnchor) position();
+    };
     element.style.visibility = "hidden";
     element.showPopover();
     position();
@@ -158,8 +181,6 @@ export function Popover({
       document.dispatchEvent(new Event("urd:popover-open"));
       if (latest.current.autoFocus) focusPopover(element, latest.current.initialFocus);
     }
-    const observer = new ResizeObserver(schedule);
-    observer.observe(control);
     observer.observe(element);
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside, true);
@@ -167,6 +188,7 @@ export function Popover({
     window.addEventListener("resize", schedule);
     window.addEventListener("scroll", onAncestorScroll, true);
     return () => {
+      refreshAnchor.current = null;
       cancelAnimationFrame(frame);
       observer.disconnect();
       document.removeEventListener("pointerdown", outside, true);
@@ -176,7 +198,10 @@ export function Popover({
       window.removeEventListener("scroll", onAncestorScroll, true);
       if (element.matches(":popover-open")) element.hidePopover();
     };
-  }, [anchor, placement, role]);
+  }, [anchor, growFromAnchor, placement, role]);
+
+  // Some consumers replace the control while leaving the surface open and focused.
+  useLayoutEffect(() => refreshAnchor.current?.());
 
   // A hover-opened surface takes focus once it is deliberately activated.
   useLayoutEffect(() => {

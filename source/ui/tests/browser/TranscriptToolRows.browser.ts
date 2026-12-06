@@ -23,13 +23,17 @@ void test("transcript tool rows retain drafts, inspection and file actions", asy
   t.after(() => browser.close());
   const page = await browser.newPage();
   const requests: URL[] = [];
+  let releasePreview!: () => void;
+  const preview = new Promise<void>((resolve) => (releasePreview = resolve));
+  t.after(() => releasePreview());
   await page.route("**/api/sessions/session/tool-calls/request/call?**", async (route) => {
     const url = new URL(route.request().url());
     requests.push(url);
     const full = url.searchParams.get("full") === "true";
+    if (!full) await preview;
     await route.fulfill({
       json: {
-        input: '{"path":"file.txt"}',
+        input: '{"path":"file.txt","check":"Preview arrival grows the card"}',
         output: full ? "Complete output" : "Output prefix",
         truncated: !full,
         projectionFinal: true,
@@ -66,14 +70,49 @@ void test("transcript tool rows retain drafts, inspection and file actions", asy
   assert.equal(await subagents.locator('[data-tool-call-id="orphan-call"]').count(), 1);
   assert.match(await drafts.nth(1).innerText(), /Drafted/);
   assert.equal(requests.length, 0);
-  await page.getByRole("button", { name: /Inspect Read file/ }).click();
+  const inspect = page.getByRole("button", { name: /Inspect Read file/ });
+  const position = await page.addStyleTag({ content: "body { padding-top: 590px; }" });
+  await inspect.click();
+  const inspection = page.getByRole("dialog", { name: "Tool call details" });
+  await inspection.waitFor();
+  const attachment = await inspection.evaluateHandle((card) => {
+    const measure = () => {
+      const { top, bottom, height } = card.getBoundingClientRect();
+      return { top, bottom, height };
+    };
+    const before = measure();
+    const after = new Promise<ReturnType<typeof measure>>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (!card.textContent?.includes("Output prefix")) return;
+        observer.disconnect();
+        resolve(measure());
+      });
+      observer.observe(card, { childList: true, characterData: true, subtree: true });
+    });
+    return { before, after };
+  });
+  releasePreview();
   await page.getByText("Output prefix").waitFor();
+  const { before, after } = await attachment.evaluate(async ({ before, after }) => ({
+    before,
+    after: await after,
+  }));
+  await attachment.dispose();
+  assert.ok(
+    after.height > before.height && after.top < before.top,
+    `card must grow upward: ${JSON.stringify({ before, after })}`,
+  );
+  assert.ok(
+    Math.abs(after.bottom - before.bottom) <= 1,
+    `card lost its attached edge: ${JSON.stringify({ before, after })}`,
+  );
   assert.equal(requests[0]?.searchParams.get("expectedHistoryRevision"), "7");
   assert.notEqual(requests[0]?.searchParams.get("full"), "true");
   await page.getByRole("button", { name: "Show more" }).click();
   await page.getByText("Complete output").waitFor();
   assert.equal(requests[1]?.searchParams.get("full"), "true");
   await page.keyboard.press("Escape");
+  await position.evaluate((style) => style.parentNode?.removeChild(style));
   const file = page.getByRole("button", { name: "File actions: file.txt" });
   await file.press("Shift+F10");
   const copy = page.getByRole("menuitem", { name: "Copy path" });

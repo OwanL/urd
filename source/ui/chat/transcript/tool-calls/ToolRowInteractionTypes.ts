@@ -1,15 +1,19 @@
 import type { ToolCallTranscript } from "../../../sessions/transcript/Messages.ts";
 
-export interface InspectionTarget {
-  readonly kind: "inspection";
-  readonly id: number;
-  readonly anchor: HTMLElement;
+export interface InspectionSource {
   readonly requestId: string;
   readonly callId: string;
   readonly returned: boolean;
-  readonly historyRevision: number;
   readonly payloadFinished: boolean;
+  readonly resultStamp: string;
   readonly label: string;
+}
+
+export interface InspectionTarget extends InspectionSource {
+  readonly kind: "inspection";
+  readonly id: number;
+  readonly anchor: HTMLElement;
+  readonly historyRevision: number;
   readonly pinned: boolean;
 }
 

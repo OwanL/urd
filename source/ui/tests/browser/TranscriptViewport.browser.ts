@@ -267,8 +267,14 @@ function workspaceReading() {
 
     // Hold the actual Jump result, then let another client advance the transcript before it arrives.
     await page.evaluate(() => window.transcriptSnapshotGate.arm("tail"));
-    const [heldJump] = await Promise.all([waitForWatch(page, id, "tail"), jump(page).click()]);
+    const conversation = page.getByRole("region", { name: "Conversation" });
+    await jump(page).focus();
+    const [heldJump] = await Promise.all([
+      waitForWatch(page, id, "tail"),
+      jump(page).press("Enter"),
+    ]);
     await waitForHeldSnapshot(page);
+    assert.ok(await conversation.evaluate((port) => port === document.activeElement));
     assert.equal(heldJump.version, 4);
     await visibleTranscriptText(page, rootMarker);
     assert.equal(
@@ -292,6 +298,7 @@ function workspaceReading() {
     assert.equal(typeof heldVersion, "number", "held tail has a real durable source version");
     await visibleTranscriptText(page, newReply);
     await jump(page).waitFor({ state: "hidden" });
+    assert.ok(await conversation.evaluate((port) => port === document.activeElement));
     const jumpFrames = await endJump();
     assert.ok(
       jumpFrames.at(-1)?.positionVersion,

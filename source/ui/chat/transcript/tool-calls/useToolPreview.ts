@@ -8,9 +8,9 @@ export function useToolPreview(
   activeRef: RefObject<ActiveTarget | null>,
   client: SessionClient,
   sessionId: string,
-  previewVersion: number,
   setPreview: Dispatch<StateUpdater<Preview | null>>,
 ) {
+  const resultStamp = active?.kind === "inspection" ? active.resultStamp : undefined;
   useEffect(() => {
     const target = activeRef.current;
     if (!target || target.kind !== "inspection") return;
@@ -27,6 +27,15 @@ export function useToolPreview(
         ? current
         : { ...identity, state: "loading" },
     );
+    const current = () => {
+      const active = activeRef.current;
+      return (
+        !controller.signal.aborted &&
+        active?.kind === "inspection" &&
+        active.id === target.id &&
+        active.resultStamp === target.resultStamp
+      );
+    };
     void client
       .readToolCallTranscript(
         sessionId,
@@ -40,7 +49,7 @@ export function useToolPreview(
         controller.signal,
       )
       .then((transcript) => {
-        if (controller.signal.aborted || activeRef.current?.id !== target.id) return;
+        if (!current()) return;
         setPreview(
           transcript
             ? { ...identity, state: "ready", transcript }
@@ -48,11 +57,10 @@ export function useToolPreview(
         );
       })
       .catch(() => {
-        if (!controller.signal.aborted && activeRef.current?.id === target.id)
-          setPreview({ ...identity, state: "error" });
+        if (current()) setPreview({ ...identity, state: "error" });
       });
     return () => controller.abort();
     // The ref tracks the latest target for asynchronous completion, not effect scheduling.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [active?.id, activeRef, client, previewVersion, sessionId, setPreview]);
+  }, [active?.id, activeRef, client, resultStamp, sessionId, setPreview]);
 }

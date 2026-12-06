@@ -1,11 +1,12 @@
 import { createContext, type ComponentChildren } from "preact";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Popover } from "../../../controls/Popover.tsx";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import { reusableToolCallPreview, toolCallClipboardText } from "./ToolCallInspection.ts";
 import type {
   ActiveTarget,
   CopyState,
+  InspectionSource,
   InspectionTarget,
   MenuTarget,
   Preview,
@@ -13,32 +14,17 @@ import type {
 import { ToolFileMenu } from "./ToolFileMenu.tsx";
 import { ToolInspection } from "./ToolInspection.tsx";
 import { useToolPreview } from "./useToolPreview.ts";
-import { useToolAnchorVisibility } from "./useToolAnchorVisibility.ts";
+import { isToolAnchorVisible, useToolAnchorVisibility } from "./useToolAnchorVisibility.ts";
 import "./tool-row-interactions.css";
 
 interface ToolRowInteractionContext {
-  readonly openInspection: (
-    anchor: HTMLElement,
-    requestId: string,
-    callId: string,
-    returned: boolean,
-    label: string,
-    payloadFinished: boolean,
-    pin: boolean,
-  ) => void;
-  readonly scheduleInspection: (
-    anchor: HTMLElement,
-    requestId: string,
-    callId: string,
-    returned: boolean,
-    label: string,
-    payloadFinished: boolean,
-  ) => void;
+  readonly openInspection: (anchor: HTMLElement, pin: boolean) => void;
+  readonly scheduleInspection: (anchor: HTMLElement) => void;
+  readonly registerInspection: (anchor: HTMLElement, source: InspectionSource) => () => void;
   readonly leaveSource: (anchor: HTMLElement) => void;
   readonly openFileMenu: (anchor: HTMLElement, path: string) => void;
   readonly isOpen: (anchor: HTMLElement, kind: ActiveTarget["kind"]) => boolean;
-  readonly sourceUnmounted: (anchor: HTMLElement) => void;
-  readonly sourceChanged: (anchor: HTMLElement, payloadFinished: boolean) => void;
+  readonly fileMenuUnmounted: (anchor: HTMLElement) => void;
 }
 
 const ToolRowInteractionContext = createContext<ToolRowInteractionContext | null>(null);
@@ -49,25 +35,36 @@ export function useToolRowInteractions(): ToolRowInteractionContext {
   return interactions;
 }
 
+function sameCall(source: InspectionSource, target: InspectionSource) {
+  return (
+    source.requestId === target.requestId &&
+    source.callId === target.callId &&
+    source.returned === target.returned
+  );
+}
+
 export function ToolRowInteractionsProvider({
   children,
   client,
   sessionId,
   historyRevision,
   root,
+  enabled = true,
 }: {
   children: ComponentChildren;
   client: SessionClient;
   sessionId: string;
   historyRevision: number | null;
   root: HTMLElement | null;
+  enabled?: boolean;
 }) {
   const [active, setActive] = useState<ActiveTarget | null>(null);
   const activeRef = useRef<ActiveTarget | null>(null);
-  const revisionRef = useRef(historyRevision);
-  revisionRef.current = historyRevision;
+  const scope = useRef({ historyRevision, enabled, root });
+  scope.current = { historyRevision, enabled, root };
+  const sources = useRef(new Map<HTMLElement, InspectionSource>());
+  const inspectionSyncQueued = useRef(false);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [previewVersion, setPreviewVersion] = useState(0);
   const [copyState, setCopyState] = useState<CopyState>("idle");
   const [menuMessage, setMenuMessage] = useState<{ id: number; text: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -98,16 +95,74 @@ export function ToolRowInteractionsProvider({
     if (returnFocus && current.anchor.isConnected) current.anchor.focus({ preventScroll: true });
   }, []);
 
+  const syncInspection = useCallback(() => {
+    if (inspectionSyncQueued.current) return;
+    inspectionSyncQueued.current = true;
+    // During a surface commit, cleanup and registration can run in either order,
+    // and the staged row does not become eligible until its surface is revealed.
+    queueMicrotask(() => {
+      inspectionSyncQueued.current = false;
+      const current = activeRef.current;
+      const view = scope.current;
+      if (current?.kind !== "inspection") return;
+      if (!view.enabled || view.historyRevision !== current.historyRevision) {
+        dismiss(false);
+        return;
+      }
+      let anchor = current.anchor;
+      let source = sources.current.get(anchor);
+      if (!source || !sameCall(source, current) || !isToolAnchorVisible(anchor, view.root)) {
+        // A hover belongs to the original pointer target, never a replacement.
+        const replacement = current.pinned
+          ? [...sources.current].find(
+              ([node, call]) => sameCall(call, current) && isToolAnchorVisible(node, view.root),
+            )
+          : undefined;
+        if (!replacement) {
+          dismiss(false);
+          return;
+        }
+        [anchor, source] = replacement;
+      }
+      if (
+        anchor === current.anchor &&
+        source.label === current.label &&
+        source.resultStamp === current.resultStamp
+      )
+        return;
+      const updated = { ...current, ...source, anchor };
+      activeRef.current = updated;
+      setActive(updated);
+    });
+  }, [dismiss]);
+
+  const registerInspection = useCallback(
+    (anchor: HTMLElement, source: InspectionSource) => {
+      sources.current.set(anchor, source);
+      function changed() {
+        const current = activeRef.current;
+        if (current?.kind === "inspection" && sameCall(source, current)) syncInspection();
+      }
+      changed();
+      return () => {
+        sources.current.delete(anchor);
+        changed();
+      };
+    },
+    [syncInspection],
+  );
+
   const openInspection = useCallback(
-    (
-      anchor: HTMLElement,
-      requestId: string,
-      callId: string,
-      returned: boolean,
-      label: string,
-      payloadFinished: boolean,
-      pin: boolean,
-    ) => {
+    (anchor: HTMLElement, pin: boolean) => {
+      const view = scope.current;
+      const source = sources.current.get(anchor);
+      if (
+        !view.enabled ||
+        view.historyRevision === null ||
+        !source ||
+        !isToolAnchorVisible(anchor, view.root)
+      )
+        return;
       const current = activeRef.current;
       if (!pin && current?.kind === "inspection" && current.pinned) return;
       clearTimeout(hoverTimer.current);
@@ -125,18 +180,12 @@ export function ToolRowInteractionsProvider({
         setActive(pinned);
         return;
       }
-      const revision = revisionRef.current;
-      if (revision === null) return;
       const next: InspectionTarget = {
+        ...source,
         kind: "inspection",
         id: ++nextId.current,
         anchor,
-        requestId,
-        callId,
-        returned,
-        historyRevision: revision,
-        payloadFinished,
-        label,
+        historyRevision: view.historyRevision,
         pinned: pin,
       };
       copyController.current?.abort();
@@ -151,21 +200,14 @@ export function ToolRowInteractionsProvider({
   );
 
   const scheduleInspection = useCallback(
-    (
-      anchor: HTMLElement,
-      requestId: string,
-      callId: string,
-      returned: boolean,
-      label: string,
-      payloadFinished: boolean,
-    ) => {
+    (anchor: HTMLElement) => {
       if (anchor.closest(".transcript-work-entry")) return;
       clearTimeout(hoverTimer.current);
       clearTimeout(closeTimer.current);
       closeTimer.current = undefined;
       hoverTimer.current = window.setTimeout(() => {
         hoverTimer.current = undefined;
-        openInspection(anchor, requestId, callId, returned, label, payloadFinished, false);
+        openInspection(anchor, false);
       }, 300);
     },
     [openInspection],
@@ -206,24 +248,12 @@ export function ToolRowInteractionsProvider({
     setMenuMessage(null);
   }, []);
 
-  const sourceUnmounted = useCallback(
+  const fileMenuUnmounted = useCallback(
     (anchor: HTMLElement) => {
-      if (activeRef.current?.anchor === anchor) dismiss(false);
+      if (activeRef.current?.kind === "menu" && activeRef.current.anchor === anchor) dismiss(false);
     },
     [dismiss],
   );
-
-  // A call that finishes while inspected reloads its preview in place.
-  const sourceChanged = useCallback((anchor: HTMLElement, payloadFinished: boolean) => {
-    const current = activeRef.current;
-    if (current?.kind !== "inspection" || current.anchor !== anchor) return;
-    if (current.payloadFinished !== payloadFinished) {
-      const updated = { ...current, payloadFinished };
-      activeRef.current = updated;
-      setActive(updated);
-    }
-    setPreviewVersion((version) => version + 1);
-  }, []);
 
   const isOpen = useCallback(
     (anchor: HTMLElement, kind: ActiveTarget["kind"]) =>
@@ -238,8 +268,8 @@ export function ToolRowInteractionsProvider({
       leaveSource,
       openFileMenu,
       isOpen,
-      sourceUnmounted,
-      sourceChanged,
+      fileMenuUnmounted,
+      registerInspection,
     }),
     [
       isOpen,
@@ -247,17 +277,26 @@ export function ToolRowInteractionsProvider({
       openFileMenu,
       openInspection,
       scheduleInspection,
-      sourceUnmounted,
-      sourceChanged,
+      fileMenuUnmounted,
+      registerInspection,
     ],
   );
 
-  const activeHistoryRevision = active?.kind === "inspection" ? active.historyRevision : null;
-  useEffect(() => {
-    if (activeHistoryRevision !== null && activeHistoryRevision !== historyRevision) dismiss(false);
-  }, [activeHistoryRevision, dismiss, historyRevision]);
+  useLayoutEffect(() => {
+    dismiss(false);
+  }, [dismiss, enabled, historyRevision]);
 
-  useToolPreview(active, activeRef, client, sessionId, previewVersion, setPreview);
+  useLayoutEffect(
+    () => () => {
+      activeRef.current = null;
+      copyController.current?.abort();
+      for (const timer of [hoverTimer, closeTimer, copyTimer, menuMessageTimer, announcementTimer])
+        clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  useToolPreview(active, activeRef, client, sessionId, setPreview);
 
   useToolAnchorVisibility(active, activeRef, root, dismiss);
 
@@ -274,7 +313,7 @@ export function ToolRowInteractionsProvider({
           ? reusableToolCallPreview(
               preview?.state === "ready" ? preview : null,
               current,
-              revisionRef.current,
+              scope.current.historyRevision,
             )
           : null;
       const transcript =
@@ -358,6 +397,7 @@ export function ToolRowInteractionsProvider({
           label={active.kind === "inspection" ? "Tool call details" : "File actions"}
           role={active.kind === "inspection" ? "dialog" : "menu"}
           placement="below"
+          growFromAnchor={active.kind === "inspection"}
           autoFocus={active.kind === "menu" || active.pinned}
           onClose={(returnFocus) => {
             if (activeRef.current?.id === active.id) dismiss(returnFocus);

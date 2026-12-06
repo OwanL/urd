@@ -35,7 +35,7 @@ export interface ChatTabsProps {
   tabs: readonly ChatTab[];
   activeId: string | null;
   opening?: { tabId: string; session: string; sync: TranscriptSync } | null;
-  workingTabs?: readonly { id: string; title: string; status?: string | undefined }[];
+  workingTabs?: readonly { id: string; title: string }[];
   metricsStore?: WorkingSessionMetricsStore;
   unread: ReadonlySet<string>;
   emptyFocusTarget: RefObject<HTMLButtonElement | null>;

@@ -24,25 +24,45 @@ function usage(unknownRequests: number): NonNullable<SessionMetricsValue["usage"
   };
 }
 
-void test("metrics retain estimates and incomplete cost and stop a fenced clock", () => {
+void test("compact metrics mark incomplete, estimated and stale values", () => {
   const now = Date.parse("2026-01-01T00:01:00Z");
-  const active = workingSessionMetrics(snapshot(false), usage(1), now);
-  assert.equal(active.duration, "2m");
-  assert.equal(active.contextValue, "~2.5k/100k");
-  assert.equal(active.cost, "$1.50");
-  assert.equal(active.partialCost, true);
-  assert.equal(active.estimatedCost, true);
-  const fenced = workingSessionMetrics(snapshot(true), usage(0), now);
-  assert.equal(fenced.duration, "≥1m");
-  assert.equal(fenced.incompleteTime, true);
+  const value = {
+    metrics: snapshot(false),
+    usage: usage(1),
+    snapshotFailed: false,
+    usageFailed: false,
+  };
+  const active = workingSessionMetrics(value, now);
+  assert.deepEqual(active.time, { text: "2m", label: "Working time: 2m" });
+  assert.deepEqual(active.cost, {
+    text: "≈$1.50",
+    label: "Session API-equivalent cost: $1.50, incomplete, includes estimates",
+  });
+  const stale = workingSessionMetrics({ ...value, usageFailed: true, snapshotFailed: true }, now);
+  assert.equal(stale.time.text, "≈2m");
+  assert.match(stale.time.label, /stale$/);
+  assert.match(stale.cost.label, /stale$/);
+  const inFlight = usage(0);
+  inFlight.totals.estimatedRequests = 0;
+  inFlight.totals.activeRequests = 1;
+  assert.deepEqual(workingSessionMetrics({ ...value, usage: inFlight }, now).cost, {
+    text: "≈$1.50",
+    label: "Session API-equivalent cost: $1.50, active requests",
+  });
+  const fenced = workingSessionMetrics({ ...value, metrics: snapshot(true) }, now);
+  assert.deepEqual(fenced.time, { text: "≥1m", label: "Working time: at least 1m" });
 });
 
 void test("unknown and incomplete totals are not presented as zero", () => {
   const unknown = usage(2);
   unknown.totals.costUsd = 0;
-  assert.equal(workingSessionMetrics(null, unknown, 0).cost, "—");
-  assert.equal(workingSessionMetrics(null, { ...usage(0), totalsComplete: false }, 0).cost, "—");
-  assert.equal(workingSessionMetrics(null, null, 0).contextValue, "?/?");
+  for (const total of [unknown, { ...usage(0), totalsComplete: false }]) {
+    const value = { metrics: null, usage: total, snapshotFailed: false, usageFailed: false };
+    const metrics = workingSessionMetrics(value, 0);
+    assert.equal(metrics.cost.text, "—");
+    assert.match(metrics.cost.label, /Unavailable/);
+  }
+  assert.equal(workingSessionMetrics(null, 0).time.text, "—");
 });
 
 void test("values received before the menu opens are scoped to their registered session", () => {

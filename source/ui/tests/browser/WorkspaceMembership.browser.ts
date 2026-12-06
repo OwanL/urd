@@ -309,14 +309,15 @@ void test(
     await tab(page, background).waitFor({ state: "detached" });
     const trigger = page.getByRole("button", { name: "Working sessions" });
     await trigger.press("Enter");
-    const dialog = page.getByRole("dialog", { name: "Working sessions" });
-    const row = dialog.getByRole("button", { name: /Chat 2/ });
+    const menu = page.getByRole("menu", { name: "Working sessions" });
+    const row = menu.getByRole("menuitem", { name: /Chat 2/ });
     await row.waitFor();
-    assert.equal(await row.locator(".working-session-metrics").textContent(), "Running");
+    assert.equal(await row.locator(".working-session-metrics").textContent(), "——");
     host.pushMetrics(background, 4.56);
-    await dialog
-      .getByRole("button", { name: /Chat 2/ })
-      .getByText("$4.56", { exact: true })
+    await menu
+      .getByRole("menuitem", {
+        name: "Chat 2 Working time: 1m Session API-equivalent cost: $4.56",
+      })
       .waitFor();
   },
 );
@@ -332,22 +333,18 @@ void test(
     await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
     host.status(background, "running");
     const trigger = page.getByRole("button", { name: "Working sessions" });
-    const dialog = page.getByRole("dialog", { name: "Working sessions" });
-    const row = dialog.getByRole("button", { name: /Chat 2/ });
+    const menu = page.getByRole("menu", { name: "Working sessions" });
+    const row = menu.getByRole("menuitem", { name: /Chat 2/ });
     const composer = draft(page);
     await composer.focus();
     await page.clock.install();
     await page.clock.pauseAt(new Date(Date.now() + 1_000));
 
     await trigger.hover();
-    assert.equal(
-      await dialog.count(),
-      0,
-      "crossing the trigger does not immediately open the menu",
-    );
+    assert.equal(await menu.count(), 0, "crossing the trigger does not immediately open the menu");
     await composer.hover();
     await page.clock.runFor(500);
-    assert.equal(await dialog.count(), 0, "leaving the trigger cancels the pending open");
+    assert.equal(await menu.count(), 0, "leaving the trigger cancels the pending open");
 
     await trigger.hover();
     await page.clock.runFor(500);
@@ -358,15 +355,15 @@ void test(
     assert.equal(await row.count(), 1, "the menu stays open while the pointer is inside it");
     await composer.hover();
     await page.clock.runFor(500);
-    await dialog.waitFor({ state: "detached" });
+    await menu.waitFor({ state: "detached" });
 
     await trigger.hover();
     await page.clock.runFor(500);
-    await dialog.waitFor();
+    await menu.waitFor();
     await page.keyboard.press("Escape");
     await page.clock.runFor(500);
     assert.equal(
-      await dialog.count(),
+      await menu.count(),
       0,
       "Escape dismisses the menu without reopening under the pointer",
     );
@@ -391,8 +388,8 @@ void test("working time ticks after delayed metrics arrive", { timeout: 20_000 }
   const trigger = page.getByRole("button", { name: "Working sessions" });
   await trigger.press("Enter");
   const row = page
-    .getByRole("dialog", { name: "Working sessions" })
-    .getByRole("button", { name: /Chat 2/ });
+    .getByRole("menu", { name: "Working sessions" })
+    .getByRole("menuitem", { name: /Chat 2/ });
   await row.waitFor();
   host.pushMetrics(background, 1.23, new Date(Date.now() - 58_000).toISOString());
   await row.getByLabel("Working time: 1m").waitFor();
@@ -435,20 +432,8 @@ void test(
     );
     assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
     await trigger.press("Enter");
-    const initialDialog = page.getByRole("dialog", { name: "Working sessions" });
-    assert.equal(await initialDialog.getByRole("button").count(), 3);
-    for (const [number, status] of [
-      [2, "Running"],
-      [3, "Waiting for tools"],
-      [4, "Compacting"],
-    ] as const)
-      assert.equal(
-        await initialDialog
-          .getByRole("button", { name: new RegExp(`Chat ${number}`) })
-          .locator(".working-session-metrics")
-          .textContent(),
-        status,
-      );
+    const initialMenu = page.getByRole("menu", { name: "Working sessions" });
+    assert.equal(await initialMenu.getByRole("menuitem").count(), 3);
     await page.keyboard.press("Escape");
     for (const id of ids.slice(1, 3)) host.pushMetrics(id, 1.23);
     host.status(ids[4]!, "running", true);
@@ -492,48 +477,44 @@ void test(
       observer.observe(document.body, { childList: true, subtree: true });
     });
     await page.keyboard.press("Enter");
-    const dialog = page.getByRole("dialog", { name: "Working sessions" });
-    await dialog.waitFor();
+    const menu = page.getByRole("menu", { name: "Working sessions" });
+    await menu.waitFor();
     for (const number of [2, 3, 4])
-      await dialog.getByRole("button", { name: new RegExp(`Chat ${number}`) }).waitFor();
-    assert.equal(await dialog.getByRole("button").count(), 3);
+      await menu.getByRole("menuitem", { name: new RegExp(`Chat ${number}`) }).waitFor();
+    assert.equal(await menu.getByRole("menuitem").count(), 3);
     const firstRender = await page.locator("html").getAttribute("data-first-metrics");
     assert.ok(firstRender);
-    assert.deepEqual(JSON.parse(firstRender), [
-      "Running1m$1.232k/100k",
-      "Waiting for tools1m$1.232k/100k",
-      "Compacting1m$1.232k/100k",
-    ]);
+    assert.deepEqual(JSON.parse(firstRender), ["1m$1.23", "1m$1.23", "1m$1.23"]);
     const duration = Number(await page.locator("html").getAttribute("data-metrics-render-ms"));
     t.diagnostic(
       `Three warm rows contained all values on first render (${duration.toFixed(1)} ms from keydown); metrics reads were blocked.`,
     );
     host.pushMetrics(ids[2]!, 2.34);
-    await dialog
-      .getByRole("button", { name: /Chat 3/ })
+    await menu
+      .getByRole("menuitem", { name: /Chat 3/ })
       .getByText("$2.34", { exact: true })
       .waitFor();
     assert.deepEqual(dropdownReads, []);
     await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "hidden" });
+    await menu.waitFor({ state: "hidden" });
     assert.equal(await trigger.evaluate((element) => element === document.activeElement), true);
 
     await trigger.press("Enter");
-    await dialog.getByRole("button", { name: /Chat 2/ }).waitFor();
-    assert.match(await dialog.innerText(), /\$2\.34/);
+    await menu.getByRole("menuitem", { name: /Chat 2/ }).waitFor();
+    assert.match(await menu.innerText(), /\$2\.34/);
     assert.deepEqual(dropdownReads, []);
     await page.unroute(isDropdownRead);
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowUp");
     assert.equal(
-      await dialog.getByRole("button", { name: /Chat 4/ }).evaluate((row) => row.matches(":focus")),
+      await menu.getByRole("menuitem", { name: /Chat 4/ }).evaluate((row) => row.matches(":focus")),
       true,
     );
     await page.keyboard.press("Home");
     await page.keyboard.press("ArrowDown");
     assert.equal(
-      await dialog
-        .getByRole("button", { name: /Chat 3/ })
+      await menu
+        .getByRole("menuitem", { name: /Chat 3/ })
         .evaluate((element) => element === document.activeElement),
       true,
     );
@@ -547,8 +528,8 @@ void test(
     await assertSelection(page, readingId);
     await tab(page, ids[2]!).waitFor({ state: "detached" });
     await trigger.press("Enter");
-    await dialog.waitFor();
-    const pendingRow = dialog.getByRole("button", { name: /Chat 3/ });
+    await menu.waitFor();
+    const pendingRow = menu.getByRole("menuitem", { name: /Chat 3/ });
     await pendingRow.waitFor();
     host.pushMetrics(ids[2]!, 3.45);
     await pendingRow.getByText("$3.45", { exact: true }).waitFor();
@@ -607,13 +588,13 @@ void test(
     await page.emulateMedia({ reducedMotion: "reduce" });
     await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
     const trigger = page.getByRole("button", { name: "Working sessions" });
-    const dialog = page.getByRole("dialog", { name: "Working sessions" });
+    const menu = page.getByRole("menu", { name: "Working sessions" });
     const slot = page.locator(".working-tab-slot");
     await page.getByRole("button", { name: "Working sessions: 2", exact: true }).waitFor();
 
     const openWorking = async (number: number) => {
       await trigger.click();
-      await dialog.getByRole("button", { name: `Chat ${number}` }).click();
+      await menu.getByRole("menuitem", { name: new RegExp(`^Chat ${number}\\b`) }).click();
     };
     const layout = () =>
       page.locator(".chat-tab").evaluateAll((tabs) =>
@@ -694,8 +675,8 @@ void test(
       [readingId, ids[2], second, ids[4]],
     );
     await trigger.click();
-    await dialog.getByRole("button", { name: "Chat 2" }).waitFor();
-    assert.equal(await dialog.getByRole("button", { name: "Chat 4" }).count(), 0);
+    await menu.getByRole("menuitem", { name: /^Chat 2\b/ }).waitFor();
+    assert.equal(await menu.getByRole("menuitem", { name: /^Chat 4\b/ }).count(), 0);
   },
 );
 
@@ -709,17 +690,19 @@ void test(
     const { page, url } = await host.view(readingId);
     await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
     const trigger = page.getByRole("button", { name: "Working sessions" });
-    const dialog = page.getByRole("dialog", { name: "Working sessions" });
+    const menu = page.getByRole("menu", { name: "Working sessions" });
     await trigger.click();
-    await dialog.getByRole("button", { name: "Chat 2" }).press("Enter");
+    await menu.getByRole("menuitem", { name: /^Chat 2\b/ }).press("Enter");
     await assertSelection(page, working);
     const slot = page.locator(".working-tab-slot");
     await slot.getByRole("tab", { selected: true }).waitFor();
     await trigger.waitFor();
     assert.equal((await trigger.textContent())?.trim(), "", "empty launcher has no count");
     await trigger.press("Enter");
-    await dialog.waitFor();
-    assert.equal(await dialog.getByRole("button", { name: /Chat \d/ }).count(), 0);
+    await menu.waitFor();
+    await menu
+      .getByRole("menuitem", { name: "No other working sessions", disabled: true })
+      .waitFor();
     await page.keyboard.press("Escape");
     await tab(page, working).locator(".tab-activity-dot").waitFor();
     host.status(working, "idle");
@@ -758,8 +741,8 @@ void test(
     await page.locator(`.is-pinned #tab-${pinned}`).waitFor();
     const trigger = page.getByRole("button", { name: "Working sessions" });
     await trigger.click();
-    const dialog = page.getByRole("dialog", { name: "Working sessions" });
-    await dialog.getByRole("button", { name: "Chat 2" }).waitFor();
-    assert.equal(await dialog.getByRole("button", { name: "Chat 3" }).count(), 0);
+    const menu = page.getByRole("menu", { name: "Working sessions" });
+    await menu.getByRole("menuitem", { name: /^Chat 2\b/ }).waitFor();
+    assert.equal(await menu.getByRole("menuitem", { name: /^Chat 3\b/ }).count(), 0);
   },
 );

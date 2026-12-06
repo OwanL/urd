@@ -157,14 +157,8 @@
 }
 
 .working-sessions-menu.popover {
-  --surface-popover: #101010;
-  --surface-hover: #1e1e1e;
-  --border-subtle: #282828;
-  --text-secondary: #898989;
-  width: 326px;
+  width: 343px;
   max-height: min(60dvh, 24rem);
-  padding: 4px;
-  border-radius: 7px;
 }
 .working-sessions-empty {
   margin: 0;
@@ -172,52 +166,30 @@
   color: var(--text-secondary);
   font-size: 12px;
 }
-.working-session-row {
-  display: grid;
-  gap: 1px;
-  width: 100%;
-  padding: 5px 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  text-align: start;
-}
-.working-session-row:is(:hover, :focus-visible) {
-  background: var(--surface-hover);
-}
 .working-session-title {
+  flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 550;
-  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .working-session-metrics {
   display: flex;
-  flex-wrap: wrap;
-  column-gap: 9px;
+  flex: none;
+  gap: 9px;
   color: var(--text-secondary);
   font-size: 11px;
-  line-height: 15px;
   font-variant-numeric: tabular-nums;
-}
-.working-session-metrics > span {
   white-space: nowrap;
 }
 
-@media (max-width: 480px) {
-  .working-sessions-menu.popover {
-    width: 300px;
-  }
-}
 @media (pointer: coarse) {
   .working-sessions-toggle,
   .working-tab-slot .chat-tab.is-active,
   .working-tab-exit {
     height: 36px;
   }
-  .working-session-row {
-    min-height: 44px;
+  .working-sessions-menu {
+    --menu-item-height: 44px;
   }
 }

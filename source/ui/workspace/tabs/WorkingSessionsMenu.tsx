@@ -2,7 +2,6 @@ import type { RefObject } from "preact";
 import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.ts";
 import { useId, useLayoutEffect, useRef } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
-import { isOptionNavigationKey, nextOptionIndex } from "../../controls/OptionNavigation.ts";
 import { Popover } from "../../controls/Popover.tsx";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { WorkingSessionMetrics } from "./WorkingSessionMetrics.tsx";
@@ -23,7 +22,7 @@ export function WorkingSessionsMenu({
   focusFallback,
 }: {
   anchor: RefObject<HTMLButtonElement | null>;
-  tabs: readonly { id: string; title: string; status?: string | undefined }[];
+  tabs: readonly { id: string; title: string }[];
   retainAnchor: boolean;
   metricsStore?: WorkingSessionMetricsStore | undefined;
   mode: WorkingSessionsMode;
@@ -79,7 +78,7 @@ export function WorkingSessionsMenu({
           ref={anchor}
           class="working-sessions-toggle"
           aria-label={`Working sessions: ${count}`}
-          aria-haspopup="dialog"
+          aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
           onPointerEnter={(event) => {
@@ -105,6 +104,7 @@ export function WorkingSessionsMenu({
           id={menuId}
           anchor={anchor}
           class="working-sessions-menu"
+          role="menu"
           label="Working sessions"
           initialFocus={first}
           autoFocus={mode === "explicit"}
@@ -112,30 +112,25 @@ export function WorkingSessionsMenu({
           onPointerLeave={pointerLeave}
           onClose={close}
         >
-          <div
-            ref={rows}
-            onKeyDown={(event) => {
-              if (!isOptionNavigationKey(event.key)) return;
-              event.preventDefault();
-              const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
-              const index = buttons.findIndex((button) => button === event.target);
-              buttons[nextOptionIndex(event.key, index, buttons.length)]?.focus();
-            }}
-          >
-            {count === 0 && <p class="working-sessions-empty">No other working sessions</p>}
-            {tabs.map(({ id, title, status }, index) => (
+          <div ref={rows}>
+            {count === 0 && (
+              <p class="working-sessions-empty" role="menuitem" aria-disabled="true">
+                No other working sessions
+              </p>
+            )}
+            {tabs.map(({ id, title }, index) => (
               <button
                 key={id}
                 ref={index === 0 ? first : null}
                 type="button"
-                class="working-session-row"
+                role="menuitem"
                 onClick={() => {
                   close();
                   onOpen(id);
                 }}
               >
                 <span class="working-session-title">{title}</span>
-                <WorkingSessionMetrics sessionId={id} status={status} store={metricsStore} />
+                <WorkingSessionMetrics sessionId={id} store={metricsStore} />
               </button>
             ))}
           </div>

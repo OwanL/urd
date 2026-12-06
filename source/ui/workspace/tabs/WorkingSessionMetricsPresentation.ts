@@ -1,36 +1,39 @@
 import type { SessionMetricsValue } from "../../sessions/SessionMetrics.ts";
 import { formatSummaryCost } from "../../usage/UsagePresentation.ts";
-import { formatTokenCount } from "../../chat/TokenCountFormatting.ts";
 import { formatWorkingTime, workingMilliseconds } from "../../chat/composer/SessionWorkingTime.ts";
 
-export function workingSessionMetrics(
-  snapshot: SessionMetricsValue["metrics"],
-  usage: SessionMetricsValue["usage"],
-  now: number,
-) {
+export function workingSessionMetrics(value: SessionMetricsValue | null, now: number) {
+  const snapshot = value?.metrics;
   const time = snapshot?.workingTime;
-  const incompleteTime = Boolean(
-    time?.hasUnknownDuration || (time?.startedAt && snapshot?.admissionFenced),
-  );
+  const fenced = snapshot?.admissionFenced;
+  const incompleteTime = time?.hasUnknownDuration || (time?.startedAt && fenced);
+  const staleTime = time && value?.snapshotFailed;
   const duration = time
-    ? `${incompleteTime ? "≥" : ""}${formatWorkingTime(snapshot?.admissionFenced ? time.completedMilliseconds : workingMilliseconds(time, now))}`
+    ? formatWorkingTime(fenced ? time.completedMilliseconds : workingMilliseconds(time, now))
     : "—";
+  const timeText = incompleteTime ? `≥${duration}` : staleTime ? `≈${duration}` : duration;
+  const timeLabel = time
+    ? `${incompleteTime ? "at least " : ""}${duration}${staleTime ? ", stale" : ""}`
+    : value?.snapshotFailed
+      ? "Unavailable"
+      : "Not available yet";
+
+  const usage = value?.usage;
   const cost = usage ? formatSummaryCost(usage) : "—";
-  const partialCost = Boolean(
-    usage && (usage.totals.unknownRequests > 0 || usage.totalsComplete === false),
-  );
-  const estimatedCost = Boolean(usage && usage.totals.estimatedRequests > 0);
-  const activeCost = Boolean(usage && usage.totals.activeRequests > 0);
-  const context = snapshot?.contextUsage;
-  const contextValue = `${context?.source === "estimated" ? "~" : ""}${formatTokenCount(context?.usedTokens)}/${formatTokenCount(snapshot?.contextWindow)}`;
+  const partialCost = usage && (usage.totals.unknownRequests > 0 || !usage.totalsComplete);
+  const estimatedCost = usage && usage.totals.estimatedRequests > 0;
+  const activeCost = usage && usage.totals.activeRequests > 0;
+  const staleCost = usage && value?.usageFailed;
+  const uncertainCost = partialCost || estimatedCost || activeCost || staleCost;
+  const costText = cost !== "—" && uncertainCost ? `≈${cost}` : cost;
+  const costLabel =
+    cost === "—" ? (usage || value?.usageFailed ? "Unavailable" : "Not available yet") : cost;
+
   return {
-    duration,
-    incompleteTime,
-    cost,
-    partialCost,
-    estimatedCost,
-    activeCost,
-    context,
-    contextValue,
+    time: { text: timeText, label: `Working time: ${timeLabel}` },
+    cost: {
+      text: costText,
+      label: `Session API-equivalent cost: ${costLabel}${partialCost ? ", incomplete" : ""}${estimatedCost ? ", includes estimates" : ""}${activeCost ? ", active requests" : ""}${staleCost ? ", stale" : ""}`,
+    },
   };
 }

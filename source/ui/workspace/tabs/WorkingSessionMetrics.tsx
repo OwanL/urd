@@ -1,7 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.ts";
 import { workingSessionMetrics } from "./WorkingSessionMetricsPresentation.ts";
-import { sessionStatusLabels } from "../../sessions/SessionStatus.ts";
 
 const clockListeners = new Set<(now: number) => void>();
 let clockTimer: ReturnType<typeof setInterval> | undefined;
@@ -34,11 +33,9 @@ function subscribeClock(listener: (now: number) => void): () => void {
 
 export function WorkingSessionMetrics({
   sessionId,
-  status,
   store,
 }: {
   sessionId: string;
-  status?: string | undefined;
   store?: WorkingSessionMetricsStore | undefined;
 }) {
   const [, setRevision] = useState(0);
@@ -57,50 +54,11 @@ export function WorkingSessionMetrics({
     return subscribeClock(setNow);
   }, [time?.startedAt, snapshot?.admissionFenced, value?.snapshotFailed]);
 
-  const usage = value?.usage ?? null;
-  const {
-    duration,
-    incompleteTime,
-    cost,
-    partialCost,
-    estimatedCost,
-    activeCost,
-    context,
-    contextValue,
-  } = workingSessionMetrics(snapshot, usage, now);
-  const timeValue = time ? duration : value?.snapshotFailed ? "Unavailable" : "—";
-  const costValue = usage ? cost : value?.usageFailed ? "Unavailable" : "—";
-  const shownContext = snapshot ? contextValue : value?.snapshotFailed ? "Unavailable" : "—";
+  const metrics = workingSessionMetrics(value, now);
   return (
     <span class="working-session-metrics">
-      {status && <span>{sessionStatusLabels[status] ?? status}</span>}
-      {(time || value?.snapshotFailed) && (
-        <span
-          aria-label={`Working time: ${timeValue}${incompleteTime ? ", incomplete" : ""}${value?.snapshotFailed && time ? ", stale" : ""}`}
-        >
-          {timeValue}
-          {value?.snapshotFailed && time ? " · stale" : ""}
-        </span>
-      )}
-      {(usage || value?.usageFailed) && (
-        <span
-          aria-label={`Session API-equivalent cost: ${costValue}${partialCost ? ", incomplete" : ""}${estimatedCost ? ", includes estimates" : ""}${activeCost ? ", active requests" : ""}${value?.usageFailed && usage ? ", stale" : ""}`}
-        >
-          {costValue}
-          {partialCost && cost !== "—" ? " · partial" : ""}
-          {estimatedCost && cost !== "—" ? " · estimated" : ""}
-          {value?.usageFailed && usage ? " · stale" : ""}
-        </span>
-      )}
-      {(snapshot || value?.snapshotFailed) && (
-        <span
-          aria-label={`Context: ${shownContext}${context?.source === "lastMeasured" ? ", last measured" : context?.source === "estimated" ? ", estimated" : ""}${value?.snapshotFailed && snapshot ? ", stale" : ""}`}
-        >
-          {shownContext}
-          {context?.source === "lastMeasured" ? " · last measured" : ""}
-          {value?.snapshotFailed && snapshot ? " · stale" : ""}
-        </span>
-      )}
+      <span aria-label={metrics.time.label}>{metrics.time.text}</span>
+      <span aria-label={metrics.cost.label}>{metrics.cost.text}</span>
     </span>
   );
 }

@@ -417,11 +417,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
               commands.canClose(id, "idle"),
             closing: commandState.closing.has(id),
           }))}
-          workingTabs={workingTabs.map((id) => ({
-            id,
-            title: chats[id]?.title ?? "Chat",
-            status: events.statuses[id],
-          }))}
+          workingTabs={workingTabs.map((id) => ({ id, title: chats[id]?.title ?? "Chat" }))}
           metricsStore={events.metricsStore}
           activeId={shownActiveId}
           opening={

@@ -19,7 +19,7 @@ internal static class SharedAgentGuidance {
       - If unrelated changes get in the way, ask whether to commit, stash or discard them.
       - Avoid Git worktrees. If you need an isolated checkout and repository rules allow it, get the user's approval before creating a separate clone. Set any required environment variables for that clone.
       - Keep temporary notes, logs and other artifacts in an OS temp directory. Files meant for the repository belong in the appropriate place within it.
-      - Defend against large or noisy outputs and redundant reads, for example by filtering and truncating output in the command, or delegating broad exploration to a subagent that returns only its conclusions.
+      - Defend against large or noisy outputs and redundant reads, for example by filtering and truncating output in the command, or delegating broad exploration to a subagent that returns only its conclusions. In broad searches, skip generated and ignored files unless they’re relevant to the task.
       - Consider style. For example, relative paths versus full paths, naming, design. Stylistic concerns should not be neglected. A pr containing poor naming, messy tests, illogical grouping or data flows, is less likely to get merged.
       - Do not use background tool calls for things such as dev servers or any long running tasks, this is the wrong tool for the job, these should be new processes or be background bash calls via '&'.
       Note that processes owned by agents terminate when the agent exists. So if you ask a subagent to start a dev server, the dev server will close when the subagent finishes.

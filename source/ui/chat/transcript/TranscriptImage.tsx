@@ -41,6 +41,7 @@ export function TranscriptImage({
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [blocked, setBlocked] = useState(false);
+  const [visible, setVisible] = useState(false);
   const { width, height } = source;
   const validSize = isDimension(width) && isDimension(height);
   const imageId = source.kind === "user" ? source.imageId : null;
@@ -53,7 +54,8 @@ export function TranscriptImage({
 
   useEffect(() => {
     const element = host.current;
-    if (!element || !root || !validSize) return;
+    if (!element || !root || root !== viewport.root || !validSize) return;
+    const blobs = viewport.imageBlobs;
     let priority: "outside" | "retained" | "near" | "visible" = "outside";
     let distance = Infinity;
     let stopped = false;
@@ -93,17 +95,15 @@ export function TranscriptImage({
         loading = null;
       },
       bytes: width * height * 4,
+      decoded: () => decoded,
       pinned,
       blocked: setBlocked,
     });
     async function load(signal: AbortSignal) {
       try {
-        let blob: Blob;
+        let address: URL;
         if (imageId !== null) {
-          blob = await readStoredUserImage(
-            new URL(userImageUrl(sessionId, imageId), window.location.origin),
-            signal,
-          );
+          address = new URL(userImageUrl(sessionId, imageId), window.location.origin);
         } else {
           if (
             !key ||
@@ -116,14 +116,20 @@ export function TranscriptImage({
           )
             throw new TypeError("Invalid managed image reference.");
           const path = `/api/sessions/${encodeURIComponent(sessionId)}/markdown-images/${encodeURIComponent(executionId)}/${encodeURIComponent(entryId)}/${key}`;
-          const address = new URL(path, window.location.origin);
+          address = new URL(path, window.location.origin);
           address.searchParams.set("historyRevision", String(historyRevision));
-          blob = await requestBlob(
-            address,
-            ["image/png", "image/jpeg", "image/webp", "image/gif"],
-            signal,
-          );
         }
+        const cacheKey = address.pathname + address.search;
+        const cached = blobs?.read(cacheKey);
+        const blob =
+          cached ??
+          (imageId !== null
+            ? await readStoredUserImage(address, signal)
+            : await requestBlob(
+                address,
+                ["image/png", "image/jpeg", "image/webp", "image/gif"],
+                signal,
+              ));
         signal.throwIfAborted();
         objectUrl = URL.createObjectURL(blob);
         decoder = new Image();
@@ -132,6 +138,7 @@ export function TranscriptImage({
         signal.throwIfAborted();
         if (decoder.naturalWidth !== width || decoder.naturalHeight !== height)
           throw new TypeError("Image dimensions do not match its descriptor.");
+        if (!cached) blobs?.remember(cacheKey, blob);
         decoded = true;
         setUrl(objectUrl);
       } catch {
@@ -146,6 +153,7 @@ export function TranscriptImage({
       resource.update(priority, distance);
     }
     function setPriority(next: typeof priority, gap: number) {
+      if ((next === "visible") !== (priority === "visible")) setVisible(next === "visible");
       priority = next;
       distance = gap;
       refresh();
@@ -164,8 +172,10 @@ export function TranscriptImage({
       setUrl(null);
       setFailed(false);
       setBlocked(false);
+      setVisible(false);
     };
   }, [
+    viewport,
     root,
     sessionId,
     imageId,
@@ -202,6 +212,8 @@ export function TranscriptImage({
         <span role="status">{alt ? `${alt} (image unavailable)` : "Image unavailable"}</span>
       ) : blocked ? (
         <span role="status">Scroll to load this image.</span>
+      ) : visible && !url ? (
+        <span class="stored-user-image-progress" role="progressbar" aria-label="Loading image" />
       ) : null}
     </span>
   );

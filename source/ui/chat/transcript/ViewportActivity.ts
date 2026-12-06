@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { TranscriptImageBlobs } from "./TranscriptImageBlobs.ts";
 
 // The staged subtree keeps its host and props when revealed. Only leaves that
 // need external resources subscribe to activation; static markup stays mounted.
@@ -9,9 +10,16 @@ export class ViewportActivity {
     this.node = node;
   };
   private listeners = new Set<(root: HTMLElement | null) => void>();
+  private blobs: TranscriptImageBlobs | null = null;
+
+  get imageBlobs(): TranscriptImageBlobs | null {
+    return this.blobs;
+  }
 
   setRoot(root: HTMLElement | null) {
     if (this.root === root) return;
+    this.blobs?.close();
+    this.blobs = root ? new TranscriptImageBlobs() : null;
     this.root = root;
     for (const listener of this.listeners) listener(root);
   }

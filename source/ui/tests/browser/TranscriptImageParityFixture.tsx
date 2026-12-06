@@ -16,7 +16,7 @@ function Fixture() {
   const [first, setFirst] = useState(true);
   return (
     <>
-      <button onClick={() => setFirst(false)}>Unmount first image</button>
+      <button onClick={() => setFirst(!first)}>{first ? "Unmount" : "Remount"} first image</button>
       <div ref={attachRoot} id="viewport" style={{ height: "300px", overflow: "auto" }}>
         <div style={{ height: "800px" }}>
           <div style={{ height: "200px" }} />

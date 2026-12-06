@@ -11,6 +11,40 @@
   font-size: 12px;
 }
 
+.stored-user-image-progress {
+  display: block;
+  width: min(120px, 80%);
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-subtle, #303030);
+}
+
+.stored-user-image-progress::before {
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent, #c6c6c6);
+  content: "";
+  transform: translateX(75%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stored-user-image-progress::before {
+    animation: stored-user-image-loading 1.3s ease-in-out infinite;
+  }
+}
+
+@keyframes stored-user-image-loading {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
 .stored-user-image img {
   display: block;
   width: 100%;

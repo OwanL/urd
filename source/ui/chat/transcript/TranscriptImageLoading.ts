@@ -6,6 +6,7 @@ type ImageWork = {
   bytes: number;
   start(): Promise<void>;
   stop(): Promise<void>;
+  decoded(): boolean;
   pinned(): boolean;
   blocked(value: boolean): void;
 };
@@ -14,6 +15,7 @@ type ImageDemand = {
   work: ImageWork;
   priority: Priority;
   distance: number;
+  keepOversizedUntil: number;
   state: "idle" | "loading" | "releasing";
   disposed: boolean;
 };
@@ -22,6 +24,8 @@ const rank: Record<Priority, number> = { outside: 0, retained: 1, near: 2, visib
 const byteLimit = 24 * 1024 * 1024;
 const retainedLimit = 8;
 const decodeLimit = 2;
+const oversizedGraceMs = 1_200;
+const oversizedRetentionDistance = 144;
 
 // Images share a small budget across transcript panes. Releasing work keeps its
 // slot until abort and decode have settled, so rapid scrolling cannot exceed it.
@@ -29,12 +33,14 @@ class ImageQueue {
   private items = new Set<ImageDemand>();
   private starting = 0;
   private scheduled = false;
+  private graceTimer: ReturnType<typeof setTimeout> | undefined;
 
   watch(work: ImageWork) {
     const item: ImageDemand = {
       work,
       priority: "outside",
       distance: Infinity,
+      keepOversizedUntil: 0,
       state: "idle",
       disposed: false,
     };
@@ -42,6 +48,8 @@ class ImageQueue {
     return {
       update: (priority: Priority, distance: number) => {
         if (item.disposed) return;
+        if (item.priority === "visible" && priority !== "visible" && work.bytes > byteLimit)
+          item.keepOversizedUntil = work.decoded() ? performance.now() + oversizedGraceMs : 0;
         item.priority = priority;
         item.distance = distance;
         if (priority !== "visible") work.blocked(false);
@@ -65,6 +73,8 @@ class ImageQueue {
   }
 
   private drain() {
+    clearTimeout(this.graceTimer);
+    this.graceTimer = undefined;
     for (const item of this.items) {
       if (item.state === "idle" && item.disposed) this.items.delete(item);
       else if (
@@ -81,6 +91,17 @@ class ImageQueue {
         .filter((item) => item.priority !== "visible" && !item.work.pinned())
         .sort((a, b) => rank[a.priority] - rank[b.priority] || b.distance - a.distance)[0];
       if (victim) {
+        const grace = victim.keepOversizedUntil - performance.now();
+        if (
+          owned.length === 1 &&
+          victim.distance <= oversizedRetentionDistance &&
+          grace > 0 &&
+          ![...this.items].some((item) => item.priority === "visible" && item.state === "idle")
+        ) {
+          // A short reversal keeps the same image and GIF playback, unless visible work needs its slot.
+          this.graceTimer = setTimeout(() => this.schedule(), grace);
+          return;
+        }
         this.release(victim);
         return;
       }
@@ -121,6 +142,7 @@ class ImageQueue {
   }
 
   private release(item: ImageDemand) {
+    item.keepOversizedUntil = 0;
     item.state = "releasing";
     const finished = () => {
       item.state = "idle";

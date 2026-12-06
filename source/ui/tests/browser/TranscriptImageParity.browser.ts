@@ -113,10 +113,14 @@ void test(
     assert.deepEqual(await dimensions(managed), [40, 20]);
     assert.deepEqual(await dimensions(pasted), [40, 20]);
     assert.equal(await managed.locator("img").count(), 0);
+    const progress = managed.getByRole("progressbar", { name: "Loading image" });
+    await progress.waitFor();
+    assert.deepEqual(await dimensions(managed), [40, 20]);
     assert.deepEqual(requests, ["managed"], "offscreen images must not be fetched");
     releases.get("managed")!();
     const image = managed.getByAltText("Managed");
     await image.waitFor();
+    assert.equal(await progress.count(), 0);
     assert.deepEqual(await dimensions(managed), [40, 20]);
     const firstFrame = await image.screenshot();
     const animationDeadline = performance.now() + 2_000;
@@ -124,6 +128,19 @@ void test(
     while (frame.equals(firstFrame) && performance.now() < animationDeadline)
       frame = await image.screenshot();
     assert.ok(!frame.equals(firstFrame), "the managed GIF should advance to a different frame");
+
+    // Discard decoded pixels and remount as if the row left the rendered window.
+    await root.evaluate((element) => {
+      element.scrollTop = 700;
+    });
+    await image.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Unmount first image" }).click();
+    await root.evaluate((element) => {
+      element.scrollTop = 100;
+    });
+    await page.getByRole("button", { name: "Remount first image" }).click();
+    await image.waitFor();
+    assert.equal(requests.filter((name) => name === "managed").length, 1);
 
     // Keep the second image mounted while removing the first observer target.
     await page.getByRole("button", { name: "Unmount first image" }).click();
@@ -150,10 +167,34 @@ void test(
     await root.evaluate((element) => {
       element.scrollTop = 1600;
     });
-    await largeHost.getByAltText("Oversized legacy").waitFor();
-    const after = await dimensions(largeHost);
-    assert.deepEqual(after, before);
-    assert.ok(requests.includes("legacy"));
+    const large = largeHost.getByAltText("Oversized legacy");
+    await large.waitFor();
+    assert.deepEqual(await dimensions(largeHost), before);
+    const beforeScroll = await large.getAttribute("src");
+    await root.evaluate(async (element) => {
+      element.scrollTop = 1290;
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    });
+    assert.equal(await large.getAttribute("src", { timeout: 500 }), beforeScroll);
+    await root.evaluate((element) => {
+      element.scrollTop = 1600;
+    });
+    assert.equal(await large.getAttribute("src"), beforeScroll);
+    assert.equal(requests.filter((name) => name === "legacy").length, 1);
+
+    // An oversized image still releases its decoded pixels if left offscreen.
+    await root.evaluate((element) => {
+      element.scrollTop = 1290;
+    });
+    await large.waitFor({ state: "detached" });
+    await root.evaluate((element) => {
+      element.scrollTop = 1600;
+    });
+    await large.waitFor();
+    assert.notEqual(await large.getAttribute("src"), beforeScroll);
+    assert.equal(requests.filter((name) => name === "legacy").length, 1);
   },
 );
 

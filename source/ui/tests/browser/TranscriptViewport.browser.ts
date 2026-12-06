@@ -434,6 +434,180 @@ async function verifySustainedScrolling(page: Page, input: "wheel" | "touch") {
   await cdp?.detach();
 }
 
+void test("Transcript selection drag keeps paging into older history", options, async (t) => {
+  const host = await startTranscriptHost(t);
+  const session = await host.create();
+  const marker = "Selection paragraph 1599:";
+  const history = Array.from(
+    { length: 1600 },
+    (_, i) =>
+      `Selection paragraph ${i}: Alpha bravo charlie delta echo foxtrot. Select this paragraph to test scrolling.`,
+  ).join("\n\n");
+  await waitForRun(
+    host.client,
+    session,
+    await host.run(session, "Selection drag archive", { text: history }),
+  );
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await host.browserPage(
+    await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" }),
+    session,
+  );
+  await visibleTranscriptText(page, marker);
+  const port = page.getByRole("region", { name: "Conversation" });
+  // Finish the normal follow-to-reading update before isolating adjacent paging.
+  const commitMark = "urd:transcript:viewport-commit";
+  const commits = await page.evaluate(
+    (mark) => performance.getEntriesByName(mark).length,
+    commitMark,
+  );
+  await port.hover();
+  await Promise.all([waitForWatch(page, session, "anchor"), page.mouse.wheel(0, -120)]);
+  await page.waitForFunction(
+    ({ mark, before }) => performance.getEntriesByName(mark).length > before,
+    { mark: commitMark, before: commits },
+  );
+  const oldest = await port.evaluate((node) => {
+    const paragraphs = [...node.querySelectorAll("p")].filter((row) => row.checkVisibility());
+    return Math.min(
+      ...paragraphs.flatMap((row) => {
+        const number = /Selection paragraph (\d+):/.exec(row.textContent ?? "")?.[1];
+        return number === undefined ? [] : [Number(number)];
+      }),
+    );
+  });
+  assert.ok(Number.isFinite(oldest) && oldest > 0, "the tail must omit older history");
+
+  const isOlderWatch = (request: Request) => {
+    const watch = transcriptWatch(request);
+    // Detaching follow alone can issue an anchor watch without asking for more rows.
+    return (
+      watch?.session === session &&
+      (watch.target.kind === "before" || (watch.target.kind === "anchor" && !!watch.coverage))
+    );
+  };
+  const held = deferred();
+  const release = deferred();
+  await page.route(new URL("/api/events/*/transcript", host.origin).href, async (route) => {
+    if (isOlderWatch(route.request())) {
+      held.resolve();
+      await release.promise;
+    }
+    await route.continue();
+  });
+
+  const point = await port.evaluate((node) => {
+    const { top, bottom } = node.getBoundingClientRect();
+    for (const paragraph of node.querySelectorAll("p")) {
+      if (!paragraph.textContent?.startsWith("Selection paragraph ")) continue;
+      const box = paragraph.getBoundingClientRect();
+      const y = box.top + box.height / 2;
+      if (y < top + (bottom - top) / 3 || y > bottom - (bottom - top) / 3) continue;
+      const x = box.left + 48;
+      if (paragraph.contains(document.elementFromPoint(x, y))) return { x, y, top };
+    }
+    return null;
+  });
+  assert.ok(point && point.top > 24, "expected selectable text and room above the scrollport");
+  const { x, y, top } = point;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x + 64, y, { steps: 4 });
+    await page.waitForFunction(() => !!document.getSelection()?.toString());
+    const anchor = await page.evaluateHandle(() => {
+      const selection = document.getSelection()!;
+      return { node: selection.anchorNode!, offset: selection.anchorOffset };
+    });
+    const selectedFromAnchor = () =>
+      anchor.evaluate(({ node, offset }) => {
+        const selection = document.getSelection();
+        return (
+          node.isConnected &&
+          selection?.anchorNode === node &&
+          selection.anchorOffset === offset &&
+          !selection.isCollapsed
+        );
+      });
+    const request = page.waitForRequest(isOlderWatch, { timeout: 6_000 }).catch(() => null);
+    await page.mouse.move(x, top - 24, { steps: 16 });
+    const older = await request;
+    if (!older) {
+      const scrollTop = await port.evaluate((node) => node.scrollTop);
+      assert.fail(
+        `No adjacent history watch during native selection drag (scrollTop=${scrollTop}, selection retained=${await selectedFromAnchor()})`,
+      );
+    }
+    await held.promise;
+    assert.ok(
+      await selectedFromAnchor(),
+      "the paging request must leave the native selection intact",
+    );
+
+    // Stop autoscrolling, without releasing the button, to isolate layout movement from input.
+    await page.mouse.move(x, top + 24);
+    await afterPaint(page);
+    const end = await recordTranscriptFrames(page);
+    release.resolve();
+    const watch = transcriptWatch(older)!;
+    assert.equal(watch.version, 4);
+    await page.waitForFunction(
+      ({ port, oldest }) =>
+        [...(document.querySelector(port)?.querySelectorAll("p") ?? [])].some((row) => {
+          const number = /Selection paragraph (\d+):/.exec(row.textContent ?? "")?.[1];
+          return (
+            number !== undefined &&
+            +number < oldest &&
+            row.checkVisibility({ checkVisibilityCSS: true })
+          );
+        }),
+      { port: transcriptPort, oldest },
+    );
+    await afterPaint(page);
+    assert.ok(
+      await selectedFromAnchor(),
+      "new rows must preserve the original native selection anchor",
+    );
+    const frames = await end();
+    const reading = frames[0]?.rows[0];
+    assert.ok(reading, "expected a visible reading anchor before history arrives");
+    for (const frame of frames) {
+      const row = frame.rows.find(({ block }) => block === reading.block);
+      assert.ok(
+        row && Math.abs(row.top - reading.top) <= 2,
+        "loading older rows moved the reading anchor",
+      );
+    }
+
+    // Continue the same drag until newly fetched text enters the port, then move the
+    // endpoint back onto that text to extend the browser's native range.
+    await page.mouse.move(x, top - 24);
+    const insideY = top + 100;
+    await page.waitForFunction(
+      ({ x, insideY, oldest }) => {
+        const hit = document.elementFromPoint(x, insideY)?.closest("p");
+        const number = /Selection paragraph (\d+):/.exec(hit?.textContent ?? "")?.[1];
+        return number !== undefined && +number < oldest - 1;
+      },
+      { x, insideY, oldest },
+    );
+    await page.mouse.move(x, insideY);
+    await page.waitForFunction(
+      (oldest) =>
+        [
+          ...(document.getSelection()?.toString() ?? "").matchAll(/Selection paragraph (\d+):/g),
+        ].some(([, number]) => Number(number) < oldest),
+      oldest,
+    );
+    assert.ok(await selectedFromAnchor(), "the extended range must keep its original anchor");
+  } finally {
+    release.resolve();
+    await page.mouse.up();
+  }
+});
+
 async function verifyIndependentAnchors(
   host: Awaited<ReturnType<typeof startTranscriptHost>>,
   session: string,

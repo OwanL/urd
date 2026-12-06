@@ -97,6 +97,7 @@ interface CachedChat {
 interface CoveragePlan {
   readonly size: TranscriptCoverageRequest;
   readonly direction?: "before" | "after";
+  readonly preserveMounted?: boolean;
   readonly repair?: {
     readonly target: TranscriptTarget;
     readonly placement: TranscriptPosition;
@@ -303,6 +304,7 @@ export class TranscriptSync {
     anchor: TranscriptAnchor,
     mountedBlocks: number,
     direction: "before" | "after" = "before",
+    preserveMounted = false,
   ): void {
     const watch = this.watch;
     if (
@@ -311,8 +313,15 @@ export class TranscriptSync {
       this.read(session).ready?.window !== displayed
     )
       return;
+    const upgrade =
+      preserveMounted &&
+      !watch.explicit &&
+      !!watch.coverage?.direction &&
+      !watch.coverage.preserveMounted &&
+      !watch.coverage.repair;
     if (
       this.isPending(watch) &&
+      !upgrade &&
       (watch.explicit ||
         (watch.coverage && (!watch.coverage.direction || watch.coverage.direction === direction)))
     )
@@ -320,18 +329,30 @@ export class TranscriptSync {
     if (
       watch.coverage &&
       !watch.coverage.repair &&
+      !upgrade &&
       watch.coverage.direction === direction &&
       sameTarget(watch.request.target, anchor)
     )
       return;
     // Reserve earlier blocks without taking space from the normal forward window.
-    const beforeBlocks = Math.min(
-      Math.floor(maximumViewportBlocks / 3),
-      Math.max(8, mountedBlocks),
-    );
+    const beforeBlocks = preserveMounted
+      ? direction === "before"
+        ? Math.min(
+            Math.floor(maximumViewportBlocks / 3),
+            Math.max(8, Math.ceil(mountedBlocks / 2)),
+            Math.max(8, maximumViewportBlocks - mountedBlocks - 8),
+          )
+        : 0
+      : Math.min(Math.floor(maximumViewportBlocks / 3), Math.max(8, mountedBlocks));
     this.open(anchor, false, 0, false, {
-      size: { maximumBlocks: Math.max(48, beforeBlocks * 3), beforeBlocks },
+      size: {
+        maximumBlocks: preserveMounted
+          ? Math.min(maximumViewportBlocks, Math.max(48, mountedBlocks + beforeBlocks + 8))
+          : Math.max(48, beforeBlocks * 3),
+        beforeBlocks,
+      },
       direction,
+      preserveMounted,
     });
   }
 

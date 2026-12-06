@@ -1045,6 +1045,53 @@ void test("an opposite adjacent direction supersedes a pending read at the same 
   }
 });
 
+void test("selection coverage reserves bounded space around the mounted slice", () => {
+  for (const [direction, mountedBlocks, maximumBlocks, beforeBlocks] of [
+    ["before", 20, 48, 10],
+    ["before", 120, 188, 60],
+    ["before", 175, 192, 9],
+    ["after", 190, 192, 0],
+  ] as const) {
+    const { sync, frame, watch, apply } = fixture();
+    const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
+    try {
+      sync.select("chat", "stream");
+      sync.setPosition("chat", { target: anchor, viewportOffset: 0, followsLatest: false }, false);
+      sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
+      apply("chat");
+      const displayed = sync.read("chat").ready?.window;
+      assert.ok(displayed);
+      sync.loadAdjacent("chat", displayed, anchor, mountedBlocks, direction, true);
+      assert.deepEqual(watch().coverage, { maximumBlocks, beforeBlocks });
+    } finally {
+      sync.select(null, null);
+    }
+  }
+});
+
+void test("selection coverage upgrades an ordinary pending adjacent watch only once", () => {
+  const { sync, frame, watch, apply } = fixture();
+  const anchor = { kind: "anchor", entry: row(1).entry.entry, utf8Offset: 0 } as const;
+  try {
+    sync.select("chat", "stream");
+    sync.setPosition("chat", { target: anchor, viewportOffset: 0, followsLatest: false }, false);
+    sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
+    apply("chat");
+    const displayed = sync.read("chat").ready?.window;
+    assert.ok(displayed);
+    sync.loadAdjacent("chat", displayed, anchor, 20, "before");
+    const ordinary = watch().requestId;
+    sync.loadAdjacent("chat", displayed, anchor, 20, "before", true);
+    const selection = watch().requestId;
+    assert.notEqual(selection, ordinary);
+    assert.deepEqual(watch().coverage, { maximumBlocks: 48, beforeBlocks: 10 });
+    sync.loadAdjacent("chat", displayed, anchor, 20, "before", true);
+    assert.equal(watch().requestId, selection);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 void test("adjacent direction survives coverage repair and clears when applied or failed", () => {
   for (const fail of [false, true]) {
     const { sync, frame, apply } = fixture();

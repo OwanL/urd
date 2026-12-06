@@ -20,6 +20,7 @@ import {
 } from "../../sessions/transcript/TranscriptTiming.ts";
 import { followLatest } from "../../sessions/transcript/TranscriptPosition.ts";
 import { samePosition } from "../../sessions/transcript/TranscriptBoardCoverage.ts";
+import { maximumViewportBlocks } from "../../sessions/transcript/TranscriptProtocol.ts";
 import type {
   TranscriptAnchor,
   TranscriptPosition,
@@ -76,6 +77,7 @@ export interface TranscriptViewportProps {
     anchor: TranscriptAnchor,
     mountedBlocks: number,
     direction: Direction,
+    preserveMounted?: boolean,
   ) => void;
   onApplied: (window: TranscriptWindow) => void;
   appliedWindow?: TranscriptWindow | null | undefined;
@@ -199,6 +201,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const heading = useRef<Direction | null>(null);
   const gesture = useRef<{ direction: Direction; until: number } | null>(null);
   const blockedByInteraction = useRef(false);
+  const selectionDrag = useRef<{ y: number } | null>(null);
+  const [draggingSelection, setDraggingSelection] = useState(false);
   const [interactionVersion, setInteractionVersion] = useState(0);
   const [loadingEdge, setLoadingEdge] = useState<Direction | null>(null);
   const markedStage = useRef(0);
@@ -279,7 +283,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       return;
     }
     if (
-      segment === staging?.segment ||
+      (segment === staging?.segment &&
+        !(selectionDrag.current && selectedRange(committed?.viewport.node ?? null))) ||
       !visible ||
       validateViewport(segment.window) === false ||
       (spacerPosition && !props.seekingLatest && !sameTarget(target, spacerPosition.target))
@@ -300,7 +305,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (
       committed &&
       !preferCanonical &&
-      sameTarget(committed.target, target) &&
+      (sameTarget(committed.target, target) ||
+        (!props.seekingLatest &&
+          selectionDrag.current &&
+          selectedRange(committed.viewport.node))) &&
       committed.segment.window.state.historyRevision === segment.window.state.historyRevision
     ) {
       const range = reusableBlockRange(committed.segment.items, committed.range, segment.items);
@@ -313,9 +321,16 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         const atTail = coversTail(reused);
         if (atTail === coversTail(committed) && (!atTail || !tailDraftsChanged)) {
           setSurface(reused);
+          if (staging) setStaging(null);
           return;
         }
       }
+    }
+    // A replacement surface destroys a native drag's Range. Wait for release if
+    // the authoritative page cannot reuse every mounted block.
+    if (committed && selectionDrag.current && selectedRange(committed.viewport.node)) {
+      blockedByInteraction.current = true;
+      return;
     }
     markTranscript("stage-enqueued");
     const start = () => {
@@ -337,6 +352,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     tailDraftsChanged,
     props.seekingLatest,
     spacerPosition,
+    loadingAdjacent,
+    interactionVersion,
   ]);
 
   useLayoutEffect(() => {
@@ -483,7 +500,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       if (validateViewport(proposed.window) === false || document.hidden) return;
       if (spacerPosition && !sameTarget(staging.target, spacerPosition.target)) return;
       // An adjacent page is background work; don't replace DOM the reader is using.
-      if (loadingAdjacent && protectedFromReplacement(committed?.viewport.node)) {
+      if (
+        (loadingAdjacent && protectedFromReplacement(committed?.viewport.node)) ||
+        (selectionDrag.current && selectedRange(committed?.viewport.node ?? null))
+      ) {
+        if (!blockedByInteraction.current && selectionDrag.current)
+          setInteractionVersion((version) => version + 1);
         blockedByInteraction.current = true;
         return;
       }
@@ -744,25 +766,41 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       if (!direction) return;
       const next = growBlocks(items, range, direction, initialWorkBudget);
       if (next.start === range.start && next.end === range.end) {
+        const dragging = selectionDrag.current && selectedRange(surface.viewport.node);
+        const upgradingAdjacent = dragging && loadingAdjacent === direction;
         const reversingAtEdge =
           loadingAdjacent &&
           loadingAdjacent !== direction &&
           (direction === "before" ? top : bottom) <= 1;
         if (
-          ((staging || loadingAdjacent) && !reversingAtEdge) ||
+          ((staging || loadingAdjacent) && !reversingAtEdge && !upgradingAdjacent) ||
           props.seekingLatest ||
-          !appliedWindow ||
-          window !== appliedWindow ||
+          (window !== appliedWindow &&
+            !(upgradingAdjacent && appliedSurface.current?.segment.window === window)) ||
           !onLoadAdjacent ||
           heading.current !== direction
         )
           return;
-        if (protectedFromReplacement(surface.viewport.node)) {
+        if (
+          protectedFromReplacement(surface.viewport.node) &&
+          (!dragging || focusedForReplacement(surface.viewport.node))
+        ) {
           blockedByInteraction.current = true;
           return;
         }
-        const anchor = remember(node, surface)?.target;
-        if (anchor) onLoadAdjacent(window, anchor, range.end - range.start, direction);
+        // Anchor the first mounted block so the bounded offer can retain the
+        // complete slice while reserving space on the requested side.
+        const retainedLimit = maximumViewportBlocks - (direction === "before" ? 16 : 8);
+        if (dragging && range.end - range.start >= retainedLimit) return;
+        const edgeIndex = range.start;
+        const edgeRow = dragging && findRow(surface.viewport.node, edgeIndex);
+        const edgeItem = items[edgeIndex];
+        const anchor =
+          edgeRow && edgeItem
+            ? captureReadingPoint(edgeRow, edgeItem, edgeRow.getBoundingClientRect().top).target
+            : remember(node, surface)?.target;
+        if (anchor)
+          onLoadAdjacent(window, anchor, range.end - range.start, direction, Boolean(dragging));
         return;
       }
       const trim = trimRange(node, surface.viewport.node, items, next, direction);
@@ -882,7 +920,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (wanted) {
       const input = gesture.current;
       const nearMounted = Math.abs(top - previous) <= 2 * node.clientHeight;
-      if (input?.direction === direction && input.until > performance.now() && nearMounted) {
+      if (
+        (selectionDrag.current && selectedRange(surface.viewport.node)) ||
+        (input?.direction === direction && input.until > performance.now() && nearMounted)
+      ) {
         // Wheel and touch progress through adjacent pages; only a direct jump needs a seek.
         top =
           direction === "before"
@@ -912,10 +953,12 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const atLoadedEdge = useCallback(
     (node: HTMLDivElement, direction: Direction) => {
       if (!interactive || !committed) return;
+      const dragging = selectionDrag.current && selectedRange(committed.viewport.node);
       const clamped =
         direction === "before"
-          ? node.scrollTop <= 1
-          : node.scrollHeight - node.clientHeight - node.scrollTop <= 1;
+          ? node.scrollTop <= (dragging ? measuredHistory.before : 0) + 1
+          : node.scrollHeight - node.clientHeight - node.scrollTop <=
+            (dragging ? measuredHistory.after : 0) + 1;
       // Native scrolling emits no scroll event when the port is already clamped.
       if (!clamped) return;
       heading.current = direction;
@@ -929,8 +972,67 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       }
       scheduleGrowth(node, committed);
     },
-    [committed, interactive, report, scheduleGrowth],
+    [committed, interactive, measuredHistory, report, scheduleGrowth],
   );
+
+  useEffect(() => {
+    if (!scroll || !interactive) return;
+    const doc = scroll.ownerDocument;
+    const down = (event: MouseEvent) => {
+      const target = event.target;
+      if (
+        event.button === 0 &&
+        target instanceof Element &&
+        !target.closest("button, a, input, textarea, select, [contenteditable]") &&
+        appliedSurface.current?.viewport.node?.contains(target)
+      ) {
+        selectionDrag.current = { y: event.clientY };
+        setDraggingSelection(true);
+      }
+    };
+    const move = (event: MouseEvent) => {
+      if (!selectionDrag.current) return;
+      if (!(event.buttons & 1)) finish();
+      else selectionDrag.current.y = event.clientY;
+    };
+    const finish = () => {
+      if (!selectionDrag.current) return;
+      selectionDrag.current = null;
+      setDraggingSelection(false);
+      if (blockedByInteraction.current) {
+        blockedByInteraction.current = false;
+        setInteractionVersion((version) => version + 1);
+      }
+    };
+    scroll.addEventListener("mousedown", down);
+    doc.addEventListener("mousemove", move);
+    doc.addEventListener("mouseup", finish);
+    doc.addEventListener("pointercancel", finish);
+    doc.addEventListener("dragstart", finish);
+    doc.defaultView?.addEventListener("blur", finish);
+    return () => {
+      scroll.removeEventListener("mousedown", down);
+      doc.removeEventListener("mousemove", move);
+      doc.removeEventListener("mouseup", finish);
+      doc.removeEventListener("pointercancel", finish);
+      doc.removeEventListener("dragstart", finish);
+      doc.defaultView?.removeEventListener("blur", finish);
+      selectionDrag.current = null;
+      setDraggingSelection(false);
+    };
+  }, [interactive, scroll]);
+
+  useEffect(() => {
+    if (!scroll || !interactive || !draggingSelection) return;
+    const timer = setInterval(() => {
+      const drag = selectionDrag.current;
+      if (!drag || !selectedRange(appliedSurface.current?.viewport.node ?? null)) return;
+      const bounds = scroll.getBoundingClientRect();
+      if (drag.y < bounds.top) atLoadedEdge(scroll, "before");
+      else if (drag.y > bounds.bottom) atLoadedEdge(scroll, "after");
+    }, 80);
+    return () => clearInterval(timer);
+  }, [atLoadedEdge, draggingSelection, interactive, scroll]);
 
   useEffect(() => {
     if (!scroll || !interactive) return;
@@ -1294,12 +1396,13 @@ function protectedRows(body: HTMLElement | null | undefined): boolean {
   return Boolean(body && (body.contains(body.ownerDocument.activeElement) || selectedRange(body)));
 }
 
-function protectedFromReplacement(body: HTMLElement | null | undefined): boolean {
+function focusedForReplacement(body: HTMLElement | null | undefined): boolean {
   const focused = body?.ownerDocument.activeElement;
-  return Boolean(
-    body &&
-    (selectedRange(body) || (body.contains(focused ?? null) && focused?.matches(":focus-visible"))),
-  );
+  return Boolean(body && body.contains(focused ?? null) && focused?.matches(":focus-visible"));
+}
+
+function protectedFromReplacement(body: HTMLElement | null | undefined): boolean {
+  return Boolean(selectedRange(body ?? null) || focusedForReplacement(body));
 }
 
 function trimRange(

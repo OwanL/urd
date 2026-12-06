@@ -71,7 +71,8 @@ export function useTranscriptPane(
         anchor: TranscriptAnchor,
         mountedBlocks: number,
         direction: "before" | "after",
-      ) => sync.loadAdjacent(session, window, anchor, mountedBlocks, direction),
+        preserveMounted?: boolean,
+      ) => sync.loadAdjacent(session, window, anchor, mountedBlocks, direction, preserveMounted),
       [sync, session],
     ),
     onToggleFold: useCallback(

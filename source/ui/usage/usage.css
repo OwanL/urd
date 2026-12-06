@@ -143,21 +143,26 @@
   margin: 8px 0 4px;
 }
 
-.usage-chart canvas,
-.usage-composition canvas {
-  display: block;
-}
-
 .usage-chart canvas {
+  display: block;
   cursor: crosshair;
 }
 
 .usage-composition {
-  position: relative;
-  height: 9px;
+  display: flex;
+  height: 10px;
   margin: 7px 0 5px;
   overflow: hidden;
-  border-radius: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+
+.usage-composition > span {
+  flex: none;
+}
+
+.usage-composition > span + span {
+  box-shadow: inset 1px 0 var(--surface-input);
 }
 
 .usage-provider-legend {
@@ -273,5 +278,9 @@
   .usage-composition {
     border: 1px solid CanvasText;
     forced-color-adjust: none;
+  }
+
+  .usage-composition > span + span {
+    box-shadow: inset 1px 0 CanvasText;
   }
 }

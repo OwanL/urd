@@ -1,8 +1,5 @@
 import {
   Chart,
-  BarController,
-  BarElement,
-  CategoryScale,
   Filler,
   LineController,
   LineElement,
@@ -11,16 +8,6 @@ import {
   Tooltip,
 } from "chart.js";
 
-Chart.register(
-  BarController,
-  BarElement,
-  CategoryScale,
-  Filler,
-  LineController,
-  LineElement,
-  PointElement,
-  LinearScale,
-  Tooltip,
-);
+Chart.register(Filler, LineController, LineElement, PointElement, LinearScale, Tooltip);
 
 export { Chart };

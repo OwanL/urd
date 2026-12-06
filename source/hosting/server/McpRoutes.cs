@@ -12,8 +12,12 @@ internal static class McpRoutes {
     RouteGroupBuilder routes = app.MapGroup("/api");
     routes.AddEndpointFilter(RequireLocalAsync);
     routes.AddEndpointFilter<JsonRequestFilter>();
-    routes.AddRouteExceptionFilter(RouteExceptionPolicy.MissingKey, (_, failure) => failure is InvalidOperationException
-        ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable) : null);
+    routes.AddRouteExceptionFilter(RouteExceptionPolicy.MissingKey, (_, failure) => failure switch {
+      McpCredentialsUnavailableException => Results.Json(new { error = McpCredentialsUnavailableException.Description },
+          statusCode: StatusCodes.Status501NotImplemented),
+      InvalidOperationException => Results.StatusCode(StatusCodes.Status503ServiceUnavailable),
+      _ => null
+    });
 
     routes.MapGet("/mcp-servers", () => Results.Ok(connections.List()));
     routes.MapPost("/mcp-servers", async (HttpContext http) => {

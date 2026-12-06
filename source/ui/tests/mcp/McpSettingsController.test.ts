@@ -6,6 +6,25 @@ import { connecting, deferred, flush, savedServer, setup } from "./McpSettingsFi
 
 const emptyForm = { url: "", authentication: "automatic", headerName: "", credential: "" };
 
+void test("connect displays the server message from a failed request", async () => {
+  const message = "Authenticated MCP connections are only supported on Windows.";
+  const { state } = setup({
+    connect: () => Promise.reject(new RequestError(501, { error: message })),
+  });
+  state.setActivity(true);
+  await flush();
+  state.editForm({
+    url: "https://mcp.example",
+    authentication: "bearerToken",
+    credential: "secret",
+  });
+
+  assert.equal(state.connect(), null);
+  await flush();
+  assert.equal(state.snapshot.error, `Could not start connection: ${message}`);
+  assert.equal(state.snapshot.busy, false);
+});
+
 void test("connect validates the form before any request and reports the failing field", async () => {
   const messages = {
     url: "Enter a valid HTTP or HTTPS URL.",

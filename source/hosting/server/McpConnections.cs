@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
 using ModelContextProtocol.Authentication;
 using Urd.Core.Harness.Mcp;
@@ -9,18 +10,21 @@ namespace Urd.Server;
 internal sealed partial class McpConnections : IRemoteMcpTools {
   private readonly UrdStore store;
   private readonly Func<Uri> callbackUri;
-  private readonly Lazy<McpSecretProtection> secretProtection;
-  private McpSecretProtection Secrets => secretProtection.Value;
+  private readonly Lazy<IDataProtector>? secretProtection;
+  private IDataProtector Secrets => secretProtection?.Value ?? throw new McpCredentialsUnavailableException();
   private readonly object gate = new();
   private readonly Dictionary<Guid, Operation> operations = [];
   private const int MaxOperations = 16;
   private bool stopping;
   private readonly HashSet<Operation> running = [];
 
-  internal McpConnections(UrdStore store, Func<Uri> callbackUri, string dataRoot) {
+  internal McpConnections(UrdStore store, Func<Uri> callbackUri, string dataRoot, IDataProtector? credentialProtector = null) {
     this.store = store;
     this.callbackUri = callbackUri;
-    secretProtection = new(() => new McpSecretProtection(dataRoot));
+    if (credentialProtector is not null)
+      secretProtection = new(() => credentialProtector);
+    else if (OperatingSystem.IsWindows())
+      secretProtection = new(() => McpSecretProtection.Create(dataRoot));
   }
 
   internal object List() => store.McpServers.List().Select(server => new {
@@ -110,6 +114,7 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
     deadline.CancelAfter(TimeSpan.FromMinutes(5));
     var mutex = ServerMutex(server.Id);
     bool entered = false;
+    string? authorizationFailure = null;
     try {
       await mutex.WaitAsync(deadline.Token);
       entered = true;
@@ -133,6 +138,11 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
             var completion = new TaskCompletionSource<AuthorizationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (gate) {
               ct.ThrowIfCancellationRequested();
+              if (secretProtection is null) {
+                // The probe hides SDK callback errors. Retain this known reason for its caller.
+                authorizationFailure = McpCredentialsUnavailableException.Description;
+                throw new McpCredentialsUnavailableException();
+              }
               op.ExpectedState = state[0]; op.Callback = completion;
               op.AuthorizationUrl = context.AuthorizationUri.AbsoluteUri; op.State = "signIn";
             }
@@ -150,14 +160,16 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
       if (token is not null) tokens = Secrets.Protect(JsonSerializer.Serialize(token));
       lock (gate) {
         deadline.Token.ThrowIfCancellationRequested();
-        if (!result.Success) { Fail(op); return; }
+        if (!result.Success || authorizationFailure is not null) { Fail(op, authorizationFailure); return; }
         var updated = server with { Name = string.IsNullOrWhiteSpace(result.DisplayName) ? server.Name : result.DisplayName,
           Tools = result.Tools.Select(tool => tool.Name).ToArray(), OAuthTokens = tokens };
         if (!store.McpServers.Save(updated, existing)) { Fail(op); return; }
         op.State = "connected"; op.AuthorizationUrl = null; op.FinishedAt = DateTimeOffset.UtcNow;
       }
-    } catch (Exception) {
-      lock (gate) { Fail(op); }
+    } catch (Exception failure) {
+      lock (gate) {
+        Fail(op, failure is McpCredentialsUnavailableException ? McpCredentialsUnavailableException.Description : authorizationFailure);
+      }
     } finally {
       if (entered)
         mutex.Release();
@@ -168,9 +180,9 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
     }
   }
 
-  private static void Fail(Operation op) {
+  private static void Fail(Operation op, string? message = null) {
     op.State = "failed"; op.AuthorizationUrl = null; op.ExpectedState = null; op.Callback = null;
-    op.Message = "Unable to connect to the MCP server."; op.FinishedAt = DateTimeOffset.UtcNow;
+    op.Message = message ?? "Unable to connect to the MCP server."; op.FinishedAt = DateTimeOffset.UtcNow;
   }
 
   private Uri OAuthRedirect() {

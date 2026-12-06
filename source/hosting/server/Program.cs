@@ -2,6 +2,7 @@ using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http.Features;
@@ -75,7 +76,7 @@ internal static class Program {
   // the run disposes it only after successful drain, never through a session.
   internal static async Task RunServerAsync(ServerOptions options, Action<Uri, LanHosting> onReady, Func<IChatClient>? createClient,
       CancellationToken stopping, Func<UrdStore, Func<Uri>, ProviderManager>? createProviders = null,
-      bool warmInstructions = false) {
+      bool warmInstructions = false, IDataProtector? mcpCredentialProtector = null) {
     ArgumentNullException.ThrowIfNull(options);
     ArgumentNullException.ThrowIfNull(onReady);
     Directory.CreateDirectory(options.DataRoot);
@@ -121,7 +122,8 @@ internal static class Program {
                   .ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!, environmentNames))
           : null;
       mcp = new McpConnections(store, () => new Uri(Volatile.Read(ref servedOrigin)
-          ?? throw new InvalidOperationException("The server is not ready."), "/mcp/auth/callback"), options.DataRoot);
+          ?? throw new InvalidOperationException("The server is not ready."), "/mcp/auth/callback"), options.DataRoot,
+          mcpCredentialProtector);
       manager = new SessionManager(store, client is { } supplied ? (_, _) => supplied : providers.CreateChatClient,
           tools, preferences, new ModelSelector(providers), mcp);
       IBrowserLoginStore? logins = OperatingSystem.IsWindows() ? new WindowsBrowserLoginStore(options.DataRoot) : null;

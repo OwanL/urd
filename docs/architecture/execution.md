@@ -188,7 +188,9 @@ In the **local** browser, use **Settings → MCP → Add MCP** and enter the rem
 the service homepage. Use HTTPS (HTTP only for loopback); URLs with embedded credentials, query or
 fragment are rejected. Use **Automatic** for public or supported OAuth endpoints (the server must
 support registering a client for Urd's local callback); otherwise select bearer token or custom auth
-header as specified by the service. Sign-in and refresh are separate from provider credentials.
+header as specified by the service. OAuth, bearer tokens and custom auth headers are supported only
+on Windows, where Urd protects MCP credentials with DPAPI. **Automatic** can still connect to
+public endpoints on other platforms. Sign-in and refresh are separate from provider credentials.
 **Connect** verifies tool listing before saving to the local profile. The saved list is not a live
 status monitor; inspect last-discovered tools, reconnect or remove in Settings. Removal deletes the
 local record; revoke credentials with the service separately.

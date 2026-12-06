@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.AI;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
@@ -20,13 +21,80 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class McpRoutesTests {
   private const string Secret = "synthetic-mcp-secret-never-persist-plaintext";
+  private const string UnsupportedCredentialsMessage = "Authenticated MCP connections are only supported on Windows.";
+
+  [Fact]
+  public async Task PublicConnectionsWorkWhenCredentialStorageIsUnsupported() {
+    if (OperatingSystem.IsWindows())
+      return;
+
+    using var database = new TemporaryDatabase("urd-mcp-unsupported-credentials");
+    await using var publicPeer = new McpPeer();
+    await using var oauthPeer = new McpPeer(oauth: true);
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+
+    foreach (string authentication in new[] { "bearerToken", "customHeader" }) {
+      JsonElement error = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
+        url = publicPeer.Endpoint.AbsoluteUri, authentication,
+        headerName = authentication == "customHeader" ? "X-Mcp-Key" : null, credential = Secret
+      }, HttpStatusCode.NotImplemented);
+      Assert.Equal(UnsupportedCredentialsMessage, error.GetProperty("error").GetString());
+    }
+    Assert.Empty(publicPeer.Paths);
+
+    JsonElement oauth = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
+      url = oauthPeer.Endpoint.AbsoluteUri, authentication = "automatic", headerName = (string?)null, credential = (string?)null
+    });
+    JsonElement failed = await WaitForOutcomeAsync(server.Client, oauth.GetProperty("id").GetGuid(), "failed");
+    Assert.Equal(UnsupportedCredentialsMessage, failed.GetProperty("message").GetString());
+    Assert.Equal(JsonValueKind.Null, failed.GetProperty("authorizationUrl").ValueKind);
+    Assert.DoesNotContain("/token", oauthPeer.Paths);
+    Assert.Empty((await SendAsync(server.Client, HttpMethod.Get, "/api/mcp-servers")).EnumerateArray());
+
+    JsonElement publicConnection = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
+      url = publicPeer.Endpoint.AbsoluteUri, authentication = "automatic", headerName = (string?)null, credential = (string?)null
+    });
+    await ConnectedAsync(server.Client, publicConnection.GetProperty("id").GetGuid());
+    JsonElement saved = Assert.Single((await SendAsync(server.Client, HttpMethod.Get, "/api/mcp-servers")).EnumerateArray());
+    Assert.Equal(publicPeer.Endpoint.AbsoluteUri, saved.GetProperty("url").GetString());
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task UnsupportedPlatformCannotReconnectWithSavedCredentials(bool oauth) {
+    if (OperatingSystem.IsWindows())
+      return;
+
+    using var database = new TemporaryDatabase("urd-mcp-unsupported-reconnect");
+    await using var peer = new McpPeer(oauth: oauth);
+    string encrypted = CreateTestProtector()!.Protect(Secret);
+    var saved = new SavedMcpServer(Guid.NewGuid(), "Test MCP server", peer.Endpoint.AbsoluteUri,
+        oauth ? "automatic" : "bearerToken", ["lookup"], null, oauth ? null : encrypted, oauth ? encrypted : null);
+    using (var store = UrdStore.Open(database.Path))
+      Assert.True(store.McpServers.Save(saved, false));
+
+    await using (var server = new RunningServer(RunningServer.OptionsFor(database))) {
+      await server.WaitForReadyAsync();
+      JsonElement reconnect = await SendAsync(server.Client, HttpMethod.Post, $"/api/mcp-servers/{saved.Id}/reconnect", new { });
+      JsonElement failed = await WaitForOutcomeAsync(server.Client, reconnect.GetProperty("id").GetGuid(), "failed");
+      Assert.Equal(UnsupportedCredentialsMessage, failed.GetProperty("message").GetString());
+    }
+    Assert.Empty(peer.Paths);
+    using var reopened = UrdStore.Open(database.Path);
+    var retained = Assert.IsType<SavedMcpServer>(reopened.McpServers.Find(saved.Id));
+    Assert.Equal(saved.Credential, retained.Credential);
+    Assert.Equal(saved.OAuthTokens, retained.OAuthTokens);
+  }
 
   [Fact]
   public async Task ConnectPersistsReconnectsAndRemovesWithoutExposingCredential() {
     using var database = new TemporaryDatabase("urd-mcp-routes");
     await using var peer = new McpPeer();
     Guid serverId;
-    await using (var server = new RunningServer(RunningServer.OptionsFor(database))) {
+    IDataProtector? testProtector = CreateTestProtector();
+    await using (var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: testProtector)) {
       await server.WaitForReadyAsync();
       Assert.Empty((await SendAsync(server.Client, HttpMethod.Get, "/api/mcp-servers")).EnumerateArray());
       JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
@@ -43,7 +111,7 @@ public sealed class McpRoutesTests {
 
     string raw = Encoding.Latin1.GetString(await File.ReadAllBytesAsync(database.Path));
     Assert.DoesNotContain(Secret, raw, StringComparison.Ordinal);
-    await using (var restarted = new RunningServer(RunningServer.OptionsFor(database))) {
+    await using (var restarted = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: testProtector)) {
       await restarted.WaitForReadyAsync();
       JsonElement saved = Assert.Single((await SendAsync(restarted.Client, HttpMethod.Get, "/api/mcp-servers")).EnumerateArray());
       Assert.Equal(serverId, saved.GetProperty("id").GetGuid());
@@ -62,7 +130,7 @@ public sealed class McpRoutesTests {
   public async Task AutomaticAuthenticationCompletesOAuthWithoutExposingTokens() {
     using var database = new TemporaryDatabase("urd-mcp-oauth");
     await using var peer = new McpPeer(oauth: true);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await using var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: CreateTestProtector());
     await server.WaitForReadyAsync();
     JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
       url = peer.Endpoint.AbsoluteUri, authentication = "automatic", headerName = (string?)null, credential = (string?)null
@@ -116,7 +184,7 @@ public sealed class McpRoutesTests {
   public async Task RotatedRefreshTokenSurvivesFailedToolsList() {
     using var database = new TemporaryDatabase("urd-mcp-oauth-rotation");
     await using var peer = new McpPeer(oauth: true, rotateTokens: true);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await using var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: CreateTestProtector());
     await server.WaitForReadyAsync();
     JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
       url = peer.Endpoint.AbsoluteUri, authentication = "automatic", headerName = (string?)null, credential = (string?)null
@@ -142,14 +210,14 @@ public sealed class McpRoutesTests {
     peer.RejectAccessToken = true;
     peer.FailToolsList = true;
     JsonElement reconnect = await SendAsync(server.Client, HttpMethod.Post, $"/api/mcp-servers/{serverId}/reconnect", new { });
-    await WaitForReconnectAsync(server.Client, reconnect.GetProperty("id").GetGuid(), "failed");
+    await WaitForOutcomeAsync(server.Client, reconnect.GetProperty("id").GetGuid(), "failed");
     Assert.Equal(new[] { "refresh-0" }, peer.RefreshTokens.ToArray());
     Assert.Contains(peer.Requests, request => request.Method == "tools/list" && request.Authorization == "Bearer access-1");
 
     peer.FailToolsList = false;
     peer.RejectAccessToken = true;
     reconnect = await SendAsync(server.Client, HttpMethod.Post, $"/api/mcp-servers/{serverId}/reconnect", new { });
-    await WaitForReconnectAsync(server.Client, reconnect.GetProperty("id").GetGuid(), "connected");
+    await WaitForOutcomeAsync(server.Client, reconnect.GetProperty("id").GetGuid(), "connected");
     Assert.Equal(new[] { "refresh-0", "refresh-1" }, peer.RefreshTokens.ToArray());
   }
 
@@ -171,7 +239,7 @@ public sealed class McpRoutesTests {
           new Dictionary<string, object?> { ["query"] = "northern lights", ["background"] = true }));
     });
     await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database),
-        createClient: () => new PrepassTolerantChatClient(model));
+        createClient: () => new PrepassTolerantChatClient(model), mcpCredentialProtector: CreateTestProtector());
     await server.WaitForReadyAsync();
     Guid sessionId;
     using (HttpResponseMessage created = await RequestAsync(server.Client, HttpMethod.Post, "/api/sessions", JsonBody("{}"))) {
@@ -277,7 +345,7 @@ public sealed class McpRoutesTests {
     Assert.Single(peer.Requests, request => request.Method == "tools/call");
   }
 
-  private static async Task WaitForReconnectAsync(HttpClient client, Guid operationId, string expected) {
+  private static async Task<JsonElement> WaitForOutcomeAsync(HttpClient client, Guid operationId, string expected) {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
     while (true) {
       JsonElement operation = await SendAsync(client, HttpMethod.Get, $"/api/mcp-operations/{operationId}");
@@ -285,7 +353,7 @@ public sealed class McpRoutesTests {
       Assert.NotEqual("signIn", state);
       if (state is "connected" or "failed") {
         Assert.Equal(expected, state);
-        return;
+        return operation;
       }
       await Task.Delay(25, deadline.Token);
     }
@@ -295,7 +363,7 @@ public sealed class McpRoutesTests {
   public async Task ShutdownCancelsPendingOAuth() {
     using var database = new TemporaryDatabase("urd-mcp-oauth-shutdown");
     await using var peer = new McpPeer(oauth: true);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await using var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: CreateTestProtector());
     await server.WaitForReadyAsync();
     JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
       url = peer.Endpoint.AbsoluteUri, authentication = "automatic", headerName = (string?)null, credential = (string?)null
@@ -314,6 +382,10 @@ public sealed class McpRoutesTests {
     Assert.DoesNotContain("/token", peer.Paths);
   }
 
+  // Windows exercises DPAPI. Elsewhere only the authenticated lifecycle tests supply an in-memory key.
+  private static IDataProtector? CreateTestProtector() => OperatingSystem.IsWindows()
+      ? null : new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests));
+
   private static async Task ConnectedAsync(HttpClient client, Guid operationId) {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
     while (true) {
@@ -325,7 +397,8 @@ public sealed class McpRoutesTests {
     }
   }
 
-  private static async Task<JsonElement> SendAsync(HttpClient client, HttpMethod method, string path, object? body = null) {
+  private static async Task<JsonElement> SendAsync(HttpClient client, HttpMethod method, string path, object? body = null,
+      HttpStatusCode expected = HttpStatusCode.OK) {
     using var request = new HttpRequestMessage(method, path);
     request.Headers.Add("X-Urd-Client", "browser");
     if (body is not null) request.Content = JsonContent.Create(body);
@@ -333,7 +406,7 @@ public sealed class McpRoutesTests {
     string content = await response.Content.ReadAsStringAsync();
     Assert.DoesNotContain(Secret, content, StringComparison.Ordinal);
     Assert.DoesNotContain(Secret, response.Headers.ToString(), StringComparison.Ordinal);
-    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    Assert.Equal(expected, response.StatusCode);
     AssertPrivateResponse(response);
     using JsonDocument document = JsonDocument.Parse(content);
     return document.RootElement.Clone();

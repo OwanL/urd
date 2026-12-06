@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using ModelContextProtocol.Authentication;
 using Urd.Core.Harness.Mcp;
 using Urd.Core.Storage;

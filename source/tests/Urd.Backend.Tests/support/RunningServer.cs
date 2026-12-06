@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.AI;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
@@ -16,7 +17,7 @@ internal sealed class RunningServer : IAsyncDisposable {
 
   internal RunningServer(ServerOptions options, Action<Uri>? onReady = null,
       Func<IChatClient>? createClient = null, Func<UrdStore, Func<Uri>, ProviderManager>? createProviders = null,
-      CancellationToken cancellationToken = default) {
+      IDataProtector? mcpCredentialProtector = null, CancellationToken cancellationToken = default) {
     stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     Client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TestTimeout };
     Func<IChatClient>? clientFactory = createProviders is not null && createClient is null ? null :
@@ -25,7 +26,7 @@ internal sealed class RunningServer : IAsyncDisposable {
       LanHosting = lanHosting;
       onReady?.Invoke(origin);
       ready.TrySetResult(origin);
-    }, clientFactory, stopping.Token, createProviders);
+    }, clientFactory, stopping.Token, createProviders, mcpCredentialProtector: mcpCredentialProtector);
   }
 
   internal static ServerOptions OptionsFor(TemporaryDatabase database) => new(Path.GetDirectoryName(database.Path)!, 0);

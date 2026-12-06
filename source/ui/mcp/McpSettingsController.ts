@@ -1,5 +1,5 @@
 import { RequestError } from "../http/RequestError.ts";
-import { errorMessage } from "../http/ErrorMessages.ts";
+import { errorMessage, requestErrorDescription } from "../http/ErrorMessages.ts";
 import {
   connectRejection,
   connectRequest,
@@ -180,9 +180,11 @@ export class McpSettingsController {
       const token = ++this.pollToken;
       void this.poll(operationId, token);
     } catch (error) {
-      this.patch({
-        error: `Could not start connection: ${errorMessage(error, "Request failed.")}`,
-      });
+      const description =
+        error instanceof RequestError
+          ? requestErrorDescription(error)
+          : errorMessage(error, "Request failed.");
+      this.patch({ error: `Could not start connection: ${description}` });
     } finally {
       this.patch({ busy: false });
     }

@@ -115,6 +115,11 @@ void test(
     assert.equal(await managed.locator("img").count(), 0);
     const progress = managed.getByRole("progressbar", { name: "Loading image" });
     await progress.waitFor();
+    const [indicatorWidth, indicatorHeight] = await dimensions(progress);
+    assert.ok(Math.abs(indicatorWidth - indicatorHeight) < 1, "loading uses a circular spinner");
+    assert.equal(await progress.evaluate((element) => element.getAnimations().length), 1);
+    await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+    assert.equal(await progress.evaluate((element) => element.getAnimations().length), 0);
     assert.deepEqual(await dimensions(managed), [40, 20]);
     assert.deepEqual(requests, ["managed"], "offscreen images must not be fetched");
     releases.get("managed")!();

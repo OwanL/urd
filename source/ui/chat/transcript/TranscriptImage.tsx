@@ -213,7 +213,7 @@ export function TranscriptImage({
       ) : blocked ? (
         <span role="status">Scroll to load this image.</span>
       ) : visible && !url ? (
-        <span class="stored-user-image-progress" role="progressbar" aria-label="Loading image" />
+        <span class="stored-user-image-spinner" role="progressbar" aria-label="Loading image" />
       ) : null}
     </span>
   );

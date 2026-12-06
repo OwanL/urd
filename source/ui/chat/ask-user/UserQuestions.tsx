@@ -117,7 +117,8 @@ export function UserQuestions({
   async function answer(value: string) {
     if (!question || !connected || sendingGate.current || !value.trim() || value.length > 8000)
       return;
-    const focusedInPanel = panel.current?.contains(document.activeElement);
+    if (panel.current?.contains(document.activeElement))
+      panel.current.focus({ preventScroll: true });
     sendingGate.current = true;
     setSending(true);
     setAnswerError(null);
@@ -126,10 +127,15 @@ export function UserQuestions({
       if (receipt?.answer !== value) throw new Error("Invalid answer receipt.");
       revision.current++;
       drafts.delete(draftKey);
-      if (questions.length > 1 && focusedInPanel) {
-        const active = document.activeElement;
-        if (active === document.body || panel.current?.contains(active))
-          panel.current?.focus({ preventScroll: true });
+      if (panel.current?.contains(document.activeElement)) {
+        if (questions.length > 1) panel.current.focus({ preventScroll: true });
+        else {
+          const chat = panel.current.closest<HTMLElement>("[data-chat-session]");
+          if (chat && !chat.hidden)
+            chat
+              .querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')
+              ?.focus({ preventScroll: true });
+        }
       }
       setQuestions((current) => current.filter((item) => item.id !== question.id));
       setSelected(null);

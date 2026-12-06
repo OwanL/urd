@@ -44,21 +44,31 @@ export function EditableMessage({
   const button = useRef<HTMLButtonElement>(null);
   const height = useRef<number | undefined>(undefined);
   const pointer = useRef<{ x: number; y: number } | null>(null);
+  const focusFrom = useRef<Element | null | undefined>(undefined);
+  const returnFocus = useRef(false);
   const target = context?.draft?.target;
   const editing =
     target?.executionId === entry.executionId &&
     target.entryId === entry.entryId &&
     target.historyRevision === entry.historyRevision;
+  useLayoutEffect(() => {
+    if (editing || !returnFocus.current) return;
+    returnFocus.current = false;
+    if (document.activeElement === shell.current) button.current?.focus({ preventScroll: true });
+  }, [editing]);
   if (!context || entry.kind !== "user") return <>{children}</>;
   const begin = () => {
     if (!context.canEdit || context.draft) return;
     height.current = shell.current?.getBoundingClientRect().height;
+    shell.current?.focus({ preventScroll: true });
+    focusFrom.current = document.activeElement;
     void context.controller.open(context.sessionId, entry, text, images ?? []);
   };
   return (
     <div
       ref={shell}
       class="editable-message"
+      tabIndex={-1}
       style={editing && height.current ? { minHeight: `${height.current}px` } : undefined}
       onPointerDown={(event) => {
         pointer.current = { x: event.clientX, y: event.clientY };
@@ -83,9 +93,15 @@ export function EditableMessage({
         <InlineMessageEditor
           context={context}
           draft={context.draft}
+          takeFocus={() => {
+            const previous = focusFrom.current;
+            focusFrom.current = undefined;
+            return previous !== undefined && document.activeElement === previous;
+          }}
           onCancel={() => {
+            returnFocus.current = Boolean(shell.current?.contains(document.activeElement));
+            if (returnFocus.current) shell.current?.focus({ preventScroll: true });
             context.controller.cancel(context.sessionId);
-            requestAnimationFrame(() => button.current?.focus({ preventScroll: true }));
           }}
         />
       ) : (
@@ -110,10 +126,12 @@ export function InlineMessageEditor({
   context,
   draft,
   onCancel,
+  takeFocus,
 }: {
   context: MessageEditingContextValue;
   draft: MessageEditDraft;
   onCancel: () => void;
+  takeFocus?: () => boolean;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const editor = useRef<HTMLDivElement>(null);
@@ -138,9 +156,9 @@ export function InlineMessageEditor({
   );
   useLayoutEffect(() => {
     const element = editor.current;
-    if (!element?.closest<HTMLElement>("[data-chat-session]")?.hidden)
+    if (takeFocus?.() && !element?.closest<HTMLElement>("[data-chat-session]")?.hidden)
       element?.focus({ preventScroll: true });
-  }, []);
+  }, [takeFocus]);
   useLayoutEffect(() => {
     if (
       !editing ||
@@ -148,8 +166,7 @@ export function InlineMessageEditor({
       input.current.closest<HTMLElement>("[data-chat-session]")?.hidden
     )
       return;
-    if (document.activeElement !== editor.current && document.activeElement !== document.body)
-      return;
+    if (document.activeElement !== editor.current) return;
     input.current.focus({ preventScroll: true });
     input.current.setSelectionRange(input.current.value.length, input.current.value.length);
   }, [editing]);

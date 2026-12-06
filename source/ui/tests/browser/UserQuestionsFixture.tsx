@@ -86,9 +86,15 @@ const tall = history(26);
 const short = history(1);
 let questions: UserQuestion[] = [];
 let notice = 0;
+let releaseAnswer: (() => void) | null = null;
+let holdAnswer = false;
 const client = {
   getUserQuestions: async () => questions,
   answerUserQuestion: async (_session: string, id: string, answer: string) => {
+    if (holdAnswer)
+      await new Promise<void>((resolve) => {
+        releaseAnswer = resolve;
+      });
     questions = questions.filter((question) => question.id !== id);
     return { answer };
   },
@@ -122,12 +128,23 @@ function show(next: UserQuestion[], height: "tall" | "short" = "tall") {
         trayRef={questionTray}
       />
       <div id="composer">
-        <input aria-label="Composer" />
+        <textarea aria-label="Message" />
+        <button type="button">Other control</button>
       </div>
     </>,
     root,
   );
 }
+root.dataset.chatSession = "fixture";
 startMotionPreference();
 show([]);
-Object.assign(window, { showQuestions: show });
+Object.assign(window, {
+  showQuestions: show,
+  holdAnswer: () => {
+    holdAnswer = true;
+  },
+  releaseAnswer: () => {
+    holdAnswer = false;
+    releaseAnswer?.();
+  },
+});

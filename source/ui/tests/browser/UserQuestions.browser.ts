@@ -100,6 +100,42 @@ async function sample(page: Page, action: () => Promise<void>, duration = 650) {
   );
 }
 
+void test("answering the last question returns focus to the composer without stealing later focus", async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await openFixture(page);
+  await show(page, [short]);
+  await page.getByRole("button", { name: "Yes" }).click();
+  await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
+  assert.ok(
+    await page
+      .getByRole("textbox", { name: "Message" })
+      .evaluate((element) => element === document.activeElement),
+  );
+
+  await show(page, [short]);
+  await page.getByRole("button", { name: "Yes" }).waitFor();
+  await page.evaluate(() => (window as unknown as { holdAnswer: () => void }).holdAnswer());
+  await page.getByRole("button", { name: "Yes" }).click();
+  await page.getByRole("button", { name: "Other control" }).focus();
+  await page.evaluate(() => (window as unknown as { releaseAnswer: () => void }).releaseAnswer());
+  await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
+  assert.ok(
+    await page
+      .getByRole("button", { name: "Other control" })
+      .evaluate((element) => element === document.activeElement),
+  );
+
+  await show(page, [short]);
+  await page.getByRole("button", { name: "Yes" }).waitFor();
+  await page.evaluate(() => (window as unknown as { holdAnswer: () => void }).holdAnswer());
+  await page.getByRole("button", { name: "Yes" }).click();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.evaluate(() => (window as unknown as { releaseAnswer: () => void }).releaseAnswer());
+  await page.getByRole("region", { name: "Pending questions" }).waitFor({ state: "hidden" });
+  assert.ok(await page.evaluate(() => document.activeElement === document.body));
+});
+
 void test("the native transcript scrollbar reaches the composer beside pending questions", async (t) => {
   const page = await browser.newPage({
     viewport: { width: 760, height: 600 },

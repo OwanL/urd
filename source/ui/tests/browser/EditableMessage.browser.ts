@@ -53,6 +53,46 @@ void test("the edit action follows the prompt, not the empty transcript row", as
   assert.equal(await opacity(), "1", "the keyboard-focused action stays visible");
   await page.keyboard.press("Enter");
   await page.getByRole("textbox", { name: "Edit message" }).waitFor();
+  await page.getByRole("button", { name: "Toggle row" }).click();
+  await page.getByRole("textbox", { name: "Outside editor" }).focus();
+  await page.evaluate(() => document.querySelector<HTMLButtonElement>("button")!.click());
+  await page.getByRole("textbox", { name: "Edit message" }).waitFor();
+  assert.ok(
+    await page
+      .getByRole("textbox", { name: "Outside editor" })
+      .evaluate((element) => element === document.activeElement),
+    "remounting an existing draft must not steal focus",
+  );
+  await page.evaluate(() => {
+    [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Cancel")!
+      .click();
+    document.querySelector<HTMLInputElement>('input[aria-label="Outside editor"]')!.focus();
+  });
+  await page.waitForTimeout(100);
+  assert.ok(
+    await page
+      .getByRole("textbox", { name: "Outside editor" })
+      .evaluate((element) => element === document.activeElement),
+    "cancel must not steal focus from a later interaction",
+  );
+
+  await edit.focus();
+  await edit.press("Enter");
+  await page.getByRole("textbox", { name: "Edit message" }).waitFor();
+  await page.evaluate(() => {
+    document.querySelector<HTMLInputElement>('input[aria-label="Outside editor"]')!.focus();
+    [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Cancel")!
+      .click();
+    (document.activeElement as HTMLElement).blur();
+  });
+  await page.waitForTimeout(100);
+  assert.equal(
+    await page.evaluate(() => document.activeElement === document.body),
+    true,
+    "cancel must not steal focus after a later blur",
+  );
 
   const touch = await browser.newPage({ viewport: { width: 400, height: 400 }, hasTouch: true });
   await touch.goto(url);

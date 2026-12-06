@@ -32,7 +32,7 @@ public sealed class AuxiliaryConversationStorageTests {
       var streaming = store.PrepassDetails.Read(run.SessionId, run.HistoryRevision, Guid.Empty, "tools", 0, 0)!;
       Assert.Equal("committed outputprovisional", streaming.Output);
       Assert.True(streaming.ReasoningTruncated);
-      Assert.NotNull(store.Executions.RequestInterrupt(run, shuttingDown: false));
+      Assert.Contains(run.ExecutionId, store.Executions.RequestInterrupt(run));
       // Drop all process-local state before any drain, as if the host exited here.
     }
 

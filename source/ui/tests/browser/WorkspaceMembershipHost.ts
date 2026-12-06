@@ -251,7 +251,9 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     }
     if (path === "/api/providers" || path === "/api/providers/health")
       return sendJson(response, []);
-    const match = /^\/api\/sessions\/([^/]+)\/(close|snapshot|user-questions)$/.exec(path);
+    const match = /^\/api\/sessions\/([^/]+)\/(close|snapshot|user-questions|prompt-queue)$/.exec(
+      path,
+    );
     const id = match?.[1];
     const operation = match?.[2];
     if (id && sessions.has(id)) {
@@ -271,6 +273,8 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       }
       if (operation === "snapshot") return sendJson(response, sessionSnapshot(id));
       if (operation === "user-questions") return sendJson(response, []);
+      if (operation === "prompt-queue" && request.method === "GET")
+        return sendJson(response, { sessionId: id, held: false, entries: [] });
     }
     response.writeHead(404).end();
   }

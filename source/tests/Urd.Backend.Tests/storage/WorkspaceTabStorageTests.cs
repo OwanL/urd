@@ -55,6 +55,7 @@ public sealed class WorkspaceTabStorageTests {
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(session);
     database.RemoveMarkdownImageDimensions();
+    database.RemovePromptQueueSchema();
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
     database.Execute("""

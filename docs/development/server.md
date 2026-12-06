@@ -205,6 +205,10 @@ provider calls.
 | GET `/api/sessions/{sessionId}/user-images/{imageId}` | 200 stored raster bytes, or 404 if not found in that session |
 | POST `/api/sessions/{sessionId}/message-submissions` | `UserMessageSubmission` → 200 `UserMessageReceipt`, Accepted **or** Refused |
 | GET `/api/sessions/{sessionId}/message-submissions/{submissionId}` | 200 receipt or literal JSON `null`; 409 if an edit removed the input |
+| POST `/api/sessions/{sessionId}/prompt-queue` | `UserMessageSubmission` → 200 durable queue receipt; 409 if the ID was reused with different input |
+| GET `/api/sessions/{sessionId}/prompt-queue` | 200 `{sessionId, entries, held}`; each entry has its original `submission` |
+| GET `/api/sessions/{sessionId}/prompt-queue/{submissionId}` | 200 receipt with `queued`, `dispatched`, or `removed` status; 404 if unknown |
+| DELETE `/api/sessions/{sessionId}/prompt-queue[/{submissionId}]` | 204; removes all or one unclaimed prompt, without changing already claimed requests |
 | POST `/api/sessions/{sessionId}/message-edits` | `MessageEditSubmission` → 200 `MessageEditReceipt` after Stop/settlement and committed replacement |
 | GET `/api/sessions/{sessionId}/message-edits/{operationId}` | 200 committed edit receipt or literal JSON `null` |
 | POST `/api/sessions/{sessionId}/executions/{executionId}/stop` | `{expectedAction: "interrupt"}` or `{expectedAction: "endPaused"}` → 200 `StopReceipt` for Requested or Settled; 404 NotFound; 409 Unavailable or Stale |
@@ -548,12 +552,12 @@ $receipt # A durable admission decision, not a completed answer.
 
 Status events update tab status. The [transcript watch](#transcript-watch) supplies the active
 chat. Bounded reads remain available through `/content` for text.
-A distinct busy Send can receive an Accepted receipt for durable steering in the owned execution,
-up to eight nonterminal input deliveries. At the next safe request boundary, tool results
-precede separate user messages in admission order; pending steering also continues after a
-successful no-tool response. Already-claimed requests are unchanged. During manual compaction,
-Send instead queues input for the next conversation execution. The HTTP layer adds no busy
-policy or steering-specific routes and does not turn a durable refusal into an HTTP error.
+The chat prompt queue persists input separately from execution admission and is shared by all
+windows. A receipt is not a provider delivery receipt. The queue preserves arrival order and
+waits for execution capacity; a live run still accepts up to eight nonterminal input deliveries.
+Tool results precede steering at the next safe request boundary. Manual compaction delays dispatch
+and an explicit Stop holds it until Continue or End. The direct `message-submissions` route keeps
+its existing admission receipts for clients using immediate admission.
 History entries include tool names and execution status. Inspect arguments/results on demand
 at `/api/sessions/{sessionId}/tool-calls/{requestId}/{callId}` with explicit `returned` and
 `full` flags. With `full=false`, reads retain at most 65,536 UTF-16 code units per field
@@ -630,10 +634,10 @@ Normal reopen preserves saved history and does not replay work. Opening a store 
 lease before creating sessions: retain saved pauses, fail other unfinished runs, distinguish
 unstarted calls from uncertain effects, and preserve committed results. Missing results are never
 repaired by rerunning tools. Normal shutdown checkpoints active trees so they stay paused.
-The addressed Stop command interrupts an active unpaused tree and preserves its pending steering;
-on a paused tree it cancels durably and retires pending steering without rewriting Accepted
-receipts. Separate independent worker chats continue. A primary Send or Continue can resume the
-same paused execution once its interruption has drained. See [session design](../architecture/sessions.md#stop-recovery-and-shutdown).
+The addressed Stop command interrupts the owned tree, including provider-paused descendants,
+and preserves its unclaimed prompt queue. Separate independent worker chats continue. Once
+the checkpoint is saved, Continue resumes that execution; End cancels it and releases queued
+prompts into fresh work. See [session design](../architecture/sessions.md#stop-recovery-and-shutdown).
 Stop cannot undo effects or forcibly kill arbitrary in-process functions. Processes retained by
 completed shell calls survive Stop until chat/backend shutdown.
 

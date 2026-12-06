@@ -59,6 +59,9 @@ export function snapshot(overrides: Partial<SessionSnapshot> = {}): SessionSnaps
     title: null,
     pruning: null,
     pendingInputs: [],
+    ...(overrides.unsettledExecutionId && !overrides.stopRequested
+      ? { stopAction: overrides.pauses?.length ? "endPaused" : "interrupt" }
+      : {}),
     ...overrides,
   };
 }
@@ -119,6 +122,8 @@ export function commands(
     | "closeSession"
     | "submitMessage"
     | "getMessageReceipt"
+    | "enqueuePrompt"
+    | "getPromptQueueReceipt"
     | "continueSession"
     | "getContinuationReceipt"
     | "startCompaction"
@@ -183,6 +188,8 @@ export function emptyClient(
   | "closeSession"
   | "submitMessage"
   | "getMessageReceipt"
+  | "enqueuePrompt"
+  | "getPromptQueueReceipt"
   | "continueSession"
   | "getContinuationReceipt"
   | "startCompaction"
@@ -199,6 +206,10 @@ export function emptyClient(
     },
     submitMessage,
     getMessageReceipt: async () => null,
+    enqueuePrompt: async () => {
+      throw new Error("Unexpected queue submission");
+    },
+    getPromptQueueReceipt: async () => null,
     continueSession: async (_id, submission) => continuationReceipt(submission),
     getContinuationReceipt: async () => null,
     startCompaction: async () => {

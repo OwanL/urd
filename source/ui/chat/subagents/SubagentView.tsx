@@ -16,7 +16,7 @@ interface SubagentViewProps {
   path: readonly SubagentLink[];
   rootId: string;
   rootTitle: string;
-  onNavigate: (path: readonly SubagentLink[]) => void;
+  onNavigate: (path: readonly SubagentLink[], source?: "breadcrumb") => void;
   sync: TranscriptSync;
   active?: boolean;
   staging?: boolean;
@@ -104,7 +104,7 @@ export function SubagentView({
       aria-labelledby={`tab-${rootId}`}
     >
       <nav class="subagent-breadcrumb" aria-label="Conversation path">
-        <button type="button" onClick={() => onNavigate([])}>
+        <button type="button" onClick={() => onNavigate([], "breadcrumb")}>
           {rootTitle || rootId}
         </button>
         {path.map((item, index) => (
@@ -113,7 +113,10 @@ export function SubagentView({
             {index === path.length - 1 ? (
               <span aria-current="page">{current?.snapshot.title || item.title || item.id}</span>
             ) : (
-              <button type="button" onClick={() => onNavigate(path.slice(0, index + 1))}>
+              <button
+                type="button"
+                onClick={() => onNavigate(path.slice(0, index + 1), "breadcrumb")}
+              >
                 {item.title || item.id}
               </button>
             )}

@@ -87,11 +87,11 @@ public sealed class LiveTreeInterruptionTests {
   }
 
   [Fact]
-  public async Task TerminalStopOfProviderPausedTreeFencesHealthyBranchBeforeNestedAssignmentStarts() {
+  public async Task InterruptOfProviderPausedTreeFencesHealthyBranchBeforeNestedAssignmentStarts() {
     var nestedRegistered = new TaskCompletionSource<Guid>(TaskCreationOptions.RunContinuationsAsynchronously);
     var releaseStart = Signal();
     using var separateCancellation = new CancellationTokenSource();
-    // Hold parent-to-child cancellation until the test permits it. Terminal Stop must signal
+    // Hold parent-to-child cancellation until the test permits it. Interrupt must signal
     // the healthy descendant directly, not rely on the primary's tool wait to unwind first.
     var holdDelegation = new HoldDelegationTool(separateCancellation.Token);
     using var database = new TemporaryDatabase();
@@ -120,18 +120,39 @@ public sealed class LiveTreeInterruptionTests {
       var nested = Assert.IsType<SubagentSession>(await manager.Registry.FindOpenAsync(nestedId));
       var healthy = Assert.IsType<SubagentSession>(await manager.Registry.FindOpenAsync(nested.ParentSessionId));
       await WaitUntilAsync(async () => (await root.ReadSnapshotAsync()).Pauses is { Count: 1 });
-      Assert.Equal(PauseReason.Quota, Assert.Single((await root.ReadSnapshotAsync()).Pauses!).Reason);
+      SessionSnapshot providerPause = await root.ReadSnapshotAsync();
+      Assert.Equal(PauseReason.Quota, Assert.Single(providerPause.Pauses!).Reason);
+      Assert.Equal(StopAction.Interrupt, providerPause.StopAction);
       Assert.Null(store.Snapshots.ReadPersisted(nestedId).UnsettledExecutionId);
+      Assert.Equal(StopStatus.Stale, (await root.RequestStopAsync(run, StopAction.EndPaused)).Status);
+      Assert.Equal(providerPause.Pauses, (await root.ReadSnapshotAsync()).Pauses);
 
-      Assert.Equal(StopStatus.Requested, (await root.RequestStopAsync(run)).Status);
-      using (await healthy.LockAsync())
+      StopReceipt interrupt = await root.RequestStopAsync(run, StopAction.Interrupt);
+      Assert.Equal(StopStatus.Requested, interrupt.Status);
+      Assert.Equal(StopAction.Interrupt, interrupt.Action);
+      Assert.NotNull(interrupt.InterruptId);
+      using (await healthy.LockAsync()) {
         Assert.True(healthy.CurrentExecution!.IsStopping);
+        Assert.True(healthy.CurrentExecution.IsDrainingInterrupt);
+      }
+      Assert.Equal(StopStatus.Stale, (await root.RequestStopAsync(run, StopAction.EndPaused)).Status);
+      Assert.Equal(interrupt, await root.RequestStopAsync(run, StopAction.Interrupt));
+      Assert.Null((await root.ReadSnapshotAsync()).StopAction);
       releaseStart.TrySetResult();
-      SessionExecutionResult result = await root.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout);
-      Assert.Equal(ExecutionOutcome.Cancelled, result.Outcome);
-      Assert.Null((await root.ReadSnapshotAsync()).Pauses);
+      SessionSnapshot paused = await WaitForPauseAsync(root, run);
+      Assert.True(paused.CanContinue);
+      Assert.Equal(StopAction.EndPaused, paused.StopAction);
+      Assert.Equal(interrupt.InterruptId, paused.InterruptId);
+      Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 3), Assert.Single(paused.Pauses!));
+      Assert.All(StoredExecutions.Read(database), saved => Assert.Null(saved.Outcome));
       Assert.DoesNotContain(StoredExecutions.Read(database), saved => saved.SessionId == nestedId);
       Assert.False(await manager.IsSubagentLiveAsync(nestedId));
+
+      Assert.Equal(StopStatus.Stale, (await root.RequestStopAsync(run, StopAction.Interrupt)).Status);
+      StopReceipt end = await root.RequestStopAsync(run, StopAction.EndPaused);
+      Assert.Equal(new StopReceipt(run, StopStatus.Requested, Action: StopAction.EndPaused), end);
+      Assert.Equal(ExecutionOutcome.Cancelled, (await root.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+      Assert.Null((await root.ReadSnapshotAsync()).Pauses);
     } finally {
       releaseStart.TrySetResult();
       await separateCancellation.CancelAsync();

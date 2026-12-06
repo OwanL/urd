@@ -26,6 +26,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
 
     // Reconstruct schema 61 and force failure after the new table is created.
     database.RemoveMarkdownImageDimensions();
+    database.RemovePromptQueueSchema();
     database.RemoveUsageRollupSchema();
     database.Execute("""
       DROP TABLE transcript_fold_positions;
@@ -63,6 +64,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
       TranscriptWorkFixture.Append(store, session, 2).Settle(store);
     }
     database.RemoveMarkdownImageDimensions();
+    database.RemovePromptQueueSchema();
     database.RemoveUsageRollupSchema();
     database.Execute("""
       DROP TABLE transcript_fold_positions;
@@ -87,6 +89,7 @@ public sealed class TranscriptFoldPositionMigrationTests {
     }
 
     // Reconstruct a legacy suffix with a worker between ordinary calls.
+    database.RemovePromptQueueSchema();
     database.Execute("""
       DROP TABLE transcript_fold_positions;
       DELETE FROM transcript_folds;

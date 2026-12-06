@@ -81,9 +81,23 @@ void test("a subagent view shows its own session details without allowing messag
   assert.equal(await page.getByRole("button", { name: "Send", exact: true }).isDisabled(), true);
   await page.getByText("fixture-model", { exact: true }).waitFor({ timeout: 5_000 });
   await page.getByRole("button", { name: "Agent working time: 12s" }).waitFor({ timeout: 5_000 });
-  await page
-    .getByRole("button", { name: "Context window: 4k/128k", exact: true })
-    .waitFor({ timeout: 5_000 });
+  const initialContext = page.getByRole("button", { name: "Context window: 4k/128k", exact: true });
+  await initialContext.waitFor({ timeout: 5_000 });
+  await initialContext.focus();
+  await page.setViewportSize({ width: 180, height: 600 });
+  const more = page.getByRole("button", { name: "More options" });
+  await more.waitFor();
+  assert.equal(await more.evaluate((button) => button === document.activeElement), true);
+  await more.click();
+  const details = page.getByRole("dialog", { name: "Session details" });
+  await details.getByRole("button", { name: "Context window: 4k/128k", exact: true }).focus();
+  await page.setViewportSize({ width: 660, height: 600 });
+  await details.waitFor({ state: "detached" });
+  await initialContext.waitFor();
+  assert.equal(await initialContext.evaluate((button) => button === document.activeElement), true);
+  await input.evaluate(
+    () => document.activeElement instanceof HTMLElement && document.activeElement.blur(),
+  );
   const cost = page.getByRole("button", { name: "Session API-equivalent cost: $0.42" });
   await cost.waitFor({ timeout: 5_000 });
   assert.ok(usageRequests.length > 0 && usageRequests.every((id) => id === child));
@@ -106,12 +120,11 @@ void test("a subagent view shows its own session details without allowing messag
   await context.hover();
   await page.getByRole("tooltip").getByText("Last turn").waitFor({ timeout: 5_000 });
 
+  const parent = page.getByRole("button", { name: "Parent chat" });
+  await parent.focus();
   await page.setViewportSize({ width: 180, height: 600 });
-  await page.getByRole("button", { name: "More options" }).click();
-  const details = page.getByRole("dialog", { name: "Session details" });
-  await details
-    .getByRole("button", { name: "Context window: 8k/128k", exact: true })
-    .waitFor({ timeout: 5_000 });
+  await more.waitFor();
+  assert.equal(await parent.evaluate((button) => button === document.activeElement), true);
   await page.getByRole("button", { name: "Parent chat" }).click();
   assert.equal(await input.count(), 0);
   assert.ok(usageRequests.every((id) => id === child));

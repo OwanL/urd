@@ -21,6 +21,17 @@ internal static class SessionRoutes {
     routes.MapPut("/{sessionId}/preparation", (HttpContext http, Guid sessionId) => PrepareAsync(http, sessions, sessionId));
     routes.MapGet("/{sessionId}/preparation", (HttpContext http, Guid sessionId) => ReadPreparationAsync(http, sessions, sessionId));
     routes.MapPost("/{sessionId}/close", (HttpContext http, Guid sessionId) => CloseAsync(http, sessions, sessionId));
+    routes.MapGet("/{sessionId}/prompt-queue", (HttpContext http, Guid sessionId) =>
+        WithSessionAsync(http, sessions, sessionId, async session =>
+            Results.Ok(await session.ReadPromptQueueAsync(http.RequestAborted))));
+    routes.MapPost("/{sessionId}/prompt-queue", (HttpContext http, Guid sessionId) =>
+        QueuePromptAsync(http, sessions, sessionId));
+    routes.MapDelete("/{sessionId}/prompt-queue", (HttpContext http, Guid sessionId) =>
+        ClearPromptQueueAsync(http, sessions, sessionId, null));
+    routes.MapGet("/{sessionId}/prompt-queue/{submissionId}", (HttpContext http, Guid sessionId, Guid submissionId) =>
+        ReadPromptQueueReceiptAsync(http, sessions, sessionId, submissionId));
+    routes.MapDelete("/{sessionId}/prompt-queue/{submissionId}", (HttpContext http, Guid sessionId, Guid submissionId) =>
+        ClearPromptQueueAsync(http, sessions, sessionId, submissionId));
     routes.MapPost("/{sessionId}/message-submissions", (HttpContext http, Guid sessionId) =>
         SubmitAsync(http, sessions, sessionId));
     routes.MapGet("/{sessionId}/message-submissions/{submissionId}", (HttpContext http, Guid sessionId, Guid submissionId) =>
@@ -159,6 +170,37 @@ internal static class SessionRoutes {
       // Core retains the decision; a disconnected request never owns accepted work.
       UserMessageReceipt receipt = await session.SubmitUserMessageAsync(submission);
       return Results.Ok(receipt);
+    });
+  }
+
+  private static async Task<IResult> QueuePromptAsync(HttpContext http, SessionManager sessions, Guid sessionId) {
+    UserMessageSubmission? submission = await http.Request.ReadFromJsonAsync<UserMessageSubmission>(http.RequestAborted);
+    if (submission is null || submission.SubmissionId == Guid.Empty || submission.ExpectedHistoryRevision < 0
+        || submission.Text is null)
+      return Results.BadRequest();
+
+    return await WithSessionAsync(http, sessions, sessionId, async session =>
+        Results.Ok(await session.QueuePromptAsync(submission)));
+  }
+
+  private static Task<IResult> ReadPromptQueueReceiptAsync(
+      HttpContext http, SessionManager sessions, Guid sessionId, Guid submissionId) {
+    if (submissionId == Guid.Empty)
+      return Task.FromResult<IResult>(Results.BadRequest());
+
+    return WithSessionAsync(http, sessions, sessionId, async session => {
+      var receipt = await session.ReadPromptQueueReceiptAsync(submissionId, http.RequestAborted);
+      return receipt is null ? Results.NotFound() : Results.Ok(receipt);
+    });
+  }
+
+  private static async Task<IResult> ClearPromptQueueAsync(
+      HttpContext http, SessionManager sessions, Guid sessionId, Guid? submissionId) {
+    if (submissionId == Guid.Empty)
+      return Results.BadRequest();
+    return await WithSessionAsync(http, sessions, sessionId, async session => {
+      await session.ClearPromptQueueAsync(submissionId);
+      return Results.NoContent();
     });
   }
 

@@ -298,6 +298,24 @@ export class TranscriptSync {
     else this.deferred = target;
   }
 
+  seekTailForSend(session: string): void {
+    const watch = this.watch;
+    const view = this.read(session);
+    // A confirmed tail watch already receives this submission and its reply.
+    if (
+      watch?.request.session === session &&
+      watch.request.target.kind === "tail" &&
+      !watch.failed &&
+      !watch.rejectedLayout &&
+      view.current &&
+      view.sessionFacts === "confirmed" &&
+      view.ready?.window?.hasAfter === false &&
+      this.readingPosition(session).followsLatest
+    )
+      return;
+    this.seek(session, latest);
+  }
+
   loadAdjacent(
     session: string,
     displayed: TranscriptWindow,

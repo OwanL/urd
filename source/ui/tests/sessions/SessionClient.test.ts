@@ -104,6 +104,53 @@ void test("close posts the encoded session ID and requires 204", { timeout: 5_00
   }
 });
 
+void test("durable queue maps exact submissions, receipt checks and empty removals", async (t) => {
+  const submission = {
+    submissionId: "input/id",
+    text: "queued text",
+    imageIds: ["image/id"],
+    llmSelection: null,
+    expectedHistoryRevision: 4,
+  };
+  const queue = { sessionId: "session/id", held: true, entries: [{ submission }] };
+  const receipt = { sessionId: queue.sessionId, status: "queued", submission };
+  const server = await startHttpServer((request, response) => {
+    if (request.method === "DELETE" || request.url?.endsWith("/missing")) {
+      response.writeHead(request.method === "DELETE" ? 204 : 404).end();
+    } else {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(
+        JSON.stringify(
+          request.method === "GET" && request.url?.endsWith("/prompt-queue") ? queue : receipt,
+        ),
+      );
+    }
+  });
+  t.after(() => server.close());
+  const client = new SessionClient(server.origin);
+  assert.deepEqual(await client.getPromptQueue(queue.sessionId), queue);
+  assert.deepEqual(await client.enqueuePrompt(queue.sessionId, submission), receipt);
+  assert.deepEqual(
+    await client.getPromptQueueReceipt(queue.sessionId, submission.submissionId),
+    receipt,
+  );
+  assert.equal(await client.getPromptQueueReceipt(queue.sessionId, "missing"), null);
+  await client.removeQueuedPrompt(queue.sessionId, submission.submissionId);
+  await client.clearPromptQueue(queue.sessionId);
+  const base = "/api/sessions/session%2Fid/prompt-queue";
+  assert.deepEqual(
+    server.requests.map(({ method, url, body }) => [method, url, body]),
+    [
+      ["GET", base, ""],
+      ["POST", base, JSON.stringify(submission)],
+      ["GET", `${base}/input%2Fid`, ""],
+      ["GET", `${base}/missing`, ""],
+      ["DELETE", `${base}/input%2Fid`, ""],
+      ["DELETE", base, ""],
+    ],
+  );
+});
+
 void test("construction does no I/O", (t) => {
   const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response("null"));
   new SessionClient(new URL("https://server.example"));

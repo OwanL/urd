@@ -2,6 +2,7 @@ import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { MessageEditDraft } from "../sessions/inputs/MessageEdit.ts";
 import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
+import type { PromptQueueReceipt } from "../sessions/inputs/PromptQueue.ts";
 import type {
   ContinuationReceipt,
   ContinuationSubmission,
@@ -20,6 +21,8 @@ export interface ChatState {
   draftImagesVersion: number;
   selection: LlmSelection | null;
   pending: PendingSubmission | null;
+  pendingPrompt?: PendingSubmission | undefined;
+  promptQueueError?: string | undefined;
   pendingContinuation: PendingContinuation | null;
   messageEdit?: MessageEditDraft | undefined;
   knownExecutionId: string | null;
@@ -167,6 +170,97 @@ export function beginSubmission(
   };
 }
 
+export interface PromptDraft {
+  readonly text: string;
+  readonly draftVersion: number;
+  readonly draftImagesVersion: number;
+  readonly imageIds: readonly string[];
+}
+
+export function capturePromptDraft(
+  chat: ChatState,
+  uploading: readonly string[] = [],
+): PromptDraft {
+  return {
+    text: chat.draft,
+    draftVersion: chat.draftVersion,
+    draftImagesVersion: chat.draftImagesVersion,
+    imageIds: [...new Set([...chat.draftImages.map((image) => image.imageId), ...uploading])],
+  };
+}
+
+export function beginPromptEnqueue(
+  chat: ChatState,
+  original: UserMessageSubmission,
+  draft: PromptDraft,
+): ChatState {
+  if (!isSubmission(original)) throw new TypeError("Invalid original submission.");
+  return {
+    ...chat,
+    pendingPrompt: {
+      original: copySubmission(original),
+      draftVersion: draft.draftVersion,
+      draftImagesVersion: sameImageIds(
+        draft.imageIds,
+        chat.draftImages.map((image) => image.imageId),
+      )
+        ? chat.draftImagesVersion
+        : draft.draftImagesVersion,
+      status: "sending",
+    },
+    promptQueueError: undefined,
+  };
+}
+
+export function matchesSubmittedDraft(
+  pending: PendingSubmission | null | undefined,
+  draft: PromptDraft,
+): boolean {
+  return Boolean(
+    pending &&
+    pending.preserveDraft !== true &&
+    pending.draftVersion === draft.draftVersion &&
+    pending.original.text === draft.text &&
+    sameImageIds(pending.original.imageIds ?? [], draft.imageIds),
+  );
+}
+
+function sameImageIds(first: readonly string[], second: readonly string[]): boolean {
+  return first.length === second.length && first.every((id, index) => id === second[index]);
+}
+
+export function applyPromptQueueReceipt(
+  chat: ChatState,
+  sessionId: string,
+  receipt: unknown,
+): ChatState {
+  const pending = chat.pendingPrompt;
+  if (!pending || !matchesPromptQueueReceipt(sessionId, pending.original, receipt))
+    throw new TypeError("Receipt does not match the original queued prompt.");
+  return {
+    ...chat,
+    ...clearSubmittedDraft(chat, pending),
+    pendingPrompt: undefined,
+    promptQueueError: receipt.status === "removed" ? "The queued message was removed." : undefined,
+  };
+}
+
+function matchesPromptQueueReceipt(
+  sessionId: string,
+  original: UserMessageSubmission,
+  receipt: unknown,
+): receipt is PromptQueueReceipt {
+  return (
+    isRecord(receipt) &&
+    receipt.sessionId === sessionId &&
+    (receipt.status === "queued" ||
+      receipt.status === "dispatched" ||
+      receipt.status === "removed") &&
+    isSubmission(receipt.submission) &&
+    sameSubmission(original, receipt.submission)
+  );
+}
+
 export function beginContinuation(chat: ChatState, original: ContinuationSubmission): ChatState {
   if (!isContinuationSubmission(original)) throw new TypeError("Invalid original continuation.");
   return {
@@ -204,23 +298,25 @@ export function applyReceipt(chat: ChatState, sessionId: string, receipt: unknow
   const confirmed = matchMessageReceipt(sessionId, pending.original, receipt);
 
   const accepted = confirmed.acceptance === "accepted";
-  const clearDraft =
-    pending.preserveDraft !== true &&
-    accepted &&
-    pending.draftVersion === chat.draftVersion &&
-    chat.draft === pending.original.text;
   return {
     ...chat,
-    draft: clearDraft ? "" : chat.draft,
-    draftImages:
-      pending.preserveDraft !== true &&
-      accepted &&
-      pending.draftImagesVersion === chat.draftImagesVersion
-        ? []
-        : chat.draftImages,
+    ...(accepted && pending.preserveDraft !== true ? clearSubmittedDraft(chat, pending) : {}),
     pending: null,
     knownExecutionId: confirmed.executionId,
     error: messageRefusalError(confirmed),
+  };
+}
+
+function clearSubmittedDraft(
+  chat: ChatState,
+  pending: PendingSubmission,
+): Pick<ChatState, "draft" | "draftImages"> {
+  return {
+    draft:
+      pending.draftVersion === chat.draftVersion && chat.draft === pending.original.text
+        ? ""
+        : chat.draft,
+    draftImages: pending.draftImagesVersion === chat.draftImagesVersion ? [] : chat.draftImages,
   };
 }
 
@@ -481,14 +577,22 @@ export function isChat(value: unknown): value is ChatState {
     typeof value.title === "string" &&
     (value.titleProvenance === "placeholder" || value.titleProvenance === "generated") &&
     isNullableString(value.error) &&
-    (pending === null ||
-      (isRecord(pending) &&
-        isSubmission(pending.original) &&
-        isRevision(pending.draftVersion) &&
-        pending.draftVersion <= value.draftVersion &&
-        isRevision(pending.draftImagesVersion) &&
-        pending.draftImagesVersion <= value.draftImagesVersion &&
-        (pending.preserveDraft === undefined || typeof pending.preserveDraft === "boolean") &&
-        (pending.status === "sending" || pending.status === "uncertain")))
+    (value.promptQueueError === undefined || typeof value.promptQueueError === "string") &&
+    (value.pendingPrompt === undefined ||
+      isPendingSubmission(value.pendingPrompt, value.draftVersion, value.draftImagesVersion)) &&
+    (pending === null || isPendingSubmission(pending, value.draftVersion, value.draftImagesVersion))
+  );
+}
+
+function isPendingSubmission(value: unknown, draftVersion: number, imagesVersion: number): boolean {
+  return (
+    isRecord(value) &&
+    isSubmission(value.original) &&
+    isRevision(value.draftVersion) &&
+    value.draftVersion <= draftVersion &&
+    isRevision(value.draftImagesVersion) &&
+    value.draftImagesVersion <= imagesVersion &&
+    (value.preserveDraft === undefined || typeof value.preserveDraft === "boolean") &&
+    (value.status === "sending" || value.status === "uncertain")
   );
 }

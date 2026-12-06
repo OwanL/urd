@@ -41,6 +41,7 @@ interface ComposerProps {
   continuationAvailable: boolean;
   working: boolean;
   manualCompaction?: boolean;
+  queueDraft?: boolean;
   stopping: boolean;
   canStop: boolean;
   executionId?: string | null;
@@ -86,6 +87,7 @@ export function Composer({
   continuationAvailable,
   working,
   manualCompaction = false,
+  queueDraft = manualCompaction,
   stopping,
   canStop,
   executionId = null,
@@ -112,7 +114,11 @@ export function Composer({
     continuationAvailable,
     hasImages,
   );
-  const canSubmit = submission.action !== null && !stopping && !starting;
+  const canSubmit =
+    submission.action !== null &&
+    ((!stopping && !starting) || (queueDraft && submission.action === "send"));
+  const submissionLabel =
+    queueDraft && submission.label === "Send" ? "Queue message" : submission.label;
   let actionState: ComposerActionState = "idle";
   if (stopping) actionState = "stopping";
   else if (working) actionState = backgroundWork ? "background" : "working";
@@ -124,7 +130,7 @@ export function Composer({
         ? "stop"
         : null;
   const actionLabel = {
-    idle: submission.label,
+    idle: submissionLabel,
     starting: "Starting…",
     working: "Stop",
     background: "Stop",
@@ -232,12 +238,14 @@ export function Composer({
         }
         actions={
           <>
-            {manualCompaction && working && canSubmit && submission.action === "send" && (
+            {queueDraft && actionState !== "idle" && (hasImages || Boolean(text.trim())) && (
               <button
                 class="composer-queue"
                 type="button"
                 aria-label="Queue message"
+                aria-disabled={!canSubmit}
                 onClick={() => {
+                  if (!canSubmit) return;
                   focusInput();
                   submit();
                 }}
@@ -259,7 +267,7 @@ export function Composer({
                   "Saving model settings…"
                 ) : (
                   <>
-                    {submission.label} <kbd>Enter</kbd>
+                    {submissionLabel} <kbd>Enter</kbd>
                   </>
                 )
               }

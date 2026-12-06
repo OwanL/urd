@@ -30,6 +30,7 @@ import type {
 } from "./SessionSnapshot.ts";
 import type { UserQuestion } from "./inputs/UserQuestion.ts";
 import type { StopAction, StopReceipt } from "./inputs/Stop.ts";
+import type { PromptQueue, PromptQueueReceipt } from "./inputs/PromptQueue.ts";
 import type { UserMessageReceipt, UserMessageSubmission } from "./inputs/UserMessageSubmission.ts";
 import type { PendingUserMessagePresentation } from "./transcript/TranscriptProtocol.ts";
 
@@ -314,6 +315,56 @@ export class SessionClient {
     return result;
   }
 
+  getPromptQueue(sessionId: string, signal?: AbortSignal): Promise<PromptQueue> {
+    return requestJson(this.promptQueueUrl(sessionId), "GET", undefined, signal);
+  }
+
+  enqueuePrompt(sessionId: string, submission: UserMessageSubmission): Promise<PromptQueueReceipt> {
+    return requestJson(
+      this.promptQueueUrl(sessionId),
+      "POST",
+      submission,
+      AbortSignal.timeout(sendRequestTimeout),
+    );
+  }
+
+  async getPromptQueueReceipt(
+    sessionId: string,
+    submissionId: string,
+    signal?: AbortSignal,
+  ): Promise<PromptQueueReceipt | null> {
+    const deadline = AbortSignal.timeout(sendRequestTimeout);
+    try {
+      return await requestJson(
+        this.promptQueueUrl(sessionId, submissionId),
+        "GET",
+        undefined,
+        signal ? AbortSignal.any([signal, deadline]) : deadline,
+      );
+    } catch (cause) {
+      if (cause instanceof RequestError && cause.status === 404) return null;
+      throw cause;
+    }
+  }
+
+  removeQueuedPrompt(sessionId: string, submissionId: string): Promise<void> {
+    return requestEmpty(
+      this.promptQueueUrl(sessionId, submissionId),
+      "DELETE",
+      undefined,
+      AbortSignal.timeout(sendRequestTimeout),
+    );
+  }
+
+  clearPromptQueue(sessionId: string): Promise<void> {
+    return requestEmpty(
+      this.promptQueueUrl(sessionId),
+      "DELETE",
+      undefined,
+      AbortSignal.timeout(sendRequestTimeout),
+    );
+  }
+
   submitMessage(sessionId: string, submission: UserMessageSubmission): Promise<UserMessageReceipt> {
     // A missing acknowledgement does not establish whether the server accepted the Send.
     return requestJson(
@@ -454,6 +505,13 @@ export class SessionClient {
     url.searchParams.set("candidateOffset", String(query.candidateOffset));
     url.searchParams.set("resultOffset", String(query.resultOffset));
     return requestJson(url, "GET", undefined, signal);
+  }
+
+  private promptQueueUrl(sessionId: string, submissionId?: string): URL {
+    const queue = `/${encodeURIComponent(sessionId)}/prompt-queue`;
+    return this.url(
+      submissionId === undefined ? queue : `${queue}/${encodeURIComponent(submissionId)}`,
+    );
   }
 
   private url(path: string): URL {

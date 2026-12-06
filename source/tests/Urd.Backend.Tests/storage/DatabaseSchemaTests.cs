@@ -58,6 +58,24 @@ public sealed class DatabaseSchemaTests {
   }
 
   [Fact]
+  public void Schema67PromptQueueMigrationRollsBackAndRetries() {
+    using var database = new TemporaryDatabase();
+    using (UrdStore store = UrdStore.Open(database.Path))
+      store.Sessions.CreatePrimary(Guid.NewGuid());
+
+    database.Execute("DROP TABLE prompt_queue; CREATE VIEW prompt_queue_order AS SELECT 1; PRAGMA user_version = 67;");
+    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Equal(67L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed schema 68 migration retains the source version
+    Assert.Null(database.Scalar("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'prompt_queue';")); // raw-sql: table creation is rolled back with its index failure
+
+    database.Execute("DROP VIEW prompt_queue_order;");
+    using UrdStore upgraded = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances to schema 68
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'prompt_queue';")); // raw-sql: retry installs the queue table
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'prompt_queue_order';")); // raw-sql: retry installs the queue index
+  }
+
+  [Fact]
   public void Schema65MarkdownImageMigrationRollsBackAndPreservesImages() {
     using var database = new TemporaryDatabase();
     Guid session = Guid.NewGuid(), run = Guid.NewGuid();
@@ -74,6 +92,7 @@ public sealed class DatabaseSchemaTests {
       """); // raw-sql: fresh schema must accept a GIF before reconstructing the older schema
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM markdown_images WHERE image_key = 'fresh-gif';")); // raw-sql: confirm the fresh GIF was inserted
     database.Execute("""
+      DROP TABLE prompt_queue;
       DROP TABLE markdown_images;
       CREATE TABLE markdown_images (
           message_ordinal INTEGER NOT NULL REFERENCES execution_messages(ordinal) ON DELETE CASCADE,
@@ -128,6 +147,7 @@ public sealed class DatabaseSchemaTests {
       INSERT INTO markdown_images (message_ordinal, image_key, file_hash, media_type, byte_length)
       SELECT ordinal, 'legacy-key', 'legacy-hash', 'image/png', 123 FROM execution_messages LIMIT 1;
       ALTER TABLE markdown_images DROP COLUMN width;
+      DROP TABLE prompt_queue;
       PRAGMA user_version = 64;
       """); // raw-sql: retain height to fail the second migration step
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM markdown_images;")); // raw-sql: verify the legacy fixture contains an image
@@ -158,6 +178,7 @@ public sealed class DatabaseSchemaTests {
     // Schema 62 lacks the usage rollups and doesn't recognize the new reasoning values.
     database.RemoveMarkdownImageDimensions();
     database.RemoveUsageRollupSchema();
+    database.RemovePromptQueueSchema();
     database.Execute("PRAGMA user_version = 62;");
 
     using UrdStore reopened = UrdStore.Open(database.Path);
@@ -182,6 +203,7 @@ public sealed class DatabaseSchemaTests {
       database.RemoveMarkdownImageDimensions();
       database.RemoveUsageRollupSchema();
       database.RemoveFoldSchema();
+      database.RemovePromptQueueSchema();
       database.Execute("""
         DROP INDEX execution_messages_run_history_order;
         CREATE VIEW execution_messages_run_history_order AS SELECT 1;
@@ -214,6 +236,7 @@ public sealed class DatabaseSchemaTests {
     database.RemoveMarkdownImageDimensions();
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
+    database.RemovePromptQueueSchema();
     database.Execute("DROP INDEX execution_messages_run_history_order; PRAGMA user_version = 58;"); // raw-sql: retain the new column to obstruct the migration
 
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
@@ -316,7 +339,7 @@ public sealed class DatabaseSchemaTests {
     Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: opens the upgraded provider pause schema
     Assert.Equal(receipt, reopened.Continuations.ReadReceipt(session, resume.OperationId));
     Assert.Equal(new SessionPause(PauseReason.Quota, provider, "fixture", 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
-    Assert.NotNull(reopened.Executions.RequestInterrupt(identity, shuttingDown: true));
+    Assert.Contains(identity.ExecutionId, reopened.Executions.RequestInterrupt(identity));
     Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
   }
 
@@ -385,14 +408,14 @@ public sealed class DatabaseSchemaTests {
           new(Guid.NewGuid(), 0, "paused prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
       Assert.True(store.Prepass.WritePruningProgress(identity, Guid.Empty, new("tools", "running", 2, 2), null, null));
       Assert.True(store.Prepass.RecordPreview(identity, "pruning.tools", "retained output", "retained reasoning").Accepted);
-      Assert.NotNull(store.Executions.RequestInterrupt(identity, shuttingDown: false));
+      Assert.Contains(run, store.Executions.RequestInterrupt(identity));
       var resumed = store.Pauses.Admit(session, ownExecution: true, (transaction, _, _) => {
         var admission = store.Continuations.Start(transaction, session, 0, resume, accepting: true, pausedExecution: run);
         return (admission?.Receipt, admission?.New == true);
       });
       Assert.Equal(receipt, resumed.Receipt);
       Assert.True(resumed.Resumed);
-      Assert.NotNull(store.Executions.RequestInterrupt(identity, shuttingDown: false, interrupt));
+      Assert.Contains(run, store.Executions.RequestInterrupt(identity, interrupt));
     }
     RecreateLegacySchema(database, """
       CREATE VIEW auxiliary_preview_checkpoints AS SELECT 1;
@@ -1134,6 +1157,7 @@ public sealed class DatabaseSchemaTests {
   }
 
   private static void RemoveSchemaAdditionsAfter57(TemporaryDatabase database) {
+    database.RemovePromptQueueSchema();
     database.RemoveMarkdownImageDimensions();
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();

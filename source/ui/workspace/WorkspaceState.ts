@@ -79,6 +79,9 @@ export function decodeWorkspace(raw: string): WorkspaceState {
         {
           ...chat,
           pending: chat.pending === null ? null : { ...chat.pending, status: "uncertain" },
+          ...(chat.pendingPrompt && {
+            pendingPrompt: { ...chat.pendingPrompt, status: "uncertain" },
+          }),
           pendingContinuation:
             chat.pendingContinuation === null
               ? null

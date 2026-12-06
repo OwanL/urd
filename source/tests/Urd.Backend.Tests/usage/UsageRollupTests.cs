@@ -145,6 +145,7 @@ public sealed class UsageRollupTests {
     }
 
     database.RemoveMarkdownImageDimensions();
+    database.RemovePromptQueueSchema();
 
     database.RemoveUsageRollupSchema();
     Guid blocker = Guid.NewGuid();

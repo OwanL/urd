@@ -109,8 +109,8 @@ public sealed class RateLimitSessionExecutionTests {
     Guid run = Assert.IsType<Guid>(input.ExecutionId);
     await WaitUntilAsync(async () => (await fixture.Session.ReadSnapshotAsync()).CanContinue);
 
-    // A Stop sent by a window still showing the running request must not end this quota pause.
-    Assert.Equal(StopStatus.Stale, (await fixture.Session.RequestStopAsync(run, StopAction.Interrupt)).Status);
+    // Ending a saved pause must not cancel the same execution while it owns a provider wait.
+    Assert.Equal(StopStatus.Stale, (await fixture.Session.RequestStopAsync(run, StopAction.EndPaused)).Status);
     Assert.True((await fixture.Session.ReadSnapshotAsync()).CanContinue);
     var operation = new ContinuationSubmission(Guid.NewGuid(), 0, run, input.Submission.LlmSelection, ResumePaused: true);
     await Assert.ThrowsAsync<UserMessageConflictException>(() =>
@@ -131,6 +131,35 @@ public sealed class RateLimitSessionExecutionTests {
     Assert.Throws<UserMessageConflictException>(() => fixture.Store.Compactions.Start(fixture.Session.Id, compaction, accepting: true));
     Assert.Equal(receipt, await fixture.Session.ReadContinuationReceiptAsync(operation.OperationId));
     Assert.Equal(receipt, await fixture.Session.ContinueAsync(operation));
+  }
+
+  [Fact]
+  public async Task InterruptingALiveQuotaPauseAllowsExplicitContinueOfTheSameRun() {
+    using var success = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
+    using var transport = new HttpMessageInvoker(success, false);
+    int attempts = 0;
+    var handler = new ControlledProviderHandler((request, cancellation) => Interlocked.Increment(ref attempts) == 1
+        ? Task.FromResult(QuotaRejected(request)) : transport.SendAsync(request, cancellation));
+    await using var fixture = await Fixture.OpenAsync(handler, () => { }, new ManualProviderClock());
+    UserMessageReceipt input = await fixture.SubmitAsync("go");
+    Guid run = Assert.IsType<Guid>(input.ExecutionId);
+    await WaitUntilAsync(async () => (await fixture.Session.ReadSnapshotAsync()).Pauses is { Count: 1 });
+    Assert.Equal(StopAction.Interrupt, (await fixture.Session.ReadSnapshotAsync()).StopAction);
+    StopReceipt interrupt = await fixture.Session.RequestStopAsync(run, StopAction.Interrupt);
+    Assert.Equal(StopStatus.Requested, interrupt.Status);
+    SessionSnapshot paused = await WaitForPauseAsync(fixture.Session, run);
+    Assert.Equal(interrupt.InterruptId, paused.InterruptId);
+    Assert.Equal(StopAction.EndPaused, paused.StopAction);
+    Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1), Assert.Single(paused.Pauses!));
+    Assert.Equal(1, Volatile.Read(ref attempts));
+
+    var continuation = new ContinuationSubmission(Guid.NewGuid(), paused.HistoryRevision, run,
+        input.Submission.LlmSelection, ResumePaused: true);
+    Assert.Equal(run, Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(continuation)).ExecutionId);
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+    Assert.Equal(2, Volatile.Read(ref attempts));
+    Assert.Null((await fixture.Session.ReadSnapshotAsync()).StopAction);
   }
 
   [Theory]

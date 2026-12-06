@@ -55,6 +55,55 @@ public sealed class SessionRoutesTests {
   }
 
   [Fact]
+  public async Task PromptQueueReceiptsAndRemovalAreSharedWhileInterrupted() {
+    using var database = new TemporaryDatabase();
+    Guid session, run = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+      store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "initial", TestLlmSelection.Default), true, run);
+      store.Executions.RequestInterrupt(new(session, run, 0));
+    }
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
+    await server.WaitForReadyAsync();
+    string path = $"/api/sessions/{session}/prompt-queue";
+    var first = new UserMessageSubmission(Guid.NewGuid(), 0, "first", TestLlmSelection.Default);
+    var second = first with { SubmissionId = Guid.NewGuid(), Text = "second" };
+    foreach (UserMessageSubmission submission in new[] { first, second, first }) {
+      using HttpResponseMessage posted = await RequestAsync(server.Client, HttpMethod.Post, path,
+          JsonContent.Create(submission, options: json));
+      Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
+      AssertPrivateResponse(posted);
+      Assert.Equal(new PromptQueueReceipt(session, submission, PromptQueueStatus.Queued),
+          await posted.Content.ReadFromJsonAsync<PromptQueueReceipt>(json));
+    }
+    await AssertQueueAsync(first, second);
+
+    using HttpResponseMessage conflict = await RequestAsync(server.Client, HttpMethod.Post, path,
+        JsonContent.Create(first with { Text = "different" }, options: json));
+    Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+    using HttpResponseMessage removed = await RequestAsync(server.Client, HttpMethod.Delete, $"{path}/{first.SubmissionId}");
+    Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+    using HttpResponseMessage receipt = await RequestAsync(server.Client, HttpMethod.Get, $"{path}/{first.SubmissionId}");
+    Assert.Equal(new PromptQueueReceipt(session, first, PromptQueueStatus.Removed),
+        await receipt.Content.ReadFromJsonAsync<PromptQueueReceipt>(json));
+    await AssertQueueAsync(second);
+
+    using HttpResponseMessage cleared = await RequestAsync(server.Client, HttpMethod.Delete, path);
+    Assert.Equal(HttpStatusCode.NoContent, cleared.StatusCode);
+    await AssertQueueAsync();
+
+    async Task AssertQueueAsync(params UserMessageSubmission[] expected) {
+      using HttpResponseMessage read = await RequestAsync(server.Client, HttpMethod.Get, path);
+      Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+      AssertPrivateResponse(read);
+      var queue = Assert.IsType<PromptQueueView>(await read.Content.ReadFromJsonAsync<PromptQueueView>(json));
+      Assert.Equal(session, queue.SessionId);
+      Assert.True(queue.Held);
+      Assert.Equal(expected, queue.Entries.Select(entry => entry.Submission));
+    }
+  }
+
+  [Fact]
   public async Task WorkingTimeSnapshotUsesCamelCaseCategories() {
     using var database = new TemporaryDatabase();
     Guid session, run = Guid.NewGuid();

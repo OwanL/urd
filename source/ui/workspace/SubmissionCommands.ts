@@ -148,7 +148,7 @@ export class SubmissionCommands {
       latest.pending ||
       latest.pendingContinuation ||
       latest.messageEdit ||
-      latest.draftImages.length > 0 ||
+      (!pausedId && latest.draftImages.length > 0) ||
       (latest.knownExecutionId && latest.knownExecutionId !== pausedId) ||
       this.coordinator.isStopping(id) ||
       this.coordinator.hasPendingInputRemoval(id) ||

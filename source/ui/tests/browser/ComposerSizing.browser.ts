@@ -164,6 +164,12 @@ for (const reduced of [false, true]) {
           f.edge < Math.max(before.edge, final.edge) - 0.5,
       );
       assert.equal(inBetween, !reduced, `${key}: unexpected resize motion`);
+      const direction = Math.sign(final.edge - before.edge);
+      const edges = [before.edge, ...frames.map((frame) => frame.edge)];
+      assert.ok(
+        edges.slice(1).every((edge, index) => direction * (edge - edges[index]!) >= -1),
+        `${key}: composer reversed direction: ${edges.join(", ")}`,
+      );
     }
   });
 }

@@ -1,5 +1,6 @@
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { SessionExecutionResult } from "./SessionExecutionResult.ts";
+import type { StopAction } from "./inputs/Stop.ts";
 import type { PendingResponse } from "./transcript/Prepass.ts";
 
 // Bounded committed session facts combined with current admission and Stop state.
@@ -7,6 +8,7 @@ export interface PendingInputPreview {
   readonly submissionId: string;
   readonly preview: string;
   readonly isClaimed: boolean;
+  readonly isDurable?: boolean;
   // Missing capability fields in older fixtures are treated as non-removable.
   readonly canRemove?: boolean;
 }
@@ -105,6 +107,7 @@ export interface SessionSnapshot {
   readonly rateLimitRetryAt?: string | null;
   readonly pauses?: readonly SessionPause[] | null;
   readonly stopRequested: boolean;
+  readonly stopAction?: StopAction | null;
   readonly interruptId?: string | null;
   readonly lastSettlement: SessionExecutionResult | null;
   readonly latestLlmSelection: LlmSelection | null;

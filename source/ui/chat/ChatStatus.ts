@@ -2,7 +2,15 @@ import type { LlmSelection } from "../providers/LlmSelection.ts";
 import { sameContextModel } from "../providers/LlmSelection.ts";
 import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import { submissionTextError } from "../sessions/inputs/UserMessageSubmission.ts";
-import { messageSelection, usesSavedMessageSelection, type ChatState } from "./ChatState.ts";
+import {
+  capturePromptDraft,
+  matchesSubmittedDraft,
+  messageSelection,
+  usesSavedMessageSelection,
+  type ChatState,
+  type PromptDraft,
+} from "./ChatState.ts";
+import { maxUserImages } from "./user-images/ImagePaste.ts";
 import type { ChatStopState } from "./ChatCommands.ts";
 
 export type ChatExecutionStatus =
@@ -33,6 +41,29 @@ export interface ChatStatus {
   canResendNotSent: boolean;
   executionStatus: ChatExecutionStatus;
   pendingStatus: "sending" | "uncertain" | null;
+}
+
+export function canEnqueuePrompt(
+  chat: ChatState,
+  snapshot: SessionSnapshot,
+  selection: LlmSelection | null,
+  draft: PromptDraft = capturePromptDraft(chat),
+  waitForReceipt = false,
+): boolean {
+  return Boolean(
+    !snapshot.requiresRecovery &&
+    (!chat.pendingPrompt ||
+      (waitForReceipt &&
+        chat.pendingPrompt.status === "sending" &&
+        !matchesSubmittedDraft(chat.pendingPrompt, draft))) &&
+    !chat.messageEdit &&
+    !matchesSubmittedDraft(chat.pending, draft) &&
+    selection &&
+    (draft.text.trim() || draft.imageIds.length > 0) &&
+    draft.imageIds.length <= maxUserImages &&
+    (!draft.imageIds.length || selection.supportsImages !== false) &&
+    !submissionTextError(draft.text),
+  );
 }
 
 export function deriveChatStatus(

@@ -158,6 +158,7 @@ public sealed class TranscriptFoldStorageTests {
       version = store.Positions.Summary(session, 0).PositionVersion;
     }
     database.RemoveMarkdownImageDimensions();
+    database.RemovePromptQueueSchema();
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
     database.Execute("""

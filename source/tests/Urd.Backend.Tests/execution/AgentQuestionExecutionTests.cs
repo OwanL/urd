@@ -399,7 +399,12 @@ public sealed class AgentQuestionExecutionTests {
     await using SessionManager restarted = fixture.CreateManager();
     PrimarySession recipient = await restarted.GetPrimaryAsync(fixture.Recipient.Id);
     fixture.Respond(Probe("after restart"), Complete);
-    Guid execution = await QuestionFixture.StartAsync(recipient, "new run");
+    SessionSnapshot saved = await recipient.ReadSnapshotAsync();
+    Guid execution = Assert.IsType<Guid>(saved.UnsettledExecutionId);
+    LlmSelection selected = Assert.IsType<LlmSelection>(saved.LatestLlmSelection);
+    await recipient.QueuePromptAsync(new(Guid.NewGuid(), saved.HistoryRevision, "new steering after restart", selected));
+    Assert.Equal(execution, (await recipient.ContinueAsync(new(Guid.NewGuid(), saved.HistoryRevision, execution,
+        selected, ResumePaused: true)))?.ExecutionId);
     CapturedCall call = await fixture.NextCallAsync();
     AssertNoQuestionOffer(fixture.ConversationRequests[^1]);
     Assert.False(((IAgentQuestions)restarted).AnswerAgent(call.Context, "stale answer"));

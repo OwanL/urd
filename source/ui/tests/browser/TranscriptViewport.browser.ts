@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { chromium, type Page, type Request } from "playwright";
-import type { UserMessageReceipt } from "../../sessions/inputs/UserMessageSubmission.ts";
+import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type {
   TranscriptTarget,
   TranscriptWatch,
@@ -16,7 +16,12 @@ import {
   recordTranscriptFrames,
   visibleTranscriptText,
 } from "./TranscriptFrames.ts";
-import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
+import {
+  promptQueuePath,
+  startTranscriptHost,
+  submitComposerPrompt,
+  waitForRun,
+} from "./TranscriptHost.ts";
 
 // Run explicitly with a Release Server containing the built production UI.
 const options = { timeout: 120_000 };
@@ -95,7 +100,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function sendFromComposer(page: Page, id: string, text: string) {
+async function sendFromComposer(page: Page, client: SessionClient, id: string, text: string) {
   const message = page.getByRole("textbox", { name: "Message" });
   await message.fill(text);
   const send = page.getByRole("button", { name: "Send", exact: true });
@@ -103,19 +108,7 @@ async function sendFromComposer(page: Page, id: string, text: string) {
     const button = document.querySelector('button[aria-label="Send"]');
     return button && !button.matches(':disabled, [aria-disabled="true"]');
   });
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        new URL(response.url()).pathname === `/api/sessions/${id}/message-submissions`,
-    ),
-    send.click(),
-  ]);
-  assert.equal(response.ok(), true, `Send returned HTTP ${response.status()}`);
-  const receipt = (await response.json()) as UserMessageReceipt;
-  assert.equal(receipt.acceptance, "accepted");
-  assert.ok(receipt.executionId);
-  return receipt.executionId;
+  return submitComposerPrompt(page, client, id, () => send.click());
 }
 
 void test(
@@ -258,6 +251,7 @@ function workspaceReading() {
     const endDetached = await recordTranscriptFrames(page);
     const remoteRun = await sendFromComposer(
       observer,
+      host.client,
       id,
       "Send while the other client is reading history",
     );
@@ -285,7 +279,12 @@ function workspaceReading() {
     const endJump = await recordTranscriptFrames(page);
     const newReply = "The second client moved the latest message";
     host.model.enqueue({ text: newReply });
-    const newerRun = await sendFromComposer(observer, id, "Advance beyond the held Jump result");
+    const newerRun = await sendFromComposer(
+      observer,
+      host.client,
+      id,
+      "Advance beyond the held Jump result",
+    );
     await visibleTranscriptText(observer, newReply);
     await waitForRun(host.client, id, newerRun);
     const { heldVersion, parts } = await page.evaluate(() => {
@@ -320,15 +319,12 @@ function workspaceReading() {
     host.model.enqueue({ text: localReply });
     const submitHeld = deferred();
     const releaseSubmit = deferred();
-    await page.route(
-      `**/api/sessions/${id}/message-submissions`,
-      async (route) => {
-        submitHeld.resolve();
-        await releaseSubmit.promise;
-        await route.continue();
-      },
-      { times: 1 },
-    );
+    await page.route(`**${promptQueuePath(id)}`, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      submitHeld.resolve();
+      await releaseSubmit.promise;
+      await route.continue();
+    });
     await page.evaluate(() => {
       // The button becomes Send when the helper fills the composer.
       function recordNextFrame(event: MouseEvent) {
@@ -347,7 +343,7 @@ function workspaceReading() {
       document.addEventListener("click", recordNextFrame, true);
     });
     const tailWatch = waitForWatch(page, id, "tail");
-    const sending = sendFromComposer(page, id, localInput);
+    const sending = sendFromComposer(page, host.client, id, localInput);
     try {
       await Promise.race([
         submitHeld.promise,
@@ -377,7 +373,7 @@ function workspaceReading() {
     assert.equal(await jump(page).isVisible(), false, "viewport resize must not detach follow");
     const resizeReply = "Following survives a programmatic viewport resize";
     host.model.enqueue({ text: resizeReply });
-    await sendFromComposer(observer, id, "Send after another client's layout changes");
+    await sendFromComposer(observer, host.client, id, "Send after another client's layout changes");
     await visibleTranscriptText(page, resizeReply);
     await jump(page).waitFor({ state: "hidden" });
     assert.deepEqual(pageErrors, []);
@@ -1003,17 +999,14 @@ void test(
       if (request.method() !== "POST") return;
       const path = new URL(request.url()).pathname;
       if (watchPath.test(path)) watches.push(request.postDataJSON());
-      if (path.endsWith("/message-submissions")) submissions.push(path);
+      if (path.endsWith("/prompt-queue")) submissions.push(path);
     });
-    await page.route(
-      `**/api/sessions/${displayed}/message-submissions`,
-      async (route) => {
-        submitHeld.resolve();
-        await releaseSubmit.promise;
-        await route.continue();
-      },
-      { times: 1 },
-    );
+    await page.route(`**${promptQueuePath(displayed)}`, async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      submitHeld.resolve();
+      await releaseSubmit.promise;
+      await route.continue();
+    });
     await page.evaluate(() => {
       document.addEventListener(
         "click",
@@ -1053,7 +1046,7 @@ void test(
         const body = request.postDataJSON();
         return body?.session === displayed && body?.target?.kind === "tail";
       });
-      const sending = sendFromComposer(page, displayed, localInput);
+      const sending = sendFromComposer(page, host.client, displayed, localInput);
       try {
         await Promise.race([
           submitHeld.promise,
@@ -1072,7 +1065,7 @@ void test(
       await visibleTranscriptText(page, localReply);
       await jump(page).waitFor({ state: "hidden" });
       await waitForRun(host.client, displayed, run);
-      assert.deepEqual(submissions, [`/api/sessions/${displayed}/message-submissions`]);
+      assert.deepEqual(submissions, [promptQueuePath(displayed)]);
       // The actual destination snapshot is delivered after the new view, not cancelled en route.
       const stopRecording = await recordTranscriptFrames(page);
       const parts = await page.evaluate(() => {

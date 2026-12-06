@@ -4,8 +4,10 @@ import type {
 } from "../providers/subagents/SubagentProviderSelection.ts";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { ContinuationReceipt } from "../sessions/inputs/Continuation.ts";
+import type { PromptQueueReceipt } from "../sessions/inputs/PromptQueue.ts";
 import type { UserMessageReceipt } from "../sessions/inputs/UserMessageSubmission.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
+import type { PromptDraft } from "./ChatState.ts";
 
 // Status of a stop request shown by the chat.
 export interface ChatStopState {
@@ -118,6 +120,15 @@ export interface ChatCommands {
     defaultSelection: LlmSelection | null,
     onJournaled?: (submissionId: string) => void,
   ): Promise<UserMessageReceipt | null>;
+  enqueuePrompt(
+    id: string,
+    snapshot: SessionSnapshot,
+    selection: LlmSelection,
+    onJournaled?: (submissionId: string) => void,
+    draft?: PromptDraft,
+  ): Promise<PromptQueueReceipt | null>;
+  checkPromptQueueReceipt(id: string): Promise<PromptQueueReceipt | null>;
+  retryEnqueuePrompt(id: string): Promise<PromptQueueReceipt | null>;
   continueSession(
     id: string,
     snapshot: SessionSnapshot,

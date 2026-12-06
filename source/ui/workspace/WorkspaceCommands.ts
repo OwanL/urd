@@ -5,6 +5,7 @@ import {
 } from "./PendingInputRemovalCommands.ts";
 export { pendingInputRemovalKey } from "./PendingInputRemovalCommands.ts";
 import { SubmissionCommands } from "./SubmissionCommands.ts";
+import { PromptQueueCommands, type PromptQueueClient } from "./PromptQueueCommands.ts";
 import { RequestError } from "../http/RequestError.ts";
 import { errorMessage, requestErrorDescription } from "../http/ErrorMessages.ts";
 import { compactionBlocksSend } from "../chat/ChatCommands.ts";
@@ -14,7 +15,7 @@ import type {
   PendingInputRemovalState,
 } from "../chat/ChatCommands.ts";
 import type { MessageEditingAccess } from "../chat/message-editing/MessageEditingAccess.ts";
-import type { ChatState } from "../chat/ChatState.ts";
+import type { ChatState, PromptDraft } from "../chat/ChatState.ts";
 export type { PendingInputRemovalState } from "../chat/ChatCommands.ts";
 import type {
   SubagentProviderConnectionIds,
@@ -94,11 +95,13 @@ type WorkspaceCommandClient = Pick<
   | "getCompactionOperation"
   | "removePendingInput"
   | "stopExecution"
->;
+> &
+  PromptQueueClient;
 
 // Coordinates durable workspace commands without retrying uncertain dispatches.
 export class WorkspaceCommands {
   private readonly submissions: SubmissionCommands;
+  private readonly promptQueue: PromptQueueCommands;
   private readonly compactions: CompactionCommands;
   private readonly removals: PendingInputRemovalCommands;
   private readonly client: WorkspaceCommandClient;
@@ -137,6 +140,7 @@ export class WorkspaceCommands {
       set: (id, state) => this.setCompaction(id, state),
       refreshSnapshot,
     });
+    this.promptQueue = new PromptQueueCommands(client, access, refreshSnapshot);
     this.submissions = new SubmissionCommands(client, access, {
       executionSettingsSaving: (id) => this.executionSettingsSaving(id),
       isCompacting: (id) => this.isCompacting(id),
@@ -236,6 +240,7 @@ export class WorkspaceCommands {
       chat &&
       this.access.canPersist() &&
       !chat.pending &&
+      !chat.pendingPrompt &&
       !chat.pendingContinuation &&
       !chat.messageEdit &&
       (drainedFault || (!chat.knownExecutionId && !this.state.stopping[id])) &&
@@ -315,6 +320,28 @@ export class WorkspaceCommands {
     if (this.state.closing.has(id)) return Promise.resolve(null);
     return this.submissions.send(id, snapshot, active, canSend, defaultSelection, onJournaled);
   }
+  enqueuePrompt(
+    id: string,
+    snapshot: SessionSnapshot,
+    selection: LlmSelection,
+    onJournaled?: (submissionId: string) => void,
+    draft?: PromptDraft,
+  ) {
+    if (this.state.closing.has(id) || this.executionSettingsSaving(id))
+      return Promise.resolve(null);
+    return this.promptQueue.enqueue(id, snapshot, selection, onJournaled, draft);
+  }
+
+  checkPromptQueueReceipt(id: string) {
+    return this.promptQueue.reconcile(id, "check");
+  }
+
+  retryEnqueuePrompt(id: string) {
+    if (this.state.closing.has(id) || this.executionSettingsSaving(id))
+      return Promise.resolve(null);
+    return this.promptQueue.reconcile(id, "retry");
+  }
+
   continueSession(
     id: string,
     snapshot: SessionSnapshot,
@@ -417,11 +444,11 @@ export class WorkspaceCommands {
 
   async stop(id: string, snapshot: SessionSnapshot, stopId: string | undefined): Promise<void> {
     const executionId = snapshot.unsettledExecutionId;
-    if (!id || !executionId || stopId || this.state.closing.has(id)) return;
+    const expectedAction = snapshot.stopAction;
+    if (!id || !executionId || !expectedAction || stopId || this.state.closing.has(id)) return;
     const requestKey = `${id}/${executionId}`;
     if (this.stoppingRequests.has(requestKey)) return;
     this.stoppingRequests.add(requestKey);
-    const expectedAction = snapshot.pauses?.length ? "endPaused" : "interrupt";
     const pending = { executionId, pending: true, observeAfter: nextSnapshotOrder(), error: null };
     this.setStopping(id, pending);
     try {
@@ -527,10 +554,12 @@ export class WorkspaceCommands {
       if (document.hidden) {
         for (const controller of reads.values()) controller.abort();
         for (const controller of continuationReads.values()) controller.abort();
+        this.promptQueue.abortReads();
         return;
       }
       for (const [id, chat] of Object.entries(this.access.read().chats)) {
         if (chat.pending?.status === "uncertain") void this.checkReceipt(id);
+        if (chat.pendingPrompt?.status === "uncertain") void this.checkPromptQueueReceipt(id);
         if (chat.pendingContinuation?.status === "uncertain")
           void this.checkContinuationReceipt(id);
       }
@@ -543,6 +572,7 @@ export class WorkspaceCommands {
       for (const controller of continuationReads.values()) controller.abort();
       window.removeEventListener("focus", checkPending);
       document.removeEventListener("visibilitychange", checkPending);
+      this.promptQueue.abortReads();
     };
   }
 

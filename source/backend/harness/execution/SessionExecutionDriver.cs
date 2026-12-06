@@ -90,12 +90,16 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
         return;
       }
       ClaimedLlmRequest? claim;
-      using (await sessionLock.AcquireAsync())
+      bool initialPromptRemoved;
+      using (await sessionLock.AcquireAsync()) {
         claim = IsStopping ? null : firstRequest ?? ClaimInitialRequest(recovering);
+        initialPromptRemoved = claim is null && !IsStopping && !recovering
+            && store.PromptQueue.InitialPromptRemoved(Identity.SessionId, ExecutionId);
+      }
       if (claim is null) {
-        if (!IsStopping && !recovering)
+        if (!IsStopping && !recovering && !initialPromptRemoved)
           throw new InvalidOperationException("The execution has no initial request and was not stopped.");
-        claim = await AdvanceAsync(IsStopping ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed);
+        claim = await AdvanceAsync(IsStopping || initialPromptRemoved ? ExecutionOutcome.Cancelled : ExecutionOutcome.Completed);
       }
 
       while (claim is not null) {
@@ -254,6 +258,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
 
   // Caller holds the session lock. Admission cannot slip between recheck and settlement.
   private ClaimedLlmRequest? ClaimContinuation() {
+    session.AdmitPromptsBeforeClaim();
     ClaimedLlmRequest? next = execution.IsManualCompaction ? null
         : session.Questions.ClaimNextRequest(Identity, execution.HasPendingTools);
     if (next is not null) {

@@ -50,7 +50,7 @@ public sealed class ExecutionStorageTests {
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
     store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, run);
-    Assert.NotNull(store.Executions.RequestInterrupt(identity, shuttingDown: false));
+    Assert.Contains(run, store.Executions.RequestInterrupt(identity));
     var checkpoint = new WorkingTimeCheckpoint(90, [new(SessionWorkingTimeCategory.Tools, "read", false, 90)]);
     if (interruptedBeforeCheckpoint) {
       store.RecoverInterruptedExecutions();

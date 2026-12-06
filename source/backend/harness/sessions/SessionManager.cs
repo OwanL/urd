@@ -185,6 +185,17 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     }, cancellation);
   }
 
+  // Called once after host recovery. Only known-undispatched prompts are eligible; a saved
+  // interruption remains held until an explicit Continue or End.
+  internal async Task OpenPromptQueuesAsync(CancellationToken cancellation) {
+    foreach (Guid id in store.PromptQueue.ReadWaitingSessions()) {
+      cancellation.ThrowIfCancellationRequested();
+      PrimarySession? session = await registry.RunOpenAsync(() => FindPrimary(id, rejectChild: false), cancellation);
+      if (session is not null)
+        await session.OpenPromptQueueAsync();
+    }
+  }
+
   // Discovers saved identities without opening handles or starting execution.
   public Task<SessionIdPage> ListPrimaryIdsAsync(string? cursor = null, CancellationToken cancellationToken = default) =>
       registry.RunOpenAsync(() => {

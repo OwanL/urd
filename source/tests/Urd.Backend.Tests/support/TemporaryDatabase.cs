@@ -4,7 +4,7 @@ namespace Urd.Backend.Tests.Support;
 
 // Isolated SQLite file in a temp directory, with raw SQL helpers for test setup and checks.
 internal sealed class TemporaryDatabase : IDisposable {
-  internal const long CurrentSchemaVersion = 67;
+  internal const long CurrentSchemaVersion = 68;
   private readonly string directory;
 
   internal TemporaryDatabase(string directoryPrefix = "urd-identity-tests") {
@@ -55,6 +55,9 @@ internal sealed class TemporaryDatabase : IDisposable {
 
   // Opens a read-only connection for the shared Stored* evidence readers.
   internal SqliteConnection OpenReadOnlyConnection() => OpenConnection(SqliteOpenMode.ReadOnly);
+
+  // Removes the schema 68 prompt queue before reconstructing an older fixture.
+  internal void RemovePromptQueueSchema() => Execute("DROP TABLE IF EXISTS prompt_queue;");
 
   // Removes dimensions before reconstructing a schema 64 or earlier fixture.
   internal void RemoveMarkdownImageDimensions() {

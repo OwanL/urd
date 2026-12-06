@@ -253,6 +253,7 @@ public abstract partial class SessionBase {
         && CurrentExecution is { IsStopping: false } && snapshot.UnsettledExecutionId == CurrentExecution.ExecutionId;
     string? compactionReason = CompactionUnavailableReason(snapshot);
     return snapshot with {
+      StopAction = ReadStopAction(snapshot),
       InterruptId = snapshot.Pauses?.Any(pause => pause.Reason == PauseReason.Interrupted) == true
           && snapshot.UnsettledExecutionId is { } executionId
           ? store.Pauses.ReadInterruptId(new(Id, executionId, snapshot.HistoryRevision)) : null,
@@ -313,6 +314,21 @@ public abstract partial class SessionBase {
       inputs.AdmitContinuationAsync(submission);
   private protected Task<UserMessageReceipt> AdmitUserMessageAsync(UserMessageSubmission submission) =>
       inputs.AdmitUserMessageAsync(submission);
+
+  private protected Task<PromptQueueView> ReadQueuedPromptsAsync(CancellationToken cancellation) =>
+      inputs.ReadPromptQueueAsync(cancellation);
+
+  private protected Task<PromptQueueReceipt> EnqueuePromptAsync(UserMessageSubmission submission) =>
+      inputs.QueuePromptAsync(submission);
+
+  private protected Task<PromptQueueReceipt?> ReadQueuedPromptReceiptAsync(Guid submissionId, CancellationToken cancellation) =>
+      inputs.ReadPromptQueueReceiptAsync(submissionId, cancellation);
+
+  private protected Task RemoveQueuedPromptsAsync(Guid? submissionId) => inputs.ClearPromptQueueAsync(submissionId);
+
+  internal Task OpenPromptQueueAsync() => inputs.OpenPromptQueueAsync();
+
+  internal void AdmitPromptsBeforeClaim() => inputs.AdmitPromptsBeforeClaim();
   private protected Task<Guid> AdmitAssignmentAsync(string task, SubagentContextInput? context,
       LlmSelection selection, Guid parentSessionId) => inputs.AdmitAssignmentAsync(task, context, selection, parentSessionId);
 
@@ -393,6 +409,8 @@ public abstract partial class SessionBase {
     executionController.ReleaseDriver(execution);
     notifications.ClearToolDrafts();
     status.Settled(saved);
+    if (saved.Outcome == ExecutionOutcome.Cancelled)
+      inputs.RefreshWaitingPrompts();
     if (pauses.Length != 0)
       pauses = store.Pauses.ReadNotices(Id);
     TaskCompletionSource? inputStart = next is null ? null : StartExecutionAfterUnlock(next.ExecutionId, next.Selection);
@@ -517,6 +535,9 @@ public abstract partial class SessionBase {
       TranscriptTailExtent? tailExtent = null, bool transcriptRemoved = false) {
     notifications.Publish(status.ReadCurrent(IsAcceptingWork, needsAttention, CurrentExecution, pauses), publishedTitle,
         HasPendingUserQuestion, questionsChanged, tailExtent, transcriptRemoved, pauses);
+    // Durable prompt dispatch reacts to state changes, not to browser reads.
+    if (tailExtent is null)
+      inputs.SchedulePromptDispatch();
   }
 
   // Caller holds the session lock.

@@ -32,7 +32,8 @@ public sealed record SessionSnapshot(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SessionPause>? Pauses = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? InterruptId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BackgroundToolActivity? BackgroundTools = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LlmSelection? QueuedInputLlmSelection = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LlmSelection? QueuedInputLlmSelection = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StopAction? StopAction = null);
 
 public sealed record StartingResourcePruningStatus(
     string Category, string State, int Total, int Retained, string? Error = null);
@@ -43,4 +44,5 @@ public enum SessionContextUsageSource { Measured, Estimated, LastMeasured }
 
 // A bounded preview of an accepted input whose containing request has not started sending.
 // Claimed inputs are assigned to a request, but are not yet recorded as attempted.
-public sealed record PendingInputPreview(Guid SubmissionId, string Preview, bool CanRemove, bool IsClaimed);
+public sealed record PendingInputPreview(Guid SubmissionId, string Preview, bool CanRemove, bool IsClaimed,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IsDurable = false);

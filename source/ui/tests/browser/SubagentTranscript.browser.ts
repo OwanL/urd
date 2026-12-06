@@ -97,6 +97,10 @@ void test(
 
     await breadcrumb.getByRole("button").first().click();
     await rootTranscript.getByText(rootMarker, { exact: true }).waitFor({ state: "visible" });
+    await page.waitForFunction(() => {
+      const chat = document.querySelector("#chat-view");
+      return chat?.contains(document.activeElement) && document.activeElement !== document.body;
+    });
     await openChild().click();
     await childTranscript.getByText(childMarker, { exact: true }).waitFor({ state: "visible" });
     assert.equal(

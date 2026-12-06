@@ -169,6 +169,7 @@ internal static class Program {
       if (preferences.Read().LanHostingEnabled)
         await lanHosting.RestoreAsync();
       Volatile.Write(ref servedOrigin, origin);
+      await manager.OpenPromptQueuesAsync(stopping);
       if (options.LauncherPipe is not null)
         launcherPipe = new LauncherPipe(options.LauncherPipe, origin);
       onReady(origin, lanHosting);

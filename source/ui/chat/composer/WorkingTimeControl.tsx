@@ -38,7 +38,7 @@ export function WorkingTimeControl({
   const duration = formatWorkingTime(total);
   const value = incomplete ? `≥${duration}` : duration;
   return (
-    <div class="session-indicator-item">
+    <div class="session-indicator-item" data-accounting-item="time">
       <span class="session-indicator-name" aria-hidden="true">
         Time
       </span>

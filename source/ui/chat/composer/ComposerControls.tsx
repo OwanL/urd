@@ -28,6 +28,25 @@ export function ComposerControls({
   const overflowTrigger = useRef<HTMLButtonElement>(null);
   const overflowId = useId();
   const [overflowOpen, setOverflowOpen] = useState(false);
+  const focusHandoff = useRef<{ source: Element; item: string | undefined } | null>(null);
+
+  useLayoutEffect(() => {
+    const pending = focusHandoff.current;
+    focusHandoff.current = null;
+    if (!pending) return;
+    const active = document.activeElement;
+    if (active !== pending.source && (active !== document.body || pending.source.isConnected))
+      return;
+    const group = accounting.current;
+    const items = [...(group?.querySelectorAll<HTMLElement>("[data-accounting-item]") ?? [])];
+    const corresponding = items.find((item) => item.dataset.accountingItem === pending.item);
+    const target = inlineAccounting
+      ? (corresponding?.querySelector<HTMLButtonElement>("button:enabled") ??
+        group?.querySelector<HTMLButtonElement>("button:enabled"))
+      : overflowTrigger.current;
+    if (target) target.focus({ preventScroll: true });
+    else focusFallback();
+  }, [inlineAccounting, focusFallback]);
 
   useLayoutEffect(() => {
     const row = controls.current;
@@ -52,15 +71,19 @@ export function ComposerControls({
       const focused = document.activeElement;
       const group = accounting.current;
       const menu = document.getElementById(overflowId);
+      const owner = [...(group?.querySelectorAll("[aria-controls]") ?? [])].find((control) =>
+        document.getElementById(control.getAttribute("aria-controls")!)?.contains(focused),
+      );
       if (
-        focused === overflowTrigger.current ||
-        group?.contains(focused) ||
-        menu?.contains(focused) ||
-        [...(group?.querySelectorAll("[aria-controls]") ?? [])].some((control) =>
-          document.getElementById(control.getAttribute("aria-controls")!)?.contains(focused),
-        )
-      )
-        focusFallback();
+        focused &&
+        (focused === overflowTrigger.current ||
+          group?.contains(focused) ||
+          menu?.contains(focused) ||
+          owner)
+      ) {
+        const item = (owner ?? focused).closest<HTMLElement>("[data-accounting-item]");
+        focusHandoff.current = { source: focused, item: item?.dataset.accountingItem };
+      }
       setOverflowOpen(false);
       setInlineAccounting(next);
     }
@@ -69,7 +92,7 @@ export function ComposerControls({
       if (element) observer.observe(element);
     layout();
     return () => observer.disconnect();
-  }, [inlineAccounting, overflowOpen, selectionLayoutKey, overflowId, focusFallback]);
+  }, [inlineAccounting, overflowOpen, selectionLayoutKey, overflowId]);
 
   return (
     <div class="composer-controls" ref={controls}>

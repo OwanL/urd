@@ -37,6 +37,16 @@ public sealed partial class PrimarySession : SessionBase {
   // Returns a saved acceptance/refusal, without waiting for the LLM answer.
   public Task<UserMessageReceipt> SubmitUserMessageAsync(UserMessageSubmission submission) => AdmitUserMessageAsync(submission);
 
+  internal Task<PromptQueueView> ReadPromptQueueAsync(CancellationToken cancellation = default) =>
+      ReadQueuedPromptsAsync(cancellation);
+
+  internal Task<PromptQueueReceipt> QueuePromptAsync(UserMessageSubmission submission) => EnqueuePromptAsync(submission);
+
+  internal Task<PromptQueueReceipt?> ReadPromptQueueReceiptAsync(Guid submissionId, CancellationToken cancellation = default) =>
+      ReadQueuedPromptReceiptAsync(submissionId, cancellation);
+
+  internal Task ClearPromptQueueAsync(Guid? submissionId = null) => RemoveQueuedPromptsAsync(submissionId);
+
   internal Task<UserMessagePresentation?> ReadUserMessagePresentationAsync(Guid submissionId, CancellationToken cancellation) =>
       ReadPresentationAsync(submissionId, cancellation);
 

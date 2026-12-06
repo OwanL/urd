@@ -57,8 +57,8 @@ interface ChatStatusDisplayProps {
   rateLimitRetryTime: number | null;
   providerWait: ReturnType<typeof providerWaitRows>;
   pauses: readonly SessionPause[];
-  canResume: boolean;
-  onStopPaused: (() => void) | undefined;
+  onResumePaused: (() => void) | undefined;
+  onEndPaused: (() => void) | undefined;
   continuationStatus: "sending" | "uncertain" | null;
   editStatus: {
     status: "loading" | "editing" | "saving" | "uncertain";
@@ -88,8 +88,8 @@ export function ChatStatusDisplay({
   rateLimitRetryTime,
   providerWait,
   pauses,
-  canResume,
-  onStopPaused,
+  onResumePaused,
+  onEndPaused,
   continuationStatus,
   editStatus,
   checking,
@@ -125,10 +125,14 @@ export function ChatStatusDisplay({
           {pauseLabel(pause)}
           {index === pauses.length - 1 && (
             <>
-              {canResume && " Send a message or Continue to resume."}
-              {onStopPaused && (
-                <button type="button" onClick={onStopPaused}>
-                  Stop paused run
+              {onResumePaused && (
+                <button type="button" onClick={onResumePaused}>
+                  Continue
+                </button>
+              )}
+              {onEndPaused && (
+                <button type="button" onClick={onEndPaused}>
+                  End paused run
                 </button>
               )}
             </>

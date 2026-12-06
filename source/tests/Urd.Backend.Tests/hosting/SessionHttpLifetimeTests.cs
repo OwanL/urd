@@ -163,6 +163,7 @@ public sealed class SessionHttpLifetimeTests {
       JsonElement snapshot = await restarted.Client.GetFromJsonAsync<JsonElement>($"/api/sessions/{sessionId}/snapshot");
       Assert.Equal(receipt.ExecutionId!.Value, snapshot.GetProperty("unsettledExecutionId").GetGuid());
       Assert.False(snapshot.GetProperty("stopRequested").GetBoolean());
+      Assert.Equal("endPaused", snapshot.GetProperty("stopAction").GetString());
       AssertInterruptedPause(snapshot.GetProperty("pauses"));
 
       using HttpResponseMessage stream = await restarted.Client.GetAsync("/api/events", HttpCompletionOption.ResponseHeadersRead);

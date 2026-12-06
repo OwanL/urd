@@ -110,7 +110,7 @@ one machine, not distributed coordination.
   read or a later interrupt cannot impersonate the drain. A fresh read may also show that the command
   no longer applies, for example if another window already resumed the checkpoint. Settled receipts
   identify the settled execution; a paused-tree terminal Stop has no interrupt ID.
-- Stop on an active, unpaused primary interrupts the whole tree. It saves pause intent before
+- Stop on an owned primary interrupts the whole tree, including any provider-paused agents. It saves pause intent before
   signalling cancellation; acknowledgement does not mean work has drained. Once drained, an
   interrupted in-flight tool is recorded as failed: **interrupted; may or may not have run**. Do not
   replay it: even cancellation does not prove it had no effect. Preserve committed results and
@@ -118,26 +118,22 @@ one machine, not distributed coordination.
   checkpoint, fences the tree for recovery and publishes needs-attention to the primary; it is not
   reported as a successfully drained pause. The snapshot keeps the unsettled run and stop fence but
   has no interrupted pause; the browser clears the pending Stop acknowledgement on recovery state.
-- Stop on a paused tree is terminal, including a live provider pause or an interrupted tree after
-  its drain. It retires pending inputs without rewriting their receipts, and can cancel a saved
-  tree directly after restart without starting a driver. A provider pause by itself parks only
-  the affected requests; healthy work can continue until Stop or shutdown. Provider health and queue
-  waits remain live independently of the pause: the chat can show outstanding retry/queue rows for
-  other agents/providers alongside the pause notice, while the global provider warning continues to
-  reflect current health.
-- A newly accepted prompt on the primary preserves the old input and adds steering to the same
-  execution (during manual compaction it queues behind it), then resumes the tree. A Continue
-  explicitly targets either the unsettled run (resume without adding input) or settled history
-  (start a new run). A stale resume cannot start a new run after terminal Stop. Send must exactly
-  match the saved selection, including connection, model and reasoning effort; Continue keeps the
-  saved selection regardless of the validated local picker value. Neither rechecking nor replaying a
-  receipt resumes a later pause. Neither admits fresh work while the interruption is draining.
+- End is terminal and only applies to a saved pause with no live execution owner. It can
+  cancel a saved tree directly after restart without starting a driver for that run. A provider
+  pause by itself parks only the affected requests; healthy work can continue until Stop or
+  shutdown. Provider health and queue waits remain live independently of the pause: the chat can
+  show outstanding retry/queue rows alongside the pause notice.
+- New prompts can be queued while Stop drains and while the interrupted run is saved. They
+  do not release the pause. Continue resumes that run with its saved selection and lets compatible
+  prompts steer it; End releases the queue into a fresh run. Continue explicitly targets either
+  the unsettled run or settled history. A stale resume cannot start a new run after End. Reading
+  or replaying a queue receipt never resumes an interrupted run.
   Children cannot resume independently. Their reports return through the original pending calls with
   the normal output limit and spill behavior. Recovered child admission and start are fenced against
   Stop and shutdown; a recovery or result-save fault cancels and joins siblings.
 - Shutdown fences new work, interrupts and drains live trees, and leaves them paused, without
-  reviving already terminal or faulted work. Startup keeps saved pauses paused and does not start
-  work. Schema 54 adds durable interruption notices without a provider identity; SQLite owns
+  reviving already terminal or faulted runs. Startup keeps interrupted runs paused; only unheld
+  queued prompts are eligible for dispatch. Schema 54 adds durable interruption notices without a provider identity; SQLite owns
   pause checkpoints and input-less resume receipts. Recovery retains saved request inputs and
   committed results, retracts unfinished responses and records uncertain tools outside the saved
   child ownership chain. Cold resume reuses committed starting context. An uncommitted prepass
@@ -158,11 +154,10 @@ one machine, not distributed coordination.
   can show live provider retry/queue rows at the same time. A tab outside the observation limit
   keeps its last-known paused status without counting as running or generating unread completion.
   The transcript distinguishes outage, quota or billing limits, and interruption. It offers
-  “Send a message or Continue to resume” only when the saved provider and current settings allow
-  resume. A disconnected or recovery-required run does not promise a resume. When available, Send or
-  **Continue** resumes the same run on its saved model and reasoning settings. A different local
-  model choice does not replace the saved selection. Use **Stop paused run** to end the run before
-  choosing another model; there is no separate Resume button. Provider warning, retry/deadline and
+  **Continue** when the saved provider and current settings allow resume. A disconnected or
+  recovery-required run does not promise a resume. Continue uses the saved model and reasoning
+  settings; changing the local picker does not replace that selection. Use **End paused run**
+  to finish the saved run. Provider warning, retry/deadline and
   prepass clock labels use the same local `HH:mm` formatter.
 
 ## Backend surface
@@ -173,7 +168,8 @@ one machine, not distributed coordination.
 - `unsettledExecutionId` identifies the existing run; `canContinue` allows a primary to resume it
   through Continue. The existing endpoint uses `resumePaused` to bind admission to the intended
   state and returns the paused execution ID for a resume, or the operation ID for a new run.
-- The addressed Stop command requires `expectedAction` and returns a `StopReceipt` with the
+- `SessionSnapshot.stopAction` distinguishes an owned run (`interrupt`) from a saved pause
+  (`endPaused`). The addressed Stop command requires `expectedAction` and returns a `StopReceipt` with the
   addressed execution ID, status, optional outcome, action and optional `interruptId`. `Requested`
   and `Settled` return 200; `NotFound` returns 404; `Unavailable` and `Stale` return 409. The
   tree-wide `Interrupted` notice has no provider identity. An accepted interrupt ID is persisted on

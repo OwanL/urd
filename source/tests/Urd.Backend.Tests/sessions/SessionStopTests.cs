@@ -3,6 +3,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
+using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Xunit;
@@ -211,6 +212,38 @@ public sealed class SessionStopTests {
     Assert.Equal(fresh.OperationId, Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(fresh)).ExecutionId);
     Assert.Equal(ExecutionOutcome.Completed,
         (await session.WaitForExecutionFinishAsync(fresh.OperationId).WaitAsync(TestTimeout)).Outcome);
+  }
+
+  [Fact]
+  public async Task EndCanSettleAnUnownedProviderPauseWithoutSending() {
+    using var database = new TemporaryDatabase();
+    Guid sessionId = Guid.NewGuid(), run = Guid.NewGuid();
+    LlmSelection selection = TestLlmSelection.Default;
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(sessionId);
+      Assert.True(store.UserMessages.Submit(sessionId, 0, new(Guid.NewGuid(), 0, "paused", selection),
+          accepting: true, run).NewlyAccepted);
+      // Persist the evidence a quota wait leaves after a crash, without an execution owner.
+      var cause = new PauseCause(PauseReason.Quota, selection.Connection.Id, "fixture", () => true);
+      store.Pauses.Register(new(sessionId, run, 0), cause, "main");
+    }
+    using var reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    using var client = new ScriptedChatClient(Complete);
+    await using var manager = new SessionManager(reopened, _ => client);
+    PrimarySession session = await manager.GetPrimaryAsync(sessionId);
+    SessionSnapshot paused = await session.ReadSnapshotAsync();
+    Assert.Equal(run, paused.UnsettledExecutionId);
+    Assert.Equal(PauseReason.Quota, Assert.Single(paused.Pauses!).Reason);
+    Assert.Null(paused.InterruptId);
+    Assert.Equal(StopAction.EndPaused, paused.StopAction);
+    Assert.Equal(StopStatus.Stale, (await session.RequestStopAsync(run, StopAction.Interrupt)).Status);
+    Assert.Equal(StopStatus.NotFound, (await session.RequestStopAsync(Guid.NewGuid(), StopAction.EndPaused)).Status);
+    Assert.Equal(new StopReceipt(run, StopStatus.Requested, Action: StopAction.EndPaused),
+        await session.RequestStopAsync(run, StopAction.EndPaused));
+    Assert.Equal(new SessionExecutionResult(run, ExecutionOutcome.Cancelled), await session.WaitForExecutionFinishAsync(run));
+    Assert.Null((await session.ReadSnapshotAsync()).StopAction);
+    Assert.Equal(0, client.Calls);
   }
 
   [Fact]

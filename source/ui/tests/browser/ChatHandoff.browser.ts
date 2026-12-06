@@ -163,7 +163,7 @@ void test("sending in the visible chat supersedes a held switch", async (t) => {
   assert.equal(await draft.isEditable(), true);
   const send = page.waitForResponse(
     (response) =>
-      response.url().endsWith(`/api/sessions/${first}/message-submissions`) &&
+      response.url().endsWith(`/api/sessions/${first}/prompt-queue`) &&
       response.request().method() === "POST",
   );
   await page.getByRole("button", { name: "Send", exact: true }).click();

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { newChat } from "../chat/ChatState.ts";
 import { uploadUserImage } from "../chat/user-images/UserImageClient.ts";
 import type { SessionClient } from "../sessions/SessionClient.ts";
@@ -13,7 +13,6 @@ export function useNewChatDraft(
   onForegroundPromotion: (id: string) => void,
 ) {
   const input = useRef<HTMLTextAreaElement>(null);
-  const handoffFocus = useRef<string | null>(null);
   const [, changed] = useState(0);
   const [blobs] = useState(() => new NewChatImages());
   const [draft] = useState(
@@ -33,8 +32,6 @@ export function useNewChatDraft(
           // A previous save may already have materialized the chat before draft cleanup failed.
           if (current.tabs.includes(id)) return true;
           const foreground = current.activeId === null;
-          if (foreground && input.current?.closest(".chat-view")?.contains(document.activeElement))
-            handoffFocus.current = id;
           const saved = workspace.save({
             ...current,
             activeId: foreground ? id : current.activeId,
@@ -51,11 +48,5 @@ export function useNewChatDraft(
   );
   const view = draft.view;
   const images = useNewChatImages(draft, blobs, view.state.imageIds);
-  const focusPromotedComposer = useCallback((id: string, node: HTMLTextAreaElement | null) => {
-    if (handoffFocus.current !== id) return;
-    handoffFocus.current = null;
-    if (document.activeElement === document.body && node?.getClientRects().length)
-      node.focus({ preventScroll: true });
-  }, []);
-  return { draft, view, input, images, focusPromotedComposer };
+  return { draft, view, input, images };
 }

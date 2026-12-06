@@ -300,9 +300,11 @@ New chat keeps its own versioned `sessionStorage` record. Pasted images have loc
 IndexedDB holds their bytes across navigation and reload, and files are uploaded only on first Send.
 The first Send journals the prepared session ID, exact settings, text, image identities and model
 before sending commands. Preparation and upload do not open a tab. Only a matching Accepted
-receipt materializes the chat locally, in place if New chat is still selected or in the background
-otherwise. While a first Send is in progress or uncertain the draft is read-only. A refusal leaves
-it editable with the same content; after a lost acknowledgement reload checks without replaying.
+receipt materializes the chat locally. If New chat is still selected, it acknowledges acceptance
+and holds the composer until the measured transcript and tab can appear together. Focus transfers
+only if it is still in New chat. Otherwise the accepted chat opens in the background. While a
+first Send is in progress or uncertain the draft is read-only. A refusal leaves it editable with
+the same content; after a lost acknowledgement reload checks without replaying.
 An explicit retry uses the original preparation and submission identities. If the prepared session
 was closed and its outcome cannot be checked, **Keep draft** retains the content and abandons the
 closed operation. Storage failures block dispatch until retry succeeds.
@@ -314,8 +316,9 @@ alongside placeholder/generated title provenance, so a generated backend title i
 mistaken for an unnamed tab. Incompatible earlier state is discarded.
 The palette uses neutral black/charcoal surfaces and grey controls; semantic error
 colours remain distinct. Transcript text uses the Markdown renderer. Tool icons open a shared
-inspection card by hover, click or keyboard; hover alone preserves composer focus. The card
-refreshes when a running call finishes. File rows offer Copy path and Reveal in Explorer.
+inspection card by hover, click or keyboard; hover alone preserves composer focus. A pinned card
+stays attached to the same visible call when its row is replaced and refreshes when the call
+finishes. File rows offer Copy path and Reveal in Explorer.
 
 Subagent calls use single-line rows showing the child title, model, elapsed assignment time, and
 cost including descendants. Visible rows refresh pending titles and live metrics. Selecting a

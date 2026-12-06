@@ -73,14 +73,20 @@ Reconcile a lost acknowledgement against its original identity, including while 
 declaring rejection or minting a fresh submission. Revision, busy capacity and stopping refusals are
 durable decisions.
 
-Busy Send steers the live execution at the next safe request boundary, after the tool-result batch
-or a no-tool reply. Up to eight nonterminal deliveries are accepted; each remains a separate user
-message in admission order. Claiming a request or settling shares the admission guard, so a racing
-input cannot mutate in-flight context or become stranded. Removal affects only an unclaimed
-delivery, leaves its Accepted receipt intact and adds no not-sent warning. A delivery race refuses
-removal. [Send-attempt recording](execution.md#send-attempt-and-result-recording) distinguishes
-acceptance, local provider attempt and delivery. An explicitly resent known-not-sent input gets a
-new identity. [Manual compaction](context.md#history-compaction) has a separate queued-input path.
+An established chat can save prompts in its durable FIFO queue independently of execution
+admission. The queue belongs to the session, not the window, and its retained receipt does not
+promise provider delivery. Exact retries cannot requeue removed or already dispatched prompts.
+Users can remove one unclaimed prompt or clear the queue. Request claiming and removal share the
+session guard; clearing does not affect a request that already claimed input.
+
+The dispatcher steers the live execution at the next safe request boundary, after the tool-result
+batch or a no-tool reply. The live run still allows up to eight nonterminal deliveries; surplus
+prompts stay in the queue. A prompt with different model settings waits for an eligible new run.
+Manual compaction delays dispatch until it finishes. Temporarily unavailable admission does not
+prevent saving a prompt. A queued prompt keeps its original receipt identity but uses the chat's
+current history when it is admitted. [Send-attempt recording](execution.md#send-attempt-and-result-recording)
+distinguishes acceptance, local provider attempt and delivery. An explicitly resent known-not-sent
+input gets a new identity.
 
 **Continue** is a deliberate input-less run against an idle, nonempty chat's exact history revision
 and last execution. Its model and identity are durable; retries/receipt reads never restart it. It
@@ -100,17 +106,17 @@ external-effect guarantee.
 ## Stop, recovery and shutdown
 
 Stop addresses one execution. A request acknowledgement is saved intent, not completed cleanup.
-Wrong or stale IDs cannot stop later work. On an active, unpaused primary, Stop saves an interrupt
-checkpoint and cancels and joins the whole work tree: provider calls, tools, title/pruning and
-bounded descendants. Fresh Send and Continue wait for the drain (they are refused, not queued);
-repeating Stop during the drain acknowledges the same intent. Interruption fences new tool starts.
-A running `ask_user` also cannot publish a question after that fence, even if cancellation has
-not reached the call yet. If the tree is already paused, Stop ends it and retires queued input
-without changing the original receipts. A cold paused tree can
-be cancelled without starting a driver; other unowned unresolved work is unavailable, not
-fictitiously settled. Child registration and assignment start are fenced against the entire live
-owning lineage. Failed intent persistence still triggers local cancellation but not a durable
-acknowledgement.
+Wrong or stale IDs cannot stop later work. On a live primary, Stop saves an interrupt checkpoint
+and cancels and joins the whole work tree: provider calls, tools, title/pruning and bounded
+descendants. Provider pauses in that tree do not turn Stop into End. New prompts can be queued
+while interruption drains, but dispatch waits for an explicit Continue or End. Continue releases
+held prompts into the resumed run; End settles the saved run without starting its driver and lets
+waiting prompts begin a fresh run. Repeating Stop during the drain acknowledges the same intent.
+Interruption fences new tool starts. A running `ask_user` cannot publish a question after that
+fence, even if cancellation has not reached the call yet. Other unowned unresolved work is
+unavailable, not fictitiously settled. Child registration and assignment start are fenced against
+the entire live owning lineage. Failed intent persistence still triggers local cancellation but
+not a durable acknowledgement.
 
 During a live interrupt, a tool result received before its execution's interrupt is preserved,
 even if formatting or saving finishes during the drain. File edits and writes can also confirm
@@ -120,10 +126,10 @@ interrupt do not resolve the call. Started calls still without results are recor
 Processes intentionally left by previously completed shell calls are chat-owned survivors, not
 part of Interrupt; [process ownership](execution.md#file-and-shell-tools) defines their cleanup.
 Quota/billing and expired provider waits park only affected work, preserving the execution and its
-owning calls while healthy work can continue. A newly accepted primary prompt adds steering and
-resumes the same execution; Continue resumes without new input. Send must match the saved model
-selection, including its reasoning settings. Continue uses the saved selection. Receipt replay does
-not resume a later pause, and children cannot resume independently.
+owning calls while healthy work can continue. A compatible queued prompt may resume a provider
+pause and steer the same execution. This is distinct from an explicit Stop, which holds dispatch
+until the user releases the run. Continue uses the saved model and reasoning settings. Receipt
+replay does not resume a later pause, and children cannot resume independently.
 
 Host startup explicitly recovers interrupted runs under the data-directory lease, before admitting
 later work. Opening the store alone does not recover it. Saved trees stay paused until an explicit

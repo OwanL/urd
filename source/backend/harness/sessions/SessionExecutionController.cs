@@ -56,41 +56,36 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
     if (Current is not { } current || current.ExecutionId != executionId)
       return StopSavedExecution(executionId, expectedAction);
 
+    // A provider pause parks requests, not the execution owner. Ending a saved pause
+    // must never cancel an owned run, even if that run is paused or still draining.
+    if (expectedAction == StopAction.EndPaused)
+      return new(executionId, StopStatus.Stale);
     if (current.HasInterruptIntent)
-      return AcknowledgeInterrupt(current, tree, expectedAction);
-
+      return AcknowledgeInterrupt(current, tree);
     if (allowsInterruption && !current.IsStopping) {
-      bool paused = store.Pauses.ReadNotices(session.Id).Length != 0;
-      StopAction action = paused ? StopAction.EndPaused : StopAction.Interrupt;
-      if (expectedAction is not null && expectedAction != action)
-        return new(executionId, StopStatus.Stale);
-      if (!paused && InterruptTree(current, tree, shuttingDown: false) is { } interruptId)
-        return new(executionId, StopStatus.Requested, Action: action, InterruptId: interruptId);
-      if (!paused && expectedAction is not null)
-        return new(executionId, StopStatus.Stale);
-    } else if (expectedAction is not null) {
-      return new(executionId, StopStatus.Unavailable);
+      Guid interruptId = InterruptTree(current, tree);
+      return new(executionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: interruptId);
     }
+    if (expectedAction is not null)
+      return new(executionId, StopStatus.Unavailable);
 
     try {
+      // Direct Stop of a non-interruptible execution (e.g. a child) is terminal.
       // Cancellation starts even if saving Stop intent fails.
       _ = current.StopAsync();
-      StopReceipt receipt = SaveRunningStop(executionId);
-      return expectedAction == StopAction.EndPaused && receipt.Status == StopStatus.Requested
-          ? receipt with { Action = StopAction.EndPaused } : receipt;
+      return SaveRunningStop(executionId);
     } finally {
       SignalTreeStop(tree.Skip(1));
     }
   }
 
-  private StopReceipt AcknowledgeInterrupt(SessionExecutionDriver current, SessionBase[] tree, StopAction? expectedAction) {
+  private StopReceipt AcknowledgeInterrupt(SessionExecutionDriver current, SessionBase[] tree) {
     Guid? interruptId = store.Pauses.ReadInterruptId(current.Identity);
     if (interruptId is null || tree.Any(member => member.CurrentExecution?.InterruptDrainFailed == true)) {
       session.PublishInterruptRecovery();
       return new(current.ExecutionId, StopStatus.Unavailable);
     }
-    return expectedAction == StopAction.EndPaused ? new(current.ExecutionId, StopStatus.Stale)
-        : new(current.ExecutionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: interruptId);
+    return new(current.ExecutionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: interruptId);
   }
 
   private StopReceipt StopSavedExecution(Guid executionId, StopAction? expectedAction) {
@@ -105,21 +100,19 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
   // Same tree locks as StopTree. Shutdown preserves the run for later resume.
   internal void InterruptTreeForShutdown(SessionBase[] tree) {
     if (Current is { IsStopping: false } current)
-      InterruptTree(current, tree, shuttingDown: true);
+      InterruptTree(current, tree);
   }
 
-  private Guid? InterruptTree(SessionExecutionDriver current, SessionBase[] tree, bool shuttingDown) {
+  private Guid InterruptTree(SessionExecutionDriver current, SessionBase[] tree) {
     var interruptId = Guid.NewGuid();
-    HashSet<Guid>? preserved;
+    HashSet<Guid> preserved;
     try {
-      preserved = session.WriteToStore(() => store.Executions.RequestInterrupt(current.Identity, shuttingDown, interruptId));
+      preserved = session.WriteToStore(() => store.Executions.RequestInterrupt(current.Identity, interruptId));
     } catch {
       // A failed intent write must not prevent local cancellation.
       SignalTreeStop(tree);
       throw;
     }
-    if (preserved is null)
-      return null;
 
     // One owner's cancellation can wake another owner's tool. Close result selection
     // across the tree before signalling any of its callbacks.

@@ -53,25 +53,28 @@ public sealed class PausedExecutionRecoveryTests {
   });
 
   [Fact]
-  public Task NewPromptResumesAnInterruptedTreeAfterRestartWithoutChangingItsModel() => WithPausedTreeAsync(async tree => {
+  public Task QueuedPromptWaitsForContinueAfterRestartAndUsesTheSavedModel() => WithPausedTreeAsync(async tree => {
     SessionSnapshot paused = await tree.Primary.ReadSnapshotAsync();
     Assert.Equal(tree.RunId, paused.UnsettledExecutionId);
     Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 2), Assert.Single(paused.Pauses!));
     Assert.Equal(0, tree.ChatRequests());
 
-    var wrongModel = new UserMessageSubmission(Guid.NewGuid(), 0, "wrong selection",
-        tree.Selection with { ModelId = "different model" });
-    Assert.Equal(MessageRefusalReason.SelectionLocked,
-        (await tree.Primary.SubmitUserMessageAsync(wrongModel)).RefusalReason);
-    Assert.Equal(0, tree.ChatRequests());
+    var direct = new UserMessageSubmission(Guid.NewGuid(), 0, "direct send", tree.Selection);
+    Assert.Equal(MessageRefusalReason.Stopping, (await tree.Primary.SubmitUserMessageAsync(direct)).RefusalReason);
 
     var prompt = new UserMessageSubmission(Guid.NewGuid(), 0, "new steering", tree.Selection);
-    UserMessageReceipt accepted = await tree.Primary.SubmitUserMessageAsync(prompt);
-    Assert.Equal(MessageAcceptance.Accepted, accepted.Acceptance);
-    Assert.Equal(tree.RunId, accepted.ExecutionId);
+    Assert.Equal(PromptQueueStatus.Queued, (await tree.Primary.QueuePromptAsync(prompt)).Status);
+    PromptQueueView queue = await tree.Primary.ReadPromptQueueAsync();
+    Assert.True(queue.Held);
+    Assert.Equal(prompt, Assert.Single(queue.Entries).Submission);
+    Assert.Equal(0, tree.ChatRequests());
+
+    await tree.ResumeAsync();
     Assert.Equal(ExecutionOutcome.Completed, (await tree.FinishAsync()).Outcome);
     Assert.Null((await tree.Primary.ReadSnapshotAsync()).Pauses);
-    Assert.Equal(accepted, await tree.Primary.ReadUserMessageReceiptAsync(prompt.SubmissionId));
+    UserMessageReceipt accepted = Assert.IsType<UserMessageReceipt>(await tree.Primary.ReadUserMessageReceiptAsync(prompt.SubmissionId));
+    Assert.Equal(MessageAcceptance.Accepted, accepted.Acceptance);
+    Assert.Equal(tree.RunId, accepted.ExecutionId);
     var lastRequest = tree.Client.LastRequest;
     Assert.Contains(lastRequest, message => message.Text == "queued steering");
     Assert.Contains(lastRequest, message => message.Text == prompt.Text);

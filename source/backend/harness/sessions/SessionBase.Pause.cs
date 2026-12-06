@@ -60,6 +60,15 @@ public abstract partial class SessionBase {
 
   private bool AllowsInterruption => !needsAttention && !messageEditing.IsEditing;
 
+  private StopAction? ReadStopAction(SessionSnapshot snapshot) {
+    if (!IsPrimary || !AllowsInterruption || snapshot.AdmissionFenced || snapshot.StopRequested
+        || snapshot.UnsettledExecutionId is not { } executionId)
+      return null;
+    if (CurrentExecution is { } owner)
+      return owner.ExecutionId == executionId && !owner.HasInterruptIntent ? StopAction.Interrupt : null;
+    return snapshot.Pauses is { Count: > 0 } ? StopAction.EndPaused : null;
+  }
+
   // The root and all live descendants are guarded for the decision and cancellation signals.
   internal StopReceipt StopTree(Guid executionId, SessionBase[] tree, StopAction? expectedAction) {
     ThrowIfClosed();
@@ -115,6 +124,7 @@ public abstract partial class SessionBase {
   internal void PublishColdStop(Guid executionId) {
     manualCompaction.Invalidate("Queued compaction skipped because the paused execution ended.");
     status.Settled(new(executionId, ExecutionOutcome.Cancelled));
+    inputs.RefreshWaitingPrompts();
     RefreshPauses();
   }
 

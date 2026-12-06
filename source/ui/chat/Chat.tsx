@@ -15,7 +15,8 @@ import type { ProviderClient } from "../providers/ProviderClient.ts";
 import type { ProviderHealth } from "../providers/ProviderHealth.ts";
 import { providerWaitRows } from "./ProviderWaitPresentation.ts";
 import { PendingInputQueue } from "./PendingInputQueue.tsx";
-import { deriveChatStatus, rateLimitRetryTime } from "./ChatStatus.ts";
+import { usePromptQueue } from "./usePromptQueue.ts";
+import { canEnqueuePrompt, deriveChatStatus, rateLimitRetryTime } from "./ChatStatus.ts";
 import { ChatStatusDisplay } from "./ChatStatusDisplay.tsx";
 import { EmptyChatOverview } from "./EmptyChatOverview.tsx";
 import type { ResponseStatusContext } from "./prepass/PrepassRows.tsx";
@@ -23,7 +24,12 @@ import { uniqueModelNames } from "./prepass/PrepassPresentation.ts";
 import { usePreparationDisclosure } from "./prepass/usePreparationDisclosure.ts";
 import { compactionBlocksSend, compactionStatus } from "./ChatCommands.ts";
 import type { ChatCommands, ChatStopState } from "./ChatCommands.ts";
-import { isRunningManualCompaction, type ChatState } from "./ChatState.ts";
+import {
+  capturePromptDraft,
+  isRunningManualCompaction,
+  type ChatState,
+  type PromptDraft,
+} from "./ChatState.ts";
 import type { ModelOptionsState } from "../providers/models/useModelOptions.ts";
 import { selectModelOption } from "../providers/models/ModelOptions.ts";
 import {
@@ -56,7 +62,7 @@ interface ChatProps {
   active?: boolean;
   onComposerMount?(id: string, input: HTMLTextAreaElement | null): void;
   pasteEnabled: boolean;
-  onUploadsPendingChange(id: string, pending: boolean): void;
+  onDraftWorkPendingChange(id: string, pending: boolean): void;
   sync: TranscriptSync;
   staging?: boolean;
   held?: boolean;
@@ -99,7 +105,7 @@ export function Chat({
   active = true,
   onComposerMount,
   pasteEnabled,
-  onUploadsPendingChange,
+  onDraftWorkPendingChange,
   sync,
   staging = false,
   held = false,
@@ -152,9 +158,16 @@ export function Chat({
   const visible = !transcriptPaused;
   const confirmed = ready && visible && live.sessionFacts === "confirmed" ? live.ready : null;
   const heldFacts =
-    ready && visible && active && held && live.sessionFacts === "held" ? live.ready : null;
+    ready &&
+    visible &&
+    active &&
+    held &&
+    live.sessionFacts === "held" &&
+    live.ready?.snapshot?.sessionId === sessionId
+      ? live.ready
+      : null;
   const facts = confirmed ?? heldFacts;
-  // Commands and input placement still observe only the current, applied watch.
+  // Observe only current applied data. Queueing can also use same-chat facts held during a handoff.
   const observed = live.current ? confirmed : null;
   const notice = facts?.snapshotNotice ?? null;
   const questionCursor = facts?.questionsNotice ?? questionsNotice;
@@ -167,6 +180,12 @@ export function Chat({
   const appliedSnapshotOrder = observed?.snapshotOrder;
   const snapshot = appliedSnapshot ?? heldFacts?.snapshot ?? null;
   const indicatorSnapshot = facts?.snapshot ?? null;
+  const queue = usePromptQueue(
+    client,
+    sessionId,
+    active ? (observed?.snapshotNotice ?? null) : null,
+  );
+  const [checkingPrompt, setCheckingPrompt] = useState(false);
   useLayoutEffect(() => {
     if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
   }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
@@ -197,11 +216,6 @@ export function Chat({
     (image, target) => (target ? messageEditing.appendImage(sessionId, target, image) : false),
   );
   const uploadsPending = composerUploads.images.length > 0 || editUploads.images.length > 0;
-  useLayoutEffect(() => {
-    if (!uploadsPending) return;
-    onUploadsPendingChange(sessionId, true);
-    return () => onUploadsPendingChange(sessionId, false);
-  }, [sessionId, uploadsPending, onUploadsPendingChange]);
   const readPaste = useRef<(event: ClipboardEvent) => void>(() => {});
   readPaste.current = (event) => {
     if (event.defaultPrevented || !canPersist || closing || unavailable || panel.current?.hidden)
@@ -293,6 +307,7 @@ export function Chat({
     canPersist &&
     indicatorState.selection &&
     !chat.pending &&
+    !chat.pendingPrompt &&
     !chat.pendingContinuation &&
     !chat.messageEdit &&
     !pendingInputRemoval &&
@@ -314,8 +329,12 @@ export function Chat({
     !pendingInputRemoval &&
     !compactionPending,
   );
-  const selection = state.selection;
   const manualCompaction = indicatorState.active && isRunningManualCompaction(indicatorSnapshot);
+  const queuedSelection = manualCompaction
+    ? (queue.list?.entries[0]?.submission.llmSelection ?? chat.pendingPrompt?.original.llmSelection)
+    : null;
+  const selection = queuedSelection ?? state.selection;
+  const selectionLocked = state.selectionLocked || Boolean(queuedSelection);
   const contextSelection =
     indicatorState.active && isRunningManualCompaction(indicatorSnapshot)
       ? (indicatorSnapshot?.latestLlmSelection ?? null)
@@ -323,7 +342,46 @@ export function Chat({
   const hasComposerImages = chat.draftImages.length > 0 || composerUploads.images.length > 0;
   const imageBlocked = hasComposerImages && selection?.supportsImages === false;
   const tooManyImages = chat.draftImages.length > maxUserImages;
-  const sendingBlocked = imageBlocked || tooManyImages || composerUploads.images.length > 0;
+  const [deferredPrompt, setDeferredPrompt] = useState<{
+    draft: PromptDraft;
+    selection: LlmSelection;
+    uploading: readonly string[];
+    snapshot: SessionSnapshot;
+  } | null>(null);
+  // A captured prompt can finish waiting even if the user switches to another tab.
+  const draftWorkPending = uploadsPending || deferredPrompt !== null;
+  useLayoutEffect(() => {
+    if (!draftWorkPending) return;
+    onDraftWorkPendingChange(sessionId, true);
+    return () => onDraftWorkPendingChange(sessionId, false);
+  }, [sessionId, draftWorkPending, onDraftWorkPendingChange]);
+  const [deferredError, setDeferredError] = useState<string | null>(null);
+  const uploading = composerUploads.images.map(({ id }) => id);
+  const promptDraft = capturePromptDraft(chat, uploading);
+  const waitingToQueue =
+    workingDirectoryLocked || executionSettingsSaving || composerUploads.images.length > 0;
+  const canQueue = Boolean(
+    active &&
+    ready &&
+    snapshot &&
+    canPersist &&
+    !deferredPrompt &&
+    !state.selectedProviderUnavailable &&
+    canEnqueuePrompt(chat, snapshot, selection, promptDraft, true),
+  );
+  const queueMode = Boolean(
+    indicatorSnapshot?.unsettledExecutionId ||
+    indicatorSnapshot?.admissionFenced ||
+    indicatorState.executionStatus === "accepted" ||
+    chat.pending ||
+    (chat.pendingPrompt?.status === "sending" && canQueue) ||
+    chat.pendingContinuation ||
+    compactionPending ||
+    waitingToQueue ||
+    deferredPrompt ||
+    queue.list?.held ||
+    queue.list?.entries.length,
+  );
   const paused = state.executionStatus === "paused";
   const composerSelection = state.selectedProviderUnavailable && !paused ? null : selection;
   const watching = active && visible && ready && notice !== null;
@@ -340,20 +398,102 @@ export function Chat({
   // execution-fenced Stop command while its replacement viewport is being applied.
   const canStop =
     ready &&
-    Boolean(indicatorSnapshot) &&
-    indicatorState.active &&
-    !indicatorSnapshot?.requiresRecovery;
+    Boolean(indicatorSnapshot?.stopAction) &&
+    !indicatorSnapshot?.requiresRecovery &&
+    !indicatorState.stopId;
   const stopRun = () => {
     if (indicatorSnapshot && canStop)
       void commands.stop(sessionId, indicatorSnapshot, indicatorState.stopId);
   };
-  const stopPaused =
-    executionPaused && canStop && !chat.pending && !chat.pendingContinuation
+  const endPaused =
+    executionPaused && indicatorSnapshot?.stopAction === "endPaused" && canStop
       ? () => {
           composerInput.current?.focus({ preventScroll: true });
           stopRun();
         }
       : undefined;
+  const canResume =
+    state.canContinue &&
+    !workingDirectoryLocked &&
+    !executionSettingsSaving &&
+    !deferredPrompt &&
+    chat.pendingPrompt?.status !== "sending";
+  const resumePaused =
+    executionPaused &&
+    canResume &&
+    (hasComposerImages || chat.draft.trim() || indicatorSnapshot?.stopAction === "interrupt")
+      ? () => {
+          composerInput.current?.focus({ preventScroll: true });
+          if (!workingDirectoryGate.current && snapshot)
+            void commands.continueSession(sessionId, snapshot, state.canContinue, defaultSelection);
+        }
+      : undefined;
+  const refreshQueue = queue.refresh;
+  const postPrompt = useCallback(
+    (
+      draft: PromptDraft,
+      selected: LlmSelection,
+      current: SessionSnapshot,
+      onJournaled?: () => void,
+    ) => {
+      void commands
+        .enqueuePrompt(
+          sessionId,
+          current,
+          selected,
+          () => {
+            onJournaled?.();
+            if (!onJournaled || active) onTranscriptSend?.(sessionId);
+          },
+          draft,
+        )
+        .then((receipt) => {
+          refreshQueue();
+          if (receipt && !queueMode && receipt.status !== "removed") onSendAccepted?.(sessionId);
+        });
+    },
+    [commands, sessionId, active, onTranscriptSend, refreshQueue, queueMode, onSendAccepted],
+  );
+  useLayoutEffect(() => {
+    if (
+      !deferredPrompt ||
+      !ready ||
+      chat.pendingPrompt ||
+      executionSettingsSaving ||
+      workingDirectoryLocked ||
+      workingDirectoryGate.current ||
+      !canPersist ||
+      chat.messageEdit ||
+      snapshot?.requiresRecovery
+    )
+      return;
+    const uploaded = new Set(chat.draftImages.map(({ imageId }) => imageId));
+    const missing = deferredPrompt.uploading.filter((id) => !uploaded.has(id));
+    if (missing.some((id) => !composerUploads.images.some((image) => image.id === id))) {
+      setDeferredPrompt(null);
+      setDeferredError("A selected image was removed. Queue the draft again when it’s ready.");
+    } else if (!missing.length) {
+      // A hidden chat may no longer be watched; the server admits queued work against its current history.
+      postPrompt(
+        deferredPrompt.draft,
+        deferredPrompt.selection,
+        snapshot ?? deferredPrompt.snapshot,
+        () => setDeferredPrompt(null),
+      );
+    }
+  }, [
+    deferredPrompt,
+    ready,
+    snapshot,
+    chat.pendingPrompt,
+    executionSettingsSaving,
+    workingDirectoryLocked,
+    canPersist,
+    chat.messageEdit,
+    chat.draftImages,
+    composerUploads.images,
+    postPrompt,
+  ]);
   const modelKey = composerSelection
     ? `${composerSelection.connection.id}/${composerSelection.modelId}`
     : null;
@@ -375,6 +515,7 @@ export function Chat({
     snapshot &&
     !snapshot.admissionFenced &&
     !chat.pending &&
+    !chat.pendingPrompt &&
     !chat.pendingContinuation &&
     !pendingInputRemoval &&
     !compactionPending,
@@ -392,7 +533,7 @@ export function Chat({
     [messageEditing, sessionId, chat.messageEdit, editUploads, active, selection, canEdit],
   );
   function choose(next: LlmSelection) {
-    if (!state.selectionLocked) selectModel(sessionId, next);
+    if (!selectionLocked) selectModel(sessionId, next);
   }
 
   const renderPrepass: RenderPrepass | undefined =
@@ -432,8 +573,54 @@ export function Chat({
         sessionId={sessionId}
         snapshot={snapshot}
         commands={commands}
-        ready={ready}
+        queue={queue}
+        ready={Boolean(observed)}
       />
+      {(deferredPrompt || deferredError) && (
+        <div class="chat-status" role="status">
+          {deferredError && <span class="inline-error">{deferredError}</span>}
+          {deferredPrompt && (
+            <>
+              Waiting to queue…{" "}
+              <button type="button" onClick={() => setDeferredPrompt(null)}>
+                Cancel
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {(chat.pendingPrompt?.status === "uncertain" || chat.promptQueueError) && (
+        <div class="chat-status" role="status">
+          {chat.pendingPrompt?.status === "uncertain" && "Queue submission uncertain. "}
+          {chat.promptQueueError && <span class="inline-error">{chat.promptQueueError} </span>}
+          {chat.pendingPrompt?.status === "uncertain" && (
+            <>
+              <button
+                type="button"
+                disabled={!observed || checkingPrompt}
+                onClick={() => {
+                  setCheckingPrompt(true);
+                  void commands
+                    .checkPromptQueueReceipt(sessionId)
+                    .then(queue.refresh)
+                    .finally(() => setCheckingPrompt(false));
+                }}
+              >
+                {checkingPrompt ? "Checking queue receipt…" : "Check queue receipt"}
+              </button>
+              <button
+                type="button"
+                disabled={!observed || checkingPrompt || !canPersist || executionSettingsSaving}
+                onClick={() => {
+                  void commands.retryEnqueuePrompt(sessionId).then(queue.refresh);
+                }}
+              >
+                Retry original prompt
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <ChatStatusDisplay
         error={error}
         workingDirectoryNotice={workingDirectoryNotice}
@@ -445,8 +632,8 @@ export function Chat({
         settlementError={indicatorSnapshot?.lastSettlement?.error}
         providerWait={providerWait}
         pauses={executionPaused ? (indicatorSnapshot?.pauses ?? []) : []}
-        canResume={state.canContinue && !workingDirectoryLocked && !executionSettingsSaving}
-        onStopPaused={stopPaused}
+        onResumePaused={resumePaused}
+        onEndPaused={endPaused}
         rateLimitRetryTime={
           retrying
             ? rateLimitRetryTime(
@@ -607,7 +794,15 @@ export function Chat({
           />
         }
         text={chat.draft}
-        submissionNotice={chat.pending?.status === "sending" ? "Sending…" : null}
+        submissionNotice={
+          chat.pendingPrompt?.status === "sending"
+            ? queueMode
+              ? "Queueing…"
+              : "Sending…"
+            : chat.pending?.status === "sending"
+              ? "Sending…"
+              : null
+        }
         hasImages={hasComposerImages}
         imagePreviews={
           <DraftImagePreviews
@@ -635,24 +830,21 @@ export function Chat({
         onReasoningChange={(effort) => {
           if (selection) choose({ ...selection, reasoningEffort: effort });
         }}
-        selectionLocked={state.selectionLocked}
+        selectionLocked={selectionLocked}
         configurationPending={executionSettingsSaving}
-        canSend={
-          state.canSend && !sendingBlocked && !workingDirectoryLocked && !executionSettingsSaving
-        }
-        canContinue={
-          state.canContinue &&
-          !hasComposerImages &&
-          !workingDirectoryLocked &&
-          !executionSettingsSaving
-        }
+        canSend={canQueue}
+        canContinue={canResume && !hasComposerImages}
         continuationAvailable={state.continuationAvailable}
-        working={Boolean(indicatorSnapshot?.unsettledExecutionId) && !executionPaused}
+        working={
+          Boolean(indicatorSnapshot?.unsettledExecutionId) &&
+          (!executionPaused || indicatorSnapshot?.stopAction === "interrupt")
+        }
         manualCompaction={manualCompaction}
+        queueDraft={queueMode}
         stopping={indicatorState.executionStatus === "stopping"}
-        canStop={canStop}
+        canStop={canStop && indicatorSnapshot?.stopAction === "interrupt"}
         executionId={
-          executionPaused
+          executionPaused && indicatorSnapshot?.stopAction !== "interrupt"
             ? null
             : (indicatorSnapshot?.unsettledExecutionId ?? chat.knownExecutionId)
         }
@@ -663,6 +855,7 @@ export function Chat({
           (!indicatorSnapshot?.unsettledExecutionId || executionPaused) &&
           (indicatorState.executionStatus === "accepted" ||
             chat.pending?.status === "sending" ||
+            (!queueMode && chat.pendingPrompt?.status === "sending") ||
             chat.pendingContinuation?.status === "sending")
         }
         backgroundWork={
@@ -673,19 +866,18 @@ export function Chat({
         }
         backgroundTools={ready ? (indicatorSnapshot?.backgroundTools ?? null) : null}
         onSend={() => {
+          if (!canQueue || !snapshot || !selection) return;
+          setDeferredError(null);
           if (
-            !workingDirectoryGate.current &&
-            !sendingBlocked &&
-            !composerUploads.pending() &&
-            snapshot
-          )
-            void commands
-              .send(sessionId, snapshot, state.active, state.canSend, defaultSelection, () =>
-                onTranscriptSend?.(sessionId),
-              )
-              .then((receipt) => {
-                if (receipt?.acceptance === "accepted") onSendAccepted?.(sessionId);
-              });
+            waitingToQueue ||
+            workingDirectoryGate.current ||
+            composerUploads.pending() ||
+            chat.pendingPrompt
+          ) {
+            setDeferredPrompt({ draft: promptDraft, selection, uploading, snapshot });
+          } else {
+            postPrompt(promptDraft, selection, snapshot);
+          }
         }}
         onContinue={() => {
           if (!workingDirectoryGate.current && !composerUploads.pending() && snapshot)

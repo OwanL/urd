@@ -123,6 +123,7 @@ void test("a stale Stop reports the state change and does not keep the composer 
       { reason: "quota" as const, providerId: "provider", providerName: "Provider", agentCount: 1 },
     ],
   };
+  const saved = { ...paused, stopAction: "endPaused" as const };
   const actions: string[] = [];
   const coordinator = commands(
     workspace.access,
@@ -131,10 +132,10 @@ void test("a stale Stop reports the state change and does not keep the composer 
       throw new RequestError(409, { executionId, status: "stale" });
     }),
   );
-  for (const observed of [running, paused]) {
+  for (const observed of [running, paused, saved]) {
     await coordinator.stop(sessionId, observed, undefined);
     assert.equal(coordinator.status.stopping[sessionId]?.pending, false);
     assert.match(coordinator.status.stopping[sessionId]?.error ?? "", /run changed state/);
   }
-  assert.deepEqual(actions, ["interrupt", "endPaused"]);
+  assert.deepEqual(actions, ["interrupt", "interrupt", "endPaused"]);
 });

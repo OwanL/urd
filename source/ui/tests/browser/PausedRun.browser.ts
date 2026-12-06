@@ -4,6 +4,7 @@ import { chromium } from "playwright";
 import { createServer } from "vite";
 import { editDraft, newChat } from "../../chat/ChatState.ts";
 import type { ContinuationSubmission } from "../../sessions/inputs/Continuation.ts";
+import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
 import {
   decodeWorkspace,
   emptyWorkspace,
@@ -45,7 +46,7 @@ for (const ending of ["continue", "stop"] as const) {
       if (!sessionStorage.getItem("urd.workspace.v1"))
         sessionStorage.setItem("urd.workspace.v1", json);
     }, encodeWorkspace(workspace));
-    const running = snapshot({ unsettledExecutionId: firstExecutionId });
+    const running = snapshot({ unsettledExecutionId: firstExecutionId, stopAction: "interrupt" });
     const mixed = ending === "stop";
     let current = mixed
       ? {
@@ -63,8 +64,28 @@ for (const ending of ["continue", "stop"] as const) {
       : running;
     let recovering = false;
     const actions: string[] = [];
+    const queued: UserMessageSubmission[] = [];
+    const queuePath = `/api/sessions/${sessionId}/prompt-queue`;
+    let finishUpload!: () => void;
+    const upload = new Promise<void>((resolve) => {
+      finishUpload = resolve;
+    });
+    t.after(finishUpload);
     await page.route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (
+        path.startsWith(`/api/sessions/${sessionId}/user-images/`) &&
+        route.request().method() === "PUT"
+      ) {
+        const imageId = path.split("/").at(-1)!;
+        await upload;
+        return route.fulfill({ json: { imageId, width: 1, height: 1 } });
+      }
+      if (path.startsWith(`${queuePath}/`) && route.request().method() === "DELETE") {
+        const found = queued.findIndex(({ submissionId }) => path.endsWith(submissionId));
+        if (found !== -1) queued.splice(found, 1);
+        return route.fulfill({ status: 204 });
+      }
       switch (path) {
         case "/api/workspace/tabs":
           return route.fulfill({ json: { revision: 0, tabs: [sessionId], pinnedCount: 0 } });
@@ -124,6 +145,23 @@ for (const ending of ["continue", "stop"] as const) {
           });
         case `/api/sessions/${sessionId}/snapshot`:
           return route.fulfill({ json: current });
+        case queuePath:
+          if (route.request().method() === "POST") {
+            const submission = route.request().postDataJSON() as UserMessageSubmission;
+            queued.push(submission);
+            return route.fulfill({ json: { sessionId, submission, status: "queued" } });
+          }
+          if (route.request().method() === "DELETE") {
+            queued.length = 0;
+            return route.fulfill({ status: 204 });
+          }
+          return route.fulfill({
+            json: {
+              sessionId,
+              entries: queued.map((submission) => ({ submission })),
+              held: current.stopAction === "endPaused",
+            },
+          });
         case `/api/sessions/${sessionId}/user-questions`:
         case `/api/sessions/${sessionId}/subagents/live`:
           return route.fulfill({ json: [] });
@@ -143,7 +181,7 @@ for (const ending of ["continue", "stop"] as const) {
         case `/api/sessions/${sessionId}/continuations`: {
           const submission = route.request().postDataJSON() as ContinuationSubmission;
           actions.push(`continue:${submission.resumePaused}:${submission.expectedLastExecutionId}`);
-          current = snapshot({ unsettledExecutionId: firstExecutionId });
+          current = running;
           return route.fulfill({
             json: {
               sessionId,
@@ -187,11 +225,6 @@ for (const ending of ["continue", "stop"] as const) {
         .evaluate((element) => element === document.activeElement),
       true,
     );
-    if (mixed) {
-      // Another window resumes the quota-paused agent before this window interrupts the run.
-      current = running;
-      await notify("running");
-    }
     const stop = page.getByRole("button", { name: "Stop", exact: true });
     await stop.waitFor();
     await stop.focus();
@@ -200,6 +233,8 @@ for (const ending of ["continue", "stop"] as const) {
     current = snapshot({
       unsettledExecutionId: firstExecutionId,
       canContinue: true,
+      stopAction: "endPaused",
+      latestLlmSelection: { ...selection, supportsImages: true },
       interruptId: nextExecutionId,
       pauses: [{ reason: "interrupted", providerId: null, providerName: null, agentCount: 1 }],
     });
@@ -210,7 +245,43 @@ for (const ending of ["continue", "stop"] as const) {
     await page.getByText(/Paused: Run interrupted/).waitFor();
     assert.equal(await draft.inputValue(), "Draft to preserve");
     if (ending === "stop") {
-      const button = page.getByRole("button", { name: "Stop paused run" });
+      const promptA = page.getByRole("button", { name: "Remove queued input: first held prompt" });
+      const promptB = page.getByRole("button", { name: "Remove queued input: second held prompt" });
+      await draft.fill("first held prompt");
+      const uploading = page.waitForRequest(
+        (request) =>
+          request.url().includes(`/api/sessions/${sessionId}/user-images/`) &&
+          request.method() === "PUT",
+      );
+      await draft.evaluate((element) => {
+        const data = new DataTransfer();
+        data.items.add(new File(["mock image"], "image.png", { type: "image/png" }));
+        element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: data }));
+      });
+      const imageId = new URL((await uploading).url()).pathname.split("/").at(-1);
+      await draft.press("Enter");
+      await page.getByText("Waiting to queue…", { exact: false }).waitFor();
+      assert.equal(queued.length, 0, "an unfinished upload is not yet queued");
+      await draft.fill("second held prompt");
+      finishUpload();
+      await promptA.waitFor();
+      assert.deepEqual(queued[0]?.imageIds, [imageId]);
+      assert.equal(await draft.inputValue(), "second held prompt");
+      await draft.press("Enter");
+      await promptB.waitFor();
+      await page.getByText("Queue held · 2", { exact: true }).waitFor();
+      assert.deepEqual(actions, ["interrupt"], "queueing must not resume or end the run");
+      await promptA.click();
+      await promptA.waitFor({ state: "detached" });
+      assert.deepEqual(
+        queued.map(({ text }) => text),
+        ["second held prompt"],
+      );
+      await page.getByRole("button", { name: "Clear queue" }).click();
+      await promptB.waitFor({ state: "detached" });
+      assert.equal(queued.length, 0);
+      await draft.fill("Draft to preserve");
+      const button = page.getByRole("button", { name: "End paused run" });
       await button.focus();
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => document.querySelector('[aria-label="Stopping…"]'));
@@ -224,8 +295,7 @@ for (const ending of ["continue", "stop"] as const) {
       assert.equal(await draft.evaluate((element) => element === document.activeElement), true);
       assert.deepEqual(actions, ["interrupt", "endPaused"]);
     } else {
-      await draft.fill("");
-      const button = page.getByRole("button", { name: "Continue" });
+      const button = page.getByRole("button", { name: "Continue", exact: true });
       await button.waitFor({ state: "visible" });
       const continued = page.waitForResponse(
         (response) =>
@@ -241,6 +311,7 @@ for (const ending of ["continue", "stop"] as const) {
       );
       assert.equal(saved.chats[sessionId]?.pendingContinuation, null);
       assert.equal(saved.chats[sessionId]?.knownExecutionId, firstExecutionId);
+      assert.equal(await draft.inputValue(), "Draft to preserve");
       assert.deepEqual(actions, ["interrupt", `continue:true:${firstExecutionId}`]);
     }
   });

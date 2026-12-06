@@ -11,6 +11,7 @@ import { PreferencesContext, usePreferences } from "../preferences/usePreference
 import type { SettingsTab } from "../settings/Settings.tsx";
 import { SessionClient } from "../sessions/SessionClient.ts";
 import { MessageEditing } from "../chat/message-editing/MessageEditing.ts";
+import { settleComposerHeight } from "../chat/composer/useComposerSizing.ts";
 import { WorkspacePersistence } from "./WorkspacePersistence.ts";
 import { emptyWorkspaceCommandState, WorkspaceCommands } from "./WorkspaceCommands.ts";
 import type { WorkspaceCommandState } from "./WorkspaceCommands.ts";
@@ -35,6 +36,7 @@ import { useSessionEvents } from "./useSessionEvents.ts";
 import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { conversationId, useTranscriptHandoff, type Conversation } from "./useTranscriptHandoff.ts";
 import { TranscriptHandoffStatus } from "./TranscriptHandoffStatus.tsx";
+import { useBreadcrumbFocus } from "./useBreadcrumbFocus.ts";
 import { followLatest } from "../sessions/transcript/TranscriptPosition.ts";
 import { createTranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import type { SessionEventCallbacks } from "../sessions/SessionEvents.ts";
@@ -307,11 +309,17 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     visibleTabs,
     workingTabId,
   ]);
+  const breadcrumbFocus = useBreadcrumbFocus(
+    conversationId(destination),
+    visibleSession,
+    handoff.reveal,
+  );
   const inspected = handoff.visible?.path.length ? handoff.visible : null;
   const stagingChild = handoff.staging?.path.length ? handoff.staging : null;
   const stagingPrimary = stagingChild ? null : stagingSession;
-  const inspect = (rootId: string, path: readonly SubagentLink[]) => {
+  const inspect = (rootId: string, path: readonly SubagentLink[], source?: "breadcrumb") => {
     if (isClosed(rootId) || isClosing(rootId) || isSnoozed(rootId)) return false;
+    breadcrumbFocus.navigate(source === "breadcrumb" ? (path.at(-1)?.id ?? rootId) : null);
     navigation.open(rootId);
     // Only start ahead of the effect for known visible tabs; the effect handles
     // navigation that must first reconcile tab membership.
@@ -338,9 +346,9 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     if (inspection && !openTabs.includes(inspection.rootId) && !closing.has(inspection.rootId))
       setInspection(null);
   }, [inspection, openTabs, closing]);
-  const [uploading, setUploading] = useState<ReadonlySet<string>>(() => new Set());
-  const onUploadsPendingChange = useCallback((id: string, pending: boolean) => {
-    setUploading((previous) => {
+  const [draftWork, setDraftWork] = useState<ReadonlySet<string>>(() => new Set());
+  const onDraftWorkPendingChange = useCallback((id: string, pending: boolean) => {
+    setDraftWork((previous) => {
       if (previous.has(id) === pending) return previous;
       const next = new Set(previous);
       if (pending) next.add(id);
@@ -349,7 +357,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     });
   }, []);
   const retained = openTabs.filter(
-    (id) => (id === shownActiveId && !inspected) || uploading.has(id),
+    (id) => (id === shownActiveId && !inspected) || draftWork.has(id),
   );
   const shown =
     stagingPrimary && !retained.includes(stagingPrimary) ? [...retained, stagingPrimary] : retained;
@@ -370,6 +378,19 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   useLayoutEffect(() => {
     lastPaneWasNewChat.current = showingNewChat;
   }, [showingNewChat]);
+  // The old pane is still mounted during the render that reveals the new pane.
+  const outgoingInput = promotedId && !showingNewChat ? newChat.input.current : null;
+  const outgoingFocus = outgoingInput?.closest(".chat-view")?.contains(document.activeElement);
+  const spareHeight = outgoingInput ? parseFloat(getComputedStyle(outgoingInput).marginBottom) : 0;
+  const handoffPromotedComposer = useCallback(
+    (id: string, node: HTMLTextAreaElement | null) => {
+      if (id !== promotedId || !node) return;
+      settleComposerHeight(node, spareHeight);
+      if (outgoingFocus && document.activeElement === document.body)
+        node.focus({ preventScroll: true });
+    },
+    [promotedId, spareHeight, outgoingFocus],
+  );
   const newChatFocusRequested = useRef(false);
   useLayoutEffect(() => {
     if (!showingNewChat || !newChatFocusRequested.current) return;
@@ -413,7 +434,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
             snoozeAvailable:
               connected &&
               events.statuses[id] === "idle" &&
-              !uploading.has(id) &&
+              !draftWork.has(id) &&
               commands.canClose(id, "idle"),
             closing: commandState.closing.has(id),
           }))}
@@ -590,11 +611,11 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
                 rootTitle={chats[child.rootId]?.title || "Chat"}
                 connected={connected}
                 questionsNotice={events.questionNotices[child.rootId] ?? "none"}
-                onNavigate={(path) => inspect(child.rootId, path)}
+                onNavigate={(path, source) => inspect(child.rootId, path, source)}
                 sync={sync}
                 active={id === visibleSession}
                 staging={id === stagingSession}
-                onTranscriptReady={handoff.reveal}
+                onTranscriptReady={breadcrumbFocus.reveal}
                 onTranscriptNavigate={navigateDisplayedTranscript}
               />
             );
@@ -616,19 +637,19 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
                 staging={id === stagingPrimary}
                 held={id === shownActiveId && stagingSession !== null}
                 transcriptPaused={transcriptPaused}
-                onTranscriptReady={handoff.reveal}
+                onTranscriptReady={breadcrumbFocus.reveal}
                 onTranscriptNavigate={navigateDisplayedTranscript}
                 onTranscriptSend={(session) => {
                   // Selection is intent. A journaled Send belongs to the composer that dispatched it.
                   if (session !== conversationId(destination)) {
                     sync.setPosition(session, followLatest);
                     inspect(session, []);
-                  } else sync.seek(session, { kind: "tail" });
+                  } else sync.seekTailForSend(session);
                 }}
                 onSendAccepted={onSendAccepted}
-                onComposerMount={newChat.focusPromotedComposer}
+                onComposerMount={handoffPromotedComposer}
                 pasteEnabled={!settingsOpen}
-                onUploadsPendingChange={onUploadsPendingChange}
+                onDraftWorkPendingChange={onDraftWorkPendingChange}
                 commands={commands}
                 messageEditing={messageEditing}
                 stop={commandState.stopping[id]}

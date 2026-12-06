@@ -8,6 +8,7 @@ export function PendingInputBubble({
   sessionId,
   submissionId,
   preview,
+  completePreview = false,
   removalStatus,
   removeLabel,
   checkLabel,
@@ -19,6 +20,7 @@ export function PendingInputBubble({
   sessionId?: string;
   submissionId?: string;
   preview: string | null;
+  completePreview?: boolean;
   removalStatus: PendingInputRemovalState["status"] | undefined;
   removeLabel?: string | undefined;
   checkLabel?: string | undefined;
@@ -33,7 +35,7 @@ export function PendingInputBubble({
   const [loadStatus, setLoadStatus] = useState<"loading" | "failed" | null>(null);
   const [retry, setRetry] = useState(0);
   // A supplementary scalar may leave the 256-unit preview at 255 units.
-  const mayBeTruncated = preview !== null && preview.length >= 255;
+  const mayBeTruncated = !completePreview && preview !== null && preview.length >= 255;
 
   useEffect(() => {
     if (!expanded || !mayBeTruncated || fullText !== null || !client || !sessionId || !submissionId)

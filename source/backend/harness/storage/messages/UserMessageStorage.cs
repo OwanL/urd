@@ -11,6 +11,7 @@ internal enum InputProvenance { Human, AgentQuestion, InheritedContext, AgentAss
 // Retains idempotent message acceptances/refusals and submits each accepted message with its execution.
 internal sealed class UserMessageStorage(Database database, SessionStorage sessions) {
   private const int MaxImagesPerMessage = 8;
+  internal const int DeliveryCapacity = 8;
   internal (UserMessageReceipt Receipt, bool NewlyAccepted, bool Promoted) Submit(
       Guid sessionId, long historyRevision, UserMessageSubmission submission, bool accepting, Guid proposedExecutionId,
       Guid? activeExecutionId = null, InputProvenance provenance = InputProvenance.Human, Guid? senderSessionId = null) {
@@ -21,13 +22,28 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
 
   internal (UserMessageReceipt Receipt, bool NewlyAccepted, bool Promoted) Submit(SqliteTransaction transaction,
       Guid sessionId, long historyRevision, UserMessageSubmission submission, bool accepting, Guid proposedExecutionId,
-      Guid? activeExecutionId = null, InputProvenance provenance = InputProvenance.Human, Guid? senderSessionId = null) {
+      Guid? activeExecutionId = null, InputProvenance provenance = InputProvenance.Human, Guid? senderSessionId = null) =>
+      Submit(transaction, sessionId, historyRevision, submission, accepting, proposedExecutionId, activeExecutionId,
+          provenance, senderSessionId, fromQueue: false)!.Value;
+
+  internal (UserMessageReceipt Receipt, bool NewlyAccepted, bool Promoted)? TryAdmitQueued(SqliteTransaction transaction,
+      Guid sessionId, long historyRevision, UserMessageSubmission submission, Guid? activeExecutionId) =>
+      Submit(transaction, sessionId, historyRevision, submission, accepting: true, Guid.NewGuid(), activeExecutionId,
+          InputProvenance.Human, senderSessionId: null, fromQueue: true);
+
+  private (UserMessageReceipt Receipt, bool NewlyAccepted, bool Promoted)? Submit(SqliteTransaction transaction,
+      Guid sessionId, long historyRevision, UserMessageSubmission submission, bool accepting, Guid proposedExecutionId,
+      Guid? activeExecutionId, InputProvenance provenance, Guid? senderSessionId, bool fromQueue) {
     UserMessageReceipt? retained = ReadReceipt(sessionId, submission.SubmissionId, transaction);
     if (retained is not null) {
-      EnsureSameSubmission(retained, submission);
+      EnsureSameSubmission(retained.Submission, submission);
       return (retained, false, false);
     }
 
+    if (!fromQueue && database.Scalar<bool>(transaction, """
+        SELECT EXISTS (SELECT 1 FROM prompt_queue WHERE session_id = $session AND input_id = $input);
+        """, ("$session", sessionId), ("$input", submission.SubmissionId)))
+      throw new UserMessageConflictException(submission.SubmissionId);
     Validate(sessionId, submission);
     ValidateImages(transaction, sessionId, submission.ImageIds, submission.LlmSelection!,
         inherited: provenance == InputProvenance.InheritedContext);
@@ -41,11 +57,15 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
           row.Bool("stopping"), row.NullableString("llm_selection_json"), row.NullableGuid("queued_run"),
           row.NullableString("queued_selection")),
         ("$session", sessionId));
+    if (fromQueue && active?.IsCompaction == true)
+      return null;
     Guid? compactionId = active is { IsCompaction: true } ? active.Id : null;
     Guid? deliveryRun = active?.DeliveryId;
     MessageRefusalReason? refusal = DecideRefusal(transaction, actualRevision, historyRevision, submission,
         accepting, active, activeExecutionId, provenance);
     if (refusal is { } reason) {
+      if (fromQueue)
+        return null;
       var refused = new UserMessageReceipt(sessionId, submission, MessageAcceptance.Refused, reason, null);
       InsertReceipt(transaction, refused);
       return (refused, false, false);
@@ -176,7 +196,7 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
     if (active.Id != ownedRun || (active.IsCompaction && provenance != InputProvenance.Human))
       return MessageRefusalReason.Capacity;
     if (active.DeliveryId is { } deliveryRun && database.Scalar<long>(transaction,
-        "SELECT COUNT(*) FROM execution_inputs WHERE run_id = $run AND outcome IS NULL;", ("$run", deliveryRun)) >= 8)
+        "SELECT COUNT(*) FROM execution_inputs WHERE run_id = $run AND outcome IS NULL;", ("$run", deliveryRun)) >= DeliveryCapacity)
       return MessageRefusalReason.Capacity;
     if (active.IsCompaction && active.QueuedId is null)
       return null;
@@ -211,8 +231,12 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
       throw new KeyNotFoundException($"Session {receipt.SessionId} does not exist.");
   }
 
-  private static void EnsureSameSubmission(UserMessageReceipt retained, UserMessageSubmission submission) {
-    UserMessageSubmission original = retained.Submission;
+  internal bool HasReceipt(SqliteTransaction transaction, Guid sessionId, Guid submissionId) =>
+      database.Scalar<bool>(transaction, """
+        SELECT EXISTS (SELECT 1 FROM input_decisions WHERE session_id = $session AND input_id = $input);
+        """, ("$session", sessionId), ("$input", submissionId));
+
+  internal static void EnsureSameSubmission(UserMessageSubmission original, UserMessageSubmission submission) {
     if (original with { ImageIds = null } != submission with { ImageIds = null }
         || !(original.ImageIds ?? []).SequenceEqual(submission.ImageIds ?? []))
       throw new UserMessageConflictException(submission.SubmissionId);
@@ -237,7 +261,7 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
     }
   }
 
-  private static void Validate(Guid sessionId, UserMessageSubmission submission) {
+  internal static void Validate(Guid sessionId, UserMessageSubmission submission) {
     if (sessionId == Guid.Empty)
       throw new ArgumentException("Session ID cannot be empty.", nameof(sessionId));
 

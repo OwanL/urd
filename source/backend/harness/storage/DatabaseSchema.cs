@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 67;
+  private const int SchemaVersion = 68;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
 
@@ -390,7 +390,8 @@ internal static class DatabaseSchema {
       "DROP TABLE transcript_fold_positions; DELETE FROM transcript_folds;",
       TranscriptFoldStorage.Backfill, TranscriptFoldStorage.IndexByAnswer, TranscriptFoldPositions.Schema,
       TranscriptFoldPositions.Backfill
-    ]
+    ],
+    [67] = [PromptQueueStorage.Schema]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -619,6 +620,7 @@ internal static class DatabaseSchema {
       ) STRICT;
       {{ExecutionInputsTable}}
       {{ExecutionInputsIndexes}}
+      {{PromptQueueStorage.Schema}}
       CREATE TABLE execution_messages (
           ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
           session_id TEXT NOT NULL REFERENCES sessions(session_id),

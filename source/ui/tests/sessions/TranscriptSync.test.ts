@@ -76,6 +76,28 @@ function fixture(register?: (request: Request) => Promise<void>) {
   return { sync, posted, saved, watch, frame, apply, settled };
 }
 
+void test("Send retains a confirmed live tail watch, not an unconfirmed reconnect", () => {
+  const { sync, watch, frame, apply } = fixture();
+  try {
+    sync.select("chat", "stream");
+    sync.receive("transcriptSnapshot", board(frame(1), body(1)), 100);
+    apply("chat");
+    const active = watch();
+    sync.seekTailForSend("chat");
+    assert.equal(watch(), active);
+
+    sync.select("chat", "reconnected");
+    assert.ok(sync.read("chat").ready, "the old tail remains visible during reconnect");
+    const reconnecting = watch();
+    sync.seekTailForSend("chat");
+    assert.notEqual(watch(), reconnecting);
+    assert.equal(watch().target.kind, "tail");
+    assert.equal(sync.read("chat").seekingLatest, true);
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 void test("detached scrolling saves exact reading points without publishing chat changes", () => {
   const { sync, posted, saved, watch, frame, apply } = fixture();
   const reading = (order: number, viewportOffset: number) =>

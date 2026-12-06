@@ -197,6 +197,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         return receipt;
       }
 
+      PromptQueueStorage.RequeueUnclaimed(database, transaction, executionId);
       database.Execute(transaction, $"""
         UPDATE execution_runs SET stopping = 1
         WHERE session_id = $session AND run_id = $run AND stopping = 0 AND outcome IS NULL;
@@ -263,6 +264,9 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     var result = new SessionExecutionResult(executionId, settlement.Outcome, settlement.Error);
     if (settlement.AlreadySettled)
       return (result, null);
+
+    if (checkpointed)
+      PromptQueueStorage.RequeueUnclaimed(database, transaction, executionId);
 
     // Cleanup joined the live tree. A cold resume may have been stopped before all saved
     // children acquired drivers. Retire what is still owned before settling the parent call.
@@ -347,13 +351,9 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       """, ReadIdentity, ("$session", sessionId), ("$run", runId), ("$requirePause", requirePause),
         ("$excludeStopping", excludeStopping)).ToArray();
 
-  // Called with the live tree guarded. The saved intent survives a crash before callbacks drain.
-  internal HashSet<Guid>? RequestInterrupt(ExecutionIdentity primary, bool shuttingDown, Guid? interruptId = null) => database.Write(transaction => {
-    if (!shuttingDown && database.Scalar<bool>(transaction, """
-        SELECT EXISTS (SELECT 1 FROM execution_pauses WHERE primary_session_id = $primary);
-        """, ("$primary", primary.SessionId)))
-      return null; // Already provider-paused: Stop retains the terminal cancellation meaning.
-
+  // Called with the live tree guarded. Replace any provider pauses with the full tree's
+  // interrupt intent, which survives a crash before callbacks drain.
+  internal HashSet<Guid> RequestInterrupt(ExecutionIdentity primary, Guid? interruptId = null) => database.Write(transaction => {
     ExecutionIdentity[] tree = ReadOwnedTree(transaction, primary.SessionId, primary.ExecutionId, excludeStopping: true);
     if (tree.Length == 0 || tree[0] != primary)
       throw new InvalidOperationException("The execution no longer owns the tree to interrupt.");
@@ -460,6 +460,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
       foreach (var (run, queuedAfter) in interrupted) {
         if (preservedIds.Contains(queuedAfter ?? run.ExecutionId))
           continue;
+        PromptQueueStorage.RequeueUnclaimed(database, transaction, run.ExecutionId);
         database.Execute(transaction, $"""
           UPDATE execution_tool_completions SET claimed_request_id = NULL WHERE claimed_request_id IN (
               SELECT request_id FROM execution_requests WHERE run_id = $run AND attempt = 1);

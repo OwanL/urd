@@ -34,6 +34,7 @@ public sealed partial class UrdStore : IDisposable {
     Prepass = new(database);
     Compactions = new(database, toolResults, UserImages);
     UserMessages = new(database, Sessions);
+    PromptQueue = new(database, UserMessages);
     Continuations = new(database, toolResults, Compactions);
     MessageEdits = new(database, UserMessages, PublishHistoryRetraction);
     LlmResponses = new(database, PublishHistoryRetraction);
@@ -71,6 +72,7 @@ public sealed partial class UrdStore : IDisposable {
   internal CompactionStorage Compactions { get; }
   internal UserImageStorage UserImages { get; }
   internal UserMessageStorage UserMessages { get; }
+  internal PromptQueueStorage PromptQueue { get; }
   internal ContinuationStorage Continuations { get; }
   internal MessageEditStorage MessageEdits { get; }
   internal ExecutionPauseStorage Pauses { get; }

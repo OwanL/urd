@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium, type Page } from "playwright";
-import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
-import { visibleTranscriptText } from "./TranscriptFrames.ts";
+import { startTranscriptHost, submitComposerPrompt, waitForRun } from "./TranscriptHost.ts";
+import { afterPaint, visibleTranscriptText } from "./TranscriptFrames.ts";
 
 void test(
   "a tall transcript measures past the reuse limit before revealing",
@@ -51,6 +51,131 @@ void test(
       `expected measured retry: ${repairs}`,
     );
     assert.equal(await page.getByRole("alert").filter({ hasText: "viewport" }).count(), 0);
+  },
+);
+
+void test(
+  "sends from latest keep the composer and transcript attached",
+  { timeout: 120_000 },
+  async (t) => {
+    const host = await startTranscriptHost(t);
+    const session = await host.create();
+    const reply = (end: string) =>
+      Array.from({ length: 42 }, (_, n) => `Response paragraph ${n + 1}.`)
+        .concat(end)
+        .join("\n\n");
+    await waitForRun(
+      host.client,
+      session,
+      await host.run(session, "Existing prompt", { text: reply("Existing answer ends here") }),
+    );
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await host.browserPage(
+      await browser.newContext({ viewport: { width: 1280, height: 800 } }),
+      session,
+    );
+    await visibleTranscriptText(page, "Existing answer ends here");
+    const composer = page.getByRole("textbox", { name: "Message" });
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    const cases = [
+      {
+        draft: "Keyboard first\ntwo\nthree\nfour\nfive",
+        activate: () => composer.press("Enter"),
+        end: "Keyboard answer ends here",
+      },
+      {
+        draft: "Click first\ntwo\nthree\nfour\nfive",
+        activate: () => send.click(),
+        end: "Click answer ends here",
+      },
+      {
+        draft: "Single-line send",
+        activate: () => composer.press("Enter"),
+        end: "Single-line answer ends here",
+      },
+    ];
+    const failures: string[] = [];
+    for (const { draft, activate, end } of cases) {
+      await composer.fill(draft);
+      await send.waitFor();
+      await afterPaint(page);
+      await composer.evaluate(async (field) => {
+        await Promise.allSettled(field.getAnimations().map(({ finished }) => finished));
+      });
+      const sample = await composer.evaluateHandle((field: HTMLTextAreaElement) => {
+        const port = document.querySelector<HTMLElement>("[data-transcript]")!;
+        const sample = () => ({
+          draft: field.value,
+          edge: field.form!.getBoundingClientRect().top,
+          toolbar: field.form!.querySelector(".composer-controls")!.getBoundingClientRect().top,
+          gap: port.scrollHeight - port.clientHeight - port.scrollTop,
+          jump: Boolean(document.querySelector(".jump-latest")),
+        });
+        const frames = [sample()];
+        let frame: number;
+        const record = () => {
+          frames.push(sample());
+          frame = requestAnimationFrame(record);
+        };
+        frame = requestAnimationFrame(record);
+        return () => {
+          cancelAnimationFrame(frame);
+          return frames;
+        };
+      });
+      host.model.enqueue({ text: reply(end), delayMs: 45, chunkSize: 140 });
+      const execution = await submitComposerPrompt(page, host.client, session, activate);
+      await waitForRun(host.client, session, execution);
+      await page
+        .locator(".transcript-surface:not(.transcript-stage)")
+        .getByText(end, { exact: true })
+        .waitFor();
+      await afterPaint(page);
+      const observed = await sample.evaluate((finish) => finish());
+      await sample.dispose();
+      const edges = observed.filter((frame) => frame.draft !== draft).map((frame) => frame.edge);
+      const before = observed[0]!;
+      const final = observed.at(-1)!;
+      edges.unshift(before.edge);
+      if (edges.slice(1).some((edge, index) => edge < edges[index]! - 1))
+        failures.push(
+          `${end}: composer reversed direction: ${JSON.stringify([...new Set(edges)])}`,
+        );
+      if (observed.some(({ toolbar }) => Math.abs(toolbar - before.toolbar) > 1))
+        failures.push(`${end}: toolbar shifted`);
+      if (observed.some(({ jump }) => jump)) failures.push(`${end}: Jump to latest appeared`);
+      if (final.gap > 1) failures.push(`${end}: transcript stopped ${final.gap}px before the tail`);
+      // Reset after a failure so every activation is tested from latest.
+      if (final.jump) await page.getByRole("button", { name: "Jump to latest" }).click();
+      await visibleTranscriptText(page, end);
+    }
+    assert.deepEqual(failures, []);
+
+    const port = page.getByRole("region", { name: "Conversation" });
+    const jump = page.getByRole("button", { name: "Jump to latest" });
+    await composer.fill("one\ntwo\nthree\nfour\nfive");
+    await port.hover({ position: { x: 5, y: 10 } });
+    await composer.press("ControlOrMeta+a");
+    await composer.press("Delete");
+    const resize = await composer.evaluateHandle((field) => {
+      const [animation] = field.getAnimations();
+      if (!animation) throw new Error("Expected multiline resize motion");
+      animation.pause();
+      return animation;
+    });
+    try {
+      await page.mouse.wheel(0, -250);
+      await jump.waitFor();
+    } finally {
+      await resize.evaluate(async (animation) => {
+        animation.play();
+        await animation.finished;
+      });
+      await resize.dispose();
+    }
+    await afterPaint(page);
+    assert.ok(await jump.isVisible(), "reader remains detached as the resize finishes");
   },
 );
 

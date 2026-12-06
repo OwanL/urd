@@ -118,7 +118,7 @@ export function SessionIndicators({
         sessionId={sessionId}
         busy={usageBusy}
       />
-      <div class="session-indicator-item">
+      <div class="session-indicator-item" data-accounting-item="cost">
         <span class="session-indicator-name" aria-hidden="true">
           Session cost
         </span>
@@ -132,7 +132,7 @@ export function SessionIndicators({
           class="session-usage-control"
         />
       </div>
-      <div class="session-indicator-item">
+      <div class="session-indicator-item" data-accounting-item="context">
         <span class="session-indicator-name" aria-hidden="true">
           Context
         </span>

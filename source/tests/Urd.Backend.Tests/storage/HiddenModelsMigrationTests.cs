@@ -15,6 +15,7 @@ public sealed class HiddenModelsMigrationTests {
       new PreferenceManager(store).SetModelFavorites([favorite]);
 
     database.RemoveMarkdownImageDimensions();
+    database.RemovePromptQueueSchema();
 
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();
@@ -42,6 +43,7 @@ public sealed class HiddenModelsMigrationTests {
     }
 
     database.RemoveMarkdownImageDimensions();
+    database.RemovePromptQueueSchema();
 
     database.RemoveUsageRollupSchema();
     database.RemoveFoldSchema();

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using SkiaSharp;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Sessions;
+using Urd.Core.Storage;
 using Xunit;
 using static Urd.Backend.Tests.Support.HttpTest;
 
@@ -49,6 +50,40 @@ public sealed class SessionUserImageRoutesTests {
     Assert.Equal(HttpStatusCode.NoContent, closed.StatusCode);
     using HttpResponseMessage deleted = await RequestAsync(client, HttpMethod.Get, path);
     Assert.Equal(HttpStatusCode.NotFound, deleted.StatusCode);
+  }
+
+  [Fact]
+  public async Task AChildTranscriptCanReadItsOwnImageButCannotUploadOne() {
+    using var database = new TemporaryDatabase();
+    Guid childId = Guid.NewGuid(), parentId = Guid.NewGuid(), childImage = Guid.NewGuid(), parentImage = Guid.NewGuid();
+    byte[] png = CreatePng(8);
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(parentId);
+      store.Sessions.CreateSubagent(childId, parentId, "child-image");
+      await store.UserImages.SaveAsync(parentId, parentImage, png, default);
+      await store.UserImages.SaveAsync(childId, childImage, png, default);
+    }
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+    HttpClient client = server.Client;
+    string path = $"/api/sessions/{childId}/user-images/{childImage}";
+    using (HttpResponseMessage response = await RequestAsync(client, HttpMethod.Get, path)) {
+      Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+      AssertPrivateResponse(response);
+      Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
+      using SKBitmap bitmap = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
+      Assert.Equal((8, 6), (bitmap.Width, bitmap.Height));
+    }
+    using (HttpResponseMessage response = await RequestAsync(client, HttpMethod.Get,
+        $"/api/sessions/{childId}/user-images/{parentImage}"))
+      Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    using (HttpResponseMessage response = await RequestAsync(client, HttpMethod.Put, path, ImageBody(png)))
+      Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    using (HttpResponseMessage closed = await RequestAsync(client, HttpMethod.Post, $"/api/sessions/{parentId}/close", JsonBody("{}")))
+      Assert.Equal(HttpStatusCode.NoContent, closed.StatusCode);
+    using (HttpResponseMessage response = await RequestAsync(client, HttpMethod.Get, path))
+      Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    Assert.Empty(Directory.GetFiles(database.Path + ".user-images"));
   }
 
   [Fact]

@@ -33,19 +33,11 @@ public sealed class SubagentSession : SessionBase {
     Bucket = bucket;
   }
 
-  // The inherited context opens the assignment as quoted background data and the task follows as
-  // its own input, so the title prepass sees only the task. One admission hold keeps both in the
-  // child's first request.
-  internal Task<Guid> StartAssignmentAsync(string task, string? contextBlock, LlmSelection selection) {
+  // The inherited quote opens the assignment; the task follows as its own input.
+  internal Task<Guid> StartAssignmentAsync(string task, SubagentContextInput? context, LlmSelection selection) {
     ArgumentException.ThrowIfNullOrWhiteSpace(task);
     selection.Validate();
-    UserMessageSubmission[] inputs;
-    if (contextBlock is null)
-      inputs = [new UserMessageSubmission(Guid.NewGuid(), 0, task, selection)];
-    else
-      inputs = [new UserMessageSubmission(Guid.NewGuid(), 0, contextBlock, selection),
-                new UserMessageSubmission(Guid.NewGuid(), 0, task, selection)];
-    return AdmitAssignmentAsync(inputs, ParentSessionId);
+    return AdmitAssignmentAsync(task, context, selection, ParentSessionId);
   }
 
   // A child starts from its parent's active selection and keeps its own after compaction.

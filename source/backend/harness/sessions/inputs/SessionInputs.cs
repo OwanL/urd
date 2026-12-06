@@ -1,5 +1,7 @@
 using Urd.Core.Concurrency;
+using Urd.Core.Context;
 using Urd.Core.Execution;
+using Urd.Core.Providers;
 using Urd.Core.Storage;
 
 namespace Urd.Core.Sessions;
@@ -119,38 +121,21 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     return receipt;
   }
 
-  // Admits a bounded assignment into its first execution in one lock hold, so every input shares
-  // the first request. Refusals throw: a bounded child owns no retries and no resumptions.
-  internal async Task<Guid> AdmitAssignmentAsync(IReadOnlyList<UserMessageSubmission> submissions, Guid parentSessionId) {
-    if (submissions.Count == 0)
-      throw new ArgumentException("An assignment requires at least one input.", nameof(submissions));
-
-    TaskCompletionSource? executionStart = null;
+  // Give the quote and the task one admission, so they share the child's first request.
+  internal async Task<Guid> AdmitAssignmentAsync(string task, SubagentContextInput? context,
+      LlmSelection selection, Guid parentSessionId) {
+    TaskCompletionSource executionStart;
     Guid executionId;
     using (await sessionLock.AcquireAsync()) {
-      UserMessageReceipt lead = session.WriteToStore(() => store.UserMessages.Submit(
-          session.Id, session.HistoryRevision, submissions[0], session.IsAcceptingWork, Guid.NewGuid(),
-          provenance: submissions.Count == 1 ? InputProvenance.AgentAssignment : InputProvenance.InheritedContext,
-          senderSessionId: parentSessionId)).Receipt;
-      if (lead.Acceptance != MessageAcceptance.Accepted)
-        throw new InvalidOperationException($"The assignment was refused ({lead.RefusalReason}).");
-
+      executionId = session.WriteToStore(() => store.UserMessages.AdmitAssignment(
+          session.Id, session.HistoryRevision, task, context, selection, parentSessionId, session.IsAcceptingWork));
       store.PublishChildSummaryChange(parentSessionId);
-      executionId = lead.ExecutionId!.Value;
-      foreach (UserMessageSubmission steered in submissions.Skip(1)) {
-        UserMessageReceipt receipt = session.WriteToStore(() => store.UserMessages.Submit(
-            session.Id, session.HistoryRevision, steered, session.IsAcceptingWork, Guid.NewGuid(), executionId,
-            provenance: InputProvenance.AgentAssignment, senderSessionId: parentSessionId)).Receipt;
-        if (receipt.Acceptance != MessageAcceptance.Accepted)
-          throw new InvalidOperationException($"The assignment was refused ({receipt.RefusalReason}).");
-      }
-
       session.MarkAcceptedInput();
-      executionStart = session.StartExecutionAfterUnlock(executionId, submissions[0].LlmSelection!);
+      executionStart = session.StartExecutionAfterUnlock(executionId, selection);
       session.PublishChange();
     }
 
-    executionStart?.SetResult();
+    executionStart.SetResult();
     return executionId;
   }
 }

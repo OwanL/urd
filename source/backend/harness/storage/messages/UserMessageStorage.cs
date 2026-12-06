@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
 using Urd.Core.Sessions;
@@ -28,7 +29,8 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
     }
 
     Validate(sessionId, submission);
-    ValidateImages(transaction, sessionId, submission.ImageIds, submission.LlmSelection!);
+    ValidateImages(transaction, sessionId, submission.ImageIds, submission.LlmSelection!,
+        inherited: provenance == InputProvenance.InheritedContext);
     long actualRevision = ReadRevision(transaction, sessionId);
     ActiveRun? active = database.QuerySingleOrDefault(transaction, """
       SELECT r.run_id, r.kind, r.stopping, r.llm_selection_json, q.run_id AS queued_run,
@@ -77,6 +79,26 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
     bool promoted = provenance == InputProvenance.Human && sessions.PromotePreparation(transaction, sessionId);
     return (accepted, true, promoted);
   }
+
+  // Commit the quoted context, its child-scoped attachments and the assignment together.
+  internal Guid AdmitAssignment(Guid sessionId, long revision, string task, SubagentContextInput? context,
+      LlmSelection selection, Guid parentSessionId, bool accepting) => database.Write(transaction => {
+    Guid executionId = Guid.NewGuid();
+    if (context is not null) {
+      IReadOnlyList<Guid> images = UserImageStorage.CopyToChild(database, transaction, parentSessionId, sessionId, context.ImageIds);
+      Admit(context.Text, InputProvenance.InheritedContext, null, images);
+    }
+    Admit(task, InputProvenance.AgentAssignment, context is null ? null : executionId);
+    return executionId;
+
+    void Admit(string text, InputProvenance provenance, Guid? activeExecutionId, IReadOnlyList<Guid>? images = null) {
+      var input = new UserMessageSubmission(Guid.NewGuid(), revision, text, selection, images);
+      UserMessageReceipt receipt = Submit(transaction, sessionId, revision, input, accepting, executionId,
+          activeExecutionId, provenance, parentSessionId).Receipt;
+      if (receipt.Acceptance != MessageAcceptance.Accepted)
+        throw new InvalidOperationException($"The assignment was refused ({receipt.RefusalReason}).");
+    }
+  });
 
   // Writes one agent question into the request presenting it: an accepted decision on the run's own
   // selection and an input already claimed by that request, attributed to the asking session.
@@ -178,12 +200,12 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
   }
 
   internal void ValidateImages(SqliteTransaction transaction, Guid sessionId,
-      IReadOnlyList<Guid>? imageIds, LlmSelection selection) {
+      IReadOnlyList<Guid>? imageIds, LlmSelection selection, bool inherited = false) {
     if (imageIds is not { Count: > 0 })
       return;
     if (!selection.SupportsImages)
       throw new ArgumentException("The selected model does not support images.", nameof(selection));
-    if (imageIds.Count > MaxImagesPerMessage)
+    if (!inherited && imageIds.Count > MaxImagesPerMessage)
       throw new ArgumentException($"A message can include at most {MaxImagesPerMessage} images.", nameof(imageIds));
     if (imageIds.Distinct().Count() != imageIds.Count)
       throw new ArgumentException("An image ID may only appear once per message.", nameof(imageIds));

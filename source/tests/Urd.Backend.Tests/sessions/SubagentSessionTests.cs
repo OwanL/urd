@@ -50,7 +50,7 @@ public sealed class SubagentSessionTests {
         store, (_, _) => executionClient, ModelBucket.Small, new ToolCatalog([Tool("inherited"), Tool("dropped")]),
         modelSelector: new ModelSelector(providers));
     try {
-      Guid execution = await session.StartAssignmentAsync(AssignmentTask, ParentContextBlock,
+      Guid execution = await session.StartAssignmentAsync(AssignmentTask, new(ParentContextBlock, []),
           TestLlmSelection.Default).WaitAsync(TestTimeout);
 
       await mainWaiting.Task.WaitAsync(TestTimeout);

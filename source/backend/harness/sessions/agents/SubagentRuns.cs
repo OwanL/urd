@@ -94,8 +94,7 @@ internal sealed class SubagentRuns(
     }
   }
 
-  // Reads the parent identity, inherits its working directory, resolves the bucket chat and
-  // captures the chosen parent context. A misdirected caller context fails here, not in the child.
+  // Reads the parent identity, inherits its working directory and resolves the receiving model.
   private async Task<SubagentAssignment> PrepareAssignmentAsync(HarnessToolContext caller,
       SubagentRunRequest request, CancellationToken cancellation) {
     ArgumentException.ThrowIfNullOrWhiteSpace(request.Task);
@@ -108,10 +107,8 @@ internal sealed class SubagentRuns(
     ModelBucket bucket = ModelSelector.ParseBucket(request.Bucket);
     LlmSelection selection = await modelSelector.ResolveSubagentAsync(bucket, captured,
         store.Sessions.ReadSubagentProviders(parent.Id), cancellation);
-    string? contextBlock = ReadParentContext(parent, caller, request);
     return new(new(parent.Id, caller.ExecutionId, parent.HistoryRevision), childDepth, caller.RequestId, caller.CallId,
-        parent.WorkingDirectory, request.Task,
-        contextBlock, bucket, selection);
+        parent.WorkingDirectory, request.Task, request.IncludeUserInput, bucket, selection);
   }
 
   private int GetChildDepth(SessionRecord parent, int maxDepth) {
@@ -130,13 +127,6 @@ internal sealed class SubagentRuns(
 
   private static InvalidOperationException NestingLimit(int maxDepth) =>
       new($"Subagent nesting limit reached ({maxDepth} levels below the primary). Finish the task without delegating.");
-
-  private string? ReadParentContext(SessionRecord parent, HarnessToolContext caller, SubagentRunRequest request) {
-    if (!request.IncludeUserInput)
-      return null;
-    return store.Subagents.Read(new ExecutionIdentity(parent.Id, caller.ExecutionId, parent.HistoryRevision),
-        caller.RequestId, caller.CallId);
-  }
 
   private Task<SubagentSession?> CreateSubagentAsync(SubagentAssignment assignment, bool background,
       CancellationToken cancellation) =>
@@ -168,7 +158,12 @@ internal sealed class SubagentRuns(
         await beforeChildStart(child.Id);
       executionId = await registry.WithChildAdmissionAsync<Guid?>(assignment.Owner, async () => {
         cancellation.ThrowIfCancellationRequested();
-        return await child.StartAssignmentAsync(assignment.Task, assignment.ContextBlock, assignment.Selection);
+        // Capture and bind attachments before releasing the owner fence, using the resolved
+        // main model (after any same-bucket fallback), not the parent's or prepass model.
+        SubagentContextInput? context = assignment.IncludeUserInput
+            ? store.Subagents.Read(assignment.Owner, assignment.OwningRequestId, assignment.OwningCallId,
+                assignment.Selection.SupportsImages) : null;
+        return await child.StartAssignmentAsync(assignment.Task, context, assignment.Selection);
       }, cancellation);
     } catch (OperationCanceledException failure) when (failure.CancellationToken == cancellation && cancellation.IsCancellationRequested) {
       await StopChildAsync(child);
@@ -240,5 +235,5 @@ internal sealed class SubagentRuns(
 
   // One prepared bounded child: ownership, inherited directory and its whole assignment.
   private sealed record SubagentAssignment(ExecutionIdentity Owner, int Depth, Guid OwningRequestId, string OwningCallId,
-      string? WorkingDirectory, string Task, string? ContextBlock, ModelBucket Bucket, LlmSelection Selection);
+      string? WorkingDirectory, string Task, bool IncludeUserInput, ModelBucket Bucket, LlmSelection Selection);
 }

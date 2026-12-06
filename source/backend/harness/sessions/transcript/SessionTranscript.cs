@@ -24,6 +24,9 @@ public sealed class SessionTranscript {
       MessageContentCursor cursor, CancellationToken cancellation = default) =>
       ReadUnderLockAsync(() => store.Content.Read(sessionId, cursor), cancellation);
 
+  internal Task<DataContent?> ReadUserImageAsync(Guid imageId, CancellationToken cancellation = default) =>
+      ReadUnderLockAsync(() => store.UserImages.Read(sessionId, imageId), cancellation);
+
   public async Task<DataContent?> ReadMarkdownImageAsync(MessageRef message, string key,
       CancellationToken cancellation = default) {
     if (message.Role != MessageRole.Assistant || !MarkdownImageTarget.IsKey(key))

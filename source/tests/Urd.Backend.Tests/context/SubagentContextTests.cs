@@ -40,6 +40,23 @@ public sealed class SubagentContextTests {
     Assert.Throws<InvalidOperationException>(() => fixture.Read("prior-tool"));
   }
 
+  [Fact]
+  public void ReadsAttachmentIdsOnlyFromQualifiedInputsAtTheInvokingAttempt() {
+    using var fixture = new ParentHistory();
+    Guid retainedImage = fixture.AddAttachmentHistory();
+    SubagentContextInput captured = Assert.IsType<SubagentContextInput>(fixture.Capture());
+    Assert.Equal(retainedImage, Assert.Single(captured.ImageIds));
+    SubagentContextEntry attached = Assert.Single(Entries(captured.Text), entry => entry.AttachmentNumbers is not null);
+    Assert.Equal(1, Assert.Single(attached.AttachmentNumbers!));
+    Assert.Equal("old human", attached.Text); // The compacted prefix is still eligible.
+    fixture.AdvanceParent();
+    SubagentContextInput afterAdvance = Assert.IsType<SubagentContextInput>(fixture.Capture());
+    Assert.Equal(captured.Text, afterAdvance.Text);
+    Assert.Equal(captured.ImageIds, afterAdvance.ImageIds);
+    fixture.AdvanceRevision();
+    Assert.Throws<InvalidOperationException>(() => fixture.Capture());
+  }
+
   private static SubagentContextEntry[] Entries(string? context) {
     Assert.NotNull(context);
     Assert.StartsWith("[PARENT CONTEXT:", context, StringComparison.Ordinal);
@@ -119,7 +136,30 @@ public sealed class SubagentContextTests {
         """);
     }
 
-    internal string? Read(string callId = "delegating") => reader.Read(parent, invoking, callId);
+    internal string? Read(string callId = "delegating") => Capture(callId)?.Text;
+
+    internal SubagentContextInput? Capture(string callId = "delegating") => reader.Read(parent, invoking, callId, supportsImages: true);
+
+    internal Guid AddAttachmentHistory() {
+      Guid retainedImage = Guid.NewGuid(), removed = Guid.NewGuid(), unsent = Guid.NewGuid();
+      storage.Execute($"""
+        UPDATE input_decisions SET image_ids_json = '["{retainedImage}"]' WHERE input_id = '{initial}';
+        UPDATE input_decisions SET image_ids_json = '["{Guid.NewGuid()}"]' WHERE input_id IN
+            (SELECT input_id FROM execution_inputs WHERE request_id = '{later}');
+        {Decision(removed, "superseded image")}
+        {Input(removed, retained)}
+        UPDATE input_decisions SET image_ids_json = '["{Guid.NewGuid()}"]', superseded = 1 WHERE input_id = '{removed}';
+        {Decision(unsent, "not sent image")}
+        {Input(unsent, invoking)}
+        UPDATE execution_inputs SET not_sent = 1 WHERE input_id = '{unsent}';
+        UPDATE input_decisions SET image_ids_json = '["{Guid.NewGuid()}"]' WHERE input_id = '{unsent}';
+        """);
+      return retainedImage;
+    }
+
+    internal void AdvanceRevision() => storage.Execute($"""
+      UPDATE sessions SET history_revision = 1 WHERE session_id = '{parent.SessionId}';
+      """);
 
     internal void AdvanceParent() => storage.Execute($"""
       {Compaction(Guid.NewGuid(), invoking, 2, "new compaction summary")}

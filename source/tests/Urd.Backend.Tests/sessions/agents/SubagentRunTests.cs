@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Win32.SafeHandles;
+using SkiaSharp;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Context;
 using Urd.Core.Execution;
@@ -923,6 +924,107 @@ public sealed class SubagentRunTests {
   }
 
   [Theory]
+  [InlineData(true, true, true, true)]
+  [InlineData(false, true, true, true)]
+  [InlineData(true, false, true, true)]
+  [InlineData(true, true, false, true)]
+  [InlineData(true, true, true, false)]
+  public async Task HumanAttachmentsFollowOptInAndTheReceivingModel(bool childOptIn, bool grandchildOptIn,
+      bool childSupportsImages, bool grandchildSupportsImages) {
+    const string parentTask = "delegate an image inspection";
+    const string grandchildTask = "inspect inherited attachments again";
+    ScriptedRequest? childRequest = null;
+    ScriptedRequest? grandchildRequest = null;
+    var client = new ScriptedChatClient(Route);
+    await using var fixture = await SubagentRunFixture.OpenAsync(client);
+    await fixture.SetImageSupportAsync(ModelBucket.Small, childSupportsImages);
+    await fixture.SetImageSupportAsync(ModelBucket.Medium, grandchildSupportsImages);
+    PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
+    UserImage first = await parent.SaveUserImageAsync(Guid.NewGuid(), Png(8));
+    UserImage second = await parent.SaveUserImageAsync(Guid.NewGuid(), Png(9));
+    UserImage unattached = await parent.SaveUserImageAsync(Guid.NewGuid(), Png(10));
+    LlmSelection parentSelection = TestLlmSelection.Default with { SupportsImages = true };
+    UserMessageReceipt previous = await parent.SubmitUserMessageAsync(
+        new(Guid.NewGuid(), 0, "", parentSelection, [second.ImageId, first.ImageId]));
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await parent.WaitForExecutionFinishAsync(previous.ExecutionId!.Value).WaitAsync(TestTimeout)).Outcome);
+    UserMessageReceipt receipt = await parent.SubmitUserMessageAsync(
+        new(Guid.NewGuid(), 0, parentTask, parentSelection, [first.ImageId]));
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await parent.WaitForExecutionFinishAsync(receipt.ExecutionId!.Value).WaitAsync(TestTimeout)).Outcome);
+    Assert.NotNull(childRequest);
+    Assert.NotNull(grandchildRequest);
+    Assert.Equal(ExecutionOutcome.Completed, Assert.Single(StoredTools.Read(fixture.Database),
+        call => call.CallId == "image-child").Outcome);
+    Assert.Equal(ExecutionOutcome.Completed, Assert.Single(StoredTools.Read(fixture.Database),
+        call => call.CallId == "image-grandchild").Outcome);
+
+    DataContent secondBytes = Assert.IsType<DataContent>(await parent.ReadUserImageAsync(second.ImageId));
+    DataContent firstBytes = Assert.IsType<DataContent>(await parent.ReadUserImageAsync(first.ImageId));
+    string[] expectedBytes = [ImageKey(secondBytes), ImageKey(firstBytes)];
+    AssertRequest(childRequest, childOptIn, childOptIn && childSupportsImages);
+    AssertRequest(grandchildRequest, childOptIn && grandchildOptIn,
+        childOptIn && grandchildOptIn && childSupportsImages && grandchildSupportsImages);
+    Assert.Empty(client.Requests.Zip(client.Options)
+        .Select(pair => new ScriptedRequest(pair.First, pair.Second))
+        .Where(request => request.Purpose != "conversation").SelectMany(request => Images(request.Messages)));
+
+    SessionRecord child = ChildForCall(fixture, "image-child");
+    using var reopened = UrdStore.Open(fixture.Database.Path);
+    ChatMessage[] reopenedMessages = reopened.Compactions.ReadContext(child.Id, 0).ReadMessages().ToArray();
+    Assert.Equal(childOptIn && childSupportsImages ? expectedBytes : [], Images(reopenedMessages).Select(ImageKey));
+    Assert.Null(reopened.UserImages.Find(child.Id, unattached.ImageId));
+    Assert.Null(reopened.UserImages.Find(child.Id, first.ImageId));
+    Assert.Equal(3, Directory.GetFiles(fixture.Database.Path + ".user-images").Length);
+
+    void AssertRequest(ScriptedRequest request, bool includesContext, bool includesImages) {
+      SubagentContextEntry[] entries = ContextEntries(request);
+      Assert.Equal(includesContext, entries.Any(entry => entry.Text == parentTask && entry.RequestId is not null));
+      Assert.Equal(includesImages ? expectedBytes : [], Images(request.Messages).Select(ImageKey));
+      Assert.Equal(includesContext && !includesImages,
+          entries.Any(entry => entry.Text == SubagentContext.UserImageOmitted));
+      if (includesImages) {
+        Assert.Equal(new[] { 1, 2 }, Assert.Single(entries, entry => entry.Text.Length == 0).AttachmentNumbers);
+        Assert.Equal(new[] { 2 }, Assert.Single(entries, entry => entry.Text == parentTask).AttachmentNumbers);
+        Assert.Equal(ContextEntries(childRequest)[0].RequestId, entries[0].RequestId);
+      }
+      Assert.All(request.Messages, message => {
+        Assert.DoesNotContain(first.ImageId.ToString(), message.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(second.ImageId.ToString(), message.Text, StringComparison.Ordinal);
+      });
+    }
+
+    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
+      if (request.Purpose == "title")
+        return TextUpdates([ChildTitle], token);
+      if (request.Purpose != "conversation")
+        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+      if (HasUserText(request, grandchildTask)) {
+        grandchildRequest = request;
+        return TextUpdates([ChildReport], token);
+      }
+      if (HasUserText(request, AssignmentTask)) {
+        if (HasResult(request, "image-grandchild"))
+          return TextUpdates([ChildReport], token);
+        childRequest = request;
+        return ToolBatch(token, Delegate("image-grandchild", grandchildTask, bucket: "medium", includeUserInput: grandchildOptIn));
+      }
+      return HasUserText(request, parentTask) && !HasResult(request, "image-child")
+          ? ToolBatch(token, Delegate("image-child", AssignmentTask, includeUserInput: childOptIn)) : Complete(token);
+    }
+
+    static IEnumerable<DataContent> Images(IEnumerable<ChatMessage> messages) =>
+        messages.SelectMany(message => message.Contents).OfType<DataContent>();
+    static string ImageKey(DataContent image) => image.MediaType + ":" + Convert.ToHexString(image.Data.Span);
+    static byte[] Png(int width) {
+      using var bitmap = new SKBitmap(width, 6);
+      using var image = SKImage.FromBitmap(bitmap);
+      using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+      return encoded.ToArray();
+    }
+  }
+
+  [Theory]
   [InlineData("option A", true)]
   [InlineData("a freeform answer", true)]
   [InlineData("option A", false)]
@@ -1463,6 +1565,11 @@ public sealed class SubagentRunTests {
 
     internal async Task<HarnessToolContext> StartOwnerAsync() =>
         await owner.StartAsync(store, Manager, await Manager.GetPrimaryAsync(ParentSessionId), "spawn");
+
+    internal async Task SetImageSupportAsync(ModelBucket bucket, bool supportsImages) {
+      ConfiguredModel configured = Assert.Single(new PreferenceManager(store).Read().ModelChoices.ModelsFor(bucket));
+      await providers.SaveModelSettingsAsync(new(configured.ConnectionId, configured.ModelId, ModelFamily.OpenAI, supportsImages));
+    }
 
     internal async Task<Guid> AddProviderAsync() {
       ProviderConnection connection = await providers.AddCustomAsync(

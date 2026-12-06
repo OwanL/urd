@@ -43,6 +43,25 @@ internal sealed class UserImageStorage(Database database, string directory, Acti
     });
   }
 
+  // Give an admitted child its own IDs for already-managed files, without opening or copying bytes.
+  internal static IReadOnlyList<Guid> CopyToChild(Database database, SqliteTransaction transaction,
+      Guid parentId, Guid childId, IReadOnlyList<Guid> imageIds) {
+    var copies = new Guid[imageIds.Count];
+    for (int index = 0; index < imageIds.Count; index++) {
+      Guid imageId = Guid.NewGuid();
+      if (database.Execute(transaction, """
+          INSERT INTO user_images (session_id, image_id, source_hash, file_hash, media_type, byte_length, width, height)
+          SELECT child.session_id, $copy, source.source_hash, source.file_hash, source.media_type, source.byte_length,
+              source.width, source.height
+          FROM user_images source JOIN sessions child ON child.parent_session_id = source.session_id
+          WHERE source.session_id = $parent AND source.image_id = $image AND child.session_id = $child;
+          """, ("$copy", imageId), ("$parent", parentId), ("$image", imageIds[index]), ("$child", childId)) != 1)
+        throw new InvalidDataException("An inherited image is missing from the parent session.");
+      copies[index] = imageId;
+    }
+    return copies;
+  }
+
   private UserImage? CheckExisting(SqliteTransaction transaction, Guid sessionId, Guid imageId, string sourceHash) {
     var retained = database.QuerySingleOrDefault(transaction, """
         SELECT source_hash, width, height FROM user_images WHERE session_id = $session AND image_id = $image;

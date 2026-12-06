@@ -147,10 +147,12 @@ the shutdown fence. See
 
 `subagent` takes a self-contained `task`, `bucket` (`small`, `medium`, `large`) and required
 `includeUserInput`. When true, quote only human messages and answered `ask_user` exchanges visible
-to the parent at delegation, including question/context/choices; nested delegation opts in again.
-When false, inherit no parent history. No exact-model, caller-title, working-directory, named-role
-or full-history option. Child [starting context](context.md) is separate from inherited human
-history.
+at the invoking request's attempted input boundary, including question/context/choices. An
+image-capable receiving model gets attached human images through child-scoped references to the
+existing managed files. A text-only route receives an omission marker instead; a later nested
+agent cannot recover those images. Each nested delegation opts in again. When false, inherit no
+parent history. No exact-model, caller-title, working-directory, named-role or full-history option.
+Child [starting context](context.md) is separate from inherited human history.
 
 The primary inherits the Settings default provider scope and can change it live. Automatic allows
 available connections; an explicit list restricts to that list, and an empty list disables

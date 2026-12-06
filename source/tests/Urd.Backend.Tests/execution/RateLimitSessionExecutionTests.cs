@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.Extensions.AI;
+using SkiaSharp;
 using Urd.Core.Compaction;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
@@ -220,10 +221,12 @@ public sealed class RateLimitSessionExecutionTests {
   }
 
   [Theory]
-  [InlineData(false, false)]
-  [InlineData(true, true)]
-  [InlineData(true, false)]
-  public async Task NewChildRoutesWithinItsBucketOrWaitsOnTheOriginalProvider(bool down, bool sameBucketAlternative) {
+  [InlineData(false, false, true)]
+  [InlineData(true, true, false)]
+  [InlineData(true, true, true)]
+  [InlineData(true, false, false)]
+  public async Task NewChildRoutesWithinItsBucketOrWaitsOnTheOriginalProvider(bool down, bool sameBucketAlternative,
+      bool originalSupportsImages) {
     const string originalModel = "original-model", alternateModel = "alternate-model";
     const string childTask = "inspect the carmine branch";
     var clock = new ManualProviderClock();
@@ -242,6 +245,9 @@ public sealed class RateLimitSessionExecutionTests {
     var selector = new ModelSelector(providers);
     ProviderConnection original = await AddProviderAsync("original");
     ProviderConnection alternate = await AddProviderAsync("alternate");
+    await providers.SaveModelSettingsAsync(new(original.Id, originalModel, ModelFamily.OpenAI, originalSupportsImages));
+    await providers.SaveModelSettingsAsync(new(alternate.Id, alternateModel, ModelFamily.OpenAI, !originalSupportsImages));
+    bool receivingSupportsImages = sameBucketAlternative ? !originalSupportsImages : originalSupportsImages;
     using var originalClient = providers.CreateChatClient(original);
     using var alternateClient = providers.CreateChatClient(alternate);
     using var fixtureClient = new ScriptedChatClient(Route);
@@ -266,7 +272,12 @@ public sealed class RateLimitSessionExecutionTests {
       Assert.Equal(original.Id, exact.Connection.Id);
       Assert.Equal(originalModel, exact.ModelId);
       PrimarySession parent = await sessions.CreatePrimaryAsync();
-      UserMessageReceipt accepted = await parent.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "delegate", TestLlmSelection.Default));
+      using var bitmap = new SKBitmap(8, 6);
+      using var image = SKImage.FromBitmap(bitmap);
+      using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+      UserImage attachment = await parent.SaveUserImageAsync(Guid.NewGuid(), png.ToArray());
+      UserMessageReceipt accepted = await parent.SubmitUserMessageAsync(
+          new(Guid.NewGuid(), 0, "delegate", TestLlmSelection.Default with { SupportsImages = true }, [attachment.ImageId]));
       Guid run = Assert.IsType<Guid>(accepted.ExecutionId);
       if (down && !sameBucketAlternative) {
         Assert.Equal(TimeSpan.FromMinutes(10), await clock.NextDelayAsync());
@@ -280,6 +291,9 @@ public sealed class RateLimitSessionExecutionTests {
             (await parent.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
         Assert.Equal(sameBucketAlternative ? "alternate.invalid" : "original.invalid",
             handler.Requests.Last(request => request.Method == HttpMethod.Post).Uri.Host);
+        string body = Assert.Single(success.Requests).Body;
+        Assert.Equal(receivingSupportsImages, body.Contains("\"input_image\"", StringComparison.Ordinal));
+        Assert.NotEqual(receivingSupportsImages, body.Contains("User image attachment omitted", StringComparison.Ordinal));
       }
       StoredTool call = Assert.Single(StoredTools.Read(database));
       if (down && !sameBucketAlternative)
@@ -290,6 +304,7 @@ public sealed class RateLimitSessionExecutionTests {
       LlmSelection saved = Assert.IsType<LlmSelection>(store.Snapshots.ReadPersisted(child).LatestLlmSelection);
       Assert.Equal(sameBucketAlternative ? alternate.Id : original.Id, saved.Connection.Id);
       Assert.Equal(sameBucketAlternative ? alternateModel : originalModel, saved.ModelId);
+      Assert.Equal(receivingSupportsImages, saved.SupportsImages);
     } finally {
       await sessions.ShutdownSessionsAsync().WaitAsync(TestTimeout);
       await providers.ShutdownAsync().WaitAsync(TestTimeout);
@@ -313,7 +328,7 @@ public sealed class RateLimitSessionExecutionTests {
       }
       if (request.Messages.Any(message => message.Role == ChatRole.Tool)) return Complete(token);
       return ToolBatch(token, new FunctionCallContent("start-child", "subagent", new Dictionary<string, object?> {
-        ["bucket"] = "small", ["includeUserInput"] = false, ["task"] = childTask
+        ["bucket"] = "small", ["includeUserInput"] = true, ["task"] = childTask
       }));
     }
   }

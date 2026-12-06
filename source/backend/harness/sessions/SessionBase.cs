@@ -310,8 +310,8 @@ public abstract partial class SessionBase {
       inputs.AdmitContinuationAsync(submission);
   private protected Task<UserMessageReceipt> AdmitUserMessageAsync(UserMessageSubmission submission) =>
       inputs.AdmitUserMessageAsync(submission);
-  private protected Task<Guid> AdmitAssignmentAsync(IReadOnlyList<UserMessageSubmission> submissions, Guid parentSessionId) =>
-      inputs.AdmitAssignmentAsync(submissions, parentSessionId);
+  private protected Task<Guid> AdmitAssignmentAsync(string task, SubagentContextInput? context,
+      LlmSelection selection, Guid parentSessionId) => inputs.AdmitAssignmentAsync(task, context, selection, parentSessionId);
 
   public Task<MessageEditReceipt?> ReadMessageEditReceiptAsync(Guid operationId, CancellationToken cancellation = default) =>
       messageEditing.ReadReceiptAsync(operationId, cancellation);

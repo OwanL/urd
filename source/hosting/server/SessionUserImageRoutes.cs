@@ -14,8 +14,8 @@ internal static class SessionUserImageRoutes {
     routes.MapPut(ImageRoute, (HttpContext http, Guid sessionId, Guid imageId) =>
         SessionRoutes.WithSessionAsync(http, sessions, sessionId, session => SaveAsync(http, session, imageId)));
     routes.MapGet(ImageRoute, (HttpContext http, Guid sessionId, Guid imageId) =>
-        SessionRoutes.WithSessionAsync(http, sessions, sessionId, async session => {
-          DataContent? image = await session.ReadUserImageAsync(imageId, http.RequestAborted);
+        SessionTranscriptRoutes.WithTranscriptAsync(http, sessions, sessionId, async (transcript, _) => {
+          DataContent? image = await transcript.ReadUserImageAsync(imageId, http.RequestAborted);
           return image is null ? Results.NotFound() : Results.Bytes(image.Data, image.MediaType);
         }));
   }

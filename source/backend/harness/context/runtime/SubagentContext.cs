@@ -5,7 +5,10 @@ namespace Urd.Core.Context;
 
 internal sealed record SubagentContextEntry(
     string Source, string Text, Guid? RequestId = null, string? CallId = null, string? Tool = null,
-    string? SenderSessionId = null, Guid? OriginRequestId = null);
+    string? SenderSessionId = null, Guid? OriginRequestId = null, IReadOnlyList<int>? AttachmentNumbers = null);
+
+// Image IDs are stored as scoped attachments, not in the provider-visible quotation.
+internal sealed record SubagentContextInput(string Text, IReadOnlyList<Guid> ImageIds);
 
 internal static class SubagentContext {
   internal const string UserImageOmitted = "[User image attachment omitted from inherited context.]";

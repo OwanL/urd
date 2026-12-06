@@ -2,13 +2,13 @@ import type { RefObject } from "preact";
 import { useRef, useState } from "preact/hooks";
 import { Popover } from "../../controls/Popover.tsx";
 import { initialSnooze, maximumSnoozeMinutes, minuteMs, returnTime } from "./SnoozeDuration.ts";
-import { SnoozeWheel } from "./SnoozeWheel.tsx";
+import { rowHeight, SnoozeWheel } from "./SnoozeWheel.tsx";
 import "./snooze.css";
 
 const units = [
-  { label: "Days", step: 1440, cycle: 366 },
-  { label: "Hours", step: 60, cycle: 24 },
-  { label: "Minutes", step: 1, cycle: 60 },
+  { label: "Days", step: 1440, count: 366 },
+  { label: "Hours", step: 60, count: 24 },
+  { label: "Minutes", step: 1, count: 60 },
 ];
 
 export function SnoozePicker({
@@ -32,20 +32,31 @@ export function SnoozePicker({
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
   const submitButton = useRef<HTMLButtonElement>(null);
+  const wheels = useRef<HTMLDivElement>(null);
   const until = new Date(from + minutes * minuteMs);
   const problem =
     !available && !pending ? "Only idle chats with no pending work can be snoozed." : error;
 
   async function confirm() {
-    if (submitting.current || !minutes || !available) return;
-    if (until.getTime() <= Date.now()) {
+    if (submitting.current || !available) return;
+    const selected = Math.min(
+      maximumSnoozeMinutes,
+      Array.from(
+        wheels.current?.querySelectorAll<HTMLElement>(".snooze-wheel") ?? [],
+        (wheel, index) => Math.round(wheel.scrollTop / rowHeight) * units[index]!.step,
+      ).reduce((sum, value) => sum + value, 0),
+    );
+    setMinutes(selected);
+    if (!selected) return;
+    const deadline = new Date(from + selected * minuteMs);
+    if (deadline.getTime() <= Date.now()) {
       setError("Choose a return time in the future.");
       return;
     }
     submitting.current = true;
     setPending(true);
     setError(null);
-    const failure = await snooze(until.toISOString());
+    const failure = await snooze(deadline.toISOString());
     submitting.current = false;
     setPending(false);
     if (failure) setError(failure);
@@ -65,16 +76,21 @@ export function SnoozePicker({
           <span key={label}>{label}</span>
         ))}
       </div>
-      <div class="snooze-wheels">
+      <div class="snooze-wheels" ref={wheels}>
         {units.map((unit) => (
           <SnoozeWheel
             key={unit.label}
             {...unit}
             minutes={minutes}
             disabled={pending}
-            adjust={(delta) => {
+            adjust={(next) => {
               setError(null);
-              setMinutes((value) => Math.min(maximumSnoozeMinutes, Math.max(0, value + delta)));
+              setMinutes((value) =>
+                Math.min(
+                  maximumSnoozeMinutes,
+                  value + (next - (Math.floor(value / unit.step) % unit.count)) * unit.step,
+                ),
+              );
             }}
           />
         ))}

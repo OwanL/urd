@@ -171,8 +171,9 @@ Pending controls remain focusable but unavailable, so state changes preserve key
 A press begun on one action or execution cannot activate another after a state change.
 More options holds session details; these never crowd or wrap the toolbar.
 Right-click a chat tab or press Shift+F10 on it and choose **Snooze…**. Scroll or drag the day,
-hour and minute wheels, or use the arrow keys. The wheels default to 9:00 am local time tomorrow
-and show the return time before you confirm. Only idle chats with no pending work can be snoozed.
+hour and minute wheels, or use the arrow keys. Each wheel stops at the ends of its range without
+rolling over to the next unit. The wheels default to 9:00 am local time tomorrow and show the
+return time before you confirm. Only idle chats with no pending work can be snoozed.
 History, drafts and shared tab order are retained.
 The header moon lists snoozed chats and lets you restore them early. The deadline survives a
 restart; a returning tab is not selected or focused, and no work starts.

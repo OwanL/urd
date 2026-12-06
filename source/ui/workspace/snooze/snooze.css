@@ -40,6 +40,7 @@
   padding-block: calc(2 * var(--snooze-row-height));
   overflow: hidden auto;
   overflow-anchor: none;
+  scroll-snap-type: y mandatory;
   overscroll-behavior: contain;
   scrollbar-width: none;
   touch-action: pan-y pinch-zoom;
@@ -53,6 +54,7 @@
 }
 
 .snooze-wheel[data-dragging] {
+  scroll-snap-type: none;
   cursor: grabbing;
 }
 
@@ -69,6 +71,7 @@
   display: grid;
   place-items: center;
   height: var(--snooze-row-height);
+  scroll-snap-align: center;
   color: var(--text-secondary);
 }
 

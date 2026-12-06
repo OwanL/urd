@@ -573,10 +573,12 @@ public sealed class BrowserViewerStreamsTests {
     }
 
     private async Task<JsonElement?> RecordCdp(string command) {
+      // Tests can change the handler as soon as they observe a command.
+      Func<string, Task> handleCommand = OnCdp;
       // The initial screenshot races with input and teardown; only the frame tests assert it.
       if (recordScreenshots || command != "Page.captureScreenshot")
         commands.Writer.TryWrite(command);
-      await OnCdp(command);
+      await handleCommand(command);
       return command == "Page.captureScreenshot" && ScreenshotData is { } encoded
           ? JsonSerializer.SerializeToElement(new { data = encoded })
           : null;

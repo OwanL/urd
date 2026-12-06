@@ -34,6 +34,7 @@ export function FolderPicker({
   feedback,
 }: FolderPickerProps) {
   const client = useMemo(() => new DirectoryClient(new URL(window.location.origin)), []);
+  const heading = useRef<HTMLElement>(null);
   const pathInput = useRef<HTMLInputElement>(null);
   const breadcrumbs = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -58,6 +59,46 @@ export function FolderPicker({
       mounted.current = false;
       closed.current = true;
     };
+  }, []);
+
+  // This centered picker obscures its surroundings, unlike the nonmodal menus using Popover.
+  useLayoutEffect(() => {
+    const picker = heading.current?.closest<HTMLElement>(".folder-picker");
+    if (!picker) return;
+    const containFocus = (event: KeyboardEvent) => {
+      const active = picker.ownerDocument.activeElement;
+      if (
+        event.key !== "Tab" ||
+        event.defaultPrevented ||
+        !picker.matches(":popover-open") ||
+        (event.target !== picker.ownerDocument.body && !picker.contains(event.target as Node)) ||
+        (active !== picker.ownerDocument.body && !picker.contains(active))
+      )
+        return;
+      const controls = Array.from(
+        picker.querySelectorAll<HTMLElement>("button, input, [tabindex]"),
+      ).filter(
+        (element) =>
+          element.tabIndex >= 0 &&
+          !element.matches(":disabled") &&
+          element.getClientRects().length > 0,
+      );
+      const first = controls[0];
+      const last = controls.at(-1);
+      if (!first || !last) {
+        event.preventDefault();
+        picker.focus({ preventScroll: true });
+      } else if (!controls.includes(active as HTMLElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus({ preventScroll: true });
+      } else if ((event.shiftKey && active === first) || (!event.shiftKey && active === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus({ preventScroll: true });
+      }
+    };
+    const ownerDocument = picker.ownerDocument;
+    ownerDocument.addEventListener("keydown", containFocus);
+    return () => ownerDocument.removeEventListener("keydown", containFocus);
   }, []);
 
   useLayoutEffect(() => {
@@ -170,7 +211,7 @@ export function FolderPicker({
       initialFocus={listRef}
       onClose={close}
     >
-      <header class="folder-picker-heading">
+      <header ref={heading} class="folder-picker-heading">
         <h2>{title}</h2>
       </header>
       <div class="folder-picker-location">

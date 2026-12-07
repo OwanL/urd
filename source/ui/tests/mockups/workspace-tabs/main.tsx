@@ -40,6 +40,6 @@ if (
     ],
   });
   startMotionPreference();
-  installMotionStudies();
+  installMotionStudies(root);
   render(<Workspace providerClient={new ProviderClient(new URL(location.href))} />, root);
 }

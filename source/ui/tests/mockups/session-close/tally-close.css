@@ -1,0 +1,47 @@
+.tally-chip,
+.tally-dot {
+  position: absolute;
+  pointer-events: none;
+}
+
+.tally-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 8px;
+  border: 1px solid #383838;
+  border-radius: 999px;
+  background: #151515;
+  color: var(--text-secondary);
+  font-size: 12px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.5);
+}
+.tally-chip svg {
+  width: 14px;
+  height: 14px;
+}
+.tally-chip path {
+  fill: none;
+  stroke: #e3e3e3;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+}
+.tally-number {
+  display: inline-grid;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.tally-number > span {
+  grid-area: 1 / 1;
+}
+.tally-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e8e8e8;
+  box-shadow: 0 0 8px rgb(255 255 255 / 0.5);
+}

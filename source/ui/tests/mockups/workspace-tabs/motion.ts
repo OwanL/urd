@@ -1,15 +1,18 @@
 import { springEasing } from "../../../controls/SpringEasing.ts";
 import { prefersReducedMotion } from "../../../preferences/MotionPreference.ts";
+import { settled } from "../session-close/motion.ts";
+import { playCloseTally, tallyPress, tallyPressFrames } from "../session-close/TallyClose.ts";
+import { observeTabCommits } from "./committedMotion.ts";
 import "./motion.css";
 
 type Study = "impact" | "rubber" | "current";
 
-// This is a visual layer only: the Workspace still owns all drag and drop behavior.
-export function installMotionStudies() {
+// This is a visual layer only: the Workspace still owns every tab action.
+export function installMotionStudies(root: HTMLElement) {
   let study: Study = "impact";
   const panel = document.createElement("fieldset");
   panel.className = "motion-studies";
-  panel.innerHTML = `<legend>Drag study</legend><label><input type="radio" name="study" value="impact" checked> Impact</label><label><input type="radio" name="study" value="rubber"> Rubber rail</label><label><input type="radio" name="study" value="current"> Current</label>`;
+  panel.innerHTML = `<legend>Tab motion</legend><label><input type="radio" name="study" value="impact" checked> Impact</label><label><input type="radio" name="study" value="rubber"> Rubber rail</label><label><input type="radio" name="study" value="current"> Current</label>`;
   document.body.prepend(panel);
   const layer = document.createElement("div");
   layer.className = "study-layer";
@@ -18,7 +21,9 @@ export function installMotionStudies() {
   const animations = new Set<Animation>();
   const neighborMotion = new Map<HTMLElement, Animation>();
   let rail: HTMLElement | null = null;
+  let tallyLayer: HTMLElement | null = null;
   let pointer: number | null = null;
+  let pointerLanding: HTMLElement | null = null;
   function stopNeighbors() {
     for (const animation of neighborMotion.values()) animation.cancel();
     neighborMotion.clear();
@@ -29,19 +34,27 @@ export function installMotionStudies() {
     animations.clear();
     layer.replaceChildren();
     rail = null;
+    pointerLanding = null;
+  }
+  function clearTally() {
+    for (const animation of tallyLayer?.getAnimations({ subtree: true }) ?? []) animation.cancel();
+    tallyLayer?.remove();
+    tallyLayer = null;
   }
   panel.addEventListener("change", (event) => {
     study = (event.target as HTMLInputElement).value as Study;
     document.documentElement.dataset.tabStudy = study;
     clear();
+    clearTally();
   });
   document.documentElement.dataset.tabStudy = study;
   const spring = springEasing(0.48);
-  function echo(tab: HTMLElement, frames: Keyframe[], duration: number) {
-    const strip = tab.closest<HTMLElement>(".chat-tabs");
-    if (!strip || prefersReducedMotion() || study === "current") return;
+  function echo(tab: HTMLElement, frames: Keyframe[], duration: number, isCommit = false) {
+    const slot = tab.closest<HTMLElement>(".chat-tabs, .working-tab-slot");
+    if (!slot || prefersReducedMotion() || study === "current") return;
     const bounds = tab.getBoundingClientRect();
-    const viewport = strip.getBoundingClientRect();
+    const viewport = slot.getBoundingClientRect();
+    if (bounds.right <= viewport.left || bounds.left >= viewport.right) return;
     const clip = document.createElement("div");
     clip.className = "study-clip";
     Object.assign(clip.style, {
@@ -52,7 +65,7 @@ export function installMotionStudies() {
     });
     // A title-less surface accent avoids duplicating controls or readable tab labels.
     const copy = document.createElement("div");
-    copy.className = `study-echo ${study === "impact" ? "impact-echo" : "rubber-echo"}`;
+    copy.className = `study-echo ${study === "impact" ? "impact-echo" : "rubber-echo"}${isCommit ? " commit-echo" : ""}`;
     Object.assign(copy.style, {
       left: `${bounds.left - viewport.left}px`,
       top: `${bounds.top - viewport.top}px`,
@@ -68,6 +81,43 @@ export function installMotionStudies() {
       clip.remove();
     };
   }
+  observeTabCommits(root, {
+    enabled: () => study === "impact" && !prefersReducedMotion(),
+    accent(tab, travel) {
+      // The pointer release already paints a landing on the held tab.
+      if (tab === pointerLanding) return;
+      const kick = Math.sign(travel) * Math.min(Math.abs(travel), 26);
+      echo(
+        tab,
+        [
+          { transform: `scale(1.02, ${kick ? 0.72 : 0.64})`, opacity: 1 },
+          { offset: 0.58, transform: `translateX(${kick}px) scale(0.96, 1.14)`, opacity: 0.75 },
+          { transform: `translateX(${kick}px)`, opacity: 0 },
+        ],
+        290,
+        true,
+      );
+    },
+    depart(ghost) {
+      // Retune the existing inert departure; its cleanup, focus and gap timing stay with Workspace.
+      const effect = ghost.getAnimations()[0]?.effect;
+      if (!(effect instanceof KeyframeEffect)) return;
+      const bounds = ghost.getBoundingClientRect();
+      effect.setKeyframes(tallyPressFrames);
+      effect.updateTiming(tallyPress);
+      clearTally();
+      const close = document.createElement("div");
+      close.className = "study-layer tally-layer";
+      close.setAttribute("aria-hidden", "true");
+      document.body.append(close);
+      tallyLayer = close;
+      playCloseTally(close, bounds, true);
+      void settled(close).then(() => {
+        close.remove();
+        if (tallyLayer === close) tallyLayer = null;
+      });
+    },
+  });
   // The rail is a separate decoration; it never participates in scrolling.
   function releaseRail() {
     const released = rail;
@@ -115,7 +165,9 @@ export function installMotionStudies() {
     true,
   );
   new MutationObserver(() => {
-    if (prefersReducedMotion()) clear();
+    if (!prefersReducedMotion()) return;
+    clear();
+    clearTally();
   }).observe(document.documentElement, { attributeFilter: ["data-reduced-motion"] });
   function give(tab: HTMLElement, depth: number, rebound: number, duration: number) {
     neighborMotion.get(tab)?.cancel();
@@ -245,6 +297,10 @@ export function installMotionStudies() {
       stopNeighbors();
       releaseRail();
       const impact = study === "impact";
+      pointerLanding = held;
+      window.setTimeout(() => {
+        if (pointerLanding === held) pointerLanding = null;
+      }, 0);
       echo(
         held,
         [

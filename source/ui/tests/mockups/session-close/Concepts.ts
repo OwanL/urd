@@ -1,6 +1,7 @@
 /** Close concepts. Each plays on ghosts of the departing tab (and transcript) and says when the strip and next chat should move. */
 import { springEasing } from "../../../controls/SpringEasing.ts";
-import { easing } from "./motion.ts";
+import { centre, check, decoration, easing, pointAt } from "./motion.ts";
+import { playCloseTally, tallyPress, tallyPressFrames } from "./TallyClose.ts";
 import { place, transcriptArea, type Timing } from "./Stage.ts";
 
 export type CloseScene = {
@@ -32,28 +33,8 @@ export type CloseConcept = {
 };
 
 const forwards = "forwards" as const;
-let tally = 2; // Pretend a couple of chats were already closed today.
 const both = "both" as const;
 const gapMotion = { duration: 480, easing: easing.gap };
-
-function decoration(parent: HTMLElement, className: string, markup = ""): HTMLElement {
-  const element = document.createElement("span");
-  element.className = className;
-  element.innerHTML = markup;
-  parent.append(element);
-  return element;
-}
-
-/** A layer decoration centred on a point. */
-function pointAt(layer: HTMLElement, className: string, x: number, y: number, markup = "") {
-  const element = decoration(layer, className, markup);
-  Object.assign(element.style, { left: `${x}px`, top: `${y}px` });
-  return element;
-}
-
-const centre = (rect: DOMRect) => [rect.left + rect.width / 2, rect.top + rect.height / 2] as const;
-const check =
-  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" pathLength="1"/></svg>';
 
 function burst(layer: HTMLElement, x: number, y: number, count: number, reach: number, delay = 0) {
   for (let index = 0; index < count; index++) {
@@ -95,95 +76,13 @@ function tuck(tab: HTMLElement, delay: number): Timing {
 }
 
 function playTally({ layer, tab }: CloseScene, elastic = false): ClosePlan {
-  const count = ++tally;
-  const chip = decoration(
-    layer,
-    "tally-chip",
-    `${check}<span class="tally-number"><span>${count - 1}</span><span>${count}</span></span> done today`,
-  );
-  // Park the counter beside the new-chat button, where the next task starts.
-  const anchor = document
-    .querySelector('.top-strip [aria-label="New chat"]')!
-    .getBoundingClientRect();
-  Object.assign(chip.style, {
-    right: `${innerWidth - anchor.left + 8}px`,
-    top: `${anchor.top + anchor.height / 2 - chip.offsetHeight / 2}px`,
-  });
-  const [x, y] = centre(tab.getBoundingClientRect());
-  const target = chip.querySelector("svg")!.getBoundingClientRect();
-  const [tx, ty] = centre(target);
-  const arrival = elastic ? 490 : 560;
-  chip.animate(
-    [
-      { opacity: 0, transform: "translateY(-4px)" },
-      { opacity: 1, transform: "none" },
-    ],
-    { duration: 200, easing: easing.out, fill: both },
-  );
-  chip.animate(
-    elastic
-      ? [
-          { transform: "none", easing: easing.out },
-          { offset: 0.17, transform: "translateY(3px) scale(1.06, 0.92)", easing: easing.springy },
-          { transform: "none" },
-        ]
-      : [{ transform: "scale(1.1)" }, { transform: "none" }],
-    { delay: arrival, duration: 360, easing: elastic ? "linear" : easing.springy },
-  );
-  for (const [index, digit] of [...chip.querySelectorAll(".tally-number > span")].entries())
-    digit.animate(
-      {
-        transform: index ? ["translateY(100%)", "none"] : ["none", "translateY(-100%)"],
-        opacity: index ? [0, 1] : [1, 0],
-      },
-      { delay: arrival, duration: 260, easing: easing.out, fill: both },
-    );
-  chip
-    .querySelector("path")!
-    .animate(
-      { strokeDashoffset: [1, 0] },
-      { delay: arrival, duration: 220, easing: easing.out, fill: both },
-    );
-  chip.animate({ opacity: [1, 0] }, { delay: 2200, duration: 400, fill: forwards });
-  const dot = pointAt(layer, "tally-dot", x, y);
-  const at = (dx: number, dy: number, scale = 1) =>
-    `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(${scale})`;
-  if (elastic) {
-    tab.animate(
-      [
-        { transform: "none", opacity: 1, easing: easing.out },
-        { offset: 0.36, transform: "translateY(3px) scale(0.97, 0.86)", opacity: 1 },
-        { offset: 0.7, transform: "translateY(3px) scale(0.22, 0.55)", opacity: 0.9 },
-        { transform: "translateY(3px) scale(0.06, 0.3)", opacity: 0 },
-      ],
-      { duration: 155, fill: forwards },
-    );
-    dot.animate(
-      [
-        { transform: at(0, 3, 0.4), opacity: 0 },
-        { offset: 0.13, transform: at(0, 4, 1.15), opacity: 1 },
-        { offset: 0.54, transform: at((tx - x) * 0.5, (ty - y) / 2 + 15), opacity: 1 },
-        { offset: 0.94, transform: at(tx - x, ty - y, 0.7), opacity: 1 },
-        { transform: at(tx - x, ty - y, 0.4), opacity: 0 },
-      ],
-      { delay: 115, duration: arrival - 115, fill: both },
-    );
-  } else {
-    fadeOut(tab, 0, 200, "scale(0.6, 0.3)");
-    dot.animate(
-      [
-        { transform: at(0, 0, 0), opacity: 1 },
-        { offset: 0.25, transform: at(0, 0, 1.2) },
-        { offset: 0.6, transform: at((tx - x) * 0.55, (ty - y) * 0.1) },
-        { transform: at(tx - x, ty - y, 0.6), opacity: 0.4 },
-      ],
-      { delay: 80, duration: arrival - 80, easing: easing.inOut, fill: both },
-    );
-  }
+  const impact = playCloseTally(layer, tab.getBoundingClientRect(), elastic);
+  if (elastic) tab.animate(tallyPressFrames, tallyPress);
+  else fadeOut(tab, 0, 200, "scale(0.6, 0.3)");
   return {
     gap: { delay: elastic ? 115 : 100, ...gapMotion },
     handoff: elastic ? 90 : 120,
-    impact: arrival,
+    impact,
   };
 }
 

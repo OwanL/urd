@@ -12,6 +12,26 @@ export const easing = {
   settle: springEasing(0.75),
 };
 
+export function decoration(parent: HTMLElement, className: string, markup = ""): HTMLElement {
+  const element = document.createElement("span");
+  element.className = className;
+  element.innerHTML = markup;
+  parent.append(element);
+  return element;
+}
+
+/** A layer decoration centred on a point. */
+export function pointAt(layer: HTMLElement, className: string, x: number, y: number, markup = "") {
+  const element = decoration(layer, className, markup);
+  Object.assign(element.style, { left: `${x}px`, top: `${y}px` });
+  return element;
+}
+
+export const centre = (rect: DOMRect) =>
+  [rect.left + rect.width / 2, rect.top + rect.height / 2] as const;
+export const check =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" pathLength="1"/></svg>';
+
 /** Resolves once every animation under `root` has finished or been cancelled. */
 export async function settled(root: Element): Promise<void> {
   await Promise.allSettled(root.getAnimations({ subtree: true }).map(({ finished }) => finished));

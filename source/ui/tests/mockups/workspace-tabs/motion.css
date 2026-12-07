@@ -65,6 +65,11 @@ body:has(> .motion-studies) .workspace {
   border-color: #c4ddff;
   box-shadow: inset 0 0 17px #c8e0ff;
 }
+.impact-echo.commit-echo {
+  background: #5b78ac35;
+  border-color: #a9cbff;
+  box-shadow: inset 0 0 9px #a9cbff73;
+}
 .rubber-echo {
   background: #60518688;
   border-color: #d1b7ff;

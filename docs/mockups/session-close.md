@@ -23,6 +23,7 @@ Each close concept has a letter, so it's easy to refer to. Every close uses the 
 - `evaporate`: the title's letters drift up and blur away.
 - `ring`: a ring winds around the close button and becomes a check.
 - `thud`: the tab drops away and the window gives a small bump.
+- `tally-thud`: the tab compresses and sends a dot into the **done today** counter. The counter dips and springs back as the number rolls up, without bumping the chat.
 
 Neighbours slide over a departing tab instead of through it. **Sound** adds a short synthesized chime when a close lands.
 

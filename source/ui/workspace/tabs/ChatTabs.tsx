@@ -544,7 +544,7 @@ export function ChatTabs({
         <WorkingSessionsMenu
           anchor={workingToggle}
           tabs={workingTabs}
-          retainAnchor={!!attachedTab}
+          hasAttachedTab={!!attachedTab}
           metricsStore={metricsStore}
           mode={workingMenu}
           setMode={setWorkingMenu}

@@ -246,8 +246,8 @@ its own phases. The parent popover loads their combined Agent time on demand, se
 from Wall time: concurrent descendants can each contribute, and their time is not added
 to the headline.
 Unselected, unpinned chats that are running, waiting for tools or compacting move out of the tab
-strip. The far-left **Working sessions** icon counts only those off-strip chats and appears as soon
-as they are known, independently of metrics. Briefly hover the icon to open the menu without
+strip. The far-left **Working sessions** badge counts the off-strip chats and the selected working
+chat joined to the button, independently of metrics. Briefly hover the icon to open the menu without
 moving focus. It stays open while the pointer moves into it; click, tap or keyboard activation
 also opens it. The selected working chat joins the Working sessions button once its transcript
 is shown, regardless of how it was opened. A queued Send alone does not move a tab. When work

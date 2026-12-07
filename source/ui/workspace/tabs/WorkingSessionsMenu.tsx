@@ -13,7 +13,7 @@ export type WorkingSessionsMode = "hover" | "explicit" | null;
 export function WorkingSessionsMenu({
   anchor,
   tabs,
-  retainAnchor,
+  hasAttachedTab,
   metricsStore,
   mode,
   setMode,
@@ -23,7 +23,7 @@ export function WorkingSessionsMenu({
 }: {
   anchor: RefObject<HTMLButtonElement | null>;
   tabs: readonly { id: string; title: string }[];
-  retainAnchor: boolean;
+  hasAttachedTab: boolean;
   metricsStore?: WorkingSessionMetricsStore | undefined;
   mode: WorkingSessionsMode;
   setMode(mode: WorkingSessionsMode): void;
@@ -31,8 +31,9 @@ export function WorkingSessionsMenu({
   onOpen(id: string): void;
   focusFallback(): void;
 }) {
-  const count = tabs.length;
-  const available = count > 0 || retainAnchor;
+  const backgroundCount = tabs.length;
+  const totalCount = backgroundCount + (hasAttachedTab ? 1 : 0);
+  const available = totalCount > 0;
   const open = mode !== null;
   const { cancel, enter, leave } = useTabMenuHover();
   useLayoutEffect(() => {
@@ -77,7 +78,7 @@ export function WorkingSessionsMenu({
           type="button"
           ref={anchor}
           class="working-sessions-toggle"
-          aria-label={`Working sessions: ${count}`}
+          aria-label={`Working sessions: ${totalCount}`}
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
@@ -92,11 +93,9 @@ export function WorkingSessionsMenu({
           }}
         >
           <Icon name="chats" />
-          {count > 0 && (
-            <span class="working-sessions-count" aria-hidden="true">
-              {count}
-            </span>
-          )}
+          <span class="working-sessions-count" aria-hidden="true">
+            {totalCount}
+          </span>
         </button>
       </Tooltip>
       {open && (
@@ -113,7 +112,7 @@ export function WorkingSessionsMenu({
           onClose={close}
         >
           <div ref={rows} class="working-sessions-rows">
-            {count === 0 && (
+            {backgroundCount === 0 && (
               <p class="working-sessions-empty" role="menuitem" aria-disabled="true">
                 No other working sessions
               </p>

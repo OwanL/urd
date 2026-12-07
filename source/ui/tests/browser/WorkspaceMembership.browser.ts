@@ -429,11 +429,11 @@ void test(
     await tab(page, ids[3]!).waitFor({ state: "detached" });
     await page.locator(`.working-tab-slot #tab-${ids[0]}[aria-selected="true"]`).waitFor();
     assert.equal(await tab(page, ids[4]!).count(), 1, "pinned work stays in the strip");
-    await page.getByRole("button", { name: "Working sessions: 3", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Working sessions: 4", exact: true }).waitFor();
     assert.equal(
       await trigger.textContent(),
-      "3",
-      "the visible count excludes active and pinned work",
+      "4",
+      "the visible count includes active work but excludes pinned work",
     );
     assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
     await trigger.press("Enter");
@@ -623,6 +623,7 @@ void test(
       Math.abs(firstBounds.x - (launcherBounds.x + launcherBounds.width)) <= 1,
       "the selected tab joins the launcher edge",
     );
+    assert.equal(await trigger.textContent(), "2", "opening a working chat keeps the same count");
     const before = (await layout()).filter((entry) => entry.id !== first);
 
     const transcript = /\/api\/events\/[^/]+\/transcript$/;
@@ -653,6 +654,7 @@ void test(
       `tab-${second}`,
     );
     await tab(page, first).waitFor({ state: "detached" });
+    assert.equal(await trigger.textContent(), "2", "switching working chats keeps the same count");
     const secondBounds = await slot.boundingBox();
     assert.ok(secondBounds);
     assert.ok(Math.abs(firstBounds.width - secondBounds.width) <= 1, "slot width remains stable");
@@ -714,7 +716,7 @@ void test(
 );
 
 void test(
-  "the last working chat keeps an empty launcher only while working",
+  "the last working chat counts itself but leaves the launcher menu empty",
   { timeout: 20_000 },
   async (t) => {
     const working = chatId(2);
@@ -730,7 +732,8 @@ void test(
     const slot = page.locator(".working-tab-slot");
     await slot.getByRole("tab", { selected: true }).waitFor();
     await trigger.waitFor();
-    assert.equal((await trigger.textContent())?.trim(), "", "empty launcher has no count");
+    assert.equal(await trigger.getAttribute("aria-label"), "Working sessions: 1");
+    assert.equal(await trigger.textContent(), "1");
     await trigger.press("Enter");
     await menu.waitFor();
     await menu

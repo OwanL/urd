@@ -56,6 +56,34 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
     );
   });
 
+  await t.test("only edges that conceal more tabs fade", async () => {
+    await page.goto(url);
+    const scroller = page.locator(".chat-tabs");
+
+    async function expectFades(left: boolean, right: boolean) {
+      await page.waitForFunction(
+        ([left, right]) => {
+          const frame = document.querySelector(".chat-tabs-frame");
+          return (
+            !!frame &&
+            (getComputedStyle(frame, "::before").content !== "none") === left &&
+            (getComputedStyle(frame, "::after").content !== "none") === right
+          );
+        },
+        [left, right],
+        { timeout: 2_000 },
+      );
+    }
+
+    await expectFades(false, true);
+    await scroller.evaluate((element) => (element.scrollLeft = 120));
+    await expectFades(true, true);
+    await scroller.evaluate((element) => (element.scrollLeft = element.scrollWidth));
+    await expectFades(true, false);
+    await strip.evaluate((element) => (element.style.minWidth = "2000px"));
+    await expectFades(false, false);
+  });
+
   await t.test("vertical wheel scrolls horizontally", async () => {
     await page.goto(url);
     await strip.hover();

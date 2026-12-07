@@ -1,5 +1,6 @@
 :root {
   color-scheme: dark;
+  --surface-page: #050505;
   --surface-input: #141414;
   --surface-popover: var(--surface-input);
   --surface-hover: #262626;
@@ -15,7 +16,7 @@
     13px/1.6 system-ui,
     sans-serif;
   color: var(--text-primary);
-  background: #050505;
+  background: var(--surface-page);
 }
 
 * {

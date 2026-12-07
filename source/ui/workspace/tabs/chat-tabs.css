@@ -1,13 +1,45 @@
+.chat-tabs-frame {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .chat-tabs {
   position: relative;
   display: flex;
   align-items: stretch;
-  flex: 1 1 0;
   gap: 5px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: thin;
-  scrollbar-color: var(--border-subtle) transparent;
+  scrollbar-color: var(--border-subtle) var(--surface-input);
+}
+
+.chat-tabs-frame.has-tabs-left::before,
+.chat-tabs-frame.has-tabs-right::after {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0 var(--tab-scrollbar-height, 0px);
+  width: min(16px, 50%);
+  content: "";
+  pointer-events: none;
+}
+
+.chat-tabs-frame.has-tabs-left::before {
+  left: 0;
+  background: linear-gradient(to right, var(--surface-page), transparent);
+}
+
+.chat-tabs-frame.has-tabs-right::after {
+  right: 0;
+  background: linear-gradient(to left, var(--surface-page), transparent);
+}
+
+@media (forced-colors: active) {
+  .chat-tabs-frame.has-tabs-left::before,
+  .chat-tabs-frame.has-tabs-right::after {
+    display: none;
+  }
 }
 
 .chat-tab {

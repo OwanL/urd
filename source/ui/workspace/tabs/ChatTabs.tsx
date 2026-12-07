@@ -70,6 +70,13 @@ function scrollTabs(event: TargetedWheelEvent<HTMLDivElement>) {
   if (strip.scrollLeft !== start) event.preventDefault();
 }
 
+function updateTabStripEdges(strip: HTMLDivElement) {
+  const { scrollLeft, scrollWidth, clientWidth, parentElement: frame } = strip;
+  // Scroll offsets can be fractional even though scrollWidth and clientWidth are rounded.
+  frame?.classList.toggle("has-tabs-left", scrollLeft > 1);
+  frame?.classList.toggle("has-tabs-right", scrollWidth - clientWidth - scrollLeft > 1);
+}
+
 const noWorkingTabs: readonly { id: string; title: string; status?: string | undefined }[] = [];
 
 export function ChatTabs({
@@ -140,6 +147,25 @@ export function ChatTabs({
     },
     canArrange,
   );
+  useLayoutEffect(() => {
+    const strip = drag.strip.current;
+    if (strip) updateTabStripEdges(strip);
+  });
+  useLayoutEffect(() => {
+    const strip = drag.strip.current;
+    const frame = strip?.parentElement;
+    if (!strip || !frame) return;
+    const resize = new ResizeObserver(() => {
+      frame.style.setProperty(
+        "--tab-scrollbar-height",
+        `${strip.offsetHeight - strip.clientHeight}px`,
+      );
+      updateTabStripEdges(strip);
+    });
+    resize.observe(strip);
+    return () => resize.disconnect();
+  }, [drag.strip]);
+
   const focused = document.activeElement;
   const focusedTabId =
     focused?.matches('[role="tab"]') && tabList.current?.contains(focused) ? focused.id : null;
@@ -557,8 +583,15 @@ export function ChatTabs({
             </div>
           ) : null}
         </div>
-        <div class="chat-tabs" ref={drag.strip} onWheel={dragging ? undefined : scrollTabs}>
-          {stripTabs.map((tab) => renderTab(tab))}
+        <div class="chat-tabs-frame">
+          <div
+            class="chat-tabs"
+            ref={drag.strip}
+            onScroll={(event) => updateTabStripEdges(event.currentTarget)}
+            onWheel={dragging ? undefined : scrollTabs}
+          >
+            {stripTabs.map((tab) => renderTab(tab))}
+          </div>
         </div>
         {context && contextTab && !dragging && (
           <TabContextMenu

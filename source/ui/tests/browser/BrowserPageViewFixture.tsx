@@ -2,30 +2,46 @@ import "../../chat/browser/browser-viewer.css";
 import { render } from "preact";
 import { BrowserPageView } from "../../chat/browser/BrowserPageView.tsx";
 import { BrowserPageStream } from "../../chat/browser/BrowserPageStream.ts";
-import type { BrowserPage, BrowserPageCommand } from "../../chat/browser/BrowserPage.ts";
+import type {
+  BrowserCopyReply,
+  BrowserPage,
+  BrowserPageCommand,
+} from "../../chat/browser/BrowserPage.ts";
 import type { BrowserPageStreamHandlers } from "../../chat/browser/BrowserPageStream.ts";
 
 const commands: BrowserPageCommand[] = [];
+const connected = new WeakSet<BrowserPageStream>();
 Object.assign(window, { viewerCommands: commands });
 
 // Prototype stubs keep the real constructor so tests reach the handlers and
 // drive connection state and frame delivery directly.
 BrowserPageStream.prototype.send = function (command) {
+  if (!connected.has(this)) return false;
   commands.push(command);
   return true;
 };
-BrowserPageStream.prototype.close = function () {};
+BrowserPageStream.prototype.close = function () {
+  connected.delete(this);
+};
 BrowserPageStream.prototype.open = function () {
   const handlers = (this as unknown as { handlers: BrowserPageStreamHandlers }).handlers;
+  const open = () => {
+    connected.add(this);
+    handlers.stateChange("open", null);
+  };
   Object.assign(window, {
     viewerReady: true,
     viewerStream: {
-      open: () => handlers.stateChange("open", null),
-      close: () => handlers.stateChange("closed", "Connection lost."),
+      open,
+      close: () => {
+        connected.delete(this);
+        handlers.stateChange("closed", "Connection lost.");
+      },
       frame: (blob: Blob) => handlers.frame(blob),
+      copy: (reply: BrowserCopyReply) => handlers.copy(reply),
     },
   });
-  handlers.stateChange("open", null);
+  open();
 };
 
 // A controllable stand-in for createImageBitmap so tests can stall, count and
@@ -71,6 +87,7 @@ Object.assign(globalThis, {
   },
   viewerShowPage: (page: BrowserPage) =>
     render(<BrowserPageView sessionId="session" page={page} enabled />, document.body),
+  viewerHidePage: () => render(null, document.body),
 });
 
 render(

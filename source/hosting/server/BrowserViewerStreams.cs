@@ -5,12 +5,13 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Playwright;
 using Urd.Core.Tools;
+using InputKind = Urd.Server.BrowserViewerInputKind;
 
 namespace Urd.Server;
 
 // One Chromium screencast per viewed page. The server sends binary JPEGs; each viewer keeps
-// only its newest unsent frame. Clients send JSON text: resize {width,height}, click {x,y},
-// wheel {dx,dy,x,y}, key {key}, or text {text}. Coordinates are viewport CSS pixels.
+// only its newest unsent frame. Input and solicited copy replies are JSON text;
+// pointer coordinates are viewport CSS pixels.
 internal sealed class BrowserViewerStreams {
   private const int MaxViewers = 16;
   private const int MaxViewersPerPage = 4;
@@ -18,13 +19,10 @@ internal sealed class BrowserViewerStreams {
   private const int MaxEncodedFrameLength = 4 * 1024 * 1024;
   private const int MaxPendingInputs = 64;
   private const int MaxPendingFrameAcks = 16;
-  private const int MaxCoordinate = 8192;
-  private const int MaxWheelDelta = 10_000;
-  private const int MinViewport = 240;
-  private const int MaxViewport = 3840;
+  private const int MaxPendingReplies = 4;
   private const int DefaultWidth = 1280;
   private const int DefaultHeight = 800;
-  private const int FrameBound = MaxViewport;
+  private const int FrameBound = BrowserViewerInput.MaxViewport;
   private const int FrameQuality = 70;
   private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(15);
   private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(2);
@@ -75,17 +73,14 @@ internal sealed class BrowserViewerStreams {
   private async Task WatchAsync(BrowserHost host, Guid ownerId, BrowserPage<IPage> page, WebSocket socket,
       CancellationToken cancellation) {
     var viewer = new Viewer();
-    Channel<QueuedInput> inputs = Channel.CreateBounded<QueuedInput>(new BoundedChannelOptions(MaxPendingInputs) {
-      SingleReader = true,
-      SingleWriter = true
-    });
+    var inputs = new ViewerInputs();
     using var receiveEnd = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     using var watchEnd = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     PageInput pageInput;
     lock (gate)
       pageInput = pageInputs.GetValue(page.Page, static live => new PageInput(live));
-    Task receiving = ReceiveAsync(socket, viewer, pageInput, inputs.Writer, receiveEnd.Token);
-    Task applying = ApplyAsync(host, ownerId, page, viewer, pageInput, inputs.Reader, watchEnd.Token);
+    Task receiving = ReceiveAsync(socket, viewer, pageInput, inputs, receiveEnd.Token);
+    Task applying = ApplyAsync(host, ownerId, page, viewer, pageInput, inputs, watchEnd.Token);
     Task sending = SendAsync(socket, viewer, watchEnd.Token);
 
     await Task.WhenAny(receiving, applying, sending, viewer.Ended.Task);
@@ -147,7 +142,7 @@ internal sealed class BrowserViewerStreams {
     }
     stream.Viewers.Add(viewer);
     if (stream.Latest is { } latest)
-      viewer.Outgoing.Writer.TryWrite(latest);
+      viewer.PublishFrame(latest);
     return (stream, null);
   }
 
@@ -238,7 +233,7 @@ internal sealed class BrowserViewerStreams {
       stream.Latest = jpeg;
       stream.FirstFrameEnd?.Cancel();
       foreach (Viewer viewer in stream.Viewers)
-        viewer.Outgoing.Writer.TryWrite(jpeg);
+        viewer.PublishFrame(jpeg);
     }
   }
 
@@ -275,7 +270,7 @@ internal sealed class BrowserViewerStreams {
         return;
       stream.Latest = jpeg;
       foreach (Viewer viewer in stream.Viewers)
-        viewer.Outgoing.Writer.TryWrite(jpeg);
+        viewer.PublishFrame(jpeg);
     }
   }
 
@@ -368,7 +363,7 @@ internal sealed class BrowserViewerStreams {
   private void RestoreIfNeeded(BrowserPage<IPage> page, PageInput input) {
     if (!input.NeedsViewportRestore || page.Page.IsClosed)
       return;
-    if (!IsInputBlocked(input)) {
+    if (!IsInputBlocked(input) && input.Pointer is null) {
       BeginRestore(page.Page, input);
     } else if (!input.WaitingToRestore) {
       input.WaitingToRestore = true;
@@ -401,7 +396,7 @@ internal sealed class BrowserViewerStreams {
       input.WaitingToRestore = false;
       return (false, Task.CompletedTask);
     }
-    if (!IsInputBlocked(input)) {
+    if (!IsInputBlocked(input) && input.Pointer is null) {
       input.WaitingToRestore = false;
       BeginRestore(page.Page, input);
       return (false, Task.CompletedTask);
@@ -436,35 +431,41 @@ internal sealed class BrowserViewerStreams {
   private static async Task SendAsync(WebSocket socket, Viewer viewer, CancellationToken cancellation) {
     using var timeout = new CancellationTokenSource();
     try {
-      await foreach (byte[] jpeg in viewer.Outgoing.Reader.ReadAllAsync(cancellation)) {
+      await foreach ((byte[] data, WebSocketMessageType type) in viewer.ReadOutgoingAsync(cancellation)) {
         cancellation.ThrowIfCancellationRequested();
         // Let an in-flight send finish before closing. Canceling it on page close could abort
         // the WebSocket instead of letting CloseOutputAsync send a close frame.
         timeout.CancelAfter(SendTimeout);
-        await socket.SendAsync(jpeg, WebSocketMessageType.Binary, endOfMessage: true, timeout.Token);
+        await socket.SendAsync(data, type, endOfMessage: true, timeout.Token);
         timeout.CancelAfter(Timeout.InfiniteTimeSpan);
       }
     } catch (WebSocketException) {
       // The connection is gone; nothing more can be sent.
     } catch (OperationCanceledException) when (timeout.IsCancellationRequested) {
-      viewer.End(new(WebSocketCloseStatus.PolicyViolation, "The viewer stopped receiving frames."));
+      viewer.End(new(WebSocketCloseStatus.PolicyViolation, "The viewer stopped receiving browser data."));
     }
   }
 
   private static async Task ReceiveAsync(WebSocket socket, Viewer viewer, PageInput pageInput,
-      ChannelWriter<QueuedInput> inputs, CancellationToken cancellation) {
+      ViewerInputs inputs, CancellationToken cancellation) {
     byte[] buffer = new byte[MaxMessageBytes];
     try {
       while (await ReceiveMessageAsync(socket, viewer, buffer, cancellation) is int length) {
         Task dialog = pageInput.DialogOpened;
-        ViewerInput? input = ViewerInput.Parse(buffer.AsMemory(0, length));
+        BrowserViewerInput? input = BrowserViewerInput.Parse(buffer.AsMemory(0, length));
         if (input is null) {
           viewer.End(new(WebSocketCloseStatus.InvalidPayloadData, "Viewer messages are JSON objects with a type."));
           return;
         }
         // Don't replay queued input across a modal, even if it opens during admission.
-        if (input.Kind != InputKind.Unknown && pageInput.Interaction.PendingDialog is null && dialog == pageInput.DialogOpened
-            && !inputs.TryWrite(new(input, dialog))) {
+        if (input.Kind == InputKind.Unknown)
+          continue;
+        if (pageInput.Interaction.PendingDialog is not null || dialog != pageInput.DialogOpened) {
+          if (input.Kind == InputKind.Copy && !viewer.TryReplyToCopy(input.RequestId, null))
+            return;
+          continue;
+        }
+        if (!inputs.TryWrite(new(input, dialog))) {
           viewer.End(new(WebSocketCloseStatus.PolicyViolation, "Too many browser inputs are pending."));
           return;
         }
@@ -472,7 +473,7 @@ internal sealed class BrowserViewerStreams {
     } catch (WebSocketException) {
       // The connection is gone; the viewer ends with it.
     } finally {
-      inputs.TryComplete();
+      inputs.Complete();
     }
   }
 
@@ -497,7 +498,7 @@ internal sealed class BrowserViewerStreams {
   }
 
   private async Task ApplyAsync(BrowserHost host, Guid ownerId, BrowserPage<IPage> page, Viewer viewer,
-      PageInput pageInput, ChannelReader<QueuedInput> inputs, CancellationToken cancellation) {
+      PageInput pageInput, ViewerInputs inputs, CancellationToken cancellation) {
     PageStream? stream = null;
     using var renewalEnd = new CancellationTokenSource();
     Task renewing = Task.CompletedTask;
@@ -510,14 +511,16 @@ internal sealed class BrowserViewerStreams {
         viewer.End(stream.Page.Page.IsClosed ? PageClosed : new(WebSocketCloseStatus.InternalServerError, "The page could not be streamed."));
         return;
       }
-      await foreach (QueuedInput queued in inputs.ReadAllAsync(cancellation)) {
-        if (queued.Input.Kind == InputKind.Resize && inputs.TryPeek(out QueuedInput next) && next.Input.Kind == InputKind.Resize)
-          continue;
-        await ApplyInputAsync(stream, queued, cancellation);
+      await foreach (QueuedBrowserViewerInput queued in inputs.ReadAllAsync(cancellation)) {
+        string? selected = await ApplyInputAsync(stream, viewer, queued, cancellation);
+        if (queued.Input.Kind == InputKind.Copy && !cancellation.IsCancellationRequested
+            && !viewer.TryReplyToCopy(queued.Input.RequestId, selected))
+          return;
       }
     } catch (TimeoutException) {
       viewer.End(BrowserTimedOut);
     } finally {
+      viewer.Departed.TrySetResult();
       if (stream is not null) {
         await renewalEnd.CancelAsync();
         await renewing;
@@ -526,25 +529,26 @@ internal sealed class BrowserViewerStreams {
     }
   }
 
-  private async Task ApplyInputAsync(PageStream stream, QueuedInput queued, CancellationToken cancellation) {
-    (ViewerInput input, Task dialog) = queued;
+  private async Task<string?> ApplyInputAsync(PageStream stream, Viewer viewer, QueuedBrowserViewerInput queued, CancellationToken cancellation) {
+    (BrowserViewerInput input, Task dialog) = queued;
     BrowserInteraction interaction = stream.Input.Interaction;
     using var waitEnd = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     Task deadline = Task.Delay(PlaywrightTimeout, waitEnd.Token);
     Task command;
-    bool issued;
+    Task<string?>? issued = null;
     try {
       // Another input can own the lane; keep waiting for its command before issuing ours.
       do {
         lock (gate) {
           cancellation.ThrowIfCancellationRequested();
           if (stream.Closed || interaction.PendingDialog is not null || dialog != stream.Input.DialogOpened)
-            return;
+            return null;
           command = stream.Input.Command;
-          issued = command.IsCompleted;
-          if (issued) {
-            command = RunInputAsync(stream, input, interaction, dialog, cancellation);
-            stream.Input.Command = command;
+          if (command.IsCompleted && stream.Input.Pointer is { Abandoned: true } abandoned) {
+            command = BeginCancelPointer(stream.Input, abandoned);
+          } else if (command.IsCompleted) {
+            issued = RunInputAsync(stream, viewer, input, dialog, cancellation);
+            command = stream.Input.Command = issued;
             if (input.Kind == InputKind.Resize)
               stream.LastResize = command;
             ObserveFailure(command);
@@ -556,35 +560,51 @@ internal sealed class BrowserViewerStreams {
         Task finished = await Task.WhenAny(command, dialog, deadline);
         cancellation.ThrowIfCancellationRequested();
         if (dialog != stream.Input.DialogOpened)
-          return;
+          return null;
         if (finished == deadline)
           throw new TimeoutException();
-      } while (!issued);
-      await command;
+      } while (issued is null);
+      return await issued;
     } finally {
       await waitEnd.CancelAsync();
     }
   }
 
-  private async Task RunInputAsync(PageStream stream, ViewerInput input, BrowserInteraction interaction,
+  private async Task<string?> RunInputAsync(PageStream stream, Viewer viewer, BrowserViewerInput input,
       Task dialog, CancellationToken cancellation) {
     // Install the real command in the lane before issuing browser work.
     await Task.Yield();
     try {
-      cancellation.ThrowIfCancellationRequested();
       IPage page = stream.Page.Page;
-      if (page.IsClosed || interaction.PendingDialog is not null || dialog != stream.Input.DialogOpened)
-        return;
+      PageInput lane = stream.Input;
+      bool CanContinue() => !cancellation.IsCancellationRequested && !page.IsClosed
+          && lane.Interaction.PendingDialog is null && dialog == lane.DialogOpened;
+      if (!CanContinue())
+        return null;
       switch (input.Kind) {
-        case InputKind.Click:
+        case InputKind.Click when lane.Pointer is null:
           await page.Mouse.ClickAsync(input.X, input.Y);
           break;
-        case InputKind.Wheel:
+        case InputKind.PointerDown:
+        case InputKind.PointerMove:
+        case InputKind.PointerUp:
+        case InputKind.PointerCancel:
+          await RunPointerAsync(lane, viewer, input, dialog, CanContinue);
+          break;
+        case InputKind.Wheel when lane.Pointer is null:
           await page.Mouse.MoveAsync(input.X, input.Y);
-          cancellation.ThrowIfCancellationRequested();
-          if (interaction.PendingDialog is null && dialog == stream.Input.DialogOpened)
+          if (CanContinue())
             await page.Mouse.WheelAsync(input.Dx, input.Dy);
           break;
+        case InputKind.Back:
+          await page.GoBackAsync(new() { WaitUntil = WaitUntilState.Commit, Timeout = (float)PlaywrightTimeout.TotalMilliseconds });
+          break;
+        case InputKind.Forward:
+          await page.GoForwardAsync(new() { WaitUntil = WaitUntilState.Commit, Timeout = (float)PlaywrightTimeout.TotalMilliseconds });
+          break;
+        case InputKind.Copy:
+          return await stream.Starting is { } copy && CanContinue()
+              ? await BrowserViewerCommands.CopySelectionAsync(copy, CanContinue) : null;
         case InputKind.Key:
           await page.Keyboard.PressAsync(input.Text);
           break;
@@ -592,13 +612,102 @@ internal sealed class BrowserViewerStreams {
           await page.Keyboard.InsertTextAsync(input.Text);
           break;
         case InputKind.Resize:
-          stream.Resized = true;
-          await interaction.ResizeAsync(input.Width, input.Height);
-          await RestartAfterResizeAsync(stream);
+          // A pressed point is tied to the old viewport. Don't release onto a layout that
+          // may have moved underneath it, even when another viewer initiated the resize.
+          if (lane.Pointer is { } held)
+            await ResetPointerAsync(lane, held);
+          if (CanContinue()) {
+            stream.Resized = true;
+            await lane.Interaction.ResizeAsync(input.Width, input.Height);
+            await RestartAfterResizeAsync(stream);
+          }
           break;
       }
     } catch (Exception error) when (IsBrowserFailure(error)) {
       // An invalid key or a closing page needn't end the stream.
+    }
+    return null;
+  }
+
+  private async Task RunPointerAsync(PageInput lane, Viewer viewer, BrowserViewerInput input, Task dialog, Func<bool> canContinue) {
+    PointerGesture? gesture = lane.Pointer;
+    if (input.Kind == InputKind.PointerDown) {
+      if (gesture is not null)
+        return;
+      // A held pointer can outlive the screencast. Its CDP session is page-scoped.
+      ICDPSession session = lane.PointerSession ??= await lane.Page.Context.NewCDPSessionAsync(lane.Page);
+      if (!canContinue())
+        return;
+      gesture = new(viewer.Departed.Task, session, dialog, input.X, input.Y);
+      lock (gate)
+        lane.Pointer = gesture;
+      ObserveFailure(WatchPointerAsync(lane, gesture));
+      await BrowserViewerCommands.MouseAsync(session, "mousePressed", "left", 1, 1, input.X, input.Y);
+      return;
+    }
+    if (gesture is null || gesture.OwnerDeparted != viewer.Departed.Task)
+      return;
+    if (input.Kind == InputKind.PointerCancel) {
+      await ResetPointerAsync(lane, gesture);
+      return;
+    }
+    // The final move can be rate-limited at the client. Complete the drag at the
+    // release point before lifting the button, unless that move opened a modal.
+    if (input.Kind == InputKind.PointerMove || !(gesture.X, gesture.Y).Equals((input.X, input.Y))) {
+      gesture.X = input.X;
+      gesture.Y = input.Y;
+      await BrowserViewerCommands.MouseAsync(gesture.Session, "mouseMoved", "left", 1, 0, input.X, input.Y);
+    }
+    if (input.Kind != InputKind.PointerUp || !canContinue())
+      return;
+    try {
+      await BrowserViewerCommands.MouseAsync(gesture.Session, "mouseReleased", "left", 0, 1, input.X, input.Y);
+    } finally {
+      EndPointer(lane, gesture);
+    }
+  }
+
+  private async Task WatchPointerAsync(PageInput lane, PointerGesture gesture) {
+    await Task.WhenAny(gesture.Done.Task, gesture.Dialog, gesture.OwnerDeparted, lane.Closed.Task);
+    while (true) {
+      Task command;
+      lock (gate) {
+        if (lane.Pointer != gesture || lane.Closed.Task.IsCompleted)
+          return;
+        command = lane.Command;
+        if (command.IsCompleted && lane.Interaction.PendingDialog is null)
+          command = BeginCancelPointer(lane, gesture);
+      }
+      // A dialog can have come from outside the viewer lane. The next viewer input can
+      // also claim the cleanup once the modal ends, so no input overtakes the reset.
+      await Task.WhenAny(command.IsCompleted ? Task.Delay(ActivityInterval) : command, gesture.Done.Task, lane.Closed.Task);
+    }
+  }
+
+  // Caller holds the gate and owns an idle page lane.
+  private Task BeginCancelPointer(PageInput lane, PointerGesture gesture) {
+    Task command = lane.Command = ResetPointerAsync(lane, gesture);
+    ObserveFailure(command);
+    return command;
+  }
+
+  private async Task ResetPointerAsync(PageInput lane, PointerGesture gesture) {
+    await Task.Yield();
+    if (lane.Page.IsClosed || lane.Interaction.PendingDialog is not null)
+      return;
+    await QuietlyAsync(() => gesture.Session.SendAsync("Input.cancelDragging"));
+    if (lane.Interaction.PendingDialog is not null)
+      return;
+    // Blink treats an unpressed move as release outside the page: it drops the mouse
+    // button/drag state and pointer capture without synthesizing a mouseup or a click.
+    await QuietlyAsync(() => BrowserViewerCommands.MouseAsync(gesture.Session, "mouseMoved", "none", 0, 0, gesture.X, gesture.Y));
+    EndPointer(lane, gesture);
+  }
+
+  private void EndPointer(PageInput lane, PointerGesture gesture) {
+    lock (gate) {
+      lane.Pointer = null;
+      gesture.Done.TrySetResult();
     }
   }
 
@@ -687,11 +796,17 @@ internal sealed class BrowserViewerStreams {
     private TaskCompletionSource dialogOpened = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public PageInput(IPage page) {
+      Page = page;
       Interaction = BrowserInteraction.For(page);
       page.Dialog += OnDialog;
+      page.Close += (_, _) => Closed.TrySetResult();
     }
 
+    public IPage Page { get; }
     public BrowserInteraction Interaction { get; }
+    public PointerGesture? Pointer { get; set; }
+    public ICDPSession? PointerSession { get; set; }
+    public TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public ICDPSession? ParkedSession { get; set; }
     public Task Command { get; set; } = Task.CompletedTask;
     public Task RestoringViewport { get; set; } = Task.CompletedTask;
@@ -721,62 +836,100 @@ internal sealed class BrowserViewerStreams {
     public bool Resized { get; set; }
   }
 
+  private sealed class PointerGesture(Task ownerDeparted, ICDPSession session, Task dialog, float x, float y) {
+    public Task OwnerDeparted { get; } = ownerDeparted;
+    public ICDPSession Session { get; } = session;
+    public Task Dialog { get; } = dialog;
+    public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool Abandoned => Dialog.IsCompleted || OwnerDeparted.IsCompleted;
+    public float X { get; set; } = x;
+    public float Y { get; set; } = y;
+  }
+
   private sealed class Viewer {
-    public Channel<byte[]> Outgoing { get; } = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(1) {
+    private readonly Channel<byte[]> frames = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(1) {
       FullMode = BoundedChannelFullMode.DropOldest,
       SingleReader = true
     });
+    private readonly Channel<byte[]> replies = Channel.CreateBounded<byte[]>(MaxPendingReplies);
+    private readonly Channel<bool> outgoing = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) {
+      FullMode = BoundedChannelFullMode.DropWrite,
+      SingleReader = true
+    });
     public TaskCompletionSource<CloseReason> Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Departed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void PublishFrame(byte[] jpeg) {
+      frames.Writer.TryWrite(jpeg);
+      outgoing.Writer.TryWrite(true);
+    }
+
+    public bool TryReplyToCopy(int requestId, string? text) {
+      byte[] reply = JsonSerializer.SerializeToUtf8Bytes(new { type = "copy", requestId, text });
+      if (replies.Writer.TryWrite(reply)) {
+        outgoing.Writer.TryWrite(true);
+        return true;
+      }
+      End(new(WebSocketCloseStatus.PolicyViolation, "Too many browser replies are pending."));
+      return false;
+    }
+
+    public async IAsyncEnumerable<(byte[], WebSocketMessageType)> ReadOutgoingAsync([EnumeratorCancellation] CancellationToken cancellation) {
+      await foreach (bool ready in outgoing.Reader.ReadAllAsync(cancellation)) {
+        if (replies.Reader.TryRead(out byte[]? reply))
+          yield return (reply, WebSocketMessageType.Text);
+        if (frames.Reader.TryRead(out byte[]? frame))
+          yield return (frame, WebSocketMessageType.Binary);
+        if (replies.Reader.TryPeek(out _) || frames.Reader.TryPeek(out _))
+          outgoing.Writer.TryWrite(ready);
+      }
+    }
 
     public void End(CloseReason reason) => Ended.TrySetResult(reason);
   }
 
-  private readonly record struct QueuedInput(ViewerInput Input, Task DialogOpened);
+  private sealed class ViewerInputs {
+    private readonly Lock gate = new();
+    private readonly Channel<PendingInput> pending = Channel.CreateBounded<PendingInput>(new BoundedChannelOptions(MaxPendingInputs) {
+      SingleReader = true,
+      SingleWriter = true
+    });
+    private PendingInput? last;
 
-  private enum InputKind { Unknown, Resize, Click, Wheel, Key, Text }
-
-  // Null means malformed JSON/envelope; unsupported or incomplete commands are ignored.
-  private sealed record ViewerInput(InputKind Kind, float X = 0, float Y = 0, float Dx = 0, float Dy = 0,
-      int Width = 0, int Height = 0, string Text = "") {
-    public static ViewerInput? Parse(ReadOnlyMemory<byte> json) {
-      try {
-        using JsonDocument document = JsonDocument.Parse(json);
-        JsonElement root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out JsonElement type) || type.ValueKind != JsonValueKind.String)
-          return null;
-        return type.GetString() switch {
-          "resize" when ReadNumber(root, "width", MinViewport, MaxViewport, out float width)
-              && ReadNumber(root, "height", MinViewport, MaxViewport, out float height) =>
-              new(InputKind.Resize, Width: (int)width, Height: (int)height),
-          "click" when ReadPoint(root, out float x, out float y) => new(InputKind.Click, x, y),
-          "wheel" when ReadPoint(root, out float x, out float y)
-              && ReadNumber(root, "dx", -MaxWheelDelta, MaxWheelDelta, out float dx)
-              && ReadNumber(root, "dy", -MaxWheelDelta, MaxWheelDelta, out float dy) => new(InputKind.Wheel, x, y, dx, dy),
-          "key" when ReadString(root, "key") is { Length: > 0 } key => new(InputKind.Key, Text: key),
-          "text" when ReadString(root, "text") is { Length: > 0 } text => new(InputKind.Text, Text: text),
-          _ => new(InputKind.Unknown)
-        };
-      } catch (Exception error) when (error is JsonException or InvalidOperationException) {
-        return null;
+    public bool TryWrite(QueuedBrowserViewerInput queued) {
+      lock (gate) {
+        // Keep adjacent, unread moves (or resizes) coalesced in their original place. A
+        // transition, copy or modal boundary must not be skipped or reordered around a move.
+        InputKind kind = queued.Input.Kind;
+        if (kind is InputKind.PointerMove or InputKind.Resize && last is { } tail
+            && tail.Queued.Input.Kind == kind && tail.Queued.DialogOpened == queued.DialogOpened) {
+          tail.Queued = queued;
+          return true;
+        }
+        var next = new PendingInput(queued);
+        if (!pending.Writer.TryWrite(next))
+          return false;
+        last = next;
+        return true;
       }
     }
 
-    private static bool ReadPoint(JsonElement root, out float x, out float y) {
-      bool hasX = ReadNumber(root, "x", 0, MaxCoordinate, out x);
-      bool hasY = ReadNumber(root, "y", 0, MaxCoordinate, out y);
-      return hasX && hasY;
+    public void Complete() => pending.Writer.TryComplete();
+
+    public async IAsyncEnumerable<QueuedBrowserViewerInput> ReadAllAsync([EnumeratorCancellation] CancellationToken cancellation) {
+      await foreach (PendingInput value in pending.Reader.ReadAllAsync(cancellation)) {
+        QueuedBrowserViewerInput queued;
+        lock (gate) {
+          if (last == value)
+            last = null;
+          queued = value.Queued;
+        }
+        yield return queued;
+      }
     }
 
-    private static string? ReadString(JsonElement root, string name) =>
-        root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
-    private static bool ReadNumber(JsonElement root, string name, float min, float max, out float result) {
-      result = 0;
-      if (!root.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.Number
-          || !value.TryGetDouble(out double number) || !double.IsFinite(number))
-        return false;
-      result = (float)Math.Clamp(number, min, max);
-      return true;
+    private sealed class PendingInput(QueuedBrowserViewerInput queued) {
+      public QueuedBrowserViewerInput Queued { get; set; } = queued;
     }
   }
 }

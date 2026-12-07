@@ -1,9 +1,14 @@
-import type { BrowserPageCommand } from "./BrowserPage.ts";
+import {
+  maxBrowserCopyRequestId,
+  type BrowserCopyReply,
+  type BrowserPageCommand,
+} from "./BrowserPage.ts";
 
 export type BrowserPageStreamState = "connecting" | "open" | "closed";
 
 export interface BrowserPageStreamHandlers {
   frame(frame: Blob): void;
+  copy(reply: BrowserCopyReply): void;
   stateChange(state: BrowserPageStreamState, failure: string | null): void;
 }
 
@@ -11,6 +16,27 @@ export interface BrowserPageStreamHandlers {
 // connection that stays silent gets a bounded number of retries.
 const firstFrameTimeoutMs = 3000;
 const firstFrameRetryLimit = 2;
+
+// A slow socket may drop intermediate drag samples, but never its boundaries.
+const moveBufferLimit = 16 * 1024;
+
+function readCopyReply(data: string): BrowserCopyReply | null {
+  try {
+    const reply = JSON.parse(data) as Partial<BrowserCopyReply> | null;
+    if (
+      reply?.type === "copy" &&
+      typeof reply.requestId === "number" &&
+      Number.isInteger(reply.requestId) &&
+      reply.requestId > 0 &&
+      reply.requestId <= maxBrowserCopyRequestId &&
+      (typeof reply.text === "string" || reply.text === null)
+    )
+      return { type: "copy", requestId: reply.requestId, text: reply.text };
+  } catch {
+    // Ignore malformed and unknown control messages without disrupting frames.
+  }
+  return null;
+}
 
 // One page's live JPEG stream on the session's host; reconnects with backoff
 // until its owner closes it.
@@ -49,6 +75,12 @@ export class BrowserPageStream {
   send(command: BrowserPageCommand): boolean {
     const socket = this.socket;
     if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+    if (
+      command.type === "pointer" &&
+      command.phase === "move" &&
+      socket.bufferedAmount >= moveBufferLimit
+    )
+      return false;
     socket.send(JSON.stringify(command));
     return true;
   }
@@ -69,8 +101,12 @@ export class BrowserPageStream {
       this.handlers.stateChange("open", null);
     };
     socket.onmessage = (event) => {
-      // The protocol only replies with JPEG frames; unexpected text is ignored.
-      if (socket !== this.socket || typeof event.data === "string") return;
+      if (socket !== this.socket) return;
+      if (typeof event.data === "string") {
+        const copy = readCopyReply(event.data);
+        if (copy) this.handlers.copy(copy);
+        return;
+      }
       this.framesSinceOpen += 1;
       this.silentOpens = 0;
       this.clearFirstFrameTimer();

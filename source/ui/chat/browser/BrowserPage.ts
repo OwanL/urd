@@ -12,9 +12,21 @@ export interface BrowserPage {
 export type BrowserPageCommand =
   | { type: "resize"; width: number; height: number }
   | { type: "click"; x: number; y: number }
+  | { type: "pointer"; phase: "down" | "move" | "up"; x: number; y: number }
+  | { type: "pointer"; phase: "cancel" }
   | { type: "wheel"; dx: number; dy: number; x: number; y: number }
+  | { type: "history"; direction: "back" | "forward" }
   | { type: "key"; key: string }
-  | { type: "text"; text: string };
+  | { type: "text"; text: string }
+  | { type: "copy"; requestId: number };
+
+export interface BrowserCopyReply {
+  type: "copy";
+  requestId: number;
+  text: string | null;
+}
+
+export const maxBrowserCopyRequestId = 0x7fffffff;
 
 // Tab labels fall back to the page's host until the agent sets a title.
 export function pageTitle(page: BrowserPage): string {

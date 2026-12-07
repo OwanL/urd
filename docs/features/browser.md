@@ -68,10 +68,15 @@ Its tab strip lists the chat's and its helpers' pages.
   without resizing the transcript. Select it to open or restore the window. The question card's
   **Open browser** opens the same window. The window never opens by itself.
 - Controls are minimal: the window is for watching and handoff, not general browsing. The top bar
-  only switches between the chat's and its helpers' tabs; there is no address bar, back/forward,
-  reload, new-tab or close button. Navigation is the agent's job.
+  switches between the chat's and its helpers' tabs; there is no address bar, reload, new-tab or
+  close button. Mouse side buttons go back and forward on the viewed page when the host lets the
+  viewer receive those buttons.
+- Drag with a mouse to select text. Ctrl/Cmd+C copies the selected plain text to the device running
+  the viewer; Ctrl/Cmd+V pastes that device's clipboard text into the focused page field. If the
+  host browser blocks automatic copy, the viewer offers selectable text instead. No clipboard is
+  synced in the background.
 - Narrow screens: maximize to read a larger view, then minimize back to the chat. Tap to click or
-  focus an input; drag the page to scroll. Physical phone input is best-effort.
+  focus an input; drag with touch to scroll. Physical phone input is best-effort.
 - Tab selection: the window opens on the agent's active page; after that the user switches tabs
   independently, and the user's choice never changes the agent's active page. New pages appear in
   the tab strip without stealing the view, except a popup opened by the user's own input in the
@@ -86,8 +91,10 @@ Its tab strip lists the chat's and its helpers' pages.
 - Frames: Chromium's page screencast delivers JPEG frames, sent over a
   per-viewer WebSocket (input travels back on the same socket, keeping its order) and drawn on a
   `<canvas>`. Frames flow only while a viewer is open. Send the latest frame when a viewer connects.
-- Input: canvas mouse, wheel, key and paste events are scaled to page coordinates and replayed with
-  `page.Mouse` and `page.Keyboard` (`InsertTextAsync` for paste).
+- Input: the viewer maps pointer and wheel coordinates to the page viewport and replays pointer,
+  wheel and keyboard input in Chromium. Paste still uses `InsertTextAsync`. A copy request returns
+  the selection only to the viewer that made the request, not to other viewers or the server's
+  clipboard.
 - Because the same page keeps running, a half-finished login, popup or form survives the handoff.
   There is no headed relaunch and no profile release.
 

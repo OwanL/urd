@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.WebSockets;
 using System.Reflection;
 using System.Text;
@@ -27,6 +28,161 @@ public sealed class BrowserViewerStreamsTests {
     socket.SendText("{\"type\":\"\\ud800\"}");
     await watching.WaitAsync(TestTimeout);
     Assert.Equal(WebSocketCloseStatus.InvalidPayloadData, socket.CloseStatus);
+  }
+
+  [Fact]
+  public async Task PointerMoveBurstsStayBoundedAndOnlyTheOwnerCanEndTheGesture() {
+    using var database = new TemporaryDatabase();
+    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
+    var browser = new ViewerPage(host);
+    var pressed = Signal();
+    browser.OnCdp = command => command == "mousePressed:1" ? pressed.Task : Task.CompletedTask;
+    using var first = new ViewerSocket();
+    using var second = new ViewerSocket();
+    using var end = new CancellationTokenSource();
+    Task firstWatch = browser.WatchAsync(first, end.Token);
+    Task secondWatch = browser.WatchAsync(second, end.Token);
+    try {
+      await browser.ExpectAsync("Page.startScreencast");
+      first.SendText("""{"type":"pointer","phase":"down","x":1,"y":2}""");
+      await browser.ExpectAsync("mousePressed:1");
+      for (int x = 2; x <= 200; x++)
+        first.SendText(JsonSerializer.Serialize(new { type = "pointer", phase = "move", x, y = 2 }));
+      first.SendText("""{"type":"pointer","phase":"up","x":201,"y":2}""");
+      await first.DrainReceivedAsync();
+      pressed.TrySetResult();
+      await browser.ExpectAsync("mouseMoved:200");
+      await browser.ExpectAsync("mouseMoved:201");
+      await browser.ExpectAsync("mouseReleased:201");
+
+      first.SendText("""{"type":"pointer","phase":"down","x":2,"y":3}""");
+      await browser.ExpectAsync("mousePressed:2");
+      second.SendText("""{"type":"pointer","phase":"up","x":2,"y":3}""");
+      second.SendText("""{"type":"pointer","phase":"cancel"}""");
+      second.SendText("""{"type":"text","text":"second viewer"}""");
+      await browser.ExpectAsync("InsertTextAsync:second viewer");
+      first.CloseFromClient();
+      await firstWatch.WaitAsync(TestTimeout);
+      await browser.ExpectAsync("Input.cancelDragging");
+      await browser.ExpectAsync("mouseMoved:2");
+      Assert.Equal(WebSocketCloseStatus.NormalClosure, first.CloseStatus);
+
+      second.SendText("""{"type":"pointer","phase":"down","x":3,"y":4}""");
+      second.SendText("""{"type":"pointer","phase":"up","x":3,"y":4}""");
+      await browser.ExpectAsync("mousePressed:3");
+      await browser.ExpectAsync("mouseReleased:3");
+
+      second.SendText("""{"type":"pointer","phase":"down","x":4,"y":5}""");
+      second.SendText("""{"type":"resize","width":640,"height":480}""");
+      second.SendText("""{"type":"pointer","phase":"up","x":4,"y":5}""");
+      second.SendText("""{"type":"text","text":"after resize"}""");
+      await browser.ExpectAsync("mousePressed:4");
+      await browser.ExpectAsync("Input.cancelDragging");
+      await browser.ExpectAsync("mouseMoved:4");
+      await browser.ExpectResizeAsync("640x480");
+      await browser.ExpectAsync("InsertTextAsync:after resize");
+    } finally {
+      pressed.TrySetResult();
+      await end.CancelAsync();
+      await DrainAsync(firstWatch, secondWatch);
+    }
+  }
+
+  [Fact]
+  public async Task CopyRepliesAreCorrelatedAndOnlySentToTheRequester() {
+    using var database = new TemporaryDatabase();
+    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
+    var browser = new ViewerPage(host);
+    using var first = new ViewerSocket();
+    using var second = new ViewerSocket();
+    using var end = new CancellationTokenSource();
+    Task firstWatch = browser.WatchAsync(first, end.Token);
+    Task secondWatch = browser.WatchAsync(second, end.Token);
+    try {
+      await browser.ExpectAsync("Page.startScreencast");
+      first.SendText("""{"type":"copy","requestId":2147483648}""");
+      first.SendText("""{"type":"copy","requestId":42}""");
+      await browser.ExpectAsync("Page.getFrameTree");
+      using var receiving = new CancellationTokenSource(TestTimeout);
+      string reply = await first.TextReplies.Reader.ReadAsync(receiving.Token);
+      Assert.Equal("""{"type":"copy","requestId":42,"text":null}""", reply);
+      await browser.ExpectNoCommandAsync();
+      Assert.False(first.TextReplies.Reader.TryRead(out _));
+      Assert.False(second.TextReplies.Reader.TryRead(out _));
+    } finally {
+      await end.CancelAsync();
+      await DrainAsync(firstWatch, secondWatch);
+    }
+  }
+
+  [Fact]
+  public async Task DialogAbandonsTheHeldPointerBeforeInputResumes() {
+    using var database = new TemporaryDatabase();
+    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
+    var browser = new ViewerPage(host);
+    var dialogOpened = Signal();
+    var pressed = Signal();
+    browser.OnCdp = command => {
+      if (command != "mousePressed:1")
+        return Task.CompletedTask;
+      browser.OpenDialog();
+      dialogOpened.TrySetResult();
+      return pressed.Task;
+    };
+    using var socket = new ViewerSocket();
+    using var end = new CancellationTokenSource();
+    Task watching = browser.WatchAsync(socket, end.Token);
+    try {
+      await browser.ExpectAsync("Page.startScreencast");
+      socket.SendText("""{"type":"pointer","phase":"down","x":1,"y":2}""");
+      await browser.ExpectAsync("mousePressed:1");
+      await dialogOpened.Task.WaitAsync(TestTimeout);
+      socket.SendText("""{"type":"pointer","phase":"up","x":1,"y":2}""");
+      await socket.DrainReceivedAsync();
+      await browser.ExpectNoCommandAsync();
+      Assert.True(await browser.Interaction.RespondDialogAsync(accept: true, promptText: null));
+      socket.SendText("""{"type":"text","text":"after dialog"}""");
+      await socket.DrainReceivedAsync();
+      await browser.ExpectNoCommandAsync();
+      pressed.TrySetResult();
+      await browser.ExpectAsync("Input.cancelDragging");
+      await browser.ExpectAsync("mouseMoved:1");
+      await browser.ExpectAsync("InsertTextAsync:after dialog");
+    } finally {
+      pressed.TrySetResult();
+      await browser.Interaction.RespondDialogAsync(accept: true, promptText: null);
+      await end.CancelAsync();
+      await DrainAsync(watching);
+    }
+  }
+
+  [Fact]
+  public async Task CopyRepliesDoNotAccumulateBehindAStalledSend() {
+    using var database = new TemporaryDatabase();
+    await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
+    var browser = new ViewerPage(host);
+    var sent = Signal();
+    using var socket = new ViewerSocket { OnSend = type => type == WebSocketMessageType.Text ? sent.Task : Task.CompletedTask };
+    using var end = new CancellationTokenSource();
+    Task watching = browser.WatchAsync(socket, end.Token);
+    try {
+      await browser.ExpectAsync("Page.startScreencast");
+      browser.OpenDialog();
+      socket.SendText("""{"type":"copy","requestId":1}""");
+      using var receiving = new CancellationTokenSource(TestTimeout);
+      await socket.TextReplies.Reader.ReadAsync(receiving.Token);
+      for (int i = 2; i <= 12; i++)
+        socket.SendText(JsonSerializer.Serialize(new { type = "copy", requestId = i }));
+      await browser.ExpectAsync("Page.stopScreencast");
+      sent.TrySetResult();
+      await socket.ServerClosing.Task.WaitAsync(TestTimeout);
+      Assert.Equal(WebSocketCloseStatus.PolicyViolation, socket.CloseStatus);
+    } finally {
+      sent.TrySetResult();
+      await browser.Interaction.RespondDialogAsync(accept: true, promptText: null);
+      await end.CancelAsync();
+      await DrainAsync(watching);
+    }
   }
 
   [Fact]
@@ -501,7 +657,7 @@ public sealed class BrowserViewerStreamsTests {
       });
       ICDPSession devTools = Proxy<ICDPSession>((method, args) => method.Name switch {
         "Event" => frameEvent,
-        "SendAsync" => RecordCdp((string)args[0]!),
+        "SendAsync" => RecordCdp((string)args[0]!, args[1] as Dictionary<string, object>),
         "DetachAsync" => RecordCdp("DetachAsync"),
         _ => throw new NotSupportedException(method.Name)
       });
@@ -572,9 +728,11 @@ public sealed class BrowserViewerStreamsTests {
       return null;
     }
 
-    private async Task<JsonElement?> RecordCdp(string command) {
+    private async Task<JsonElement?> RecordCdp(string command, Dictionary<string, object>? arguments = null) {
       // Tests can change the handler as soon as they observe a command.
       Func<string, Task> handleCommand = OnCdp;
+      if (command == "Input.dispatchMouseEvent" && arguments is not null)
+        command = string.Create(CultureInfo.InvariantCulture, $"{arguments["type"]}:{arguments["x"]}");
       // The initial screenshot races with input and teardown; only the frame tests assert it.
       if (recordScreenshots || command != "Page.captureScreenshot")
         commands.Writer.TryWrite(command);
@@ -608,6 +766,7 @@ public sealed class BrowserViewerStreamsTests {
     private WebSocketCloseStatus? lastCloseStatus;
 
     public TaskCompletionSource ServerClosing { get; } = Signal();
+    public Func<WebSocketMessageType, Task> OnSend { get; init; } = _ => Task.CompletedTask;
     public override WebSocketCloseStatus? CloseStatus => lastCloseStatus;
     public override string? CloseStatusDescription => null;
     public override WebSocketState State => state;
@@ -631,10 +790,14 @@ public sealed class BrowserViewerStreamsTests {
     }
     public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage,
         CancellationToken cancellationToken) {
-      Frames.Writer.TryWrite(buffer.ToArray());
-      return Task.CompletedTask;
+      if (messageType == WebSocketMessageType.Text)
+        TextReplies.Writer.TryWrite(Encoding.UTF8.GetString(buffer.AsSpan()));
+      else
+        Frames.Writer.TryWrite(buffer.ToArray());
+      return OnSend(messageType);
     }
     public Channel<byte[]> Frames { get; } = Channel.CreateUnbounded<byte[]>();
+    public Channel<string> TextReplies { get; } = Channel.CreateUnbounded<string>();
     public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) {
       SocketMessage message;
       do {

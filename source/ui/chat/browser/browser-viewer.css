@@ -171,7 +171,7 @@
   width: 15px;
   height: 15px;
 }
-.browser-page-surface:has(textarea:focus-visible) {
+.browser-page-surface:has(.browser-page-input-bridge:focus-visible) {
   outline: var(--focus-outline);
   outline-offset: -2px;
 }
@@ -303,6 +303,47 @@
   height: auto;
   background: #fff;
   touch-action: none;
+}
+.browser-page-copy {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 10px;
+  bottom: 10px;
+  display: grid;
+  gap: 6px;
+  box-sizing: border-box;
+  max-width: 360px;
+  max-height: calc(100% - 20px);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-popover);
+  color: var(--text-primary);
+  font-size: 12px;
+  box-shadow: 0 4px 12px #0006;
+}
+.browser-page-copy p {
+  margin: 0;
+}
+.browser-page-copy textarea {
+  min-width: 0;
+  height: 3em;
+  resize: none;
+  background: var(--surface-input);
+  color: inherit;
+  font: inherit;
+}
+.browser-page-copy button {
+  margin-inline-end: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+.browser-page-copy button:hover {
+  background: var(--surface-hover);
 }
 .browser-page-status {
   position: absolute;

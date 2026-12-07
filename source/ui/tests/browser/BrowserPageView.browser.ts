@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { createServer, type ViteDevServer } from "vite";
-import type { BrowserPage } from "../../chat/browser/BrowserPage.ts";
+import type {
+  BrowserCopyReply,
+  BrowserPage,
+  BrowserPageCommand,
+} from "../../chat/browser/BrowserPage.ts";
 
 let server: ViteDevServer;
 let browser: Browser;
@@ -14,7 +18,8 @@ before(async () => {
     if (request.url !== "/viewer-test") return next();
     response.setHeader("Content-Type", "text/html");
     response.end(
-      '<!doctype html><script type="module" src="/tests/browser/BrowserPageViewFixture.tsx"></script>',
+      "<!doctype html><style>.browser-page-view { width: 400px; height: 300px; }</style>" +
+        '<script type="module" src="/tests/browser/BrowserPageViewFixture.tsx"></script>',
     );
   });
   await server.listen();
@@ -28,7 +33,6 @@ before(async () => {
     canvas.height = 100;
     canvas.style.width = "100px";
     canvas.style.height = "50px";
-    canvas.setPointerCapture = () => {};
   });
 });
 
@@ -39,37 +43,48 @@ after(async () => {
 
 async function commands() {
   return page.evaluate(() =>
-    (window as unknown as { viewerCommands: { type: string }[] }).viewerCommands
-      .splice(0)
-      .filter((c) => c.type !== "resize"),
+    (window as unknown as ViewerWindow).viewerCommands.splice(0).filter((c) => c.type !== "resize"),
   );
 }
 
-async function pointer(type: string, x: number, y: number, pointerType = "touch", pointerId = 1) {
+type PointerEventAt = [type: string, x: number, y: number];
+
+async function pointerEvents(pointerType: string, ...events: PointerEventAt[]) {
   await page.locator("canvas").evaluate(
-    (canvas, args) => {
+    (canvas: HTMLCanvasElement, args) => {
       const bounds = canvas.getBoundingClientRect();
-      canvas.dispatchEvent(
-        new PointerEvent(args.type, {
-          bubbles: true,
-          cancelable: true,
-          pointerId: args.pointerId,
-          pointerType: args.pointerType,
-          button: 0,
-          clientX: bounds.left + args.x,
-          clientY: bounds.top + args.y,
-        }),
-      );
+      const capture = canvas.setPointerCapture;
+      canvas.setPointerCapture = () => {}; // Synthetic events have no live pointer to capture.
+      try {
+        for (const [type, x, y] of args.events) {
+          canvas.dispatchEvent(
+            new PointerEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              pointerId: 7,
+              pointerType: args.pointerType,
+              button: type === "pointermove" ? -1 : 0,
+              buttons: type === "pointerdown" || type === "pointermove" ? 1 : 0,
+              clientX: bounds.left + x,
+              clientY: bounds.top + y,
+            }),
+          );
+        }
+      } finally {
+        canvas.setPointerCapture = capture;
+      }
     },
-    { type, x, y, pointerType, pointerId },
+    { pointerType, events },
   );
 }
 
 interface ViewerWindow {
+  viewerCommands: BrowserPageCommand[];
   viewerStream: {
     open(): void;
     close(): void;
     frame(blob: Blob): void;
+    copy(reply: BrowserCopyReply): void;
   };
   viewerDecode: {
     stallNext(): void;
@@ -78,6 +93,7 @@ interface ViewerWindow {
     stats(): { decodeRequests: number; inFlight: number; peakConcurrent: number };
   };
   viewerShowPage(page: BrowserPage): void;
+  viewerHidePage(): void;
 }
 
 async function decodeStats() {
@@ -130,11 +146,6 @@ async function waitForDecodesIdle() {
 }
 
 void test("a small viewer requests a desktop viewport with its content aspect ratio, including on reconnect", async () => {
-  await page.locator(".browser-page-surface").evaluate((el: HTMLElement) => {
-    el.style.flex = "none";
-    el.style.width = "400px";
-    el.style.height = "300px";
-  });
   const waitForSize = () =>
     page.waitForFunction(() => {
       const sent = (
@@ -153,27 +164,101 @@ void test("a small viewer requests a desktop viewport with its content aspect ra
   await commands();
 });
 
-void test("pointer taps map to frame coordinates and clamp outside the canvas", async () => {
-  await pointer("pointerdown", 20, 10, "mouse");
-  await pointer("pointerup", 22, 12, "mouse");
-  assert.deepEqual(await commands(), [{ type: "click", x: 44, y: 24 }]);
-  await pointer("pointerdown", 99, 49);
-  await pointer("pointerup", 103, 52);
-  assert.deepEqual(await commands(), [{ type: "click", x: 199, y: 99 }]);
+void test("a real mouse drag selects to the edge but does not click when released outside", async () => {
+  const { x, y } = (await page.locator("canvas").boundingBox())!;
+  await page.mouse.move(x + 20, y + 10);
+  await page.mouse.down();
+  await page.mouse.move(x + 35, y + 15);
+  await page.mouse.move(x + 112, y + 60);
+  await page.mouse.up();
+  const sent = await commands();
+  assert.deepEqual(sent[0], { type: "pointer", phase: "down", x: 40, y: 20 });
+  assert.deepEqual(sent.at(-2), { type: "pointer", phase: "move", x: 199, y: 99 });
+  assert.deepEqual(sent.at(-1), { type: "pointer", phase: "cancel" });
 });
 
-void test("touch drag scrolls, while mouse drag and cancelled gestures do not click", async () => {
-  await pointer("pointerdown", 40, 30);
-  await pointer("pointermove", 30, 20);
-  await pointer("pointerup", 30, 20);
+void test("mouse moves coalesce and never cross a release or lost capture", async () => {
+  await pointerEvents(
+    "mouse",
+    ["pointerdown", 20, 10],
+    ["pointermove", 24, 17],
+    ["pointermove", 35, 19],
+    ["pointerup", 36, 20],
+  );
+  assert.deepEqual(await commands(), [
+    { type: "pointer", phase: "down", x: 40, y: 20 },
+    { type: "pointer", phase: "move", x: 70, y: 38 },
+    { type: "pointer", phase: "up", x: 72, y: 40 },
+  ]);
+  await pointerEvents(
+    "mouse",
+    ["pointerdown", 20, 10],
+    ["pointermove", 24, 17],
+    ["lostpointercapture", 24, 17],
+    ["pointerup", 26, 18],
+  );
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  assert.deepEqual(await commands(), [
+    { type: "pointer", phase: "down", x: 40, y: 20 },
+    { type: "pointer", phase: "cancel" },
+  ]);
+});
+
+void test("touch taps, scrolls and cancellations are unchanged", async () => {
+  await pointerEvents("touch", ["pointerdown", 99, 49], ["pointerup", 103, 52]);
+  assert.deepEqual(await commands(), [{ type: "click", x: 199, y: 99 }]);
+  await pointerEvents(
+    "touch",
+    ["pointerdown", 40, 30],
+    ["pointermove", 30, 20],
+    ["pointerup", 30, 20],
+  );
   assert.deepEqual(await commands(), [{ type: "wheel", dx: 20, dy: 20, x: 60, y: 40 }]);
-  await pointer("pointerdown", 40, 30, "mouse");
-  await pointer("pointermove", 30, 20, "mouse");
-  await pointer("pointerup", 30, 20, "mouse");
-  await pointer("pointerdown", 20, 10);
-  await pointer("pointercancel", 20, 10);
-  await pointer("pointerup", 20, 10);
+  await pointerEvents(
+    "touch",
+    ["pointerdown", 20, 10],
+    ["pointercancel", 20, 10],
+    ["pointerup", 20, 10],
+  );
   assert.deepEqual(await commands(), []);
+});
+
+void test("real side buttons send one history command each without navigating the outer tab", async () => {
+  const href = await page.evaluate(() => {
+    history.replaceState(null, "", "#outside");
+    history.pushState(null, "", "#viewer");
+    history.pushState(null, "", "#forward");
+    history.back();
+    return new URL("#viewer", location.href).href;
+  });
+  await page.waitForURL(href);
+  const bounds = (await page.locator("canvas").boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    for (const button of ["back", "forward"] as const) {
+      const x = bounds.x + 10;
+      const y = bounds.y + 10;
+      await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", button, x, y });
+      await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", button, x, y });
+      assert.deepEqual(await commands(), [{ type: "history", direction: button }]);
+      assert.equal(page.url(), href);
+    }
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      button: "forward",
+      x: 700,
+      y: 600,
+    });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      button: "forward",
+      x: 700,
+      y: 600,
+    });
+    assert.deepEqual(await commands(), []);
+  } finally {
+    await cdp.detach();
+  }
 });
 
 void test("Tab retains native focus navigation instead of being forwarded", async () => {
@@ -280,6 +365,163 @@ void test("CDP IME composition sends committed text once", async () => {
     await cdp.detach();
   }
   assert.deepEqual(await commands(), [{ type: "text", text: "に" }]);
+});
+
+async function requestCopy(shortcut = "Control+c"): Promise<number> {
+  await page.getByRole("application").focus();
+  await page.keyboard.press(shortcut);
+  const sent = await commands();
+  assert.equal(sent.length, 1);
+  const request = sent[0]!;
+  assert.equal(request.type, "copy");
+  assert.ok(request.requestId > 0 && request.requestId <= 0x7fffffff);
+  return request.requestId;
+}
+
+async function deliverCopy(requestId: number, text: string | null) {
+  await page.evaluate((reply) => (window as unknown as ViewerWindow).viewerStream.copy(reply), {
+    type: "copy",
+    requestId,
+    text,
+  } as const);
+}
+
+function waitForClipboard(text: string) {
+  return page.waitForFunction(
+    async (expected) => (await navigator.clipboard.readText()) === expected,
+    text,
+  );
+}
+
+void test("copy writes plain text to the client clipboard, preserves it on null, and still allows paste", async () => {
+  const selected = "e75ccbb\nClipboard text 🐱";
+  const request = await requestCopy();
+  await deliverCopy(request, selected);
+  // Grant read access only for inspection after the real keyboard-originated write.
+  await page.context().grantPermissions(["clipboard-read"]);
+  await waitForClipboard(selected);
+  await deliverCopy(await requestCopy(), null);
+  await page.keyboard.press("Control+v");
+  assert.deepEqual(await commands(), [{ type: "text", text: selected }]);
+  assert.equal(await page.getByLabel("Text to copy").count(), 0);
+});
+
+void test("a stale reply cannot overwrite the clipboard after input, focus changes or reconnection", async () => {
+  const old = await requestCopy();
+  const latest = await requestCopy("Meta+c");
+  assert.notEqual(latest, old);
+  await deliverCopy(latest, "current selection");
+  await waitForClipboard("current selection");
+  await deliverCopy(old, "old selection");
+  const edited = await requestCopy();
+  await page.keyboard.press("ArrowRight");
+  assert.deepEqual(await commands(), [{ type: "key", key: "ArrowRight" }]);
+  await deliverCopy(edited, "edited selection");
+  const blurred = await requestCopy();
+  await page.keyboard.press("Tab");
+  await deliverCopy(blurred, "unfocused selection");
+  const dropped = await requestCopy();
+  await page.evaluate(() => {
+    const { viewerStream } = window as unknown as ViewerWindow;
+    viewerStream.close();
+    viewerStream.open();
+  });
+  await deliverCopy(dropped, "disconnected selection");
+  const switched = await requestCopy();
+  await page.evaluate((requestId) => {
+    const fixture = window as unknown as ViewerWindow;
+    const previous = fixture.viewerStream;
+    fixture.viewerShowPage({
+      id: "switched",
+      ownerId: "owner",
+      title: "Switched",
+      url: "https://example.org",
+      active: true,
+    });
+    previous.copy({ type: "copy", requestId, text: "previous tab selection" });
+  }, switched);
+  await page.getByRole("application").focus();
+  await page.keyboard.press("Control+v");
+  assert.deepEqual(await commands(), [{ type: "text", text: "current selection" }]);
+  assert.equal(await page.getByLabel("Text to copy").count(), 0);
+});
+
+void test("dropping the socket or unmounting never carries a pressed pointer into the next stream", async () => {
+  await pointerEvents("mouse", ["pointerdown", 0, 0]);
+  await page.evaluate(() => {
+    const { viewerStream } = window as unknown as ViewerWindow;
+    viewerStream.close();
+    viewerStream.open();
+  });
+  await pointerEvents("mouse", ["pointermove", 0, 0], ["pointerup", 0, 0]);
+  assert.deepEqual(await commands(), [{ type: "pointer", phase: "down", x: 0, y: 0 }]);
+  await pointerEvents("mouse", ["pointerdown", 0, 0]);
+  await page.evaluate(() => (window as unknown as ViewerWindow).viewerHidePage());
+  assert.deepEqual(await commands(), [
+    { type: "pointer", phase: "down", x: 0, y: 0 },
+    { type: "pointer", phase: "cancel" },
+  ]);
+  await page.evaluate(() =>
+    (window as unknown as ViewerWindow).viewerShowPage({
+      id: "remounted",
+      ownerId: "owner",
+      title: "Remounted",
+      url: "https://example.org",
+      active: true,
+    }),
+  );
+});
+
+void test("without async clipboard access, copy still uses the keyboard gesture when execCommand is allowed", async () => {
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }),
+  );
+  try {
+    await deliverCopy(await requestCopy(), "plain HTTP fallback");
+    await page.keyboard.press("Control+v");
+    assert.deepEqual(await commands(), [{ type: "text", text: "plain HTTP fallback" }]);
+    assert.equal(await page.getByLabel("Text to copy").count(), 0);
+  } finally {
+    await page.evaluate(() => Reflect.deleteProperty(navigator, "clipboard"));
+  }
+});
+
+void test("restricted clipboard access reveals temporary selectable text and clears it on disconnect", async () => {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    document.execCommand = () => false;
+  });
+  try {
+    const selected = "restricted clipboard text";
+    await deliverCopy(await requestCopy(), selected);
+    const manual = page.getByLabel("Text to copy");
+    await manual.waitFor();
+    assert.equal(await manual.inputValue(), selected);
+    await page.getByRole("button", { name: "Copy", exact: true }).click();
+    assert.deepEqual(
+      await manual.evaluate((input: HTMLTextAreaElement) => [
+        input.selectionStart,
+        input.selectionEnd,
+      ]),
+      [0, selected.length],
+    );
+    await page.keyboard.press("Control+c"); // Native copy of the visible field.
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    assert.equal(await manual.count(), 0);
+    await page.keyboard.press("Control+v");
+    assert.deepEqual(await commands(), [{ type: "text", text: selected }]);
+
+    await deliverCopy(await requestCopy(), "temporary text");
+    await manual.waitFor();
+    await page.evaluate(() => (window as unknown as ViewerWindow).viewerStream.close());
+    assert.equal(await manual.count(), 0);
+    await page.evaluate(() => (window as unknown as ViewerWindow).viewerStream.open());
+  } finally {
+    await page.evaluate(() => {
+      Reflect.deleteProperty(navigator, "clipboard");
+      Reflect.deleteProperty(document, "execCommand");
+    });
+  }
 });
 
 // Frame-pipeline regressions; these run after the pointer tests so the canvas

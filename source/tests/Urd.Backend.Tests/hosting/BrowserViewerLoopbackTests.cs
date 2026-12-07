@@ -139,14 +139,20 @@ public sealed class BrowserViewerLoopbackTests {
     app.Use(next => new LocalBrowserGate(next, () => origin).InvokeAsync);
     app.UseWebSockets();
     app.MapGet("/fixture", () => Results.Content("""
-      <!doctype html>
+      <!doctype html><meta charset="utf-8">
       <style>
         html,body{margin:0;overflow:hidden}
         #content{width:1800px;height:1200px;background:#ddd}
         #target{position:fixed;width:48px;height:48px;border:0;display:none}
+        #selectable{position:absolute;left:50px;top:90px;white-space:nowrap;font:14px monospace}
+        iframe{position:absolute;left:520px;top:285px;width:220px;height:80px}
       </style>
-      <main id="content"><input id="input"><button id="target" aria-label="Click target"
-        onclick="this.dataset.click = `${event.clientX},${event.clientY}`"></button></main>
+      <main id="content">
+        <input id="input"><input id="password" type="password" value="test only">
+        <span id="selectable">Branch: café / release candidate</span>
+        <button id="target" aria-label="Click target" onpointerdown="this.dataset.pressed = 'yes'"
+          onclick="this.dataset.click = `${event.clientX},${event.clientY}`"></button>
+      </main>
       """, "text/html"));
     app.MapBrowserViewer(manager);
     await app.StartAsync(deadline.Token);
@@ -212,7 +218,8 @@ public sealed class BrowserViewerLoopbackTests {
     }
 
     var streamedFrames = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(8) { FullMode = BoundedChannelFullMode.DropOldest });
-    Task readingFrames = ReadStreamFramesAsync();
+    var copies = Channel.CreateBounded<JsonElement>(1);
+    Task readingFrames = ReadViewerAsync();
     foreach ((int width, int height) in new[] { (600, 320), (1400, 900), (360, 650) }) {
       await SendAsync($"{{\"type\":\"resize\",\"width\":{width},\"height\":{height}}}");
       await page.WaitForFunctionAsync($"innerWidth === {width} && innerHeight === {height}", null, new() { Timeout = 10000 });
@@ -238,16 +245,69 @@ public sealed class BrowserViewerLoopbackTests {
     await page.Locator("#input").FocusAsync();
     await SendAsync("{\"type\":\"text\",\"text\":\"viewer input\"}");
     await page.WaitForFunctionAsync("document.querySelector('#input').value === 'viewer input'", null, new() { Timeout = 10000 });
+    await SendAsync("{\"type\":\"key\",\"key\":\"Home\"}");
+    await SendAsync("{\"type\":\"key\",\"key\":\"Shift+End\"}");
+    await ExpectCopyAsync(1, "viewer input");
+
+    await page.Locator("#password").FocusAsync();
+    await SendAsync("{\"type\":\"key\",\"key\":\"Home\"}");
+    await SendAsync("{\"type\":\"key\",\"key\":\"Shift+End\"}");
+    await ExpectCopyAsync(2, null);
+
+    var textBounds = await page.Locator("#selectable").BoundingBoxAsync();
+    Assert.NotNull(textBounds);
+    int left = (int)textBounds.X + 1;
+    int right = (int)(textBounds.X + textBounds.Width) - 1;
+    int textY = (int)(textBounds.Y + textBounds.Height / 2);
+    await SendAsync($"{{\"type\":\"pointer\",\"phase\":\"down\",\"x\":{left},\"y\":{textY}}}");
+    await SendAsync($"{{\"type\":\"pointer\",\"phase\":\"move\",\"x\":{right},\"y\":{textY}}}");
+    await SendAsync($"{{\"type\":\"pointer\",\"phase\":\"up\",\"x\":{right},\"y\":{textY}}}");
+    await ExpectCopyAsync(3, "Branch: café / release candidate");
+
+    await page.EvaluateAsync("""
+      () => {
+        const frame = document.createElement('iframe');
+        frame.id = 'embedded';
+        frame.srcdoc = '<textarea>one &amp; two\nthree</textarea>';
+        document.querySelector('#content').append(frame);
+      }
+      """);
+    await page.FrameLocator("#embedded").Locator("textarea").FocusAsync();
+    await SendAsync("{\"type\":\"key\",\"key\":\"Control+a\"}");
+    await ExpectCopyAsync(4, "one & two\nthree");
+
+    string original = page.Url;
+    string next = new Uri(origin, "/fixture?view=next").AbsoluteUri;
+    await page.GotoAsync(next);
+    await SendAsync("{\"type\":\"history\",\"direction\":\"back\"}");
+    await page.WaitForFunctionAsync("url => location.href === url", original, new() { Timeout = 10000 });
+    await SendAsync("{\"type\":\"history\",\"direction\":\"forward\"}");
+    await page.WaitForFunctionAsync("url => location.href === url", next, new() { Timeout = 10000 });
+
     await SendAsync("{\"type\":\"resize\",\"width\":640,\"height\":480}");
     await page.WaitForFunctionAsync("innerWidth === 640 && innerHeight === 480", null, new() { Timeout = 10000 });
+    await MoveTargetAsync(250, 190, "red");
+    await SendAsync("{\"type\":\"pointer\",\"phase\":\"down\",\"x\":250,\"y\":190}");
+    await SendAsync("{\"type\":\"pointer\",\"phase\":\"cancel\"}");
+    await ExpectCopyAsync(5, null); // A reply fences the cancellation in the viewer's input lane.
+    Assert.Null(await page.Locator("#target").GetAttributeAsync("data-click"));
+    await SendAsync("{\"type\":\"pointer\",\"phase\":\"down\",\"x\":250,\"y\":190}");
+    await SendAsync("{\"type\":\"pointer\",\"phase\":\"up\",\"x\":250,\"y\":190}");
+    await page.WaitForFunctionAsync("document.querySelector('#target').dataset.click === '250,190'", null, new() { Timeout = 10000 });
+
+    await MoveTargetAsync(250, 190, "red");
+    await SendAsync("{\"type\":\"pointer\",\"phase\":\"down\",\"x\":250,\"y\":190}");
+    await page.WaitForFunctionAsync("document.querySelector('#target').dataset.pressed === 'yes'", null, new() { Timeout = 10000 });
     await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", deadline.Token);
     await page.WaitForFunctionAsync("innerWidth === 1280 && innerHeight === 800", null, new() { Timeout = 10000 });
     await readingFrames.WaitAsync(TimeSpan.FromSeconds(5));
+    Assert.Null(await page.Locator("#target").GetAttributeAsync("data-click"));
 
     Task MoveTargetAsync(int x, int y, string color) => page.EvaluateAsync("""
       ({ x, y, color }) => {
         const target = document.querySelector('#target');
         delete target.dataset.click;
+        delete target.dataset.pressed;
         Object.assign(target.style, { display: 'block', left: `${x - 24}px`, top: `${y - 24}px`, background: color });
       }
       """, new { x, y, color });
@@ -276,7 +336,17 @@ public sealed class BrowserViewerLoopbackTests {
       Assert.Fail($"Expected viewer JPEG {width}x{height} (target {color} at {x},{y}); observed sizes: {string.Join(", ", observedDimensions)}.");
     }
 
-    async Task ReadStreamFramesAsync() {
+    async Task ExpectCopyAsync(int requestId, string? expected) {
+      await SendAsync($"{{\"type\":\"copy\",\"requestId\":{requestId}}}");
+      using var copyDeadline = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+      copyDeadline.CancelAfter(TimeSpan.FromSeconds(10));
+      JsonElement reply = await copies.Reader.ReadAsync(copyDeadline.Token);
+      Assert.Equal("copy", reply.GetProperty("type").GetString());
+      Assert.Equal(requestId, reply.GetProperty("requestId").GetInt32());
+      Assert.Equal(expected, reply.GetProperty("text").GetString());
+    }
+
+    async Task ReadViewerAsync() {
       try {
         while (!deadline.IsCancellationRequested) {
           using var streamedFrame = new MemoryStream();
@@ -285,16 +355,18 @@ public sealed class BrowserViewerLoopbackTests {
             framePart = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), deadline.Token);
             if (framePart.MessageType == WebSocketMessageType.Close)
               return;
-            if (framePart.MessageType != WebSocketMessageType.Binary)
-              throw new Xunit.Sdk.XunitException("Viewer sent a non-binary frame.");
             await streamedFrame.WriteAsync(buffer.AsMemory(0, framePart.Count), deadline.Token);
           } while (!framePart.EndOfMessage);
-          streamedFrames.Writer.TryWrite(streamedFrame.ToArray());
+          if (framePart.MessageType == WebSocketMessageType.Binary)
+            streamedFrames.Writer.TryWrite(streamedFrame.ToArray());
+          else
+            Assert.True(copies.Writer.TryWrite(JsonSerializer.Deserialize<JsonElement>(streamedFrame.ToArray())));
         }
       } catch (OperationCanceledException) when (deadline.IsCancellationRequested) {
         // The test deadline closed the viewer.
       } finally {
         streamedFrames.Writer.TryComplete();
+        copies.Writer.TryComplete();
       }
     }
 

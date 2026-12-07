@@ -229,6 +229,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     [activeId, inspection],
   );
   const transcriptPaused = events.connectionState === "paused";
+  const transcriptStack = useRef<HTMLDivElement>(null);
   const handoff = useTranscriptHandoff(
     sync,
     destination,
@@ -236,6 +237,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     transcriptPaused ? null : events.streamId,
     transcriptPaused,
     events.registered,
+    transcriptStack,
   );
   const shownActiveId = handoff.visible?.rootId ?? null;
   const promotedId = promotedChat?.id === activeId ? promotedChat.id : null;
@@ -564,7 +566,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           if (child.parentId === shownActiveId) inspect(shownActiveId, [child]);
         }}
       >
-        <div class="transcript-chat-stack">
+        <div class="transcript-chat-stack" ref={transcriptStack}>
           {showingNewChat && (
             <WorkspaceNewChat
               local={newChat}

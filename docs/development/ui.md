@@ -38,8 +38,12 @@ directly; crossed neighbors give way and spring back. The held tab compresses ag
 without stretching the scroll range. Closing presses the departing tab down as neighbors spring into
 the gap. Only a confirmed permanent close plays into the **closed today** tally. The host counts
 primary closes for its local day across windows and reloads, without retaining session identities in
-the tally. Motion never holds up selection, close, reorder, or focus and never moves the transcript.
-Reduced motion skips the movement and shows the confirmed tally without animation.
+the tally. Tab-strip motion never holds up selection, close, reorder, or focus.
+When switching between open root chats, the old transcript fades over the ready new transcript for
+150 ms. The tab strip, composer, and saved reading positions are not animated. The new transcript is
+interactive during the fade, and another selection cancels the previous fade instead of queuing it.
+Browsers without scoped view transitions switch instantly. Reduced motion also skips the fade and
+shows the confirmed tally without animation.
 **New chat** opens a single local composer page without a tab. A fresh workspace opens this page,
 and returning to it retains the draft, attachments and explicit choices. It remains navigable and
 editable while disconnected. Existing chats, including legacy empty chats, still use tabs.

@@ -24,6 +24,8 @@
 }
 
 .transcript-chat-stack {
+  /* Do not capture the stack itself, which includes the composer. */
+  view-transition-name: none;
   position: relative;
   display: flex;
   flex: 1;
@@ -36,6 +38,40 @@
   inset: 0;
   visibility: hidden;
   pointer-events: none;
+}
+
+.transcript-crossfade-source {
+  view-transition-name: urd-transcript;
+  background: var(--surface-page);
+}
+
+.transcript-chat-stack::view-transition {
+  pointer-events: none;
+}
+
+.transcript-chat-stack::view-transition-group(urd-transcript) {
+  animation: none;
+  clip-path: inset(var(--transcript-crossfade-clip, 0px));
+}
+
+.transcript-chat-stack::view-transition-image-pair(urd-transcript) {
+  overflow: clip;
+}
+
+.transcript-chat-stack::view-transition-old(urd-transcript) {
+  mix-blend-mode: normal;
+  animation: transcript-crossfade 150ms ease-out both;
+}
+
+:root[data-reduced-motion] .transcript-chat-stack::view-transition-old(urd-transcript) {
+  animation: none;
+  opacity: 0;
+}
+
+@keyframes transcript-crossfade {
+  to {
+    opacity: 0;
+  }
 }
 
 .connection-feedback {

@@ -1,0 +1,225 @@
+/* Not a stacking context, so the highlight pill can blend with the tab strip beneath it. */
+.motion-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.motion-layer > * {
+  position: absolute;
+  margin: 0;
+}
+
+.motion-ghost {
+  position: absolute;
+  box-sizing: border-box;
+  max-width: none;
+  margin: 0;
+  pointer-events: none;
+}
+
+/* Viewport-placed like the layer, but early in the tab bar so the real tabs paint over it. */
+.motion-ghost.is-beneath {
+  position: fixed;
+}
+
+.motion-ghost.is-transcript {
+  background: var(--surface-page);
+  transform-origin: 0 0;
+}
+
+.motion-ghost.is-transcript.is-card {
+  border: 1px solid #3a3a3a;
+  border-radius: var(--radius-10);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.6);
+}
+
+.highlight-pill {
+  box-sizing: border-box;
+  border: 1px solid #424242;
+  border-radius: var(--radius-7);
+  background: #262626;
+  mix-blend-mode: lighten;
+  transform-origin: left center;
+}
+
+/* Seal */
+.seal-check {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.seal-check svg {
+  width: 18px;
+  height: 18px;
+  filter: drop-shadow(0 0 4px rgb(120 200 140 / 0.6));
+}
+.seal-check path,
+.tally-chip path,
+.completion-ring circle,
+.completion-ring path {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+}
+.seal-check path {
+  stroke: #9ad7a6;
+}
+
+/* Sparks and specks */
+.spark {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #f2f2f2;
+  box-shadow: 0 0 4px rgb(255 255 255 / 0.7);
+  /* Hidden until its burst starts. */
+  opacity: 0;
+}
+.spark-flash {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(255 255 255 / 0.5), transparent 70%);
+}
+
+/* Ripple */
+.ripple-ring {
+  box-sizing: border-box;
+  border: 1px solid rgb(255 255 255 / 0.85);
+  border-radius: 999px;
+  box-shadow:
+    0 0 12px rgb(255 255 255 / 0.15),
+    inset 0 0 12px rgb(255 255 255 / 0.08);
+}
+.ripple-sheen {
+  background: linear-gradient(
+    100deg,
+    transparent 42%,
+    rgb(255 255 255 / 0.09) 50%,
+    transparent 58%
+  );
+  background-size: 300% 100%;
+}
+
+/* Shine */
+.motion-ghost:has(> .shine-streak) {
+  overflow: hidden;
+}
+.shine-streak {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 40px;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.22), transparent);
+}
+
+/* Done stamp */
+.done-stamp {
+  padding: 2px 7px 1px;
+  border: 1.5px solid #e6e6e6;
+  border-radius: var(--radius-4);
+  background: rgb(5 5 5 / 0.75);
+  color: #f0f0f0;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.16em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+/* Tally */
+.tally-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 8px;
+  border: 1px solid #383838;
+  border-radius: 999px;
+  background: #151515;
+  color: var(--text-secondary);
+  font-size: 12px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.5);
+}
+.tally-chip svg {
+  width: 14px;
+  height: 14px;
+}
+.tally-chip path {
+  stroke: #e3e3e3;
+}
+.tally-number {
+  display: inline-grid;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.tally-number > span {
+  grid-area: 1 / 1;
+}
+.tally-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e8e8e8;
+  box-shadow: 0 0 8px rgb(255 255 255 / 0.5);
+}
+
+/* Evaporate */
+.evaporate-letter {
+  display: inline-block;
+  white-space: pre;
+}
+
+/* Separate letters lose kerning, so keep them on one line. */
+.tab-title:has(> .evaporate-letter) {
+  white-space: nowrap;
+}
+
+/* Completion ring */
+.completion-ring {
+  transform: translate(-50%, -50%);
+}
+.completion-ring svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+.completion-ring circle {
+  stroke: #d8d8d8;
+  stroke-width: 1.5;
+  transform: rotate(-90deg);
+  transform-origin: center;
+}
+.completion-ring path {
+  stroke: #f0f0f0;
+}
+
+/* Studio controls sit below the workspace so the tab strip stays at the top of the window. */
+.close-studio .study-tools {
+  order: 1;
+  flex: none;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  padding-block: 8px;
+  border-top: 1px solid #353535;
+  border-bottom: 0;
+}
+.close-studio .study-picker {
+  flex-wrap: wrap;
+}
+.close-studio .study-summary {
+  flex-basis: 100%;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.close-studio .study-actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}

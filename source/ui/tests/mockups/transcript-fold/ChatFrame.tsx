@@ -2,23 +2,30 @@ import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Composer } from "../../../chat/composer/Composer.tsx";
 import { IconButton } from "../../../controls/IconButton.tsx";
-import { ChatTabs } from "../../../workspace/tabs/ChatTabs.tsx";
+import { ChatTabs, type ChatTabsProps } from "../../../workspace/tabs/ChatTabs.tsx";
 import "../../../workspace/workspace.css";
 import "../../../chat/chat.css";
 import "../../../chat/transcript/transcript.css";
 import "./frame.css";
+
+const fixedTabId = "transcript-fold-preview";
 
 export function ChatFrame({
   children,
   busy,
   waiting,
   followTail = true,
+  strip,
 }: {
   children: ComponentChildren;
   busy: boolean;
   waiting: boolean;
   followTail?: boolean;
+  /** Replaces the single fixed tab with several chats. */
+  strip?: Pick<ChatTabsProps, "tabs" | "activeId" | "onOpen" | "onClose">;
 }) {
+  const activeId = strip ? strip.activeId : fixedTabId;
+  const labelledBy = activeId ? `tab-${activeId}` : undefined;
   const input = useRef<HTMLTextAreaElement>(null);
   const newChat = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState("");
@@ -38,7 +45,7 @@ export function ChatFrame({
         <ChatTabs
           tabs={[
             {
-              id: "transcript-fold-preview",
+              id: fixedTabId,
               title: "Restoring scroll position",
               pinned: false,
               status: busy ? "running" : "idle",
@@ -47,7 +54,7 @@ export function ChatFrame({
               closing: false,
             },
           ]}
-          activeId="transcript-fold-preview"
+          activeId={fixedTabId}
           unread={new Set()}
           emptyFocusTarget={newChat}
           onOpen={() => {}}
@@ -56,16 +63,12 @@ export function ChatFrame({
           onClose={async () => {}}
           onSnooze={async () => null}
           onReorder={() => false}
+          {...strip}
         />
         <IconButton buttonRef={newChat} icon="plus" label="New chat" placement="below" disabled />
         <IconButton icon="settings" label="Settings" placement="below" disabled />
       </header>
-      <section
-        class="chat-view"
-        id="chat-view"
-        role="tabpanel"
-        aria-labelledby="tab-transcript-fold-preview"
-      >
+      <section class="chat-view" id="chat-view" role="tabpanel" aria-labelledby={labelledBy}>
         <div class="transcript-area">
           <div
             class="transcript"

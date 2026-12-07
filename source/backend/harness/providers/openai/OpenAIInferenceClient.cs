@@ -115,8 +115,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       }
 
       using (client) {
-        var guard = new ProviderStreamState(scope, options.Tools, state.Connection.Route == ProviderRoute.ChatGpt,
-            state.Credentials, drafts);
+        var guard = new ProviderStreamState(scope, options.Tools, state.Connection.Route, state.Credentials, drafts);
         IAsyncEnumerator<ChatResponseUpdate> stream;
         try {
           stream = client.GetStreamingResponseAsync(history, wireOptions, progress.Token).GetAsyncEnumerator(progress.Token);

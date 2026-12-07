@@ -33,12 +33,15 @@ public sealed class ProviderSessionExecutionTests {
   [InlineData(LlmApi.OpenAIChatCompletions, false)]
   [InlineData(LlmApi.OpenAIResponses, true)]
   [InlineData(LlmApi.OpenAIChatCompletions, true)]
-  public async Task ManagedToolLoopPersistsNativeContextAndReplaysItAfterReopening(LlmApi api, bool background) {
+  [InlineData(LlmApi.OpenAIChatCompletions, false, true)]
+  public async Task ManagedToolLoopPersistsNativeContextAndReplaysItAfterReopening(LlmApi api, bool background, bool copilot = false) {
     using var database = new TemporaryDatabase();
     using var timeout = new CancellationTokenSource(TestTimeout);
     TaskCompletionSource release = Signal();
     bool omitCallItemDone = api == LlmApi.OpenAIResponses && !background;
-    string stream = ToolResponse(api, background, correction: api == LlmApi.OpenAIResponses, omitCallItemDone: omitCallItemDone);
+    string stream = copilot ? ProviderModelStreams.ChatChunk(new { reasoning_text = "thought" }) +
+        ProviderModelStreams.ChatCalls(finishDelta: new { reasoning_opaque = "private-reasoning" })
+        : ToolResponse(api, background, correction: api == LlmApi.OpenAIResponses, omitCallItemDone: omitCallItemDone);
     using var first = new ScriptedOpenAIHandler(stream) { ReadGate = DraftGate(api, stream, release.Task) };
     using var done = new ScriptedOpenAIHandler(api == LlmApi.OpenAIResponses
         ? ProviderModelStreams.Responses([ProviderModelStreams.Message.Replace("hello", "done")], text: "done")
@@ -62,7 +65,9 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal("fixture-model", providerContext.Value.Scope.ModelId);
       ChatMessage restored = LlmProviderContext.Restore(providerContext.Value);
       Assert.Equal("hello", restored.Text);
-      Assert.Single(restored.Contents.OfType<TextReasoningContent>());
+      var reasoning = Assert.Single(restored.Contents.OfType<TextReasoningContent>());
+      Assert.Equal("thought", reasoning.Text);
+      Assert.Equal(api == LlmApi.OpenAIResponses || copilot ? "private-reasoning" : null, reasoning.ProtectedData);
       Assert.Equal("call_fixture", Assert.Single(restored.Contents.OfType<FunctionCallContent>()).CallId);
       StoredTool tool = Assert.Single(StoredTools.Read(database));
       Assert.Equal(request.RequestId, tool.RequestId);
@@ -78,12 +83,13 @@ public sealed class ProviderSessionExecutionTests {
     Dictionary<Guid, LlmProviderResponse> initialContexts;
     string[] startingInstructions;
     await using (var fixture = new ManagedSession(database, initialHandler)) {
-      await fixture.OpenAsync(api, new ToolCatalog([lookup]));
+      await fixture.OpenAsync(api, new ToolCatalog([lookup]), copilot: copilot);
       sessionId = fixture.Session.Id;
       connectionId = fixture.Connection.Id;
       var changes = Channel.CreateUnbounded<ToolDraftUpdate>();
       using var watcher = await WatchDrafts(fixture.Session, changes, timeout.Token);
-      var selection = new LlmSelection(fixture.Connection, "fixture-model", null, ModelFamily.Other, true);
+      var selection = new LlmSelection(fixture.Connection, "fixture-model", null, ModelFamily.Other, true,
+          ModelApi: copilot ? api : null);
       UserMessageReceipt receipt = await fixture.Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "go", selection));
       ToolDraftUpdate draft;
       try {
@@ -112,7 +118,7 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal(2, providerCalls);
       Assert.Equal(1, effects);
       Assert.Equal(2, initialHandler.Requests.Count);
-      Assert.All(initialHandler.Requests, request => Assert.Null(request.Authorization));
+      Assert.All(initialHandler.Requests, request => Assert.Equal(copilot ? "Bearer fixture-copilot-token" : null, request.Authorization));
       Assert.All(first.Requests.Concat(done.Requests), request => Assert.Empty(request.SessionIds!));
       startingInstructions = WireInstructions(api, initialHandler.Requests[0]);
       Assert.NotEmpty(startingInstructions);
@@ -121,7 +127,7 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal(ExecutionOutcome.Completed, tool.Outcome);
       storedResult = Assert.IsType<string>(tool.ResultJson);
       AssertStoredOutput(storedResult, imageBytes);
-      AssertNativeReplay(api, initialHandler.Requests[1], followup: false, supportsImages: true, imageBytes, background);
+      AssertNativeReplay(api, initialHandler.Requests[1], followup: false, supportsImages: true, imageBytes, background, copilot);
       initialContexts = AssertCompletedContexts(database, 2, connectionId, api);
       Assert.Contains(tool.RequestId, initialContexts.Keys);
       Assert.Equal(1, first.StreamDisposals);
@@ -140,9 +146,9 @@ public sealed class ProviderSessionExecutionTests {
       Assert.Equal(3, providerCalls);
       Assert.Equal(1, effects);
       ScriptedOpenAIRequest third = Assert.Single(reopenedHandler.Requests);
-      Assert.Null(third.Authorization);
+      Assert.Equal(copilot ? "Bearer fixture-copilot-token" : null, third.Authorization);
       Assert.Equal(startingInstructions, WireInstructions(api, third));
-      AssertNativeReplay(api, third, followup: true, supportsImages: false, imageBytes, background);
+      AssertNativeReplay(api, third, followup: true, supportsImages: false, imageBytes, background, copilot);
       StoredTool savedTool = Assert.Single(StoredTools.Read(database));
       Assert.Equal(storedResult, savedTool.ResultJson);
       AssertStoredOutput(savedTool.ResultJson!, imageBytes);
@@ -1038,12 +1044,12 @@ public sealed class ProviderSessionExecutionTests {
 
   // Inspect the actual SDK request, not a reconstructed context or another serialization pass.
   private static void AssertNativeReplay(LlmApi api, ScriptedOpenAIRequest request, bool followup,
-      bool supportsImages, byte[] imageBytes, bool background) {
+      bool supportsImages, byte[] imageBytes, bool background, bool copilot) {
     using JsonDocument document = JsonDocument.Parse(request.Body);
     JsonElement root = document.RootElement;
     Assert.Equal("fixture-model", root.GetProperty("model").GetString());
     Assert.True(root.GetProperty("stream").GetBoolean());
-    Assert.False(root.GetProperty("store").GetBoolean());
+    if (!copilot) Assert.False(root.GetProperty("store").GetBoolean());
     Assert.False(root.TryGetProperty("previous_response_id", out _));
     Assert.False(root.TryGetProperty("conversation", out _));
     Assert.DoesNotContain(ToolDetailsMarker, request.Body);
@@ -1085,7 +1091,9 @@ public sealed class ProviderSessionExecutionTests {
       JsonElement assistant = messages[1];
       Assert.Equal("assistant", assistant.GetProperty("role").GetString());
       Assert.Equal("hello", WireText(assistant.GetProperty("content")));
-      Assert.Equal("thought", assistant.GetProperty("reasoning_content").GetString());
+      Assert.Equal("thought", assistant.GetProperty(copilot ? "reasoning_text" : "reasoning_content").GetString());
+      Assert.Equal(copilot, assistant.TryGetProperty("reasoning_opaque", out JsonElement opaque));
+      if (copilot) Assert.Equal("private-reasoning", opaque.GetString());
       JsonElement call = Assert.Single(assistant.GetProperty("tool_calls").EnumerateArray());
       Assert.Equal("call_fixture", call.GetProperty("id").GetString());
       Assert.Equal("function", call.GetProperty("type").GetString());
@@ -1385,11 +1393,12 @@ public sealed class ProviderSessionExecutionTests {
     private readonly string workingDirectory;
     private IChatClient? client;
     private PrimarySession? session;
+    private LlmApi? modelApi;
 
     internal ManagedSession(TemporaryDatabase database, HttpMessageHandler handler) {
       store = UrdStore.Open(database.Path);
       workingDirectory = Path.GetDirectoryName(database.Path)!;
-      manager = new(store, () => new Uri("http://127.0.0.1:1234/auth/callback"), handler);
+      manager = new(store, () => new Uri("http://127.0.0.1:1234/auth/callback"), handler, copilotClientId: "fixture-client");
     }
 
     internal PrimarySession Session => session!;
@@ -1400,11 +1409,20 @@ public sealed class ProviderSessionExecutionTests {
         OpenAsync(api, TestAgentTool.CreateToolCatalog(tools), sessionId, connectionId);
 
     internal async Task OpenAsync(LlmApi api, ToolCatalog tools,
-        Guid? sessionId = null, Guid? connectionId = null) {
-      Connection = connectionId is { } savedConnection
-          ? await manager.GetAsync(savedConnection)
-          : await manager.AddCustomAsync(new("managed execution", api, new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
-      client = manager.CreateChatClient(Connection);
+        Guid? sessionId = null, Guid? connectionId = null, bool copilot = false) {
+      if (connectionId is { } savedConnection) {
+        Connection = await manager.GetAsync(savedConnection);
+      } else if (copilot) {
+        Connection = await manager.AddGitHubCopilotAsync("managed execution");
+        ProviderState state = store.Providers.SetCredentials(Connection.Id, 0, new("fixture-client", "42", "octocat"),
+            new(null, "fixture-copilot-token", "fixture-github-token", null, DateTimeOffset.UtcNow.AddHours(1), []));
+        Assert.True(store.Providers.SaveCatalog(Connection.Id, state.Generation,
+            new(Connection.Id, DateTimeOffset.UtcNow, [new("fixture-model", "Fixture", Api: api)])));
+      } else {
+        Connection = await manager.AddCustomAsync(new("managed execution", api, new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));
+      }
+      modelApi = Connection.Route == ProviderRoute.GitHubCopilot ? api : null;
+      client = manager.CreateChatClient(Connection, modelApi);
       SessionRecord record = sessionId is { } savedSession
           ? Assert.IsType<SessionRecord>(store.Sessions.Read(savedSession))
           : store.Sessions.CreatePrimary(Guid.NewGuid(), workingDirectory);
@@ -1416,7 +1434,7 @@ public sealed class ProviderSessionExecutionTests {
 
     internal async Task SendAsync(string text, ExecutionOutcome outcome = ExecutionOutcome.Completed,
         bool supportsImages = false) {
-      var selection = new LlmSelection(Connection, "fixture-model", null, ModelFamily.Other, supportsImages);
+      var selection = new LlmSelection(Connection, "fixture-model", null, ModelFamily.Other, supportsImages, ModelApi: modelApi);
       UserMessageReceipt receipt = await Session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, text, selection));
       Assert.Equal(MessageAcceptance.Accepted, receipt.Acceptance);
       Guid executionId = Assert.IsType<Guid>(receipt.ExecutionId);

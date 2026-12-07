@@ -13,7 +13,7 @@ using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 namespace Urd.Core.Providers;
 
 // Bounded completed state, never a transcript of streaming updates. Native terminals authorize completion.
-internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AITool>? tools, bool isChatGpt,
+internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AITool>? tools, ProviderRoute route,
     ProviderCredentials? credentials, ToolDraftBuffer? drafts = null) {
   private readonly HashSet<string> allowedFunctions = tools?.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal) ?? [];
   private readonly SortedDictionary<int, string> completedItems = [];
@@ -26,6 +26,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   private ChatResponseUpdate? terminal;
   private bool toolFinish;
   private string? reasoningField;
+  private string? reasoningOpaque;
   private int contentBytes;
   private int completedBytes;
   private int argumentBytes;
@@ -125,11 +126,17 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       return;
     }
     AcceptChatReasoning(native, update);
-    bool hasContent = native.ContentUpdate.Count != 0 || native.ToolCallUpdates.Count != 0 ||
+    string? opaque = route == ProviderRoute.GitHubCopilot ? ReadReasoning(native, "$.choices[0].delta.reasoning_opaque"u8) : null;
+    bool hasContent = !string.IsNullOrEmpty(opaque) || native.ContentUpdate.Count != 0 || native.ToolCallUpdates.Count != 0 ||
         native.RefusalUpdate is not null || native.OutputAudioUpdate is not null ||
         update.Contents.Any(content => content is TextContent or TextReasoningContent);
     if (terminal is not null && hasContent) throw Invalid("chat content after finish");
     if (terminal is not null && native.FinishReason is not null) throw Invalid("duplicate chat finish");
+    if (!string.IsNullOrEmpty(opaque)) {
+      // Copilot sends a whole signature, not a text fragment. Keep it out of streamed content.
+      Count(opaque);
+      reasoningOpaque = opaque;
+    }
     if (native.RefusalUpdate is not null) throw Invalid("unsupported refusal update");
     if (native.OutputAudioUpdate is not null) throw Invalid("unsupported audio update");
     foreach (var call in native.ToolCallUpdates) {
@@ -157,17 +164,21 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   private void AcceptChatReasoning(StreamingChatCompletionUpdate native, ChatResponseUpdate update) {
     string? alternate = ReadReasoning(native, "$.choices[0].delta.reasoning"u8);
     string? standard = ReadReasoning(native, "$.choices[0].delta.reasoning_content"u8);
+    string? copilot = route == ProviderRoute.GitHubCopilot ? ReadReasoning(native, "$.choices[0].delta.reasoning_text"u8) : null;
     bool hasAlternate = !string.IsNullOrEmpty(alternate);
     bool hasStandard = !string.IsNullOrEmpty(standard);
-    if (hasAlternate && hasStandard) throw Invalid("multiple reasoning fields in one update");
-    if (!hasAlternate && !hasStandard) return;
+    bool hasCopilot = !string.IsNullOrEmpty(copilot);
+    if (hasStandard && (hasAlternate || hasCopilot) || hasAlternate && hasCopilot)
+      throw Invalid("multiple reasoning fields in one update");
+    if (!hasAlternate && !hasStandard && !hasCopilot) return;
     string field = hasAlternate ? "reasoning" : "reasoning_content";
+    if (hasCopilot) field = "reasoning_text";
     if (reasoningField is not null && reasoningField != field) throw Invalid("reasoning field changed during stream");
     reasoningField = field;
-    // MEAI already extracts reasoning_content; the compatible reasoning alias needs explicit preservation.
-    if (hasAlternate) {
+    // MEAI already extracts reasoning_content; compatible aliases need explicit preservation.
+    if (!hasStandard) {
       if (update.Contents.Any(content => content is TextReasoningContent)) throw Invalid("duplicate reasoning content");
-      update.Contents.Add(new TextReasoningContent(alternate));
+      update.Contents.Add(new TextReasoningContent(hasCopilot ? copilot : alternate));
     }
   }
 
@@ -196,7 +207,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       var message = new ChatMessage(ChatRole.Assistant, text.ToString());
       if (reasoning.Length > 0) message.Contents.Add(new TextReasoningContent(reasoning.ToString()));
       foreach (var call in calls) message.Contents.Add(call);
-      response = LlmProviderContext.CaptureChat(scope, message, reasoningField ?? "reasoning_content");
+      response = LlmProviderContext.CaptureChat(scope, message, reasoningField ?? "reasoning_content", reasoningOpaque);
     }
     var final = new ChatResponseUpdate(ChatRole.Assistant, calls.Cast<AIContent>().ToList()) {
       ResponseId = terminal.ResponseId,
@@ -242,7 +253,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       if (root.TryGetProperty("status", out var status) && status.GetString() != "completed")
         throw Invalid("function call is not completed");
       string? functionNamespace = root.TryGetProperty("namespace", out var ns) ? ns.GetString() : null;
-      if (isChatGpt ? functionNamespace != "urd" : functionNamespace is not null)
+      if (route == ProviderRoute.ChatGpt ? functionNamespace != "urd" : functionNamespace is not null)
         throw Invalid("function call namespace mismatch");
     } else if (type != "reasoning") {
       throw Invalid("unexpected output item type", type);

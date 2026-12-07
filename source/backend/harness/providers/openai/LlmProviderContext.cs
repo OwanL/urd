@@ -6,7 +6,7 @@ using OpenAI.Chat;
 using OpenAI.Responses;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
-#pragma warning disable OPENAI001 // The pinned SDK's native Responses and persistence APIs.
+#pragma warning disable OPENAI001, SCME0001 // The pinned SDK's native persistence and patch APIs.
 
 namespace Urd.Core.Providers;
 
@@ -48,9 +48,14 @@ internal static class LlmProviderContext {
   }
 
   internal static LlmProviderResponse CaptureChat(LlmProviderScope scope, ChatMessage message,
-      string reasoningField = "reasoning_content") {
+      string reasoningField = "reasoning_content", string? reasoningOpaque = null) {
     ValidateScope(scope);
-    Require(reasoningField is "reasoning_content" or "reasoning");
+    ReadOnlySpan<byte> reasoningPath = reasoningField switch {
+      "reasoning_content" => "$.reasoning_content"u8,
+      "reasoning" => "$.reasoning"u8,
+      "reasoning_text" => "$.reasoning_text"u8,
+      _ => throw new InvalidDataException("Invalid provider context.")
+    };
     Require(scope.Api == LlmApi.OpenAIChatCompletions && message.Role == ChatRole.Assistant);
     AssistantChatMessage native;
     if (message.RawRepresentation is AssistantChatMessage assistant) {
@@ -65,19 +70,10 @@ internal static class LlmProviderContext {
             BinaryData.FromBytes(JsonSerializer.SerializeToUtf8Bytes(call.Arguments ?? new Dictionary<string, object?>()))));
       }
       string reasoning = string.Concat(message.Contents.OfType<TextReasoningContent>().Select(content => content.Text));
-      if (reasoning.Length != 0) {
-        using JsonDocument document = JsonDocument.Parse(ModelReaderWriter.Write(native));
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream)) {
-          writer.WriteStartObject();
-          foreach (JsonProperty property in document.RootElement.EnumerateObject())
-            property.WriteTo(writer);
-          writer.WriteString(reasoningField, reasoning);
-          writer.WriteEndObject();
-        }
-        CheckSize(stream.Length);
-        native = ModelReaderWriter.Read<AssistantChatMessage>(BinaryData.FromBytes(stream.ToArray()))!;
-      }
+      if (reasoning.Length != 0)
+        native.Patch.Set(reasoningPath, reasoning);
+      if (!string.IsNullOrEmpty(reasoningOpaque))
+        native.Patch.Set("$.reasoning_opaque"u8, reasoningOpaque);
     }
 
     BinaryData data = ModelReaderWriter.Write(native);
@@ -228,7 +224,7 @@ internal static class LlmProviderContext {
     if (item.TryGetProperty("tool_calls", out JsonElement calls) && calls.ValueKind != JsonValueKind.Null)
       ExtractChatCalls(calls, contents);
     string? reasoning = null;
-    foreach (string field in new[] { "reasoning_content", "reasoning" }) {
+    foreach (string field in new[] { "reasoning_content", "reasoning", "reasoning_text" }) {
       if (!item.TryGetProperty(field, out JsonElement value) || value.ValueKind == JsonValueKind.Null) continue;
       Require(value.ValueKind == JsonValueKind.String);
       string? text = value.GetString();
@@ -236,8 +232,10 @@ internal static class LlmProviderContext {
       Require(reasoning is null);
       reasoning = text;
     }
-    if (reasoning is not null)
-      contents.Add(new TextReasoningContent(reasoning));
+    string? opaque = item.TryGetProperty("reasoning_opaque", out JsonElement signature) ? signature.GetString() : null;
+    if (string.IsNullOrEmpty(opaque)) opaque = null;
+    if (reasoning is not null || opaque is not null)
+      contents.Add(new TextReasoningContent(reasoning) { ProtectedData = opaque });
   }
 
   private static void ExtractChatText(JsonElement content, IList<AIContent> contents) {
@@ -291,4 +289,4 @@ internal static class LlmProviderContext {
   }
 }
 
-#pragma warning restore OPENAI001
+#pragma warning restore OPENAI001, SCME0001

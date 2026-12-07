@@ -249,6 +249,83 @@ public sealed class OpenAIInferenceClientTests {
   }
 
   [Theory]
+  [InlineData(ProviderRoute.GitHubCopilot, true)]
+  [InlineData(ProviderRoute.GitHubCopilot, false)]
+  [InlineData(ProviderRoute.Custom, true)]
+  public async Task CopilotChatReasoningSurvivesToolContinuation(ProviderRoute route, bool withSummary) {
+    const string signature = "latest-signature+/=";
+    string stream = (withSummary ? ChatChunk(new { reasoning_text = "Check ", reasoning_opaque = "old-signature" }) +
+        ChatChunk(new { reasoning_text = "the result", reasoning_opaque = "" }) : "") +
+        ChatCalls(finishDelta: new { reasoning_opaque = signature }).Replace("data: [DONE]",
+            ChatChunk(new { reasoning_text = "", reasoning_opaque = "" }) + "data: [DONE]", StringComparison.Ordinal);
+    var state = State(LlmApi.OpenAIChatCompletions, route);
+    var options = Options(tools: true);
+    options.ModelId = "gemini-4-neon";
+    using var first = new ScriptedOpenAIHandler(stream);
+    using var firstHttp = new HttpClient(first);
+    List<ChatResponseUpdate> updates = [];
+    await foreach (var update in new OpenAIInferenceClient(firstHttp).GetStreamingResponseAsync(
+        state, History(), options, default)) updates.Add(update);
+
+    bool copilot = route == ProviderRoute.GitHubCopilot;
+    TextReasoningContent[] preview = updates.SelectMany(update => update.Contents).OfType<TextReasoningContent>().ToArray();
+    Assert.Equal(copilot && withSummary ? ["Check ", "the result"] : [], preview.Select(part => part.Text));
+    Assert.All(preview, part => Assert.Null(part.ProtectedData));
+    var context = Assert.IsType<LlmProviderResponse>(LlmProviderContext.GetResponse(updates[^1]));
+    var stored = JsonSerializer.Deserialize<LlmProviderResponse>(JsonSerializer.Serialize(context))!;
+    ChatMessage assistant = LlmProviderContext.Restore(stored);
+    var restored = assistant.Contents.OfType<TextReasoningContent>();
+    if (copilot) {
+      var reasoning = Assert.Single(restored);
+      Assert.Equal(withSummary ? "Check the result" : "", reasoning.Text);
+      Assert.Equal(signature, reasoning.ProtectedData);
+    } else {
+      Assert.Empty(restored);
+    }
+    var call = Assert.Single(assistant.Contents.OfType<FunctionCallContent>());
+    var result = new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, "success")]);
+    using var continuation = new ScriptedOpenAIHandler(ChatStream());
+    using var continuationHttp = new HttpClient(continuation);
+    var client = new OpenAIInferenceClient(continuationHttp);
+    foreach (ProviderState target in new[] { state, state with { Generation = state.Generation + 1 } }) {
+      await foreach (var _ in client.GetStreamingResponseAsync(target, [.. History(), assistant, result], options, default)) {
+        // Drain the exchange before reading its request body.
+      }
+    }
+
+    var requests = continuation.Requests;
+    Assert.Equal(2, requests.Count);
+    AssertReplay(requests[0], copilot);
+    AssertReplay(requests[1], includeReasoning: false);
+
+    void AssertReplay(ScriptedOpenAIRequest request, bool includeReasoning) {
+      using var body = JsonDocument.Parse(request.Body);
+      JsonElement messages = body.RootElement.GetProperty("messages");
+      JsonElement historical = messages[1];
+      Assert.Equal("assistant", historical.GetProperty("role").GetString());
+      Assert.Equal(call.CallId, Assert.Single(historical.GetProperty("tool_calls").EnumerateArray()).GetProperty("id").GetString());
+      Assert.Equal(call.CallId, messages[2].GetProperty("tool_call_id").GetString());
+      Assert.Equal(includeReasoning, historical.TryGetProperty("reasoning_opaque", out JsonElement opaque));
+      if (includeReasoning) Assert.Equal(signature, opaque.GetString());
+      Assert.Equal(includeReasoning && withSummary, historical.TryGetProperty("reasoning_text", out JsonElement text));
+      if (includeReasoning && withSummary) Assert.Equal("Check the result", text.GetString());
+    }
+  }
+
+  [Theory]
+  [InlineData("reasoning_text")]
+  [InlineData("reasoning_opaque")]
+  public async Task MalformedCopilotReasoningCannotAuthorizeCalls(string field) =>
+      await Rejected(ChatCalls(finishDelta: new Dictionary<string, int> { [field] = 42 }), ProviderFailure.InvalidProviderResponse,
+          State(LlmApi.OpenAIChatCompletions, ProviderRoute.GitHubCopilot), Options(tools: true));
+
+  [Fact]
+  public async Task CopilotOpaqueReasoningAfterFinishCannotAuthorizeCalls() =>
+      await Rejected(ChatCalls().Replace("data: [DONE]", ChatChunk(new { reasoning_opaque = "too-late" }) + "data: [DONE]",
+          StringComparison.Ordinal), ProviderFailure.InvalidProviderResponse,
+          State(LlmApi.OpenAIChatCompletions, ProviderRoute.GitHubCopilot), Options(tools: true), "chat content after finish");
+
+  [Theory]
   [InlineData("\"reasoning\":42")]
   [InlineData("\"reasoning_content\":42")]
   [InlineData("\"reasoning\":\"other\",\"reasoning_content\":\"thought\"")]

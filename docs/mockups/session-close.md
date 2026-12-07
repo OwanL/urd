@@ -37,4 +37,6 @@ The studio follows Urd's motion preference. **Reduced motion** previews that pat
 
 ## Limits
 
-The studio's selectable close and switch concepts (including the tally counter) run only in the mockup. The real tab strip uses a restrained version of the elastic press and settle without delaying tab close or moving the transcript. To try it on the real Workspace with sample chats, run `npm exec -- vite tests/mockups/workspace-tabs --host 127.0.0.1` from `source/ui` on its own loopback port. Reload the preview to restore its tabs.
+The studio's selectable close and switch concepts (including the tally counter) run only in the mockup. The real tab strip uses a restrained version of the elastic press and settle without delaying tab close or moving the transcript.
+
+To try the real Workspace with sample chats, run `npm exec -- vite tests/mockups/workspace-tabs --host 127.0.0.1` from `source/ui` on its own loopback port. The drag study controls compare the current feel with bolder gestures on the same tab strip. Drag the middle tab past a neighbor, then push the first or last tab toward the end of the strip. These treatments run only in the sample workspace. Reload to restore its tabs.

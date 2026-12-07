@@ -1,0 +1,98 @@
+body:has(> .motion-studies) {
+  display: flex;
+  flex-direction: column;
+}
+
+body:has(> .motion-studies) > #app {
+  flex: 1;
+  min-height: 0;
+}
+
+body:has(> .motion-studies) .workspace {
+  height: 100%;
+}
+
+.motion-studies {
+  align-self: flex-start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  max-width: calc(100% - 20px);
+  margin: 4px 10px 0;
+  padding: 6px 10px 8px;
+  border: 1px solid #59606f;
+  border-radius: 8px;
+  background: #171b24ed;
+  color: #f3f5ff;
+  font:
+    12px system-ui,
+    sans-serif;
+}
+.motion-studies legend {
+  color: #b9c5df;
+  font-size: 11px;
+}
+.motion-studies label {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.motion-studies input {
+  accent-color: #90baff;
+}
+.study-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+}
+.study-clip {
+  position: fixed;
+  overflow: hidden;
+  pointer-events: none;
+}
+.study-echo {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid;
+  border-radius: 7px;
+  pointer-events: none;
+}
+.impact-echo {
+  background: #526c9c88;
+  border-color: #b4d4ff;
+  box-shadow: inset 0 0 14px #bad7ff;
+}
+.rubber-echo {
+  background: #60518688;
+  border-color: #d1b7ff;
+  box-shadow: inset 0 0 16px #b9a0fa;
+}
+html:not([data-reduced-motion])[data-tab-study="impact"] .chat-tabs.is-reordering .is-dragging {
+  background: #384d70;
+  border-color: #b4d4ff;
+  box-shadow:
+    inset 0 -5px 0 #8eb6ff,
+    inset 0 2px 0 #d5e5ff;
+  filter: brightness(1.25);
+}
+html:not([data-reduced-motion])[data-tab-study="rubber"] .chat-tabs.is-reordering {
+  background: linear-gradient(90deg, #5e3f8f, #28203d 45%, #674b9a);
+  box-shadow: inset 0 -5px 0 #9f7cdd;
+}
+html:not([data-reduced-motion])[data-tab-study="rubber"] .chat-tabs.is-reordering .is-dragging {
+  background: #5a4578;
+  border-color: #d7beff;
+  box-shadow: inset 0 -5px 0 #c6a3ff;
+}
+
+.study-rail {
+  position: fixed;
+  height: 5px;
+  border-radius: 999px;
+  background: #d7baff;
+  box-shadow: 0 0 10px 2px #aa83f4;
+  pointer-events: none;
+}

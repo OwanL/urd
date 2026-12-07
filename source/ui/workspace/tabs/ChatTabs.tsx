@@ -140,6 +140,7 @@ export function ChatTabs({
       lastAttachment.current.exitWidth = departingWidth;
   }, [attachedTab, departingWidth]);
   const stripTabs = attachedTab ? tabs.filter((tab) => tab !== attachedTab) : tabs;
+  const stripIds = stripTabs.map((tab) => tab.id);
   const tabOrder = attachedTab ? [attachedTab, ...stripTabs] : stripTabs;
   const [workingMenu, setWorkingMenu] = useState<WorkingSessionsMode>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -149,8 +150,12 @@ export function ChatTabs({
   } | null>(null);
   const drag = useTabDrag(
     stripTabs.map((tab) => ({ id: tab.id, group: arrangementGroup(tab) })),
-    (id, beforeId) => {
-      reorder(id, beforeId, true);
+    (id, drop) => {
+      if (!drop) {
+        motion.captureReorder(id)?.(stripIds);
+        return;
+      }
+      reorder(id, drop.beforeId, true);
       focusTab(id);
     },
     canArrange,
@@ -211,7 +216,7 @@ export function ChatTabs({
         questionStatus,
       ]),
     ),
-    stripIds: stripTabs.map(({ id }) => id),
+    stripIds,
     working: workingTabs.map(({ id }) => id).join(","),
     attached: attachedTab?.id ?? null,
     activeId,
@@ -298,13 +303,11 @@ export function ChatTabs({
 
   function reorder(id: string, beforeId: string | null, fromDrag = false) {
     const next = moveTab(stripTabs, id, beforeId);
-    const settle = motion.captureReorder(
-      id,
-      next.map((tab) => tab.id),
-    );
+    if (next === stripTabs && !fromDrag) return;
+    const settle = motion.captureReorder(id);
     if (next === stripTabs) {
       // Let edge pressure release even if the user drops back in the starting slot.
-      if (fromDrag) settle?.();
+      settle?.(stripIds);
       return;
     }
     const index = next.findIndex((tab) => tab.id === id);
@@ -319,9 +322,9 @@ export function ChatTabs({
           ? { afterId: preceding.id }
           : null;
     if (anchor && onReorder(id, anchor)) {
-      settle?.();
+      settle?.(next.map((tab) => tab.id));
       setAnnouncement(`${moved.title}, position ${index + 1} of ${next.length}`);
-    }
+    } else if (fromDrag) settle?.(stripIds);
   }
 
   function renderTab(tab: ChatTab, attached = false) {

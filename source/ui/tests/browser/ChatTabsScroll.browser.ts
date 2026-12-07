@@ -173,6 +173,42 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
     },
   );
 
+  await t.test("a drop just below the tab still commits the visible reorder", async () => {
+    await page.goto(url);
+    const first = (await firstTab.boundingBox())!;
+    const second = (await page.getByRole("tab", { name: "Chat number 1" }).boundingBox())!;
+    const stripBounds = (await strip.boundingBox())!;
+    const y = first.y + first.height / 2;
+    await page.mouse.move(first.x + first.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(second.x + second.width - 10, y, { steps: 10 });
+    await page.mouse.move(second.x + second.width - 10, stripBounds.y + stripBounds.height + 5);
+    await page.mouse.up();
+    assert.equal(await page.locator("output").textContent(), "1");
+    assert.equal(await page.locator(".chat-tab").first().getAttribute("data-tab-id"), "chat-1");
+  });
+
+  for (const cancel of ["Escape", "dropping well outside the strip"]) {
+    await t.test(`${cancel} cancels the drag without snapping or reordering`, async () => {
+      await page.goto(url);
+      await holdTabAnimations();
+      const first = (await firstTab.boundingBox())!;
+      const second = (await page.getByRole("tab", { name: "Chat number 1" }).boundingBox())!;
+      const y = first.y + first.height / 2;
+      const targetX = second.x + second.width - 10;
+      await page.mouse.move(first.x + first.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(targetX, y, { steps: 10 });
+      const heldLeft = (await draggedTab.boundingBox())!.x;
+      if (cancel === "Escape") await page.keyboard.press("Escape");
+      else await page.mouse.move(targetX, y + first.height + 20);
+      await page.mouse.up();
+      assert.equal(await page.locator("output").textContent(), "0");
+      assert.ok(Math.abs((await draggedTab.boundingBox())!.x - heldLeft) < 1);
+      assert.equal(await page.locator(".chat-tab").first().getAttribute("data-tab-id"), "chat-0");
+    });
+  }
+
   await t.test(
     "edge pressure springs back without changing the order or scroll range",
     async () => {

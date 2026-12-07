@@ -149,7 +149,7 @@ export function useTabMotion({
   const selection = useRef<HTMLElement | null>(null);
   const pendingReorder = useRef<Reorder | null>(null);
 
-  function captureReorder(id: string, order: readonly string[]) {
+  function captureReorder(id: string) {
     const element = strip.current;
     if (!enabled || prefersReducedMotion() || !element) return;
     const origin = element.getBoundingClientRect().left - element.scrollLeft;
@@ -164,7 +164,7 @@ export function useTabMotion({
         return [tab.dataset.tabId!, left + width / 2 - origin];
       }),
     );
-    return () => {
+    return (order: readonly string[]) => {
       pendingReorder.current = { id, order, centers, edgeScale };
     };
   }

@@ -5,16 +5,17 @@ import { tabDragIndex, tabDragOffset, type TabGroup } from "./TabOrder.ts";
 
 const dragSpring = springEasing(0.52);
 const neighborTravel = 16;
+const dropPaddingY = 8;
 
 // Keep layout fixed during a gesture; transforms use a single content-space snapshot.
 export function useTabDrag(
   order: readonly { id: string; group: TabGroup }[],
-  onDrop: (id: string, beforeId: string | null) => void,
+  onRelease: (id: string, drop: { beforeId: string | null } | null) => void,
   enabled: boolean,
 ) {
   const strip = useRef<HTMLDivElement>(null);
-  const latest = useRef({ order, onDrop, enabled });
-  latest.current = { order, onDrop, enabled };
+  const latest = useRef({ order, onRelease, enabled });
+  latest.current = { order, onRelease, enabled };
   const stop = useRef<((unmount?: boolean) => void) | null>(null);
   const snapshot = useRef(order);
   const suppressClick = useRef(false);
@@ -223,10 +224,10 @@ export function useTabDrag(
       control.removeEventListener("lostpointercapture", cancel);
       if (control.hasPointerCapture(pointerId)) control.releasePointerCapture(pointerId);
       try {
-        if (commit && active && sameOrder()) {
-          const remaining = positions.filter((_, index) => index !== from);
-          // Let the drop handler sample the painted positions before clearing the gesture.
-          latest.current.onDrop(id, remaining[to]?.id ?? null);
+        if (active && !unmount && sameOrder()) {
+          const next = positions[to < from ? to : to + 1];
+          // Sample the painted positions before clearing either a drop or a cancellation.
+          latest.current.onRelease(id, commit ? { beforeId: next?.id ?? null } : null);
         }
       } finally {
         element.classList.remove("is-reordering");
@@ -247,7 +248,13 @@ export function useTabDrag(
       x = event.clientX;
       y = event.clientY;
       const bounds = element.getBoundingClientRect();
-      const inside = x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+      // Allow the same small vertical drift afforded by the header padding. The strip's
+      // horizontal bounds still protect the neighboring launcher and header controls.
+      const inside =
+        x >= bounds.left &&
+        x <= bounds.right &&
+        y >= bounds.top - dropPaddingY &&
+        y <= bounds.bottom + dropPaddingY;
       if (active && inside) paint(bounds, element.scrollLeft);
       finish(inside);
     }

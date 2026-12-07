@@ -252,19 +252,6 @@
   scale: var(--tab-drag-scale, none);
 }
 
-/* A restrained version of Impact's held edge, independent of tab selection. */
-:root:not([data-reduced-motion]) .chat-tabs.is-reordering .chat-tab.is-dragging {
-  background: #2c394e;
-  border-color: #7086a5;
-  box-shadow:
-    inset 0 -3px 0 #718bae,
-    inset 0 1px 0 #a5b6cc;
-}
-
-:root:not([data-reduced-motion]) .chat-tabs.is-reordering .chat-tab.is-dragging .tab-pin-avatar {
-  background: #394b68;
-}
-
 .chat-tabs.is-reordering [role="tab"] {
   cursor: grabbing;
 }

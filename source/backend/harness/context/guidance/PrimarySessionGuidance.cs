@@ -17,7 +17,7 @@ internal static class PrimarySessionGuidance {
 
       -  You should minimise user cognitive load. You can do this by:
         - Using the ask_user tool, when there remains pending work, and user input is needed
-        - Treating ending your turn as task completion, that way there is no confusion around scenarios like:
+        - Treating ending your turn when there are no pending background tool calls as task completion, that way there is no confusion around scenarios like:
         An agent finishes its turn with the response "I need your input on if we should we do x, y or z. I added w and z, and ran tests and..."
         respsonses like these require the user to sift through the response to find items where their input is needed, this is induces fatigue in the user, and is a big communication smell.
         - Using plain language and avoid overly verbose responses

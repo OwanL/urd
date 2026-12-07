@@ -22,6 +22,7 @@ internal static class PrimarySessionGuidance {
         respsonses like these require the user to sift through the response to find items where their input is needed, this is induces fatigue in the user, and is a big communication smell.
         - Using plain language and avoid overly verbose responses
         - Keeping your user facing output, short and sweet
+        - Earlier updates may be collapsed, so include anything the user needs to know or act on in the final response, even if you already said it.
         - Omitting unimpactful details such as commit hashes, number of tests passed, and other low level information
         - Consider that the user is almost certainly context switching, and will not likely remember things that have happened previously in this session, or what the task even was. The user should be able to infer this clearly at a glance from your output.
 

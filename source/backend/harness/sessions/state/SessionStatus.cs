@@ -1,5 +1,6 @@
 using Urd.Core.Context;
 using Urd.Core.Execution;
+using Urd.Core.Providers;
 
 namespace Urd.Core.Sessions;
 
@@ -8,6 +9,11 @@ internal sealed class SessionStatus(long historyRevision) {
   private bool hasUnownedExecution;
   private bool historyRevisionChanged;
   private ExecutionOutcome? lastOutcome;
+  private ProviderResponseWarning? responseWarning;
+
+  // Keep one finding through tool follow-ups, until the next conversation turn.
+  internal void RecordResponseWarning(ProviderResponseWarning warning) => responseWarning ??= warning;
+  internal void ClearResponseWarning() => responseWarning = null;
 
   internal void Update(SessionSnapshot stored, SessionExecutionDriver? execution) =>
       Update(stored.HistoryRevision, stored.UnsettledExecutionId, stored.LastSettlement?.Outcome, execution);
@@ -23,6 +29,7 @@ internal sealed class SessionStatus(long historyRevision) {
     historyRevisionChanged = false;
     hasUnownedExecution = false;
     lastOutcome = null;
+    ClearResponseWarning();
   }
 
   internal void Settled(SessionExecutionResult saved) {
@@ -40,7 +47,8 @@ internal sealed class SessionStatus(long historyRevision) {
       WorkingTime = ReadWorkingTime(stored.WorkingTime, ownsExecution ? execution : null),
       RateLimitRetryAt = ownsExecution && !fenced && !stopping ? execution!.RateLimitRetryAt : null,
       IsWaitingForBackgroundTools = waitingForBackgroundTools,
-      BackgroundTools = waitingForBackgroundTools && !stopping ? execution!.ReadBackgroundTools() : null
+      BackgroundTools = waitingForBackgroundTools && !stopping ? execution!.ReadBackgroundTools() : null,
+      ProviderResponseWarning = stored.HistoryRevision == historyRevision ? responseWarning : null
     };
   }
 

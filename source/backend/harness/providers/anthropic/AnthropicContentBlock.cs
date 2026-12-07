@@ -55,8 +55,8 @@ internal sealed class AnthropicContentBlock {
     _ => null
   };
 
-  internal (AIContent? Display, string? ToolArguments) Append(JsonElement delta) {
-    switch (Type, RequiredString(delta, "type")) {
+  internal (AIContent? Display, string? ToolArguments) Append(string deltaType, JsonElement delta) {
+    switch (Type, deltaType) {
       case ("text", "text_delta"):
         string text = RequiredString(delta, "text", allowEmpty: true);
         Count(text);

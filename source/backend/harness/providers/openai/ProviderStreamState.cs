@@ -20,9 +20,11 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
   private readonly HashSet<int> chatCallIndexes = [];
   private readonly List<FunctionCallContent> chatCalls = [];
   private readonly ProviderToolDraftCapture? draftCapture = drafts is null ? null : new(drafts);
+  private readonly ProviderResponseWarningDetector warnings = new(scope.Api);
   private readonly StringBuilder text = new();
   private readonly StringBuilder reasoning = new();
   private ResponseItem[]? output;
+  private ResponsesAnnotationObservations? annotations;
   private ChatResponseUpdate? terminal;
   private bool toolFinish;
   private string? reasoningField;
@@ -98,6 +100,9 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
       case StreamingResponseOutputItemAddedUpdate added:
         draftCapture?.Added(added.OutputIndex, added.Item);
         break;
+      case StreamingResponseOutputTextAnnotationAddedUpdate added:
+        (annotations ??= new()).Observe(added);
+        break;
       case StreamingResponseFunctionCallArgumentsDeltaUpdate delta:
         draftCapture?.Delta(delta);
         break;
@@ -149,6 +154,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
           "tool call size limit exceeded");
       draftCapture?.ChatDelta(call.Index, call.ToolCallId, call.FunctionName, call.FunctionArgumentsUpdate?.ToMemory() ?? default);
     }
+    ChatResponseWarnings.Inspect(native, route, warnings);
     if (native.FinishReason is not { } finish) return;
     if (finish == OpenAI.Chat.ChatFinishReason.Length) {
       ChatHitOutputLimit = true;
@@ -203,6 +209,8 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
           .SelectMany(item => item.Content).Select(part => part.Text));
       if (finalText != text.ToString()) throw Invalid("final text differs from streamed text");
       response = LlmProviderContext.CaptureResponses(scope, output!);
+      if (annotations?.HasMissingAnnotation(output!) == true)
+        warnings.Flag(ProviderResponseWarningLocation.ResponsesOutputTextAnnotation);
     } else {
       var message = new ChatMessage(ChatRole.Assistant, text.ToString());
       if (reasoning.Length > 0) message.Contents.Add(new TextReasoningContent(reasoning.ToString()));
@@ -218,6 +226,7 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     };
     LlmProviderContext.SetResponse(final, response);
     drafts?.Reconcile(calls);
+    warnings.Attach(final);
     return final;
   }
 

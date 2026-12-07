@@ -1,0 +1,25 @@
+.warning-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 11.75px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.warning-row > .icon {
+  align-self: start;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  margin-top: 3px;
+  color: var(--warning);
+}
+
+.warning-row > span {
+  min-width: 0;
+}

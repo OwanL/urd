@@ -392,8 +392,14 @@ public abstract partial class SessionBase {
   // Caller holds the session lock. The driver starts only after admission releases it.
   internal TaskCompletionSource StartExecutionAfterUnlock(Guid executionId, LlmSelection selection,
       ManualCompactionRequest? compaction = null, ClaimedLlmRequest? firstRequest = null, string? compactionSkipReason = null,
-      bool recovering = false) =>
-      executionController.Register(executionId, selection, compaction, firstRequest, compactionSkipReason, recovering);
+      bool recovering = false) {
+    if (compaction is null && !recovering)
+      status.ClearResponseWarning();
+    return executionController.Register(executionId, selection, compaction, firstRequest, compactionSkipReason, recovering);
+  }
+
+  // Caller holds the session lock after accepting and saving the model response.
+  internal void RecordProviderResponseWarning(ProviderResponseWarning warning) => status.RecordResponseWarning(warning);
 
   // Caller holds the session lock. Save before releasing resources or publishing settlement.
   internal (SessionExecutionResult Saved, QueuedInputStart? Next) SaveSettlement(Guid executionId,

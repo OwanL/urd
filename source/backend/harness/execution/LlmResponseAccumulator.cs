@@ -16,6 +16,7 @@ internal sealed class LlmResponseAccumulator(LlmResponseWriter writer, LlmRespon
   internal IReadOnlyList<LlmToolCall> ToolCalls => calls.ToArray();
   internal UsageDetails? Usage { get; private set; }
   internal LlmProviderResponse? ProviderResponse { get; private set; }
+  internal ProviderResponseWarning? ResponseWarning { get; private set; }
 
   internal async Task AddUpdateAsync(ChatResponseUpdate update) {
     if (ProviderResponse is not null)
@@ -69,6 +70,7 @@ internal sealed class LlmResponseAccumulator(LlmResponseWriter writer, LlmRespon
     }
     finishReason = reason;
     ProviderResponse = providerResponse;
+    ResponseWarning ??= ProviderResponseWarning.GetWarning(update);
   }
 
   internal async Task RetractAsync() {
@@ -81,6 +83,7 @@ internal sealed class LlmResponseAccumulator(LlmResponseWriter writer, LlmRespon
     hasReasoning = false;
     Usage = null;
     ProviderResponse = null;
+    ResponseWarning = null;
   }
 
   internal async Task FinishAsync() {

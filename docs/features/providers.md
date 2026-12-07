@@ -7,6 +7,23 @@ use Responses or Chat Completions, with an API key or no authentication. The Oll
 uses the custom Chat Completions route. Urd owns chat history and tool execution for every
 connection.
 
+## Response compatibility warnings
+
+Urd shows a non-blocking warning when it detects provider data that a completed chat response
+could not retain. Parts of the response or context used on follow-up requests may be missing.
+The warning does not measure model quality or mean that the entire response failed.
+
+Checks follow the wire format, not the model name. They look for unfamiliar data in Chat
+Completions choice and tool-call deltas and in Anthropic Messages content blocks and deltas.
+For OpenAI Responses, Urd checks whether a streamed text annotation is absent from the completed
+output used for replay. Optional fields and known metadata do not trigger warnings just for being
+absent or present. These checks are bounded and cannot detect fields hidden by an SDK. Unsupported
+responses that cannot be processed safely still fail as before.
+
+The first warning in a conversation turn remains visible through tool follow-ups. It clears
+on a new turn and is not saved in the transcript. The session snapshot identifies only the API
+format and the kind of field affected, never the provider's field name or value.
+
 ## Source responsibilities
 
 Under `source/backend/harness/providers/`:

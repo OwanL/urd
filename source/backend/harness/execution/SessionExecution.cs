@@ -512,7 +512,8 @@ internal sealed class SessionExecution : IDisposable {
       ToolCalls = result.Outcome == ExecutionOutcome.Completed ? response.ToolCalls : null,
       ProviderResponse = result.Outcome == ExecutionOutcome.Completed ? response.ProviderResponse : null,
       Usage = response.Usage,
-      OutputObserved = response.OutputObserved
+      OutputObserved = response.OutputObserved,
+      ResponseWarning = result.Outcome == ExecutionOutcome.Completed ? response.ResponseWarning : null
     }, offeredTools, stamp);
   }
 

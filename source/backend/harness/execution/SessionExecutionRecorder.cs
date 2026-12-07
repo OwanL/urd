@@ -160,6 +160,8 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
         session.CurrentExecution!.RetireContextEstimate();
         drafts?.Retire();
         imageImports.CloseResponse();
+        if (!interrupted && outcome.Outcome == ExecutionOutcome.Completed && outcome.ResponseWarning is { } warning)
+          session.RecordProviderResponseWarning(warning);
       });
 
   internal ToolDraftBuffer CreateToolDraftBuffer(Guid requestId, Action? observeDraft = null) =>

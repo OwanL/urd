@@ -175,6 +175,39 @@ public sealed class ProviderSessionExecutionTests {
   }
 
   [Fact]
+  public async Task ProviderResponseWarningDescribesOnlyAnAcceptedResponseInTheCurrentTurn() {
+    using var database = new TemporaryDatabase();
+    string unfamiliar = ProviderModelStreams.ChatChunk(new { content = "hello", future_context = "private value" });
+    using var accepted = new ScriptedOpenAIHandler(unfamiliar + OpenAIStreams.ChatStream());
+    using var rejected = new ScriptedOpenAIHandler(unfamiliar + ProviderModelStreams.ChatChunk(new { }, "length") + "data: [DONE]\n\n");
+    using var clean = new ScriptedOpenAIHandler(OpenAIStreams.ChatStream());
+    using var acceptedTransport = new HttpMessageInvoker(accepted, disposeHandler: false);
+    using var rejectedTransport = new HttpMessageInvoker(rejected, disposeHandler: false);
+    using var cleanTransport = new HttpMessageInvoker(clean, disposeHandler: false);
+    int requests = 0;
+    var handler = new ControlledProviderHandler((request, token) =>
+        (Interlocked.Increment(ref requests) switch {
+          1 => acceptedTransport,
+          2 => rejectedTransport,
+          3 => cleanTransport,
+          _ => throw new InvalidOperationException("Unexpected provider request.")
+        }).SendAsync(request, token));
+    await using var fixture = new ManagedSession(database, handler);
+    await fixture.OpenAsync(LlmApi.OpenAIChatCompletions, new ToolCatalog([]));
+
+    await fixture.SendAsync("accepted");
+    SessionSnapshot snapshot = await fixture.Session.ReadSnapshotAsync();
+    Assert.Equal(LlmApi.OpenAIChatCompletions, Assert.IsType<ProviderResponseWarning>(snapshot.ProviderResponseWarning).Api);
+    Assert.DoesNotContain("private value", JsonSerializer.Serialize(snapshot.ProviderResponseWarning));
+
+    await fixture.SendAsync("incomplete", ExecutionOutcome.Failed);
+    Assert.Null((await fixture.Session.ReadSnapshotAsync()).ProviderResponseWarning);
+
+    await fixture.SendAsync("clean");
+    Assert.Null((await fixture.Session.ReadSnapshotAsync()).ProviderResponseWarning);
+  }
+
+  [Fact]
   public async Task ChatCompletionsInterleavedToolDraftsStayDraftingUntilFinish() {
     using var database = new TemporaryDatabase();
     using var timeout = new CancellationTokenSource(TestTimeout);
@@ -747,6 +780,8 @@ public sealed class ProviderSessionExecutionTests {
     const string replacement = "replacement answer";
     // Chat's [DONE] would let the SDK stop without observing the failing stream tail.
     string stream = ToolResponse(api).Replace("data: [DONE]\n\n", "");
+    if (api == LlmApi.OpenAIChatCompletions)
+      stream = ProviderModelStreams.ChatChunk(new { future_context = "discarded attempt" }) + stream;
     using var first = new ScriptedOpenAIHandler(stream) {
       ReadGate = DraftGate(api, stream, release.Task, argumentsDone: true), FailAtEnd = true
     };
@@ -819,6 +854,7 @@ public sealed class ProviderSessionExecutionTests {
     else
       Assert.Equal(ExecutionOutcome.Completed,
           (await session.WaitForExecutionFinishAsync(executionId).WaitAsync(timeout.Token)).Outcome);
+    Assert.Null((await session.ReadSnapshotAsync(timeout.Token)).ProviderResponseWarning);
     Assert.False(changes.Reader.TryRead(out _));
     Assert.Equal(0, effects);
     Assert.Equal(1, first.StreamDisposals);

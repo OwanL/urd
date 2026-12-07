@@ -1,3 +1,4 @@
+import type { LlmApi } from "../providers/ProviderConnection.ts";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { SessionExecutionResult } from "./SessionExecutionResult.ts";
 import type { StopAction } from "./inputs/Stop.ts";
@@ -106,6 +107,7 @@ export interface SessionSnapshot {
   readonly backgroundTools?: BackgroundTools | null;
   readonly rateLimitRetryAt?: string | null;
   readonly pauses?: readonly SessionPause[] | null;
+  readonly providerResponseWarning?: { readonly api: LlmApi; readonly location: string } | null;
   readonly stopRequested: boolean;
   readonly stopAction?: StopAction | null;
   readonly interruptId?: string | null;

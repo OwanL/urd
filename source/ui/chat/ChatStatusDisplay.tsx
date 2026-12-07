@@ -3,7 +3,7 @@ import { rateLimitLabel } from "./ChatStatus.ts";
 import type { ChatExecutionStatus, ChatStatus } from "./ChatStatus.ts";
 import type { SessionPause } from "../sessions/SessionSnapshot.ts";
 import { pauseLabel, type providerWaitRows } from "./ProviderWaitPresentation.ts";
-import { ResponseWarningRow } from "./prepass/ResponseWarningRow.tsx";
+import { WarningRow } from "../controls/WarningRow.tsx";
 
 const executionLabels: Record<
   Exclude<ChatExecutionStatus, "paused" | "accepted" | null>,
@@ -56,6 +56,7 @@ interface ChatStatusDisplayProps {
   settlementError: string | null | undefined;
   rateLimitRetryTime: number | null;
   providerWait: ReturnType<typeof providerWaitRows>;
+  providerResponseWarning: boolean;
   pauses: readonly SessionPause[];
   onResumePaused: (() => void) | undefined;
   onEndPaused: (() => void) | undefined;
@@ -87,6 +88,7 @@ export function ChatStatusDisplay({
   settlementError,
   rateLimitRetryTime,
   providerWait,
+  providerResponseWarning,
   pauses,
   onResumePaused,
   onEndPaused,
@@ -120,8 +122,14 @@ export function ChatStatusDisplay({
         </span>
       )}
       {provisioning && <span>{provisioning} </span>}
+      {providerResponseWarning && (
+        <WarningRow>
+          Urd did not keep all provider response data. Parts of the response or follow-up context
+          may be missing.
+        </WarningRow>
+      )}
       {pauses.map((pause, index) => (
-        <ResponseWarningRow key={`${pause.reason}/${pause.providerId ?? ""}`}>
+        <WarningRow key={`${pause.reason}/${pause.providerId ?? ""}`}>
           {pauseLabel(pause)}
           {index === pauses.length - 1 && (
             <>
@@ -137,14 +145,14 @@ export function ChatStatusDisplay({
               )}
             </>
           )}
-        </ResponseWarningRow>
+        </WarningRow>
       ))}
       {providerWait.map((row) => (
-        <ResponseWarningRow key={row.id}>
+        <WarningRow key={row.id}>
           {row.lead} <span class="chat-running-announcement">{row.announcement}</span>
           <span aria-hidden="true">{row.timing}</span>
           {row.pause ? ` ${row.pause}` : ""}
-        </ResponseWarningRow>
+        </WarningRow>
       ))}
       {pauses.length === 0 &&
         providerWait.length === 0 &&

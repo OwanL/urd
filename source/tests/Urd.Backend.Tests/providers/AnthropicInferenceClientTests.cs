@@ -299,6 +299,141 @@ public sealed class AnthropicInferenceClientTests {
     AssertEphemeralBreakpoint(lastBlock);
   }
 
+  public static IEnumerable<object[]> DiscardedFieldFixtures() {
+    yield return ["text block", "{\"type\":\"text\",\"text\":\"initial\",\"future\":{\"detail\":\"lost\"}}", "", "end_turn"];
+    yield return ["thinking block", "{\"type\":\"thinking\",\"thinking\":\"thought\",\"signature\":\"signed\",\"future\":true}", "", "end_turn"];
+    yield return ["redacted block", "{\"type\":\"redacted_thinking\",\"data\":\"opaque\",\"future\":1}", "", "end_turn"];
+    yield return ["tool block", "{\"type\":\"tool_use\",\"id\":\"call\",\"name\":\"lookup\",\"input\":{},\"future\":\"lost\"}", "", "tool_use"];
+    yield return ["text delta", "{\"type\":\"text\",\"text\":\"\"}", "{\"type\":\"text_delta\",\"text\":\"hello\",\"future\":[1]}", "end_turn"];
+    yield return ["thinking delta", "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"signed\"}", "{\"type\":\"signature_delta\",\"signature\":\"-more\",\"future\":\"lost\"}", "end_turn"];
+    yield return ["tool delta", "{\"type\":\"tool_use\",\"id\":\"call\",\"name\":\"lookup\",\"input\":{}}", "{\"type\":\"input_json_delta\",\"partial_json\":\"{}\",\"future\":\"lost\"}", "tool_use"];
+    yield return ["thinking content delta", "{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}", "{\"type\":\"thinking_delta\",\"thinking\":\"thought\",\"future\":\"lost\"}", "end_turn"];
+  }
+
+  [Theory]
+  [MemberData(nameof(DiscardedFieldFixtures))]
+  public async Task DiscardedDirectFieldsWarnOnlyOnSuccessfulFinalUpdate(string _, string block, string delta, string reason) {
+    string events = WarningBlock(block, delta);
+    // A thinking delta needs a signature before the block can complete.
+    if (delta.Contains("thinking_delta", StringComparison.Ordinal))
+      events = events.Replace(BlockStop(0), Event("content_block_delta", """{"index":0,"delta":{"type":"signature_delta","signature":"signed"}}""") + BlockStop(0), StringComparison.Ordinal);
+    using var stream = new FixtureStream(messageStart + events + End(reason));
+    using var handler = new FakeHandler(Replies(stream));
+    using var transport = new HttpClient(handler);
+
+    List<ChatResponseUpdate> updates = await CollectAsync(new(transport), State(), History(), Options());
+
+    Assert.All(updates[..^1], update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
+    ChatResponseUpdate final = updates[^1];
+    Assert.Equal(new ProviderResponseWarning(LlmApi.AnthropicMessages, delta.Length == 0
+        ? ProviderResponseWarningLocation.AnthropicContentBlock : ProviderResponseWarningLocation.AnthropicContentBlockDelta),
+        ProviderResponseWarning.GetWarning(final));
+    Assert.Equal(reason == "tool_use" ? ChatFinishReason.ToolCalls : ChatFinishReason.Stop, final.FinishReason);
+    Assert.Equal("msg_round", final.ResponseId);
+    Assert.Equal("msg_round", final.MessageId);
+    Assert.Equal("resolved-alias", final.ModelId);
+    Assert.NotNull(LlmProviderContext.GetResponse(final));
+    Assert.Equal(17, AddUsage(updates).InputTokenCount);
+    Assert.Equal(7, AddUsage(updates).OutputTokenCount);
+    if (reason == "tool_use") Assert.IsType<FunctionCallContent>(Assert.Single(final.Contents));
+    Assert.True(stream.Disposed);
+  }
+
+  [Fact]
+  public async Task RepeatedDiscardedDataOnlyReportsFirstLocation() {
+    const string block = """{"type":"text","text":"","future":"lost"}""";
+    const string delta = """{"type":"text_delta","text":"hello","future":true}""";
+    using var handler = new FakeHandler(Replies(new FixtureStream(messageStart + WarningBlock(block, delta) + End())));
+    using var transport = new HttpClient(handler);
+
+    List<ChatResponseUpdate> updates = await CollectAsync(new(transport), State(), History(), Options());
+
+    Assert.All(updates[..^1], update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
+    Assert.Equal(new ProviderResponseWarning(LlmApi.AnthropicMessages, ProviderResponseWarningLocation.AnthropicContentBlock),
+        ProviderResponseWarning.GetWarning(updates[^1]));
+  }
+
+  [Theory]
+  [InlineData("null")]
+  [InlineData("\"\"")]
+  [InlineData("[]")]
+  [InlineData("{}")]
+  public async Task EmptyDiscardedFieldsDoNotWarn(string empty) {
+    string block = $$"""{"type":"text","text":"","future":{{empty}}}""";
+    string delta = $$"""{"type":"text_delta","text":"hello","future":{{empty}}}""";
+    using var handler = new FakeHandler(Replies(new FixtureStream(messageStart + WarningBlock(block, delta) + End())));
+    using var transport = new HttpClient(handler);
+
+    List<ChatResponseUpdate> updates = await CollectAsync(new(transport), State(), History(), Options());
+
+    Assert.All(updates, update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
+    Assert.Equal(ChatFinishReason.Stop, updates[^1].FinishReason);
+  }
+
+  [Theory]
+  [InlineData("null")]
+  [InlineData("[]")]
+  public async Task AbsentCitationsDoNotWarn(string citations) {
+    string block = $$"""{"type":"text","text":"hello","citations":{{citations}}}""";
+    using var handler = new FakeHandler(Replies(new FixtureStream(messageStart + WarningBlock(block, "") + End())));
+    using var transport = new HttpClient(handler);
+
+    List<ChatResponseUpdate> updates = await CollectAsync(new(transport), State(), History(), Options());
+
+    Assert.All(updates, update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
+    Assert.Equal(ChatFinishReason.Stop, updates[^1].FinishReason);
+  }
+
+  [Fact]
+  public async Task ValidAbsentAndNestedToolFieldsDoNotWarn() {
+    string block = """{"type":"tool_use","id":"call","name":"lookup","caller":{"type":"direct"},"input":{"future":{"detail":"retained"}}}""";
+    using var handler = new FakeHandler(Replies(new FixtureStream(messageStart + WarningBlock(block, "") + End("tool_use"))));
+    using var transport = new HttpClient(handler);
+
+    List<ChatResponseUpdate> updates = await CollectAsync(new(transport), State(), History(), Options());
+
+    Assert.All(updates, update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
+    var call = Assert.IsType<FunctionCallContent>(Assert.Single(updates[^1].Contents));
+    Assert.Equal("retained", Assert.IsType<JsonElement>(call.Arguments!["future"]).GetProperty("detail").GetString());
+    Assert.NotNull(LlmProviderContext.GetResponse(updates[^1]));
+  }
+
+  [Theory]
+  [InlineData("missing-stop")]
+  [InlineData("late-error")]
+  [InlineData("dispose-error")]
+  [InlineData("invalid-citations")]
+  [InlineData("invalid-caller")]
+  [InlineData("mismatched-delta")]
+  public async Task FailedExchangesNeverPublishPendingWarnings(string variant) {
+    string block = variant switch {
+      "invalid-citations" => """{"type":"text","text":"hello","future":"lost","citations":[{}]}""",
+      "invalid-caller" => """{"type":"tool_use","id":"call","name":"lookup","input":{},"future":"lost","caller":{"type":"server_tool_use"}}""",
+      _ => """{"type":"text","text":"hello","future":"lost"}"""
+    };
+    string ending = variant switch {
+      "missing-stop" => Delta("end_turn"),
+      "late-error" => End() + Event("error", """{"error":{"type":"overloaded_error","message":"busy"}}"""),
+      _ => End()
+    };
+    string delta = variant == "mismatched-delta" ? """{"type":"thinking_delta","thinking":"wrong"}""" : "";
+    using var stream = new FixtureStream(messageStart + WarningBlock(block, delta) + ending, failDisposal: variant == "dispose-error");
+    using var handler = new FakeHandler(Replies(stream));
+    using var transport = new HttpClient(handler);
+    var observed = new List<ChatResponseUpdate>();
+
+    var error = await Assert.ThrowsAsync<ProviderOperationException>(() => CollectAsync(new(transport), State(), History(), Options(), observed));
+
+    if (variant is "invalid-citations" or "invalid-caller" or "mismatched-delta")
+      Assert.Equal(ProviderFailure.InvalidProviderResponse, error.Failure);
+    Assert.All(observed, update => {
+      Assert.Null(ProviderResponseWarning.GetWarning(update));
+      Assert.Null(update.FinishReason);
+      Assert.Null(LlmProviderContext.GetResponse(update));
+    });
+    Assert.True(stream.Disposed);
+  }
+
   [Theory]
   [InlineData("complete", 25L, false)]
   [InlineData("max-tokens", 25L, false)]
@@ -451,7 +586,8 @@ public sealed class AnthropicInferenceClientTests {
   [InlineData(true)]
   public async Task HeldEofAfterPositiveTerminalCanBeCancelledOrTimeOut(bool cancel) {
     using var caller = new CancellationTokenSource(TestTimeout);
-    using var stream = new FixtureStream(messageStart + ToolBlock(0) + End("tool_use"), holdEof: true);
+    string toolWithDiscardedField = ToolBlock(0).Replace("\"name\":\"lookup\"", "\"name\":\"lookup\",\"future\":\"lost\"", StringComparison.Ordinal);
+    using var stream = new FixtureStream(messageStart + toolWithDiscardedField + End("tool_use"), holdEof: true);
     using var handler = new FakeHandler(Replies(stream));
     using var transport = new HttpClient(handler);
     var observed = new List<ChatResponseUpdate>();
@@ -468,6 +604,7 @@ public sealed class AnthropicInferenceClientTests {
       Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
     }
     Assert.DoesNotContain(observed, update => update.FinishReason is not null || update.Contents.Any(part => part is FunctionCallContent));
+    Assert.All(observed, update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
     Assert.True(stream.Disposed);
   }
 
@@ -644,6 +781,10 @@ public sealed class AnthropicInferenceClientTests {
 
   private static string Event(string name, string body) => $"event: {name}\ndata: {{\"type\":\"{name}\"" +
       (body == "{}" ? "}" : "," + body[1..].Replace("\n", "", StringComparison.Ordinal)) + "\n\n";
+
+  private static string WarningBlock(string block, string delta) =>
+      Event("content_block_start", $$"""{"index":0,"content_block":{{block}}}""") +
+      (delta.Length == 0 ? "" : Event("content_block_delta", $$"""{"index":0,"delta":{{delta}}}""")) + BlockStop(0);
 
   private static string BlockStop(int index) => Event("content_block_stop", $$"""{"index":{{index}}}""");
 

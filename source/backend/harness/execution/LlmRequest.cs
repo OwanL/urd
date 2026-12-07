@@ -30,4 +30,5 @@ internal sealed record LlmRequestResult(
     LlmProviderResponse? ProviderResponse = null,
     UsageDetails? Usage = null,
     ProviderFailure? Failure = null,
-    bool OutputObserved = false);
+    bool OutputObserved = false,
+    ProviderResponseWarning? ResponseWarning = null);

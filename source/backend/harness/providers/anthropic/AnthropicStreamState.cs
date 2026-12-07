@@ -10,7 +10,17 @@ namespace Urd.Core.Providers;
 
 internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions options, ProviderCredentials? credentials,
     ToolDraftBuffer? drafts, bool estimateContext) {
+  private static readonly string[] textBlockFields = ["type", "text", "citations"];
+  private static readonly string[] thinkingBlockFields = ["type", "thinking", "signature"];
+  private static readonly string[] redactedBlockFields = ["type", "data"];
+  private static readonly string[] toolBlockFields = ["type", "id", "name", "input", "caller"];
+  private static readonly string[] textDeltaFields = ["type", "text"];
+  private static readonly string[] thinkingDeltaFields = ["type", "thinking"];
+  private static readonly string[] signatureDeltaFields = ["type", "signature"];
+  private static readonly string[] inputDeltaFields = ["type", "partial_json"];
+
   private readonly AnthropicUsage usage = new();
+  private readonly ProviderResponseWarningDetector warnings = new(scope.Api);
   private readonly List<JsonElement> blocks = [];
   private readonly List<FunctionCallContent> calls = [];
   private readonly HashSet<string> callIds = new(StringComparer.Ordinal);
@@ -64,7 +74,15 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
 
   private ChatResponseUpdate? StartBlock(JsonElement data) {
     RequireBlockIndex(data, open: false);
-    active = new(data.GetProperty("content_block"), remainingBytes);
+    JsonElement block = data.GetProperty("content_block");
+    active = new(block, remainingBytes);
+    warnings.Inspect(block, ProviderResponseWarningLocation.AnthropicContentBlock, active.Type switch {
+      "text" => textBlockFields,
+      "thinking" => thinkingBlockFields,
+      "redacted_thinking" => redactedBlockFields,
+      "tool_use" => toolBlockFields,
+      _ => []
+    });
     if (active.Type == "tool_use") {
       if (!allowedTools.Contains(active.Name!) || requiredTool is not null && requiredTool != active.Name)
         throw Invalid("Anthropic call to an undeclared or disabled tool");
@@ -79,7 +97,16 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
 
   private ChatResponseUpdate? DeltaBlock(JsonElement data) {
     RequireBlockIndex(data, open: true);
-    var (display, arguments) = active!.Append(data.GetProperty("delta"));
+    JsonElement delta = data.GetProperty("delta");
+    string deltaType = RequiredString(delta, "type");
+    var (display, arguments) = active!.Append(deltaType, delta);
+    warnings.Inspect(delta, ProviderResponseWarningLocation.AnthropicContentBlockDelta, deltaType switch {
+      "text_delta" => textDeltaFields,
+      "thinking_delta" => thinkingDeltaFields,
+      "signature_delta" => signatureDeltaFields,
+      "input_json_delta" => inputDeltaFields,
+      _ => []
+    });
     UsefulProgress = display is not null || arguments is { Length: > 0 };
     if (arguments is not { Length: > 0 } || drafts is null && !estimateContext) return Display(display);
     byte[] bytes = Encoding.UTF8.GetBytes(arguments);
@@ -153,6 +180,7 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
     update.FinishReason = calls.Count > 0 ? ChatFinishReason.ToolCalls : ChatFinishReason.Stop;
     LlmProviderContext.SetResponse(update, LlmProviderContext.CaptureAnthropic(scope, blocks));
     drafts?.Reconcile(calls);
+    warnings.Attach(update);
     return update;
   }
 }

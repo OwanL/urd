@@ -18,6 +18,7 @@ import { PendingInputQueue } from "./PendingInputQueue.tsx";
 import { usePromptQueue } from "./usePromptQueue.ts";
 import { canEnqueuePrompt, deriveChatStatus, rateLimitRetryTime } from "./ChatStatus.ts";
 import { ChatStatusDisplay } from "./ChatStatusDisplay.tsx";
+import { WarningRow } from "../controls/WarningRow.tsx";
 import { EmptyChatOverview } from "./EmptyChatOverview.tsx";
 import type { ResponseStatusContext } from "./prepass/PrepassRows.tsx";
 import { uniqueModelNames } from "./prepass/PrepassPresentation.ts";
@@ -586,7 +587,9 @@ export function Chat({
       )}
       {(chat.pendingPrompt?.status === "uncertain" || chat.promptQueueError) && (
         <div class="chat-status" role="status">
-          {chat.pendingPrompt?.status === "uncertain" && "Queue submission uncertain. "}
+          {chat.pendingPrompt?.status === "uncertain" && (
+            <WarningRow>Queue submission uncertain.</WarningRow>
+          )}
           {chat.promptQueueError && <span class="inline-error">{chat.promptQueueError} </span>}
           {chat.pendingPrompt?.status === "uncertain" && (
             <>
@@ -626,6 +629,7 @@ export function Chat({
         state={{ ...state, executionStatus: indicatorState.executionStatus }}
         settlementError={indicatorSnapshot?.lastSettlement?.error}
         providerWait={providerWait}
+        providerResponseWarning={Boolean(indicatorSnapshot?.providerResponseWarning)}
         pauses={executionPaused ? (indicatorSnapshot?.pauses ?? []) : []}
         onResumePaused={resumePaused}
         onEndPaused={endPaused}

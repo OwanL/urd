@@ -11,7 +11,8 @@ internal static class LlmResponseRunner {
       bool OutputObserved,
       IReadOnlyList<LlmToolCall> ToolCalls,
       LlmProviderResponse? ProviderResponse,
-      UsageDetails? Usage);
+      UsageDetails? Usage,
+      ProviderResponseWarning? ResponseWarning);
 
   internal static async Task<Result> RunAsync(IChatClient borrowedClient,
       IReadOnlyList<ChatMessage> messages, ChatOptions options, Guid requestId,
@@ -39,7 +40,8 @@ internal static class LlmResponseRunner {
       } catch (Exception saveFailure) { failure = saveFailure; }
     }
 
-    return new(failure, outputObserved, response.ToolCalls, response.ProviderResponse, response.Usage);
+    return new(failure, outputObserved, response.ToolCalls, response.ProviderResponse, response.Usage,
+        failure is null ? response.ResponseWarning : null);
   }
 
   private static async Task<(Exception? Failure, bool OutputObserved)> StreamAsync(IChatClient borrowedClient,

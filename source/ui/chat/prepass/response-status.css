@@ -153,23 +153,6 @@
   cursor: help;
 }
 
-.response-warning-row {
-  height: auto;
-  align-items: baseline;
-  color: var(--text-secondary);
-  white-space: normal;
-  cursor: inherit;
-}
-
-.response-warning-row > .icon {
-  align-self: start;
-  width: 13px;
-  height: 13px;
-  flex: none;
-  margin-top: 3px;
-  color: var(--warning);
-}
-
 .response-status-icon {
   width: 11px;
   height: 11px;

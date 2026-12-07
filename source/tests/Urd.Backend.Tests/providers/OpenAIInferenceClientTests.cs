@@ -268,6 +268,9 @@ public sealed class OpenAIInferenceClientTests {
         state, History(), options, default)) updates.Add(update);
 
     bool copilot = route == ProviderRoute.GitHubCopilot;
+    Assert.All(updates[..^1], update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
+    Assert.Equal(copilot ? null : new ProviderResponseWarning(LlmApi.OpenAIChatCompletions, ProviderResponseWarningLocation.ChatChoiceDelta),
+        ProviderResponseWarning.GetWarning(updates[^1]));
     TextReasoningContent[] preview = updates.SelectMany(update => update.Contents).OfType<TextReasoningContent>().ToArray();
     Assert.Equal(copilot && withSummary ? ["Check ", "the result"] : [], preview.Select(part => part.Text));
     Assert.All(preview, part => Assert.Null(part.ProtectedData));
@@ -310,6 +313,74 @@ public sealed class OpenAIInferenceClientTests {
       Assert.Equal(includeReasoning && withSummary, historical.TryGetProperty("reasoning_text", out JsonElement text));
       if (includeReasoning && withSummary) Assert.Equal("Check the result", text.GetString());
     }
+  }
+
+  [Theory]
+  [InlineData("\"future\":{\"detail\":\"lost\"},", "", ProviderResponseWarningLocation.ChatToolCall)]
+  [InlineData("", "\"future\":[1],", ProviderResponseWarningLocation.ChatToolCallFunction)]
+  [InlineData("\"empty\":null,\"emptyObject\":{},", "\"empty\":\"\",\"emptyArray\":[],", null)]
+  public async Task ChatToolWarningsDoNotInspectArguments(string callFields, string functionFields, ProviderResponseWarningLocation? expected) {
+    const string arguments = """{"key":"abc","future":{"retained":true}}""";
+    string wire = ChatCalls(arguments: arguments, reasoning: true)
+        .Replace("\"index\":0,\"id\":", callFields + "\"index\":0,\"id\":", StringComparison.Ordinal)
+        .Replace("\"function\":{\"name\":", "\"function\":{" + functionFields + "\"name\":", StringComparison.Ordinal);
+    var updates = await ReadChat(wire, Options(tools: true));
+
+    Assert.All(updates[..^1], update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
+    ChatResponseUpdate final = updates[^1];
+    Assert.Equal(expected is { } location ? new ProviderResponseWarning(LlmApi.OpenAIChatCompletions, location) : null,
+        ProviderResponseWarning.GetWarning(final));
+    Assert.Equal(ChatFinishReason.ToolCalls, final.FinishReason);
+    var call = Assert.IsType<FunctionCallContent>(Assert.Single(final.Contents));
+    Assert.True(Assert.IsType<JsonElement>(call.Arguments!["future"]).GetProperty("retained").GetBoolean());
+    Assert.Equal("chatcmpl_fixture", final.ResponseId);
+    Assert.NotNull(LlmProviderContext.GetResponse(final));
+  }
+
+  [Fact]
+  public async Task RepeatedChatDiscardedFieldsOnlyReportFirstLocationAtCompletion() {
+    string wire = ChatChunk(new { content = "hello", future = false }) +
+        ChatCalls(finishDelta: new { future = "lost" })
+            .Replace("\"index\":0,\"id\":", "\"future\":\"also lost\",\"index\":0,\"id\":", StringComparison.Ordinal);
+    var updates = await ReadChat(wire, Options(tools: true));
+
+    Assert.All(updates[..^1], update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
+    Assert.Equal(new ProviderResponseWarning(LlmApi.OpenAIChatCompletions, ProviderResponseWarningLocation.ChatChoiceDelta),
+        ProviderResponseWarning.GetWarning(updates[^1]));
+  }
+
+  [Fact]
+  public async Task BenignChatMetadataAndAbsentOptionalContentDoNotWarn() {
+    string wire = ChatChunk(new { role = "assistant", content = "hello", future = Array.Empty<int>(), reasoning_opaque = "" })
+        .Replace("\"choices\":", "\"system_fingerprint\":\"fixture\",\"choices\":", StringComparison.Ordinal)
+        .Replace("\"delta\":", "\"logprobs\":{\"content\":[]},\"delta\":", StringComparison.Ordinal) +
+        ChatChunk(new { audio = (object?)null, future = (object?)null }, "stop") + "data: [DONE]\n\n";
+    var updates = await ReadChat(wire, Options());
+
+    Assert.All(updates, update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
+    Assert.Equal(ChatFinishReason.Stop, updates[^1].FinishReason);
+  }
+
+  [Theory]
+  [InlineData("missing", ProviderFailure.IncompleteResponse)]
+  [InlineData("length", ProviderFailure.IncompleteResponse)]
+  [InlineData("duplicate", ProviderFailure.InvalidProviderResponse)]
+  public async Task FailedChatExchangesNeverPublishPendingWarnings(string variant, ProviderFailure failure) {
+    string wire = ChatChunk(new { content = "hello", future = "lost" }) + (variant switch {
+      "length" => ChatChunk(new { }, "length"),
+      "duplicate" => ChatChunk(new { }, "stop") + ChatChunk(new { }, "stop"),
+      _ => ""
+    }) + "data: [DONE]\n\n";
+    await Rejected(wire, failure, State(LlmApi.OpenAIChatCompletions));
+  }
+
+  private static async Task<List<ChatResponseUpdate>> ReadChat(string wire, ChatOptions options) {
+    using var handler = new ScriptedOpenAIHandler(wire);
+    using var http = new HttpClient(handler);
+    List<ChatResponseUpdate> updates = [];
+    await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+        State(LlmApi.OpenAIChatCompletions), History(), options, default)) updates.Add(update);
+    return updates;
   }
 
   [Theory]
@@ -466,6 +537,7 @@ public sealed class OpenAIInferenceClientTests {
     Assert.DoesNotContain(observed.SelectMany(update => update.Contents), content => content is FunctionCallContent);
     Assert.All(observed, update => Assert.Null(update.FinishReason));
     Assert.All(observed, update => Assert.Null(LlmProviderContext.GetResponse(update)));
+    Assert.All(observed, update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
   }
 
   private static ChatOptions Options(bool tools = false) => new() {

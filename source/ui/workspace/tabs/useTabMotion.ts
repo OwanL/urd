@@ -9,6 +9,7 @@ interface TabPosition {
 }
 
 const tabTravel = { duration: 300, easing: springEasing(0.76) };
+const boundedTravel = { ...tabTravel, easing: "ease-out" };
 const landingSpring = springEasing(0.52);
 const tabLanding = { duration: 260 };
 const tabExit = { duration: 155 };
@@ -29,6 +30,11 @@ interface TabMotionOptions {
   activeId: string | null;
   dragging: boolean;
   enabled: boolean;
+}
+
+function tabCenter(tab: HTMLElement) {
+  const bounds = tab.getBoundingClientRect();
+  return bounds.left + bounds.width / 2;
 }
 
 function visibleBounds(strip: HTMLElement | null, tab: HTMLElement | undefined) {
@@ -60,7 +66,29 @@ export function useTabMotion({
   } | null>(null);
   const animations = useRef(new Map<HTMLElement, Animation>());
   const previews = useRef(new Map<string, HTMLElement>());
-  const selection = useRef<Animation | null>(null);
+  const landing = useRef<Animation | null>(null);
+  const pendingReorder = useRef<{
+    id: string;
+    order: readonly string[];
+    centers: Map<string, number>;
+  } | null>(null);
+
+  function captureReorder(id: string, order: readonly string[]) {
+    const element = strip.current;
+    if (!enabled || prefersReducedMotion() || !element) return;
+    const origin = element.getBoundingClientRect().left - element.scrollLeft;
+    const centers = new Map(
+      [...element.querySelectorAll<HTMLElement>(".chat-tab")].map((tab) => [
+        tab.dataset.tabId!,
+        tabCenter(tab) - origin,
+      ]),
+    );
+    return () => {
+      pendingReorder.current = { id, order, centers };
+    };
+  }
+
+  const reorder = pendingReorder.current;
   const committed = previous.current;
   const moving = enabled && !dragging && !prefersReducedMotion();
   const workingChanged =
@@ -100,8 +128,9 @@ export function useTabMotion({
       : null;
 
   const cancelMotion = useCallback(() => {
-    selection.current?.cancel();
-    selection.current = null;
+    landing.current?.cancel();
+    landing.current = null;
+    pendingReorder.current = null;
     for (const animation of animations.current.values()) animation.cancel();
     animations.current.clear();
     for (const preview of previews.current.values()) preview.remove();
@@ -142,27 +171,34 @@ export function useTabMotion({
     for (const [id, preview] of previews.current) {
       if (id === attached || positions.has(id)) animations.current.get(preview)?.cancel();
     }
+    pendingReorder.current = null;
     if (!moving || !before) return;
 
-    if (activeId !== before.activeId) {
-      selection.current?.cancel();
-      const selected = !activeId
-        ? null
-        : activeId === attached
-          ? destination.querySelector<HTMLElement>(".chat-tab")
-          : positions.get(activeId)?.element;
-      selection.current = selected
-        ? selected.animate(
+    const reordered =
+      reorder &&
+      reorder.order.length === positions.size &&
+      [...positions.keys()].every((id, index) => id === reorder.order[index]);
+    if (reordered || activeId !== before.activeId) {
+      landing.current?.cancel();
+      const tab = reordered
+        ? positions.get(reorder.id)?.element
+        : !activeId
+          ? null
+          : activeId === attached
+            ? destination.querySelector<HTMLElement>(".chat-tab")
+            : positions.get(activeId)?.element;
+      const layer = reordered ? { zIndex: "1" } : {};
+      landing.current = tab
+        ? tab.animate(
             [
-              { scale: "1", easing: "ease-out" },
-              { offset: 0.22, scale: "0.99 0.93", easing: landingSpring },
-              { scale: "1" },
+              { scale: "1", easing: "ease-out", ...layer },
+              { offset: 0.22, scale: "0.99 0.93", easing: landingSpring, ...layer },
+              { scale: "1", ...layer },
             ],
-            tabLanding,
+            reordered ? tabTravel.duration : tabLanding,
           )
         : null;
     }
-    if (!removed.length && !workingChanged) return;
 
     function animate(
       tab: HTMLElement,
@@ -183,19 +219,35 @@ export function useTabMotion({
     function settleTab(
       tab: HTMLElement,
       offset: number,
-      options: { fade?: boolean; delay?: number; onEnd?: () => void } = {},
+      options: { fade?: boolean; delay?: number; bounded?: boolean; onEnd?: () => void } = {},
     ) {
-      const { fade, delay = 0, onEnd } = options;
+      const { fade, delay = 0, bounded, onEnd } = options;
       animate(
         tab,
         [
           { translate: `${offset}px`, ...(fade && { opacity: 0 }) },
           { translate: "0px", ...(fade && { opacity: 1 }) },
         ],
-        { ...tabTravel, delay, fill: "backwards" },
+        { ...(bounded ? boundedTravel : tabTravel), delay, fill: "backwards" },
         onEnd,
       );
     }
+
+    if (reordered) {
+      for (const { element: tab } of positions.values()) animations.current.get(tab)?.cancel();
+      const origin = element.getBoundingClientRect().left - element.scrollLeft;
+      const end = element.scrollWidth;
+      const offsets = [...positions].map(([id, { element: tab, left }]) => {
+        const center = tabCenter(tab) - origin;
+        const offset = (reorder.centers.get(id) ?? center) - center;
+        // Don't let overshoot at the far edge extend the strip's scroll range.
+        const bounded = offset < 0 && left + tab.offsetWidth - offset >= end;
+        return { tab, offset, bounded };
+      });
+      for (const { tab, offset, bounded } of offsets)
+        if (Math.abs(offset) >= 0.5) settleTab(tab, offset, { bounded });
+    }
+    if (!removed.length && !workingChanged) return;
 
     if (dockFrom !== undefined) {
       const tab = destination.querySelector<HTMLElement>(".chat-tab");
@@ -285,6 +337,7 @@ export function useTabMotion({
     attached,
     activeId,
     moving,
+    reorder,
     workingChanged,
     removed.length,
     departure,
@@ -295,5 +348,5 @@ export function useTabMotion({
     leaving,
   ]);
 
-  return cancelMotion;
+  return { cancelMotion, captureReorder };
 }

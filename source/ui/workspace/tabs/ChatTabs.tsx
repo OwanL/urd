@@ -192,7 +192,7 @@ export function ChatTabs({
   const subagents = useSubagentMenu();
   const { target, close: closeMenu } = subagents;
   const dragging = drag.draggedId !== null;
-  const cancelTabMotion = useTabMotion({
+  const motion = useTabMotion({
     strip: drag.strip,
     slot: workingSlot,
     layout: JSON.stringify(
@@ -245,8 +245,15 @@ export function ChatTabs({
     requestAnimationFrame(() => {
       const tab = tabList.current?.querySelector<HTMLButtonElement>(`#tab-${CSS.escape(id)}`);
       (tab ?? workingToggle.current)?.focus({ preventScroll: true });
-      if (tab && drag.strip.current?.contains(tab))
-        tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const strip = drag.strip.current;
+      const slot = tab?.closest<HTMLElement>(".chat-tab");
+      if (!strip || !slot || slot.offsetParent !== strip) return;
+      // Reveal the committed slot, not the tab's transient position during a spring.
+      const left = slot.offsetLeft;
+      const right = left + slot.offsetWidth;
+      if (left < strip.scrollLeft) strip.scrollLeft = left;
+      else if (right > strip.scrollLeft + strip.clientWidth)
+        strip.scrollLeft = right - strip.clientWidth;
     });
   }
   async function closeTab(id: string) {
@@ -263,7 +270,7 @@ export function ChatTabs({
     const strip = drag.strip.current;
     if (!strip || activeId === null) return;
     const revealActive = () => {
-      if (drag.draggedId !== null) return;
+      if (strip.classList.contains("is-reordering")) return;
       strip
         .querySelector(`#tab-${CSS.escape(activeId)}`)
         ?.closest(".chat-tab")
@@ -277,7 +284,7 @@ export function ChatTabs({
     });
     observer.observe(strip);
     return () => observer.disconnect();
-  }, [activeId, activeTitle, attachedTab?.id, drag.strip, drag.draggedId]);
+  }, [activeId, activeTitle, attachedTab?.id, drag.strip]);
 
   function reorder(id: string, beforeId: string | null) {
     const next = moveTab(stripTabs, id, beforeId);
@@ -293,8 +300,15 @@ export function ChatTabs({
         : preceding && arrangementGroup(preceding) === group
           ? { afterId: preceding.id }
           : null;
-    if (anchor && onReorder(id, anchor))
+    if (!anchor) return;
+    const settle = motion.captureReorder(
+      id,
+      next.map((tab) => tab.id),
+    );
+    if (onReorder(id, anchor)) {
+      settle?.();
       setAnnouncement(`${moved.title}, position ${index + 1} of ${next.length}`);
+    }
   }
 
   function renderTab(tab: ChatTab, attached = false) {
@@ -382,7 +396,7 @@ export function ChatTabs({
         onPointerDown={(event) => {
           if (event.button === 0) closeMenu();
           if (canArrange && !attached) {
-            cancelTabMotion();
+            motion.cancelMotion();
             drag.start(event, id);
           }
         }}

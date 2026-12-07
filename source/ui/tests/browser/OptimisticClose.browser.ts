@@ -149,6 +149,12 @@ void test("pinning keeps selection and restores compact ordered tabs on reload",
   await action(first, "Pin tab");
   await first.press("Alt+Shift+ArrowLeft");
   assert.deepEqual(await order(), ["First chat", "Second chat"]);
+  // Use the settled slots as mouse targets after the keyboard reorder.
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".chat-tabs .chat-tab")].every(
+      (tab) => tab.getAnimations().length === 0,
+    ),
+  );
   const firstBox = (await first.boundingBox())!;
   const secondBox = (await second.boundingBox())!;
   await page.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + firstBox.height / 2);

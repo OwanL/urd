@@ -107,16 +107,95 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
     await checkScrolledWithoutActivation();
   });
 
-  await t.test("mouse dragging on a touch-capable device still reorders tabs", async () => {
+  async function holdTabAnimations() {
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, options) {
+        const animation = animate.call(this, frames, options);
+        if (this.classList.contains("chat-tab")) animation.pause();
+        return animation;
+      };
+    });
+  }
+
+  const firstTab = page.getByRole("tab", { name: "Chat number 0" });
+  const draggedTab = page.locator('[data-tab-id="chat-0"]');
+
+  await t.test(
+    "mouse drop starts at the held position and springs into the committed order",
+    async () => {
+      await page.goto(url);
+      await holdTabAnimations();
+      const first = (await firstTab.boundingBox())!;
+      const second = (await page.getByRole("tab", { name: "Chat number 1" }).boundingBox())!;
+      const y = first.y + first.height / 2;
+      const scrollWidth = await page.locator(".chat-tabs").evaluate((strip) => strip.scrollWidth);
+      await page.mouse.move(first.x + first.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(second.x + second.width - 10, y, { steps: 10 });
+      const heldLeft = (await draggedTab.boundingBox())!.x;
+      await page.mouse.up();
+      await page.waitForFunction(() => document.querySelector("output")!.textContent === "1");
+      assert.equal(await page.locator(".chat-tab").first().getAttribute("data-tab-id"), "chat-1");
+      assert.ok(Math.abs((await draggedTab.boundingBox())!.x - heldLeft) < 1);
+      const spring = await draggedTab.evaluate(
+        (tab) =>
+          tab
+            .getAnimations()
+            .flatMap(({ effect }) => (effect as KeyframeEffect).getKeyframes())
+            .find((frame) => frame.scale === "0.99 0.93")?.easing,
+      );
+      assert.match(spring ?? "", /^linear\(/);
+      assert.ok(
+        spring!
+          .slice(7, -1)
+          .split(",")
+          .some((point) => parseFloat(point) > 1),
+      );
+      assert.equal(
+        await page.locator(".chat-tabs").evaluate((strip) => strip.scrollWidth),
+        scrollWidth,
+      );
+      await page.waitForFunction(() => document.activeElement?.id === "tab-chat-0");
+    },
+  );
+
+  await t.test("an autoscrolled drop leaves the moved tab focused and visible", async () => {
     await page.goto(url);
-    const first = (await page.getByRole("tab", { name: "Chat number 0" }).boundingBox())!;
-    const second = (await page.getByRole("tab", { name: "Chat number 1" }).boundingBox())!;
-    const y = first.y + first.height / 2;
-    await page.mouse.move(first.x + first.width / 2, y);
+    const scroller = page.locator(".chat-tabs");
+    const moved = page.getByRole("tab", { name: "Chat number 1" });
+    const bounds = (await scroller.boundingBox())!;
+    const tab = (await moved.boundingBox())!;
+    const y = tab.y + tab.height / 2;
+    await page.mouse.move(tab.x + tab.width / 2, y);
     await page.mouse.down();
-    await page.mouse.move(second.x + second.width - 10, y, { steps: 10 });
+    await page.mouse.move(bounds.x + bounds.width - 4, y, { steps: 10 });
+    await page.waitForFunction(() => document.querySelector(".chat-tabs")!.scrollLeft > 320);
     await page.mouse.up();
     await page.waitForFunction(() => document.querySelector("output")!.textContent === "1");
-    assert.equal(await page.locator(".chat-tab").first().getAttribute("data-tab-id"), "chat-1");
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll(".chat-tabs .chat-tab")].every(
+        (tab) => tab.getAnimations().length === 0,
+      ),
+    );
+    assert.equal(await moved.evaluate((tab) => tab === document.activeElement), true);
+    const revealed = (await moved.boundingBox())!;
+    assert.ok(
+      revealed.x >= bounds.x - 1 && revealed.x + revealed.width <= bounds.x + bounds.width + 1,
+    );
   });
+
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    await t.test(`keyboard reorder with ${reducedMotion}`, async () => {
+      await page.emulateMedia({ reducedMotion });
+      await page.goto(url);
+      await holdTabAnimations();
+      await firstTab.press("Alt+Shift+ArrowRight");
+      await page.waitForFunction(() => document.querySelector("output")!.textContent === "1");
+      assert.equal(await page.locator(".chat-tab").first().getAttribute("data-tab-id"), "chat-1");
+      const animated = await draggedTab.evaluate((tab) => tab.getAnimations().length > 0);
+      assert.equal(animated, reducedMotion === "no-preference");
+      await page.waitForFunction(() => document.activeElement?.id === "tab-chat-0");
+    });
+  }
 });

@@ -1,5 +1,6 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
+import { startMotionPreference } from "../../preferences/MotionPreference.ts";
 import { ChatTabs } from "../../workspace/tabs/ChatTabs.tsx";
 import { moveTab, savedTabMoveAnchor } from "../../workspace/tabs/TabOrder.ts";
 import "../../base.css";
@@ -50,4 +51,5 @@ function Fixture() {
   );
 }
 
+startMotionPreference();
 render(<Fixture />, document.body);

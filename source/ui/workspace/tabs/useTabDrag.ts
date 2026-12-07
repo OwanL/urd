@@ -152,15 +152,19 @@ export function useTabDrag(
       element.removeEventListener("scroll", scroll);
       control.removeEventListener("lostpointercapture", cancel);
       if (control.hasPointerCapture(pointerId)) control.releasePointerCapture(pointerId);
-      element.classList.remove("is-reordering");
-      elements.forEach((tab) => {
-        tab.style.removeProperty("transform");
-        tab.classList.remove("is-dragging");
-      });
-      if (!unmount) setDraggedId(null);
-      if (commit && active && sameOrder()) {
-        const remaining = positions.filter((_, index) => index !== from);
-        latest.current.onDrop(id, remaining[to]?.id ?? null);
+      try {
+        if (commit && active && sameOrder()) {
+          const remaining = positions.filter((_, index) => index !== from);
+          // Let the drop handler sample the painted positions before clearing the gesture.
+          latest.current.onDrop(id, remaining[to]?.id ?? null);
+        }
+      } finally {
+        element.classList.remove("is-reordering");
+        elements.forEach((tab) => {
+          tab.style.removeProperty("transform");
+          tab.classList.remove("is-dragging");
+        });
+        if (!unmount) setDraggedId(null);
       }
     }
     function up(event: PointerEvent) {

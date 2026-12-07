@@ -46,7 +46,8 @@ reasoning or the play/stop control. There is no separate accounting footer. The 
 available workspace width. Composer model and reasoning controls read as one phrase with a
 word-sized gap and no chevrons, but retain independent menus, hover and keyboard focus.
 The model is 12px; reasoning is lowercase, 11px and light-weight. Their existing 30px desktop
-and 38px coarse-pointer targets remain; non-composer selector triggers are unchanged.
+and 38px coarse-pointer targets remain. The composer shows only the model name in its trigger;
+hover or focus reveals the provider. Non-composer selector triggers are unchanged.
 The model picker shows model names, persistent provider labels and one selection check.
 A compact whole-row hover or keyboard popout shows only Input, Output, Cache and Images, without
 an info icon or repeated model/provider metadata. Prices are reference USD rates per million tokens;

@@ -42,6 +42,12 @@ const models = ["gpt-6-astra", "A longer model name for narrow composer layouts"
   priceCapturedAt: null,
   supportsImages: false,
 }));
+models.push({
+  ...models[0]!,
+  key: "other/gpt-6-astra",
+  connectionId: "other",
+  providerLabel: "Other provider",
+});
 
 const initial: State = {
   text: "",
@@ -99,7 +105,9 @@ function update(changes: Partial<State>) {
       onTextChange={(text) => update({ text })}
       models={models}
       modelKey={state.modelKey}
-      modelLabel={state.modelKey}
+      modelLabel={
+        models.find((model) => model.key === state.modelKey)?.modelLabel ?? state.modelKey
+      }
       onModelChange={(modelKey) => update({ modelKey })}
       hasProviders={true}
       loadingModels={false}

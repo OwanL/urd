@@ -600,8 +600,20 @@ void test("text selectors read as one phrase but keep separate menus and keyboar
   await page.keyboard.press("Tab");
   assert.equal(await model.evaluate((button) => document.activeElement === button), true);
   assert.equal(await model.evaluate((button) => getComputedStyle(button).outlineStyle), "solid");
+  const tooltip = page.getByRole("tooltip", { name: "Fixture · gpt-6-astra" });
+  await tooltip.waitFor();
+  assert.equal(await model.getAttribute("aria-describedby"), await tooltip.getAttribute("id"));
   await page.keyboard.press("ArrowDown");
-  await page.getByRole("dialog", { name: "Choose model" }).waitFor();
+  const picker = page.getByRole("dialog", { name: "Choose model" });
+  await picker.waitFor();
+  assert.equal(
+    await picker.getByRole("option", { name: /gpt-6-astra, Fixture\// }).isVisible(),
+    true,
+  );
+  assert.equal(
+    await picker.getByRole("option", { name: /gpt-6-astra, Other provider\// }).isVisible(),
+    true,
+  );
   assert.equal(await reasoning.getAttribute("aria-expanded"), "false");
   await page.keyboard.press("Escape");
   assert.equal(await model.evaluate((button) => button === document.activeElement), true);
@@ -620,7 +632,7 @@ void test("text selectors read as one phrase but keep separate menus and keyboar
   assert.equal(await reasoning.evaluate((button) => button === document.activeElement), true);
 });
 
-void test("text selector hover brightens only the pointed label without a box or tooltip", async () => {
+void test("text selector hover brightens only the pointed label and reveals the model provider", async () => {
   const model = page.locator(".model-picker-trigger");
   const reasoning = page.locator(".reasoning-picker-trigger");
   const appearance = () =>
@@ -630,7 +642,9 @@ void test("text selector hover brightens only the pointed label without a box or
         return { color, backgroundColor, bounds: button.getBoundingClientRect().toJSON() };
       }),
     );
+  assert.equal(await model.textContent(), "gpt-6-astra");
   const rest = await appearance();
+  const tooltip = page.getByRole("tooltip", { name: "Fixture · gpt-6-astra" });
   for (const [index, button] of [model, reasoning].entries()) {
     await button.hover();
     assert.deepEqual(
@@ -640,8 +654,8 @@ void test("text selector hover brightens only the pointed label without a box or
         color: buttonIndex === index ? "rgb(227, 227, 227)" : style.color,
       })),
     );
-    await page.waitForTimeout(450);
-    assert.equal(await page.getByRole("tooltip").count(), 0);
+    if (button === model) await tooltip.waitFor();
+    else await tooltip.waitFor({ state: "hidden" });
   }
 });
 
@@ -664,7 +678,7 @@ void test("text selectors fit narrow layouts, retain touch targets and stay lock
   assert.ok(actionBox.x + actionBox.width <= 320);
   await model.hover();
   await page
-    .getByRole("tooltip", { name: "A longer model name for narrow composer layouts" })
+    .getByRole("tooltip", { name: "Fixture · A longer model name for narrow composer layouts" })
     .waitFor();
   await page.mouse.move(0, 0);
   await page.evaluate(() => window.composerFixture.update({ working: true }));

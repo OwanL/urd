@@ -215,7 +215,7 @@ export function Composer({
                 refreshingModels={refreshingModels}
                 modelsError={modelsError}
                 onRetryModels={onRetryModels}
-                tooltipOnlyWhenTruncated
+                modelNameOnly
                 disabled={locked}
               />
             )}

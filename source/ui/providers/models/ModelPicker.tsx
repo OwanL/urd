@@ -32,7 +32,7 @@ interface ModelPickerProps {
   refreshingModels?: boolean;
   modelsError?: string | null;
   onRetryModels?: (() => void) | undefined;
-  tooltipOnlyWhenTruncated?: boolean;
+  modelNameOnly?: boolean;
   disabled: boolean;
 }
 
@@ -55,7 +55,7 @@ export function ModelPicker({
   refreshingModels,
   modelsError,
   onRetryModels,
-  tooltipOnlyWhenTruncated = false,
+  modelNameOnly = false,
   disabled,
 }: ModelPickerProps) {
   const id = useId();
@@ -124,13 +124,21 @@ export function ModelPicker({
         (model) => model.key !== selectedModel.key && model.modelLabel === selectedModel.modelLabel,
       )
     : [];
-  const selectionQualifier =
-    selectedModel && sameLabelModels.length
-      ? sameLabelModels.some((model) => model.providerLabel === selectedModel.providerLabel)
-        ? selectedModel.modelId
-        : selectedModel.providerLabel
+  const modelIdQualifier =
+    selectedModel &&
+    sameLabelModels.some((model) => model.providerLabel === selectedModel.providerLabel)
+      ? selectedModel.modelId
       : null;
-  const triggerLabel = selectionQualifier ? `${modelLabel} · ${selectionQualifier}` : modelLabel;
+  const selectionQualifier = sameLabelModels.length
+    ? (modelIdQualifier ?? selectedModel?.providerLabel)
+    : null;
+  const triggerLabel =
+    !modelNameOnly && selectionQualifier ? `${modelLabel} · ${selectionQualifier}` : modelLabel;
+  const tooltipLabel = selectedModel
+    ? [selectedModel.providerLabel, selectedModel.modelLabel, modelNameOnly && modelIdQualifier]
+        .filter(Boolean)
+        .join(" · ")
+    : triggerLabel;
 
   function close(returnFocus: boolean) {
     clearTimeout(touchTimer.current);
@@ -388,14 +396,10 @@ export function ModelPicker({
   return (
     <div class="model-picker">
       <Tooltip
-        content={
-          tooltipOnlyWhenTruncated || !selectedModel
-            ? triggerLabel
-            : `${selectedModel.providerLabel} · ${selectedModel.modelLabel}`
-        }
+        content={tooltipLabel}
         disabled={expanded}
         canOpen={() => {
-          if (!tooltipOnlyWhenTruncated) return true;
+          if (!modelNameOnly || selectedModel) return true;
           const element = label.current;
           return element !== null && element.scrollWidth > element.clientWidth;
         }}

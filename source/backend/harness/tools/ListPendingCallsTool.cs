@@ -2,7 +2,12 @@ using System.Text.Json;
 
 namespace Urd.Core.Tools;
 
-internal sealed class ListPendingCallsTool(PendingToolCalls pending) : AgentTool {
+internal sealed class ListPendingCallsTool(PendingToolCalls pending, TimeProvider? timeProvider = null) : AgentTool {
+  private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
+  private readonly Lock pollGate = new();
+  private PendingToolCall[] lastPendingWork = [];
+  private long lastPollAt;
+
   internal override bool RequiresWorkingDirectory => false;
 
   public override string Name => "list_pending_calls";
@@ -21,7 +26,33 @@ internal sealed class ListPendingCallsTool(PendingToolCalls pending) : AgentTool
     """);
 
   public override Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
-    JsonElement calls = JsonSerializer.SerializeToElement(pending.List(), JsonSerializerOptions.Web);
-    return Task.FromResult(new ToolOutput(calls.GetRawText(), [], calls));
+    IReadOnlyList<PendingToolCall> snapshot;
+    TimeSpan? repeatedAfter = null;
+    lock (pollGate) {
+      snapshot = pending.List();
+      long now = clock.GetTimestamp();
+      // Background status checks can appear in the listing, but aren't work to wait for.
+      PendingToolCall[] work = snapshot.Where(call => call.Name != Name).ToArray();
+      if (work.Length > 0 && work.AsSpan().SequenceEqual(lastPendingWork)) {
+        TimeSpan elapsed = clock.GetElapsedTime(lastPollAt, now);
+        if (elapsed < TimeSpan.FromMinutes(1))
+          repeatedAfter = elapsed;
+      }
+      lastPollAt = now;
+      lastPendingWork = work;
+    }
+
+    JsonElement calls = JsonSerializer.SerializeToElement(snapshot, JsonSerializerOptions.Web);
+    string text = calls.GetRawText();
+    if (repeatedAfter is { } sinceLastPoll) {
+      string delay = sinceLastPoll.Seconds switch {
+        0 => "less than a second",
+        1 => "1 second",
+        int seconds => $"{seconds} seconds"
+      };
+      text += $"\n\nYou last checked {delay} ago, and the pending work hasn't changed. Do not keep polling. " +
+        "If you're only waiting for a tool result, end your turn with a short status message. Urd will resume you when a result arrives.";
+    }
+    return Task.FromResult(new ToolOutput(text, [], calls));
   }
 }

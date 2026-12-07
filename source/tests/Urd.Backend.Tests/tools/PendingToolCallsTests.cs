@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Tools;
 using Xunit;
@@ -72,6 +73,75 @@ public sealed class PendingToolCallsTests {
     } finally {
       done.TrySetResult();
       await pending.JoinExecutionAsync(execution).WaitAsync(TestTimeout);
+    }
+  }
+
+  [Fact]
+  public async Task QuickUnchangedPollsGetANudgeUntilAMinutePasses() {
+    var pending = new PendingToolCalls();
+    var clock = new ManualProviderClock();
+    var list = new ListPendingCallsTool(pending, clock);
+    var context = new ToolContext(".", Guid.NewGuid(), "check", false, _ => { });
+    Guid execution = Guid.NewGuid();
+    var done = Signal();
+    pending.Add(execution, context.RequestId, Call("work"), done.Task, new CancellationTokenSource());
+    try {
+      ToolOutput first = await list.RunAsync(Arguments, context, CancellationToken.None);
+      Assert.Equal(first.Details!.Value.GetRawText(), first.Text);
+
+      clock.Advance(TimeSpan.FromSeconds(59));
+      ToolOutput repeated = await list.RunAsync(Arguments, context, CancellationToken.None);
+      Assert.Equal(first.Text, repeated.Details!.Value.GetRawText());
+      Assert.StartsWith(first.Text, repeated.Text, StringComparison.Ordinal);
+      Assert.Contains("59 seconds ago", repeated.Text, StringComparison.Ordinal);
+      Assert.Contains("Urd will resume you when a result arrives", repeated.Text, StringComparison.Ordinal);
+
+      var otherAgentList = new ListPendingCallsTool(pending, clock);
+      Assert.Equal(first.Text, (await otherAgentList.RunAsync(Arguments, context, CancellationToken.None)).Text);
+
+      clock.Advance(TimeSpan.FromSeconds(8));
+      ToolOutput again = await list.RunAsync(Arguments, context, CancellationToken.None);
+      Assert.Contains("8 seconds ago", again.Text, StringComparison.Ordinal);
+
+      clock.Advance(TimeSpan.FromMinutes(1));
+      Assert.Equal(first.Text, (await list.RunAsync(Arguments, context, CancellationToken.None)).Text);
+    } finally {
+      done.TrySetResult();
+      await pending.JoinExecutionAsync(execution).WaitAsync(TestTimeout);
+    }
+  }
+
+  [Fact]
+  public async Task PendingWorkChangesSuppressNudgesAndBackgroundStatusChecksDoNotCountAsWork() {
+    var pending = new PendingToolCalls();
+    var list = new ListPendingCallsTool(pending, new ManualProviderClock());
+    var context = new ToolContext(".", Guid.NewGuid(), "check", false, _ => { });
+    Guid workExecution = Guid.NewGuid(), checkExecution = Guid.NewGuid();
+    var workDone = Signal();
+    var checkDone = Signal();
+    pending.Add(workExecution, context.RequestId, Call("work"), workDone.Task, new CancellationTokenSource());
+    try {
+      await list.RunAsync(Arguments, context, CancellationToken.None);
+      pending.RequestCancelExecution(workExecution);
+      ToolOutput changed = await list.RunAsync(Arguments, context, CancellationToken.None);
+      Assert.Equal(changed.Details!.Value.GetRawText(), changed.Text);
+      Assert.True(changed.Details.Value[0].GetProperty("cancellationRequested").GetBoolean());
+
+      pending.Add(checkExecution, context.RequestId, Call(context.CallId, list.Name), checkDone.Task, new CancellationTokenSource());
+      ToolOutput backgroundCheck = await list.RunAsync(Arguments, context, CancellationToken.None);
+      Assert.Equal(2, backgroundCheck.Details!.Value.GetArrayLength());
+      Assert.Contains("the pending work hasn't changed", backgroundCheck.Text, StringComparison.Ordinal);
+
+      workDone.SetResult();
+      await pending.JoinExecutionAsync(workExecution).WaitAsync(TestTimeout);
+      await list.RunAsync(Arguments, context, CancellationToken.None);
+      ToolOutput checksOnly = await list.RunAsync(Arguments, context, CancellationToken.None);
+      Assert.Equal(context.CallId, checksOnly.Details!.Value[0].GetProperty("callId").GetString());
+      Assert.Equal(checksOnly.Details.Value.GetRawText(), checksOnly.Text);
+    } finally {
+      workDone.TrySetResult();
+      checkDone.TrySetResult();
+      await Task.WhenAll(pending.JoinExecutionAsync(workExecution), pending.JoinExecutionAsync(checkExecution)).WaitAsync(TestTimeout);
     }
   }
 

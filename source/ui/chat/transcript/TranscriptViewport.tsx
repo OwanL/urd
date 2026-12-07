@@ -116,6 +116,8 @@ interface Surface {
 const initialWorkBudget = 96;
 const mountedWorkBudget = 1050;
 const edgeMargin = 320;
+// scrollTop can be fractional while the scroll extent is rounded.
+const scrollRoundingTolerance = 1;
 const latest: TranscriptTarget = { kind: "tail" };
 
 export function TranscriptViewport(props: TranscriptViewportProps) {
@@ -217,6 +219,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       ? appliedSurface.current
       : surface;
   const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
   const interactive = active && visible;
   const { bottomDock } = props;
 
@@ -590,6 +593,10 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (node.scrollTop !== before) programmatic.current = node.scrollTop;
   }, []);
 
+  const measureBottom = useCallback((node: HTMLElement) => {
+    setAtBottom(node.scrollHeight - node.clientHeight - node.scrollTop <= scrollRoundingTolerance);
+  }, []);
+
   function remember(node: HTMLElement, surface: Surface): TranscriptPosition | null {
     const top = node.getBoundingClientRect().top;
     const bottom = visibleTranscriptArea(node).getBoundingClientRect().bottom;
@@ -664,6 +671,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     appliedSurface.current = committed;
     if (pending || !spacerPosition)
       align(scroll, committed, pending ? committed.destination : undefined);
+    measureBottom(scroll);
     if (!pending) return;
     if (spacerPosition && sameTarget(committed.target, spacerPosition.target)) {
       requestedSpacer.current = null;
@@ -696,6 +704,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     align,
     props.children,
     props.drafts,
+    measureBottom,
     measureHistory,
     spacerPosition,
   ]);
@@ -719,6 +728,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       leaveSpacer(reading.current);
       measureHistory(committed);
       align(scroll, committed);
+      measureBottom(scroll);
     };
     const observer = new ResizeObserver(() => {
       const next = viewport.clientHeight;
@@ -726,6 +736,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       else {
         measureHistory(committed);
         if (!inSpacer) align(scroll, committed);
+        measureBottom(scroll);
       }
       if (next > height) resize((version) => version + 1);
       height = next;
@@ -744,6 +755,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     inSpacer,
     interactive,
     leaveSpacer,
+    measureBottom,
     measureHistory,
     measuredHistory,
     scroll,
@@ -918,13 +930,14 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   function onScroll(node: HTMLDivElement, surface: Surface) {
     if (!interactive || appliedSurface.current?.segment.window !== surface.segment.window) return;
     let top = node.scrollTop;
+    const maximumTop = node.scrollHeight - node.clientHeight;
+    setAtBottom(maximumTop - top <= scrollRoundingTolerance);
     const previous = lastTop.current;
     lastTop.current = top;
     const program = programmatic.current;
     programmatic.current = null;
     if ((program !== null && Math.abs(top - program) < 1) || top === previous) return;
     if (props.seekingLatest) return;
-    const maximumTop = node.scrollHeight - node.clientHeight;
     // A growing port or shrinking tail can clamp native scrollTop before resize
     // alignment runs. Only movement away from that bound is a reading gesture.
     if (previous > maximumTop && Math.abs(top - maximumTop) < 1) return;
@@ -959,13 +972,13 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (spacerPosition) leaveSpacer(saved ?? reading.current);
     updatePinnedWork(node, surface);
     const nearLatest = coversTail(surface) && maximumTop - top <= 24;
-    if (nearLatest && direction === "after") report(followLatest);
+    if (nearLatest && direction === "after" && !selectionDrag.current) report(followLatest);
     else if (saved) report(saved);
     scheduleGrowth(node, surface);
   }
 
   const atLoadedEdge = useCallback(
-    (node: HTMLDivElement, direction: Direction) => {
+    (node: HTMLDivElement, direction: Direction, explicit = false) => {
       if (!interactive || !committed) return;
       const dragging = selectionDrag.current && selectedRange(committed.viewport.node);
       const clamped =
@@ -975,6 +988,18 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             (dragging ? measuredHistory.after : 0) + 1;
       // Native scrolling emits no scroll event when the port is already clamped.
       if (!clamped) return;
+      if (
+        explicit &&
+        direction === "after" &&
+        !selectionDrag.current &&
+        !props.seekingLatest &&
+        !inSpacer &&
+        appliedSurface.current === committed &&
+        coversTail(committed) &&
+        node.scrollHeight - node.clientHeight - node.scrollTop <= scrollRoundingTolerance &&
+        !reading.current.followsLatest
+      )
+        report(followLatest);
       heading.current = direction;
       if (
         direction === "before" &&
@@ -986,7 +1011,15 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       }
       scheduleGrowth(node, committed);
     },
-    [committed, interactive, measuredHistory, report, scheduleGrowth],
+    [
+      committed,
+      inSpacer,
+      interactive,
+      measuredHistory,
+      props.seekingLatest,
+      report,
+      scheduleGrowth,
+    ],
   );
 
   useEffect(() => {
@@ -1050,13 +1083,31 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
   useEffect(() => {
     if (!scroll || !interactive) return;
-    const scrollGesture = (direction: Direction) => {
+    const scrollGesture = (event: Event, direction: Direction) => {
+      if (event.defaultPrevented) return;
+      // Only treat the gesture as transcript input when no inner scroll container
+      // can consume it or stop it from chaining to the transcript.
+      for (const target of event.composedPath()) {
+        if (target === scroll) break;
+        if (!(target instanceof HTMLElement)) continue;
+        const style = getComputedStyle(target);
+        if (!/^(auto|scroll|hidden|overlay)$/.test(style.overflowY)) continue;
+        const maximum = target.scrollHeight - target.clientHeight;
+        if (
+          (style.overflowY !== "hidden" &&
+            (direction === "after"
+              ? target.scrollTop < maximum - scrollRoundingTolerance
+              : target.scrollTop > scrollRoundingTolerance)) ||
+          style.overscrollBehaviorY !== "auto"
+        )
+          return;
+      }
       gesture.current = { direction, until: performance.now() + 160 };
-      atLoadedEdge(scroll, direction);
+      atLoadedEdge(scroll, direction, true);
     };
     const wheel = (event: WheelEvent) => {
       if (event.deltaY && !event.ctrlKey && !event.shiftKey)
-        scrollGesture(event.deltaY < 0 ? "before" : "after");
+        scrollGesture(event, event.deltaY < 0 ? "before" : "after");
     };
     let touchY: number | undefined;
     const touch = (event: TouchEvent) => {
@@ -1067,7 +1118,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         touchY !== undefined &&
         Math.abs(y - touchY) > 4
       )
-        scrollGesture(y > touchY ? "before" : "after");
+        scrollGesture(event, y > touchY ? "before" : "after");
       touchY = y;
     };
     scroll.addEventListener("wheel", wheel, { passive: true });
@@ -1089,14 +1140,27 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     setSpacerPosition(null);
     onSeek(latest);
     report(followLatest);
-    if (scroll && committed && coversTail(committed))
+    if (scroll && committed && coversTail(committed)) {
       programScroll(scroll, scroll.scrollHeight - scroll.clientHeight);
+      measureBottom(scroll);
+    }
   }
 
-  const shown = committed?.segment.window;
-  const jump = Boolean(
-    interactive && shown && (props.seekingLatest || !followsLatest || shown.hasAfter),
+  const attachJumpButton = useCallback(
+    (button: HTMLButtonElement | null) => {
+      if (!button || !scroll) return;
+      return () => {
+        if (scroll.isConnected && !scroll.inert && button === button.ownerDocument.activeElement)
+          scroll.focus({ preventScroll: true });
+      };
+    },
+    [scroll],
   );
+  const shown = committed?.segment.window;
+  // Alignment will settle temporary gaps for followers; a detached reader can
+  // already be at the true tail without resuming follow (for example, after resize).
+  const jump =
+    interactive && committed && (!coversTail(committed) || (!followsLatest && !atBottom));
 
   function renderSurface(surface: Surface, pending: boolean) {
     const { segment: content, range } = surface;
@@ -1184,7 +1248,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               // Resolve the current native bound in one step. A smooth keyboard
               // animation cannot be retargeted when an adjacent page changes it.
               event.preventDefault();
-              atLoadedEdge(port, before ? "before" : "after");
+              atLoadedEdge(port, before ? "before" : "after", true);
               port.scrollTo({
                 top: before ? 0 : port.scrollHeight - port.clientHeight,
                 behavior: "instant",
@@ -1195,7 +1259,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             ) {
               atLoadedEdge(port, "before");
             } else if (["PageDown", "ArrowDown", " "].includes(event.key)) {
-              atLoadedEdge(port, "after");
+              atLoadedEdge(port, "after", true);
             }
           }}
         >
@@ -1252,6 +1316,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             icon="arrow-down"
             label="Jump to latest"
             class="jump-latest"
+            buttonRef={attachJumpButton}
             onClick={seekLatest}
           />
         )}

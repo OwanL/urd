@@ -215,7 +215,21 @@ void test(
       const resized = await anchor();
       assert.equal(resized.line, forwardRestored.line);
       assert.ok(Math.abs(resized.offset - forwardRestored.offset) <= 1);
-      await page.getByRole("button", { name: "Jump to latest" }).click();
+      // End may extend the mounted slice. Hold any newer server page at the loaded edge.
+      hold = true;
+      let gap = Infinity;
+      for (let attempt = 0; attempt < 8 && Math.abs(gap) > 1; attempt++) {
+        await port.press("End");
+        await afterPaint(page);
+        gap = await port.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+      }
+      const jump = page.getByRole("button", { name: "Jump to latest" });
+      assert.ok(Math.abs(gap) <= 1, `End should reach the loaded bottom, gap=${gap}`);
+      assert.equal(await port.getByText(lines.at(-1)!, { exact: true }).count(), 0);
+      assert.ok(await jump.isVisible(), "the loaded bottom is not the actual tail");
+      hold = false;
+      release();
+      await jump.click();
       await visibleTranscriptText(page, lines.at(-1)!);
     } finally {
       release?.();

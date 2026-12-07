@@ -179,6 +179,45 @@ void test(
   },
 );
 
+void test("reaching the bottom by resize hides Jump to latest without following", async (t) => {
+  const host = await startTranscriptHost(t);
+  const session = await host.create();
+  const paragraphs = Array.from({ length: 24 }, (_, i) => `Resize paragraph ${i + 1}.`);
+  await waitForRun(
+    host.client,
+    session,
+    await host.run(session, "Resize reading position", { text: paragraphs.join("\n\n") }),
+  );
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const size = { width: 1000, height: 600 };
+  const page = await host.browserPage(
+    await browser.newContext({ viewport: size, reducedMotion: "reduce" }),
+    session,
+  );
+  await visibleTranscriptText(page, paragraphs.at(-1)!);
+  const port = page.getByRole("region", { name: "Conversation" });
+  const jump = page.getByRole("button", { name: "Jump to latest" });
+  await port.focus();
+  await port.press("Home");
+  await jump.focus();
+
+  await page.setViewportSize({ ...size, height: 1800 });
+  await visibleTranscriptText(page, paragraphs.at(-1)!);
+  const gap = await port.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+  assert.ok(Math.abs(gap) <= 1, `the resize should reach the visual bottom, gap=${gap}`);
+  await afterPaint(page);
+  assert.equal(await jump.isVisible(), false, "the true tail is already visible");
+  assert.ok(
+    await port.evaluate((node) => node === document.activeElement),
+    "a disappearing Jump to latest should return focus to the conversation",
+  );
+
+  await page.setViewportSize(size);
+  await jump.waitFor();
+  assert.equal(await port.evaluate((node) => node.scrollTop), 0, "resize did not restore follow");
+});
+
 async function frames(page: Page) {
   await page.evaluate(async () => {
     for (let i = 0; i < 8; i++)
@@ -236,5 +275,189 @@ void test(
       afterReply.y >= afterAnswer.y + afterAnswer.height - 1,
       `reply overlaps answer: ${JSON.stringify({ afterAnswer, afterReply })}`,
     );
+  },
+);
+
+void test(
+  "scrolling at a resize-clamped true tail resumes following",
+  { timeout: 120_000 },
+  async (t) => {
+    const host = await startTranscriptHost(t);
+    const session = await host.create();
+    const paragraphs = Array.from({ length: 24 }, (_, index) => `Clamped paragraph ${index + 1}.`);
+    await waitForRun(
+      host.client,
+      session,
+      await host.run(session, "Clamped tail", { text: paragraphs.join("\n\n") }),
+    );
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const size = { width: 1000, height: 600 };
+    const page = await host.browserPage(
+      await browser.newContext({ viewport: size, reducedMotion: "reduce" }),
+      session,
+    );
+    await visibleTranscriptText(page, paragraphs.at(-1)!);
+    const port = page.getByRole("region", { name: "Conversation" });
+    const jump = page.getByRole("button", { name: "Jump to latest" });
+    for (const method of ["wheel", "keyboard"] as const) {
+      await port.focus();
+      await port.press("Home");
+      await jump.waitFor();
+      await port.hover();
+      const distance = await port.evaluate((node) => node.scrollHeight - node.clientHeight - 150);
+      await page.mouse.wheel(0, distance);
+      await page.waitForFunction(() => {
+        const node = document.querySelector<HTMLElement>("[data-transcript]")!;
+        const gap = node.scrollHeight - node.clientHeight - node.scrollTop;
+        return gap > 100 && gap < 200;
+      });
+      await page.setViewportSize({ ...size, height: 800 });
+      await afterPaint(page);
+      const gap = await port.evaluate(
+        (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
+      );
+      assert.ok(Math.abs(gap) <= 1, `resize must clamp at the true tail, gap=${gap}`);
+      assert.equal(await jump.isVisible(), false);
+      if (method === "wheel") {
+        await port.hover();
+        await page.mouse.wheel(0, 100);
+      } else {
+        await port.focus();
+        await port.press("End");
+      }
+      await afterPaint(page);
+      await page.setViewportSize(size);
+      await afterPaint(page);
+      const dimensions = await port.evaluate((node) => ({
+        maximum: node.scrollHeight - node.clientHeight,
+        top: node.scrollTop,
+      }));
+      assert.ok(
+        dimensions.maximum > 100,
+        `the shrunken port must scroll: ${JSON.stringify(dimensions)}`,
+      );
+      const after = dimensions.maximum - dimensions.top;
+      assert.ok(
+        Math.abs(after) <= 1,
+        `${method} at the clamped tail should resume follow, gap=${after}`,
+      );
+      assert.equal(await jump.isVisible(), false);
+    }
+  },
+);
+
+void test(
+  "nested scrolling only resumes follow when it chains to the transcript",
+  { timeout: 120_000 },
+  async (t) => {
+    const host = await startTranscriptHost(t);
+    const session = await host.create();
+    const paragraphs = Array.from({ length: 24 }, (_, index) => `Nested paragraph ${index + 1}.`);
+    await waitForRun(
+      host.client,
+      session,
+      await host.run(session, "Nested scrolling", { text: paragraphs.join("\n\n") }),
+    );
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const size = { width: 1000, height: 600 };
+    const page = await host.browserPage(
+      await browser.newContext({ viewport: size, reducedMotion: "reduce" }),
+      session,
+    );
+    await visibleTranscriptText(page, paragraphs.at(-1)!);
+    const port = page.getByRole("region", { name: "Conversation" });
+    const jump = page.getByRole("button", { name: "Jump to latest" });
+    await port.focus();
+    await port.press("Home");
+    await jump.waitFor();
+    await port.hover({ position: { x: 5, y: 10 } });
+    const distance = await port.evaluate((node) => node.scrollHeight - node.clientHeight - 150);
+    await page.mouse.wheel(0, distance);
+    await page.waitForFunction(() => {
+      const node = document.querySelector<HTMLElement>("[data-transcript]")!;
+      const gap = node.scrollHeight - node.clientHeight - node.scrollTop;
+      return gap > 100 && gap < 200;
+    });
+    await page.setViewportSize({ ...size, height: 800 });
+    await afterPaint(page);
+    assert.equal(await jump.isVisible(), false);
+    await port.evaluate((node) => {
+      const nested = document.createElement("div");
+      nested.id = "nested-scroll-regression";
+      nested.style.cssText =
+        "position:fixed;top:100px;left:100px;width:200px;height:120px;overflow-y:auto;z-index:1000";
+      const content = document.createElement("div");
+      content.style.height = "800px";
+      nested.append(content);
+      node.append(nested);
+    });
+    const nested = page.locator("#nested-scroll-regression");
+    await nested.hover();
+    await page.mouse.wheel(0, 100);
+    await page.waitForFunction(
+      () => document.querySelector("#nested-scroll-regression")!.scrollTop > 0,
+    );
+    await page.setViewportSize(size);
+    await afterPaint(page);
+    const gap = await port.evaluate(
+      (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
+    );
+    assert.ok(gap > 100, `nested scrolling must not resume follow, gap=${gap}`);
+    await jump.waitFor();
+
+    // Touch events also bubble from the nested scroller. Dispatch them separately
+    // because Playwright's touchscreen API does not provide a swipe gesture.
+    await page.setViewportSize({ ...size, height: 800 });
+    await afterPaint(page);
+    await nested.evaluate((node) => {
+      const touch = (y: number) =>
+        new Touch({ identifier: 1, target: node, clientX: 150, clientY: y });
+      node.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [touch(180)] }));
+      node.dispatchEvent(new TouchEvent("touchmove", { bubbles: true, touches: [touch(140)] }));
+    });
+    await page.setViewportSize(size);
+    await afterPaint(page);
+    const touchGap = await port.evaluate(
+      (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
+    );
+    assert.ok(touchGap > 100, `nested touch must not resume follow, gap=${touchGap}`);
+
+    // An inner scroller can explicitly suppress chaining at its boundary.
+    await page.setViewportSize({ ...size, height: 800 });
+    await afterPaint(page);
+    await nested.evaluate((node: HTMLElement) => {
+      node.scrollTop = node.scrollHeight;
+      node.style.overscrollBehaviorY = "contain";
+    });
+    await nested.hover();
+    await page.mouse.wheel(0, 100);
+    await afterPaint(page);
+    await page.setViewportSize(size);
+    await afterPaint(page);
+    const containedGap = await port.evaluate(
+      (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
+    );
+    assert.ok(
+      containedGap > 100,
+      `contained scrolling must not resume follow, gap=${containedGap}`,
+    );
+
+    // At the child's boundary, normal scroll chaining resumes follow.
+    await page.setViewportSize({ ...size, height: 800 });
+    await afterPaint(page);
+    await nested.evaluate((node: HTMLElement) => {
+      node.style.overscrollBehaviorY = "auto";
+    });
+    await nested.hover();
+    await page.mouse.wheel(0, 100);
+    await afterPaint(page);
+    await page.setViewportSize(size);
+    await afterPaint(page);
+    const chainedGap = await port.evaluate(
+      (node) => node.scrollHeight - node.clientHeight - node.scrollTop,
+    );
+    assert.ok(Math.abs(chainedGap) <= 1, `scroll chaining should resume follow, gap=${chainedGap}`);
   },
 );

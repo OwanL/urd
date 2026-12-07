@@ -80,6 +80,7 @@ export function WorkingSessionsMenu({
           class="working-sessions-toggle"
           aria-label={`Working sessions: ${totalCount}`}
           aria-haspopup="menu"
+          aria-keyshortcuts={backgroundCount === 1 ? "ArrowDown" : undefined}
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
           onPointerEnter={(event) => {
@@ -88,8 +89,19 @@ export function WorkingSessionsMenu({
           }}
           onPointerLeave={pointerLeave}
           onClick={() => {
+            if (backgroundCount === 1) {
+              close();
+              onOpen(tabs[0]!.id);
+              return;
+            }
             cancel();
             setMode(mode === "explicit" ? null : "explicit");
+          }}
+          onKeyDown={(event) => {
+            if (backgroundCount !== 1 || event.key !== "ArrowDown") return;
+            event.preventDefault();
+            cancel();
+            setMode("explicit");
           }}
         >
           <Icon name="chats" />

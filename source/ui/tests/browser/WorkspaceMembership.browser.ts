@@ -308,7 +308,7 @@ void test(
     assert.deepEqual(view.metrics, [background]);
     await tab(page, background).waitFor({ state: "detached" });
     const trigger = page.getByRole("button", { name: "Working sessions" });
-    await trigger.press("Enter");
+    await trigger.press("ArrowDown");
     const menu = page.getByRole("menu", { name: "Working sessions" });
     const row = menu.getByRole("menuitem", { name: /Chat 2/ });
     await row.waitFor();
@@ -374,14 +374,42 @@ void test(
     );
     assert.equal(await composer.evaluate((element) => element === document.activeElement), true);
 
-    await trigger.click();
-    await row.waitFor();
+    await composer.hover();
+    await trigger.hover();
+    await page.clock.runFor(500);
+    await menu.waitFor();
+    await trigger.press("ArrowDown");
     assert.equal(await row.evaluate((element) => element === document.activeElement), true);
     await row.click();
     await tab(page, background).waitFor();
     assert.equal(await tab(page, background).getAttribute("aria-selected"), "true");
   },
 );
+
+for (const activation of ["click", "hover then click", "Enter", "Space"] as const) {
+  void test(
+    `a single working session opens directly with ${activation}`,
+    { timeout: 20_000 },
+    async (t) => {
+      const background = chatId(2);
+      const host = await startMembershipHost(t, [readingId, background]);
+      host.status(background, "running");
+      const { page, url } = await host.view(readingId);
+      await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
+      const trigger = page.getByRole("button", { name: "Working sessions: 1", exact: true });
+      await trigger.waitFor();
+      assert.equal(await trigger.getAttribute("aria-keyshortcuts"), "ArrowDown");
+      if (activation === "hover then click") {
+        await trigger.hover();
+        await page.getByRole("menu", { name: "Working sessions" }).waitFor();
+      }
+      if (activation === "click" || activation === "hover then click") await trigger.click();
+      else await trigger.press(activation);
+      await assertSelection(page, background);
+      assert.equal(await page.getByRole("menu", { name: "Working sessions" }).count(), 0);
+    },
+  );
+}
 
 void test("working time ticks after delayed metrics arrive", { timeout: 20_000 }, async (t) => {
   const background = chatId(2);
@@ -391,7 +419,7 @@ void test("working time ticks after delayed metrics arrive", { timeout: 20_000 }
   await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
   host.status(background, "running");
   const trigger = page.getByRole("button", { name: "Working sessions" });
-  await trigger.press("Enter");
+  await trigger.press("ArrowDown");
   const row = page
     .getByRole("menu", { name: "Working sessions" })
     .getByRole("menuitem", { name: /Chat 2/ });
@@ -430,6 +458,7 @@ void test(
     await page.locator(`.working-tab-slot #tab-${ids[0]}[aria-selected="true"]`).waitFor();
     assert.equal(await tab(page, ids[4]!).count(), 1, "pinned work stays in the strip");
     await page.getByRole("button", { name: "Working sessions: 4", exact: true }).waitFor();
+    assert.equal(await trigger.getAttribute("aria-keyshortcuts"), null);
     assert.equal(
       await trigger.textContent(),
       "4",
@@ -564,7 +593,7 @@ void test(
       await page
         .locator(".chat-tab")
         .evaluateAll((tabs) => tabs.map((element) => element.getAttribute("data-tab-id"))),
-      [ids[4], ids[0], ids[1], ids[2], ids[3]],
+      [ids[4], ids[2], ids[0], ids[1], ids[3]],
     );
     const bounds = await tab(page, ids[4]!).evaluate((element) => {
       const tabBounds = element.getBoundingClientRect();
@@ -597,10 +626,6 @@ void test(
     const slot = page.locator(".working-tab-slot");
     await page.getByRole("button", { name: "Working sessions: 2", exact: true }).waitFor();
 
-    const openWorking = async (number: number) => {
-      await trigger.click();
-      await menu.getByRole("menuitem", { name: new RegExp(`^Chat ${number}\\b`) }).click();
-    };
     const layout = () =>
       page.locator(".chat-tab").evaluateAll((tabs) =>
         tabs.map((element) => ({
@@ -608,7 +633,8 @@ void test(
           left: element.getBoundingClientRect().left,
         })),
       );
-    await openWorking(2);
+    await trigger.click();
+    await menu.getByRole("menuitem", { name: /^Chat 2\b/ }).click();
     await assertSelection(page, first);
     await slot.getByRole("tab", { selected: true }).waitFor();
     assert.equal(
@@ -638,7 +664,7 @@ void test(
       await route.continue();
     });
     try {
-      await openWorking(4);
+      await trigger.click();
       await started.promise;
       assert.equal(
         await slot.getByRole("tab", { selected: true }).getAttribute("id"),
@@ -676,7 +702,7 @@ void test(
       (await layout()).map((entry) => entry.id),
       [readingId, ids[2], second, ids[4]],
     );
-    await trigger.click();
+    await trigger.press("ArrowDown");
     await menu.getByRole("menuitem", { name: /^Chat 2\b/ }).waitFor();
     assert.equal(await menu.getByRole("menuitem", { name: /^Chat 4\b/ }).count(), 0);
   },
@@ -693,7 +719,6 @@ void test(
     await page.emulateMedia({ reducedMotion: "reduce" });
     await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
     await page.getByRole("button", { name: "Working sessions: 1" }).click();
-    await page.getByRole("menuitem", { name: /^Chat 2\b/ }).click();
     const slot = page.locator(".working-tab-slot");
     await slot.getByRole("tab", { selected: true }).getByText("Chat 2").waitFor();
     const before = (await slot.boundingBox())!.width;
@@ -727,7 +752,6 @@ void test(
     const trigger = page.getByRole("button", { name: "Working sessions" });
     const menu = page.getByRole("menu", { name: "Working sessions" });
     await trigger.click();
-    await menu.getByRole("menuitem", { name: /^Chat 2\b/ }).press("Enter");
     await assertSelection(page, working);
     const slot = page.locator(".working-tab-slot");
     await slot.getByRole("tab", { selected: true }).waitFor();
@@ -786,7 +810,7 @@ void test(
     await tab(page, direct).waitFor({ state: "detached" });
     await page.locator(`.is-pinned #tab-${pinned}`).waitFor();
     const trigger = page.getByRole("button", { name: "Working sessions" });
-    await trigger.click();
+    await trigger.press("ArrowDown");
     const menu = page.getByRole("menu", { name: "Working sessions" });
     await menu.getByRole("menuitem", { name: /^Chat 2\b/ }).waitFor();
     assert.equal(await menu.getByRole("menuitem", { name: /^Chat 3\b/ }).count(), 0);

@@ -16,6 +16,7 @@ import { WorkspacePersistence } from "./WorkspacePersistence.ts";
 import { emptyWorkspaceCommandState, WorkspaceCommands } from "./WorkspaceCommands.ts";
 import type { WorkspaceCommandState } from "./WorkspaceCommands.ts";
 import { ChatTabs } from "./tabs/ChatTabs.tsx";
+import { savedTabMoveAnchor } from "./tabs/TabOrder.ts";
 import { WorkspaceChatPane } from "./WorkspaceChatPane.tsx";
 import {
   SubagentNavigationContext,
@@ -426,7 +427,11 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           onClose={closeTab}
           onSnooze={(id, until) => snoozed.change(id, { until })}
           canArrange={connected && tabView?.canArrange === true}
-          onReorder={(sessionId, beforeId) => tabSync.arrange({ sessionId, beforeId })}
+          onReorder={(sessionId, anchor) => {
+            if (!layout) return false;
+            const beforeId = savedTabMoveAnchor(layout.tabs, anchor);
+            return beforeId !== undefined && tabSync.arrange({ sessionId, beforeId });
+          }}
           onTogglePin={(sessionId) =>
             tabSync.arrange({ sessionId, pinned: !pinnedTabs.has(sessionId) })
           }

@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
-import { tabDragIndex, tabDragOffset } from "./TabOrder.ts";
+import { tabDragIndex, tabDragOffset, type TabGroup } from "./TabOrder.ts";
 
 // Keep layout fixed during a gesture; transforms use a single content-space snapshot.
 export function useTabDrag(
-  order: readonly { id: string; pinned: boolean }[],
+  order: readonly { id: string; group: TabGroup }[],
   onDrop: (id: string, beforeId: string | null) => void,
   enabled: boolean,
 ) {
@@ -31,7 +31,7 @@ export function useTabDrag(
       snapshot.current.every(
         (tab, index) =>
           tab.id === latest.current.order[index]?.id &&
-          tab.pinned === latest.current.order[index]?.pinned,
+          tab.group === latest.current.order[index]?.group,
       )
     );
   }
@@ -53,10 +53,10 @@ export function useTabDrag(
     snapshot.current = order;
     const from = positions.findIndex((tab) => tab.id === id);
     if (from < 0) return;
-    const boundary = order.findIndex((tab) => !tab.pinned);
-    const pinned = order[from]!.pinned;
-    const first = !pinned && boundary > 0 ? boundary : 0;
-    const last = pinned && boundary > 0 ? boundary - 1 : positions.length - 1;
+    const group = order[from]!.group;
+    const first = order.findIndex((tab) => tab.group === group);
+    const last = order.findLastIndex((tab) => tab.group === group);
+    if (first === last) return;
     const initialBounds = element.getBoundingClientRect();
     // Transforms must not expand the scroll range or scroll past the dragged tab's group.
     const minScroll = first === 0 ? 0 : Math.max(0, positions[first]!.left - initialBounds.left);

@@ -1,3 +1,21 @@
+export type TabGroup = "pinned" | "waiting" | "regular";
+
+export function tabGroup(pinned: boolean, waiting: boolean): TabGroup {
+  return pinned ? "pinned" : waiting ? "waiting" : "regular";
+}
+
+export type TabMoveAnchor = { beforeId: string } | { afterId: string };
+
+// Translate a drop at the end of a visible group using its saved neighbor, not the next group.
+export function savedTabMoveAnchor(
+  order: readonly string[],
+  anchor: TabMoveAnchor,
+): string | null | undefined {
+  if ("beforeId" in anchor) return anchor.beforeId;
+  const index = order.indexOf(anchor.afterId);
+  return index < 0 ? undefined : (order[index + 1] ?? null);
+}
+
 export interface TabPosition {
   id: string;
   left: number;

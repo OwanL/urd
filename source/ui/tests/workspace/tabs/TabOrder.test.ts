@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { moveTab, tabDragIndex, tabDragOffset } from "../../../workspace/tabs/TabOrder.ts";
+import {
+  moveTab,
+  savedTabMoveAnchor,
+  tabDragIndex,
+  tabDragOffset,
+} from "../../../workspace/tabs/TabOrder.ts";
 
 const tabs = Object.freeze([
   Object.freeze({ id: "a", title: "First", draft: "Keep me" }),
@@ -33,6 +38,14 @@ void test("unchanged, missing and self-target moves preserve the original order"
   assert.equal(moveTab([], "a", null).length, 0);
   const single = [tabs[0]!];
   assert.equal(moveTab(single, "a", null), single);
+});
+
+void test("placing a tab after a visible peer uses the peer's saved successor", () => {
+  const order = ["first", "waiting", "hidden", "last"];
+  assert.equal(savedTabMoveAnchor(order, { beforeId: "waiting" }), "waiting");
+  assert.equal(savedTabMoveAnchor(order, { afterId: "waiting" }), "hidden");
+  assert.equal(savedTabMoveAnchor(order, { afterId: "last" }), null);
+  assert.equal(savedTabMoveAnchor(order, { afterId: "missing" }), undefined);
 });
 
 const positions = Object.freeze([

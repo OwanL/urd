@@ -13,7 +13,7 @@ import { isBusySessionStatus, type PendingQuestionStatus } from "../SessionActiv
 import { PinnedTabAvatar } from "./PinnedTabAvatar.tsx";
 import { SubagentMenu, useSubagentMenu } from "./SubagentMenu.tsx";
 import { TabContextMenu } from "./TabContextMenu.tsx";
-import { moveTab } from "./TabOrder.ts";
+import { moveTab, tabGroup, type TabMoveAnchor } from "./TabOrder.ts";
 import { useTabDrag } from "./useTabDrag.ts";
 import { useWorkingTabMotion } from "./useWorkingTabMotion.ts";
 import { WorkingSessionsMenu, type WorkingSessionsMode } from "./WorkingSessionsMenu.tsx";
@@ -46,7 +46,7 @@ export interface ChatTabsProps {
   onTogglePin(id: string): boolean;
   onClose(id: string): Promise<void>;
   onSnooze(id: string, until: string): Promise<string | null>;
-  onReorder(id: string, beforeId: string | null): boolean;
+  onReorder(id: string, anchor: TabMoveAnchor): boolean;
   modelOptions?: readonly Pick<ModelOption, "modelId" | "modelLabel">[];
   loadSubagents?(rootId: string, signal: AbortSignal): Promise<readonly LiveSubagent[]>;
   onOpenSubagent?(rootId: string, path: readonly SubagentLink[]): void;
@@ -78,6 +78,7 @@ function updateTabStripEdges(strip: HTMLDivElement) {
 }
 
 const noWorkingTabs: readonly { id: string; title: string; status?: string | undefined }[] = [];
+const arrangementGroup = (tab: ChatTab) => tabGroup(tab.pinned, !!tab.questionStatus);
 
 export function ChatTabs({
   tabs,
@@ -140,7 +141,7 @@ export function ChatTabs({
     anchor: RefObject<HTMLElement | null>;
   } | null>(null);
   const drag = useTabDrag(
-    stripTabs,
+    stripTabs.map((tab) => ({ id: tab.id, group: arrangementGroup(tab) })),
     (id, beforeId) => {
       reorder(id, beforeId);
       focusTab(id);
@@ -275,9 +276,20 @@ export function ChatTabs({
 
   function reorder(id: string, beforeId: string | null) {
     const next = moveTab(stripTabs, id, beforeId);
-    if (next === stripTabs || !onReorder(id, beforeId)) return;
+    if (next === stripTabs) return;
     const index = next.findIndex((tab) => tab.id === id);
-    setAnnouncement(`${next[index]!.title}, position ${index + 1} of ${next.length}`);
+    const moved = next[index]!;
+    const group = arrangementGroup(moved);
+    const following = next[index + 1];
+    const preceding = next[index - 1];
+    const anchor =
+      following && arrangementGroup(following) === group
+        ? { beforeId: following.id }
+        : preceding && arrangementGroup(preceding) === group
+          ? { afterId: preceding.id }
+          : null;
+    if (anchor && onReorder(id, anchor))
+      setAnnouncement(`${moved.title}, position ${index + 1} of ${next.length}`);
   }
 
   function renderTab(tab: ChatTab, attached = false) {
@@ -510,7 +522,7 @@ export function ChatTabs({
         from >= 0 &&
         to >= 0 &&
         to < stripTabs.length &&
-        stripTabs[from]!.pinned === stripTabs[to]!.pinned
+        arrangementGroup(stripTabs[from]!) === arrangementGroup(stripTabs[to]!)
       ) {
         reorder(
           focused!,

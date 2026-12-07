@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import { ChatTabs } from "../../workspace/tabs/ChatTabs.tsx";
-import { moveTab } from "../../workspace/tabs/TabOrder.ts";
+import { moveTab, savedTabMoveAnchor } from "../../workspace/tabs/TabOrder.ts";
 import "../../base.css";
 
 const initialTabs = Array.from({ length: 10 }, (_, index) => ({
@@ -33,7 +33,12 @@ function Fixture() {
           onTogglePin={() => false}
           onClose={async () => {}}
           onSnooze={async () => null}
-          onReorder={(id, beforeId) => {
+          onReorder={(id, anchor) => {
+            const beforeId = savedTabMoveAnchor(
+              tabs.map(({ id }) => id),
+              anchor,
+            );
+            if (beforeId === undefined) return false;
             setTabs((current) => [...moveTab(current, id, beforeId)]);
             setReorders((current) => current + 1);
             return true;

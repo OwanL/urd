@@ -248,11 +248,12 @@ to the headline.
 Unselected, unpinned chats that are running, waiting for tools or compacting move out of the tab
 strip. The far-left **Working sessions** badge counts the off-strip chats and the selected working
 chat joined to the button, independently of metrics. Briefly hover the icon to open the menu without
-moving focus. It stays open while the pointer moves into it; click, tap or keyboard activation
-also opens it. The selected working chat joins the Working sessions button once its transcript
-is shown, regardless of how it was opened. A queued Send alone does not move a tab. When work
-finishes, the selected tab returns immediately to its saved strip position without switching
-chats. Pinned chats and chats waiting for an answer stay in the strip. Switching to another
+moving focus. It stays open while the pointer moves into it. When it lists exactly one chat,
+click, tap or keyboard activation opens that chat directly; Arrow Down opens the menu. Otherwise,
+activation opens the menu. The selected working chat joins the Working sessions button once its
+transcript is shown, regardless of how it was opened. A queued Send alone does not move a tab.
+When work finishes, the selected tab returns immediately to its saved strip position without
+switching chats. Pinned chats and chats waiting for an answer stay in the strip. Switching to another
 working chat reuses the joined slot. It grows with the title and leaves room for regular tabs;
 a tooltip reveals truncated titles. Tabs animate into and out of the strip, respecting reduced
 motion. The menu button stays available while a tab is joined, even when no other chats are working.
@@ -262,8 +263,10 @@ The cost is not a billing total. Uncertain values have a dotted underline;
 the accessible label explains why.
 Opening the menu does not fetch snapshots or usage reports. A single local clock updates live time
 only while its rows are visible.
-Chats with an unanswered question, a finished run or unconfirmed activity return to the strip
-without switching chats or moving focus out of the composer.
+Chats with an unanswered question lead the unpinned strip, in saved order, until the question
+clears. Pins and the joined working slot keep their places. Drag and keyboard reordering stay
+within each group while questions are pending. A question, a finished run or unconfirmed activity
+can bring a chat back to the strip without switching chats or moving focus out of the composer.
 
 The Chromium workspace fixture checks first render with three busy rows and rejects any dropdown
 snapshot or usage requests. In a controlled loopback comparison, the former menu issued six

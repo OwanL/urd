@@ -41,6 +41,7 @@ export const TranscriptTail = memo(function TranscriptTail({
         return (
           <ToolCallMotion
             key={draft.entryId}
+            draftEntryId={draft.entryId}
             motion={false}
             enter={false}
             preview={draft.state === "drafting" ? presentation.preview : null}
@@ -52,7 +53,8 @@ export const TranscriptTail = memo(function TranscriptTail({
                   <h3 class="subagent-heading">{subagentHeading}</h3>
                 )}
                 <div class="subagent-title">
-                  <span>Subagent call · {draft.state === "drafting" ? "Drafting" : "Drafted"}</span>
+                  <span data-streaming-field="title">Subagent call</span>
+                  {draft.state === "drafting" ? " · Drafting" : " · Drafted"}
                 </div>
               </div>
             ) : (

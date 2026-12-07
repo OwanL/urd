@@ -5,12 +5,14 @@ import type { DraftPreview } from "./ToolDraftPresentation.ts";
 
 export function ToolCallMotion({
   children,
+  draftEntryId,
   motion,
   enter,
   preview = null,
   continueBatch = false,
 }: {
   children: ComponentChildren;
+  draftEntryId: string;
   motion: boolean;
   enter: boolean;
   preview?: DraftPreview | null;
@@ -73,7 +75,7 @@ export function ToolCallMotion({
   }, [hasPanel, open]);
 
   return (
-    <div class="tool-call-motion" data-tool-motion={motion}>
+    <div class="tool-call-motion" data-tool-motion={motion} data-streaming-draft={draftEntryId}>
       <div
         class="tool-call-reveal"
         data-entering={motion && entering}
@@ -92,7 +94,11 @@ export function ToolCallMotion({
           data-continue-batch={continueBatch}
           aria-hidden={!open}
         >
-          <div ref={content} class="tool-row-draft-preview-content">
+          <div
+            ref={content}
+            class="tool-row-draft-preview-content"
+            data-streaming-field={open ? "preview" : undefined}
+          >
             {displayed.style === "edit"
               ? displayed.parts.map(({ kind, text }, index) => (
                   <span key={index} class={`tool-row-draft-${kind}`}>

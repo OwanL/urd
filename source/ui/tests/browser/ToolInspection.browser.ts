@@ -58,6 +58,17 @@ void test("tool inspection requests full text only on demand, retries, and abort
   await showMore.waitFor();
   assert.equal(requests.length, 0);
   assert.equal(await page.locator(".tool-inspection-tokens").count(), 1);
+  const initialOutput = page.locator(".tool-inspection-section pre").last();
+  assert.equal(await initialOutput.textContent(), "Output prefix");
+  assert.equal(
+    await initialOutput.evaluate((pre) =>
+      [...CSS.highlights.values()].some((highlight) =>
+        [...highlight].some((range) => pre.contains(range.startContainer)),
+      ),
+    ),
+    false,
+    "opening historical output must not animate",
+  );
 
   await showMore.press("Enter");
   await page.getByText("Could not load full tool call.").waitFor();
@@ -244,7 +255,19 @@ void test(
     const card = page.getByRole("dialog", { name: "Tool call details" });
     await card.getByText("Running…").waitFor();
     const initialCard = (await card.elementHandle())!;
-    await card.locator("pre").last().filter({ hasText: output }).waitFor();
+    const result = card.locator("pre").last();
+    assert.equal(await result.textContent(), "Running…");
+    await page.waitForFunction((expected) => {
+      const pre = document.querySelector(
+        ".tool-inspection-popover .tool-inspection-section:last-of-type pre",
+      );
+      if (!pre?.textContent?.includes(expected)) return false;
+      return [...CSS.highlights.values()].some((highlight) =>
+        [...highlight].some((range) => pre.contains(range.startContainer)),
+      );
+    }, output);
+    assert.equal((await result.textContent())?.trim(), output, "reveal must not change DOM text");
+    assert.ok(await result.isVisible());
     assert.equal(
       await initialCard.evaluate(
         (card) => card.matches(":popover-open") && card.contains(document.activeElement),

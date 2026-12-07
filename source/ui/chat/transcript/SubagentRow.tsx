@@ -101,12 +101,12 @@ export function SubagentRow({
               navigate({ id: details?.id ?? child!.sessionId, parentId: sessionId, title })
             }
           >
-            <span>{title}</span>
+            <span data-streaming-field="title">{title}</span>
             <Icon name="chevron" />
           </button>
         ) : (
           <span class="subagent-title" title={title}>
-            <span>{title}</span>
+            <span data-streaming-field="title">{title}</span>
           </span>
         )}
         <span class="subagent-model" title={model ?? "Model unavailable"}>

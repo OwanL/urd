@@ -261,6 +261,7 @@ export function ToolRow({
               titleNode.current ? interactions.isOpen(titleNode.current, "menu") : false
             }
             data-tool-title=""
+            data-streaming-field="title"
             data-tool-path={path}
             onClick={(event) => interactions.openFileMenu(event.currentTarget, path)}
             onContextMenu={(event) => {
@@ -276,12 +277,12 @@ export function ToolRow({
             {title}
           </button>
         ) : (
-          <span class={titleClass} data-tool-title="">
+          <span class={titleClass} data-tool-title="" data-streaming-field="title">
             {title}
           </span>
         )}
         {detail !== null && (
-          <span class={`tool-row-detail${mono}`} title={detail}>
+          <span class={`tool-row-detail${mono}`} title={detail} data-streaming-field="detail">
             {detail}
           </span>
         )}

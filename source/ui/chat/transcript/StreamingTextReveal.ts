@@ -1,24 +1,31 @@
 import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 import { StreamingTextPace, streamingFadeWidth } from "./StreamingTextPace.ts";
+import { appendedGraphemes, readStreamingText, type Grapheme } from "./StreamingTextReader.ts";
 import "./streaming-text.css";
 
 const levels = 8;
-const tailCodeUnits = 512;
+// A live batch can have 16 draft rows with three text fields each.
+const maximumTracks = 64;
 const highlightName = (level: number) => `urd-streaming-${level}`;
 
-interface Grapheme {
-  readonly node: Text;
-  readonly start: number;
-  readonly end: number;
-  readonly sourceEnd: number;
-  readonly text: string;
+export interface StreamingTextTarget {
+  readonly key: string;
+  readonly element: HTMLElement;
+  readonly kind: "prose" | "plain";
+  readonly animateNew?: boolean;
+}
+
+interface Track {
+  kind: StreamingTextTarget["kind"];
+  graphemes: readonly Grapheme[];
+  pace: StreamingTextPace;
 }
 
 interface PaintRun {
-  readonly node: Text;
-  readonly start: number;
+  node: Text;
+  start: number;
   end: number;
-  readonly level: number;
+  level: number;
 }
 
 export function supportsStreamingReveal(): boolean {
@@ -30,56 +37,59 @@ export function supportsStreamingReveal(): boolean {
   );
 }
 
-// Only paint exact prose in the last block. Structures such as code, links, images and
-// tables arrive as rendered; a Markdown rewrite never asks a reader to reread old text.
 export class StreamingTextReveal {
-  private readonly segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  private readonly encoder = new TextEncoder();
-  private pace = new StreamingTextPace();
+  private readonly tracks = new Map<string, Track>();
   private ranges: ReadonlyMap<number, readonly StaticRange[]> = new Map();
-  private graphemes: readonly Grapheme[] = [];
   private root: HTMLElement | null = null;
-  private entryId: string | null = null;
   private frame: number | null = null;
+  private listening = false;
 
-  update(root: HTMLElement, entryId: string | null, blockId: string | null) {
-    const wasVisible = this.root !== null;
-    this.root = root;
-    const points = blockId ? this.readProse(root, blockId) : [];
-    const previous = this.graphemes;
-    const sameEntry = entryId === this.entryId;
-    this.graphemes = points;
-    this.entryId = entryId;
-    if (!wasVisible || !sameEntry || !previous.length) {
+  update(root: HTMLElement, targets: readonly StreamingTextTarget[], animate = true) {
+    if (this.root !== root) {
       this.finish();
-      this.pace = new StreamingTextPace();
+      this.root = root;
     }
-    if (!wasVisible || points.length === 0 || this.bypass()) {
+    const bypass = !animate || this.bypass();
+    const seen = new Set<string>();
+    // The caller puts the most recent or important text last.
+    for (const target of targets.slice(-maximumTracks)) {
+      if (seen.has(target.key)) continue;
+      seen.add(target.key);
+      const graphemes = readStreamingText(target.element, target.kind);
+      let track = this.tracks.get(target.key);
+      if (!track || track.kind !== target.kind) {
+        track = { kind: target.kind, graphemes, pace: new StreamingTextPace() };
+        this.tracks.set(target.key, track);
+        if (!bypass && target.animateNew && graphemes.length)
+          track.pace.append(graphemes.length, performance.now());
+        continue;
+      }
+      const added = appendedGraphemes(track.graphemes, graphemes);
+      track.graphemes = graphemes;
+      if (bypass || added === null) track.pace = new StreamingTextPace();
+      else if (added) track.pace.append(added, performance.now());
+    }
+    for (const key of this.tracks.keys()) if (!seen.has(key)) this.tracks.delete(key);
+    if (bypass) {
       this.finish();
       return;
     }
-    const added = appendedGraphemes(sameEntry ? previous : [], points);
-    if (added === null) {
-      this.finish();
-      return;
-    }
-    if (added) this.pace.append(added, performance.now());
     this.paint();
-    if (this.pace.pending && this.frame === null) this.frame = requestAnimationFrame(this.advance);
+    this.schedule();
   }
 
   reset() {
     this.finish();
     this.root = null;
-    this.entryId = null;
-    this.graphemes = [];
+    this.tracks.clear();
   }
 
   finish = () => {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.frame = null;
-    this.pace.finish();
+    for (const track of this.tracks.values()) track.pace = new StreamingTextPace();
     this.clearRanges();
+    this.stopListening();
   };
 
   private advance = (now: number) => {
@@ -88,14 +98,62 @@ export class StreamingTextReveal {
       this.finish();
       return;
     }
-    this.pace.advance(now);
+    for (const { pace } of this.tracks.values()) if (pace.pending) pace.advance(now);
     this.paint();
-    if (this.pace.pending) this.frame = requestAnimationFrame(this.advance);
+    this.schedule();
+  };
+
+  private schedule() {
+    for (const { pace } of this.tracks.values()) {
+      if (!pace.pending) continue;
+      this.startListening();
+      if (this.frame === null) this.frame = requestAnimationFrame(this.advance);
+      return;
+    }
+    this.stopListening();
+  }
+
+  private startListening() {
+    if (this.listening || !this.root) return;
+    this.listening = true;
+    this.root.addEventListener("pointerdown", this.finish, true);
+    const doc = this.root.ownerDocument;
+    doc.addEventListener("keydown", this.onKeyDown, true);
+    doc.addEventListener("visibilitychange", this.onVisibilityChange);
+    doc.addEventListener("selectionchange", this.onSelectionChange);
+  }
+
+  private stopListening() {
+    if (!this.listening || !this.root) return;
+    this.listening = false;
+    this.root.removeEventListener("pointerdown", this.finish, true);
+    const doc = this.root.ownerDocument;
+    doc.removeEventListener("keydown", this.onKeyDown, true);
+    doc.removeEventListener("visibilitychange", this.onVisibilityChange);
+    doc.removeEventListener("selectionchange", this.onSelectionChange);
+  }
+
+  private onKeyDown = (event: KeyboardEvent) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") this.finish();
+  };
+
+  private onVisibilityChange = () => {
+    if (this.root?.ownerDocument.hidden) this.finish();
+  };
+
+  private onSelectionChange = () => {
+    if (this.bypass()) this.finish();
   };
 
   private bypass(): boolean {
     const root = this.root;
-    if (!root?.isConnected || prefersReducedMotion() || document.hidden) return true;
+    if (
+      !root?.isConnected ||
+      prefersReducedMotion() ||
+      root.ownerDocument.hidden ||
+      root.ownerDocument.defaultView?.matchMedia("(forced-colors: active)").matches
+    )
+      return true;
     const selection = root.ownerDocument.getSelection();
     return Boolean(
       selection &&
@@ -105,51 +163,11 @@ export class StreamingTextReveal {
     );
   }
 
-  private readProse(root: HTMLElement, blockId: string): Grapheme[] {
-    const pieces = root
-      .querySelector(`[data-transcript-block="${CSS.escape(blockId)}"] .message-assistant`)
-      ?.querySelectorAll<HTMLElement>("[data-text-kind]");
-    if (!pieces) return [];
-    const tail: Grapheme[] = [];
-    let budget = tailCodeUnits;
-    for (let index = pieces.length - 1; index >= 0 && budget > 0; index--) {
-      const piece = pieces[index]!;
-      if (piece.dataset.textKind === "hardBreak") continue;
-      const node = piece.firstChild;
-      if (
-        !(node instanceof Text) ||
-        piece.dataset.transcriptSourceMapping !== "exact" ||
-        !piece.closest("p") ||
-        piece.closest("a, code, table, [data-kind=image]")
-      )
-        break;
-      const offset = Math.max(0, node.length - budget);
-      const text = node.data.slice(offset);
-      budget -= text.length;
-      let sourceEnd = Number(piece.dataset.transcriptSourceEnd) - this.encoder.encode(text).length;
-      const run: Grapheme[] = [];
-      for (const { index: start, segment } of this.segmenter.segment(text)) {
-        sourceEnd += this.encoder.encode(segment).length;
-        // The storage bound may cut through the first grapheme; leave that one alone.
-        if (offset > 0 && start === 0) continue;
-        run.push({
-          node,
-          start: offset + start,
-          end: offset + start + segment.length,
-          sourceEnd,
-          text: segment,
-        });
-      }
-      for (let position = run.length - 1; position >= 0; position--) tail.push(run[position]!);
-    }
-    return tail.reverse();
-  }
-
   private paint() {
     const next = new Map<number, StaticRange[]>();
-    if (this.pace.pending) {
-      const { graphemes } = this;
-      const remaining = this.pace.remaining;
+    for (const { graphemes, pace } of this.tracks.values()) {
+      if (!pace.pending) continue;
+      const remaining = pace.remaining;
       let run: PaintRun | undefined;
       const first = Math.max(0, Math.floor(graphemes.length - remaining - streamingFadeWidth));
       for (let index = first; index < graphemes.length; index++) {
@@ -202,20 +220,4 @@ function addRange(levels: Map<number, StaticRange[]>, { node, start, end, level 
     }),
   );
   levels.set(level, list);
-}
-
-function appendedGraphemes(
-  previous: readonly Grapheme[],
-  next: readonly Grapheme[],
-): number | null {
-  const last = previous.at(-1);
-  if (!last) return next.length;
-  const overlap = next.findIndex(({ sourceEnd }) => sourceEnd === last.sourceEnd);
-  if (overlap < 0) return null;
-  for (let index = 0; index < Math.min(previous.length, overlap + 1); index++) {
-    const before = previous[previous.length - 1 - index]!;
-    const after = next[overlap - index]!;
-    if (before.sourceEnd !== after.sourceEnd || before.text !== after.text) return null;
-  }
-  return next.length - 1 - overlap;
 }

@@ -82,6 +82,7 @@ export interface TranscriptViewportProps {
   ) => void;
   onApplied: (window: TranscriptWindow) => void;
   appliedWindow?: TranscriptWindow | null | undefined;
+  streamingEpoch?: string | undefined;
   validateViewport: (window: TranscriptWindow) => boolean;
   onIncomplete: (window: TranscriptWindow, underfill?: TranscriptUnderfill) => void;
   emptyState?: ComponentChildren;
@@ -567,11 +568,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     interactive && followsLatest && !props.seekingLatest && committed && coversTail(committed)
       ? committed
       : null;
-  useStreamingReveal(
-    streamingSurface?.viewport,
-    scroll,
-    streamingSurface?.segment.items[streamingSurface.range.end - 1],
-  );
+  useStreamingReveal(streamingSurface, scroll, appliedWindow, props.streamingEpoch, drafts);
   const hasCandidate = staging !== null;
   const report = useCallback(
     (next: TranscriptPosition) => {

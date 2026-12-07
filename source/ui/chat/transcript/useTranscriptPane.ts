@@ -44,6 +44,7 @@ export function useTranscriptPane(
     view,
     incoming,
     appliedWindow,
+    streamingEpoch: view.current ? view.ready?.cursor.epoch : undefined,
     placement: view.staging?.placement,
     loadingAdjacent: view.loadingAdjacent,
     historyUnavailable: !!(view.error || view.projection),

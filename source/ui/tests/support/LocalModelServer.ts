@@ -9,6 +9,7 @@ export interface FixtureReply {
   // Empty with a toolCall: a tool-call reply streams no assistant text.
   text: string;
   toolCall?: { id: string; name: string; arguments: Record<string, unknown> };
+  streamToolArguments?: boolean;
   delayMs?: number;
   chunkSize?: number;
   usage?: { inputTokens: number; outputTokens: number };
@@ -67,6 +68,8 @@ export async function startLocalModelServer(onShutdown?: () => void) {
         typeof reply.text !== "string" ||
         reply.text.length > 128_000 ||
         !isValidToolCall(reply.toolCall) ||
+        (reply.streamToolArguments !== undefined &&
+          typeof reply.streamToolArguments !== "boolean") ||
         (reply.delayMs !== undefined &&
           (!Number.isInteger(reply.delayMs) || reply.delayMs < 0 || reply.delayMs > 1_000)) ||
         (reply.chunkSize !== undefined &&
@@ -94,6 +97,8 @@ export async function startLocalModelServer(onShutdown?: () => void) {
     const chunkSize = reply.chunkSize ?? 80;
     const id = `chatcmpl-${randomUUID()}`;
     let offset = 0;
+    let argumentOffset = 0;
+    const argumentPoints = [...JSON.stringify(reply.toolCall?.arguments ?? {})];
     let finished = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
@@ -137,21 +142,25 @@ export async function startLocalModelServer(onShutdown?: () => void) {
         }
         while (offset < points.length) emitText();
       }
-      // OpenAI-style streamed function call: one delta carrying the complete arguments.
-      if (reply.toolCall) {
+      while (reply.toolCall && argumentOffset < argumentPoints.length) {
+        const first = argumentOffset === 0;
+        const size = reply.streamToolArguments ? chunkSize : argumentPoints.length;
+        const args = argumentPoints.slice(argumentOffset, argumentOffset + size).join("");
+        argumentOffset += size;
         frame({
           tool_calls: [
             {
               index: 0,
-              id: reply.toolCall.id,
-              type: "function",
-              function: {
-                name: reply.toolCall.name,
-                arguments: JSON.stringify(reply.toolCall.arguments),
-              },
+              ...(first && { id: reply.toolCall.id, type: "function" }),
+              function: { ...(first && { name: reply.toolCall.name }), arguments: args },
             },
           ],
         });
+        if (reply.streamToolArguments && reply.delayMs) {
+          timer = setTimeout(emit, reply.delayMs);
+          timers.add(timer);
+          return;
+        }
       }
       frame({}, reply.toolCall ? "tool_calls" : "stop");
       if (reply.usage) {

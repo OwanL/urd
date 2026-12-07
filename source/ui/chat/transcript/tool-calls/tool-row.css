@@ -82,10 +82,11 @@
 }
 
 .tool-row-detail {
+  --streaming-text-color: var(--text-faint, #6e6e6e);
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  color: var(--text-faint, #6e6e6e);
+  color: var(--streaming-text-color);
   text-overflow: ellipsis;
 }
 
@@ -145,6 +146,7 @@
 
 .tool-row-draft-preview {
   --draft-preview-limit: 148px;
+  --streaming-text-color: var(--text-secondary);
   height: 0;
   margin-left: 26px;
   padding-left: 10px;
@@ -292,7 +294,8 @@
 }
 
 .tool-row-draft-added {
-  color: #c3d6bf;
+  --streaming-text-color: #c3d6bf;
+  color: var(--streaming-text-color);
 }
 
 .tool-row-draft-removed {

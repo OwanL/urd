@@ -514,7 +514,7 @@ when the indicators overflow. When the server permits it, a request made during 
 execution and cleanup finish. Queued and running states come from the session snapshot; an
 acknowledged queue does not block steering. Hover or focus the queued indicator to reveal **Cancel**.
 After compaction starts, use **Stop** instead. During manual compaction, choose the next run’s model
-and reasoning, then press Enter or click **Queue**. The first queued prompt locks that selection;
+and reasoning, then press Enter. The first queued prompt locks that selection;
 later prompts use it and can be removed individually. Compaction keeps its original selection.
 A failed or skipped compaction leaves the queue to run with the last usable context. Automatic
 compaction keeps the current run’s selection and uses ordinary Enter steering.

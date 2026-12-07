@@ -238,21 +238,6 @@ export function Composer({
         }
         actions={
           <>
-            {queueDraft && actionState !== "idle" && (hasImages || Boolean(text.trim())) && (
-              <button
-                class="composer-queue"
-                type="button"
-                aria-label="Queue message"
-                aria-disabled={!canSubmit}
-                onClick={() => {
-                  if (!canSubmit) return;
-                  focusInput();
-                  submit();
-                }}
-              >
-                Queue
-              </button>
-            )}
             <ComposerAction
               state={actionState}
               action={action}

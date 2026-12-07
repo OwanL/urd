@@ -262,26 +262,10 @@
 .composer-overflow-popover .composer-accounting .usage-control {
   font-size: 12px;
 }
-.composer-queue {
-  min-height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-5);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-}
-.composer-queue:is(:hover, :focus-visible) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
 .composer-activity-trigger {
   display: none;
 }
 @media (any-pointer: coarse) {
-  .composer-queue {
-    min-height: 38px;
-  }
   .composer-activity-trigger {
     display: inline-flex;
     align-items: center;

@@ -72,23 +72,30 @@ export const BlockContent = memo(function BlockContent({
       first: true,
       workingMs: row.fold.workingMs,
     };
-    return onToggleFold ? (
-      <WorkDisclosure
-        work={work}
-        open={openWork?.has(entry.executionId) ?? false}
-        placeholder={workPinned}
-        onToggle={(_, trigger) => {
-          const root = viewport.root;
-          if (!root) return;
-          const blockTop = trigger.closest("[data-transcript-block]")?.getBoundingClientRect().top;
-          onToggleFold(
-            entry,
-            (blockTop ?? trigger.getBoundingClientRect().top) - root.getBoundingClientRect().top,
-          );
-        }}
-      />
-    ) : (
-      <div class="transcript-work-summary">{workDisclosureLabel(row.fold.workingMs)}</div>
+    return (
+      <div class="transcript-block-content" data-live-height-content>
+        {onToggleFold ? (
+          <WorkDisclosure
+            work={work}
+            open={openWork?.has(entry.executionId) ?? false}
+            placeholder={workPinned}
+            onToggle={(_, trigger) => {
+              const root = viewport.root;
+              if (!root) return;
+              const blockTop = trigger
+                .closest("[data-transcript-block]")
+                ?.getBoundingClientRect().top;
+              onToggleFold(
+                entry,
+                (blockTop ?? trigger.getBoundingClientRect().top) -
+                  root.getBoundingClientRect().top,
+              );
+            }}
+          />
+        ) : (
+          <div class="transcript-work-summary">{workDisclosureLabel(row.fold.workingMs)}</div>
+        )}
+      </div>
     );
   }
   let content;
@@ -170,7 +177,7 @@ export const BlockContent = memo(function BlockContent({
     );
   }
   return (
-    <div class="transcript-block-content">
+    <div class="transcript-block-content" data-live-height-content>
       {first && status?.before}
       {content}
       {last && status?.after}

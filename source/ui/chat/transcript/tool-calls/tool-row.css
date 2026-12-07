@@ -145,28 +145,23 @@
 }
 
 .tool-row-draft-preview {
-  --draft-preview-limit: 148px;
   --streaming-text-color: var(--text-secondary);
-  height: 0;
+  max-height: 148px;
   margin-left: 26px;
   padding-left: 10px;
   overflow: hidden;
   overflow-anchor: none;
   color: var(--text-secondary);
   border-left: 1px solid var(--border, #2c2c2c);
-  opacity: 0;
 }
 
 .tool-row-draft-preview[data-overflow="true"] {
   mask-image: linear-gradient(to bottom, transparent, black 18px);
 }
 
-.tool-row-draft-preview[data-open="true"] {
-  height: min(var(--draft-preview-size, 0px), var(--draft-preview-limit));
-  opacity: 1;
-}
-
-.tool-call-motion:has(> .tool-row-draft-preview[data-continue-batch="true"])::before {
+.tool-call-motion:has(
+    > [data-live-height-content] > .tool-row-draft-preview[data-continue-batch="true"]
+  )::before {
   position: absolute;
   inset: 26px auto 0 1px;
   width: 1px;
@@ -209,33 +204,6 @@
   .tool-row-status.is-transitioning .tool-row-status-current {
     animation: tool-status-in 100ms ease-out;
   }
-
-  .tool-call-reveal[data-entering="true"] {
-    display: grid;
-    overflow: clip;
-    animation: tool-call-entry 180ms ease-out;
-  }
-
-  .tool-call-reveal[data-entering="true"] > .tool-call-header {
-    min-height: 0;
-  }
-
-  .tool-call-motion[data-tool-motion="true"] > .tool-row-draft-preview[data-open="false"] {
-    transition:
-      height 200ms ease-in-out,
-      opacity 200ms ease-in-out;
-  }
-
-  .tool-call-motion[data-tool-motion="true"] > .tool-row-draft-preview[data-open="true"] {
-    transition:
-      height 140ms ease-out,
-      opacity 180ms ease-out;
-
-    @starting-style {
-      height: 0;
-      opacity: 0;
-    }
-  }
 }
 
 @keyframes tool-rail-draw {
@@ -265,20 +233,6 @@
   }
 }
 
-@keyframes tool-call-entry {
-  from {
-    grid-template-rows: 0fr;
-    opacity: 0;
-    transform: translateY(4px);
-  }
-
-  to {
-    grid-template-rows: 1fr;
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 .tool-row-draft-preview-content {
   padding-bottom: 4px;
   font:
@@ -302,7 +256,7 @@
   color: var(--text-secondary);
 }
 
-.tool-row-draft-preview[data-open="true"] .tool-row-draft-preview-content::after {
+.tool-row-draft-preview-content::after {
   display: inline-block;
   width: 1px;
   height: 1em;

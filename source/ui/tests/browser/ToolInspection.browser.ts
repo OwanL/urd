@@ -238,7 +238,7 @@ void test(
       session,
     );
     await page.getByRole("region", { name: "Conversation" }).waitFor();
-    const output = "Terminal inspection fixture result";
+    const output = ["Terminal inspection fixture result", "Second line", "Third line"].join("\n");
     const callId = "inspection-lifecycle";
     host.model.enqueue({
       text: "",
@@ -257,15 +257,21 @@ void test(
     const initialCard = (await card.elementHandle())!;
     const result = card.locator("pre").last();
     assert.equal(await result.textContent(), "Running…");
-    await page.waitForFunction((expected) => {
-      const pre = document.querySelector(
-        ".tool-inspection-popover .tool-inspection-section:last-of-type pre",
-      );
-      if (!pre?.textContent?.includes(expected)) return false;
-      return [...CSS.highlights.values()].some((highlight) =>
-        [...highlight].some((range) => pre.contains(range.startContainer)),
-      );
-    }, output);
+    const initialHeight = await result.evaluate((node) => node.getBoundingClientRect().height);
+    await page.waitForFunction(
+      ({ output, initialHeight }) => {
+        const row = document.querySelector(".tool-inspection-popover [data-live-height-output]");
+        const pre = row?.firstElementChild;
+        if (!row || !pre?.textContent?.includes(output)) return false;
+        const height = row.getBoundingClientRect().height;
+        if (height <= initialHeight + 1 || height >= pre.getBoundingClientRect().height - 1)
+          return false;
+        return [...CSS.highlights.values()].some((highlight) =>
+          [...highlight].some((range) => pre.contains(range.startContainer)),
+        );
+      },
+      { output, initialHeight },
+    );
     assert.equal((await result.textContent())?.trim(), output, "reveal must not change DOM text");
     assert.ok(await result.isVisible());
     assert.equal(

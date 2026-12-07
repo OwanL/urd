@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "preact/hooks";
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
 import type { TranscriptWindow } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { LiveTranscriptHeight, type LiveHeightTarget } from "./LiveTranscriptHeight.ts";
 import {
   StreamingTextReveal,
   supportsStreamingReveal,
@@ -19,6 +20,7 @@ interface RevealSurface {
 
 interface LiveTail {
   readonly epoch: string;
+  readonly window: TranscriptWindow;
   readonly lastOrder: number;
   readonly drafts: ReadonlySet<string>;
 }
@@ -27,29 +29,55 @@ interface LiveTail {
 // disclosures do not need text scanning. A provider can issue up to 16 calls per request.
 const recentToolRows = 16;
 
-export function useStreamingReveal(
+export function useLiveTranscriptMotion(
   surface: RevealSurface | null,
   scrollport: HTMLElement | null,
   applied: TranscriptWindow | null | undefined,
   epoch: string | undefined,
   drafts: readonly ToolDraft[] | undefined,
+  editedEntry: string | undefined,
 ) {
   const reveal = useRef<StreamingTextReveal | null>(null);
+  const height = useRef<LiveTranscriptHeight | null>(null);
   const baseline = useRef<LiveTail | null>(null);
 
   useLayoutEffect(() => {
     const root = surface?.viewport.node;
     if (!surface || !root || !scrollport || !epoch) {
       reveal.current?.reset();
+      height.current?.reset();
       baseline.current = null;
       return;
     }
     const { window, items } = surface.segment;
     // A measured candidate may be visible for a commit before its ordered
-    // publication is applied. Read both the row and draft text only once applied.
-    if (window !== applied || !supportsStreamingReveal()) return;
-    const previous = baseline.current?.epoch === epoch ? baseline.current : null;
+    // publication is applied. Read the new rows and drafts only once applied.
+    if (window !== applied) {
+      height.current?.suspend();
+      return;
+    }
+    const prior = baseline.current;
+    const previous =
+      prior?.epoch === epoch &&
+      prior.window.state.historyRevision === window.state.historyRevision &&
+      prior.window.formatterVersion === window.formatterVersion &&
+      prior.window.openWork === window.openWork
+        ? prior
+        : null;
     const draftIds = new Set(drafts?.map(({ entryId }) => entryId));
+    baseline.current = {
+      epoch,
+      window,
+      lastOrder: Math.max(previous?.lastOrder ?? -1, window.rows.at(-1)?.entryOrder ?? -1),
+      drafts: draftIds,
+    };
+    // First paint, reconnect, and manual history changes seed the motion state.
+    (height.current ??= new LiveTranscriptHeight()).update(
+      scrollport,
+      heightTargets(root, items, previous, editedEntry),
+      previous !== null,
+    );
+    if (!supportsStreamingReveal()) return;
     const targets = toolTextTargets(root, items, previous);
     const tail = items.at(-1);
     const text = tail?.row.entry.text;
@@ -67,17 +95,64 @@ export function useStreamingReveal(
         });
       }
     }
-    baseline.current = {
-      epoch,
-      lastOrder: Math.max(previous?.lastOrder ?? -1, window.rows.at(-1)?.entryOrder ?? -1),
-      drafts: draftIds,
-    };
-    // A new epoch is a snapshot (initial view, reconnect or a new reading
-    // target), not a batch of new text. Seed it without replaying the rows.
     (reveal.current ??= new StreamingTextReveal()).update(scrollport, targets, previous !== null);
-  }, [surface, scrollport, applied, epoch, drafts]);
+  }, [surface, scrollport, applied, epoch, drafts, editedEntry]);
 
-  useLayoutEffect(() => () => reveal.current?.reset(), []);
+  useLayoutEffect(
+    () => () => {
+      height.current?.reset();
+      reveal.current?.reset();
+    },
+    [],
+  );
+}
+
+function heightTargets(
+  root: HTMLElement,
+  items: readonly TranscriptItem[],
+  previous: LiveTail | null,
+  editedEntry: string | undefined,
+): LiveHeightTarget[] {
+  const targets: LiveHeightTarget[] = [];
+  const add = (row: HTMLElement, key: string, enter: boolean) => {
+    const content = row.firstElementChild;
+    if (content instanceof HTMLElement && content.hasAttribute("data-live-height-content"))
+      targets.push({ key, row, content, enter });
+  };
+  const mounted = root.querySelectorAll<HTMLElement>("[data-transcript-index]");
+  const previousTail = previous?.window.rows.at(-1);
+  const openProse =
+    previousTail?.entry.text?.from.message.role === "assistant" && !previousTail.entry.text.isClosed
+      ? previousTail.entryOrder
+      : undefined;
+  const previousProse =
+    openProse === undefined
+      ? null
+      : new Set(
+          previous?.window.blocks
+            .filter(({ entryOrder }) => entryOrder === openProse)
+            .map(({ id }) => id),
+        );
+  // The viewport already bounds mounted rows. An older background tool or
+  // preparation block can still change height as newer rows arrive below it.
+  for (const row of mounted) {
+    const item = items[Number(row.dataset.transcriptIndex)];
+    if (!item) continue;
+    const { entryOrder, entry } = item.row;
+    if (entry.entry.entryId === editedEntry) continue;
+    const { block } = item;
+    const tool = block.kind === "tool" || block.kind === "toolCompletion";
+    const enter =
+      previous !== null &&
+      (entryOrder > previous.lastOrder ||
+        (entryOrder === openProse && previousProse?.has(block.id) === false));
+    add(row, tool ? `tool/${entry.entry.entryId}` : `block/${block.id}`, enter);
+  }
+  for (const row of root.querySelectorAll<HTMLElement>("[data-streaming-draft]"))
+    add(row, `tool/${row.dataset.streamingDraft!}`, true);
+  const tail = root.querySelector<HTMLElement>("[data-live-height-tail]");
+  if (tail) add(tail, "tail", false);
+  return targets;
 }
 
 function toolTextTargets(

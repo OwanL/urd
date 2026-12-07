@@ -5,7 +5,7 @@ import type { TranscriptWindow } from "../../sessions/transcript/TranscriptProto
 import type { RenderPrepass } from "./RenderPrepass.ts";
 import { presentToolDraft } from "./tool-calls/ToolDraftPresentation.ts";
 import { ToolRow } from "./tool-calls/ToolRow.tsx";
-import { ToolCallMotion } from "./tool-calls/ToolCallMotion.tsx";
+import { ToolDraftRow } from "./tool-calls/ToolDraftRow.tsx";
 import { tailDrafts } from "./TranscriptTailDrafts.ts";
 import type { ViewportActivity } from "./ViewportActivity.ts";
 
@@ -39,11 +39,9 @@ export const TranscriptTail = memo(function TranscriptTail({
           last.tool?.requestId === draft.requestId &&
           last.tool.name === "subagent";
         return (
-          <ToolCallMotion
+          <ToolDraftRow
             key={draft.entryId}
             draftEntryId={draft.entryId}
-            motion={false}
-            enter={false}
             preview={draft.state === "drafting" ? presentation.preview : null}
             continueBatch={batchedWithNext}
           >
@@ -64,11 +62,15 @@ export const TranscriptTail = memo(function TranscriptTail({
                 paused
               />
             )}
-          </ToolCallMotion>
+          </ToolDraftRow>
         );
       })}
-      {renderPrepass?.(rows, viewport)}
-      {children}
+      <div data-live-height-tail style={{ display: "flow-root" }}>
+        <div data-live-height-content style={{ display: "flow-root" }}>
+          {renderPrepass?.(rows, viewport)}
+          {children}
+        </div>
+      </div>
     </>
   );
   return window.state.entryCount === 0 && !window.hasBefore && !window.hasAfter && emptyState ? (

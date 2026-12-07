@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import type { ToolCallTranscript } from "../../../sessions/transcript/Messages.ts";
 import { formatTokenCount } from "../../TokenCountFormatting.ts";
+import { LiveTranscriptHeight } from "../LiveTranscriptHeight.ts";
 import { StreamingTextReveal, supportsStreamingReveal } from "../StreamingTextReveal.ts";
 import { formatToolInput } from "./ToolCallInspection.ts";
 import type { CopyState, InspectionTarget, Preview } from "./ToolRowInteractionTypes.ts";
@@ -38,15 +39,17 @@ export function ToolInspection({
   const loaded = expanded && detail?.source === preview ? detail : null;
   const failed = loaded?.transcript === null;
   const transcript = loaded?.transcript ?? preview;
+  const outputRow = useRef<HTMLDivElement>(null);
   const outputRoot = useRef<HTMLPreElement>(null);
+  const height = useRef<LiveTranscriptHeight | null>(null);
   const reveal = useRef<StreamingTextReveal | null>(null);
   const sawRunning = useRef(false);
   const usedDetail = useRef(false);
 
   useLayoutEffect(() => {
+    const row = outputRow.current;
     const root = outputRoot.current;
-    if (!root || !supportsStreamingReveal()) return;
-    reveal.current ??= new StreamingTextReveal();
+    if (!row || !root) return;
     if (readAttempt !== null) usedDetail.current = true;
     // Only a running preview observed in this open, non-history card can make its
     // subsequent final preview eligible. Detail reads and historical opens are baselines.
@@ -67,7 +70,15 @@ export function ToolInspection({
       shownPreview.transcript.projectionFinal &&
       shownPreview.transcript.output !== null &&
       transcript === shownPreview.transcript;
-    if (final) sawRunning.current = false;
+    // Inspectors only animate observed live output; manual reads update immediately.
+    (height.current ??= new LiveTranscriptHeight()).update(
+      row,
+      [{ key: "output", row, content: root, enter: false }],
+      final,
+      false,
+    );
+    if (!supportsStreamingReveal()) return;
+    reveal.current ??= new StreamingTextReveal();
     const hasOutput = transcript?.output != null;
     reveal.current.update(
       root,
@@ -76,7 +87,13 @@ export function ToolInspection({
     );
   }, [active.payloadFinished, active.returned, readAttempt, shownPreview, transcript]);
 
-  useLayoutEffect(() => () => reveal.current?.reset(), []);
+  useLayoutEffect(
+    () => () => {
+      height.current?.reset();
+      reveal.current?.reset();
+    },
+    [],
+  );
 
   useEffect(() => {
     setDetail(null);
@@ -145,9 +162,11 @@ export function ToolInspection({
           Output
           <TokenCount tokens={transcript?.outputTokens ?? null} />
         </h3>
-        <pre ref={outputRoot}>
-          {transcript ? (transcript.output ?? "Running…") : previewStatus(shownPreview)}
-        </pre>
+        <div ref={outputRow} data-live-height-output>
+          <pre ref={outputRoot}>
+            {transcript ? (transcript.output ?? "Running…") : previewStatus(shownPreview)}
+          </pre>
+        </div>
       </div>
       {preview?.truncated && (
         <div class="tool-inspection-note">

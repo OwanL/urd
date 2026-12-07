@@ -1,0 +1,64 @@
+import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useRef } from "preact/hooks";
+import type { DraftPreview } from "./ToolDraftPresentation.ts";
+
+export function ToolDraftRow({
+  children,
+  draftEntryId,
+  preview = null,
+  continueBatch = false,
+}: {
+  children: ComponentChildren;
+  draftEntryId: string;
+  preview?: DraftPreview | null;
+  continueBatch?: boolean;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const hasPreview = preview !== null;
+
+  useLayoutEffect(() => {
+    const node = panel.current;
+    const body = content.current;
+    if (!node || !body) return;
+    const measure = () => {
+      node.dataset.overflow = String(node.scrollHeight > node.clientHeight);
+      node.scrollTop = node.scrollHeight;
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, [hasPreview]);
+
+  return (
+    <div class="tool-call-motion" data-streaming-draft={draftEntryId}>
+      <div data-live-height-content style={{ display: "flow-root" }}>
+        <div class="tool-call-header">{children}</div>
+        {preview && (
+          <div
+            ref={panel}
+            class="tool-row-draft-preview"
+            data-preview-style={preview.style}
+            data-continue-batch={continueBatch}
+          >
+            <div
+              ref={content}
+              class="tool-row-draft-preview-content"
+              data-streaming-field="preview"
+            >
+              {preview.style === "edit"
+                ? preview.parts.map(({ kind, text }, index) => (
+                    <span key={index} class={`tool-row-draft-${kind}`}>
+                      {index > 0 ? `\n${text}` : text}
+                    </span>
+                  ))
+                : preview.text}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

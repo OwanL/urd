@@ -127,10 +127,19 @@ void test(
       host.model.enqueue({ text: reply(end), delayMs: 45, chunkSize: 140 });
       const execution = await submitComposerPrompt(page, host.client, session, activate);
       await waitForRun(host.client, session, execution);
-      await page
-        .locator(".transcript-surface:not(.transcript-stage)")
-        .getByText(end, { exact: true })
-        .waitFor();
+      await visibleTranscriptText(page, end);
+      // Received text already exists in the DOM while its row is still growing.
+      // Check the final scroll position once the last row has its natural height.
+      await page.waitForFunction(() => {
+        const surface = document.querySelector(".transcript-surface:not(.transcript-stage)");
+        return (
+          surface &&
+          !surface.getAnimations({ subtree: true }).some((animation) => {
+            if (!(animation.effect instanceof KeyframeEffect)) return false;
+            return animation.effect.getKeyframes().some((keyframe) => "height" in keyframe);
+          })
+        );
+      });
       await afterPaint(page);
       const observed = await sample.evaluate((finish) => finish());
       await sample.dispose();

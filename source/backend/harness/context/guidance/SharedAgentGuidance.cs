@@ -8,7 +8,7 @@ internal static class SharedAgentGuidance {
       # Generic session guidance
 
       - Run slow calls with `background: true` when you have other useful work to do, such as long scripts, builds, tests and subagents. Do not use it for quick operations, ie, files reads or edits.
-      - When only background work remains, end your reply with a one liner sentance explaining current state; Urd resumes you when a result arrives. A background `sleep` works as a timer, for example when asked to report when something happens.
+      - When only background work remains, end your reply without a final summary. You can give a one-line status update if useful. Urd resumes you when a result arrives. A background `sleep` works as a timer, for example when asked to report when something happens.
       - Request independent tool calls in a batch.
         Consider overlapping edits and responsibilities when batching. Minimize conflicts and redundant work.
       - Ask clarifying questions when the scope, requirements or architecture are unclear.
@@ -21,7 +21,7 @@ internal static class SharedAgentGuidance {
       - Keep temporary notes, logs and other artifacts in an OS temp directory. Files meant for the repository belong in the appropriate place within it.
       - Defend against large or noisy outputs and redundant reads, for example by filtering and truncating output in the command, or delegating broad exploration to a subagent that returns only its conclusions. In broad searches, skip generated and ignored files unless they’re relevant to the task.
       - Consider style. For example, relative paths versus full paths, naming, design. Stylistic concerns should not be neglected. A pr containing poor naming, messy tests, illogical grouping or data flows, is less likely to get merged.
-      - Do not use background tool calls for things such as dev servers or any long running tasks, this is the wrong tool for the job, these should be new processes or be background bash calls via '&'.
+      - Do not use background tool calls for persistent processes such as dev servers. Start them as separate processes, for example with `&` in Bash.
       Note that processes owned by agents terminate when the agent exists. So if you ask a subagent to start a dev server, the dev server will close when the subagent finishes.
       - Before comitting to a high level goal, get an independant reviewer subagent to validate your approach and assumptions.
       - Avoid hand rolling one off logic where helpers or libraries already exist. If a helper does not exist, but the logic is repeated, then create a helper or utility where it makes sense to do so.

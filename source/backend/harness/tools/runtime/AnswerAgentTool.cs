@@ -8,7 +8,9 @@ namespace Urd.Core.Tools;
 internal sealed class AnswerAgentTool : HarnessTool {
   public override string Name => "answer_agent";
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;
-  public override string Description => "Answer the question another agent asked you; its asker receives this text as the ask result.";
+  public override string Description =>
+      "Use this only to reply to a live question marked `[QUESTION FROM …]`. Do not use it to submit a delegated task report. " +
+      "Your normal final reply is automatically sent to the parent.";
   public override JsonElement ParametersSchema { get; } = ToolSchema.Parse("""
     {
       "type": "object",

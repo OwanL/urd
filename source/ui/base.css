@@ -7,6 +7,18 @@
   --text-primary: #e3e3e3;
   --text-secondary: #a0a0a0;
   --border-subtle: #303030;
+  --corner-unit: 1px;
+  --radius-2: calc(2 * var(--corner-unit));
+  --radius-3: calc(3 * var(--corner-unit));
+  --radius-4: calc(4 * var(--corner-unit));
+  --radius-5: calc(5 * var(--corner-unit));
+  --radius-6: calc(6 * var(--corner-unit));
+  --radius-7: calc(7 * var(--corner-unit));
+  --radius-8: calc(8 * var(--corner-unit));
+  --radius-9: calc(9 * var(--corner-unit));
+  --radius-10: calc(10 * var(--corner-unit));
+  --radius-12: calc(12 * var(--corner-unit));
+  --radius-14: calc(14 * var(--corner-unit));
   --accent: #c6c6c6;
   --focus-outline: 1px solid #858585;
   --focus-on-accent: var(--surface-input);
@@ -17,6 +29,19 @@
     sans-serif;
   color: var(--text-primary);
   background: var(--surface-page);
+}
+
+@supports (corner-shape: squircle) {
+  :root {
+    /* Match how much of the corner a circular radius cuts away. */
+    --corner-unit: 1.715px;
+  }
+
+  *,
+  *::before,
+  *::after {
+    corner-shape: squircle;
+  }
 }
 
 * {

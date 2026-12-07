@@ -15,7 +15,7 @@
   min-height: 34px;
   padding: 2px 8px;
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: var(--radius-5);
 }
 
 .provider-settings .provider-settings-choices label:has(input:checked) {

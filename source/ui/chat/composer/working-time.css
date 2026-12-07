@@ -24,7 +24,7 @@
   gap: 2px;
   height: 8px;
   margin: 12px 0 8px;
-  border-radius: 3px;
+  border-radius: var(--radius-3);
   overflow: hidden;
 }
 
@@ -52,7 +52,7 @@
   width: 100%;
   padding: 4px 6px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
   text-align: start;
 }
@@ -84,7 +84,7 @@ button.working-time-row[aria-expanded="true"] {
 .working-time-swatch {
   width: 8px;
   height: 8px;
-  border-radius: 2px;
+  border-radius: var(--radius-2);
 }
 
 .working-time-parts {
@@ -111,6 +111,7 @@ button.working-time-row[aria-expanded="true"] {
   grid-column: 1 / -1;
   height: 3px;
   border-radius: 2px;
+  corner-shape: round;
   background: linear-gradient(
     to right,
     var(--working-time-category-color) var(--working-time-share),
@@ -135,7 +136,7 @@ button.working-time-row[aria-expanded="true"] {
   margin: -5px 0 -5px -5px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
 }
 

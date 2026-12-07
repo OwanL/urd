@@ -37,7 +37,7 @@
   min-height: 26px;
   padding: 0 4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
   color: var(--text-primary);
   font: inherit;
@@ -123,13 +123,14 @@ button.subagent-title:hover {
   border: 1px solid currentColor;
   border-block-start-color: transparent;
   border-radius: 50%;
+  corner-shape: round;
 }
 
 .subagent-metric-control {
   min-height: 28px;
   padding: 0 4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -214,7 +215,7 @@ button.subagent-title:hover {
   min-height: 24px;
   padding: 0 2px;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-3);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;

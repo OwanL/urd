@@ -43,7 +43,7 @@
   min-width: 0;
   min-height: 37px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
   color: var(--text-primary);
   font: inherit;
@@ -72,7 +72,7 @@
 }
 
 .model-picker-row {
-  border-radius: 5px;
+  border-radius: var(--radius-5);
 }
 
 .model-picker-row:is(.is-active, :hover, :focus-within) {
@@ -132,7 +132,7 @@
 .model-picker-disclosure,
 .model-picker-retry {
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -193,7 +193,7 @@
   max-height: inherit;
   overflow: auto;
   border: 1px solid var(--border-subtle);
-  border-radius: 7px;
+  border-radius: var(--radius-7);
   background: var(--surface-popover);
   padding: 10px 12px;
 }

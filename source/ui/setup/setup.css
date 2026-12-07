@@ -11,7 +11,7 @@
   color: var(--text-primary);
   background: var(--surface-popover);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-10);
   box-shadow: 0 16px 48px #000a;
 }
 
@@ -71,7 +71,7 @@
   padding: 5px 12px;
   background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-6);
 }
 
 .setup-actions button.setup-primary:not(:disabled) {

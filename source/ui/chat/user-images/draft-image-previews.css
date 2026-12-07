@@ -19,7 +19,7 @@
   block-size: 64px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: 7px;
+  border-radius: var(--radius-7);
   background: var(--surface-popover);
 }
 
@@ -44,7 +44,7 @@
   height: 26px;
   padding: 0;
   border: 1px solid #ffffff40;
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   background: #171717e8;
   color: #fff;
 }

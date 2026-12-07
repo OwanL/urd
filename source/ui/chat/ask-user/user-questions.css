@@ -26,7 +26,7 @@
 .user-questions {
   padding: 6px 9px;
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: var(--surface-input);
   font-size: 13px;
 }
@@ -90,7 +90,7 @@
   max-width: 100%;
   padding: 3px 8px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   background: transparent;
   overflow-wrap: anywhere;
 }
@@ -121,7 +121,7 @@
   max-height: min(24dvh, 8rem);
   padding: 7px 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: var(--radius-8);
   background: color-mix(in srgb, var(--surface-input), var(--surface-hover) 30%);
   line-height: 1.5;
   overflow-y: auto;

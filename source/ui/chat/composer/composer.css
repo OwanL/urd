@@ -6,7 +6,7 @@
   margin: 0 12px 12px;
   padding: 4px 6px 6px 10px;
   border: 1px solid var(--composer-edge);
-  border-radius: 14px;
+  border-radius: var(--radius-14);
   background: var(--surface-input);
   color: var(--text-primary);
 }
@@ -16,7 +16,7 @@
   inset-inline-start: 10px;
   max-inline-size: calc(100% - 20px);
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   background: var(--surface-input);
   color: var(--text-secondary);
   font-size: 12px;
@@ -146,7 +146,7 @@
   min-height: 30px;
   padding: 4px 5px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   background: transparent;
   color: var(--text-secondary);
   font-size: 11px;
@@ -266,7 +266,7 @@
   min-height: 30px;
   padding: 0 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
@@ -288,7 +288,7 @@
     min-height: 38px;
     padding: 0 8px;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--radius-5);
     background: transparent;
     color: var(--text-secondary);
     font-size: 12px;
@@ -299,7 +299,7 @@
   }
 }
 .composer .composer-action {
-  border-radius: 7px;
+  border-radius: var(--radius-7);
   color: var(--text-primary);
 }
 .composer .composer-action:hover:not([aria-disabled="true"]) {
@@ -342,7 +342,7 @@
   background: var(--surface-hover);
   border-color: #3e3e3e;
   color: var(--text-primary);
-  border-radius: 7px;
+  border-radius: var(--radius-7);
 }
 .composer .composer-send:hover:not(:disabled) {
   background: #353535;
@@ -382,7 +382,7 @@
   height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   background: transparent;
   color: #d5b77d;
 }

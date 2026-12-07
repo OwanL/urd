@@ -18,7 +18,7 @@
   min-height: 34px;
   padding: 6px 10px;
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   color: var(--text-primary);
   background: transparent;
   font: inherit;
@@ -108,7 +108,7 @@
   min-height: 34px;
   padding: 6px 8px;
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   color: var(--text-primary);
   background: var(--surface-input);
   font: inherit;
@@ -184,7 +184,7 @@
   align-items: center;
   padding: 4px 8px;
   gap: 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   font-size: 13px;
   cursor: default;
 }

@@ -15,7 +15,7 @@
   color: var(--text-primary);
   background: transparent;
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   font-size: 12px;
 }
 
@@ -51,7 +51,7 @@
   color: var(--text-primary);
   background: var(--surface-input);
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   font:
     12px/1.45 ui-monospace,
     Consolas,

@@ -20,7 +20,7 @@
   position: relative;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
-  border-radius: 7px;
+  border-radius: var(--radius-7);
   background: #101010;
   user-select: none;
 }
@@ -28,7 +28,7 @@
 .snooze-wheels::before {
   position: absolute;
   inset: 40% 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: var(--surface-hover);
   pointer-events: none;
   content: "";
@@ -106,7 +106,7 @@
   min-height: 30px;
   padding: 3px 9px;
   border: 1px solid var(--border-subtle);
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   background: transparent;
   font-size: 12px;
 }

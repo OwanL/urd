@@ -60,7 +60,7 @@
   min-height: 28px;
   padding: 3px 9px;
   border: 1px solid currentColor;
-  border-radius: 5px;
+  border-radius: var(--radius-5);
   background: transparent;
   color: inherit;
 }

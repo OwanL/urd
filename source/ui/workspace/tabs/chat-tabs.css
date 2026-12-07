@@ -57,7 +57,7 @@
   min-width: 0;
   max-width: 100%;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-7);
   background: #151515;
   color: var(--text-secondary);
 }
@@ -83,7 +83,7 @@
   min-width: 0;
   padding: 0 4px 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-6);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -122,7 +122,7 @@
   width: 14px;
   height: 14px;
   border: 1px solid currentColor;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   color: var(--text-secondary);
   font-size: 9px;
   font-weight: 700;
@@ -202,6 +202,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--accent);
   animation: tab-activity-pulse 1.6s ease-in-out infinite;
 }
@@ -340,7 +341,7 @@
   place-items: center;
   width: 13px;
   height: 13px;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: #151515;
 }
 
@@ -371,6 +372,7 @@
   height: 2px;
   margin: 0 auto;
   border-radius: 1px;
+  corner-shape: round;
   background: var(--text-primary);
   content: "";
   pointer-events: none;
@@ -443,7 +445,7 @@
 .tab-pin-completed {
   display: grid;
   place-items: center;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
 }
 
 .chat-tab.is-pinned .tab-question-marker {

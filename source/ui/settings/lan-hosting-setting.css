@@ -31,7 +31,7 @@
   min-height: 34px;
   padding: 6px 12px;
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-6);
   color: var(--text-primary);
   background: transparent;
   font: inherit;
@@ -49,6 +49,7 @@
   margin-left: auto;
   padding: 4px 9px 4px 6px;
   border-radius: 999px;
+  corner-shape: round;
   white-space: nowrap;
 }
 .lan-hosting-switch-track {
@@ -58,6 +59,7 @@
   flex: none;
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
+  corner-shape: round;
   background: var(--surface-hover);
   transition: background-color 140ms ease;
 }
@@ -72,6 +74,7 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--text-secondary);
   transition:
     transform 140ms ease,

@@ -43,7 +43,7 @@
 }
 .source-preview-tree {
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-6);
   padding: 4px 0;
 }
 .source-preview-row {

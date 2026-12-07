@@ -122,6 +122,28 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
   const draggedTab = page.locator('[data-tab-id="chat-0"]');
 
   await t.test(
+    "selection motion is interrupted on reselection and respects reduced motion",
+    async () => {
+      for (const reducedMotion of ["no-preference", "reduce"] as const) {
+        await page.emulateMedia({ reducedMotion });
+        await page.goto(url);
+        await holdTabAnimations();
+        const second = page.getByRole("tab", { name: "Chat number 1" });
+        const secondContainer = page.locator('[data-tab-id="chat-1"]');
+        await second.click();
+        assert.equal(
+          await secondContainer.evaluate((tab) => tab.getAnimations().length > 0),
+          reducedMotion === "no-preference",
+        );
+        await firstTab.click();
+        assert.equal(await firstTab.getAttribute("aria-selected"), "true");
+        assert.equal(await secondContainer.evaluate((tab) => tab.getAnimations().length), 0);
+      }
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+    },
+  );
+
+  await t.test(
     "mouse drop starts at the held position and springs into the committed order",
     async () => {
       await page.goto(url);
@@ -184,7 +206,7 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
     await page.mouse.move(second.x + second.width - 10, y, { steps: 10 });
     await page.mouse.move(second.x + second.width - 10, stripBounds.y + stripBounds.height + 5);
     await page.mouse.up();
-    assert.equal(await page.locator("output").textContent(), "1");
+    await page.waitForFunction(() => document.querySelector("output")!.textContent === "1");
     assert.equal(await page.locator(".chat-tab").first().getAttribute("data-tab-id"), "chat-1");
   });
 

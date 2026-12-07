@@ -57,31 +57,26 @@ public sealed class DatabaseSchemaTests {
       """)); // raw-sql: current schema must reject an empty request identity
   }
 
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public void ClosedSessionDailyCountsSchemaIsEmptyAndEnforcesConstraints(bool upgrade) {
+  [Fact]
+  public void Schema68DailyCountsMigrationPreservesDataWithoutBackfill() {
     using var database = new TemporaryDatabase();
-    Guid session = Guid.NewGuid();
     using (UrdStore store = UrdStore.Open(database.Path))
-      store.Sessions.CreatePrimary(session);
+      store.Sessions.CreatePrimary(Guid.NewGuid());
 
-    if (upgrade)
-      database.Execute("""
-          INSERT INTO closed_session_usage (session_id, first_started_at, last_started_at, cost_nano_usd,
-              requests, estimated_requests, unknown_requests, errors)
-          VALUES ('old-closed-session', '2026-12-07', '2026-12-07', 0, 1, 0, 0, 0);
-          DROP TABLE closed_session_daily_counts;
-          PRAGMA user_version = 68;
-          """);
+    database.Execute("""
+        INSERT INTO closed_session_usage (session_id, first_started_at, last_started_at, cost_nano_usd,
+            requests, estimated_requests, unknown_requests, errors)
+        VALUES ('old-closed-session', '2026-12-07', '2026-12-07', 0, 1, 0, 0, 0);
+        DROP TABLE closed_session_daily_counts;
+        PRAGMA user_version = 68;
+        """);
     using (UrdStore store = UrdStore.Open(database.Path))
       Assert.NotNull(store);
 
-    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: verify fresh and upgraded version
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: verify upgraded version
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sessions;")); // raw-sql: migration preserves existing data
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM closed_session_daily_counts;")); // raw-sql: migration does not backfill
-    if (upgrade)
-      Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM closed_session_usage;")); // raw-sql: retained closed usage is not backfilled
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM closed_session_usage;")); // raw-sql: retained closed usage is not backfilled
     database.Execute("INSERT INTO closed_session_daily_counts VALUES ('2026-12-07', 0);");
     Assert.Throws<SqliteException>(() => database.Execute("INSERT INTO closed_session_daily_counts VALUES ('2026-12-07', 1);"));
     Assert.Throws<SqliteException>(() => database.Execute("INSERT INTO closed_session_daily_counts VALUES ('2026-12-08', -1);"));

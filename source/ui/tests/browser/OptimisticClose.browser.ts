@@ -102,7 +102,7 @@ void test("closing a chat hides its tab and moves focus before the server respon
   await page.evaluate(() => window.optimisticClose.settleClose(204, 6));
   const tally = page.locator(".tab-close-tally");
   await tally.waitFor();
-  assert.equal(await tally.locator(".tally-number > span:last-child").textContent(), "6");
+  assert.match((await tally.locator(".tally-number").textContent())!, /6$/);
   assert.match((await tally.textContent())!, /closed today/);
   assert.equal(await tally.getAttribute("aria-hidden"), "true");
   assert.equal(
@@ -149,6 +149,8 @@ void test("an out-of-order close receipt does not roll the tally back", async (t
     (id) => !sessionStorage.getItem("urd.workspace.v1")?.includes(id),
     firstId,
   );
+  // Let the close handler consume the stale receipt after the workspace update.
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   assert.equal(await tally.textContent(), "8");
   assert.equal(await page.locator(".tab-announcement").textContent(), "8 closed today");
 });

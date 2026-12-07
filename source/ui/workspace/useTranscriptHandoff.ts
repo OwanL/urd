@@ -1,9 +1,7 @@
-import type { RefObject } from "preact";
 import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentLink } from "../chat/subagents/SubagentNavigation.ts";
 import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import { markTranscript, markTranscriptPaint } from "../sessions/transcript/TranscriptTiming.ts";
-import { useTranscriptCrossfade } from "./useTranscriptCrossfade.ts";
 
 export interface Conversation {
   readonly rootId: string;
@@ -22,14 +20,12 @@ export function useTranscriptHandoff(
   stream: string | null,
   paused: boolean,
   registered: ReadonlySet<string> | null,
-  stack: RefObject<HTMLDivElement | null>,
 ) {
   const [applied, setApplied] = useState<Conversation | null>(null);
   const wanted = useRef(selected);
   wanted.current = selected;
   const visible = selected && applied && open.includes(applied.rootId) ? applied : null;
   const visibleId = conversationId(visible);
-  const { play, cancel } = useTranscriptCrossfade(stack, visibleId);
   const staging = conversationId(selected) !== visibleId ? selected : null;
   const watch = useCallback(
     (conversation: Conversation | null) => {
@@ -56,12 +52,10 @@ export function useTranscriptHandoff(
       }
       // Start against the still-visible pane, before the destination mounts.
       wanted.current = conversation;
-      cancel(id);
       watch(conversation);
     },
-    [cancel, sync, visibleId, watch],
+    [sync, visibleId, watch],
   );
-  useLayoutEffect(() => cancel(conversationId(selected)), [cancel, selected]);
   useLayoutEffect(() => watch(selected), [watch, selected]);
   useLayoutEffect(() => () => sync.select(null, null), [sync]);
   useLayoutEffect(() => {
@@ -69,23 +63,9 @@ export function useTranscriptHandoff(
     markTranscript("reveal");
     markTranscriptPaint();
   }, [visibleId]);
-  const reveal = useCallback(
-    (session: string) => {
-      const next = wanted.current;
-      if (!next || conversationId(next) !== session) return;
-      if (visible?.path.length === 0 && next.path.length === 0 && visible.rootId !== session) {
-        play(session, () => {
-          const current = wanted.current;
-          if (conversationId(current) !== session) return false;
-          const window = sync.read(session).ready?.window;
-          if (!window || !sync.canApply(session, window)) return false;
-          setApplied(current);
-          return true;
-        });
-      } else setApplied(next);
-    },
-    [play, sync, visible],
-  );
+  const reveal = useCallback((session: string) => {
+    if (conversationId(wanted.current) === session) setApplied(wanted.current);
+  }, []);
   // New chat must not bring back a prior composer when another chat is opened.
   useLayoutEffect(() => {
     if (!selected && applied) setApplied(null);

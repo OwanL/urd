@@ -36,6 +36,7 @@ import { WorkspaceTabSync, type WorkspaceTabView } from "./WorkspaceTabSync.ts";
 import { useSessionEvents } from "./useSessionEvents.ts";
 import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { conversationId, useTranscriptHandoff, type Conversation } from "./useTranscriptHandoff.ts";
+import { useTranscriptFade } from "./useTranscriptFade.ts";
 import { TranscriptHandoffStatus } from "./TranscriptHandoffStatus.tsx";
 import { useBreadcrumbFocus } from "./useBreadcrumbFocus.ts";
 import { followLatest } from "../sessions/transcript/TranscriptPosition.ts";
@@ -237,9 +238,13 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     transcriptPaused ? null : events.streamId,
     transcriptPaused,
     events.registered,
-    transcriptStack,
   );
   const shownActiveId = handoff.visible?.rootId ?? null;
+  useTranscriptFade(
+    transcriptStack,
+    !transcriptPaused && handoff.visible?.path.length === 0 ? shownActiveId : null,
+    conversationId(destination),
+  );
   const promotedId = promotedChat?.id === activeId ? promotedChat.id : null;
   const showingAcceptedDraft = promotedId !== null && shownActiveId !== promotedId;
   useLayoutEffect(() => {

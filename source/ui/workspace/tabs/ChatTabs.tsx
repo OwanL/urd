@@ -145,7 +145,7 @@ export function ChatTabs({
   const drag = useTabDrag(
     stripTabs.map((tab) => ({ id: tab.id, group: arrangementGroup(tab) })),
     (id, beforeId) => {
-      reorder(id, beforeId);
+      reorder(id, beforeId, true);
       focusTab(id);
     },
     canArrange,
@@ -286,9 +286,17 @@ export function ChatTabs({
     return () => observer.disconnect();
   }, [activeId, activeTitle, attachedTab?.id, drag.strip]);
 
-  function reorder(id: string, beforeId: string | null) {
+  function reorder(id: string, beforeId: string | null, fromDrag = false) {
     const next = moveTab(stripTabs, id, beforeId);
-    if (next === stripTabs) return;
+    const settle = motion.captureReorder(
+      id,
+      next.map((tab) => tab.id),
+    );
+    if (next === stripTabs) {
+      // Let edge pressure release even if the user drops back in the starting slot.
+      if (fromDrag) settle?.();
+      return;
+    }
     const index = next.findIndex((tab) => tab.id === id);
     const moved = next[index]!;
     const group = arrangementGroup(moved);
@@ -300,12 +308,7 @@ export function ChatTabs({
         : preceding && arrangementGroup(preceding) === group
           ? { afterId: preceding.id }
           : null;
-    if (!anchor) return;
-    const settle = motion.captureReorder(
-      id,
-      next.map((tab) => tab.id),
-    );
-    if (onReorder(id, anchor)) {
+    if (anchor && onReorder(id, anchor)) {
       settle?.();
       setAnnouncement(`${moved.title}, position ${index + 1} of ${next.length}`);
     }

@@ -135,9 +135,12 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
       await page.mouse.move(second.x + second.width - 10, y, { steps: 10 });
       const heldLeft = (await draggedTab.boundingBox())!.x;
       const neighbor = page.locator('[data-tab-id="chat-1"]');
-      assert.ok((await neighbor.boundingBox())!.x < second.x - 10, "the gap opens during drag");
-      const transition = await neighbor.evaluate((tab) => getComputedStyle(tab).transitionDuration);
-      assert.equal(transition, "0s", "the gap should not trail the pointer");
+      assert.ok(
+        (await neighbor.boundingBox())!.x < second.x - first.width + 20,
+        "the gap opens immediately, leaving only a few pixels to spring into place",
+      );
+      const transition = await neighbor.evaluate((tab) => getComputedStyle(tab).transitionProperty);
+      assert.equal(transition, "translate", "the main drag transform should not trail the pointer");
       await page.mouse.up();
       await page.waitForFunction(() => document.querySelector("output")!.textContent === "1");
       assert.equal(await page.locator(".chat-tab").first().getAttribute("data-tab-id"), "chat-1");
@@ -170,6 +173,35 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
     },
   );
 
+  await t.test(
+    "edge pressure springs back without changing the order or scroll range",
+    async () => {
+      await page.goto(url);
+      await holdTabAnimations();
+      const scroller = page.locator(".chat-tabs");
+      const { x: edge } = (await scroller.boundingBox())!;
+      const tab = (await firstTab.boundingBox())!;
+      const scrollWidth = await scroller.evaluate((strip) => strip.scrollWidth);
+      const y = tab.y + tab.height / 2;
+      await page.mouse.move(tab.x + tab.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(edge + 3, y);
+      const scale = await draggedTab.evaluate((element) => getComputedStyle(element).scale);
+      assert.ok(parseFloat(scale) < 1, "the held tab compresses against the edge");
+      await page.mouse.up();
+      await page.waitForFunction(
+        () => document.querySelector('[data-tab-id="chat-0"]')!.getAnimations().length > 0,
+      );
+      assert.equal(await page.locator("output").textContent(), "0");
+      assert.equal(await scroller.evaluate((strip) => strip.scrollWidth), scrollWidth);
+      const release = await draggedTab.evaluate((element) =>
+        element.getAnimations().flatMap(({ effect }) => (effect as KeyframeEffect).getKeyframes()),
+      );
+      const edgeFrame = release.find((frame) => frame.scale === scale);
+      assert.match(edgeFrame?.easing ?? "", /^linear\(/);
+    },
+  );
+
   await t.test("an autoscrolled drop leaves the moved tab focused and visible", async () => {
     await page.goto(url);
     const scroller = page.locator(".chat-tabs");
@@ -181,6 +213,11 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
     await page.mouse.down();
     await page.mouse.move(bounds.x + bounds.width - 4, y, { steps: 10 });
     await page.waitForFunction(() => document.querySelector(".chat-tabs")!.scrollLeft > 320);
+    const held = (await page.locator('[data-tab-id="chat-1"]').boundingBox())!;
+    assert.ok(
+      Math.abs(held.x + held.width - (bounds.x + bounds.width)) < 1,
+      "the pressed tab stays anchored at the right edge while the strip scrolls",
+    );
     await page.mouse.up();
     await page.waitForFunction(() => document.querySelector("output")!.textContent === "1");
     await page.waitForFunction(() =>

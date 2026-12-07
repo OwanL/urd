@@ -72,20 +72,21 @@ export function useTabMotion({
     id: string;
     order: readonly string[];
     centers: Map<string, number>;
+    edgeScale: number;
   } | null>(null);
 
   function captureReorder(id: string, order: readonly string[]) {
     const element = strip.current;
     if (!enabled || prefersReducedMotion() || !element) return;
     const origin = element.getBoundingClientRect().left - element.scrollLeft;
-    const centers = new Map(
-      [...element.querySelectorAll<HTMLElement>(".chat-tab")].map((tab) => [
-        tab.dataset.tabId!,
-        tabCenter(tab) - origin,
-      ]),
+    const tabs = [...element.querySelectorAll<HTMLElement>(".chat-tab")];
+    const held = tabs.find(
+      (tab) => tab.dataset.tabId === id && tab.classList.contains("is-dragging"),
     );
+    const edgeScale = held ? Number.parseFloat(getComputedStyle(held).scale) || 1 : 1;
+    const centers = new Map(tabs.map((tab) => [tab.dataset.tabId!, tabCenter(tab) - origin]));
     return () => {
-      pendingReorder.current = { id, order, centers };
+      pendingReorder.current = { id, order, centers, edgeScale };
     };
   }
 
@@ -189,9 +190,20 @@ export function useTabMotion({
             ? destination.querySelector<HTMLElement>(".chat-tab")
             : positions.get(activeId)?.element;
       const layer = reordered ? { zIndex: "1" } : {};
-      landing.current = tab
-        ? tab.animate(
-            [
+      const frames =
+        reordered && reorder.edgeScale < 1
+          ? [
+              { scale: `${reorder.edgeScale} 1`, easing: landingSpring, ...layer },
+              // Leave headroom for the overshoot without growing past the tab's layout width.
+              {
+                offset: 0.75,
+                scale: `${1 - 0.18 * (1 - reorder.edgeScale)} 1`,
+                easing: "ease-out",
+                ...layer,
+              },
+              { scale: "1", ...layer },
+            ]
+          : [
               { scale: "1", easing: "ease-out", ...layer },
               {
                 offset: reordered ? 0.17 : 0.22,
@@ -200,10 +212,9 @@ export function useTabMotion({
                 ...layer,
               },
               { scale: "1", ...layer },
-            ],
-            reordered ? reorderTravel.duration : tabLanding,
-          )
-        : null;
+            ];
+      landing.current =
+        tab?.animate(frames, reordered ? reorderTravel.duration : tabLanding) ?? null;
     }
 
     function animate(

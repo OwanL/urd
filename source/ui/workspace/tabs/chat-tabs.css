@@ -243,8 +243,13 @@
   opacity: 1;
 }
 
+.chat-tabs.is-reordering .chat-tab:not(.is-dragging) {
+  transition: translate 120ms var(--tab-neighbor-easing, var(--tab-drag-spring));
+}
+
 .chat-tabs.is-reordering .chat-tab.is-dragging {
   z-index: 1;
+  scale: var(--tab-drag-scale, none);
 }
 
 .chat-tabs.is-reordering [role="tab"] {
@@ -291,6 +296,11 @@
 }
 
 :where(:root[data-reduced-motion]) {
+  .chat-tabs.is-reordering .chat-tab.is-dragging {
+    scale: none;
+  }
+
+  .chat-tabs.is-reordering .chat-tab:not(.is-dragging),
   .tab-activity-dot,
   .chat-tab.has-unread .tab-completion-marker,
   .chat-tab.has-unread .close-tab {

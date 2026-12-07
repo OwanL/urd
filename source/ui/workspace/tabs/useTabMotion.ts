@@ -6,7 +6,7 @@ import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 interface TabPosition {
   element: HTMLElement;
   left: number;
-  pinned: boolean;
+  group: string | undefined;
 }
 
 const tabTravel = { duration: 300, easing: springEasing(0.72) };
@@ -181,7 +181,7 @@ export function useTabMotion({
     const positions = new Map(
       [...element.querySelectorAll<HTMLElement>(".chat-tab")].map((tab) => [
         tab.dataset.tabId!,
-        { element: tab, left: tab.offsetLeft, pinned: tab.classList.contains("is-pinned") },
+        { element: tab, left: tab.offsetLeft, group: tab.dataset.tabGroup },
       ]),
     );
     const overflowing = element.scrollWidth > element.clientWidth;
@@ -207,8 +207,20 @@ export function useTabMotion({
     const oldOrder = [...before.positions.keys()].filter((id) => positions.has(id));
     const newOrder = [...positions.keys()].filter((id) => before.positions.has(id));
     const regrouped = new Set(
-      newOrder.filter((id) => before.positions.get(id)?.pinned !== positions.get(id)?.pinned),
+      newOrder.filter((id) => before.positions.get(id)?.group !== positions.get(id)?.group),
     );
+    const questionGroupChanged = [...positions].some(
+      ([id, { group }]) =>
+        (group === "waiting") !== (before.positions.get(id)?.group === "waiting"),
+    );
+    if (questionGroupChanged) {
+      // Commit drag targets with the question group, not after tabs travel across its boundary.
+      for (const { element: tab } of positions.values()) {
+        const animation = animations.current.get(tab);
+        animations.current.delete(tab);
+        animation?.cancel();
+      }
+    }
     const oldIndices = new Map(oldOrder.map((id, index) => [id, index]));
     let moved: string | undefined;
     let distance = 0;
@@ -330,11 +342,13 @@ export function useTabMotion({
       const right = left + tab.offsetWidth;
       const center = (left + right) / 2;
       let offset = 0;
-      if (entering && returning && !overflowing) {
-        const from = id === before.attached ? returnFrom?.left : undefined;
-        offset = from === undefined ? -8 : from - tab.getBoundingClientRect().left;
-      } else if (local) offset = (local.centers.get(id) ?? center) - center;
-      else if (changed && !overflowing) offset = (oldLefts.get(id) ?? left) - left;
+      if (!questionGroupChanged) {
+        if (entering && returning && !overflowing) {
+          const from = id === before.attached ? returnFrom?.left : undefined;
+          offset = from === undefined ? -8 : from - tab.getBoundingClientRect().left;
+        } else if (local) offset = (local.centers.get(id) ?? center) - center;
+        else if (changed && !overflowing) offset = (oldLefts.get(id) ?? left) - left;
+      }
       // Even a positive starting offset must fit within the strip's real layout.
       offset = Math.min(offset, end - right);
       if (Math.abs(offset) >= 0.5 || entering || local?.id === id) {

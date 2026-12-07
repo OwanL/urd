@@ -67,8 +67,6 @@ for (const input of ["keyboard", "drag"] as const) {
       const last = chatId(5);
       const tabs = [idle, first, middle, second, last];
       const host = await startMembershipHost(t, tabs);
-      host.status(first, "waiting", true);
-      host.status(second, "waiting", true);
       const { page, url } = await host.view(idle);
       const moves: WorkspaceTabChange[] = [];
       await page.route("**/api/workspace/tabs", async (route) => {
@@ -80,7 +78,26 @@ for (const input of ["keyboard", "drag"] as const) {
         const updated = changeTabLayout({ revision, tabs, pinnedCount: 0 }, change);
         await route.fulfill({ json: { ...updated, revision: revision + 1 } });
       });
+      await page.emulateMedia({ reducedMotion: "no-preference" });
       await page.goto(url);
+      await tab(page, last).waitFor();
+      assert.deepEqual(await stripOrder(page), tabs);
+      if (input === "drag") {
+        // Keep any travel in its starting slots so this gesture doesn't race the animation clock.
+        await page.evaluate(() => {
+          const animate = Element.prototype.animate;
+          Element.prototype.animate = function (frames, options) {
+            const animation = animate.call(this, frames, options);
+            if (this.matches(".chat-tabs .chat-tab")) {
+              animation.pause();
+              animation.currentTime = 0;
+            }
+            return animation;
+          };
+        });
+      }
+      host.status(first, "waiting", true);
+      host.status(second, "waiting", true);
       await tab(page, first).locator(".tab-question-marker").waitFor();
       await tab(page, second).locator(".tab-question-marker").waitFor();
       assert.deepEqual(await stripOrder(page), [first, second, idle, middle, last]);
@@ -100,9 +117,10 @@ for (const input of ["keyboard", "drag"] as const) {
         await tab(page, idle).press("Alt+Shift+ArrowLeft");
         await tab(page, second).press("Alt+Shift+ArrowRight");
       } else {
-        await drag(idle, first);
         await drag(second, idle);
+        await drag(idle, first);
       }
+      assert.deepEqual(await stripOrder(page), [first, second, idle, middle, last]);
       const saved = page.waitForResponse(
         (response) =>
           response.url().endsWith("/api/workspace/tabs") && response.request().method() === "POST",

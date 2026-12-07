@@ -482,6 +482,7 @@ export function ChatTabs({
       <div
         key={id}
         data-tab-id={id}
+        data-tab-group={arrangementGroup(tab)}
         class={`chat-tab ${id === activeId ? "is-active" : ""} ${drag.draggedId === id ? "is-dragging" : ""} ${completed ? "has-unread" : ""} ${context?.id === id ? "is-context-target" : ""} ${pinned ? "is-pinned" : ""}`}
         onPointerEnter={!questionLabel ? hoverAgents : undefined}
         onPointerLeave={hoverAgents && !questionLabel ? subagents.leave : undefined}

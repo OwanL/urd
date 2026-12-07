@@ -117,13 +117,13 @@ export function installMotionStudies() {
   new MutationObserver(() => {
     if (prefersReducedMotion()) clear();
   }).observe(document.documentElement, { attributeFilter: ["data-reduced-motion"] });
-  function give(tab: HTMLElement, depth: number, duration: number) {
+  function give(tab: HTMLElement, depth: number, rebound: number, duration: number) {
     neighborMotion.get(tab)?.cancel();
     const animation = tab.animate(
       [
         { scale: "1 1" },
         { scale: `1 ${depth}`, offset: 0.2 },
-        { scale: "1 1.08", offset: 0.55 },
+        { scale: `1 ${rebound}`, offset: 0.55 },
         { scale: "1 1" },
       ],
       { duration, easing: "ease-out" },
@@ -173,14 +173,14 @@ export function installMotionStudies() {
     }
     if (study === "impact") {
       for (const tab of changed) {
-        give(tab, 0.72, 180);
+        give(tab, 0.62, 1.13, 180);
         const direction = Math.sign(Number.parseFloat(tab.style.translate) || 1);
         echo(
           tab,
           [
-            { transform: `translateX(${-direction * 22}px) scale(.76, 1.16)`, opacity: 1 },
+            { transform: `translateX(${-direction * 28}px) scale(.68, 1.2)`, opacity: 1 },
             {
-              transform: `translateX(${direction * 8}px) scale(1.06, .94)`,
+              transform: `translateX(${direction * 11}px) scale(1.1, .9)`,
               opacity: 0.9,
               offset: 0.55,
             },
@@ -194,7 +194,7 @@ export function installMotionStudies() {
       for (const [index, tab] of [
         ...strip.querySelectorAll<HTMLElement>(".chat-tab:not(.is-dragging)"),
       ].entries()) {
-        give(tab, 0.82, 280);
+        give(tab, 0.82, 1.08, 280);
         echo(
           tab,
           [
@@ -244,14 +244,19 @@ export function installMotionStudies() {
       observer.disconnect();
       stopNeighbors();
       releaseRail();
+      const impact = study === "impact";
       echo(
         held,
         [
-          { transform: "scale(1.03, .72)", opacity: 1 },
-          { transform: "scale(.94, 1.12)", opacity: 0.85, offset: 0.48 },
+          { transform: impact ? "scale(1.09, .61)" : "scale(1.03, .72)", opacity: 1 },
+          {
+            transform: impact ? "scale(.91, 1.18)" : "scale(.94, 1.12)",
+            opacity: 0.85,
+            offset: 0.48,
+          },
           { transform: "none", opacity: 0 },
         ],
-        study === "impact" ? 300 : 480,
+        impact ? 300 : 480,
       );
     },
     true,

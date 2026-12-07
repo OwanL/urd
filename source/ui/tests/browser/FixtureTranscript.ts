@@ -3,21 +3,26 @@ import type {
   TranscriptClear,
   TranscriptFrame,
   TranscriptWatch,
+  TranscriptWindow,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
 
-// Workspace-only browser fixtures have no history; send their controls on an empty board.
+type FixtureHistory = Pick<TranscriptWindow, "blocks" | "rows">;
+
 export class FixtureTranscript {
   private watch: TranscriptWatch | null = null;
   private sequence = 0;
   private readonly send: (event: string, frame: TranscriptFrame) => void;
   private readonly readSnapshot: (session: string) => Promise<SessionSnapshot | null>;
+  private readonly history: (session: string) => FixtureHistory;
 
   constructor(
     send: (event: string, frame: TranscriptFrame) => void,
     readSnapshot: (session: string) => Promise<SessionSnapshot | null>,
+    history = (_session: string): FixtureHistory => ({ blocks: [], rows: [] }),
   ) {
     this.send = send;
     this.readSnapshot = readSnapshot;
+    this.history = history;
   }
 
   async register(body: unknown): Promise<Response> {
@@ -52,6 +57,7 @@ export class FixtureTranscript {
       this.send("transcriptDelta", { ...frame, baseSequence: previous });
       return;
     }
+    const { blocks, rows } = this.history(watch.session);
     this.send("transcriptSnapshot", {
       ...frame,
       target: watch.target,
@@ -60,13 +66,13 @@ export class FixtureTranscript {
           sessionId: watch.session,
           historyRevision: snapshot.historyRevision,
           positionVersion: 0,
-          entryCount: 0,
-          totalWeight: 0,
+          entryCount: rows.length,
+          totalWeight: rows.length,
         },
         formatterVersion: frame.formatterVersion,
-        blockCount: 0,
-        blocks: [],
-        rows: [],
+        blockCount: blocks.length,
+        blocks,
+        rows,
         hasBefore: false,
         hasAfter: false,
       },

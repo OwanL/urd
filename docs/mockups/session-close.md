@@ -37,4 +37,4 @@ The studio follows Urd's motion preference. **Reduced motion** previews that pat
 
 ## Limits
 
-Animations run in the mockup only. Urd's tab and workspace code still close tabs immediately. Timings are first guesses, so choose a direction before tuning them.
+The studio's selectable close and switch concepts (including the tally counter) run only in the mockup. The real tab strip uses a restrained version of the elastic press and settle without delaying tab close or moving the transcript. To try it on the real Workspace with sample chats, run `npm exec -- vite tests/mockups/workspace-tabs --host 127.0.0.1` from `source/ui` on its own loopback port. Reload the preview to restore its tabs.

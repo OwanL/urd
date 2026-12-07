@@ -3,7 +3,12 @@ import {
   type WorkspaceTabChange,
   type WorkspaceTabLayout,
 } from "../../../workspace/WorkspaceTabs.ts";
-import { sessions, toolPayload } from "./Scenario.ts";
+import { fetchFixtureSnapshot, FixtureTranscript } from "../../browser/FixtureTranscript.ts";
+import type {
+  TranscriptBlock,
+  TranscriptRow,
+} from "../../../sessions/transcript/TranscriptProtocol.ts";
+import { sessions as sampleSessions, toolPayload, type Turn } from "./Scenario.ts";
 
 const connection = {
   id: "50000000-0000-0000-0000-000000000001",
@@ -63,7 +68,9 @@ const json = (value: unknown, status = 200) =>
   });
 
 // Isolated in-page transport: even unknown URLs and mutations are never forwarded.
-export function installPreviewServer(): void {
+export function installPreviewServer({ tabs }: { tabs?: typeof sampleSessions } = {}): void {
+  const sessions = tabs ?? sampleSessions;
+  const open = new Set(sessions.map((session) => session.id));
   if (!location.hash && sessions[0]) history.replaceState(null, "", `#${sessions[0].id}`);
   let layout: WorkspaceTabLayout = { revision: 0, tabs: sessions.map((s) => s.id), pinnedCount: 0 };
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -73,6 +80,11 @@ export function installPreviewServer(): void {
       new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
     );
   };
+  const transcript = new FixtureTranscript(
+    send,
+    (id) => (open.has(id) ? fetchFixtureSnapshot(window.fetch, id) : Promise.resolve(null)),
+    (id) => previewHistory(sessions.find((session) => session.id === id)?.turns ?? []),
+  );
   window.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
     const path = url.pathname;
@@ -145,6 +157,20 @@ export function installPreviewServer(): void {
       }
       return new Response(null, { status: 204 });
     }
+    if (tabs && path === "/api/events/preview/transcript" && method === "POST")
+      return transcript.register(JSON.stringify(await body()));
+    const close = /^\/api\/sessions\/([^/]+)\/close$/.exec(path);
+    if (tabs && close && method === "POST" && open.delete(close[1]!)) {
+      const index = layout.tabs.indexOf(close[1]!);
+      layout = {
+        ...layout,
+        tabs: layout.tabs.filter((id) => id !== close[1]),
+        pinnedCount: layout.pinnedCount - (index >= 0 && index < layout.pinnedCount ? 1 : 0),
+        revision: layout.revision + 1,
+      };
+      send("sessions-changed", {});
+      return new Response(null, { status: 204 });
+    }
     if (path === "/api/workspace/tabs") {
       if (method === "POST") {
         const change = (await body()) as WorkspaceTabChange & { revision: number };
@@ -177,7 +203,10 @@ export function installPreviewServer(): void {
     if (path === `/api/providers/${connection.id}/credentials`)
       return json({ connectionId: connection.id, isDisconnecting: false });
     if (path === "/api/sessions")
-      return json({ sessionIds: sessions.map((s) => s.id), nextCursor: null });
+      return json({
+        sessionIds: sessions.filter((s) => open.has(s.id)).map((s) => s.id),
+        nextCursor: null,
+      });
     if (path === "/api/sessions/snoozed")
       return json({ now: new Date().toISOString(), sessions: [] });
     if (path === "/api/usage")
@@ -232,10 +261,57 @@ export function installPreviewServer(): void {
         });
       const tool = /^tool-calls\/[^/]+\/([^/]+)$/.exec(operation);
       if (tool) return json(toolPayload(session.id, decodeURIComponent(tool[1]!)));
+      if (tabs && operation === "prompt-queue") return json({ sessionId: session.id, entries: [] });
       if (operation === "user-questions" || operation === "subagents/live") return json([]);
       if (operation === "not-sent") return json({ inputs: [], nextCursor: null });
       if (operation === "activity") return json(null);
     }
     return json({ error: "Not available in preview" }, 404);
   };
+}
+
+function previewHistory(turns: readonly Turn[]) {
+  const rows: TranscriptRow[] = [];
+  const blocks: TranscriptBlock[] = [];
+  const messages = turns.flatMap(({ prompt, answer }) => [
+    { kind: "user" as const, text: prompt },
+    { kind: "text" as const, text: answer },
+  ]);
+  for (const [entryOrder, { kind, text }] of messages.entries()) {
+    const id = `entry-${entryOrder}`;
+    const source = { start: 0, end: new TextEncoder().encode(text).length };
+    rows.push({
+      entryOrder,
+      entry: {
+        entry: { executionId: "preview", entryId: id, kind, historyRevision: 1 },
+        createdAt: null,
+        text: null,
+        tool: null,
+      },
+      toolLabel: null,
+      child: null,
+      fold: null,
+      managedImages: [],
+    });
+    blocks.push({
+      id,
+      contentStamp: id,
+      entryOrder,
+      kind: "markdown",
+      markdown: {
+        id,
+        representationVersion: 1,
+        identity: { entryId: id, messageId: id, entryOrder },
+        order: 0,
+        kind: "markdown",
+        source,
+        contentStamp: id,
+        geometry: { textUtf8Bytes: source.end, lineBreaks: (text.match(/\n/g) ?? []).length },
+        contexts: [{ kind: "paragraph", sourceStart: 0 }],
+        text: [{ context: 1, kind: "text", text, source }],
+        values: [],
+      },
+    });
+  }
+  return { rows, blocks };
 }

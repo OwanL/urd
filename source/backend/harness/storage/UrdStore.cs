@@ -148,6 +148,12 @@ public sealed partial class UrdStore : IDisposable {
     return deleted;
   }
 
+  internal (string Day, long Count) ReadClosedToday() => database.Read(transaction =>
+      database.QuerySingleOrDefault(transaction, """
+          SELECT date('now', 'localtime') AS day,
+              COALESCE((SELECT count FROM closed_session_daily_counts WHERE day = date('now', 'localtime')), 0) AS count;
+          """, row => (row.String("day"), row.Long("count"))));
+
   public bool IsSetupComplete() => database.Read(transaction =>
       database.Scalar<long>(transaction, "SELECT EXISTS(SELECT 1 FROM setup_completion WHERE singleton = 1);") != 0);
 

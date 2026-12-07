@@ -37,8 +37,10 @@ public sealed class SessionClosureStorageTests {
       RecordUsage(store, unrelated, later, 0.40m);
       RecordUsage(store, null, later, 0.80m);
       Assert.False(store.DeletePrimarySession(child));
+      Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM closed_session_daily_counts;")); // raw-sql: children are not primary closures
       Assert.True(store.DeletePrimarySession(primary));
       Assert.False(store.DeletePrimarySession(primary));
+      Assert.Equal(1L, database.Scalar("SELECT count FROM closed_session_daily_counts WHERE day = date('now', 'localtime');")); // raw-sql: the entire tree counts once
     }
 
     using UrdStore reopened = UrdStore.Open(database.Path);
@@ -78,6 +80,7 @@ public sealed class SessionClosureStorageTests {
     Assert.Equal(1.40m, reopened.ReadUsage(null, later, later).Totals.CostUsd);
 
     Assert.True(reopened.DeletePrimarySession(unrelated));
+    Assert.Equal(2L, database.Scalar("SELECT SUM(count) FROM closed_session_daily_counts;")); // raw-sql: each successful primary closure counts once
     Assert.Equal(global.Totals, reopened.ReadUsage(null, first, later).Totals);
     Assert.Single(reopened.ReadUsage(null, first, later).Recent); // unattributed
     Assert.Empty(Directory.GetFiles(toolDirectory));
@@ -169,8 +172,10 @@ public sealed class SessionClosureStorageTests {
     Assert.Single(Directory.GetFiles(images));
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM closed_session_usage;")); // raw-sql: failed commit must roll back compact session accounting
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM closed_usage_totals;")); // raw-sql: failed commit must roll back global accounting aggregates
+    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM closed_session_daily_counts;")); // raw-sql: failed commit must roll back the closure tally
     database.Execute("DROP TRIGGER fail_close;");
     Assert.True(store.DeletePrimarySession(primary));
+    Assert.Equal(1L, database.Scalar("SELECT SUM(count) FROM closed_session_daily_counts;")); // raw-sql: retry counts the successful closure only
     Assert.Equal(0.20m, store.ReadUsage(primary).Totals.CostUsd);
     Assert.Empty(Directory.GetFiles(images));
   }

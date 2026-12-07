@@ -152,6 +152,11 @@ internal static class SessionRoutes {
     await HttpJson.RequireEmptyAsync(http.Request, http.RequestAborted);
 
     SessionCloseStatus closed = await sessions.ClosePrimaryAsync(sessionId, http.RequestAborted);
+    if (closed == SessionCloseStatus.Closed) {
+      var (day, count) = sessions.ReadClosedToday();
+      http.Response.Headers["X-Urd-Closed-Day"] = day;
+      http.Response.Headers["X-Urd-Closed-Today"] = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
     return closed switch {
       SessionCloseStatus.Closed => Results.NoContent(),
       SessionCloseStatus.Busy => Results.Conflict(),

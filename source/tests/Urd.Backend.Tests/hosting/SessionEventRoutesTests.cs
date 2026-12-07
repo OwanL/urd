@@ -77,6 +77,10 @@ public sealed class SessionEventRoutesTests {
     string closePath = $"/api/sessions/{sessionId}/close";
     using HttpResponseMessage closed = await RequestAsync(server.Client, HttpMethod.Post, closePath, JsonBody("{}"));
     Assert.Equal(HttpStatusCode.NoContent, closed.StatusCode);
+    Assert.Equal("1", closed.Headers.GetValues("X-Urd-Closed-Today").Single());
+    Assert.True(DateOnly.TryParseExact(closed.Headers.GetValues("X-Urd-Closed-Day").Single(), "yyyy-MM-dd",
+        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _));
+    Assert.Empty(await closed.Content.ReadAsByteArrayAsync());
     Assert.Equal("unavailable", (await ReadEventAsync(reader, "status")).GetProperty("status").GetString());
     await ReadEventAsync(reader, "workspace-tabs-changed");
     Assert.Empty((await ReadEventAsync(reader, "sessions-changed")).EnumerateObject());
@@ -86,6 +90,7 @@ public sealed class SessionEventRoutesTests {
 
     using HttpResponseMessage alreadyClosed = await RequestAsync(server.Client, HttpMethod.Post, closePath, JsonBody("{}"));
     Assert.Equal(HttpStatusCode.NotFound, alreadyClosed.StatusCode);
+    Assert.False(alreadyClosed.Headers.Contains("X-Urd-Closed-Today"));
     await AssertNoEventAsync(reader, TimeSpan.FromMilliseconds(200));
 
     stream.Dispose();

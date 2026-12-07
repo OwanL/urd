@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 68;
+  private const int SchemaVersion = 69;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
 
@@ -139,6 +139,13 @@ internal static class DatabaseSchema {
       """;
 
   private const string MarkdownImagesIndex = "CREATE INDEX markdown_images_file ON markdown_images(file_hash);";
+
+  private const string ClosedSessionDailyCountsTable = """
+      CREATE TABLE closed_session_daily_counts (
+          day TEXT PRIMARY KEY,
+          count INTEGER NOT NULL CHECK (count >= 0)
+      ) STRICT;
+      """;
 
   private const string ClosedUsageSchema = """
       CREATE TABLE closed_session_usage (
@@ -391,7 +398,8 @@ internal static class DatabaseSchema {
       TranscriptFoldStorage.Backfill, TranscriptFoldStorage.IndexByAnswer, TranscriptFoldPositions.Schema,
       TranscriptFoldPositions.Backfill
     ],
-    [67] = [PromptQueueStorage.Schema]
+    [67] = [PromptQueueStorage.Schema],
+    [68] = [ClosedSessionDailyCountsTable]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -448,6 +456,7 @@ internal static class DatabaseSchema {
       CREATE INDEX usage_requests_session_time ON usage_requests(session_id, started_at);
       CREATE INDEX usage_requests_time ON usage_requests(started_at);
       {{ClosedUsageSchema}}
+      {{ClosedSessionDailyCountsTable}}
       CREATE TABLE sessions (
           session_id TEXT NOT NULL PRIMARY KEY,
           history_revision INTEGER NOT NULL CHECK (history_revision >= 0),

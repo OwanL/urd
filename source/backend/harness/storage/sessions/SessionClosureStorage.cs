@@ -42,6 +42,10 @@ internal sealed class SessionClosureStorage(Database database, SessionImageClean
     images.CollectCandidates(transaction);
     CompactUsage(transaction, sessionId);
     DeleteHistory(transaction);
+    database.Execute(transaction, """
+        INSERT INTO closed_session_daily_counts (day, count) VALUES (date('now', 'localtime'), 1)
+        ON CONFLICT(day) DO UPDATE SET count = count + 1;
+        """);
     var orphaned = images.ReadOrphans(transaction);
     database.Execute(transaction, "DROP TABLE closing_sessions;");
     cancellationToken.ThrowIfCancellationRequested();

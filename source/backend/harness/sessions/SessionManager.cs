@@ -161,6 +161,8 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
     return result;
   }
 
+  internal (string Day, long Count) ReadClosedToday() => store.ReadClosedToday();
+
   // Caller holds the registry lock. A closed handle can still be retained for process cleanup.
   private PrimarySession? FindPrimary(Guid sessionId, bool rejectChild) {
     if (registry.FindPrimary(sessionId) is { } cached)

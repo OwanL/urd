@@ -57,20 +57,67 @@ public sealed class DatabaseSchemaTests {
       """)); // raw-sql: current schema must reject an empty request identity
   }
 
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public void ClosedSessionDailyCountsSchemaIsEmptyAndEnforcesConstraints(bool upgrade) {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path))
+      store.Sessions.CreatePrimary(session);
+
+    if (upgrade)
+      database.Execute("""
+          INSERT INTO closed_session_usage (session_id, first_started_at, last_started_at, cost_nano_usd,
+              requests, estimated_requests, unknown_requests, errors)
+          VALUES ('old-closed-session', '2026-12-07', '2026-12-07', 0, 1, 0, 0, 0);
+          DROP TABLE closed_session_daily_counts;
+          PRAGMA user_version = 68;
+          """);
+    using (UrdStore store = UrdStore.Open(database.Path))
+      Assert.NotNull(store);
+
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: verify fresh and upgraded version
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sessions;")); // raw-sql: migration preserves existing data
+    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM closed_session_daily_counts;")); // raw-sql: migration does not backfill
+    if (upgrade)
+      Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM closed_session_usage;")); // raw-sql: retained closed usage is not backfilled
+    database.Execute("INSERT INTO closed_session_daily_counts VALUES ('2026-12-07', 0);");
+    Assert.Throws<SqliteException>(() => database.Execute("INSERT INTO closed_session_daily_counts VALUES ('2026-12-07', 1);"));
+    Assert.Throws<SqliteException>(() => database.Execute("INSERT INTO closed_session_daily_counts VALUES ('2026-12-08', -1);"));
+    Assert.Throws<SqliteException>(() => database.Execute("INSERT INTO closed_session_daily_counts VALUES ('2026-12-08', NULL);"));
+    Assert.Throws<SqliteException>(() => database.Execute("INSERT INTO closed_session_daily_counts VALUES (NULL, 1);"));
+  }
+
+  [Fact]
+  public void Schema68DailyCountsMigrationRollsBackAndRetries() {
+    using var database = new TemporaryDatabase();
+    using (UrdStore store = UrdStore.Open(database.Path))
+      store.Sessions.CreatePrimary(Guid.NewGuid());
+    database.Execute("DROP TABLE closed_session_daily_counts; CREATE VIEW closed_session_daily_counts AS SELECT 1; PRAGMA user_version = 68;");
+    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Equal(68L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed migration preserves source version
+    Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sessions;")); // raw-sql: failed migration preserves data
+    database.Execute("DROP VIEW closed_session_daily_counts;");
+    using UrdStore upgraded = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry upgrades
+    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM closed_session_daily_counts;")); // raw-sql: no backfill on retry
+  }
+
   [Fact]
   public void Schema67PromptQueueMigrationRollsBackAndRetries() {
     using var database = new TemporaryDatabase();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(Guid.NewGuid());
 
-    database.Execute("DROP TABLE prompt_queue; CREATE VIEW prompt_queue_order AS SELECT 1; PRAGMA user_version = 67;");
+    database.Execute("DROP TABLE closed_session_daily_counts; DROP TABLE prompt_queue; CREATE VIEW prompt_queue_order AS SELECT 1; PRAGMA user_version = 67;");
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
     Assert.Equal(67L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed schema 68 migration retains the source version
     Assert.Null(database.Scalar("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'prompt_queue';")); // raw-sql: table creation is rolled back with its index failure
 
     database.Execute("DROP VIEW prompt_queue_order;");
     using UrdStore upgraded = UrdStore.Open(database.Path);
-    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances to schema 68
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances to the current schema
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'prompt_queue';")); // raw-sql: retry installs the queue table
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'prompt_queue_order';")); // raw-sql: retry installs the queue index
   }
@@ -92,6 +139,7 @@ public sealed class DatabaseSchemaTests {
       """); // raw-sql: fresh schema must accept a GIF before reconstructing the older schema
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM markdown_images WHERE image_key = 'fresh-gif';")); // raw-sql: confirm the fresh GIF was inserted
     database.Execute("""
+      DROP TABLE closed_session_daily_counts;
       DROP TABLE prompt_queue;
       DROP TABLE markdown_images;
       CREATE TABLE markdown_images (
@@ -147,6 +195,7 @@ public sealed class DatabaseSchemaTests {
       INSERT INTO markdown_images (message_ordinal, image_key, file_hash, media_type, byte_length)
       SELECT ordinal, 'legacy-key', 'legacy-hash', 'image/png', 123 FROM execution_messages LIMIT 1;
       ALTER TABLE markdown_images DROP COLUMN width;
+      DROP TABLE closed_session_daily_counts;
       DROP TABLE prompt_queue;
       PRAGMA user_version = 64;
       """); // raw-sql: retain height to fail the second migration step

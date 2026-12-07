@@ -1,3 +1,4 @@
+import { ErrorRow } from "../controls/ErrorRow.tsx";
 import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import { useTranscript } from "../sessions/transcript/useTranscript.ts";
 
@@ -18,14 +19,14 @@ export function TranscriptHandoffStatus({
   return (
     <>
       {error && staging && (
-        <div class="workspace-error" role="alert">
+        <ErrorRow class="workspace-error">
           {error}{" "}
           {retryable && (
             <button type="button" onClick={() => sync.retry(staging)}>
               Retry
             </button>
           )}
-        </div>
+        </ErrorRow>
       )}
       {lastKnown && (
         <div class="connection-feedback" role="status">

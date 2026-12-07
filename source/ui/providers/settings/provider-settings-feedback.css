@@ -1,3 +1,7 @@
 .provider-settings .provider-settings-feedback:empty {
   display: none;
 }
+
+.provider-settings .provider-settings-feedback .provider-settings-warning {
+  border-left-color: var(--warning);
+}

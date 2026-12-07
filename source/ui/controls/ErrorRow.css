@@ -1,0 +1,20 @@
+.error-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.error-row > .icon {
+  align-self: start;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: 3px;
+}
+
+.error-row > span {
+  min-width: 0;
+}

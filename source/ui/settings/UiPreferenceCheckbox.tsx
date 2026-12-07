@@ -1,3 +1,4 @@
+import { ErrorRow } from "../controls/ErrorRow.tsx";
 import type { UiPreference } from "../preferences/PreferencesClient.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 
@@ -24,7 +25,7 @@ export function UiPreferenceCheckbox({
       </label>
       {error && (
         <div class="general-settings-feedback">
-          <p role="alert">{error}</p>
+          <ErrorRow>{error}</ErrorRow>
         </div>
       )}
     </div>

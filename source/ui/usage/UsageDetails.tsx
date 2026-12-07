@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState } from "preact/hooks";
+import { WarningRow } from "../controls/WarningRow.tsx";
 import type { UsageRange, UsageSummary } from "./Usage.ts";
 import { UsageClient } from "./UsageClient.ts";
 import { UsageComposition } from "./UsageComposition.tsx";
@@ -104,9 +105,9 @@ function UsageSnapshot({ client, sessionId, range }: UsageDetailsProps) {
         </strong>
       </header>
       {state.stale && (
-        <p class="usage-warning" role="status">
-          {state.summary ? "Stale totals · refresh failed" : "Usage unavailable"}
-        </p>
+        <div class="usage-status" role="status">
+          <WarningRow>{summary ? "Stale totals · refresh failed" : "Usage unavailable"}</WarningRow>
+        </div>
       )}
       {state.loading && <p class="usage-muted">Loading…</p>}
       {summary && (

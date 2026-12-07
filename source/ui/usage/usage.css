@@ -76,9 +76,8 @@
   color: var(--text-primary);
 }
 
-.usage-stale-mark,
-.usage-warning {
-  color: var(--danger);
+.usage-stale-mark {
+  color: var(--warning);
 }
 
 .usage-popover {
@@ -133,7 +132,7 @@
 }
 
 .usage-details > .usage-muted,
-.usage-details > .usage-warning {
+.usage-details > .usage-status {
   margin-top: 4px;
 }
 

@@ -26,9 +26,9 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
 
   internal async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(ProviderState state,
       IEnumerable<ChatMessage> messages, ChatOptions options,
-      [EnumeratorCancellation] CancellationToken cancellationToken, PromptCacheCapture? promptCache = null, TimeProvider? clock = null) {
+      [EnumeratorCancellation] CancellationToken cancellationToken, PromptCacheCapture? promptCache = null,
+      TimeProvider? clock = null, Action<SocketLoss>? reportSocketLoss = null) {
     using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, cancellationToken);
-    bool canRetract = TakeRetractionSupport(ref options);
     Guid? sessionId = TakeSessionId(ref options);
     ChatGptSocketRun? socketRun = TakeSocketRun(ref options);
     var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout,
@@ -40,36 +40,21 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         if (!await stream.MoveNextAsync().ConfigureAwait(false))
           break;
       } catch (ProviderOperationException failure) when (!cancellationToken.IsCancellationRequested) {
-        ReportFailure(state, sessionId, progress, socketRun, failure, canRetract);
+        ProviderDiagnostic? diagnostic = diagnose is null ? null : CreateDiagnostic(state.Connection, sessionId,
+            progress.Transport, progress.Stage, failure.Failure, failure.DiagnosticCause, progress);
+        if (failure.IsSocketConnectionLost && socketRun is not null && reportSocketLoss is not null)
+          reportSocketLoss(new(state, socketRun, progress.StreamStarted, diagnostic));
+        else if (diagnostic is not null)
+          diagnose?.Invoke(diagnostic);
         throw;
       }
       yield return stream.Current;
     }
   }
 
-  private void ReportFailure(ProviderState state, Guid? sessionId, InferenceStreamProgress progress,
-      ChatGptSocketRun? socketRun, ProviderOperationException failure, bool canRetract) {
-    ProviderRecovery? recovery = null;
-    if (failure.IsSocketConnectionLost && socketRun is not null) {
-      if (progress.StreamStarted && !canRetract) {
-        socketRun.ScheduleHttpFallback(state);
-        recovery = ProviderRecovery.SkippedAfterStreamStarted;
-      } else {
-        socketRun.UseHttps();
-        failure.RetrySocketOnHttps = true;
-        recovery = ProviderRecovery.RetryingOnHttps;
-      }
-    }
-    if (diagnose is null)
-      return;
-    ProviderDiagnostic diagnostic = CreateDiagnostic(state.Connection, sessionId, progress.Transport, progress.Stage,
-        failure.Failure, failure.DiagnosticCause, progress) with { Recovery = recovery };
-    if (failure.RetrySocketOnHttps) {
-      diagnostic = diagnostic with { RecoveryId = Guid.NewGuid() };
-      failure.SocketRecovery = diagnostic;
-    }
-    diagnose(diagnostic);
-  }
+  // Native stream progress is separate from projected output; even an invisible wire terminal counts.
+  internal readonly record struct SocketLoss(ProviderState State, ChatGptSocketRun Run, bool StreamStarted,
+      ProviderDiagnostic? Diagnostic);
 
   private static ProviderDiagnostic CreateDiagnostic(ProviderConnection connection, Guid? sessionId, string transport,
       string stage, ProviderFailure failure, ProviderDiagnostic.Cause? cause, InferenceStreamProgress? progress = null) =>
@@ -228,15 +213,6 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
         ModelId = update.ModelId,
         CreatedAt = update.CreatedAt
       }, ProviderTokenUsage.IsFinal(update.RawRepresentation, chatFinished));
-
-  private static bool TakeRetractionSupport(ref ChatOptions options) {
-    if (options.AdditionalProperties?.TryGetValue(ProviderRequests.RetractPartialResponseProperty, out object? value) is not true)
-      return false;
-    options = options.Clone();
-    options.AdditionalProperties = new(options.AdditionalProperties!);
-    options.AdditionalProperties.Remove(ProviderRequests.RetractPartialResponseProperty);
-    return value is true;
-  }
 
   private static Guid? TakeSessionId(ref ChatOptions options) {
     if (options.AdditionalProperties?.TryGetValue(SessionIdProperty, out object? value) != true)

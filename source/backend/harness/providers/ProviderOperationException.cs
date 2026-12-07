@@ -31,8 +31,6 @@ public sealed class ProviderOperationException : Exception {
   internal bool IsPreStreamServiceUnavailable { get; private init; }
   internal bool ModelUnavailableBeforeOutput { get; private init; }
   internal bool IsSocketConnectionLost { get; private init; }
-  internal bool RetrySocketOnHttps { get; set; }
-  internal ProviderDiagnostic? SocketRecovery { get; set; }
   internal ProviderDiagnostic.Cause? DiagnosticCause { get; private init; }
 
   internal static ProviderOperationException FromProviderError(Exception error,

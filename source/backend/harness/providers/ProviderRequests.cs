@@ -95,16 +95,19 @@ internal sealed class ProviderRequests(
       Func<DateTimeOffset?, Task>? publishRetry = TakeRetryStatus(prepared);
       string? imageModel = options.ModelId is { Length: > 0 and <= 256 } modelId && !modelId.Any(char.IsControl)
           && input.Any(message => message.Contents.Any(ContainsImage)) ? modelId : null;
-      bool canRetract = prepared.AdditionalProperties?.TryGetValue(RetractPartialResponseProperty, out object? retract) == true
+      bool canRetract = prepared.AdditionalProperties?.Remove(RetractPartialResponseProperty, out object? retract) == true
           && retract is true;
       ProviderOperationException? previousFailure = null;
+      bool immediateFallback = false;
+      Action<OpenAIInferenceClient.SocketLoss>? reportSocketLoss = expectedBinding.Route == ProviderRoute.ChatGpt
+          ? PlanSocketFallback : null;
       int attemptNumber = 0;
       while (completedState is null) {
         ProviderHealth health = await CurrentHealthAsync(expectedBinding.Id, token);
         ProviderHealth.Attempt attempt;
         try {
           attempt = await health.EnterAsync(context.SessionId, previousFailure is not null ? attemptNumber + 1 : null,
-              previousFailure?.RetrySocketOnHttps == true,
+              immediateFallback,
               previousFailure?.Failure == ProviderFailure.RateLimited ? publishRetry : null, token,
               context.ObserveProviderWait);
         } catch (ProviderHealth.InvalidatedException) {
@@ -124,7 +127,9 @@ internal sealed class ProviderRequests(
         bool observed = false;
         bool hasNativeProgress = transport.Connection.Api == LlmApi.AnthropicMessages;
         attemptNumber++;
-        await using (var stream = ObserveInference(transport, input, wireOptions, context, attempt).GetAsyncEnumerator(token)) {
+        immediateFallback = false;
+        await using (var stream = ObserveInference(transport, input, wireOptions, context, attempt, reportSocketLoss)
+            .GetAsyncEnumerator(token)) {
           var read = await ReadUpdateAsync(stream, state, imageModel, token);
           while (read.HasUpdate) {
             ChatResponseUpdate update = stream.Current;
@@ -142,8 +147,6 @@ internal sealed class ProviderRequests(
             read = await ReadUpdateAsync(stream, state, imageModel, token);
           }
           rejected = read.Rejected;
-          if (rejected?.RetrySocketOnHttps == true)
-            socketRecovery = rejected.SocketRecovery;
         }
         token.ThrowIfCancellationRequested();
         if (rejected is null && completion is not null) {
@@ -168,6 +171,22 @@ internal sealed class ProviderRequests(
           requireCurrentGrant(state);
           throw new ProviderPauseException(CreatePause(PauseReason.Quota, state.Connection, health), rejected);
         }
+      }
+
+      void PlanSocketFallback(OpenAIInferenceClient.SocketLoss loss) {
+        if (loss.StreamStarted && !canRetract) {
+          loss.Run.ScheduleHttpFallback(loss.State);
+          if (loss.Diagnostic is { } skipped)
+            diagnose?.Invoke(skipped with { Recovery = ProviderRecovery.SkippedAfterStreamStarted });
+          return;
+        }
+        loss.Run.UseHttps();
+        if (loss.Diagnostic is { } diagnostic) {
+          var retrying = diagnostic with { Recovery = ProviderRecovery.RetryingOnHttps, RecoveryId = Guid.NewGuid() };
+          diagnose?.Invoke(retrying);
+          socketRecovery = retrying;
+        }
+        immediateFallback = true;
       }
     } finally {
       if (socketRecovery is null) {
@@ -244,13 +263,13 @@ internal sealed class ProviderRequests(
   }
 
   private UsageStream ObserveInference(ProviderState state, IReadOnlyList<ChatMessage> input, ChatOptions options,
-      UsageContext context, ProviderHealth.Attempt? attempt = null) {
+      UsageContext context, ProviderHealth.Attempt? attempt = null, Action<OpenAIInferenceClient.SocketLoss>? reportSocketLoss = null) {
     PromptCacheCapture? cache = context.PromptCache is { } scope
         ? new(scope.Monitor, scope.Stamp, state, options.ModelId!) : null;
     Action? recordProgress = attempt is null ? null : attempt.RecordProgress;
     return UsageStream.Observe(ct => (state.Connection.Api == LlmApi.AnthropicMessages
         ? anthropic.GetStreamingResponseAsync(state, input, options, ct, attempt?.IsProbe == true, retryClock, recordProgress)
-        : inference.GetStreamingResponseAsync(state, input, options, ct, cache, retryClock)).GetAsyncEnumerator(ct),
+        : inference.GetStreamingResponseAsync(state, input, options, ct, cache, retryClock, reportSocketLoss)).GetAsyncEnumerator(ct),
         usage, state.Connection, input, options, context, prices, cache, state.Catalog);
   }
 
@@ -280,8 +299,7 @@ internal sealed class ProviderRequests(
       CancellationToken cancellationToken) {
     try {
       return (await stream.MoveNextAsync(), null);
-    } catch (ProviderOperationException failure) when (failure.RetrySocketOnHttps ||
-        failure.FailureKind is ProviderFailureKind.Transient or ProviderFailureKind.Quota) {
+    } catch (ProviderOperationException failure) when (failure.FailureKind is ProviderFailureKind.Transient or ProviderFailureKind.Quota) {
       return (false, failure);
     } catch (ProviderOperationException failure) when (imageModel is not null && failure.Failure == ProviderFailure.ImageInputUnsupported) {
       using var held = await gate.AcquireAsync(cancellationToken);

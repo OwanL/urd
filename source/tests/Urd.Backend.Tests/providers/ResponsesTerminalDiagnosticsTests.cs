@@ -146,10 +146,11 @@ public sealed class ResponsesTerminalDiagnosticsTests {
 
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
     Assert.Contains("The request may have been processed", error.Message, StringComparison.Ordinal);
-    Assert.True(error.RetrySocketOnHttps);
+    Assert.True(error.IsSocketConnectionLost);
+    Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
     Assert.Null(error.InnerException);
     var diagnostic = Assert.Single(diagnostics);
-    Assert.Equal(ProviderRecovery.RetryingOnHttps, diagnostic.Recovery);
+    Assert.Null(diagnostic.Recovery);
     if (ioFailure) Assert.Equal("ConnectionError", diagnostic.HttpRequestError);
     else Assert.Equal("ConnectionAborted", diagnostic.SocketError);
     Assert.Single(socket.Sends);

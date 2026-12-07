@@ -15,7 +15,7 @@ import { SubagentMenu, useSubagentMenu } from "./SubagentMenu.tsx";
 import { TabContextMenu } from "./TabContextMenu.tsx";
 import { moveTab, tabGroup, type TabMoveAnchor } from "./TabOrder.ts";
 import { useTabDrag } from "./useTabDrag.ts";
-import { useWorkingTabMotion } from "./useWorkingTabMotion.ts";
+import { useTabMotion } from "./useTabMotion.ts";
 import { WorkingSessionsMenu, type WorkingSessionsMode } from "./WorkingSessionsMenu.tsx";
 import "./chat-tabs.css";
 
@@ -34,6 +34,7 @@ interface ChatTab {
 export interface ChatTabsProps {
   tabs: readonly ChatTab[];
   activeId: string | null;
+  animateChanges?: boolean;
   opening?: { tabId: string; session: string; sync: TranscriptSync } | null;
   workingTabs?: readonly { id: string; title: string }[];
   metricsStore?: WorkingSessionMetricsStore;
@@ -83,6 +84,7 @@ const arrangementGroup = (tab: ChatTab) => tabGroup(tab.pinned, !!tab.questionSt
 export function ChatTabs({
   tabs,
   activeId,
+  animateChanges = true,
   opening,
   workingTabs = noWorkingTabs,
   metricsStore,
@@ -190,10 +192,10 @@ export function ChatTabs({
   const subagents = useSubagentMenu();
   const { target, close: closeMenu } = subagents;
   const dragging = drag.draggedId !== null;
-  const cancelTabMotion = useWorkingTabMotion(
-    drag.strip,
-    workingSlot,
-    JSON.stringify(
+  const cancelTabMotion = useTabMotion({
+    strip: drag.strip,
+    slot: workingSlot,
+    layout: JSON.stringify(
       stripTabs.map(({ id, title, pinned, status, questionStatus }) => [
         id,
         title,
@@ -202,10 +204,13 @@ export function ChatTabs({
         questionStatus,
       ]),
     ),
-    workingTabs.map(({ id }) => id).join(","),
-    attachedTab?.id ?? null,
+    stripIds: stripTabs.map(({ id }) => id),
+    working: workingTabs.map(({ id }) => id).join(","),
+    attached: attachedTab?.id ?? null,
+    activeId,
     dragging,
-  );
+    enabled: animateChanges,
+  });
   const menuTab = target && tabs.find((tab) => tab.id === target.rootId);
   const menuUnavailable = !!target && !isBusySessionStatus(menuTab?.status);
   const contextTab = context && tabs.find((tab) => tab.id === context.id);

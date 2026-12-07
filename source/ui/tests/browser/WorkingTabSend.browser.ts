@@ -4,6 +4,16 @@ import { chromium } from "playwright";
 import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { promptQueuePath, startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 
+function assertElasticEasing(easing: string | undefined) {
+  assert.match(easing ?? "", /^linear\(/);
+  assert.ok(
+    easing!
+      .slice(7, -1)
+      .split(",")
+      .some((point) => Number(point) > 1),
+  );
+}
+
 async function seedModelSelection(host: Awaited<ReturnType<typeof startTranscriptHost>>) {
   const id = await host.create();
   // Make the real composer pick the provider we can hold, regardless of catalog tie order.
@@ -44,7 +54,11 @@ for (const reduced of [false, true]) {
                 left: this.getBoundingClientRect().left,
               });
               html.dataset.tabAnimations = JSON.stringify(animations);
-              pauseReturn = !working && selected === "true";
+              pauseReturn =
+                !working &&
+                selected === "true" &&
+                Array.isArray(keyframes) &&
+                "translate" in (keyframes[0] ?? {});
             }
             const animation = animate.call(this, keyframes, options);
             if (pauseReturn) animation.pause();
@@ -90,17 +104,20 @@ for (const reduced of [false, true]) {
               location: string;
               selected: string | null;
               keyframes: { translate: string }[];
-              options: { duration: number };
+              options: { easing?: string };
               left: number;
             }[],
         );
       const docking = (await animations()).find(
-        (animation) => animation.id === `tab-${id}` && animation.location === "working",
+        (animation) =>
+          animation.id === `tab-${id}` &&
+          animation.location === "working" &&
+          animation.keyframes[0]?.translate !== undefined,
       );
       if (reduced) assert.equal(docking, undefined);
       else {
         assert.ok(docking, "the reparented tab slides from its old position");
-        assert.equal(docking.options.duration, 160);
+        assertElasticEasing(docking.options.easing);
         assert.equal(docking.keyframes[1]!.translate, "0px");
         assert.ok(
           Math.abs(parseFloat(docking.keyframes[0]!.translate) + docking.left - oldLeft) <= 1,
@@ -116,13 +133,16 @@ for (const reduced of [false, true]) {
       await page.locator(`.chat-tabs #tab-${id}[aria-selected=true]`).waitFor();
       assert.equal(await draft.evaluate((input) => input === document.activeElement), true);
       const returning = (await animations()).find(
-        (animation) => animation.id === `tab-${id}` && animation.location === "ordinary",
+        (animation) =>
+          animation.id === `tab-${id}` &&
+          animation.location === "ordinary" &&
+          animation.keyframes[0]?.translate !== undefined,
       );
       if (reduced) assert.equal(returning, undefined);
       else {
         assert.ok(returning, "the selected tab slides back to the ordinary tab strip");
         assert.equal(returning.selected, "true");
-        assert.equal(returning.options.duration, 160);
+        assertElasticEasing(returning.options.easing);
         assert.equal(returning.keyframes[1]!.translate, "0px");
         assert.ok(
           Math.abs(parseFloat(returning.keyframes[0]!.translate) + returning.left - dockedLeft) <=

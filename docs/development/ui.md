@@ -32,6 +32,9 @@ selectors, one contextual play/stop control and integrated [provider settings](.
 Tabs take the header's remaining width beside New chat, Settings and Snoozed chats. Each tab fits within
 its scroll strip; activation, title changes and strip resizing reveal the active tab without fighting
 a drag. Tabs have a preferred width of 180px and truncate long titles.
+The departing tab compresses briefly, and neighboring tabs spring into the gap where there is room.
+Selection gives the incoming tab a small rebound without moving the transcript. Motion never holds up
+selection, close, or focus, and is skipped with reduced motion.
 **New chat** opens a single local composer page without a tab. A fresh workspace opens this page,
 and returning to it retains the draft, attachments and explicit choices. It remains navigable and
 editable while disconnected. Existing chats, including legacy empty chats, still use tabs.

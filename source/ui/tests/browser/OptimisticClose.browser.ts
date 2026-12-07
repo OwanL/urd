@@ -29,12 +29,55 @@ void test("closing a chat hides its tab and moves focus before the server respon
   await close.waitFor();
   const firstTabId = await first.getAttribute("id");
   assert.ok(firstTabId);
+  // Hold the departure and neighbor travel so their state can be inspected without a race
+  // against the animation clock. Selection's scale animation is deliberately left alone.
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (
+        this.classList.contains("chat-tab-departure") ||
+        (this.classList.contains("chat-tab") &&
+          Array.isArray(frames) &&
+          "translate" in (frames[0] ?? {}))
+      ) {
+        animation.pause();
+      }
+      return animation;
+    };
+  });
   await page.keyboard.press("Delete");
   await page.waitForFunction(() => window.optimisticClose.closePending);
   await first.waitFor({ state: "detached" });
   const secondId = await second.getAttribute("id");
   await page.waitForFunction((id) => document.activeElement?.id === id, secondId);
   assert.equal(await second.getAttribute("aria-selected"), "true");
+  const departure = page.locator(".chat-tab-departure");
+  assert.equal(await departure.count(), 1);
+  assert.equal(await departure.getAttribute("aria-hidden"), "true");
+  assert.equal(await departure.evaluate((element) => (element as HTMLElement).inert), true);
+  assert.equal(await departure.locator("[id]").count(), 0);
+  assert.equal(await departure.evaluate((element) => element.getAnimations().length), 1);
+  const neighborEasing = await second.evaluate((element) => {
+    const animations = element.closest(".chat-tab")?.getAnimations() ?? [];
+    const travel = animations.find((animation) =>
+      (animation.effect as KeyframeEffect).getKeyframes().some((frame) => frame.translate),
+    );
+    return travel?.effect?.getTiming().easing;
+  });
+  assert.match(neighborEasing ?? "", /^linear\(/, "the neighboring tab travels with a spring");
+  assert.ok(
+    neighborEasing!
+      .slice(7, -1)
+      .split(",")
+      .some((point) => parseFloat(point) > 1),
+  );
+  await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+  await page.waitForFunction(() => {
+    const neighbor = document.querySelector('[aria-label^="Second chat"]')?.closest(".chat-tab");
+    return !document.querySelector(".chat-tab-departure") && neighbor?.getAnimations().length === 0;
+  });
+  await page.evaluate(() => document.documentElement.removeAttribute("data-reduced-motion"));
 
   await draft.fill("Keep working in the next chat");
   await page.evaluate(() => window.optimisticClose.settleClose(409));

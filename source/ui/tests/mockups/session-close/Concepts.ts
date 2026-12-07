@@ -1,5 +1,6 @@
 /** Close concepts. Each plays on ghosts of the departing tab (and transcript) and says when the strip and next chat should move. */
-import { easing, springEasing } from "./motion.ts";
+import { springEasing } from "../../../controls/SpringEasing.ts";
+import { easing } from "./motion.ts";
 import { place, transcriptArea, type Timing } from "./Stage.ts";
 
 export type CloseScene = {

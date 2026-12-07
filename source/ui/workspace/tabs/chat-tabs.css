@@ -62,6 +62,12 @@
   color: var(--text-secondary);
 }
 
+/* The real strip paints over this inert copy as its tabs close the gap. */
+.chat-tab-departure {
+  position: absolute;
+  pointer-events: none;
+}
+
 .chat-tab:hover {
   background: #202020;
 }

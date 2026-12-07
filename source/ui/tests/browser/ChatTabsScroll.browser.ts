@@ -134,16 +134,26 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
       await page.mouse.down();
       await page.mouse.move(second.x + second.width - 10, y, { steps: 10 });
       const heldLeft = (await draggedTab.boundingBox())!.x;
+      const neighbor = page.locator('[data-tab-id="chat-1"]');
+      assert.ok((await neighbor.boundingBox())!.x < second.x - 10, "the gap opens during drag");
+      const transition = await neighbor.evaluate((tab) => getComputedStyle(tab).transitionDuration);
+      assert.equal(transition, "0s", "the gap should not trail the pointer");
       await page.mouse.up();
       await page.waitForFunction(() => document.querySelector("output")!.textContent === "1");
       assert.equal(await page.locator(".chat-tab").first().getAttribute("data-tab-id"), "chat-1");
       assert.ok(Math.abs((await draggedTab.boundingBox())!.x - heldLeft) < 1);
-      const spring = await draggedTab.evaluate(
-        (tab) =>
-          tab
-            .getAnimations()
-            .flatMap(({ effect }) => (effect as KeyframeEffect).getKeyframes())
-            .find((frame) => frame.scale === "0.99 0.93")?.easing,
+      const motion = await draggedTab.evaluate((tab) =>
+        tab.getAnimations().map(({ effect }) => ({
+          duration: Number(effect?.getTiming().duration),
+          rebound: (effect as KeyframeEffect)
+            .getKeyframes()
+            .find((frame) => typeof frame.scale === "string" && frame.scale.includes(" "))?.easing,
+        })),
+      );
+      const spring = motion.find(({ rebound }) => rebound)?.rebound;
+      assert.ok(
+        motion.every(({ duration }) => duration <= 150),
+        "the whole drop settles quickly",
       );
       assert.match(spring ?? "", /^linear\(/);
       assert.ok(

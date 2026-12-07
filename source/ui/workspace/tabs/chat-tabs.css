@@ -243,13 +243,8 @@
   opacity: 1;
 }
 
-.chat-tabs.is-reordering .chat-tab {
-  transition: transform 40ms linear;
-}
-
 .chat-tabs.is-reordering .chat-tab.is-dragging {
   z-index: 1;
-  transition: none;
 }
 
 .chat-tabs.is-reordering [role="tab"] {
@@ -296,7 +291,6 @@
 }
 
 :where(:root[data-reduced-motion]) {
-  .chat-tabs.is-reordering .chat-tab,
   .tab-activity-dot,
   .chat-tab.has-unread .tab-completion-marker,
   .chat-tab.has-unread .close-tab {

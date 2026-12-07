@@ -9,7 +9,8 @@ interface TabPosition {
 }
 
 const tabTravel = { duration: 300, easing: springEasing(0.76) };
-const boundedTravel = { ...tabTravel, easing: "ease-out" };
+const reorderTravel = { ...tabTravel, duration: 140 };
+const boundedReorderTravel = { ...reorderTravel, easing: "cubic-bezier(0.15, 0.8, 0.2, 1)" };
 const landingSpring = springEasing(0.52);
 const tabLanding = { duration: 260 };
 const tabExit = { duration: 155 };
@@ -192,10 +193,15 @@ export function useTabMotion({
         ? tab.animate(
             [
               { scale: "1", easing: "ease-out", ...layer },
-              { offset: 0.22, scale: "0.99 0.93", easing: landingSpring, ...layer },
+              {
+                offset: reordered ? 0.17 : 0.22,
+                scale: reordered ? "0.995 0.96" : "0.99 0.93",
+                easing: landingSpring,
+                ...layer,
+              },
               { scale: "1", ...layer },
             ],
-            reordered ? tabTravel.duration : tabLanding,
+            reordered ? reorderTravel.duration : tabLanding,
           )
         : null;
     }
@@ -219,16 +225,21 @@ export function useTabMotion({
     function settleTab(
       tab: HTMLElement,
       offset: number,
-      options: { fade?: boolean; delay?: number; bounded?: boolean; onEnd?: () => void } = {},
+      options: {
+        fade?: boolean;
+        delay?: number;
+        travel?: typeof tabTravel;
+        onEnd?: () => void;
+      } = {},
     ) {
-      const { fade, delay = 0, bounded, onEnd } = options;
+      const { fade, delay = 0, travel = tabTravel, onEnd } = options;
       animate(
         tab,
         [
           { translate: `${offset}px`, ...(fade && { opacity: 0 }) },
           { translate: "0px", ...(fade && { opacity: 1 }) },
         ],
-        { ...(bounded ? boundedTravel : tabTravel), delay, fill: "backwards" },
+        { ...travel, delay, fill: "backwards" },
         onEnd,
       );
     }
@@ -245,7 +256,8 @@ export function useTabMotion({
         return { tab, offset, bounded };
       });
       for (const { tab, offset, bounded } of offsets)
-        if (Math.abs(offset) >= 0.5) settleTab(tab, offset, { bounded });
+        if (Math.abs(offset) >= 0.5)
+          settleTab(tab, offset, { travel: bounded ? boundedReorderTravel : reorderTravel });
     }
     if (!removed.length && !workingChanged) return;
 

@@ -34,8 +34,9 @@ its scroll strip; activation, title changes and strip resizing reveal the active
 a drag. Tabs have a preferred width of 180px and truncate long titles.
 The departing tab compresses briefly, and neighboring tabs spring into the gap where there is room.
 Selection gives the incoming tab a small rebound without moving the transcript. A dragged tab follows
-its pointer directly, then springs into its committed slot on release. Keyboard reorder uses the same
-landing motion. Motion never holds up selection, close, reorder, or focus and is skipped with reduced motion.
+its pointer directly and the gap moves immediately. Only the landing uses a short spring. Keyboard reorder
+uses the same landing motion. Motion never holds up selection, close, reorder, or focus and is skipped with
+reduced motion.
 **New chat** opens a single local composer page without a tab. A fresh workspace opens this page,
 and returning to it retains the draft, attachments and explicit choices. It remains navigable and
 editable while disconnected. Existing chats, including legacy empty chats, still use tabs.

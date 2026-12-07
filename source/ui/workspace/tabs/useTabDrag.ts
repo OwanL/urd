@@ -67,6 +67,8 @@ export function useTabDrag(
     const scrollEnd = Math.max(element.scrollLeft, maxScroll);
     const originX = event.clientX;
     const originY = event.clientY;
+    const held = elements[from]!;
+    const width = positions[from]!.right - positions[from]!.left;
     const grab = originX + element.scrollLeft - positions[from]!.left;
     let x = originX;
     let y = originY;
@@ -74,50 +76,61 @@ export function useTabDrag(
     let active = false;
     let frame = 0;
     let lastTime = 0;
+    let heldOffset = 0;
+    let paintedScroll = element.scrollLeft;
     suppressClick.current = false;
 
-    function paint() {
-      const bounds = element.getBoundingClientRect();
-      const width = positions[from]!.right - positions[from]!.left;
+    function paint(bounds: DOMRect, scrollLeft: number) {
+      paintedScroll = scrollLeft;
       // Keep the held tab identifiable at an edge while the content scrolls beneath it.
       const visibleLeft =
-        Math.max(bounds.left, Math.min(bounds.right - width, x - grab)) + element.scrollLeft;
+        Math.max(bounds.left, Math.min(bounds.right - width, x - grab)) + scrollLeft;
       const left = Math.max(
         positions[first]!.left,
         Math.min(visibleLeft, positions[last]!.right - width),
       );
-      to = tabDragIndex(positions, from, to, x + element.scrollLeft, grab, first, last);
+      const offset = left - positions[from]!.left;
+      if (heldOffset !== offset) {
+        heldOffset = offset;
+        held.style.transform = `translateX(${offset}px)`;
+      }
+      const next = tabDragIndex(positions, from, to, x + scrollLeft, grab, first, last);
+      if (next === to) return;
+      // A tab moving with the pointer shouldn't make every neighbor recalculate styles.
       elements.forEach((tab, index) => {
-        const offset =
-          index === from ? left - positions[from]!.left : tabDragOffset(positions, from, to, index);
-        tab.style.transform = `translateX(${offset}px)`;
+        if (index === from) return;
+        const offset = tabDragOffset(positions, from, next, index);
+        if (offset !== tabDragOffset(positions, from, to, index))
+          tab.style.transform = offset ? `translateX(${offset}px)` : "";
       });
+      to = next;
     }
-    function velocity() {
-      const bounds = element.getBoundingClientRect();
+    function velocity(bounds: DOMRect, scrollLeft: number) {
       if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return 0;
       const edge = Math.min(32, bounds.width / 4);
-      if (x < bounds.left + edge && element.scrollLeft > scrollStart)
+      if (x < bounds.left + edge && scrollLeft > scrollStart)
         return -480 * (1 - (x - bounds.left) / edge);
-      if (x > bounds.right - edge && element.scrollLeft < scrollEnd)
+      if (x > bounds.right - edge && scrollLeft < scrollEnd)
         return 480 * (1 - (bounds.right - x) / edge);
       return 0;
     }
     function tick(time: number) {
       frame = 0;
+      const bounds = element.getBoundingClientRect();
+      let scrollLeft = element.scrollLeft;
+      const speed = velocity(bounds, scrollLeft);
+      if (!speed) return;
       element.scrollLeft = Math.max(
         scrollStart,
-        Math.min(
-          scrollEnd,
-          element.scrollLeft + (velocity() * Math.min(time - lastTime, 32)) / 1000,
-        ),
+        Math.min(scrollEnd, scrollLeft + (speed * Math.min(time - lastTime, 32)) / 1000),
       );
+      scrollLeft = element.scrollLeft;
       lastTime = time;
-      paint();
-      if (velocity()) frame = requestAnimationFrame(tick);
+      paint(bounds, scrollLeft);
+      if (velocity(bounds, scrollLeft)) frame = requestAnimationFrame(tick);
     }
-    function updateScroll() {
-      if (!velocity()) {
+    function updateScroll(speed: number) {
+      if (!speed) {
         cancelAnimationFrame(frame);
         frame = 0;
       } else if (!frame) {
@@ -136,10 +149,12 @@ export function useTabDrag(
         control.setPointerCapture(pointerId);
         setDraggedId(id);
         element.classList.add("is-reordering");
-        elements[from]!.classList.add("is-dragging");
+        held.classList.add("is-dragging");
       }
-      paint();
-      updateScroll();
+      const bounds = element.getBoundingClientRect();
+      const scrollLeft = element.scrollLeft;
+      paint(bounds, scrollLeft);
+      updateScroll(velocity(bounds, scrollLeft));
     }
     function finish(commit: boolean, unmount = false) {
       stop.current = null;
@@ -171,9 +186,10 @@ export function useTabDrag(
       if (event.pointerId !== pointerId) return;
       x = event.clientX;
       y = event.clientY;
-      if (active) paint();
       const bounds = element.getBoundingClientRect();
-      finish(x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom);
+      const inside = x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+      if (active && inside) paint(bounds, element.scrollLeft);
+      finish(inside);
     }
     function cancel(event: Event) {
       if (event instanceof PointerEvent && event.pointerId !== pointerId) return;
@@ -186,11 +202,16 @@ export function useTabDrag(
       finish(false);
     }
     function scroll() {
-      if (active) {
-        element.scrollLeft = Math.max(scrollStart, Math.min(scrollEnd, element.scrollLeft));
-        paint();
-        updateScroll();
+      if (!active) return;
+      let scrollLeft = element.scrollLeft;
+      if (scrollLeft === paintedScroll) return;
+      if (scrollLeft < scrollStart || scrollLeft > scrollEnd) {
+        element.scrollLeft = Math.max(scrollStart, Math.min(scrollEnd, scrollLeft));
+        scrollLeft = element.scrollLeft;
       }
+      const bounds = element.getBoundingClientRect();
+      paint(bounds, scrollLeft);
+      updateScroll(velocity(bounds, scrollLeft));
     }
     const pointerId = event.pointerId;
     stop.current = (unmount = false) => finish(false, unmount);

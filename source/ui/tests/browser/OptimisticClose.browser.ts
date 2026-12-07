@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
-void test("closing a chat hides its tab and moves focus before the server responds", async (t) => {
+async function launchFixture(t: TestContext) {
   const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
   t.after(() => server.close());
   server.middlewares.use((request, response, next) => {
@@ -16,8 +16,13 @@ void test("closing a chat hides its tab and moves focus before the server respon
   await server.listen();
   const browser = await chromium.launch();
   t.after(() => browser.close());
+  return { browser, url: `${server.resolvedUrls!.local[0]}optimistic-close-test` };
+}
+
+void test("closing a chat hides its tab and moves focus before the server responds", async (t) => {
+  const { browser, url } = await launchFixture(t);
   const page = await browser.newPage();
-  await page.goto(`${server.resolvedUrls!.local[0]}optimistic-close-test`);
+  await page.goto(url);
 
   const first = page.getByRole("tab", { name: "First chat" });
   const second = page.getByRole("tab", { name: "Second chat" });
@@ -54,6 +59,7 @@ void test("closing a chat hides its tab and moves focus before the server respon
   assert.equal(await second.getAttribute("aria-selected"), "true");
   const departure = page.locator(".chat-tab-departure");
   assert.equal(await departure.count(), 1);
+  assert.equal(await page.locator(".tab-close-tally").count(), 0, "no reward before confirmation");
   assert.equal(await departure.getAttribute("aria-hidden"), "true");
   assert.equal(await departure.evaluate((element) => (element as HTMLElement).inert), true);
   assert.equal(await departure.locator("[id]").count(), 0);
@@ -82,6 +88,7 @@ void test("closing a chat hides its tab and moves focus before the server respon
   await draft.fill("Keep working in the next chat");
   await page.evaluate(() => window.optimisticClose.settleClose(409));
   await first.waitFor();
+  assert.equal(await page.locator(".tab-close-tally").count(), 0, "a rejection does not tally");
   assert.equal(await second.getAttribute("aria-selected"), "true");
   assert.equal(await draft.evaluate((element) => element === document.activeElement), true);
   assert.equal(await draft.inputValue(), "Keep working in the next chat");
@@ -92,29 +99,64 @@ void test("closing a chat hides its tab and moves focus before the server respon
   await close.click();
   await page.waitForFunction(() => window.optimisticClose.closePending);
   await first.waitFor({ state: "detached" });
-  await page.evaluate(() => window.optimisticClose.settleClose(204));
+  await page.evaluate(() => window.optimisticClose.settleClose(204, 6));
+  const tally = page.locator(".tab-close-tally");
+  await tally.waitFor();
+  assert.equal(await tally.locator(".tally-number > span:last-child").textContent(), "6");
+  assert.match((await tally.textContent())!, /closed today/);
+  assert.equal(await tally.getAttribute("aria-hidden"), "true");
+  assert.equal(
+    await page.locator('.tab-announcement[aria-live="polite"]').textContent(),
+    "6 closed today",
+  );
   await page.waitForFunction(
     (id) => !sessionStorage.getItem("urd.workspace.v1")?.includes(id),
     firstTabId.slice("tab-".length),
   );
   assert.equal(await first.count(), 0);
+
+  await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+  await tally.waitFor({ state: "detached" });
+  await second.press("Delete");
+  await page.waitForFunction(() => window.optimisticClose.closePending);
+  await second.waitFor({ state: "detached" });
+  await page.evaluate(() => window.optimisticClose.settleClose(204, 7));
+  await tally.waitFor();
+  assert.equal(await tally.locator(".tally-number").textContent(), "7");
+  assert.equal(await tally.evaluate((node) => node.getAnimations({ subtree: true }).length), 0);
+});
+
+void test("an out-of-order close receipt does not roll the tally back", async (t) => {
+  const { browser, url } = await launchFixture(t);
+  const page = await browser.newPage();
+  await page.goto(url);
+  await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
+  const first = page.getByRole("tab", { name: "First chat" });
+  const second = page.getByRole("tab", { name: "Second chat" });
+  await first.click();
+  await first.and(page.locator('[aria-selected="true"]')).waitFor();
+  const firstId = (await first.getAttribute("id"))!.slice("tab-".length);
+  const secondId = (await second.getAttribute("id"))!.slice("tab-".length);
+  await first.press("Delete");
+  await second.and(page.locator('[aria-selected="true"]')).waitFor();
+  await second.press("Delete");
+  await page.waitForFunction(() => window.optimisticClose.closePending === 2);
+  await page.evaluate((id) => window.optimisticClose.settleClose(204, 8, id), secondId);
+  const tally = page.locator(".tally-number");
+  await tally.waitFor();
+  await page.evaluate((id) => window.optimisticClose.settleClose(204, 7, id), firstId);
+  await page.waitForFunction(
+    (id) => !sessionStorage.getItem("urd.workspace.v1")?.includes(id),
+    firstId,
+  );
+  assert.equal(await tally.textContent(), "8");
+  assert.equal(await page.locator(".tab-announcement").textContent(), "8 closed today");
 });
 
 void test("pinning keeps selection and restores compact ordered tabs on reload", async (t) => {
-  const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/optimistic-close-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/OptimisticCloseFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { browser, url } = await launchFixture(t);
   const page = await browser.newPage();
-  await page.goto(`${server.resolvedUrls!.local[0]}optimistic-close-test`);
+  await page.goto(url);
   const first = page.getByRole("tab", { name: "First chat" });
   const second = page.getByRole("tab", { name: "Second chat" });
   await first.click();
@@ -164,10 +206,15 @@ void test("pinning keeps selection and restores compact ordered tabs on reload",
   });
   await page.mouse.up();
   assert.deepEqual(await order(), ["Second chat", "First chat"]);
+  // The strip is optimistic; reload only once both reorders have reached durable layout.
+  const secondId = (await second.getAttribute("id"))!.slice("tab-".length);
+  await page.waitForFunction((id) => window.optimisticClose.savedTabIds[0] === id, secondId);
   await first.press("Alt+Shift+ArrowLeft");
   assert.deepEqual(await order(), ["First chat", "Second chat"]);
+  const firstId = (await first.getAttribute("id"))!.slice("tab-".length);
+  await page.waitForFunction((id) => window.optimisticClose.savedTabIds[0] === id, firstId);
   await page.reload();
-  await first.waitFor();
+  await first.and(page.locator('[aria-selected="true"]')).waitFor();
   await second.waitFor();
   assert.deepEqual(await order(), ["First chat", "Second chat"]);
   assert.equal(await first.getAttribute("aria-selected"), "true");
@@ -190,22 +237,10 @@ void test("pinning keeps selection and restores compact ordered tabs on reload",
 });
 
 void test("tab order and pins are shared without sharing selection or drafts", async (t) => {
-  const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/optimistic-close-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/OptimisticCloseFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+  const { browser, url } = await launchFixture(t);
   const context = await browser.newContext();
   const left = await context.newPage();
   const right = await context.newPage();
-  const url = `${server.resolvedUrls!.local[0]}optimistic-close-test`;
   await Promise.all([left.goto(url), right.goto(url)]);
   const leftFirst = left.getByRole("tab", { name: "First chat" });
   const leftSecond = left.getByRole("tab", { name: "Second chat" });

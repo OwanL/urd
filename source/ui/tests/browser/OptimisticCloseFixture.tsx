@@ -12,7 +12,7 @@ const sessions = new Map([
 ]);
 const encoder = new TextEncoder();
 let stream: ReadableStreamDefaultController<Uint8Array>;
-let completeClose: ((response: Response) => void) | undefined;
+const pendingCloses = new Map<string, (response: Response) => void>();
 let revision = 0;
 let tabReads = 0;
 const tabsKey = "fixture.workspace.tabs";
@@ -116,7 +116,7 @@ window.fetch = async (input, init) => {
     if (!title) return new Response(null, { status: 404 });
     if (operation === "close") {
       const response = await new Promise<Response>((resolve) => {
-        completeClose = resolve;
+        pendingCloses.set(id, resolve);
       });
       if (response.ok) {
         sessions.delete(id);
@@ -138,6 +138,9 @@ window.fetch = async (input, init) => {
 };
 
 const fixture = {
+  get savedTabIds() {
+    return readTabs().tabs;
+  },
   get tabReads() {
     return tabReads;
   },
@@ -146,11 +149,18 @@ const fixture = {
     document.dispatchEvent(new Event("visibilitychange"));
   },
   get closePending() {
-    return completeClose !== undefined;
+    return pendingCloses.size;
   },
-  settleClose(status: 204 | 409) {
-    completeClose?.(new Response(null, { status }));
-    completeClose = undefined;
+  settleClose(status: 204 | 409, count?: number, id = pendingCloses.keys().next().value) {
+    if (!id) throw new Error("No close is pending");
+    const complete = pendingCloses.get(id);
+    if (!complete) throw new Error(`No close is pending for ${id}`);
+    pendingCloses.delete(id);
+    const headers =
+      count === undefined
+        ? undefined
+        : { "X-Urd-Closed-Day": "2026-12-07", "X-Urd-Closed-Today": String(count) };
+    complete(new Response(null, { status, ...(headers && { headers }) }));
   },
 };
 

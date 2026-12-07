@@ -26,7 +26,7 @@ import { executionSettled, idleChatSelection, isRecord } from "../chat/ChatState
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 
 import type { WorkspaceState } from "./WorkspaceState.ts";
-import type { SessionClient } from "../sessions/SessionClient.ts";
+import type { CloseTally, SessionClient } from "../sessions/SessionClient.ts";
 import { nextSnapshotOrder } from "../sessions/SessionSnapshot.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import type {
@@ -252,11 +252,16 @@ export class WorkspaceCommands {
     );
   }
 
-  async close(id: string, status: string | undefined, forget: (id: string) => void): Promise<void> {
+  async close(
+    id: string,
+    status: string | undefined,
+    forget: (id: string) => void,
+  ): Promise<CloseTally | void> {
     if (!this.canClose(id, status)) return;
     this.publish({ closing: new Set([...this.state.closing, id]), closeError: null });
+    let tally: CloseTally | void;
     try {
-      await this.client.closeSession(id);
+      tally = await this.client.closeSession(id);
     } catch (cause) {
       if (cause instanceof RequestError && cause.status === 409) {
         this.finishClose(id, "Chat is still busy or Urd can’t confirm its work has stopped.");
@@ -270,6 +275,7 @@ export class WorkspaceCommands {
     }
     forget(id);
     this.finishClose(id);
+    return tally;
   }
 
   async retryCloseChecks(forget: (id: string) => void): Promise<void> {

@@ -346,6 +346,13 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   useLayoutEffect(() => {
     lastPaneWasNewChat.current = showingNewChat;
   }, [showingNewChat]);
+  // Baseline the restored tab strip before animating user or workspace changes.
+  const tabsMotionReady = useRef(false);
+  const animateTabs =
+    tabsReady && (tabsMotionReady.current || shownActiveId !== null || showingNewChat);
+  useLayoutEffect(() => {
+    if (animateTabs) tabsMotionReady.current = true;
+  }, [animateTabs]);
   // The old pane is still mounted during the render that reveals the new pane.
   const outgoingInput = promotedId && !showingNewChat ? newChat.input.current : null;
   const outgoingFocus = outgoingInput?.closest(".chat-view")?.contains(document.activeElement);
@@ -406,9 +413,11 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
               commands.canClose(id, "idle"),
             closing: commandState.closing.has(id),
           }))}
+          closingIds={commandState.closing}
           workingTabs={workingTabs.map((id) => ({ id, title: chats[id]?.title ?? "Chat" }))}
           metricsStore={events.metricsStore}
           activeId={shownActiveId}
+          animateChanges={animateTabs}
           opening={
             (!showingAcceptedDraft || promotedFailed) &&
             handoff.staging &&

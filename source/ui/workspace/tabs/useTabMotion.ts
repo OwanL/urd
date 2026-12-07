@@ -1,79 +1,153 @@
 import type { RefObject } from "preact";
 import { useCallback, useLayoutEffect, useRef } from "preact/hooks";
-import { springEasing } from "../../controls/SpringEasing.ts";
 import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
-
-interface TabPosition {
-  element: HTMLElement;
-  left: number;
-}
-
-const tabTravel = { duration: 300, easing: springEasing(0.76) };
-const reorderTravel = { ...tabTravel, duration: 140 };
-const boundedReorderTravel = { ...reorderTravel, easing: "cubic-bezier(0.15, 0.8, 0.2, 1)" };
-const landingSpring = springEasing(0.52);
-const tabLanding = { duration: 260 };
-const tabExit = { duration: 155 };
-const tabExitFrames: Keyframe[] = [
-  { transform: "none", opacity: 1, easing: "ease-out" },
-  { offset: 0.35, transform: "translateY(2px) scale(0.98, 0.84)", opacity: 1 },
-  { offset: 0.63, transform: "scale(0.91, 1.02)", opacity: 0.75 },
-  { transform: "translateY(3px) scale(0.75, 0.72)", opacity: 0 },
-];
+import { tabDeparture, tabLanding, tabSettle } from "./TabMotion.ts";
 
 interface TabMotionOptions {
   strip: RefObject<HTMLDivElement | null>;
   slot: RefObject<HTMLDivElement | null>;
+  launcher?: RefObject<HTMLButtonElement | null>;
   layout: string;
   stripIds: readonly string[];
   working: string;
   attached: string | null;
   activeId: string | null;
+  closingIds?: ReadonlySet<string>;
   dragging: boolean;
   enabled: boolean;
 }
 
-function tabCenter(tab: HTMLElement) {
-  const bounds = tab.getBoundingClientRect();
-  return bounds.left + bounds.width / 2;
+interface CommittedTabs {
+  layout: string;
+  working: string;
+  attached: string | null;
+  activeId: string | null;
+  enabled: boolean;
+  positions: Map<string, { tab: HTMLElement; pinned: boolean }>;
 }
 
-function visibleBounds(strip: HTMLElement | null, tab: HTMLElement | undefined) {
-  if (!strip || !tab?.isConnected) return null;
+interface Reorder {
+  id: string;
+  order: readonly string[];
+  centers: Map<string, number>;
+  edgeScale: number;
+}
+
+interface Departure {
+  id: string;
+  tab: HTMLElement;
+  bounds: DOMRect;
+  kind: "working" | "optimistic" | "removed";
+}
+
+type Animations = Map<HTMLElement, { animation: Animation; cleanup: (() => void) | undefined }>;
+
+function cancelAnimation(animations: Animations, tab: HTMLElement) {
+  const motion = animations.get(tab);
+  if (!motion) return;
+  animations.delete(tab);
+  motion.animation.cancel();
+  motion.cleanup?.();
+}
+
+function animate(
+  animations: Animations,
+  tab: HTMLElement,
+  { frames, timing }: { frames: Keyframe[]; timing: KeyframeAnimationOptions },
+  cleanup?: () => void,
+) {
+  cancelAnimation(animations, tab);
+  const animation = tab.animate(frames, timing);
+  animations.set(tab, { animation, cleanup });
+  animation.onfinish = animation.oncancel = () => {
+    if (animations.get(tab)?.animation !== animation) return;
+    animations.delete(tab);
+    cleanup?.();
+  };
+}
+
+function visibleBounds(viewport: DOMRect, tab: HTMLElement | undefined) {
+  if (!tab?.isConnected) return;
   const bounds = tab.getBoundingClientRect();
+  if (bounds.width && bounds.left >= viewport.left && bounds.right <= viewport.right) return bounds;
+}
+
+function captureTransition(
+  before: CommittedTabs,
+  strip: HTMLElement,
+  slot: HTMLElement,
+  launcher: HTMLElement | null | undefined,
+  animations: Animations,
+  layout: string,
+  stripIds: readonly string[],
+  working: string,
+  attached: string | null,
+  closingIds: ReadonlySet<string> | undefined,
+) {
   const viewport = strip.getBoundingClientRect();
-  return bounds.width && bounds.left >= viewport.left && bounds.right <= viewport.right
-    ? bounds
-    : null;
+  const overflowing = strip.scrollWidth > strip.clientWidth;
+  const lefts = new Map<string, number>();
+  const departures: Departure[] = [];
+  const next = new Set(stripIds);
+  const nextWorking = new Set(working.split(","));
+  const fromWorking = new Set(before.working.split(","));
+  const oldAttached =
+    before.attached !== attached ? slot.querySelector<HTMLElement>(".chat-tab") : null;
+  const returnFrom = oldAttached?.getBoundingClientRect();
+  let removed = 0;
+
+  function depart(id: string, tab: HTMLElement, bounds: DOMRect | undefined) {
+    const kind = nextWorking.has(id) ? "working" : closingIds?.has(id) ? "optimistic" : "removed";
+    if (kind === "removed") removed++;
+    if (bounds?.width) departures.push({ id, tab, bounds, kind });
+  }
+
+  for (const [id, { tab }] of before.positions) {
+    if (!next.has(id) && id !== attached) depart(id, tab, visibleBounds(viewport, tab));
+    else if (!overflowing && layout !== before.layout) {
+      const offset = animations.has(tab) ? parseFloat(getComputedStyle(tab).translate) || 0 : 0;
+      lefts.set(id, tab.offsetLeft + offset);
+    }
+  }
+  if (before.attached && oldAttached && !next.has(before.attached))
+    depart(before.attached, oldAttached, returnFrom);
+
+  const attaching = attached !== null && before.attached !== attached;
+  const dockFrom = attaching
+    ? visibleBounds(viewport, before.positions.get(attached)?.tab)?.left
+    : undefined;
+  const launchFrom =
+    attaching && fromWorking.has(attached) ? launcher?.getBoundingClientRect() : undefined;
+  return {
+    overflowing,
+    lefts,
+    dockFrom,
+    launchFrom,
+    returnFrom,
+    fromWorking,
+    // A remote bulk removal should not replay an entire row of exits.
+    departures: removed <= 1 ? departures : departures.filter(({ kind }) => kind !== "removed"),
+  };
 }
 
 export function useTabMotion({
   strip,
   slot,
+  launcher,
   layout,
   stripIds,
   working,
   attached,
   activeId,
+  closingIds,
   dragging,
   enabled,
 }: TabMotionOptions) {
-  const previous = useRef<{
-    layout: string;
-    working: string;
-    attached: string | null;
-    activeId: string | null;
-    positions: Map<string, TabPosition>;
-  } | null>(null);
-  const animations = useRef(new Map<HTMLElement, Animation>());
+  const previous = useRef<CommittedTabs | null>(null);
+  const animations = useRef<Animations>(new Map());
   const previews = useRef(new Map<string, HTMLElement>());
-  const landing = useRef<Animation | null>(null);
-  const pendingReorder = useRef<{
-    id: string;
-    order: readonly string[];
-    centers: Map<string, number>;
-    edgeScale: number;
-  } | null>(null);
+  const selection = useRef<HTMLElement | null>(null);
+  const pendingReorder = useRef<Reorder | null>(null);
 
   function captureReorder(id: string, order: readonly string[]) {
     const element = strip.current;
@@ -83,8 +157,13 @@ export function useTabMotion({
     const held = tabs.find(
       (tab) => tab.dataset.tabId === id && tab.classList.contains("is-dragging"),
     );
-    const edgeScale = held ? Number.parseFloat(getComputedStyle(held).scale) || 1 : 1;
-    const centers = new Map(tabs.map((tab) => [tab.dataset.tabId!, tabCenter(tab) - origin]));
+    const edgeScale = held ? parseFloat(getComputedStyle(held).scale) || 1 : 1;
+    const centers = new Map(
+      tabs.map((tab) => {
+        const { left, width } = tab.getBoundingClientRect();
+        return [tab.dataset.tabId!, left + width / 2 - origin];
+      }),
+    );
     return () => {
       pendingReorder.current = { id, order, centers, edgeScale };
     };
@@ -93,52 +172,33 @@ export function useTabMotion({
   const reorder = pendingReorder.current;
   const committed = previous.current;
   const moving = enabled && !dragging && !prefersReducedMotion();
-  const workingChanged =
-    !!committed && (committed.working !== working || committed.attached !== attached);
-  const workingIds = working.split(",");
-  const remaining = moving && committed?.layout !== layout ? new Set(stripIds) : null;
-  const removed =
-    committed && remaining
-      ? [...committed.positions].filter(
-          ([id]) => !remaining.has(id) && id !== attached && !workingIds.includes(id),
+  // Copy only the geometry we need from the old DOM, before Preact reparents or removes it.
+  const transition =
+    moving &&
+    committed?.enabled &&
+    strip.current &&
+    slot.current &&
+    (committed.layout !== layout ||
+      committed.working !== working ||
+      committed.attached !== attached)
+      ? captureTransition(
+          committed,
+          strip.current,
+          slot.current,
+          launcher?.current,
+          animations.current,
+          layout,
+          stripIds,
+          working,
+          attached,
+          closingIds,
         )
-      : [];
-  // One exit reads as a press. Bulk updates should not replay a whole row of departures.
-  const departure = removed.length === 1 ? removed[0] : undefined;
-  const departureBounds = visibleBounds(strip.current, departure?.[1].element);
-  const wasOverflowing =
-    (removed.length > 0 || workingChanged) &&
-    !!strip.current &&
-    strip.current.scrollWidth > strip.current.clientWidth;
-  // Read from the committed DOM before Preact moves a tab between the two containers.
-  const dockFrom =
-    moving && attached && committed?.attached !== attached
-      ? visibleBounds(strip.current, committed?.positions.get(attached)?.element)?.left
-      : undefined;
-  const returnFrom =
-    moving && committed?.attached && committed.attached !== attached
-      ? slot.current?.querySelector(".chat-tab")?.getBoundingClientRect().left
-      : undefined;
-  const leaving =
-    moving && committed && committed.working !== working
-      ? workingIds.flatMap((id) => {
-          const tab = committed.positions.get(id)?.element;
-          const bounds = visibleBounds(strip.current, tab);
-          const title = tab?.querySelector(".tab-title")?.textContent;
-          return bounds && title ? [{ id, bounds, title }] : [];
-        })
       : null;
 
   const cancelMotion = useCallback(() => {
-    landing.current?.cancel();
-    landing.current = null;
     pendingReorder.current = null;
-    for (const animation of animations.current.values()) animation.cancel();
-    animations.current.clear();
-    for (const preview of previews.current.values()) preview.remove();
-    previews.current.clear();
-    slot.current?.classList.remove("is-docking");
-  }, [slot]);
+    for (const tab of animations.current.keys()) cancelAnimation(animations.current, tab);
+  }, []);
 
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -151,224 +211,177 @@ export function useTabMotion({
       cancelMotion();
     };
   }, [cancelMotion, enabled]);
+
   useLayoutEffect(() => {
     const element = strip.current;
     const destination = slot.current;
     if (!element || !destination) return;
-    for (const [tab, animation] of animations.current) {
-      if (tab.isConnected) continue;
-      animations.current.delete(tab);
-      animation.cancel();
-    }
+    const running = animations.current;
     const positions = new Map(
       [...element.querySelectorAll<HTMLElement>(".chat-tab")].map((tab) => [
         tab.dataset.tabId!,
-        { element: tab, left: tab.offsetLeft },
+        { tab, pinned: tab.classList.contains("is-pinned") },
       ]),
     );
     const before = previous.current;
-    const overflowing = element.scrollWidth > element.clientWidth;
-    previous.current = { layout, working, attached, activeId, positions };
-    if (before?.attached !== attached) destination.classList.remove("is-docking");
-    for (const [id, preview] of previews.current) {
-      if (id === attached || positions.has(id)) animations.current.get(preview)?.cancel();
-    }
-    pendingReorder.current = null;
-    if (!moving || !before) return;
+    previous.current = { layout, working, attached, activeId, enabled, positions };
+    if (!dragging && pendingReorder.current === reorder) pendingReorder.current = null;
+    for (const tab of running.keys()) if (!tab.isConnected) cancelAnimation(running, tab);
+    for (const [id, preview] of previews.current)
+      if (id === attached || positions.has(id)) cancelAnimation(running, preview);
+    if (!moving || !before?.enabled) return;
 
-    const reordered =
-      reorder &&
-      reorder.order.length === positions.size &&
-      [...positions.keys()].every((id, index) => id === reorder.order[index]);
-    if (reordered || activeId !== before.activeId) {
-      landing.current?.cancel();
-      const tab = reordered
-        ? positions.get(reorder.id)?.element
-        : !activeId
-          ? null
-          : activeId === attached
-            ? destination.querySelector<HTMLElement>(".chat-tab")
-            : positions.get(activeId)?.element;
-      const layer = reordered ? { zIndex: "1" } : {};
-      const frames =
-        reordered && reorder.edgeScale < 1
-          ? [
-              { scale: `${reorder.edgeScale} 1`, easing: landingSpring, ...layer },
-              // Leave headroom for the overshoot without growing past the tab's layout width.
-              {
-                offset: 0.75,
-                scale: `${1 - 0.18 * (1 - reorder.edgeScale)} 1`,
-                easing: "ease-out",
-                ...layer,
-              },
-              { scale: "1", ...layer },
-            ]
-          : [
-              { scale: "1", easing: "ease-out", ...layer },
-              {
-                offset: reordered ? 0.17 : 0.22,
-                scale: reordered ? "0.995 0.96" : "0.99 0.93",
-                easing: landingSpring,
-                ...layer,
-              },
-              { scale: "1", ...layer },
-            ];
-      landing.current =
-        tab?.animate(frames, reordered ? reorderTravel.duration : tabLanding) ?? null;
-    }
-
-    function animate(
-      tab: HTMLElement,
-      frames: Keyframe[],
-      timing: KeyframeAnimationOptions,
-      onEnd?: () => void,
-    ) {
-      animations.current.get(tab)?.cancel();
-      const animation = tab.animate(frames, timing);
-      animations.current.set(tab, animation);
-      animation.onfinish = animation.oncancel = () => {
-        if (animations.current.get(tab) !== animation) return;
-        animations.current.delete(tab);
-        onEnd?.();
-      };
-    }
-
-    function settleTab(
-      tab: HTMLElement,
-      offset: number,
-      options: {
-        fade?: boolean;
-        delay?: number;
-        travel?: typeof tabTravel;
-        onEnd?: () => void;
-      } = {},
-    ) {
-      const { fade, delay = 0, travel = tabTravel, onEnd } = options;
-      animate(
-        tab,
-        [
-          { translate: `${offset}px`, ...(fade && { opacity: 0 }) },
-          { translate: "0px", ...(fade && { opacity: 1 }) },
-        ],
-        { ...travel, delay, fill: "backwards" },
-        onEnd,
-      );
-    }
-
-    if (reordered) {
-      for (const { element: tab } of positions.values()) animations.current.get(tab)?.cancel();
-      const origin = element.getBoundingClientRect().left - element.scrollLeft;
-      const end = element.scrollWidth;
-      const offsets = [...positions].map(([id, { element: tab, left }]) => {
-        const center = tabCenter(tab) - origin;
-        const offset = (reorder.centers.get(id) ?? center) - center;
-        // Don't let overshoot at the far edge extend the strip's scroll range.
-        const bounded = offset < 0 && left + tab.offsetWidth - offset >= end;
-        return { tab, offset, bounded };
-      });
-      for (const { tab, offset, bounded } of offsets)
-        if (Math.abs(offset) >= 0.5)
-          settleTab(tab, offset, { travel: bounded ? boundedReorderTravel : reorderTravel });
-    }
-    if (!removed.length && !workingChanged) return;
-
-    if (dockFrom !== undefined) {
-      const tab = destination.querySelector<HTMLElement>(".chat-tab");
-      const bounds = tab?.getBoundingClientRect();
-      if (tab && bounds?.width && dockFrom !== bounds.left) {
-        destination.classList.add("is-docking");
-        settleTab(tab, dockFrom - bounds.left, {
-          onEnd: () => destination.classList.remove("is-docking"),
-        });
-      }
-    }
-
-    const previousWorking = new Set(before.working.split(","));
-    for (const [id, tab] of positions) {
-      const old = before.positions.get(id);
-      if (!old) {
-        if (id === before.attached || previousWorking.has(id)) {
-          const left = tab.element.getBoundingClientRect().left;
-          // On a narrow, scrolling strip, fade in at the destination rather than sliding
-          // underneath clipped tabs or expanding the scroll range.
-          const offset =
-            id === before.attached && returnFrom !== undefined ? returnFrom - left : -8;
-          settleTab(tab.element, overflowing ? 0 : offset, { fade: true });
+    const selected = activeId !== before.activeId ? activeId : null;
+    if (activeId !== before.activeId && selection.current)
+      cancelAnimation(running, selection.current);
+    const ids = [...positions.keys()];
+    const local =
+      reorder?.order.length === ids.length && ids.every((id, i) => reorder.order[i] === id)
+        ? reorder
+        : null;
+    const oldOrder = [...before.positions.keys()].filter((id) => positions.has(id));
+    const newOrder = ids.filter((id) => before.positions.has(id));
+    const regrouped = newOrder.filter(
+      (id) => before.positions.get(id)?.pinned !== positions.get(id)?.pinned,
+    );
+    const remote = !local && newOrder.some((id, i) => id !== oldOrder[i]);
+    const added = ids.length - newOrder.length;
+    const fromWorking = (id: string) => id === before.attached || transition?.fromWorking.has(id);
+    const returned = ids.some((id) => !before.positions.has(id) && fromWorking(id));
+    // Ordinary insertions (including a rejected close) open their slot immediately.
+    const changed =
+      remote || regrouped.length || returned || oldOrder.length !== before.positions.size;
+    // For a shared reorder, accent the tab that crossed the most slots, not every neighbor.
+    let moved: string | undefined;
+    if (remote && !regrouped.length) {
+      const previousIndices = new Map(oldOrder.map((id, i) => [id, i]));
+      let distance = 0;
+      newOrder.forEach((id, i) => {
+        const change = Math.abs(i - previousIndices.get(id)!);
+        if (change > distance) {
+          moved = id;
+          distance = change;
         }
-      } else if (!wasOverflowing && !overflowing && old.left !== tab.left) {
-        // Use offsets inside the strip: the launcher and slot animate their own widths.
-        const currentOffset = animations.current.has(tab.element)
-          ? Number.parseFloat(getComputedStyle(tab.element).translate) || 0
-          : 0;
-        settleTab(tab.element, old.left + currentOffset - tab.left, {
-          delay: departureBounds ? 45 : 0,
-        });
-      }
+      });
     }
+    const gapDelay = transition?.departures.some(({ kind }) => kind === "optimistic") ? 45 : 0;
+    const overflowing = element.scrollWidth > element.clientWidth;
+    const attachedTab = destination.querySelector<HTMLElement>(".chat-tab");
 
-    function animateExit(id: string, preview: HTMLElement) {
-      const previousPreview = previews.current.get(id);
-      if (previousPreview) animations.current.get(previousPreview)?.cancel();
-      previews.current.set(id, preview);
-      animate(preview, tabExitFrames, { ...tabExit, fill: "forwards" }, () => {
-        if (previews.current.get(id) === preview) previews.current.delete(id);
-        preview.remove();
+    function land(tab: HTMLElement) {
+      if (running.has(tab)) return; // In-flight travel already supplies the accent.
+      selection.current = tab;
+      animate(running, tab, tabLanding(), () => {
+        if (selection.current === tab) selection.current = null;
       });
     }
 
-    const bar = element.closest(".chat-tab-bar");
-    if (departure && departureBounds && bar) {
-      const [id, { element: source }] = departure;
-      const preview = source.cloneNode(true) as HTMLElement;
+    if (attached && attachedTab) {
+      if (before.attached !== attached) {
+        const { left } = attachedTab.getBoundingClientRect();
+        const launch = transition?.launchFrom;
+        const from =
+          transition?.dockFrom ?? (launch?.width ? launch.left + launch.width / 2 : undefined);
+        cancelAnimation(running, attachedTab);
+        if (from !== undefined && Math.abs(from - left) >= 0.5)
+          destination.classList.add("is-docking");
+        animate(
+          running,
+          attachedTab,
+          tabSettle((from ?? left) - left, {
+            accent: true,
+            fade: transition?.dockFrom === undefined,
+          }),
+          () => destination.classList.remove("is-docking"),
+        );
+      } else if (attached === selected) land(attachedTab);
+    }
+
+    // Layout edges are unaffected by transforms; `scrollWidth` can include their overflow.
+    const lastTab = positions.get(ids.at(-1) ?? "")?.tab;
+    const end = Math.max(
+      element.clientWidth,
+      lastTab ? lastTab.offsetLeft + lastTab.offsetWidth : 0,
+    );
+    for (const [id, { tab }] of positions) {
+      const left = tab.offsetLeft;
+      const right = left + tab.offsetWidth;
+      const arranged = local?.id === id || moved === id || regrouped.includes(id);
+      const accent = id === selected || arranged;
+      const edgeScale = local?.id === id ? local.edgeScale : 1;
+      const returning = fromWorking(id);
+      const entering = !before.positions.has(id) && (returning || accent || added === 1);
+      const center = (left + right) / 2;
+      let offset = 0;
+      if (entering && returning && !overflowing) {
+        const from = id === before.attached ? transition?.returnFrom?.left : undefined;
+        offset = from === undefined ? -8 : from - tab.getBoundingClientRect().left;
+      } else if (local) offset = (local.centers.get(id) ?? center) - center;
+      else if (changed && transition && !overflowing && !transition.overflowing)
+        offset = (transition.lefts.get(id) ?? left) - left;
+      // Don't let an overshooting tab extend the strip's scroll range.
+      offset = Math.min(offset, end - right);
+      const bounded = offset < 0 && right - offset >= end;
+      if (Math.abs(offset) >= 0.5 || entering || local?.id === id) {
+        animate(
+          running,
+          tab,
+          tabSettle(offset, {
+            accent: accent || entering,
+            reorder: !entering && (!!local || remote || !!regrouped.length),
+            edgeScale,
+            bounded,
+            fade: entering,
+            delay: entering || local ? 0 : gapDelay,
+          }),
+        );
+      } else if (accent) land(tab);
+    }
+
+    const bar = element.closest<HTMLElement>(".chat-tab-bar");
+    if (!bar || !transition?.departures.length) return;
+    const origin = bar.getBoundingClientRect();
+    const target = launcher?.current?.getBoundingClientRect();
+    for (const { id, tab, bounds, kind } of transition.departures) {
+      const old = previews.current.get(id);
+      if (old) cancelAnimation(running, old);
+      const preview = tab.cloneNode(true) as HTMLElement;
       preview.classList.add("chat-tab-departure");
       preview.setAttribute("aria-hidden", "true");
       preview.inert = true;
       preview.removeAttribute("data-tab-id");
       for (const control of preview.querySelectorAll("[id]")) control.removeAttribute("id");
-      const origin = bar.getBoundingClientRect();
       Object.assign(preview.style, {
-        left: `${departureBounds.left - origin.left}px`,
-        top: `${departureBounds.top - origin.top}px`,
-        width: `${departureBounds.width}px`,
-        height: `${departureBounds.height}px`,
-      });
-      // Keep the copy out of the tablist: it must not take part in focus restoration.
-      bar.prepend(preview);
-      animateExit(id, preview);
-    }
-
-    for (const { id, bounds, title } of leaving ?? []) {
-      const preview = document.createElement("div");
-      preview.className = "working-tab-preview";
-      preview.setAttribute("aria-hidden", "true");
-      preview.textContent = title;
-      Object.assign(preview.style, {
-        left: `${bounds.left}px`,
-        top: `${bounds.top}px`,
+        left: `${bounds.left - origin.left}px`,
+        top: `${bounds.top - origin.top}px`,
         width: `${bounds.width}px`,
         height: `${bounds.height}px`,
       });
-      document.body.append(preview);
-      // The regular tab is already gone, so menus and keyboard navigation see the new layout.
-      animateExit(id, preview);
+      // Keep the dead copy out of the tablist and its scrolling content.
+      bar.prepend(preview);
+      previews.current.set(id, preview);
+      const flight =
+        kind === "working" && target?.width
+          ? target.left + target.width / 2 - (bounds.left + bounds.width / 2)
+          : undefined;
+      animate(running, preview, tabDeparture(kind === "optimistic", flight), () => {
+        previews.current.delete(id);
+        preview.remove();
+      });
     }
   }, [
     strip,
     slot,
+    launcher,
     layout,
     working,
     attached,
     activeId,
+    enabled,
+    dragging,
     moving,
     reorder,
-    workingChanged,
-    removed.length,
-    departure,
-    departureBounds,
-    wasOverflowing,
-    dockFrom,
-    returnFrom,
-    leaving,
+    transition,
   ]);
 
   return { cancelMotion, captureReorder };

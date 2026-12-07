@@ -78,14 +78,25 @@ const mappings: MappingCase[] = [
 testSessionMappings(mappings);
 
 void test("close posts the encoded session ID and requires 204", { timeout: 5_000 }, async (t) => {
-  const statuses = [204, 404, 409, 200];
+  const replies = [
+    [204, { "X-Urd-Closed-Day": "2026-12-07", "X-Urd-Closed-Today": "6" }],
+    [204, { "X-Urd-Closed-Day": "invalid", "X-Urd-Closed-Today": "6" }],
+    [204, {}],
+    [404, {}],
+    [409, {}],
+    [200, {}],
+  ] as const;
+  let requestCount = 0;
   const server = await startHttpServer((_request, response) => {
-    response.writeHead(statuses.shift()!);
+    const [status, headers] = replies[requestCount++]!;
+    response.writeHead(status, headers);
     response.end();
   });
   t.after(() => server.close());
   const client = new SessionClient(server.origin);
 
+  assert.deepEqual(await client.closeSession("session/id"), { day: "2026-12-07", count: 6 });
+  assert.equal(await client.closeSession("session/id"), undefined);
   assert.equal(await client.closeSession("session/id"), undefined);
   await assert.rejects(
     client.closeSession("session/id"),
@@ -96,7 +107,7 @@ void test("close posts the encoded session ID and requires 204", { timeout: 5_00
     (cause) => cause instanceof RequestError && cause.status === 409,
   );
   await assert.rejects(client.closeSession("session/id"), /HTTP 204/);
-  assert.equal(server.requests.length, 4);
+  assert.equal(server.requests.length, replies.length);
   for (const request of server.requests) {
     assert.equal(request.method, "POST");
     assert.equal(request.url, "/api/sessions/session%2Fid/close");

@@ -5,7 +5,6 @@ import { ProviderClient } from "../../../providers/ProviderClient.ts";
 import { Workspace } from "../../../workspace/Workspace.tsx";
 import { installPreviewServer } from "../session-fold/PreviewServer.ts";
 import { sessions } from "../session-fold/Scenario.ts";
-import { installMotionStudies } from "./motion.ts";
 
 const root = document.getElementById("app")!;
 const owner = "preview.workspace-tabs.v1";
@@ -40,6 +39,5 @@ if (
     ],
   });
   startMotionPreference();
-  installMotionStudies(root);
   render(<Workspace providerClient={new ProviderClient(new URL(location.href))} />, root);
 }

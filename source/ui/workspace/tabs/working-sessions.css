@@ -70,28 +70,17 @@
   border-radius: 0 var(--radius-7) var(--radius-7) 0;
 }
 
-.working-tab-slot .chat-tab.is-active {
-  animation: working-tab-appear var(--working-motion);
-}
-
 .working-tab-slot.is-docking {
   overflow: visible;
 }
 
 .working-tab-slot.is-docking > .chat-tab {
-  --working-start-opacity: 1;
   z-index: 1;
 }
 
+/* Keep the grid track's old width while it closes; the motion hook paints departures. */
 .working-tab-exit {
-  display: flex;
-  align-items: center;
-  padding-inline: 10px;
-  background: #262626;
-  color: var(--text-secondary);
-  font-size: 12px;
-  pointer-events: none;
-  animation: working-tab-exit var(--working-motion) both;
+  visibility: hidden;
 }
 
 .working-tab-slot .chat-tab > .tooltip-anchor {
@@ -103,38 +92,10 @@
   outline-offset: -2px;
 }
 
-.working-tab-preview {
-  position: fixed;
-  z-index: 1;
-  display: block;
-  align-content: center;
-  overflow: hidden;
-  padding-inline: 10px;
-  border-radius: var(--radius-7);
-  background: #151515;
-  color: var(--text-secondary);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
 .working-tab-slot .tab-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-@keyframes working-tab-appear {
-  from {
-    opacity: var(--working-start-opacity, 0.45);
-  }
-}
-
-@keyframes working-tab-exit {
-  to {
-    opacity: 0;
-  }
 }
 
 :where(:root[data-reduced-motion]) {
@@ -144,9 +105,6 @@
   .working-sessions-anchor,
   .working-tab-slot {
     transition: none;
-  }
-  .working-tab-slot .chat-tab.is-active {
-    animation: none;
   }
 }
 

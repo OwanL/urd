@@ -32,12 +32,14 @@ selectors, one contextual play/stop control and integrated [provider settings](.
 Tabs take the header's remaining width beside New chat, Settings and Snoozed chats. Each tab fits within
 its scroll strip; activation, title changes and strip resizing reveal the active tab without fighting
 a drag. Tabs have a preferred width of 180px and truncate long titles.
-The departing tab compresses briefly, and neighboring tabs spring into the gap where there is room.
-Selection gives the incoming tab a small rebound without moving the transcript. A dragged tab follows
-its pointer directly. Nearby tabs open the gap immediately and spring through the last few pixels. The
-held tab compresses against the edge and rebounds on release, without stretching the scroll range.
-Keyboard reorder uses the same short landing motion. Motion never holds up selection, close, reorder, or
-focus and is skipped with reduced motion.
+Tab arrivals and moves settle with the same short squash and rebound, including selection,
+keyboard reorder, and moves to and from Working sessions. A dragged tab follows its pointer
+directly; crossed neighbors give way and spring back. The held tab compresses against the edge
+without stretching the scroll range. Closing presses the departing tab down as neighbors spring into
+the gap. Only a confirmed permanent close plays into the **closed today** tally. The host counts
+primary closes for its local day across windows and reloads, without retaining session identities in
+the tally. Motion never holds up selection, close, reorder, or focus and never moves the transcript.
+Reduced motion skips the movement and shows the confirmed tally without animation.
 **New chat** opens a single local composer page without a tab. A fresh workspace opens this page,
 and returning to it retains the draft, attachments and explicit choices. It remains navigable and
 editable while disconnected. Existing chats, including legacy empty chats, still use tabs.

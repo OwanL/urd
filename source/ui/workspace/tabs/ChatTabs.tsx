@@ -2,6 +2,7 @@ import type { RefObject, TargetedKeyboardEvent, TargetedWheelEvent } from "preac
 import type { WorkingSessionMetricsStore } from "../WorkingSessionMetricsStore.ts";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentLink } from "../../chat/subagents/SubagentNavigation.ts";
+import type { CloseTally } from "../../sessions/SessionClient.ts";
 import type { LiveSubagent } from "../../sessions/SubagentCall.ts";
 import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
 import { sessionStatusLabels } from "../../sessions/SessionStatus.ts";
@@ -14,6 +15,7 @@ import { PinnedTabAvatar } from "./PinnedTabAvatar.tsx";
 import { SubagentMenu, useSubagentMenu } from "./SubagentMenu.tsx";
 import { TabContextMenu } from "./TabContextMenu.tsx";
 import { moveTab, tabGroup, type TabMoveAnchor } from "./TabOrder.ts";
+import { useTabCloseTally } from "./useTabCloseTally.ts";
 import { useTabDrag } from "./useTabDrag.ts";
 import { useTabMotion } from "./useTabMotion.ts";
 import { WorkingSessionsMenu, type WorkingSessionsMode } from "./WorkingSessionsMenu.tsx";
@@ -35,6 +37,7 @@ export interface ChatTabsProps {
   tabs: readonly ChatTab[];
   activeId: string | null;
   animateChanges?: boolean;
+  closingIds?: ReadonlySet<string>;
   opening?: { tabId: string; session: string; sync: TranscriptSync } | null;
   workingTabs?: readonly { id: string; title: string }[];
   metricsStore?: WorkingSessionMetricsStore;
@@ -45,7 +48,7 @@ export interface ChatTabsProps {
   onOpenWorkingTab?(id: string): boolean;
   canArrange: boolean;
   onTogglePin(id: string): boolean;
-  onClose(id: string): Promise<void>;
+  onClose(id: string): Promise<CloseTally | void>;
   onSnooze(id: string, until: string): Promise<string | null>;
   onReorder(id: string, anchor: TabMoveAnchor): boolean;
   modelOptions?: readonly Pick<ModelOption, "modelId" | "modelLabel">[];
@@ -85,6 +88,7 @@ export function ChatTabs({
   tabs,
   activeId,
   animateChanges = true,
+  closingIds,
   opening,
   workingTabs = noWorkingTabs,
   metricsStore,
@@ -122,6 +126,7 @@ export function ChatTabs({
   const tabList = useRef<HTMLDivElement>(null);
   const workingSlot = useRef<HTMLDivElement>(null);
   const workingToggle = useRef<HTMLButtonElement>(null);
+  const closeTally = useTabCloseTally(emptyFocusTarget);
   const workingFocusRequest = useRef<string | null>(null);
   const attachedTab = tabs.find((tab) => tab.id === workingTabId);
   const lastAttachment = useRef<{ title: string; exitWidth?: number } | null>(null);
@@ -195,6 +200,8 @@ export function ChatTabs({
   const motion = useTabMotion({
     strip: drag.strip,
     slot: workingSlot,
+    launcher: workingToggle,
+    ...(closingIds && { closingIds }),
     layout: JSON.stringify(
       stripTabs.map(({ id, title, pinned, status, questionStatus }) => [
         id,
@@ -258,12 +265,15 @@ export function ChatTabs({
   }
   async function closeTab(id: string) {
     const closingTab = document.getElementById(`tab-${id}`);
+    const gesture = animateChanges ? closeTally.capture(closingTab) : null;
     closingTab?.focus({ preventScroll: true });
     const closing = onClose(id);
     requestAnimationFrame(() => {
       if (!closingTab?.isConnected) restoreTabFocus();
     });
-    await closing;
+    const receipt = await closing;
+    if (receipt && gesture && closeTally.confirm(receipt, gesture))
+      setAnnouncement(`${receipt.count} closed today`);
   }
   const activeTitle = tabs.find((tab) => tab.id === activeId)?.title;
   useLayoutEffect(() => {
@@ -674,7 +684,7 @@ export function ChatTabs({
             onClose={closeMenu}
           />
         )}
-        <span class="tab-order-announcement" aria-live="polite" aria-atomic="true">
+        <span class="tab-announcement" aria-live="polite" aria-atomic="true">
           {announcement}
         </span>
       </div>

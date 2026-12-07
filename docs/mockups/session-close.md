@@ -37,6 +37,6 @@ The studio follows Urd's motion preference. **Reduced motion** previews that pat
 
 ## Limits
 
-The studio's selectable close and switch concepts (including the tally counter) run only in the mockup. The real tab strip uses a restrained version of the elastic press and settle without delaying tab close or moving the transcript.
+The studio's selectable close and switch concepts run only in the mockup. The real tab strip combines Impact motion with the elastic press and a **closed today** tally on confirmed permanent closes. No motion delays the close or moves the transcript.
 
-To try the real Workspace with sample chats, run `npm exec -- vite tests/mockups/workspace-tabs --host 127.0.0.1` from `source/ui` on its own loopback port. The default **Impact** mode combines drag, keyboard reorder, tab selection and gap-settle accents with **Tally & thud**. Try switching tabs, dragging one past a neighbor, and closing an active or inactive tab. The tally is simulated; the transcript doesn't animate. **Rubber rail** is the earlier drag comparison and **Current** disables the preview effects. Reload to restore the sample tabs and tally.
+To try the real Workspace with sample chats, run `npm exec -- vite tests/mockups/workspace-tabs --host 127.0.0.1` from `source/ui` on its own loopback port. It runs the production tab motion with a fixture-backed close count. Reload to restore the sample tabs and count.

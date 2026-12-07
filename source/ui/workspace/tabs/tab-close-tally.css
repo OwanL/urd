@@ -1,3 +1,11 @@
+.tab-close-tally {
+  position: fixed;
+  z-index: 2;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
+
 .tally-chip,
 .tally-dot {
   position: absolute;

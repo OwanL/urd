@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { springEasing } from "../../controls/SpringEasing.ts";
+import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 import { tabDragIndex, tabDragOffset, type TabGroup } from "./TabOrder.ts";
 
 const dragSpring = springEasing(0.52);
@@ -85,6 +86,18 @@ export function useTabDrag(
     let heldOffset = 0;
     let heldPull = 0;
     let paintedScroll = element.scrollLeft;
+    const impacts = new Map<HTMLElement, Animation>();
+    function clearImpacts() {
+      for (const animation of impacts.values()) animation.cancel();
+      impacts.clear();
+    }
+    // Only observe the preference, never tab mutations or drag styling.
+    const preferenceObserver = new MutationObserver(() => {
+      if (prefersReducedMotion()) clearImpacts();
+    });
+    preferenceObserver.observe(document.documentElement, {
+      attributeFilter: ["data-reduced-motion"],
+    });
     suppressClick.current = false;
 
     function paint(bounds: DOMRect, scrollLeft: number) {
@@ -117,6 +130,22 @@ export function useTabDrag(
         if (index === from) return;
         const offset = tabDragOffset(positions, from, next, index);
         if (offset === tabDragOffset(positions, from, to, index)) return;
+        impacts.get(tab)?.cancel();
+        if (!prefersReducedMotion()) {
+          const impact = tab.animate(
+            [
+              { scale: "1 1" },
+              { scale: "1 0.62", offset: 0.2 },
+              { scale: "1 1.13", offset: 0.55 },
+              { scale: "1 1" },
+            ],
+            { duration: 180, easing: "ease-out" },
+          );
+          impacts.set(tab, impact);
+          impact.onfinish = impact.oncancel = () => {
+            if (impacts.get(tab) === impact) impacts.delete(tab);
+          };
+        }
         // Open the gap immediately. Only the last few pixels travel on the spring.
         const travel = Math.sign(offset) * Math.min(Math.abs(offset), neighborTravel);
         tab.style.transform = offset ? `translateX(${offset - travel}px)` : "";
@@ -183,6 +212,8 @@ export function useTabDrag(
     function finish(commit: boolean, unmount = false) {
       stop.current = null;
       cancelAnimationFrame(frame);
+      preferenceObserver.disconnect();
+      clearImpacts();
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);

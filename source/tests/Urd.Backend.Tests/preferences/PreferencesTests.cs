@@ -159,10 +159,7 @@ public sealed class PreferencesTests {
       Assert.Equal(ModelChoice.ForBucket(ModelBucket.Small), defaults.ModelChoices.Skills);
       Assert.Equal(ModelChoice.ForBucket(ModelBucket.Small), defaults.ModelChoices.Instructions);
       Assert.Equal(ModelChoice.ForBucket(ModelBucket.Small), defaults.ModelChoices.Title);
-      Assert.Equal(new[] {
-        "bash", "read", "write", "edit", "web_search", "web_read", "list_pending_calls", "cancel_pending_calls",
-        "subagent", "list_agents", "ask_agent", "answer_agent", "ask_user"
-      }, defaults.ProtectedResources.Tools);
+      Assert.Null(defaults.ProtectedResources.Tools);
 
       preferences.SetBucketModels(ModelBucket.Small, [model, another]);
       preferences.SetBucketModels(ModelBucket.Medium, [model with { ReasoningEffort = "low" }]);
@@ -183,6 +180,28 @@ public sealed class PreferencesTests {
     Assert.Equal(new[] { "bash" }, saved.ProtectedResources.Tools);
     Assert.Equal(new[] { skillSource }, saved.ProtectedResources.Skills);
     Assert.Equal(new[] { instructionSource }, saved.ProtectedResources.Instructions);
+  }
+
+  public static TheoryData<string[]?> SavedToolProtections => new() {
+    (string[]?)null,
+    Array.Empty<string>(),
+    new[] { "bash", "read", "write", "edit", "web_search", "web_read", "list_pending_calls", "cancel_pending_calls",
+      "subagent", "list_agents", "ask_agent", "answer_agent", "ask_user" }
+  };
+
+  [Theory]
+  [MemberData(nameof(SavedToolProtections))]
+  public void DefaultAndExplicitToolProtectionsStayDistinctAfterReload(string[]? tools) {
+    using var database = new TemporaryDatabase();
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      var preferences = new PreferenceManager(store);
+      preferences.SetProtectedItems(ProtectedResourceCategory.Skills, [Path.Combine(Path.GetTempPath(), "SKILL.md")]);
+      if (tools is not null)
+        preferences.SetProtectedItems(ProtectedResourceCategory.Tools, tools);
+    }
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(tools, new PreferenceManager(reopened).Read().ProtectedResources.Tools);
   }
 
   [Fact]

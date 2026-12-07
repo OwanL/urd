@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Urd.Core.Providers;
 
 namespace Urd.Core.Preferences;
@@ -81,19 +82,11 @@ public sealed record AuxiliaryModelPreferences {
 
 // Tool IDs and discovered resource source paths are retained as exact identities.
 public sealed record ProtectedResourcePreferences {
-  public IReadOnlyList<string> Tools { get; init; } = [
-    "bash", "read", "write", "edit", "web_search", "web_read", "list_pending_calls", "cancel_pending_calls",
-    "subagent", "list_agents", "ask_agent", "answer_agent", "ask_user"
-  ];
+  // Null protects the available catalog; an empty list explicitly protects no tools.
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public IReadOnlyList<string>? Tools { get; init; }
   public IReadOnlyList<string> Skills { get; init; } = [];
   public IReadOnlyList<string> Instructions { get; init; } = [];
-
-  internal IReadOnlyList<string> ForCategory(ProtectedResourceCategory category) => category switch {
-    ProtectedResourceCategory.Tools => Tools,
-    ProtectedResourceCategory.Skills => Skills,
-    ProtectedResourceCategory.Instructions => Instructions,
-    _ => throw new ArgumentOutOfRangeException(nameof(category))
-  };
 
   internal ProtectedResourcePreferences WithCategory(
       ProtectedResourceCategory category, IReadOnlyList<string> items) => category switch {

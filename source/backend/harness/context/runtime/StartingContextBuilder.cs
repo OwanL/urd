@@ -55,7 +55,8 @@ internal sealed class StartingContextBuilder {
             preferences.ProtectedResources.Skills, preferences.ProtectedResources.Instructions, cancellation);
     cancellation.ThrowIfCancellationRequested();
 
-    HashSet<string> protectedToolNames = new(preferences.ProtectedResources.Tools, StringComparer.Ordinal);
+    HashSet<string> protectedToolNames = new(
+        preferences.ProtectedResources.Tools ?? toolCatalog.Tools.Select(tool => tool.Name), StringComparer.Ordinal);
     protectedToolNames.UnionWith(runtimeProtectedTools.Select(toolCatalog.CapabilityName));
     AIFunctionDeclaration[] allTools = toolCatalog.ForFamily(input.ModelFamily).Select(AgentToolDeclaration.Create).ToArray();
     var protectedSkills = ProtectedPaths(preferences.ProtectedResources.Skills);

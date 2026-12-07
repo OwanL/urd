@@ -43,7 +43,7 @@ authored guidance separate from user/project resources.
 
 ## Pruning
 
-Retain AI-based pruning with protected core capabilities. Discovery is not a replacement. Run
+Retain AI-based pruning with protected resources. Discovery is not a replacement. Run
 independent parallel conversations for tools, skills and additional instructions through one
 `StartingResourcePruner`. Each receives its own candidate list and task brief, can optionally
 explore through `read` / `bash`, and cannot use siblings' findings, main history or run-wide control
@@ -64,8 +64,8 @@ No standalone manual re-prune.
 
 - **Protection:** exclude protected resources (including IDs and text) before building selector
   inputs, then retain applicable protections when merging. File protection is not secrecy and does
-  not override discovery constraints. `bash`, `read`, `write`, `edit`, `web_search`, `web_read`, `list_pending_calls`, `cancel_pending_calls`, `subagent`, `list_agents`, `ask_agent`,
-  `answer_agent` and `ask_user` are default protected capabilities; a saved list replaces defaults.
+  not override discovery constraints. All tools available to the session, including `browser` when
+  configured, are protected by default. A saved list, even an empty one, replaces that default.
   Running background tools receive separate runtime protection at post-compaction preparation.
   Settings source preview/protection uses shared discovery for the default working directory;
   session preparation applies rules to its actual directory.

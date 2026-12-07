@@ -2,6 +2,7 @@
   position: relative;
   flex: 1 1 0;
   min-width: 0;
+  margin-inline-end: 3px;
 }
 
 .chat-tabs {
@@ -20,19 +21,25 @@
   position: absolute;
   z-index: 2;
   inset-block: 0 var(--tab-scrollbar-height, 0px);
-  width: min(16px, 50%);
+  width: min(12px, 50%);
+  background: linear-gradient(
+    to var(--tab-fade-direction),
+    var(--surface-page),
+    color-mix(in srgb, var(--surface-page) 25%, transparent) 60%,
+    transparent
+  );
   content: "";
   pointer-events: none;
 }
 
 .chat-tabs-frame.has-tabs-left::before {
+  --tab-fade-direction: right;
   left: 0;
-  background: linear-gradient(to right, var(--surface-page), transparent);
 }
 
 .chat-tabs-frame.has-tabs-right::after {
+  --tab-fade-direction: left;
   right: 0;
-  background: linear-gradient(to left, var(--surface-page), transparent);
 }
 
 @media (forced-colors: active) {

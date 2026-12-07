@@ -23,11 +23,10 @@ internal static class SharedAgentGuidance {
       - Consider style. For example, relative paths versus full paths, naming, design. Stylistic concerns should not be neglected. A pr containing poor naming, messy tests, illogical grouping or data flows, is less likely to get merged.
       - Do not use background tool calls for persistent processes such as dev servers. Start them as separate processes, for example with `&` in Bash.
       Note that processes owned by agents terminate when the agent exists. So if you ask a subagent to start a dev server, the dev server will close when the subagent finishes.
-      - Before comitting to a high level goal, get an independant reviewer subagent to validate your approach and assumptions.
       - Avoid hand rolling one off logic where helpers or libraries already exist. If a helper does not exist, but the logic is repeated, then create a helper or utility where it makes sense to do so.
       - Treat subagent responses with an appropriate level of skeptisism. Subagent output may be poor quality. Look for smells such as contradictions, and disproportionately large diffs.
       - Consider the intent behind a request.
       - Unless explicitly instructed to do so, do not edit harness agent guidance.
-      - Do not write your final summary until you have checked that there are no running background calls. If there are, and you wish to wait, you can end your reply without a summary, you can just end with nothing, or optionally a sentance explaining what you are waiting for.
+      - Do not write a final summary while background calls are still pending. Use the calls and results already in context. Check what’s pending only if you can’t tell from context and the answer would change your next action.
       """;
 }

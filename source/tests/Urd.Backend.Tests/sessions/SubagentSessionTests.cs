@@ -41,7 +41,9 @@ public sealed class SubagentSessionTests {
     ProviderConnection auxiliaryConnection = await providers.AddCustomAsync(new("subagent-title-auxiliary",
         LlmApi.OpenAIResponses, new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
     await providers.RefreshModelCatalogAsync(auxiliaryConnection.Id).WaitAsync(TestTimeout);
-    new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [new(auxiliaryConnection.Id, AuxiliaryModel)]);
+    var preferences = new PreferenceManager(store);
+    preferences.SetBucketModels(ModelBucket.Small, [new(auxiliaryConnection.Id, AuxiliaryModel)]);
+    preferences.SetProtectedItems(ProtectedResourceCategory.Tools, []);
     TestAgentTool Tool(string name) => new(name, (_, _, _) => Task.FromResult(new ToolOutput("unused", [])));
     Guid parentId = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     SaveActiveSelection(database, parentId, "inherited");

@@ -37,7 +37,7 @@ export interface AuxiliaryModelPreferences {
 }
 
 export interface ProtectedResourcePreferences {
-  readonly tools: readonly string[];
+  readonly tools?: readonly string[];
   readonly skills: readonly string[];
   readonly instructions: readonly string[];
 }

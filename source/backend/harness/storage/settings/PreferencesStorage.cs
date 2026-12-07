@@ -124,7 +124,7 @@ internal sealed class PreferencesStorage(Database database) {
     HiddenModels = preferences.HiddenModels.ToArray(),
     SubagentProviderConnectionIds = preferences.SubagentProviderConnectionIds?.ToArray(),
     ProtectedResources = preferences.ProtectedResources with {
-      Tools = preferences.ProtectedResources.Tools.ToArray(),
+      Tools = preferences.ProtectedResources.Tools?.ToArray(),
       Skills = preferences.ProtectedResources.Skills.ToArray(),
       Instructions = preferences.ProtectedResources.Instructions.ToArray()
     }

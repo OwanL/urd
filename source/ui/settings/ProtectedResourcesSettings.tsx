@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Tooltip } from "../controls/Tooltip.tsx";
 import { RequestError } from "../http/RequestError.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
@@ -120,7 +120,11 @@ function ProtectedCategory({
   resources: readonly SelectableResource[];
   catalogLoaded: boolean;
 }) {
-  const saved = state.preferences?.protectedResources[category] ?? noItems;
+  const savedItems = state.preferences?.protectedResources[category];
+  const saved = useMemo(
+    () => savedItems ?? (category === "tools" ? resources.map((resource) => resource.id) : noItems),
+    [savedItems, category, resources],
+  );
   const [draft, setDraft] = useState<readonly string[]>(saved);
   const preferenceKey = `protectedResources:${category}` as const;
 

@@ -217,9 +217,7 @@ public sealed class PreferencesRoutesTests {
       Assert.Empty(models.GetProperty("medium").EnumerateArray());
       Assert.Equal(JsonValueKind.Null, models.GetProperty("skills").GetProperty("bucket").ValueKind);
       Assert.Equal("skills-model", models.GetProperty("skills").GetProperty("modelId").GetString());
-      Assert.Equal<string?>(new ProtectedResourcePreferences().Tools,
-          preferences.GetProperty("protectedResources").GetProperty("tools").EnumerateArray()
-              .Select(item => item.GetString()).ToArray());
+      Assert.False(preferences.GetProperty("protectedResources").TryGetProperty("tools", out _));
       Assert.Equal(sourcePath, Assert.Single(preferences.GetProperty("protectedResources")
           .GetProperty("instructions").EnumerateArray()).GetString());
     }

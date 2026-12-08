@@ -150,6 +150,14 @@ function oneLine(value: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 }
 
+function bashExcerpt(value: string, incomplete: boolean): string {
+  const text = value.replace(/\s+/g, " ").trim();
+  if (text.length <= 56 && !incomplete) return text;
+  let excerpt = text.slice(0, 55);
+  if (/^[\uD800-\uDBFF]$/.test(excerpt.at(-1) ?? "")) excerpt = excerpt.slice(0, -1);
+  return `${excerpt.trimEnd()}…`;
+}
+
 function webHost(value: string | undefined): string | null {
   if (!value) return null;
   try {
@@ -196,6 +204,9 @@ function parseToolDraft(draft: ToolDraft): DraftPresentation {
   const head = draft.head.slice(0, 4096);
   const tail = draft.tail.slice(-3072);
   const fields = strings(head);
+  const headCommand = fields.find((field) => field.key === "command");
+  const commandText = headCommand?.value;
+  const commandComplete = headCommand?.complete ?? false;
   const last = fields.at(-1);
   const name = draft.name || "tool";
   const icon = toolCallKind(name);
@@ -243,8 +254,11 @@ function parseToolDraft(draft: ToolDraft): DraftPresentation {
     else {
       const action = complete("action");
       if (action && browserActions.has(action)) {
-        result.title = action.replaceAll("_", " ");
-        if (action === "navigate") result.detail = webHost(complete("url"));
+        const host = action === "navigate" ? webHost(complete("url")) : null;
+        result.title =
+          action === "navigate" && host
+            ? oneLine(`navigate to ${host}`, 120)
+            : action.replaceAll("_", " ");
       }
     }
     return result;
@@ -268,7 +282,7 @@ function parseToolDraft(draft: ToolDraft): DraftPresentation {
   } else if (icon === "terminal") {
     const text = get("command");
     if (text && draft.state === "drafting") result.preview = { style: "code", text };
-    else if (text) result.title = oneLine(text, 120);
+    else if (commandText) result.title = bashExcerpt(commandText, !commandComplete);
   } else if (name === "subagent" || name === "ask_user") {
     const text = get(name === "subagent" ? "task" : "question");
     if (text) result.preview = { style: "prose", text };

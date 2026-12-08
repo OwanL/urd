@@ -137,8 +137,13 @@ render(
     />
     <TranscriptTail window={window} pendingDrafts={tail.pending} viewport={viewport} />
     <ToolRow
-      tool={{ ...tool, name: "browser", callId: "browser-call" }}
-      label={{ icon: "browser", title: "snapshot", detail: null, path: null }}
+      tool={{ ...tool, name: "browser", callId: "browser-call", isClosed: false, outcome: null }}
+      label={{
+        icon: "browser",
+        title: "navigate to example.com",
+        detail: "new tab with a long detail to exercise clipping at narrow widths",
+        path: null,
+      }}
       root={null}
       paused
     />

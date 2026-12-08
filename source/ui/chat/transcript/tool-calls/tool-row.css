@@ -331,7 +331,7 @@
 
 .tool-row-trailing {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   align-items: center;
   gap: 6px;
   min-width: 0;

@@ -39,6 +39,16 @@ internal static class ToolCallExcerpt {
     return false;
   }
 
+  internal static bool TryGetExactBoolean(JsonElement? value, string name, out bool result) {
+    if (TryGetProperty(value, name, out JsonElement property) &&
+        property.ValueKind is JsonValueKind.True or JsonValueKind.False) {
+      result = property.GetBoolean();
+      return true;
+    }
+    result = false;
+    return false;
+  }
+
   internal static bool TryGetPositiveInteger(JsonElement? value, string name, out int number) {
     if (TryGetProperty(value, name, out JsonElement property) && property.ValueKind == JsonValueKind.Number &&
         property.TryGetInt32(out number) && number > 0)

@@ -54,9 +54,8 @@ internal static class FileToolLabeler {
   }
 
   internal static string? EditDetail(JsonElement arguments) {
-    if (!ToolCallExcerpt.TryGetArrayCount(arguments, "edits", out long count))
+    if (!ToolCallExcerpt.TryGetArrayCount(arguments, "edits", out long count) || count <= 1)
       return null;
-    string unit = count == 1 ? "edit" : "edits";
-    return $"{count.ToString(CultureInfo.InvariantCulture)} {unit}";
+    return $"{count.ToString(CultureInfo.InvariantCulture)} edits";
   }
 }

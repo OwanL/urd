@@ -23,7 +23,7 @@ public static class ToolCallLabels {
         string? detail = toolName switch {
           "read" or "Read" => FileToolLabeler.ReadDetail(arguments),
           "read_file" => FileToolLabeler.GeminiReadDetail(arguments),
-          "edit" => FileToolLabeler.EditDetail(arguments),
+          "edit" when title.Length > 0 => FileToolLabeler.EditDetail(arguments),
           _ => null
         };
         return CreateLabel(icon, title, detail, path);

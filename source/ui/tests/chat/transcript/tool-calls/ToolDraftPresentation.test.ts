@@ -53,9 +53,9 @@ void test("browser drafts keep their glyph but never repeat typed text or privat
     ['{"action":"navig', "", null],
     ['{"action":"not_an_action"}', "", null],
     [
-      '{"action":"navigate","url":"https://user:secret@example.com/path?token=secret#fragment"',
-      "navigate",
-      "example.com",
+      '{"action":"navigate","url":"https://user:secret@example.com:8443/path?token=secret#fragment"',
+      "navigate to example.com:8443",
+      null,
     ],
     ['{"action":"type","text":"private input', "type", null],
     ['{"action":"fill_form","form":[{"value":"private input"}]}', "fill form", null],
@@ -67,6 +67,24 @@ void test("browser drafts keep their glyph but never repeat typed text or privat
       preview: null,
     });
   }
+});
+
+void test("browser navigation labels only a completed safe host", () => {
+  for (const [url, title] of [
+    ["https://example.com/path?secret#fragment", "navigate to example.com"],
+    ["https://user:secret@example.com:8443/path", "navigate to example.com:8443"],
+    ["javascript:alert(1)", "navigate"],
+    ["https://example.com/path", "navigate to example.com"],
+  ] as const) {
+    const result = presentToolDraft(draft("browser", JSON.stringify({ action: "navigate", url })));
+    assert.equal(result.title, title);
+    assert.equal(result.detail, null);
+    assert.doesNotMatch(result.title, /secret|path|fragment|alert/);
+  }
+  assert.equal(
+    presentToolDraft(draft("browser", '{"action":"navigate","url":"https://exa')).title,
+    "navigate",
+  );
 });
 
 void test("a complete skill path gives a read draft the skill glyph", () => {
@@ -137,6 +155,27 @@ void test("does not repeat command or prose in the header as arguments stream", 
       });
     }
   }
+});
+
+void test("completed Bash draft labels are capped and do not absorb an omitted tail", () => {
+  const complete = presentToolDraft({
+    ...draft("bash", `{"command":"${"x".repeat(57)}"}`),
+    state: "drafted",
+  });
+  assert.equal(complete.title, `${"x".repeat(55)}…`);
+  assert.equal(complete.preview, null);
+
+  const partialEvent = draft("bash", '{"command":"echo start', 'omitted tail"}');
+  const partial = presentToolDraft({ ...partialEvent, state: "drafted" });
+  assert.equal(partial.title, "echo start…");
+  assert.equal(partial.preview, null);
+
+  const emojiEvent = draft("bash", `{"command":"${"x".repeat(54)}😀z"}`);
+  assert.equal(presentToolDraft({ ...emojiEvent, state: "drafted" }).title, `${"x".repeat(54)}…`);
+  assert.equal(
+    presentToolDraft(draft("bash", '{"command":"echo start', 'omitted tail"}')).title,
+    "",
+  );
 });
 
 void test("extracts command and prose from incomplete arguments", () => {

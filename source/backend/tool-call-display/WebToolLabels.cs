@@ -10,8 +10,12 @@ internal static class WebToolLabels {
         "select" or "back" or "tabs" or "screenshot" or "click_at" or "wait" or "upload" or "dialog" or
         "evaluate" or "fill_saved_login"))
       action = "";
-    return ToolCallLabels.CreateLabel(ToolCallIcon.Browser, action.Replace('_', ' '),
-      action == "navigate" ? Host(arguments) : null, null);
+    string? host = action == "navigate" ? Host(arguments) : null;
+    string title = action == "navigate" && host is not null ? $"navigate to {host}" : action.Replace('_', ' ');
+    string? detail = action == "navigate" && ToolCallExcerpt.TryGetExactBoolean(arguments, "new_tab", out bool newTab) && newTab
+      ? "new tab"
+      : null;
+    return ToolCallLabels.CreateLabel(ToolCallIcon.Browser, title, detail, null);
   }
 
   internal static ToolCallLabel Read(JsonElement? arguments) =>

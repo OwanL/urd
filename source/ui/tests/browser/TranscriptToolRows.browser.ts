@@ -64,11 +64,43 @@ void test("transcript tool rows retain drafts, inspection and file actions", asy
   const browserRows = page.locator('[data-tool-name="browser"]');
   assert.deepEqual(await browserRows.locator('[data-tool-icon="browser"]').count(), 2);
   assert.deepEqual(await browserRows.locator("[data-tool-title]").allTextContents(), [
-    "navigate",
-    "snapshot",
+    "navigate to example.com",
+    "navigate to example.com",
   ]);
   assert.match(await browserRows.first().innerText(), /example\.com/);
   assert.doesNotMatch(await browserRows.first().innerText(), /private/);
+  const narrow = browserRows.last();
+  await page.setViewportSize({ width: 360, height: 720 });
+  await narrow.evaluate((row) => ((row as HTMLElement).style.width = "320px"));
+  const layout = await narrow.evaluate((row) => {
+    const title = row.querySelector<HTMLElement>(".tool-row-title")!;
+    const detail = row.querySelector<HTMLElement>(".tool-row-detail")!;
+    const status = row.querySelector<HTMLElement>(".tool-row-status")!;
+    const bounds = [title, detail, status].map((element) => element.getBoundingClientRect());
+    return {
+      titleFits: title.scrollWidth <= title.clientWidth,
+      detailClips: detail.scrollWidth > detail.clientWidth,
+      aligned: bounds.every((box) => Math.abs(box.top - bounds[0]!.top) < 4),
+      ordered: bounds[0]!.right <= bounds[1]!.left && bounds[1]!.right <= bounds[2]!.left,
+      statusFits:
+        status.scrollWidth <= status.clientWidth &&
+        bounds[2]!.right <= row.getBoundingClientRect().right,
+    };
+  });
+  assert.deepEqual(layout, {
+    titleFits: true,
+    detailClips: true,
+    aligned: true,
+    ordered: true,
+    statusFits: true,
+  });
+  assert.equal(
+    await narrow
+      .getByRole("button", { name: "Inspect Browser: navigate to example.com, Running" })
+      .count(),
+    1,
+  );
+  await page.setViewportSize({ width: 1280, height: 720 });
   assert.equal(await drafts.last().locator("[data-tool-title]").count(), 0);
   await page.getByText("Draft preview text").waitFor();
   const subagents = page.getByRole("region", { name: "Subagent grouping" });

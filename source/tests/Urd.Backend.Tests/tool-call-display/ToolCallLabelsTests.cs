@@ -10,12 +10,22 @@ namespace Urd.Backend.Tests.ToolCallDisplay;
 
 public sealed class ToolCallLabelsTests {
   [Theory]
-  [InlineData("cd /repo && FOO=bar proto run moon :test --log", "moon", ":test --log")]
-  [InlineData("cd /repo; FOO=bar env BAR=baz npx prettier --check app.cs", "prettier", "--check app.cs")]
-  [InlineData("cd /repo", "cd", "/repo")]
-  [InlineData("sudo time env TEST=1 proto run moon :test --log; echo done", "moon", ":test --log; echo done")]
-  [InlineData("env -- FOO=bar git status", "git", "status")]
-  public void BashLabelSkipsDirectoryChangesAssignmentsAndWrappers(string command, string title, string detail) {
+  [InlineData("cd /repo && FOO=bar proto run moon :test --log", "FOO=bar proto run moon :test --log", null)]
+  [InlineData("export PATH=$PATH:/bin; sudo env A=1 rm -rf 'my files'", "sudo env A=1 rm -rf 'my files'", null)]
+  [InlineData("cd /repo", "cd /repo", null)]
+  [InlineData("cd - && pwd", "cd - && pwd", null)]
+  [InlineData("sudo time env TEST=1 proto run moon :test --log; echo done", "sudo time env TEST=1 proto run moon :test --log; echo d…", null)]
+  [InlineData("git status --short --branch", "git status", "--short --branch")]
+  [InlineData("git status -sb", "git status", "-sb")]
+  [InlineData("git status --short --porcelain", "git status --short --porcelain", null)]
+  [InlineData("git push --force-with-lease", "git push --force-with-lease", null)]
+  [InlineData("git status '--short'", "git status '--short'", null)]
+  [InlineData("git status --short; echo done", "git status --short; echo done", null)]
+  [InlineData("git status --short >out", "git status --short >out", null)]
+  [InlineData("git status $FLAGS", "git status $FLAGS", null)]
+  [InlineData("cd /repo && echo $(pwd)", "cd /repo && echo $(pwd)", null)]
+  [InlineData("cd /repo && echo ok || echo fail", "cd /repo && echo ok || echo fail", null)]
+  public void BashLabelsShowLiteralCommandsAndOnlyMuteSafeStatusFlags(string command, string title, string? detail) {
     ToolCallLabel label = ToolCallLabels.Create("bash", JsonSerializer.Serialize(new { command }), "/work");
 
     Assert.Equal(ToolCallIcon.Terminal, label.Icon);
@@ -25,12 +35,25 @@ public sealed class ToolCallLabelsTests {
   }
 
   [Fact]
-  public void TruncatedBashUsesItsPrefixAndMarksTheDetail() {
+  public void BashExcerptHasAUnicodeSafe56CharacterLimit() {
+    string command = new string('a', 54) + "😀x";
+    ToolCallLabel label = ToolCallLabels.Create("bash", JsonSerializer.Serialize(new { command }), "/work");
+    Assert.Equal(new string('a', 54) + "…", label.Title);
+    Assert.Null(label.Detail);
+    Assert.Equal(new string('a', 56), ToolCallLabels.Create("bash", JsonSerializer.Serialize(new { command = new string('a', 56) }), "/work").Title);
+  }
+
+  [Fact]
+  public void TruncatedBashMarksItsLiteralPrefix() {
     ToolCallLabel label = ToolCallLabels.Create("bash",
       "{\"command\":{\"$truncated\":\"proto run moon :test\",\"length\":4000}}", "/work");
 
-    Assert.Equal("moon", label.Title);
-    Assert.Equal(":test…", label.Detail);
+    Assert.Equal("proto run moon :test…", label.Title);
+    Assert.Null(label.Detail);
+    ToolCallLabel status = ToolCallLabels.Create("bash",
+      "{\"command\":{\"$truncated\":\"git status --short\",\"length\":100}}", "/work");
+    Assert.Equal("git status --short…", status.Title);
+    Assert.Null(status.Detail);
   }
 
   [Fact]
@@ -70,7 +93,7 @@ public sealed class ToolCallLabelsTests {
 
   [Theory]
   [InlineData("browser", "{\"action\":\"navigate\",\"url\":\"https://user:secret@example.com:444/private?token=secret#fragment\"}",
-    ToolCallIcon.Browser, "navigate", "example.com:444")]
+    ToolCallIcon.Browser, "navigate to example.com:444", null)]
   [InlineData("browser", "{\"action\":\"fill_form\",\"form\":[{\"value\":\"secret\"}]}",
     ToolCallIcon.Browser, "fill form", null)]
   [InlineData("browser", "{\"action\":\"not_an_action\",\"text\":\"secret\"}", ToolCallIcon.Browser, "", null)]
@@ -81,6 +104,29 @@ public sealed class ToolCallLabelsTests {
   public void KnownToolsShowTheirSubjectInsteadOfTheRawToolName(string tool, string arguments,
       ToolCallIcon icon, string title, string? detail) {
     Assert.Equal(new ToolCallLabel(icon, title, detail, null), ToolCallLabels.Create(tool, arguments, null));
+  }
+
+  [Theory]
+  [InlineData("{\"action\":\"navigate\",\"url\":\"https://example.com/path\",\"new_tab\":true}", "navigate to example.com", "new tab")]
+  [InlineData("{\"action\":\"navigate\",\"url\":\"https://example.com/path\",\"new_tab\":false}", "navigate to example.com", null)]
+  [InlineData("{\"action\":\"navigate\",\"url\":\"https://example.com/path\",\"new_tab\":\"true\"}", "navigate to example.com", null)]
+  [InlineData("{\"action\":\"click\",\"url\":\"https://example.com/path\",\"new_tab\":true}", "click", null)]
+  public void BrowserNavigationUsesSafeHostAndShowsOnlyKnownNewTabFlag(string arguments, string title, string? detail) {
+    ToolCallLabel label = ToolCallLabels.Create("browser", arguments, null);
+
+    Assert.Equal(title, label.Title);
+    Assert.Equal(detail, label.Detail);
+  }
+
+  [Fact]
+  public void SingleEditCountIsOmittedAndMultipleEditsRequireAValidFilename() {
+    ToolCallLabel single = ToolCallLabels.Create("edit", "{\"path\":\"file.txt\",\"edits\":[{}]}", "/work");
+    ToolCallLabel multipleWithoutPath = ToolCallLabels.Create("edit", "{\"edits\":[{},{}]}", "/work");
+    ToolCallLabel multipleWithPath = ToolCallLabels.Create("edit", "{\"path\":\"file.txt\",\"edits\":[{},{}]}", "/work");
+
+    Assert.Null(single.Detail);
+    Assert.Null(multipleWithoutPath.Detail);
+    Assert.Equal("2 edits", multipleWithPath.Detail);
   }
 
   [Fact]
@@ -145,7 +191,7 @@ public sealed class ToolCallLabelsTests {
 
     Assert.Empty(truncatedEditLabel.Title);
     Assert.Null(truncatedEditLabel.Path);
-    Assert.Equal("1 edit", truncatedEditLabel.Detail);
+    Assert.Null(truncatedEditLabel.Detail);
     Assert.Equal("file.txt", write.Title);
     Assert.Null(write.Detail);
     Assert.NotNull(write.Path);

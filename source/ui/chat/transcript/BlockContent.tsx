@@ -32,6 +32,7 @@ export const BlockContent = memo(function BlockContent({
   last,
   editable,
   subagent,
+  batchContinues = false,
   client,
   sessionId,
   viewport,
@@ -46,6 +47,7 @@ export const BlockContent = memo(function BlockContent({
   last: boolean;
   editable: boolean;
   subagent?: SubagentRowPresentation | undefined;
+  batchContinues?: boolean;
   client: SessionClient;
   sessionId: string;
   viewport: ViewportActivity;
@@ -173,7 +175,13 @@ export const BlockContent = memo(function BlockContent({
     );
   } else if (descriptor.tool) {
     content = (
-      <TranscriptToolRow row={row} client={client} sessionId={sessionId} viewport={viewport} />
+      <TranscriptToolRow
+        row={row}
+        client={client}
+        sessionId={sessionId}
+        viewport={viewport}
+        batchContinues={batchContinues}
+      />
     );
   }
   return (
@@ -190,11 +198,13 @@ function TranscriptToolRow({
   client,
   sessionId,
   viewport,
+  batchContinues,
 }: {
   row: TranscriptRow;
   client: SessionClient;
   sessionId: string;
   viewport: ViewportActivity;
+  batchContinues: boolean;
 }) {
   const { entry: descriptor, toolLabel } = row;
   const { tool, entry } = descriptor;
@@ -215,6 +225,13 @@ function TranscriptToolRow({
       paused={!root}
     />
   ) : (
-    <ToolRow tool={tool} label={toolLabel} completion={completion} root={root} paused={!root} />
+    <ToolRow
+      tool={tool}
+      label={toolLabel}
+      completion={completion}
+      root={root}
+      paused={!root}
+      batchContinues={batchContinues}
+    />
   );
 }

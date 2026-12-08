@@ -1,6 +1,7 @@
 import { render } from "preact";
 import { BlockContent } from "../../chat/transcript/BlockContent.tsx";
 import { TranscriptTail } from "../../chat/transcript/TranscriptTail.tsx";
+import { tailDrafts } from "../../chat/transcript/TranscriptTailDrafts.ts";
 import { TranscriptRows } from "../../chat/transcript/TranscriptRows.tsx";
 import { transcriptItems } from "../../chat/transcript/TranscriptLayout.ts";
 import { ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
@@ -83,11 +84,12 @@ const draft = (
   tail: "",
 });
 const drafts = [
-  draft("second", "x", "batch", 2, "promoted"),
-  draft("other", "y", "batch", 0, "drafted"),
-  draft("first", "x", "batch", 1, "drafting"),
-  draft("entry", "x", "batch", 0, "promoted"),
+  draft("second", "execution", "request", 2, "promoted"),
+  draft("other", "y", "request", 0, "drafted"),
+  draft("first", "execution", "request", 1, "drafting"),
+  draft("entry", "execution", "request", 0, "promoted"),
 ];
+const tail = tailDrafts(drafts, [row.entry]);
 const subagentRows: TranscriptRow[] = [
   ["first-child", "tool", "first-call"],
   ["second-child", "tool", "second-call"],
@@ -119,6 +121,7 @@ render(
     <BlockContent
       block={block}
       row={row}
+      batchContinues={row.entry.entry.entryId === tail.continuesFrom}
       first
       last
       editable={false}
@@ -126,7 +129,7 @@ render(
       sessionId="session"
       viewport={viewport}
     />
-    <TranscriptTail window={window} drafts={drafts} viewport={viewport} />
+    <TranscriptTail window={window} pendingDrafts={tail.pending} viewport={viewport} />
     <section aria-label="Subagent grouping">
       <TranscriptRows
         window={subagentWindow}

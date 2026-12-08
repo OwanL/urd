@@ -19,6 +19,7 @@ export const TranscriptRows = memo(function TranscriptRows({
   viewport,
   onToggleFold,
   pinnedWork,
+  batchContinuesFrom,
   responseStatusContext,
 }: {
   window: TranscriptWindow;
@@ -30,6 +31,7 @@ export const TranscriptRows = memo(function TranscriptRows({
   viewport: ViewportActivity;
   onToggleFold: ((entry: TranscriptEntryRef, viewportOffset: number) => void) | undefined;
   pinnedWork: string | undefined;
+  batchContinuesFrom?: string | undefined;
   responseStatusContext: ResponseStatusContext | undefined;
 }) {
   const subagents = useMemo(
@@ -68,6 +70,7 @@ export const TranscriptRows = memo(function TranscriptRows({
           {...item}
           editable={editable}
           subagent={subagents.get(row.entryOrder)}
+          batchContinues={row.entry.entry.entryId === batchContinuesFrom}
           client={client}
           sessionId={sessionId}
           viewport={viewport}

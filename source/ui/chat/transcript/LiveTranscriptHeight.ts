@@ -3,6 +3,7 @@ export interface LiveHeightTarget {
   readonly row: HTMLElement;
   readonly content: HTMLElement;
   readonly enter: boolean;
+  readonly entryFloor?: HTMLElement;
 }
 
 interface HeightState {
@@ -56,6 +57,7 @@ export class LiveTranscriptHeight {
         previous,
         size: measure(target.content),
         current: previous ? this.currentHeight(previous) : 0,
+        entryHeight: previous ? 0 : (target.entryFloor?.getBoundingClientRect().height ?? 0),
       };
     });
     const retained = new Set(targets.map(({ key }) => key));
@@ -65,7 +67,7 @@ export class LiveTranscriptHeight {
         this.states.delete(key);
       }
     }
-    for (const { target, previous, size, current } of measurements) {
+    for (const { target, previous, size, current, entryHeight } of measurements) {
       const replaced =
         previous &&
         (previous.target.row !== target.row || previous.target.content !== target.content);
@@ -91,8 +93,8 @@ export class LiveTranscriptHeight {
       } else if (replaced && resumeAt != null) {
         // A new viewport with the same geometry must not restart the easing.
         this.start(state, previous.from, previous.to, resumeAt);
-      } else if (!previous && target.enter) {
-        this.start(state, 0, size.height);
+      } else if (!previous && target.enter && size.height - entryHeight > tolerance) {
+        this.start(state, entryHeight, size.height);
       }
     }
   }

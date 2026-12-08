@@ -98,7 +98,7 @@ void test("streamed prose grows and reveals between arrivals without withholding
   assert.equal(await prose.textContent(), text);
 });
 
-void test("tool drafts animate entry, preview growth and the handoff to a durable row", async (t) => {
+void test("tool draft previews grow and hand off smoothly to a durable row", async (t) => {
   const host = await startTranscriptHost(t);
   const id = await host.create();
   const browser = await chromium.launch({ channel: "chromium" });
@@ -113,8 +113,6 @@ void test("tool drafts animate entry, preview growth and the handoff to a durabl
     let sawPreview = false;
     let sawPartialText = false;
     let sawFullText = false;
-    let sawTitleHighlight = false;
-    let entered = false;
     let grew = false;
     let settled = false;
     let shrank = false;
@@ -134,10 +132,7 @@ void test("tool drafts animate entry, preview growth and the handoff to a durabl
       const height = motion?.getBoundingClientRect().height ?? 0;
       const natural = motion?.firstElementChild?.getBoundingClientRect().height ?? 0;
       if (motion && firstLength === undefined) firstLength = text.length;
-      if (height > 0.5 && natural - height > 1) {
-        if (text.length === firstLength) entered = true;
-        if (text.length > (firstLength ?? 0)) grew = true;
-      }
+      if (height > 0.5 && natural - height > 1 && text.length > (firstLength ?? 0)) grew = true;
       if (text === expected) {
         previewHeight = natural;
         if (Math.abs(natural - height) < 1) settled = true;
@@ -163,14 +158,6 @@ void test("tool drafts animate entry, preview growth and the handoff to a durabl
       const previewRange = [...(hidden ?? [])].find((range) =>
         preview?.contains(range.startContainer),
       );
-      if (!sawTitleHighlight) {
-        const title = surface?.querySelector(".tool-call-header .tool-row-title");
-        sawTitleHighlight = [...CSS.highlights].some(
-          ([name, ranges]) =>
-            name.startsWith("urd-streaming-") &&
-            [...ranges].some((range) => title?.contains(range.startContainer)),
-        );
-      }
       if (preview) sawPreview = true;
       if (text.length > 0 && text.length < expected.length && expected.startsWith(text))
         sawPartialText = true;
@@ -192,9 +179,7 @@ void test("tool drafts animate entry, preview growth and the handoff to a durabl
       sawPreview,
       sawPartialText,
       sawFullText,
-      sawTitleHighlight,
       advanced,
-      entered,
       grew,
       settled,
       shrank,
@@ -224,7 +209,6 @@ void test("tool drafts animate entry, preview growth and the handoff to a durabl
   assert.ok(result.sawPartialText, `preview text arrived in chunks: ${JSON.stringify(result)}`);
   assert.ok(result.sawFullText, `complete received text was in the DOM: ${JSON.stringify(result)}`);
   assert.ok(result.advanced, `preview paint advanced between arrivals: ${JSON.stringify(result)}`);
-  assert.ok(result.sawTitleHighlight, `new tool title was highlighted: ${JSON.stringify(result)}`);
   assert.ok(result.sawDrafting, `the draft status was truthful: ${JSON.stringify(result)}`);
   assert.ok(
     result.draftKey && result.durableKey,
@@ -234,10 +218,6 @@ void test("tool drafts animate entry, preview growth and the handoff to a durabl
   assert.ok(
     ["pending", "running", "completed"].includes(result.durableStatus),
     `durable tool status: ${JSON.stringify(result)}`,
-  );
-  assert.ok(
-    result.entered,
-    `tool outer entered through intermediate heights: ${JSON.stringify(result)}`,
   );
   assert.ok(result.grew, `tool outer grew with the argument preview: ${JSON.stringify(result)}`);
   assert.ok(result.settled, `tool outer settled at its natural height: ${JSON.stringify(result)}`);

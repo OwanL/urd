@@ -54,6 +54,7 @@ import { MeasuredTranscript } from "./MeasuredTranscript.ts";
 import { TranscriptRows } from "./TranscriptRows.tsx";
 import { ViewportActivity } from "./ViewportActivity.ts";
 import { TranscriptTail } from "./TranscriptTail.tsx";
+import { tailDrafts } from "./TranscriptTailDrafts.ts";
 import { useLiveTranscriptMotion } from "./useLiveTranscriptMotion.ts";
 import "./transcript.css";
 
@@ -1171,6 +1172,14 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     const startsHistory = !content.window.hasBefore && range.start === 0;
     const endsHistory = coversTail(surface);
     const rowActive = interactive && !pending;
+    const surfaceDrafts = pending ? (stagedDrafts ?? drafts) : drafts;
+    const tail =
+      endsHistory && surfaceDrafts?.length
+        ? tailDrafts(
+            surfaceDrafts,
+            content.window.rows.map(({ entry }) => entry),
+          )
+        : null;
     return (
       <div
         key={surface.key}
@@ -1198,13 +1207,14 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
               viewport={surface.viewport}
               onToggleFold={props.onToggleFold && toggleInlineWork}
               pinnedWork={!pending ? pinnedWork?.row.entry.entry.executionId : undefined}
+              batchContinuesFrom={tail?.continuesFrom}
               responseStatusContext={props.responseStatusContext}
             />
           </MessageEditingContext.Provider>
           {endsHistory && (
             <TranscriptTail
               window={content.window}
-              drafts={pending ? (stagedDrafts ?? drafts) : drafts}
+              pendingDrafts={tail?.pending}
               renderPrepass={props.renderPrepass}
               emptyState={props.emptyState}
               viewport={surface.viewport}

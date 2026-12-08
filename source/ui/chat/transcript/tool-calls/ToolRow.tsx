@@ -65,6 +65,7 @@ export function ToolRow({
   label,
   draftRow,
   completion = false,
+  batchContinues = false,
   root,
   paused,
   motion = false,
@@ -75,6 +76,7 @@ export function ToolRow({
   enter?: boolean;
   paused: boolean;
   completion?: boolean;
+  batchContinues?: boolean;
 } & (
   | { tool: TranscriptToolFacts; label: ToolCallLabel | null; draftRow?: never }
   | { draftRow: DraftToolRowProps; tool?: never; label?: never }
@@ -90,7 +92,7 @@ export function ToolRow({
       ? "drafting"
       : "drafted";
   const batchedWithPrevious = draftRow?.batchedWithPrevious ?? tool?.batchedWithPrevious ?? false;
-  const next = draftRow?.batchedWithNext ?? tool?.batchedWithNext ?? false;
+  const next = draftRow?.batchedWithNext ?? (batchContinues || (tool?.batchedWithNext ?? false));
   const previous = useRef({ status, next });
   const [transition, setTransition] = useState(false);
   const [flash, setFlash] = useState(false);

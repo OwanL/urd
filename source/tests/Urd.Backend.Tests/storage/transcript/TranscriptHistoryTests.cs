@@ -178,7 +178,7 @@ public sealed class TranscriptHistoryTests {
   }
 
   [Fact]
-  public void BatchFactsLookBeyondWindowEdgesAndRequireAdjacentAuthorizedToolRows() {
+  public void BatchFactsIncludeLiveReservationsButExcludeSettledUnauthorizedRows() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
@@ -217,6 +217,14 @@ public sealed class TranscriptHistoryTests {
     Assert.True(positionedFirst.BatchedWithPrevious);
     Assert.Equal("{\"call\":\"batch-c\"}", positionedFirst.ArgumentsExcerpt);
     Assert.True(position.Entries[^1].Descriptor.Tool!.BatchedWithNext);
+
+    database.Execute("UPDATE execution_requests SET outcome = NULL, response_final = 0;");
+    TranscriptHistoryPage live = store.History.Read(session, new(TranscriptHistoryMode.Around, 0, entries[32]));
+    TranscriptToolFacts liveReservation = live.Entries.Single(entry => entry.Tool?.CallId == "reservation").Tool!;
+    Assert.True(liveReservation.BatchedWithPrevious);
+    Assert.True(liveReservation.BatchedWithNext);
+    Assert.False(liveReservation.Started);
+    Assert.Null(liveReservation.ArgumentsExcerpt);
   }
 
   [Fact]

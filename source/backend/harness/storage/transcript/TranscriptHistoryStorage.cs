@@ -107,8 +107,10 @@ internal sealed class TranscriptHistoryStorage(
   // claimed by that next request, never to calls emitted by the recipient itself.
   private static string SameBatch(string left, string leftTool, string right, string rightTool) => $$"""
       CASE
-        WHEN {{leftTool}}.call_id IS NULL OR {{rightTool}}.call_id IS NULL THEN 0
+        -- Active reservations have transcript order before they are authorized to execute.
         WHEN {{left}}.role = 2 AND {{right}}.role = 2 THEN {{left}}.request_id = {{right}}.request_id
+            AND (q.outcome IS NULL OR ({{leftTool}}.call_id IS NOT NULL AND {{rightTool}}.call_id IS NOT NULL))
+        WHEN {{leftTool}}.call_id IS NULL OR {{rightTool}}.call_id IS NULL THEN 0
         WHEN {{left}}.role = 2 AND {{right}}.role = 3 THEN EXISTS (
             SELECT 1 FROM execution_tool_completions c
             JOIN execution_requests recipient ON recipient.request_id = c.claimed_request_id

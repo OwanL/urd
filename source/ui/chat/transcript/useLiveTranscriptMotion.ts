@@ -116,8 +116,12 @@ function heightTargets(
   const targets: LiveHeightTarget[] = [];
   const add = (row: HTMLElement, key: string, enter: boolean) => {
     const content = row.firstElementChild;
-    if (content instanceof HTMLElement && content.hasAttribute("data-live-height-content"))
-      targets.push({ key, row, content, enter });
+    if (!(content instanceof HTMLElement) || !content.hasAttribute("data-live-height-content"))
+      return;
+    const header = content.firstElementChild;
+    const entryFloor =
+      header instanceof HTMLElement && header.hasAttribute("data-live-height-floor");
+    targets.push({ key, row, content, enter, ...(entryFloor && { entryFloor: header }) });
   };
   const mounted = root.querySelectorAll<HTMLElement>("[data-transcript-index]");
   const previousTail = previous?.window.rows.at(-1);
@@ -190,6 +194,8 @@ function addToolFields(
   animateNew: boolean,
 ) {
   for (const element of row.querySelectorAll<HTMLElement>("[data-streaming-field]")) {
+    // A live draft's identity is usable immediately; only its argument preview is paced.
+    if (element.closest("[data-live-height-floor]")) continue;
     targets.push({
       key: `${entryId}/${element.dataset.streamingField!}`,
       element,

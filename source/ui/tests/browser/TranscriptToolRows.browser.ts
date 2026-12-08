@@ -53,11 +53,13 @@ void test("transcript tool rows retain drafts, inspection and file actions", asy
       ]),
     ),
     [
-      ["false", "true"],
+      ["true", "true"],
       ["true", "false"],
       ["false", "false"],
     ],
   );
+  const saved = page.locator('[data-tool-row-kind="call"][data-tool-call-id="call"]');
+  assert.equal(await saved.getAttribute("data-batched-with-next"), "true");
   assert.match(await drafts.nth(0).innerText(), /Drafting/);
   await page.getByText("Draft preview text").waitFor();
   const subagents = page.getByRole("region", { name: "Subagent grouping" });

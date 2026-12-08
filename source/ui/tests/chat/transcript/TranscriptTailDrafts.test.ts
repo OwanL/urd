@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tailDrafts } from "../../../chat/transcript/TranscriptTailDrafts.ts";
 import type { ToolDraft } from "../../../sessions/SessionEvents.ts";
+import type { TranscriptEntryDescriptor } from "../../../sessions/transcript/Messages.ts";
 
 function draft(
   entryId: string,
@@ -28,7 +29,26 @@ function draft(
 }
 
 void test("tail drafts keep promoted calls until durable and order batches by execution and request", () => {
-  const rows = tailDrafts(
+  const durable: TranscriptEntryDescriptor = {
+    entry: { entryId: "durable", executionId: "one", historyRevision: 0, kind: "tool" },
+    createdAt: null,
+    text: null,
+    tool: {
+      requestId: "request",
+      callId: "durable",
+      name: "read",
+      started: false,
+      interrupted: false,
+      background: false,
+      batchedWithPrevious: false,
+      batchedWithNext: false,
+      outcome: null,
+      isClosed: false,
+      startedAt: null,
+      endedAt: null,
+    },
+  };
+  const { pending, continuesFrom } = tailDrafts(
     [
       draft("second", "one", "request", 2, "promoted"),
       draft("other", "two", "request", 0),
@@ -36,16 +56,17 @@ void test("tail drafts keep promoted calls until durable and order batches by ex
       draft("durable", "one", "request", 0, "promoted"),
       draft("discarded", "one", "request", 3, "discarded"),
     ],
-    new Set(["durable"]),
+    [durable],
   );
+  assert.equal(continuesFrom, "durable");
   assert.deepEqual(
-    rows.map(({ draft, batchedWithPrevious, batchedWithNext }) => [
+    pending.map(({ draft, batchedWithPrevious, batchedWithNext }) => [
       draft.entryId,
       batchedWithPrevious,
       batchedWithNext,
     ]),
     [
-      ["first", false, true],
+      ["first", true, true],
       ["second", true, false],
       ["other", false, false],
     ],
@@ -56,8 +77,8 @@ void test("consecutive subagent drafts share a plural heading", () => {
   const one = { ...draft("one", "execution", "request", 0), name: "subagent" };
   const two = { ...draft("two", "execution", "request", 1), name: "subagent" };
   assert.deepEqual(
-    tailDrafts([one, two], new Set()).map((row) => row.subagentHeading),
+    tailDrafts([one, two], []).pending.map((row) => row.subagentHeading),
     ["Subagents", null],
   );
-  assert.equal(tailDrafts([one], new Set())[0]?.subagentHeading, "Subagent");
+  assert.equal(tailDrafts([one], []).pending[0]?.subagentHeading, "Subagent");
 });

@@ -7,11 +7,13 @@ export function ToolDraftRow({
   draftEntryId,
   preview = null,
   continueBatch = false,
+  immediateHeader = false,
 }: {
   children: ComponentChildren;
   draftEntryId: string;
   preview?: DraftPreview | null;
   continueBatch?: boolean;
+  immediateHeader?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -35,7 +37,9 @@ export function ToolDraftRow({
   return (
     <div class="tool-call-motion" data-streaming-draft={draftEntryId}>
       <div data-live-height-content style={{ display: "flow-root" }}>
-        <div class="tool-call-header">{children}</div>
+        <div class="tool-call-header" data-live-height-floor={immediateHeader ? "" : undefined}>
+          {children}
+        </div>
         {preview && (
           <div
             ref={panel}

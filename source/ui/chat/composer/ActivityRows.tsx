@@ -1,4 +1,5 @@
-import { Icon, type IconName } from "../../controls/Icon.tsx";
+import { Icon } from "../../controls/Icon.tsx";
+import { toolCallIcons, toolCallKind } from "../ToolCallIcons.ts";
 import type { ActivityCall, ActivityNode, ActivityPhase } from "../../sessions/SessionActivity.ts";
 import { formatWorkingTime } from "./SessionWorkingTime.ts";
 
@@ -20,13 +21,6 @@ export function activityCalls(node: ActivityNode | null | undefined) {
   }
   if (node) visit(node);
   return { keys, complete };
-}
-
-function callIcon(call: ActivityCall): IconName {
-  if (call.agent || ["subagent", "subagent_silent"].includes(call.name)) return "subagents";
-  if (call.name === "bash") return "terminal";
-  if (call.name === "ask_user") return "ask";
-  return "tool";
 }
 
 function formatActivityDuration(milliseconds: number) {
@@ -90,7 +84,9 @@ export function ActivityRows({ node, nested, ...props }: ActivityRowsProps) {
             <div class="activity-row" data-stoppable={!disabled}>
               <span class="activity-leading">
                 <span class="activity-kind">
-                  <Icon name={callIcon(call)} />
+                  <Icon
+                    name={toolCallIcons[call.agent ? "subagent" : toolCallKind(call.name)].name}
+                  />
                 </span>
                 {(call.canCancel !== false || (stopping && state !== undefined)) && (
                   <button

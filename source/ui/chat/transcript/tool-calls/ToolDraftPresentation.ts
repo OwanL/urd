@@ -1,5 +1,5 @@
 import type { ToolDraft } from "../../../sessions/SessionEvents.ts";
-import type { ToolCallLabel } from "../../../sessions/transcript/Messages.ts";
+import { toolCallKind, type ToolCallKind } from "../../ToolCallIcons.ts";
 
 interface EditPreviewPart {
   kind: "added" | "removed" | "neutral";
@@ -11,7 +11,7 @@ export type DraftPreview =
   | { style: "edit"; parts: EditPreviewPart[] };
 
 interface DraftPresentation {
-  icon: ToolCallLabel["icon"];
+  icon: ToolCallKind;
   title: string;
   detail: string | null;
   preview: DraftPreview | null;
@@ -150,6 +150,36 @@ function oneLine(value: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 }
 
+function webHost(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? oneLine(url.host, 120) : null;
+  } catch {
+    return null;
+  }
+}
+
+const browserActions = new Set([
+  "navigate",
+  "snapshot",
+  "click",
+  "type",
+  "fill_form",
+  "hover",
+  "press",
+  "select",
+  "back",
+  "tabs",
+  "screenshot",
+  "click_at",
+  "wait",
+  "upload",
+  "dialog",
+  "evaluate",
+  "fill_saved_login",
+]);
+
 // An accepted update replaces only its call's event object. Equal versions can
 // still carry a promotion, so cache the event identity rather than its version number alone.
 const presentations = new WeakMap<ToolDraft, DraftPresentation>();
@@ -168,10 +198,8 @@ function parseToolDraft(draft: ToolDraft): DraftPresentation {
   const fields = strings(head);
   const last = fields.at(-1);
   const name = draft.name || "tool";
-  let kind: "read" | "write" | "edit" | null = null;
-  if (["read", "Read", "read_file"].includes(name)) kind = "read";
-  else if (["write", "Write", "write_file"].includes(name)) kind = "write";
-  else if (["edit", "Edit", "replace"].includes(name)) kind = "edit";
+  const icon = toolCallKind(name);
+  const kind = icon === "read" || icon === "write" || icon === "edit" ? icon : null;
   if (tail && kind !== "edit") {
     // The tail starts at an arbitrary byte, possibly inside an escape. Do not
     // join it to the head or interpret it as a continuation of that escape.
@@ -185,23 +213,50 @@ function parseToolDraft(draft: ToolDraft): DraftPresentation {
     }
   }
   const get = (key: string) => fields.find((field) => field.key === key)?.value;
-  const path = get(name === kind ? "path" : "file_path");
-  const title = path
-    ? path
-        .replace(/[\\/]+$/, "")
-        .split(/[\\/]/)
-        .pop() || name
-    : name;
+  const path = kind && fields.find(({ key }) => key === (name === kind ? "path" : "file_path"));
+  const parts = path ? path.value.replace(/[\\/]+$/, "").split(/[\\/]/) : [];
+  const fileName = parts.at(-1) ?? "";
+  const parent = parts.at(-2);
+  const skill =
+    kind === "read" &&
+    path &&
+    path.complete &&
+    fileName.toLowerCase() === "skill.md" &&
+    parent &&
+    parent !== "." &&
+    parent !== ".."
+      ? parent
+      : null;
   const result: DraftPresentation = {
-    icon: "generic",
-    title: oneLine(name, 120),
+    icon: skill ? "skill" : icon,
+    title: icon === "generic" ? oneLine(name, 120) : "",
     detail: null,
     preview: null,
   };
 
+  if (icon === "browser" || icon === "webRead" || icon === "webSearch") {
+    // Browser arguments can include typed text or form values; summarize only the action and host.
+    const complete = (key: string) =>
+      fields.find((field) => field.key === key && field.complete)?.value;
+    if (icon === "webSearch") result.title = oneLine(get("query") ?? "", 120);
+    else if (icon === "webRead") result.title = webHost(complete("url")) ?? "";
+    else {
+      const action = complete("action");
+      if (action && browserActions.has(action)) {
+        result.title = action.replaceAll("_", " ");
+        if (action === "navigate") result.detail = webHost(complete("url"));
+      }
+    }
+    return result;
+  }
+
+  if (icon === "listAgents" || icon === "listPending" || icon === "cancelPending") {
+    result.title = icon === "listAgents" ? "live agents" : "pending calls";
+    return result;
+  }
+
   if (kind) {
-    result.icon = kind;
-    result.title = oneLine(title, 120);
+    result.title = oneLine(skill ?? fileName, 120);
     if (kind === "write") {
       const text = get("content");
       if (text) result.preview = { style: "code", text };
@@ -210,11 +265,10 @@ function parseToolDraft(draft: ToolDraft): DraftPresentation {
       result.detail = detail;
       if (parts.length) result.preview = { style: "edit", parts };
     }
-  } else if (name === "bash" || name === "shell") {
-    result.icon = "terminal";
+  } else if (icon === "terminal") {
     const text = get("command");
     if (text && draft.state === "drafting") result.preview = { style: "code", text };
-    else if (text) result.detail = oneLine(text, 240);
+    else if (text) result.title = oneLine(text, 120);
   } else if (name === "subagent" || name === "ask_user") {
     const text = get(name === "subagent" ? "task" : "question");
     if (text) result.preview = { style: "prose", text };

@@ -6,6 +6,7 @@ import { useSubagentCall } from "./tool-calls/useSubagentCall.ts";
 import { SubagentReport } from "./tool-calls/SubagentReport.tsx";
 import { subscribeToToolRowClock } from "./tool-calls/ToolRowClock.ts";
 import { Icon } from "../../controls/Icon.tsx";
+import { toolCallIcons } from "../ToolCallIcons.ts";
 import type { TranscriptRow } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { modelDisplayName } from "../prepass/PrepassPresentation.ts";
 import {
@@ -87,6 +88,14 @@ export function SubagentRow({
   const model = modelDisplayName(details?.modelId ?? child?.modelId, modelNames ?? null);
   const cost = child ? { usd: child.costUsd, partial: child.costPartial } : null;
   const costLabel = cost && (cost.usd !== null || cost.partial) ? subagentCostLabel(cost) : "—";
+  const titleContent = (
+    <>
+      <span class="subagent-call-icon" data-tool-icon={toolCallIcons.subagent.name}>
+        <Icon name={toolCallIcons.subagent.name} />
+      </span>
+      <span data-streaming-field="title">{title}</span>
+    </>
+  );
 
   return (
     <div ref={node} class="subagent-row" data-subagent-row="" data-tool-call-id={tool.callId}>
@@ -101,12 +110,12 @@ export function SubagentRow({
               navigate({ id: details?.id ?? child!.sessionId, parentId: sessionId, title })
             }
           >
-            <span data-streaming-field="title">{title}</span>
+            {titleContent}
             <Icon name="chevron" />
           </button>
         ) : (
           <span class="subagent-title" title={title}>
-            <span data-streaming-field="title">{title}</span>
+            {titleContent}
           </span>
         )}
         <span class="subagent-model" title={model ?? "Model unavailable"}>

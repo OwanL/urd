@@ -1,6 +1,8 @@
 import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
 import type { TranscriptWindow } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { Icon } from "../../controls/Icon.tsx";
+import { toolCallIcons } from "../ToolCallIcons.ts";
 import type { RenderPrepass } from "./RenderPrepass.ts";
 import { presentToolDraft } from "./tool-calls/ToolDraftPresentation.ts";
 import { ToolRow } from "./tool-calls/ToolRow.tsx";
@@ -40,6 +42,9 @@ export const TranscriptTail = memo(function TranscriptTail({
               <div class="subagent-row">
                 {subagentHeading && <h3 class="subagent-heading">{subagentHeading}</h3>}
                 <div class="subagent-title">
+                  <span class="subagent-call-icon" data-tool-icon={toolCallIcons.subagent.name}>
+                    <Icon name={toolCallIcons.subagent.name} />
+                  </span>
                   <span data-streaming-field="title">Subagent call</span>
                   {draft.state === "drafting" ? " · Drafting" : " · Drafted"}
                 </div>

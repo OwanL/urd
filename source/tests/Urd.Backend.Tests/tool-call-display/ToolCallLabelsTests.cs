@@ -65,7 +65,22 @@ public sealed class ToolCallLabelsTests {
     Assert.Equal(icon, label.Icon);
     Assert.Equal("file.cs", label.Title);
     Assert.Equal(Path.GetFullPath(Path.Combine(directory, "src/file.cs")), label.Path);
-    Assert.Equal(icon, ToolCallLabels.Create(tool, "{malformed", directory).Icon);
+    Assert.Equal(new ToolCallLabel(icon, "", null, null), ToolCallLabels.Create(tool, "{malformed", directory));
+  }
+
+  [Theory]
+  [InlineData("browser", "{\"action\":\"navigate\",\"url\":\"https://user:secret@example.com:444/private?token=secret#fragment\"}",
+    ToolCallIcon.Browser, "navigate", "example.com:444")]
+  [InlineData("browser", "{\"action\":\"fill_form\",\"form\":[{\"value\":\"secret\"}]}",
+    ToolCallIcon.Browser, "fill form", null)]
+  [InlineData("browser", "{\"action\":\"not_an_action\",\"text\":\"secret\"}", ToolCallIcon.Browser, "", null)]
+  [InlineData("browser", "{malformed", ToolCallIcon.Browser, "", null)]
+  [InlineData("web_read", "{\"url\":\"https://example.com/page\"}", ToolCallIcon.WebRead, "example.com", null)]
+  [InlineData("web_search", "{\"query\":\"tool icons\"}", ToolCallIcon.WebSearch, "tool icons", null)]
+  [InlineData("list_agents", "{}", ToolCallIcon.ListAgents, "live agents", null)]
+  public void KnownToolsShowTheirSubjectInsteadOfTheRawToolName(string tool, string arguments,
+      ToolCallIcon icon, string title, string? detail) {
+    Assert.Equal(new ToolCallLabel(icon, title, detail, null), ToolCallLabels.Create(tool, arguments, null));
   }
 
   [Fact]
@@ -122,13 +137,13 @@ public sealed class ToolCallLabelsTests {
   }
 
   [Fact]
-  public void TruncatedPathsFallBackToToolNameAndWriteCountsRequireExactContent() {
+  public void TruncatedPathsLeaveOnlyTheToolGlyphAndWriteCountsRequireExactContent() {
     ToolCallLabel truncatedEditLabel = ToolCallLabels.Create("edit",
       "{\"path\":{\"$truncated\":\"src/partial.cs\",\"length\":3000},\"edits\":[{}]}", "/work");
     ToolCallLabel write = ToolCallLabels.Create("write",
       "{\"path\":\"file.txt\",\"content\":{\"$truncated\":\"first line\",\"length\":3000}}", "/work");
 
-    Assert.Equal("edit", truncatedEditLabel.Title);
+    Assert.Empty(truncatedEditLabel.Title);
     Assert.Null(truncatedEditLabel.Path);
     Assert.Equal("1 edit", truncatedEditLabel.Detail);
     Assert.Equal("file.txt", write.Title);
@@ -226,7 +241,7 @@ public sealed class ToolCallLabelsTests {
     ToolCallLabel label = ToolCallLabels.Create("read", excerpt, null);
 
     Assert.Equal(ToolCallIcon.Read, label.Icon);
-    Assert.Equal("read", label.Title);
+    Assert.Empty(label.Title);
     Assert.Null(label.Detail);
     Assert.Null(label.Path);
   }

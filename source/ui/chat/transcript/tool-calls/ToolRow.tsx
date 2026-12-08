@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TranscriptToolFacts, ToolCallLabel } from "../../../sessions/transcript/Messages.ts";
 import type { ToolDraft } from "../../../sessions/SessionEvents.ts";
-import { Icon, type IconName } from "../../../controls/Icon.tsx";
+import { Icon } from "../../../controls/Icon.tsx";
+import { toolCallIcons, toolCallKind } from "../../ToolCallIcons.ts";
 import { prefersReducedMotion } from "../../../preferences/MotionPreference.ts";
 import { useToolRowInteractions } from "./ToolRowInteractions.tsx";
 import type { presentToolDraft } from "./ToolDraftPresentation.ts";
@@ -13,32 +14,6 @@ import {
 } from "./ToolRowPresentation.ts";
 import { subscribeToToolRowClock } from "./ToolRowClock.ts";
 import "./tool-row.css";
-
-const iconNames: Record<ToolCallLabel["icon"], IconName> = {
-  terminal: "terminal",
-  read: "file-read",
-  skill: "book-open",
-  write: "file-write",
-  edit: "edit",
-  listPending: "list",
-  cancelPending: "cancel",
-  askAgent: "ask",
-  answerAgent: "return",
-  generic: "tool",
-};
-
-const iconLabels: Record<ToolCallLabel["icon"], string> = {
-  terminal: "Terminal",
-  read: "Read file",
-  skill: "Load skill",
-  write: "Write file",
-  edit: "Edit file",
-  listPending: "List pending calls",
-  cancelPending: "Cancel pending call",
-  askAgent: "Ask agent",
-  answerAgent: "Answer agent",
-  generic: "Tool",
-};
 
 const statusLabels: Record<ToolRowStatus | "drafted" | "drafting", string> = {
   drafted: "Drafted",
@@ -161,16 +136,11 @@ export function ToolRow({
   }, [paused, root, running]);
 
   const presentation = draftRow?.presentation ?? label;
-  const kind = presentation?.icon;
-  const isAskUser = (tool?.name ?? draftRow?.draft.name) === "ask_user";
-  const iconName = completion ? "return" : isAskUser ? "ask" : kind ? iconNames[kind] : "tool";
-  const iconLabel = completion
-    ? "Returned tool output"
-    : isAskUser
-      ? "Question"
-      : kind
-        ? iconLabels[kind]
-        : (tool?.name ?? "Tool");
+  const kind = draftRow?.presentation.icon ?? toolCallKind(tool?.name, label?.icon);
+  const isAskUser = kind === "askUser";
+  const glyphInfo = toolCallIcons[kind];
+  const iconName = completion ? "return" : glyphInfo.name;
+  const iconLabel = completion ? "Returned tool output" : glyphInfo.label;
   const registerInspection = interactions.registerInspection;
   const requestId = tool?.requestId;
   const callId = tool?.callId;
@@ -188,10 +158,13 @@ export function ToolRow({
   }, [callId, completion, endedAt, iconLabel, isClosed, outcome, registerInspection, requestId]);
 
   const glyph = <Icon name={iconName} />;
-  const title = isAskUser ? "Question" : (presentation?.title ?? tool?.name ?? "Tool");
+  const title = isAskUser
+    ? "Question"
+    : (presentation?.title ?? (kind === "generic" ? (tool?.name ?? "Tool") : ""));
   const detail = isAskUser ? null : (presentation?.detail ?? null);
   const mono = !isAskUser && (kind === "terminal" || kind === "generic") ? " tool-row-mono" : "";
   const titleClass = `tool-row-title${mono}`;
+  const inspectLabel = title && iconLabel !== title ? `${iconLabel}: ${title}` : iconLabel;
   const measuredElapsed = tool ? toolElapsedMilliseconds(tool, now, completion) : null;
   const timeText = draftRow
     ? `${draftRow.draft.argumentBytes.toLocaleString()} B`
@@ -214,7 +187,7 @@ export function ToolRow({
       class={rowClass}
       data-rail-draw={rail}
       data-tool-row-kind={draftRow ? "draft" : completion ? "completion" : "call"}
-      data-tool-name={tool && (tool.name ?? "")}
+      data-tool-name={tool?.name ?? draftRow?.draft.name ?? ""}
       data-tool-request-id={tool?.requestId}
       data-tool-call-id={tool?.callId}
       data-tool-outcome={tool && (tool.outcome ?? "")}
@@ -232,7 +205,7 @@ export function ToolRow({
           ref={icon}
           type="button"
           class={`tool-row-icon${failed ? " is-failed" : ""}`}
-          aria-label={`Inspect ${iconLabel === title ? title : `${iconLabel}: ${title}`}, ${statusLabels[status]}`}
+          aria-label={`Inspect ${inspectLabel}, ${statusLabels[status]}`}
           aria-haspopup="dialog"
           aria-expanded={icon.current ? interactions.isOpen(icon.current, "inspection") : false}
           data-tool-icon={iconName}
@@ -246,7 +219,7 @@ export function ToolRow({
           {glyph}
         </button>
       ) : (
-        <span class="tool-row-icon" aria-label={iconLabel} role="img">
+        <span class="tool-row-icon" aria-label={iconLabel} role="img" data-tool-icon={iconName}>
           {glyph}
         </span>
       )}
@@ -279,9 +252,11 @@ export function ToolRow({
             {title}
           </button>
         ) : (
-          <span class={titleClass} data-tool-title="" data-streaming-field="title">
-            {title}
-          </span>
+          title && (
+            <span class={titleClass} data-tool-title="" data-streaming-field="title">
+              {title}
+            </span>
+          )
         )}
         {detail !== null && (
           <span class={`tool-row-detail${mono}`} title={detail} data-streaming-field="detail">

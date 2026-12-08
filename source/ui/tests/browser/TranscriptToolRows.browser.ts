@@ -61,9 +61,19 @@ void test("transcript tool rows retain drafts, inspection and file actions", asy
   const saved = page.locator('[data-tool-row-kind="call"][data-tool-call-id="call"]');
   assert.equal(await saved.getAttribute("data-batched-with-next"), "true");
   assert.match(await drafts.nth(0).innerText(), /Drafting/);
+  const browserRows = page.locator('[data-tool-name="browser"]');
+  assert.deepEqual(await browserRows.locator('[data-tool-icon="browser"]').count(), 2);
+  assert.deepEqual(await browserRows.locator("[data-tool-title]").allTextContents(), [
+    "navigate",
+    "snapshot",
+  ]);
+  assert.match(await browserRows.first().innerText(), /example\.com/);
+  assert.doesNotMatch(await browserRows.first().innerText(), /private/);
+  assert.equal(await drafts.last().locator("[data-tool-title]").count(), 0);
   await page.getByText("Draft preview text").waitFor();
   const subagents = page.getByRole("region", { name: "Subagent grouping" });
   assert.equal(await subagents.locator("[data-subagent-row]").count(), 3);
+  assert.equal(await subagents.locator('[data-tool-icon="subagents"]').count(), 3);
   assert.deepEqual(await subagents.locator(".subagent-heading").allTextContents(), [
     "Subagents",
     "Subagent",

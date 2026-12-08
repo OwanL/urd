@@ -6,6 +6,7 @@ import { TranscriptRows } from "../../chat/transcript/TranscriptRows.tsx";
 import { transcriptItems } from "../../chat/transcript/TranscriptLayout.ts";
 import { ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
 import { ToolRowInteractionsProvider } from "../../chat/transcript/tool-calls/ToolRowInteractions.tsx";
+import { ToolRow } from "../../chat/transcript/tool-calls/ToolRow.tsx";
 import { SessionClient } from "../../sessions/SessionClient.ts";
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
 import type {
@@ -76,11 +77,16 @@ const draft = (
   requestId,
   callId: entryId,
   entryId,
-  name: entryId === "first" ? "write" : "read",
+  name: entryId === "first" ? "write" : entryId === "second" ? "browser" : "read",
   order,
   state,
   argumentBytes: 2,
-  head: entryId === "first" ? '{"path":"draft.txt","content":"Draft preview text"}' : "{}",
+  head:
+    entryId === "first"
+      ? '{"path":"draft.txt","content":"Draft preview text"}'
+      : entryId === "second"
+        ? '{"action":"navigate","url":"https://example.com/path?private=value"}'
+        : "{}",
   tail: "",
 });
 const drafts = [
@@ -130,6 +136,12 @@ render(
       viewport={viewport}
     />
     <TranscriptTail window={window} pendingDrafts={tail.pending} viewport={viewport} />
+    <ToolRow
+      tool={{ ...tool, name: "browser", callId: "browser-call" }}
+      label={{ icon: "browser", title: "snapshot", detail: null, path: null }}
+      root={null}
+      paused
+    />
     <section aria-label="Subagent grouping">
       <TranscriptRows
         window={subagentWindow}

@@ -44,7 +44,7 @@
   text-align: left;
 }
 
-.subagent-title .icon {
+.subagent-title > .icon {
   flex: none;
   width: 12px;
   height: 12px;
@@ -52,10 +52,21 @@
   transform: rotate(-90deg);
 }
 
-.subagent-title span {
+.subagent-title > span:not(.subagent-call-icon) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.subagent-call-icon {
+  display: flex;
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.subagent-call-icon .icon {
+  width: 15px;
+  height: 15px;
 }
 
 button.subagent-title {

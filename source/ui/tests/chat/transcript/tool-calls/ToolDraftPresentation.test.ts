@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ToolDraft } from "../../../../sessions/SessionEvents.ts";
 import { presentToolDraft } from "../../../../chat/transcript/tool-calls/ToolDraftPresentation.ts";
+import { toolCallIcons, toolCallKind } from "../../../../chat/ToolCallIcons.ts";
 
 function draft(name: string, head: string, tail = ""): ToolDraft {
   return {
@@ -20,6 +21,60 @@ function draft(name: string, head: string, tail = ""): ToolDraft {
     tail,
   };
 }
+
+void test("built-in tool kinds have distinct glyphs and aliases share their glyph", () => {
+  const kinds = [
+    ["terminal", "bash", "shell"],
+    ["file-read", "read", "Read", "read_file"],
+    ["file-write", "write", "Write", "write_file"],
+    ["edit", "edit", "Edit", "replace"],
+    ["browser", "browser"],
+    ["web-article", "web_read"],
+    ["search", "web_search"],
+    ["list", "list_pending_calls"],
+    ["cancel", "cancel_pending_calls"],
+    ["agent-list", "list_agents"],
+    ["subagents", "subagent", "subagent_silent"],
+    ["question", "ask_user"],
+    ["ask", "ask_agent"],
+    ["return", "answer_agent"],
+  ] as const;
+  for (const [glyph, ...names] of kinds)
+    for (const name of names) {
+      assert.equal(toolCallIcons[toolCallKind(name, "generic")].name, glyph, name);
+      assert.equal(toolCallIcons[presentToolDraft(draft(name, "")).icon].name, glyph, name);
+    }
+  assert.equal(toolCallIcons[toolCallKind("read", "skill")].name, "book-open");
+  assert.equal(toolCallIcons[toolCallKind("mcp_inventory_lookup")].name, "tool");
+});
+
+void test("browser drafts keep their glyph but never repeat typed text or private URL segments", () => {
+  for (const [argumentText, title, detail] of [
+    ['{"action":"navig', "", null],
+    ['{"action":"not_an_action"}', "", null],
+    [
+      '{"action":"navigate","url":"https://user:secret@example.com/path?token=secret#fragment"',
+      "navigate",
+      "example.com",
+    ],
+    ['{"action":"type","text":"private input', "type", null],
+    ['{"action":"fill_form","form":[{"value":"private input"}]}', "fill form", null],
+  ] as const) {
+    assert.deepEqual(presentToolDraft(draft("browser", argumentText)), {
+      icon: "browser",
+      title,
+      detail,
+      preview: null,
+    });
+  }
+});
+
+void test("a complete skill path gives a read draft the skill glyph", () => {
+  const result = presentToolDraft(draft("read", '{"path":"skills/diagnose/SKILL.md"}'));
+  assert.equal(result.icon, "skill");
+  assert.equal(result.title, "diagnose");
+  assert.equal(presentToolDraft(draft("read", '{"path":"skills/diagnose/SKILL.md')).icon, "read");
+});
 
 void test("extracts a partial write without completing an escape", () => {
   const result = presentToolDraft(

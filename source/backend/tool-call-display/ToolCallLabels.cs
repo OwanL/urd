@@ -7,6 +7,8 @@ public static class ToolCallLabels {
     string fallbackTitle = string.IsNullOrWhiteSpace(toolName) ? "tool" : toolName;
     if (toolName == "list_pending_calls")
       return CreateLabel(ToolCallIcon.ListPending, "pending calls", null, null);
+    if (toolName == "list_agents")
+      return CreateLabel(ToolCallIcon.ListAgents, "live agents", null, null);
     if (!ToolCallExcerpt.TryParse(argumentsExcerpt, out JsonDocument? document))
       return Fallback(toolName, fallbackTitle);
 
@@ -27,7 +29,10 @@ public static class ToolCallLabels {
         return CreateLabel(icon, title, detail, path);
       }
       return toolName switch {
-        "bash" => BashLabeler.Create(arguments),
+        "bash" or "shell" => BashLabeler.Create(arguments),
+        "browser" => WebToolLabels.Browser(arguments),
+        "web_read" => WebToolLabels.Read(arguments),
+        "web_search" => WebToolLabels.Search(arguments),
         "cancel_pending_calls" => CancelPendingLabeler.Create(arguments),
         "ask_agent" => AgentQuestionLabeler.CreateAsk(arguments),
         "answer_agent" => AgentQuestionLabeler.CreateAnswer(arguments),
@@ -44,11 +49,16 @@ public static class ToolCallLabels {
   };
 
   private static ToolCallLabel Fallback(string? toolName, string fallbackTitle) => toolName switch {
-    "bash" => CreateLabel(ToolCallIcon.Terminal, fallbackTitle, null, null),
+    "bash" or "shell" => CreateLabel(ToolCallIcon.Terminal, "", null, null),
+    "browser" => WebToolLabels.Browser(null),
+    "web_read" => WebToolLabels.Read(null),
+    "web_search" => WebToolLabels.Search(null),
     "cancel_pending_calls" => CancelPendingLabeler.Fallback(),
     "ask_agent" => AgentQuestionLabeler.FallbackAsk(),
     "answer_agent" => AgentQuestionLabeler.FallbackAnswer(),
-    _ => CreateLabel(FileIcon(toolName) ?? ToolCallIcon.Generic, fallbackTitle, null, null)
+    _ => FileIcon(toolName) is { } icon
+      ? CreateLabel(icon, "", null, null)
+      : CreateLabel(ToolCallIcon.Generic, fallbackTitle, null, null)
   };
 
   internal static ToolCallLabel CreateLabel(ToolCallIcon icon, string title, string? detail, string? path) {

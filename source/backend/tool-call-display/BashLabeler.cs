@@ -9,19 +9,19 @@ internal static class BashLabeler {
 
   internal static ToolCallLabel Create(JsonElement arguments) {
     if (!TryGetCommand(arguments, out string command, out bool truncated))
-      return ToolCallLabels.CreateLabel(ToolCallIcon.Terminal, "bash", null, null);
+      return ToolCallLabels.CreateLabel(ToolCallIcon.Terminal, "", null, null);
 
     command = command.Replace("\r\n", "; ", StringComparison.Ordinal).Replace('\r', ';').Replace('\n', ';');
     List<Segment> segments = SplitSegments(command);
     int firstSegment = SkipLeadingDirectoryChanges(command, segments);
     if (firstSegment >= segments.Count)
-      return ToolCallLabels.CreateLabel(ToolCallIcon.Terminal, "bash", truncated ? "…" : null, null);
+      return ToolCallLabels.CreateLabel(ToolCallIcon.Terminal, "", truncated ? "…" : null, null);
 
     Segment segment = segments[firstSegment];
     List<ShellWord> words = ReadWords(command, segment);
     int commandWord = FindCommandWord(words);
     if (commandWord < 0)
-      return ToolCallLabels.CreateLabel(ToolCallIcon.Terminal, "bash", truncated ? "…" : null, null);
+      return ToolCallLabels.CreateLabel(ToolCallIcon.Terminal, "", truncated ? "…" : null, null);
 
     string title = words[commandWord].Value;
     string remainder = command[words[commandWord].End..].Trim();

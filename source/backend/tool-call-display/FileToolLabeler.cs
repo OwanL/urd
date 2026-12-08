@@ -8,7 +8,7 @@ internal static class FileToolLabeler {
   internal static (string Title, string? Path) GetFileLabel(JsonElement arguments, string toolName, string? workingDirectory) {
     string pathField = toolName is "read" or "write" or "edit" ? "path" : "file_path";
     if (!ToolCallExcerpt.TryGetExactString(arguments, pathField, out string path) || string.IsNullOrWhiteSpace(path))
-      return (toolName, null);
+      return ("", null);
 
     string title;
     try {
@@ -17,7 +17,7 @@ internal static class FileToolLabeler {
       title = toolName;
     }
     if (string.IsNullOrEmpty(title))
-      title = toolName;
+      return ("", null);
 
     try {
       if (string.IsNullOrWhiteSpace(workingDirectory))

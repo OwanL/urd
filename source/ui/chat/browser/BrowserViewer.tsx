@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { pageTitle, readBrowserPages, type BrowserPage } from "./BrowserPage.ts";
-import { BrowserIcon } from "./BrowserIcon.tsx";
+import { Icon } from "../../controls/Icon.tsx";
 import { BrowserPageView } from "./BrowserPageView.tsx";
 import { BrowserWindow } from "./BrowserWindow.tsx";
 import { SavedLogin } from "./SavedLogin.tsx";
@@ -151,7 +151,7 @@ export function BrowserViewer({
         >
           <path d="M0 29.5C4.7 29.5 8.5 25.7 8.5 21V12A6.5 6.5 0 0 1 15 5.5H31A6.5 6.5 0 0 1 37.5 12V22.5C37.5 26.5 38.3 28 41.2 29.5C44.6 31.3 46.5 34 46.5 38.5V44" />
         </svg>
-        <BrowserIcon name="browser" />
+        <Icon name="browser" />
       </button>
     </Tooltip>
   );

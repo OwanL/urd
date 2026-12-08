@@ -16,6 +16,10 @@ export type IconName =
   | "arrow-down"
   | "terminal"
   | "file-read"
+  | "browser"
+  | "web-article"
+  | "agent-list"
+  | "question"
   | "book-open"
   | "file-write"
   | "edit"
@@ -49,6 +53,13 @@ const paths: Record<IconName, string> = {
   search: "M19 10a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-2.5 6.5L22 22",
   "arrow-down": "M12 4v16m-7-7 7 7 7-7",
   terminal: "m4 17 6-6-6-6M12 19h8",
+  browser:
+    "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20" +
+    "M12 2c2.9 2.9 4.3 6.2 4.3 10s-1.4 7.1-4.3 10c-2.9-2.9-4.3-6.2-4.3-10S9.1 4.9 12 2Z",
+  "web-article": "M3 4h18v16H3ZM7 8h10M7 12h4v4H7ZM15 12h2m-2 4h2",
+  "agent-list": "M11 8a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM3 19a5 5 0 0 1 10 0M16 7h5m-5 5h5m-5 5h5",
+  question:
+    "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9a3 3 0 1 1 4.5 2.6c-1 .6-1.5 1.4-1.5 2.4m0 3h.01",
   "file-read": "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M8 13h8M8 17h6",
   "book-open": "M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2Zm0 0v15",
   "file-write":

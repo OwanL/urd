@@ -68,7 +68,11 @@ const paths: Record<IconName, string> = {
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
   cancel: "M6 6h12v12H6ZM9 9l6 6m0-6-6 6",
   tool: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9Z",
-  background: "M7 17 17 7M8 7h9v9",
+  // Tabler Icons: Subtask (MIT; see public/THIRD-PARTY-NOTICES.txt).
+  background:
+    "M6 9h6M4 5h4M6 5v11a1 1 0 0 0 1 1h5" +
+    "M12 8a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1Z" +
+    "M12 16a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1Z",
   subagents:
     "M5.625 7.5a3.375 3.375 0 1 1 6.75 0 3.375 3.375 0 1 1-6.75 0Z" +
     "M3.375 19.5c.375-3.375 2.25-5.25 5.625-5.25S14.25 16.125 14.625 19.5" +

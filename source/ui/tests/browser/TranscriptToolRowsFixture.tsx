@@ -147,6 +147,20 @@ render(
       root={null}
       paused
     />
+    <ToolRow
+      tool={{
+        ...tool,
+        name: "bash",
+        callId: "background-call",
+        background: true,
+        isClosed: false,
+        outcome: null,
+        startedAt: new Date(Date.now() - 14_000).toISOString(),
+      }}
+      label={{ icon: "terminal", title: "npm run build", detail: null, path: null }}
+      root={null}
+      paused
+    />
     <section aria-label="Subagent grouping">
       <TranscriptRows
         window={subagentWindow}

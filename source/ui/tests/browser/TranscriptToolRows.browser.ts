@@ -71,6 +71,15 @@ void test("transcript tool rows retain drafts, inspection and file actions", asy
   assert.doesNotMatch(await browserRows.first().innerText(), /private/);
   const narrow = browserRows.last();
   await page.setViewportSize({ width: 360, height: 720 });
+  const background = page
+    .locator('[data-tool-call-id="background-call"]')
+    .getByRole("img", { name: "Background call" });
+  assert.equal(await narrow.getByRole("img", { name: "Background call" }).count(), 0);
+  assert.equal(await background.count(), 1);
+  const glyph = (await background.locator("svg").boundingBox())!;
+  assert.equal(glyph.width, 14);
+  assert.equal(glyph.height, 14);
+  assert.match(await background.locator("+ .tool-row-time").innerText(), /\ds$/);
   await narrow.evaluate((row) => ((row as HTMLElement).style.width = "320px"));
   const layout = await narrow.evaluate((row) => {
     const title = row.querySelector<HTMLElement>(".tool-row-title")!;

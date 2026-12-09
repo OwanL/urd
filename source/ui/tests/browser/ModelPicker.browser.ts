@@ -489,22 +489,37 @@ void test("hides one connection's model, synchronizes tabs and restores after re
   await trigger().click();
   assert.equal(await hidden().textContent(), "Hidden models (1)");
   await hidden().click();
-  const hiddenRow = page
-    .getByRole("list", { name: "Hidden models" })
-    .getByRole("listitem")
-    .locator("[tabindex]");
+  const hiddenRow = page.locator(".model-picker-hidden-row");
   await hiddenRow.click();
-  assert.equal(await selection().textContent(), "");
-  await hiddenRow.focus();
-  assert.equal(await focused(hiddenRow), true);
-  await hiddenRow.press("ContextMenu");
+  assert.equal(await selection().textContent(), "one/model-a");
+  await page.getByRole("button", { name: "Model: Model A · Provider One" }).click();
+  await hidden().click();
+  const selectedHiddenRow = page.locator(".model-picker-hidden-row");
+  assert.equal(await selectedHiddenRow.getAttribute("aria-pressed"), "true");
+  await selectedHiddenRow.focus();
+  assert.equal(await focused(selectedHiddenRow), true);
+  await selectedHiddenRow.press("ContextMenu");
   await saveHidden(() =>
     page.getByRole("menuitem", { name: "Unhide", exact: true }).press("Enter"),
   );
   await model(/Model A, Provider One/).waitFor();
   assert.equal(await focused(search()), true);
-  assert.equal(await selection().textContent(), "");
+  assert.equal(await selection().textContent(), "one/model-a");
   await model(/Model A, Provider One/, otherTab).waitFor();
+});
+
+void test("selects a hidden model from the keyboard-accessible hidden group", async () => {
+  await page.goto(url("?model-history"));
+  await trigger().click();
+  await model(/Model A, Provider One/).click({ button: "right" });
+  await saveHidden(() => hide().click());
+  await hidden().click();
+
+  const hiddenRow = page.locator(".model-picker-hidden-row");
+  await hiddenRow.focus();
+  await hiddenRow.press("Enter");
+
+  assert.equal(await selection().textContent(), "one/model-a");
 });
 
 void test("retains selected models and closes interactions when the picker locks", async () => {
@@ -560,7 +575,7 @@ void test("searches hidden models by label, provider and raw ID and restores in 
   );
   await search().press("Enter");
   assert.equal(await selection().textContent(), "");
-  assert.equal(await hiddenList.getByRole("button").count(), 0);
+  assert.equal(await hiddenList.getByRole("button").count(), 1);
   await hiddenList.getByRole("listitem").locator("[tabindex]").click({ button: "right" });
   await saveHidden(() => page.getByRole("menuitem", { name: "Unhide", exact: true }).click());
   await model(/Claude Haiku/).waitFor();

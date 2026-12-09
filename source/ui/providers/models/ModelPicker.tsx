@@ -277,6 +277,11 @@ export function ModelPicker({
         showContext(model, event.currentTarget);
       },
       onKeyDown: (event) => {
+        if (hidden && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          choose(model.key);
+          return;
+        }
         if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
         event.preventDefault();
         event.stopPropagation();
@@ -287,7 +292,7 @@ export function ModelPicker({
           suppressClick.current = false;
           return;
         }
-        if (!hidden) choose(model.key);
+        choose(model.key);
       },
     };
   }
@@ -526,15 +531,18 @@ export function ModelPicker({
                               ? " is-active"
                               : ""
                           }`}
-                          role="group"
+                          role="button"
                           aria-label={`${model.modelLabel}, ${model.providerLabel}/${model.modelId}`}
-                          aria-description="Press Shift+F10 for actions."
+                          aria-pressed={model.key === modelKey}
+                          aria-description="Select model. Press Shift+F10 for actions."
                           aria-describedby={
                             details?.key === model.key ? `${id}-details` : undefined
                           }
                           {...rowEvents(model, true)}
                         >
-                          <span class="model-picker-selection" aria-hidden="true" />
+                          <span class="model-picker-selection" aria-hidden="true">
+                            {model.key === modelKey && <Icon name="check" />}
+                          </span>
                           <span class="model-picker-option-identity">
                             <span class="model-picker-label">{model.modelLabel}</span>
                             {showModelId && (

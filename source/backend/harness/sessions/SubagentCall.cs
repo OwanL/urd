@@ -1,4 +1,5 @@
 using Urd.Core.Preferences;
+using Urd.Core.Tools;
 
 namespace Urd.Core.Sessions;
 
@@ -6,7 +7,10 @@ namespace Urd.Core.Sessions;
 public sealed record SubagentCall(Guid Id, Guid ParentId, string Title, bool TitlePending, bool Live,
     string? ModelId, DateTimeOffset? StartedAt, long? ElapsedMilliseconds, bool DurationIncomplete, SubagentCost Cost,
     ModelBucket? Bucket = null, SessionContextUsage? ContextUsage = null, int? ContextWindow = null,
-    bool WaitingForBackgroundTools = false);
+    bool WaitingForBackgroundTools = false, BackgroundToolActivity? BackgroundTools = null,
+    SubagentActivityValue? Activity = null);
+
+public sealed record SubagentActivityValue(string Kind, string Text);
 
 internal sealed record StoredSubagentCall(SubagentCall Call, Guid? ActiveExecutionId, long HistoryRevision);
 

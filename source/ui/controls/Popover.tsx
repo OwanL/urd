@@ -8,6 +8,7 @@ import "./overlays.css";
 export interface PopoverProps {
   anchor: RefObject<HTMLElement | null>;
   id?: string;
+  focusAnchor?: RefObject<HTMLElement | null>;
   class?: string;
   role?: "dialog" | "listbox" | "menu" | "tooltip";
   label?: string;
@@ -61,6 +62,7 @@ function moveMenuFocus(event: TargetedKeyboardEvent<HTMLDivElement>) {
 // Mount only while open. The browser top layer avoids clipping without a portal or a modal.
 export function Popover({
   anchor,
+  focusAnchor,
   id,
   class: className,
   role = "dialog",
@@ -152,7 +154,7 @@ export function Popover({
       if (closed) return;
       closed = true;
       // Restore synchronously, before a consumer can unmount or replace the anchor.
-      const control = anchor.current;
+      const control = focusAnchor?.current ?? anchor.current;
       if (returnFocus && control?.isConnected) control.focus({ preventScroll: true });
       latest.current.onClose(returnFocus);
     };
@@ -180,7 +182,9 @@ export function Popover({
       if (anchor.current !== observedAnchor) position();
     };
     element.style.visibility = "hidden";
-    element.showPopover(followAnchorTabOrder ? { source: anchor.current } : undefined);
+    element.showPopover(
+      followAnchorTabOrder ? { source: focusAnchor?.current ?? anchor.current } : undefined,
+    );
     position();
     if (interactive) {
       document.dispatchEvent(new Event("urd:popover-open"));
@@ -203,7 +207,15 @@ export function Popover({
       window.removeEventListener("scroll", onAncestorScroll, true);
       if (element.matches(":popover-open")) element.hidePopover();
     };
-  }, [anchor, closeOnOutsideFocus, followAnchorTabOrder, growFromAnchor, placement, role]);
+  }, [
+    anchor,
+    focusAnchor,
+    closeOnOutsideFocus,
+    followAnchorTabOrder,
+    growFromAnchor,
+    placement,
+    role,
+  ]);
 
   // Some consumers replace the control while leaving the surface open and focused.
   useLayoutEffect(() => refreshAnchor.current?.());

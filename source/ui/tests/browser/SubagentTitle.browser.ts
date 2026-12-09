@@ -119,7 +119,7 @@ void test("collapsed surface stays stable across widths and completion, with nav
   }
   assert.equal(reports, 0, "active calls do not fetch reports");
   await page.getByRole("button", { name: "Complete fixture" }).click();
-  const toggle = page.locator(".subagent-preview-toggle");
+  const toggle = page.locator(".subagent-preview");
   await toggle.getByText("First line of the child report.", { exact: false }).waitFor();
   assert.equal(await surface.getAttribute("data-subagent-state"), "completed");
   assert.equal(
@@ -128,16 +128,8 @@ void test("collapsed surface stays stable across widths and completion, with nav
     "completion does not resize collapsed surface",
   );
   assert.ok(reports >= 1, "visible settled navigable call fetches report without interaction");
-  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
   assert.equal(await page.locator(".subagent-report").count(), 0);
-  await toggle.click();
-  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-  await page
-    .locator(".subagent-report")
-    .getByText("Second line of the child report.", { exact: false })
-    .waitFor();
-  await toggle.click();
-  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(await toggle.getAttribute("aria-expanded"), null);
   assert.equal((await surface.boundingBox())!.height, height);
 
   const cost = page.locator(".subagent-cost").getByRole("button");
@@ -154,7 +146,7 @@ void test("collapsed surface stays stable across widths and completion, with nav
   await page.locator("output").getByText("child", { exact: true }).waitFor();
 });
 
-void test("failed settled call loads an inline preview and expands its report", async (t) => {
+void test("failed settled call loads a one-line preview", async (t) => {
   const { page, url } = await setup(t, 360);
   let reports = 0;
   await page.route("**/api/sessions/parent/subagents/by-call/request/call", (route) =>
@@ -166,16 +158,12 @@ void test("failed settled call loads an inline preview and expands its report", 
   });
   await page.goto(`${url}?failed`);
   const surface = page.locator(".subagent-surface");
-  const toggle = page.locator(".subagent-preview-toggle");
+  const toggle = page.locator(".subagent-preview");
   await toggle.getByText("No eligible model", { exact: false }).waitFor();
   assert.equal(await surface.getAttribute("data-subagent-state"), "failed");
   assert.ok(reports > 0, "report is fetched while visible, before opening");
-  const height = (await surface.boundingBox())!.height;
-  await toggle.click();
-  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-  await page.locator(".subagent-report").getByText("No eligible model", { exact: false }).waitFor();
-  await toggle.click();
-  assert.equal((await surface.boundingBox())!.height, height);
+  assert.equal(await page.locator(".subagent-report").count(), 0);
+  assert.match(await toggle.innerText(), /^Failed:/);
 });
 
 void test("pending and waiting background calls expose truthful state and the standard icon", async (t) => {
@@ -192,12 +180,82 @@ void test("pending and waiting background calls expose truthful state and the st
       json: {
         ...subagentCall({ title: "Waiting child", titlePending: false, live: true }),
         waitingForBackgroundTools: true,
+        backgroundTools: { names: ["bash", "browser"], additionalCount: 1 },
       },
     }),
   );
   await page.goto(`${url}?background`);
   await page.getByRole("button", { name: "Waiting child" }).waitFor();
   assert.equal(await surface.getAttribute("data-subagent-state"), "waiting");
-  await surface.locator(".subagent-preview").getByText("Waiting for background tools").waitFor();
+  await surface
+    .locator(".subagent-preview")
+    .getByText("Waiting for background tools: bash, browser…")
+    .waitFor();
+  assert.equal(
+    await surface.locator(".subagent-preview").evaluate((el) => getComputedStyle(el).color),
+    await surface.locator(".subagent-model").evaluate((el) => getComputedStyle(el).color),
+  );
   await surface.getByRole("img", { name: "Background call" }).waitFor();
+});
+
+void test("live activity uses truthful single-line fallbacks", async (t) => {
+  const { page, url } = await setup(t, 245);
+  let activity: { kind: string; text: string } | null = null;
+  await page.route("**/api/sessions/parent/subagents/by-call/request/call", (route) =>
+    route.fulfill({
+      json: { ...subagentCall({ title: "Child", titlePending: false, live: true }), activity },
+    }),
+  );
+  for (const [value, expected] of [
+    [null, ""],
+    [{ kind: "runningTool", text: "bash" }, "Running: bash"],
+    [{ kind: "lastTool", text: "browser" }, "Last tool: browser"],
+    [{ kind: "reasoning", text: "Considering options" }, "Considering options"],
+    [{ kind: "text", text: "Progress update" }, "Progress update"],
+  ] as const) {
+    activity = value;
+    await page.goto(url);
+    await page.getByRole("button", { name: "Child" }).waitFor();
+    const preview = page.locator(".subagent-preview");
+    assert.equal(await preview.innerText(), expected);
+    assert.ok(await preview.evaluate((el) => el.getBoundingClientRect().height <= 30));
+  }
+});
+
+void test("header inspection coexists with navigation and metric controls", async (t) => {
+  const { page, url } = await setup(t);
+  await page.route("**/api/sessions/parent/subagents/by-call/request/call", (route) =>
+    route.fulfill({ json: subagentCall({ title: "Child", titlePending: false, live: true }) }),
+  );
+  await page.route("**/api/sessions/parent/tool-calls/request/call?**", (route) =>
+    route.fulfill({ json: { input: '{"task":"Find files"}', output: null, truncated: false } }),
+  );
+  await page.goto(url);
+  const title = page.getByRole("button", { name: "Child" });
+  await title.waitFor();
+  await title.hover();
+  await page.clock.runFor(400);
+  const inspector = page.getByRole("dialog", { name: "Tool call details" });
+  await inspector.waitFor();
+  await inspector.getByRole("button", { name: "Raw" }).click();
+  await inspector.getByText("Find files", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await title.click();
+  await page.locator("output").getByText("child", { exact: true }).waitFor();
+  await page.locator(".subagent-cost button").click();
+  await page.getByRole("dialog", { name: "Subagent cost breakdown" }).waitFor();
+  await page.keyboard.press("Escape");
+  const inspect = page.getByRole("button", { name: "Inspect subagent call" });
+  await inspect.focus();
+  await page.keyboard.press("Enter");
+  await inspector.waitFor();
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await inspector
+      .getByRole("button", { name: "Raw" })
+      .evaluate((node) => document.activeElement === node),
+    true,
+  );
+  await page.keyboard.press("Escape");
+  assert.equal(await inspect.evaluate((node) => document.activeElement === node), true);
 });

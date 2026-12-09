@@ -3,6 +3,7 @@ import type { ToolCallTranscript } from "../../../sessions/transcript/Messages.t
 import type { ToolRowStatus } from "./ToolRowPresentation.ts";
 
 export interface InspectionSource {
+  readonly focusAnchor?: HTMLElement;
   readonly requestId: string;
   readonly callId: string;
   readonly returned: boolean;

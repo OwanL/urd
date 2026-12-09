@@ -394,7 +394,7 @@ export function buildToolInspectionPresentation(
       ...common,
       kind: "agent",
       heading: "Task",
-      tag: typeof data.bucket === "string" && data.bucket ? data.bucket : null,
+      tag: null,
       prompt: data.task,
     };
   }

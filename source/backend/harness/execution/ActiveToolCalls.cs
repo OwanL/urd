@@ -45,6 +45,21 @@ internal sealed class ActiveToolCalls(CancellationToken executionStop) {
     }
   }
 
+  // Examine a bounded prefix; prefer foreground work without treating a reservation or save as invocation.
+  internal string? ReadInvokingName() {
+    lock (gate) {
+      string? background = null;
+      foreach (Call call in startOrder.Take(16)) {
+        if (!call.IsInvoking)
+          continue;
+        if (!call.Row.IsBackground)
+          return call.Row.Name;
+        background ??= call.Row.Name;
+      }
+      return background;
+    }
+  }
+
   internal bool Contains(Guid requestId, string callId) {
     lock (gate)
       return calls.ContainsKey((requestId, callId));
@@ -81,6 +96,10 @@ internal sealed class ActiveToolCalls(CancellationToken executionStop) {
     private long stopped;
     private Task? cancellationCallbacks;
     private bool resultSelected;
+    private int invoking;
+
+    internal bool IsInvoking => Volatile.Read(ref invoking) != 0;
+    internal void SetInvoking(bool value) => Volatile.Write(ref invoking, value ? 1 : 0);
 
     internal Call(ActiveToolCall row, CancellationToken executionStop, CancellationToken ownerStop) {
       Row = row;

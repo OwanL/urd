@@ -20,7 +20,7 @@ internal static class LlmResponseRunner {
       Func<string, string?, Task> recordToolCallAsync, Func<Task> retractPartialResponseAsync,
       CancellationToken cancellation, Func<LlmResponseChunk, Task>? saveReasoningAsync = null,
       RequestContextEstimate? contextEstimate = null, SessionWorkingTimer? timing = null,
-      SessionActivityPhase? activity = null) {
+      SessionActivityPhase? activity = null, SubagentActivity? subagentActivity = null) {
     using var requestStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     var writer = new LlmResponseWriter(requestId, saveChunkAsync, recordToolCallAsync);
     // Reasoning preview reuses the same bounded writer; its text runs are never tool-call
@@ -31,7 +31,7 @@ internal static class LlmResponseRunner {
     options.AdditionalProperties ??= new();
     options.AdditionalProperties[ProviderRequests.RetractPartialResponseProperty] = true;
     (Exception? failure, bool outputObserved) = await StreamAsync(
-        borrowedClient, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, timing, activity, cancellation);
+        borrowedClient, messages, options, requestStop, writer, reasoningWriter, response, contextEstimate, timing, activity, subagentActivity, cancellation);
     if (failure is ProviderOperationException && !cancellation.IsCancellationRequested) {
       try {
         await writer.FlushAsync();
@@ -48,7 +48,7 @@ internal static class LlmResponseRunner {
       IReadOnlyList<ChatMessage> messages, ChatOptions options, CancellationTokenSource requestStop,
       LlmResponseWriter writer, LlmResponseWriter? reasoningWriter, LlmResponseAccumulator response,
       RequestContextEstimate? contextEstimate, SessionWorkingTimer? timing, SessionActivityPhase? activity,
-      CancellationToken cancellation) {
+      SubagentActivity? subagentActivity, CancellationToken cancellation) {
     IAsyncEnumerator<ChatResponseUpdate>? updates = null;
     Task<bool>? pendingRead = null;
     Exception? failure = null;
@@ -67,6 +67,7 @@ internal static class LlmResponseRunner {
         if (ProviderRequests.IsResponseRetraction(update)) {
           // Retract the discarded attempt before beginning the replacement response wait.
           SetModelPhase(null);
+          subagentActivity?.RetractResponse();
           await response.RetractAsync();
           if (contextEstimate is not null)
             await contextEstimate.ResetOutputAsync();
@@ -82,6 +83,7 @@ internal static class LlmResponseRunner {
         }
         outputObserved |= update.Contents.Any(content => content is not UsageContent);
         await response.AddUpdateAsync(update);
+        subagentActivity?.Observe(update);
         if (contextEstimate is not null)
           await contextEstimate.ObserveAsync(update);
       }

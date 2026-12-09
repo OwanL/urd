@@ -28,6 +28,7 @@ internal sealed class SessionExecution : IDisposable {
   private IChatClient? chatClient;
   private readonly ChatGptSocketRun? socketRun;
   private readonly SessionToolExecution toolExecution;
+  private readonly SubagentActivity? subagentActivity;
   private readonly AIFunctionDeclaration? answerAgentDeclaration;
   private readonly PendingToolCalls pending;
   private readonly ConversationRunner auxiliary;
@@ -61,8 +62,9 @@ internal sealed class SessionExecution : IDisposable {
     maxRemoteToolCount = Math.Max(0, 128 - tools.Count);
     pending = pendingToolCalls ?? new PendingToolCalls();
     WorkingTime = new(TimeProvider.System, session.HintWorkingTimeChanged);
+    subagentActivity = session.Kind == SessionKind.Subagent ? new() : null;
     toolExecution = new SessionToolExecution(session, recorder, tools, pending, selection.SupportsImages,
-        toolCatalog, WorkingTime, stop.Token);
+        toolCatalog, WorkingTime, stop.Token, subagentActivity);
     if (tools.OfType<AnswerAgentTool>().SingleOrDefault() is { } answerTool)
       answerAgentDeclaration = AgentToolDeclaration.Create(answerTool);
     auxiliary = new(recorder, createChatClient, toolCatalog.Tools, session.WorkingDirectory);
@@ -74,6 +76,10 @@ internal sealed class SessionExecution : IDisposable {
 
   internal SessionWorkingTimer? WorkingTime { get; }
   internal SessionActivityPhase Activity { get; }
+  internal SubagentActivityValue? ReadSubagentActivity() {
+    if (subagentActivity is null) return null;
+    return toolExecution.ReadInvokingName() is { } name ? new("runningTool", SubagentActivity.Limit(name)) : subagentActivity.Read();
+  }
   internal IReadOnlyList<ActiveToolCall> ReadActivityCalls(int limit, out int additionalCount) =>
       toolExecution.ReadActiveCalls(limit, out additionalCount);
   internal bool HasActiveCall(Guid requestId, string callId) => toolExecution.HasActiveCall(requestId, callId);
@@ -499,12 +505,13 @@ internal sealed class SessionExecution : IDisposable {
     }
     if (drafts is not null)
       options.AdditionalProperties[ToolDraftBuffer.PropertyName] = drafts;
+    subagentActivity?.BeginResponse();
     LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client, messages, options,
         request.RequestId, SaveChunkAsync,
         (callId, name) => RecordToolCallAsync(request.RequestId, callId, name, drafts),
         () => RequireSavedAsync(recorder.RetractResponseAsync(request.RequestId, drafts),
             static failure => new OutputSaveException(failure)),
-        stop.Token, contextEstimate: estimate, timing: WorkingTime, activity: Activity);
+        stop.Token, contextEstimate: estimate, timing: WorkingTime, activity: Activity, subagentActivity: subagentActivity);
     LlmRequestResult result = CreateRequestResult(request.RequestId, response.Failure);
     if (result.Outcome != ExecutionOutcome.Completed)
       session.PromptCache.Reset();

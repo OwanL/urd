@@ -39,10 +39,13 @@ public sealed class SubagentSession : SessionBase {
         || CurrentExecution is not { IsStopping: false } execution || execution.ExecutionId != stored.ActiveExecutionId)
       return stored.Call;
 
+    var backgroundTools = execution.IsParkedOnBackgroundTools ? execution.ReadBackgroundTools() : null;
     return stored.Call with {
       ContextUsage = execution is { IsCompacting: false, ContextEstimate.UsedTokens: long tokens }
           ? new(tokens, SessionContextUsageSource.Estimated) : stored.Call.ContextUsage,
-      WaitingForBackgroundTools = execution.IsParkedOnBackgroundTools
+      WaitingForBackgroundTools = backgroundTools is not null,
+      BackgroundTools = backgroundTools,
+      Activity = execution.ReadSubagentActivity()
     };
   }
 

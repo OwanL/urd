@@ -27,6 +27,7 @@ void test(
     const root = await host.create();
     const callId = "inspect-child";
     const childMarker = "Child inspection fixture report marker.";
+    const secondLine = "This line is available in the call inspector.";
     const rootMarker = "Root delegation fixture completed.";
     host.model.enqueue({
       text: "",
@@ -42,7 +43,7 @@ void test(
     });
     host.model.enqueue({ text: rootMarker });
     host.child.enqueue(
-      { text: childMarker },
+      { text: `${childMarker}\n\n${secondLine}` },
       (request) => request.tools?.some((tool) => tool.function?.name === "write") === true,
     );
     await waitForRun(host.client, root, await host.run(root, "Delegate a child report"));
@@ -96,9 +97,23 @@ void test(
       await row.locator(".subagent-surface").getAttribute("data-subagent-state"),
       "completed",
     );
-    const preview = row.locator(".subagent-preview-toggle");
+    const preview = row.locator(".subagent-preview");
     await preview.getByText(childMarker, { exact: false }).waitFor({ state: "visible" });
-    assert.equal(await preview.getAttribute("aria-expanded"), "false");
+    assert.ok((await preview.boundingBox())!.height <= 30, "the inline report fits one line");
+    assert.equal(await preview.getAttribute("aria-expanded"), null);
+
+    await openChild().hover();
+    const inspection = page.getByRole("dialog", { name: "Tool call details" });
+    await inspection.getByText(secondLine, { exact: false }).waitFor({ state: "visible" });
+    const raw = inspection.getByRole("button", { name: "Raw", exact: true });
+    if ((await raw.getAttribute("aria-expanded")) === "false") await raw.click();
+    await inspection
+      .locator(".tool-inspection-raw")
+      .getByText("Produce the fixture report.", { exact: false })
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await inspection.waitFor({ state: "hidden" });
+
     const [watch] = await Promise.all([waitForChildWatch(page, child.id), openChild().click()]);
     assert.equal(watch.version, 4);
     assert.equal(watch.root, root, "child watch must use its registered root");

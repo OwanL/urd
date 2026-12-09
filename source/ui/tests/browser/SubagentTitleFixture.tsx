@@ -1,3 +1,4 @@
+import { ToolRowInteractionsProvider } from "../../chat/transcript/tool-calls/ToolRowInteractions.tsx";
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import "../../base.css";
@@ -40,6 +41,7 @@ const row: TranscriptRow = {
 };
 
 function Fixture() {
+  const [root, setRoot] = useState<HTMLElement | null>(null);
   const [opened, setOpened] = useState("");
   const [settled, setSettled] = useState(failed || completed);
   const currentRow = settled
@@ -56,17 +58,30 @@ function Fixture() {
       }
     : row;
   return (
-    <div ref={(node) => viewport.setRoot(node)} style={{ height: 240, overflow: "auto" }}>
-      <SubagentNavigationContext.Provider value={(child) => setOpened(child.id)}>
-        <SubagentRow
-          row={currentRow}
-          client={client}
-          sessionId="parent"
-          viewport={viewport}
-          presentation={{ kind: "call", heading: "Subagent", hasCompletion: settled }}
-          modelNames={new Map([["fixture-model", "Claude Sonnet 4.6"]])}
-        />
-      </SubagentNavigationContext.Provider>
+    <div
+      ref={(node) => {
+        viewport.setRoot(node);
+        setRoot(node);
+      }}
+      style={{ height: 240, overflow: "auto" }}
+    >
+      <ToolRowInteractionsProvider
+        client={client}
+        sessionId="parent"
+        historyRevision={0}
+        root={root}
+      >
+        <SubagentNavigationContext.Provider value={(child) => setOpened(child.id)}>
+          <SubagentRow
+            row={currentRow}
+            client={client}
+            sessionId="parent"
+            viewport={viewport}
+            presentation={{ kind: "call", heading: "Subagent", hasCompletion: settled }}
+            modelNames={new Map([["fixture-model", "Claude Sonnet 4.6"]])}
+          />
+        </SubagentNavigationContext.Provider>
+      </ToolRowInteractionsProvider>
       {opened && <output>{opened}</output>}
       <button onClick={() => setSettled(true)}>Complete fixture</button>
     </div>

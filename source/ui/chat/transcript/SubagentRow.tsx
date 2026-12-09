@@ -19,13 +19,18 @@ import { SubagentCostControl } from "./tool-calls/SubagentCostControl.tsx";
 import type { SubagentRowPresentation } from "./tool-calls/SubagentPresentation.ts";
 import { SubagentReport } from "./tool-calls/SubagentReport.tsx";
 import { subscribeToToolRowClock } from "./tool-calls/ToolRowClock.ts";
-import { toolRowStatus, type ToolRowStatus } from "./tool-calls/ToolRowPresentation.ts";
+import {
+  toolElapsedMilliseconds,
+  toolRowStatus,
+  type ToolRowStatus,
+} from "./tool-calls/ToolRowPresentation.ts";
+import { useToolRowInteractions } from "./tool-calls/ToolRowInteractions.tsx";
 import { useSubagentCall } from "./tool-calls/useSubagentCall.ts";
 import "./tool-calls/subagent-row.css";
 
 const statusText: Record<ToolRowStatus, string> = {
   pending: "Queued",
-  running: "Working…",
+  running: "",
   completed: "Completed",
   failed: "Failed",
   cancelled: "Cancelled",
@@ -75,6 +80,9 @@ export function SubagentRow({
   const { child } = row;
   const tool = row.entry.tool;
   const node = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLDivElement>(null);
+  const inspectButton = useRef<HTMLButtonElement>(null);
+  const interactions = useToolRowInteractions();
   const [visible, setVisible] = useState(false);
   const [now, setNow] = useState(Date.now);
   const root = useViewport(viewport);
@@ -124,6 +132,43 @@ export function SubagentRow({
     setNow(Date.now());
     return subscribeToToolRowClock(setNow);
   }, [visible, running]);
+  const inspectReturned =
+    presentation.kind === "completion" || Boolean(tool?.background && tool.started && settled);
+  const elapsedMs = tool
+    ? toolElapsedMilliseconds(tool, now, presentation.kind === "completion")
+    : null;
+  const registerInspection = interactions.registerInspection;
+  useLayoutEffect(() => {
+    if (!header.current || !inspectButton.current || !tool) return;
+    return registerInspection(header.current, {
+      focusAnchor: inspectButton.current,
+      requestId: tool.requestId,
+      callId: tool.callId,
+      returned: inspectReturned,
+      label: "Subagent",
+      iconName: toolCallIcons.subagent.name,
+      toolName: tool.name,
+      target: knownTitle || null,
+      status: outcome,
+      elapsedMs,
+      payloadFinished: Boolean(settled && (tool.outcome !== null || presentation.hasCompletion)),
+      resultStamp: JSON.stringify([
+        tool.isClosed,
+        tool.outcome,
+        tool.endedAt,
+        presentation.hasCompletion,
+      ]),
+    });
+  }, [
+    registerInspection,
+    tool,
+    inspectReturned,
+    knownTitle,
+    outcome,
+    elapsedMs,
+    settled,
+    presentation.hasCompletion,
+  ]);
   if (!tool || !elapsed) return null;
 
   const model = modelDisplayName(details?.modelId ?? child?.modelId, modelNames ?? null);
@@ -135,10 +180,18 @@ export function SubagentRow({
       {title}
     </span>
   );
-  const preview =
-    state === "waiting"
-      ? "Waiting for background tools"
-      : statusText[state === "naming" ? "running" : state];
+  const names = details?.backgroundTools?.names ?? [];
+  const activity = details?.activity;
+  const preview = waiting
+    ? `Waiting for background tools${names.length ? `: ${names.join(", ")}${details?.backgroundTools?.additionalCount ? "…" : ""}` : ""}`
+    : !settled && outcome === "running"
+      ? activity?.kind === "runningTool"
+        ? `Running: ${activity.text}`
+        : activity?.kind === "lastTool"
+          ? `Last tool: ${activity.text}`
+          : (activity?.text ?? "")
+      : statusText[outcome];
+  const open = interactions.openAnchor === header.current;
 
   return (
     <div ref={node} class="subagent-row" data-subagent-row="" data-tool-call-id={tool.callId}>
@@ -151,26 +204,49 @@ export function SubagentRow({
         data-subagent-flash={motion.flash || undefined}
       >
         <div class="subagent-line">
-          <span class="subagent-call-icon" data-tool-icon={toolCallIcons.subagent.name}>
-            <Icon name={toolCallIcons.subagent.name} />
-          </span>
-          {childId && navigate ? (
+          <div
+            class="subagent-inspection-anchor"
+            ref={header}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== "touch")
+                interactions.scheduleInspection(event.currentTarget);
+            }}
+            onPointerLeave={(event) => {
+              if (event.pointerType !== "touch") interactions.leaveSource(event.currentTarget);
+            }}
+          >
             <button
               type="button"
-              class="subagent-title"
-              title={title}
-              onClick={() =>
-                navigate({ id: childId, parentId: sessionId, title: knownTitle || title })
-              }
+              ref={inspectButton}
+              class="subagent-call-icon"
+              data-tool-icon={toolCallIcons.subagent.name}
+              aria-label="Inspect subagent call"
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              onClick={() => {
+                if (header.current) interactions.openInspection(header.current, "touch");
+              }}
             >
-              {titleText}
-              <Icon name="chevron" />
+              <Icon name={toolCallIcons.subagent.name} />
             </button>
-          ) : (
-            <span class="subagent-title" title={title}>
-              {titleText}
-            </span>
-          )}
+            {childId && navigate ? (
+              <button
+                type="button"
+                class="subagent-title"
+                title={title}
+                onClick={() =>
+                  navigate({ id: childId, parentId: sessionId, title: knownTitle || title })
+                }
+              >
+                {titleText}
+                <Icon name="chevron" />
+              </button>
+            ) : (
+              <span class="subagent-title" title={title}>
+                {titleText}
+              </span>
+            )}
+          </div>
           {model !== null && (
             <span class="subagent-model" title={model}>
               {shortSubagentModel(model)}

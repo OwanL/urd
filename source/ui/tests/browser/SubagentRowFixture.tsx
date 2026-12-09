@@ -1,4 +1,6 @@
+import { ToolRowInteractionsProvider } from "../../chat/transcript/tool-calls/ToolRowInteractions.tsx";
 import { render } from "preact";
+import { useState } from "preact/hooks";
 import { SubagentRow } from "../../chat/transcript/SubagentRow.tsx";
 import { ViewportActivity } from "../../chat/transcript/ViewportActivity.ts";
 import { SubagentNavigationContext } from "../../chat/subagents/SubagentNavigation.ts";
@@ -40,17 +42,33 @@ const row: TranscriptRow = {
   fold: null,
   managedImages: [],
 };
-render(
-  <div ref={(node) => viewport.setRoot(node)} style={{ height: 120, overflow: "auto" }}>
-    <SubagentNavigationContext.Provider value={() => {}}>
-      <SubagentRow
-        row={row}
+function Fixture() {
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+  return (
+    <div
+      ref={(node) => {
+        viewport.setRoot(node);
+        setRoot(node);
+      }}
+      style={{ height: 120, overflow: "auto" }}
+    >
+      <ToolRowInteractionsProvider
         client={client}
         sessionId="parent"
-        viewport={viewport}
-        presentation={{ kind: "call", heading: "Subagent", hasCompletion: false }}
-      />
-    </SubagentNavigationContext.Provider>
-  </div>,
-  document.body,
-);
+        historyRevision={0}
+        root={root}
+      >
+        <SubagentNavigationContext.Provider value={() => {}}>
+          <SubagentRow
+            row={row}
+            client={client}
+            sessionId="parent"
+            viewport={viewport}
+            presentation={{ kind: "call", heading: "Subagent", hasCompletion: false }}
+          />
+        </SubagentNavigationContext.Provider>
+      </ToolRowInteractionsProvider>
+    </div>
+  );
+}
+render(<Fixture />, document.body);

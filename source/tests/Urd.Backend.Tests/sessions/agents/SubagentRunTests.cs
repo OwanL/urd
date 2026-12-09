@@ -1362,12 +1362,19 @@ public sealed class SubagentRunTests {
           await Task.Delay(10, timeout.Token);
       } while (!parked.WaitingForBackgroundTools);
       Assert.True(parked.Live);
+      Assert.Equal(new[] { "sleeper" }, Assert.IsType<BackgroundToolActivity>(parked.BackgroundTools).Names);
+      Assert.Equal(new SubagentActivityValue("runningTool", "sleeper"), parked.Activity);
+      using var wire = JsonDocument.Parse(JsonSerializer.Serialize(parked, JsonSerializerOptions.Web));
+      Assert.Equal("sleeper", wire.RootElement.GetProperty("backgroundTools").GetProperty("names")[0].GetString());
+      Assert.Equal("runningTool", wire.RootElement.GetProperty("activity").GetProperty("kind").GetString());
 
       toolRelease.TrySetResult();
       await followUpEntered.Task.WaitAsync(TestTimeout);
       SubagentCall awake = await ReadCallAsync(requestId, timeout.Token);
       Assert.True(awake.Live);
       Assert.False(awake.WaitingForBackgroundTools);
+      Assert.Null(awake.BackgroundTools);
+      Assert.Equal(new SubagentActivityValue("text", "done"), awake.Activity);
     } finally {
       toolRelease.TrySetResult();
       followUpRelease.TrySetResult();

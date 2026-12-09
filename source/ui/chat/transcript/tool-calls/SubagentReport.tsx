@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import type { TranscriptToolFacts } from "../../../sessions/transcript/Messages.ts";
 import { SubagentReportRequests } from "./SubagentReportRequests.ts";
@@ -38,17 +38,13 @@ function Report({
   visible,
   hasCompletion,
 }: ReportProps) {
-  const toggle = useRef<HTMLButtonElement>(null);
   const [preview, setPreview] = useState<ReportText | null>(null);
-  const [detail, setDetail] = useState<ReportText | null>(null);
-  const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   const ready = tool.isClosed || hasCompletion;
   const outcome = tool.outcome;
   const { requestId, callId } = tool;
-  const full = expanded && preview?.truncated === true;
-  const needsRead = full ? detail === null : preview === null;
+  const needsRead = preview === null;
 
   useEffect(() => {
     if (!visible || !ready || !needsRead) return;
@@ -63,10 +59,11 @@ function Report({
           sessionId,
           requestId,
           callId,
-          { expectedHistoryRevision: historyRevision, returned, full },
+          { expectedHistoryRevision: historyRevision, returned, full: false },
           controller.signal,
         );
-      void (full ? request() : previewRequests.run(controller.signal, request))
+      void previewRequests
+        .run(controller.signal, request)
         .then((result) => {
           if (controller.signal.aborted) return;
           if (result?.output != null) {
@@ -74,8 +71,7 @@ function Report({
               text: subagentReportText(result.output, returned, callId),
               truncated: result.truncated,
             };
-            if (full) setDetail(report);
-            else setPreview(report);
+            setPreview(report);
             return;
           }
           // The originating call can settle just before its background return is published.
@@ -103,7 +99,6 @@ function Report({
     ready,
     outcome,
     hasCompletion,
-    full,
     needsRead,
     retry,
   ]);
@@ -116,8 +111,6 @@ function Report({
       : outcome === "cancelled"
         ? "Cancelled"
         : null;
-  const hasText = Boolean(preview?.text.trim());
-  const canExpand = preview !== null && hasText;
   const previewText = excerpt?.replace(/\s+/gu, " ").trim() ?? "";
   const truncated = preview !== null && (preview.truncated || excerpt !== preview.text);
   const summary =
@@ -129,58 +122,19 @@ function Report({
         ? `${previewText}${truncated ? "…" : ""}`
         : "No report";
   const label = outcomeText ? `${outcomeText}: ${summary}` : summary;
-  const shownDetail = detail ?? (preview?.truncated === false ? preview : null);
-
-  return (
-    <>
+  if (preview === null && error) {
+    return (
       <button
-        ref={toggle}
         type="button"
         class="subagent-preview subagent-preview-toggle"
-        aria-expanded={canExpand ? expanded : undefined}
-        aria-disabled={!canExpand && !(preview === null && error) ? "true" : undefined}
-        tabIndex={!canExpand && !(preview === null && error) ? -1 : undefined}
         onClick={() => {
-          if (preview === null && error) {
-            setError(false);
-            setRetry((value) => value + 1);
-          } else if (canExpand) {
-            setError(false);
-            if (expanded) setDetail(null);
-            setExpanded((value) => !value);
-          }
+          setError(false);
+          setRetry((value) => value + 1);
         }}
       >
         {label}
       </button>
-      {expanded && (
-        <div class="subagent-report">
-          {shownDetail !== null ? (
-            <pre class="subagent-report-text" data-subagent-full="" tabIndex={0}>
-              {outcomeText !== null && `${outcomeText}: `}
-              {shownDetail.text}
-            </pre>
-          ) : error ? (
-            <span class="subagent-report-status" role="status">
-              Could not load full report.{" "}
-              <button
-                type="button"
-                class="subagent-report-action"
-                onClick={() => {
-                  toggle.current?.focus();
-                  setRetry((value) => value + 1);
-                }}
-              >
-                Retry
-              </button>
-            </span>
-          ) : (
-            <span class="subagent-report-status" role="status">
-              Loading full report…
-            </span>
-          )}
-        </div>
-      )}
-    </>
-  );
+    );
+  }
+  return <div class="subagent-preview">{label}</div>;
 }

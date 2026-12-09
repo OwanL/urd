@@ -227,7 +227,7 @@ void test("presents ask_user, agent coordination tools and empty generic args cl
   }
   const sub = build("subagent", json({ bucket: "medium", task: "Audit" }), "Done", "completed");
   assert.equal(sub.kind, "agent");
-  if (sub.kind === "agent") assert.equal(sub.tag, "medium");
+  if (sub.kind === "agent") assert.equal(sub.tag, null);
   const empty = build("list_agents", "{}", "[]", "completed");
   assert.equal(empty.kind, "generic");
   if (empty.kind === "generic") assert.equal(empty.rows, null);

@@ -66,11 +66,25 @@
   gap: 8px;
 }
 
+.subagent-inspection-anchor {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  border-radius: var(--radius-4);
+}
+
 .subagent-call-icon {
   display: grid;
   flex: 0 0 26px;
   height: 26px;
   margin-right: -2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: transparent;
+  cursor: pointer;
   place-items: center;
   color: var(--text-secondary);
 }
@@ -134,6 +148,7 @@ button.subagent-title:hover,
   text-underline-offset: 3px;
 }
 
+.subagent-call-icon:focus-visible,
 .subagent-title:focus-visible,
 .subagent-preview-toggle:focus-visible,
 .subagent-metric-control:focus-visible,
@@ -193,8 +208,7 @@ button.subagent-title:hover,
   color: var(--text-primary);
 }
 
-.subagent-context[data-high-context="true"],
-.subagent-surface[data-subagent-state="waiting"] :is(.subagent-call-icon, .subagent-preview) {
+.subagent-context[data-high-context="true"] {
   color: var(--warning);
 }
 
@@ -244,6 +258,15 @@ button.subagent-title:hover,
     gap: 6px;
   }
 
+  .subagent-inspection-anchor {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    min-width: 0;
+    gap: 8px;
+    border-radius: var(--radius-4);
+  }
+
   .subagent-call-icon {
     margin-right: 0;
   }
@@ -262,6 +285,15 @@ button.subagent-title:hover,
 
   .subagent-line {
     column-gap: 4px;
+  }
+
+  .subagent-inspection-anchor {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    min-width: 0;
+    gap: 8px;
+    border-radius: var(--radius-4);
   }
 
   .subagent-call-icon {
@@ -334,38 +366,4 @@ button.subagent-title:hover,
 .subagent-cost-popover p {
   margin: 4px 0 0;
   color: var(--text-secondary);
-}
-
-.subagent-report {
-  margin: 4px 0 0 32px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.subagent-report-text {
-  margin: 0;
-  max-height: 18rem;
-  overflow: auto;
-  scrollbar-width: thin;
-  font: inherit;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.subagent-report-text:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: -1px;
-}
-
-.subagent-report-action {
-  min-height: 24px;
-  padding: 0 3px;
-  border: 0;
-  border-radius: var(--radius-4);
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
 }

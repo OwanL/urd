@@ -19,12 +19,14 @@ internal sealed class SessionToolExecution {
   private readonly ToolCatalog catalog;
   private readonly SessionWorkingTimer? timing;
   private readonly ActiveToolCalls activeCalls;
+  private readonly SubagentActivity? subagentActivity;
   private int runningBackgroundTools;
 
   internal SessionToolExecution(SessionBase session, SessionExecutionRecorder recorder,
       IReadOnlyList<AgentTool> tools, PendingToolCalls pendingToolCalls, bool supportsImages,
-      ToolCatalog catalog, SessionWorkingTimer? timing, CancellationToken stopToken) {
+      ToolCatalog catalog, SessionWorkingTimer? timing, CancellationToken stopToken, SubagentActivity? subagentActivity = null) {
     this.session = session;
+    this.subagentActivity = subagentActivity;
     this.recorder = recorder;
     this.tools = tools;
     this.pendingToolCalls = pendingToolCalls;
@@ -45,6 +47,7 @@ internal sealed class SessionToolExecution {
 
   internal IReadOnlyList<ActiveToolCall> ReadActiveCalls() => activeCalls.Read(int.MaxValue, out _);
   internal IReadOnlyList<ActiveToolCall> ReadActiveCalls(int limit, out int additionalCount) => activeCalls.Read(limit, out additionalCount);
+  internal string? ReadInvokingName() => activeCalls.ReadInvokingName();
   internal bool HasActiveCall(Guid requestId, string callId) => activeCalls.Contains(requestId, callId);
   internal bool RequestCancelCall(Guid requestId, string callId) => activeCalls.RequestCancel(requestId, callId);
 
@@ -246,7 +249,13 @@ internal sealed class SessionToolExecution {
         pendingToolCalls.MarkInvocationStarted(call.RequestId, call.CallId, activity.Token);
       else
         timing?.StartForeground(call.RequestId, call.CallId, ReadToolKind(call.Name));
-      result = await run(activity, reportProgress);
+      activity.SetInvoking(true);
+      subagentActivity?.ObserveTool(call.Name);
+      try {
+        result = await run(activity, reportProgress);
+      } finally {
+        activity.SetInvoking(false);
+      }
     } catch (Exception invocationFailure) {
       try {
         await activity.JoinCancellationAsync();

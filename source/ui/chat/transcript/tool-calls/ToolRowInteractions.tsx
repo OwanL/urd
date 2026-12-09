@@ -64,6 +64,8 @@ export function ToolRowInteractionsProvider({
   const dismissedHover = useRef<HTMLElement | null>(null);
   const popoverAnchor = useRef<HTMLElement | null>(null);
   popoverAnchor.current = active?.anchor ?? null;
+  const focusAnchor = useRef<HTMLElement | null>(null);
+  focusAnchor.current = active?.focusAnchor ?? active?.anchor ?? null;
 
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -306,6 +308,7 @@ export function ToolRowInteractionsProvider({
         <Popover
           key={active.id}
           anchor={popoverAnchor}
+          focusAnchor={focusAnchor}
           class="tool-inspection-popover"
           label="Tool call details"
           placement="below"

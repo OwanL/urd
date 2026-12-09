@@ -204,3 +204,31 @@ void test("accepts Windows search line endings and signed shell exit codes", () 
   assert.equal(command.kind, "command");
   if (command.kind === "command") assert.equal(command.badge, "Command exited with code -1.");
 });
+
+void test("presents ask_user, agent coordination tools and empty generic args cleanly", () => {
+  const ask = build(
+    "ask_user",
+    json({ question: "Ship?", context: "Ready", choices: ["Yes", "No"] }),
+    "Yes",
+    "completed",
+  );
+  assert.equal(ask.kind, "ask_user");
+  if (ask.kind === "ask_user") assert.deepEqual(ask.choices, ["Yes", "No"]);
+  const askAgent = build(
+    "ask_agent",
+    json({ recipient: "Reviewer", prompt: "Check", wake: false }),
+    "Looks good",
+    "completed",
+  );
+  assert.equal(askAgent.kind, "agent");
+  if (askAgent.kind === "agent") {
+    assert.equal(askAgent.heading, "To Reviewer");
+    assert.equal(askAgent.tag, "no wake");
+  }
+  const sub = build("subagent", json({ bucket: "medium", task: "Audit" }), "Done", "completed");
+  assert.equal(sub.kind, "agent");
+  if (sub.kind === "agent") assert.equal(sub.tag, "medium");
+  const empty = build("list_agents", "{}", "[]", "completed");
+  assert.equal(empty.kind, "generic");
+  if (empty.kind === "generic") assert.equal(empty.rows, null);
+});

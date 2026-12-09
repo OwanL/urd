@@ -33,6 +33,13 @@ export type ToolInspectionPresentation = Common &
       }
     | { kind: "web_read"; url: string; title: string; finalUrl: string; excerpt: string }
     | { kind: "browser"; action: string; args: Row[] }
+    | { kind: "ask_user"; question: string; context: string | null; choices: string[] }
+    | {
+        kind: "agent";
+        heading: string | null;
+        tag: string | null;
+        prompt: string | null;
+      }
   );
 
 // Reject large structured payloads before JSON parsing or quadratic diff work.
@@ -176,12 +183,15 @@ export function buildToolInspectionPresentation(
     outputPlaceholder: placeholder(status),
     danger: status === "failed",
   };
-  const generic = (): ToolInspectionPresentation => ({
-    ...common,
-    kind: "generic",
-    rows: data ? rows(data) : null,
-    rawInput: data ? null : input,
-  });
+  const generic = (): ToolInspectionPresentation => {
+    const entries = data ? rows(data) : null;
+    return {
+      ...common,
+      kind: "generic",
+      rows: entries && entries.length > 0 ? entries : null,
+      rawInput: data ? null : input,
+    };
+  };
   if (!data || !name) return generic();
   const path =
     typeof data.path === "string"
@@ -347,5 +357,46 @@ export function buildToolInspectionPresentation(
   }
   if (name === "browser" && typeof data.action === "string")
     return { ...common, kind: "browser", action: data.action, args: rows(data, ["action"]) };
+  if (name === "ask_user" && typeof data.question === "string") {
+    const choices = Array.isArray(data.choices)
+      ? data.choices
+          .filter((choice): choice is string => typeof choice === "string" && choice.length > 0)
+          .slice(0, 6)
+      : [];
+    return {
+      ...common,
+      kind: "ask_user",
+      question: data.question,
+      context: typeof data.context === "string" && data.context.trim() ? data.context : null,
+      choices,
+    };
+  }
+  if (name === "ask_agent" && typeof data.prompt === "string") {
+    return {
+      ...common,
+      kind: "agent",
+      heading: typeof data.recipient === "string" && data.recipient ? `To ${data.recipient}` : null,
+      tag: data.wake === false ? "no wake" : null,
+      prompt: data.prompt,
+    };
+  }
+  if (name === "answer_agent" && typeof data.answer === "string") {
+    return {
+      ...common,
+      kind: "agent",
+      heading: null,
+      tag: null,
+      prompt: data.answer,
+    };
+  }
+  if (name === "subagent" && typeof data.task === "string") {
+    return {
+      ...common,
+      kind: "agent",
+      heading: "Task",
+      tag: typeof data.bucket === "string" && data.bucket ? data.bucket : null,
+      prompt: data.task,
+    };
+  }
   return generic();
 }

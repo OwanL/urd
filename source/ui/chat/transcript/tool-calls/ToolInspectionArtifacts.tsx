@@ -10,10 +10,21 @@ interface Props {
 export function ToolInspectionArtifacts({ presentation: p, outputRow, outputRoot }: Props) {
   const exactEditCounts =
     p.kind === "edit" && p.changes.every((c) => c.added !== null && c.removed !== null);
+  const proseOutput = p.kind === "ask_user" || p.kind === "agent";
+  const outputEmpty = p.output === "";
+  const outputMuted = p.output === null || outputEmpty;
+  const outputText = outputEmpty ? "(no output)" : (p.output ?? p.outputPlaceholder);
+  const outputClass = [
+    p.danger ? "is-danger" : "",
+    proseOutput ? "is-prose" : "",
+    outputMuted && !p.danger ? "is-muted" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const output = (
     <div class="tool-inspection-output" ref={outputRow} data-live-height-output>
-      <pre ref={outputRoot} class={p.danger ? "is-danger" : ""}>
-        {p.output ?? p.outputPlaceholder}
+      <pre ref={outputRoot} class={outputClass}>
+        {outputText}
       </pre>
     </div>
   );
@@ -131,9 +142,44 @@ export function ToolInspectionArtifacts({ presentation: p, outputRow, outputRoot
           {output}
         </>
       )}
+      {p.kind === "ask_user" && (
+        <>
+          <div class="tool-artifact-question">{p.question}</div>
+          {p.context && <p class="tool-artifact-context">{p.context}</p>}
+          {p.choices.length > 0 && (
+            <div class="tool-artifact-choices">
+              {p.choices.map((choice, i) => (
+                <span
+                  class={
+                    p.output !== null && p.output.trim() === choice.trim()
+                      ? "tool-artifact-choice is-selected"
+                      : "tool-artifact-choice"
+                  }
+                  key={i}
+                >
+                  {choice}
+                </span>
+              ))}
+            </div>
+          )}
+          {output}
+        </>
+      )}
+      {p.kind === "agent" && (
+        <>
+          {(p.heading || p.tag) && (
+            <div class="tool-artifact-label">
+              <span>{p.heading ?? ""}</span>
+              {p.tag && <span class="tool-artifact-tag">{p.tag}</span>}
+            </div>
+          )}
+          {p.prompt && <div class="tool-artifact-prompt">{p.prompt}</div>}
+          {output}
+        </>
+      )}
       {p.kind === "generic" && (
         <>
-          {p.rows && (
+          {p.rows && p.rows.length > 0 && (
             <div class="tool-artifact-kv">
               {p.rows.map(({ key, value }, i) => (
                 <Fragment key={i}>

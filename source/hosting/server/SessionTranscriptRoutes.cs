@@ -46,6 +46,7 @@ internal static class SessionTranscriptRoutes {
 
   private static Task<IResult> ReadToolCallTranscriptAsync(HttpContext http, SessionManager sessions,
       Guid sessionId, Guid requestId, string callId, ToolCallTranscriptQuery query) {
+    callId = SubagentRoutes.DecodeCallId(http, callId);
     if (requestId == Guid.Empty || string.IsNullOrWhiteSpace(callId)
         || query.ExpectedHistoryRevision < 0 || query.Returned is null || query.Full is null)
       return Task.FromResult<IResult>(Results.BadRequest());

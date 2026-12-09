@@ -3,23 +3,23 @@ using Urd.Core.MarkdownRendering;
 
 namespace Urd.Core.TranscriptProjection;
 
-internal readonly record struct TranscriptMarkdownIdentity(Guid EntryId, Guid MessageId, long EntryOrder);
+public readonly record struct TranscriptMarkdownIdentity(Guid EntryId, Guid MessageId, long EntryOrder);
 
-internal enum TranscriptMarkdownBlockKind { Markdown = 0, Value = 1 }
+public enum TranscriptMarkdownBlockKind { Markdown = 0, Value = 1 }
 
 [Flags]
-internal enum TranscriptMarkdownContextState {
+public enum TranscriptMarkdownContextState {
   None = 0, Ordered = 1, Loose = 2, Header = 4, ContinuesBefore = 8, ContinuesAfter = 16
 }
 
-internal readonly record struct TranscriptMarkdownGeometry(int TextUtf8Bytes, int LineBreaks);
+public readonly record struct TranscriptMarkdownGeometry(int TextUtf8Bytes, int LineBreaks);
 
 // Array order supplies local context IDs, starting at one. Zero means no
 // parent. SourceStart identifies the original construct across its slices.
 // Detail is heading level, ordered-list start, table column count, or cell alignment.
 // Tables use equal-width tracks keyed by the table origin and column count;
 // a partial row places its cells on those same tracks by Position.
-internal readonly record struct TranscriptMarkdownContext(
+public readonly record struct TranscriptMarkdownContext(
     MarkdownElementKind Kind, int SourceStart,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Parent,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int TextStart,
@@ -27,20 +27,20 @@ internal readonly record struct TranscriptMarkdownContext(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Detail,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] TranscriptMarkdownContextState Flags);
 
-internal readonly record struct TranscriptMarkdownText(
+public readonly record struct TranscriptMarkdownText(
     int Context, MarkdownTextKind Kind, string Text, MarkdownSourceRange Source,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] MarkdownSourceMapping Mapping,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Part,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Continued);
 
 // Values are self-contained; optional legacy fields remain for wire compatibility.
-internal readonly record struct TranscriptMarkdownValue(
+public readonly record struct TranscriptMarkdownValue(
     int Context, MarkdownValueKind Kind, string Text, MarkdownSourceRange Source,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Key = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Part = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Continued = false);
 
-internal sealed record TranscriptMarkdownBlock(
+public sealed record TranscriptMarkdownBlock(
     string Id, int RepresentationVersion, TranscriptMarkdownIdentity Identity, int Order,
     TranscriptMarkdownBlockKind Kind, MarkdownSourceRange Source, string ContentStamp,
     TranscriptMarkdownGeometry Geometry, IReadOnlyList<TranscriptMarkdownContext> Contexts,

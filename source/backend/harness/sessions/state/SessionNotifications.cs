@@ -55,6 +55,14 @@ internal sealed class SessionNotifications(Guid sessionId) {
     return subscription;
   }
 
+  internal void PublishRowFactsDirty() {
+    var change = new SessionChange(sessionId, Volatile.Read(ref version), RowFactsDirty: true);
+    foreach (SessionObserver observer in observers.Values) {
+      if (observer.Watched)
+        observer.Notify(change);
+    }
+  }
+
   internal void PublishToolProgress(ToolProgressUpdate progress) {
     SessionChange? change = null;
     foreach (SessionObserver observer in observers.Values) {

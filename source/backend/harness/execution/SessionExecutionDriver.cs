@@ -165,6 +165,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   // Caller holds the session lock. Shutdown can retry a failed fence write before joining.
   internal ExecutionIdentity? FenceFaultedInterrupt() {
     ExecutionIdentity? primary = session.WriteToStore(() => store.Executions.FenceFaultedInterrupt(Identity));
+    session.PublishRowFactsDirty();
     session.RefreshPauses();
     return primary;
   }

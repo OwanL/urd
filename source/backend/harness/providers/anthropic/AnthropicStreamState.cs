@@ -88,7 +88,7 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
         throw Invalid("Anthropic call to an undeclared or disabled tool");
       if (!callIds.Add(active.Id!)) throw Invalid("duplicate Anthropic tool call ID");
       if (singleCall && callIds.Count != 1) throw Invalid("multiple Anthropic tool calls are disabled");
-      drafts?.Append(blocks.Count, active.Id, active.Name, default);
+      drafts?.Append(blocks.Count, active.Id, active.Name, active.InitialToolArguments());
     }
     AIContent? display = active.InitialDisplay();
     UsefulProgress = display is not null || active.Type is "tool_use" or "redacted_thinking";

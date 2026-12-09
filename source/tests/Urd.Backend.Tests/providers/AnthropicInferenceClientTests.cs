@@ -5,7 +5,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Execution;
 using Urd.Core.Providers;
+using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.Usage;
 using Xunit;
@@ -29,6 +31,25 @@ public sealed class AnthropicInferenceClientTests {
       Event("content_block_delta", """{"index":0,"delta":{"type":"signature_delta","signature":"signed-for-original-scope"}}""") + BlockStop(0) +
       Event("content_block_start", """{"index":1,"content_block":{"type":"redacted_thinking","data":"opaque-reasoning"}}""") + BlockStop(1);
   private static readonly string messageStop = Event("message_stop", "{}");
+
+  [Fact]
+  public async Task NonEmptyInitialToolInputAppearsInTheProvisionalDraftPreview() {
+    using var handler = new FakeHandler(Replies(
+        new FixtureStream(messageStart + InitialToolBlock() + End("tool_use"))));
+    using var transport = new HttpClient(handler);
+    var client = new AnthropicInferenceClient(transport);
+    var previews = new List<ToolDraftUpdate>();
+    using var drafts = new ToolDraftBuffer(Guid.NewGuid(), Guid.NewGuid(), new Lock(),
+        (draft, readLatest) => previews.Add(readLatest?.Invoke() ?? draft));
+    ChatOptions options = Options();
+    options.Tools!.Insert(0, AIFunctionFactory.Create(() => "pong", "ping"));
+    options.AdditionalProperties = new() { [ToolDraftBuffer.PropertyName] = drafts };
+
+    await CollectAsync(client, State(), History(), options);
+
+    Assert.Contains(previews, preview => preview.State == "drafting" && preview.Head.Contains("initial", StringComparison.Ordinal));
+    Assert.Contains("initial", Assert.Single(previews, preview => preview.State == "drafted").Head, StringComparison.Ordinal);
+  }
 
   [Fact]
   public async Task ToolRoundTripReplaysNativeThinkingOnlyInItsOriginalScope() {
@@ -791,6 +812,9 @@ public sealed class AnthropicInferenceClientTests {
   private static string ToolBlock(int index) => Event("content_block_start", JsonSerializer.Serialize(new {
     index, content_block = new { type = "tool_use", id = "toolu_lookup", name = "lookup", input = new { } }
   })) + ToolDelta(index, "{\"key\":") + ToolDelta(index, "\"key\"}") + BlockStop(index);
+
+  private static string InitialToolBlock() => Event("content_block_start", """{"index":0,"content_block":{"type":"tool_use","id":"toolu_lookup","name":"lookup","input":{"key":"initial"}}}""")
+      + BlockStop(0);
 
   private static string ToolDelta(int index, string fragment) => Event("content_block_delta", JsonSerializer.Serialize(new {
     index, delta = new { type = "input_json_delta", partial_json = fragment }

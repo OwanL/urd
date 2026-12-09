@@ -10,6 +10,6 @@ public sealed record ToolCallTranscript(string Input, string? Output, bool Input
   public bool Truncated => InputTruncated || OutputTruncated;
 
   // Presentation only; Output always keeps the model-facing text, including any transport header.
-  [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-  internal IReadOnlyList<TranscriptMarkdownBlock>? OutputMarkdown { get; init; }
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public IReadOnlyList<TranscriptMarkdownBlock>? OutputMarkdown { get; init; }
 }

@@ -224,7 +224,9 @@ internal sealed partial class SessionStorage(Database database, Action<Guid> chi
         long? elapsed = run.Finished && (!run.Incomplete || run.Elapsed > 0) ? run.Elapsed : null;
         var call = new SubagentCall(child.Id, child.ParentId, child.Title, live && child.TitlePending, live,
             selection?.ModelId, startedAt, elapsed, run.Incomplete, ReadSubagentCost(transaction, child.Id),
-            bucket ?? ReadRetainedSubagentBucket(transaction, parentId, requestId, callId), usage, selection?.ContextWindow);
+            bucket ?? ReadRetainedSubagentBucket(transaction, parentId, requestId, callId), usage, selection?.ContextWindow) {
+          PriorElapsedMilliseconds = live && !run.Finished ? run.Elapsed : null
+        };
         return new(call, !run.Finished && !run.Stopping ? run.Id : null, run.Revision);
       });
 

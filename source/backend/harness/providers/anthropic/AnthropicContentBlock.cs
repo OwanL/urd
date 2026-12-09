@@ -49,6 +49,9 @@ internal sealed class AnthropicContentBlock {
   internal string? Id { get; }
   internal string? Name { get; }
 
+  internal byte[] InitialToolArguments() => Type == "tool_use" && initialInput.EnumerateObject().Any()
+      ? Encoding.UTF8.GetBytes(initialInput.GetRawText()) : [];
+
   internal AIContent? InitialDisplay() => Type switch {
     "text" when content.Length != 0 => new TextContent(content.ToString()),
     "thinking" when content.Length != 0 => new TextReasoningContent(content.ToString()),

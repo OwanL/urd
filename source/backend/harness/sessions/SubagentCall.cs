@@ -11,13 +11,15 @@ public sealed record SubagentCall(Guid Id, Guid ParentId, string Title, bool Tit
     string? ModelId, DateTimeOffset? StartedAt, long? ElapsedMilliseconds, bool DurationIncomplete, SubagentCost Cost,
     ModelBucket? Bucket = null, SessionContextUsage? ContextUsage = null, int? ContextWindow = null,
     bool WaitingForBackgroundTools = false, BackgroundToolActivity? BackgroundTools = null,
-    SubagentActivityValue? Activity = null);
+    SubagentActivityValue? Activity = null) {
+  public long? PriorElapsedMilliseconds { get; init; }
+}
 
 public sealed record SubagentActivityValue(string Kind, string Text, string? ToolName = null, ToolCallLabel? ToolLabel = null) {
   internal Lazy<TranscriptMarkdownBlock?>? MarkdownPreview { get; init; }
 
-  [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-  internal TranscriptMarkdownBlock? Markdown => MarkdownPreview?.Value;
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public TranscriptMarkdownBlock? Markdown => MarkdownPreview?.Value;
 }
 
 internal sealed record StoredSubagentCall(SubagentCall Call, Guid? ActiveExecutionId, long HistoryRevision);

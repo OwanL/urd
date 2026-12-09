@@ -137,6 +137,7 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
       drafts.Promote(reservedId);
     imageImports.CloseResponse();
     session.PublishChange();
+    session.PublishRowFactsDirty();
     return true;
   }
 
@@ -157,6 +158,8 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   internal Task<bool> CompleteRequestAsync(LlmRequestResult outcome, ToolDraftBuffer? drafts = null) =>
     RecordChangeAsync(() => interrupted || store.LlmResponses.CompleteRequest(Identity, outcome),
       allowStopping: outcome.Outcome != ExecutionOutcome.Completed, afterSave: () => {
+        if (outcome.Outcome != ExecutionOutcome.Completed)
+          session.PublishRowFactsDirty();
         session.CurrentExecution!.RetireContextEstimate();
         drafts?.Retire();
         imageImports.CloseResponse();
@@ -176,10 +179,12 @@ internal sealed class SessionExecutionRecorder(SessionBase session, UrdStore sto
   internal Task JoinImageImportsAsync() => imageImports.JoinAsync();
 
   internal Task<bool> TryStartToolAsync(Guid requestId, string callId, bool runInBackground = false) =>
-    RecordChangeAsync(() => store.Tools.TryStart(Identity, requestId, callId, runInBackground));
+    RecordChangeAsync(() => store.Tools.TryStart(Identity, requestId, callId, runInBackground),
+        afterSave: session.PublishRowFactsDirty);
 
   internal Task<bool> CompleteToolAsync(Guid requestId, LlmToolResult result) =>
-    RecordChangeAsync(() => store.Tools.Complete(Identity, requestId, result), allowStopping: true);
+    RecordChangeAsync(() => store.Tools.Complete(Identity, requestId, result), allowStopping: true,
+        afterSave: session.PublishRowFactsDirty);
 
   internal void ReportToolProgress(Guid requestId, string callId, ToolOutput output) =>
       session.PublishToolProgress(new(Identity.ExecutionId, requestId, callId, output.Text));

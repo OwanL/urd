@@ -378,6 +378,8 @@ public abstract partial class SessionBase {
   // Live tool output is transient and only useful to currently watched sessions.
   internal void PublishToolProgress(ToolProgressUpdate progress) => notifications.PublishToolProgress(progress);
 
+  internal void PublishRowFactsDirty() => notifications.PublishRowFactsDirty();
+
   internal Lock ToolDraftGate => notifications.ToolDraftGate;
   internal void PublishToolDraft(ToolDraftUpdate draft, Func<ToolDraftUpdate>? readLatest) =>
       notifications.PublishToolDraft(draft, readLatest);
@@ -421,6 +423,8 @@ public abstract partial class SessionBase {
       pauses = store.Pauses.ReadNotices(Id);
     TaskCompletionSource? inputStart = next is null ? null : StartExecutionAfterUnlock(next.ExecutionId, next.Selection);
     PublishChange();
+    if (saved.Outcome != ExecutionOutcome.Completed)
+      PublishRowFactsDirty();
     TaskCompletionSource? wakeStart = inputStart is null && saved.Outcome == ExecutionOutcome.Completed
         ? Questions.StartPendingQuestionRun() : null;
     // Stop cancels the current execution, not an independently accepted queued compaction.

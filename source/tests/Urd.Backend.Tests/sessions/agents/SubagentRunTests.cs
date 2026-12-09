@@ -723,6 +723,7 @@ public sealed class SubagentRunTests {
       Assert.False(live.WaitingForBackgroundTools);
       Assert.NotNull(live.StartedAt);
       Assert.Null(live.ElapsedMilliseconds);
+      Assert.Equal(0L, live.PriorElapsedMilliseconds);
       Assert.False(live.DurationIncomplete);
       Assert.Collection(await fixture.Manager.ListLiveSubagentsAsync(parent.Id).WaitAsync(TestTimeout),
           item => {
@@ -1575,6 +1576,8 @@ public sealed class SubagentRunTests {
   public async Task RestartContinuesInterruptedChildAndDeliversOneReportOnlyOnPrimaryContinue() {
     var entered = Signal();
     var never = Signal();
+    var resumedEntered = Signal();
+    var resumedRelease = Signal();
     int childRequests = 0;
     var client = new ScriptedChatClient(Route);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
@@ -1603,6 +1606,15 @@ public sealed class SubagentRunTests {
       var continuation = new ContinuationSubmission(Guid.NewGuid(), saved.HistoryRevision, execution,
           TestLlmSelection.Default, ResumePaused: true);
       Assert.Equal(execution, Assert.IsType<ContinuationReceipt>(await resumed.ContinueAsync(continuation)).ExecutionId);
+      await resumedEntered.Task.WaitAsync(TestTimeout);
+      Guid requestId = Assert.Single(StoredTools.Read(fixture.Database), call => call.CallId == "restart-child").RequestId;
+      SubagentCall liveCall = Assert.IsType<SubagentCall>(await restarted.FindSubagentByCallAsync(parent.Id,
+          requestId, "restart-child").WaitAsync(TestTimeout));
+      Assert.True(liveCall.Live);
+      Assert.Null(liveCall.ElapsedMilliseconds);
+      Assert.True(liveCall.PriorElapsedMilliseconds is >= 0);
+      Assert.NotNull(liveCall.StartedAt);
+      resumedRelease.TrySetResult();
       Assert.Equal(ExecutionOutcome.Completed,
           (await resumed.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
       Assert.Equal(2, Volatile.Read(ref childRequests));
@@ -1612,7 +1624,16 @@ public sealed class SubagentRunTests {
           .SelectMany(message => message.Contents).OfType<FunctionResultContent>(), result => result.CallId == "restart-child");
       Assert.Contains(ChildReport, report.Result!.ToString(), StringComparison.Ordinal);
     } finally {
+      resumedRelease.TrySetResult();
       await restarted.ShutdownSessionsAsync().WaitAsync(TestTimeout);
+    }
+
+    async IAsyncEnumerable<ChatResponseUpdate> PausedReport(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token) {
+      yield return new() { Contents = [new TextContent(ChildReport)] };
+      resumedEntered.TrySetResult();
+      await resumedRelease.Task.WaitAsync(token);
+      yield return new() { FinishReason = ChatFinishReason.Stop };
     }
 
     IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
@@ -1622,7 +1643,7 @@ public sealed class SubagentRunTests {
         case "conversation":
           if (HasUserText(request, AssignmentTask))
             return Interlocked.Increment(ref childRequests) == 1 ? Paused(entered, never, token)
-                : TextUpdates([ChildReport], token);
+                : PausedReport(token);
           if (request.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
               .Any(result => result.CallId == "restart-child"))
             return TextUpdates(["done"], token);

@@ -111,8 +111,11 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
   private void OnLiveChange(Chat chat, SessionChange change) {
     if (change.ToolProgress is not null)
       return;
-    lock (gate)
+    lock (gate) {
+      if (change.RowFactsDirty)
+        chat.RowFactsDirty = true;
       Mark(chat);
+    }
   }
 
   // Callers hold the publisher gate. No notices are queued twice for a chat.
@@ -169,10 +172,10 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
       if (disposed || !chat.HasListeners)
         return null;
       var run = new Run(chat.Fence, chat.Invalidated, chat.Reconcile, chat.UsageDirty, chat.Heartbeat,
-          CancellationTokenSource.CreateLinkedTokenSource(stopping.Token));
+          chat.RowFactsDirty, CancellationTokenSource.CreateLinkedTokenSource(stopping.Token));
       chat.Running = true;
       chat.ActiveWork = run.Cancellation;
-      chat.Dirty = chat.Invalidated = chat.Reconcile = chat.UsageDirty = chat.Heartbeat = false;
+      chat.Dirty = chat.Invalidated = chat.Reconcile = chat.UsageDirty = chat.Heartbeat = chat.RowFactsDirty = false;
       return run;
     }
   }
@@ -255,6 +258,7 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
     lock (gate) {
       chat.Heartbeat |= run.Heartbeat;
       chat.UsageDirty |= run.UsageDirty;
+      chat.RowFactsDirty |= run.RowFactsDirty;
       Mark(chat, reconcile: run.Reconcile);
     }
   }
@@ -464,6 +468,7 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
     internal bool Reconcile { get; set; }
     internal bool UsageDirty { get; set; }
     internal bool Heartbeat { get; set; }
+    internal bool RowFactsDirty { get; set; }
   }
 
   internal sealed record Publication(TranscriptFrameCursor Cursor, TranscriptSyncSource Source,
@@ -472,7 +477,7 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
       HashSet<Guid> Children);
 
   private sealed record Run(long Fence, bool Invalidated, bool Reconcile, bool UsageDirty,
-      bool Heartbeat, CancellationTokenSource Cancellation) {
+      bool Heartbeat, bool RowFactsDirty, CancellationTokenSource Cancellation) {
     internal TailRead? SharedTail { get; set; }
   }
 }

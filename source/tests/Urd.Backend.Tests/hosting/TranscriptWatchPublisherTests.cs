@@ -63,6 +63,35 @@ public sealed class TranscriptWatchPublisherTests {
   }
 
   [Fact]
+  public async Task ToolRowFactsPushWithoutChangingTheTranscriptCursor() {
+    await using var host = new TranscriptWatchFixture(Timeout.InfiniteTimeSpan);
+    var session = await host.Sessions.CreatePrimaryAsync();
+    var run = TranscriptWorkFixture.Begin(host.Store, session.Id);
+    Guid requestId = TranscriptWorkFixture.StartRequest(host.Store, run);
+    const string callId = "fact-tool";
+    var call = new LlmToolCall(callId, "fake", JsonSerializer.SerializeToElement(new { path = "before" }));
+    Assert.True(host.Store.LlmResponses.Append(run, new(requestId, Guid.NewGuid(), 0, "working", true)));
+    Assert.True(host.Store.LlmResponses.CompleteRequest(run,
+        new(requestId, ExecutionOutcome.Completed, ToolCalls: [call])));
+
+    await host.Page.UpdateAsync(host.Sessions, [session.Id], [session.Id], host.Deadline.Token);
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session.Id, Guid.NewGuid(),
+        TranscriptWatchTarget.Tail, Command: 1);
+    Assert.Equal(204, await host.Page.SetTranscriptAsync(request, host.Deadline.Token));
+    JsonElement initial = await ReadFrameAsync(host.Page, "transcriptSnapshot", request.RequestId, host.Deadline.Token);
+    string watermark = initial.GetProperty("watermark").GetString()!;
+    string rowStamp = initial.GetProperty("rowStamp").GetString()!;
+
+    Assert.True(host.Store.Tools.TryStart(run, requestId, callId));
+    session.PublishRowFactsDirty();
+    JsonElement update = await ReadFrameAsync(host.Page, "transcriptDelta", request.RequestId, host.Deadline.Token);
+
+    Assert.Equal(initial.GetProperty("sequence").GetInt64(), update.GetProperty("baseSequence").GetInt64());
+    Assert.Equal(watermark, update.GetProperty("watermark").GetString());
+    Assert.NotEqual(rowStamp, update.GetProperty("rowStamp").GetString());
+  }
+
+  [Fact]
   public async Task FreshSnapshotTakesOnlyExactScopedReferencesFromAnAuthorizedWatch() {
     await using var host = new TranscriptWatchFixture();
     Guid session = (await host.Sessions.CreatePrimaryAsync()).Id;

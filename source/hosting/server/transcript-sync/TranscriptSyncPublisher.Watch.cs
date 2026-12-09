@@ -33,7 +33,7 @@ internal sealed partial class TranscriptSyncPublisher {
       CheckRetained(watch, source);
       if (watch.Blocked)
         return; // A terminal watch only keeps checking held boards for retractions.
-      bool readWindow = run.Reconcile || source != last?.Source || watch.ProjectionPending;
+      bool readWindow = run.Reconcile || run.RowFactsDirty || source != last?.Source || watch.ProjectionPending;
       TranscriptBlockWindow? viewport = null;
       long? readVersion = null;
       if (readWindow) {

@@ -62,6 +62,25 @@ public sealed class ToolCallDisplayRoutesTests {
       Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
   }
 
+  [Fact]
+  public async Task EncodedSlashInToolCallIdIsDecodedFromTheRawRouteSegment() {
+    using var database = new TemporaryDatabase();
+    const string callId = "slash/id";
+    SeedToolCall(database, out Guid sessionId, out _, out Guid requestId, out _,
+        out _, out _, out _, out _, seededCallId: callId);
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+
+    string endpoint = $"/api/sessions/{sessionId:D}/tool-calls/{requestId:D}/{Uri.EscapeDataString(callId)}"
+        + "?expectedHistoryRevision=0&returned=true&full=false";
+    using HttpResponseMessage found = await RequestAsync(server.Client, HttpMethod.Get, endpoint);
+    Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+
+    using HttpResponseMessage literalEscape = await RequestAsync(server.Client, HttpMethod.Get,
+        endpoint.Replace(Uri.EscapeDataString(callId), Uri.EscapeDataString("slash%2Fid"), StringComparison.Ordinal));
+    Assert.Equal(HttpStatusCode.NotFound, literalEscape.StatusCode);
+  }
+
   [Theory]
   [InlineData("subagent", false)]
   [InlineData("subagent", true)]
@@ -189,11 +208,11 @@ public sealed class ToolCallDisplayRoutesTests {
 
   private static void SeedToolCall(TemporaryDatabase database, out Guid sessionId, out Guid runId,
       out Guid requestId, out string callId, out Guid startEntryId, out Guid promptEntryId,
-      out Guid completionEntryId, out int outputLength, Guid? parentId = null) {
+      out Guid completionEntryId, out int outputLength, Guid? parentId = null, string? seededCallId = null) {
     sessionId = Guid.NewGuid();
     runId = Guid.NewGuid();
     requestId = Guid.NewGuid();
-    callId = "tool-call";
+    callId = seededCallId ?? "tool-call";
     startEntryId = Guid.NewGuid();
     promptEntryId = Guid.NewGuid();
     completionEntryId = Guid.NewGuid();

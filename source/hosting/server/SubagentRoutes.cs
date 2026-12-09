@@ -29,7 +29,7 @@ internal static class SubagentRoutes {
     return child is null ? Results.NotFound() : Results.Ok(child);
   }
 
-  private static string DecodeCallId(HttpContext http, string callId) {
+  internal static string DecodeCallId(HttpContext http, string callId) {
     // Routing leaves encoded slashes alone. Use the original segment to distinguish '/' from a literal '%2F'.
     if (!callId.Contains("%2F", StringComparison.OrdinalIgnoreCase)
         || http.Features.Get<IHttpRequestFeature>()?.RawTarget is not { } target)

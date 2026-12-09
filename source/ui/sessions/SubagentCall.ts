@@ -1,5 +1,6 @@
 import type { SubagentLink } from "../chat/subagents/SubagentNavigation.ts";
 import type { ModelBucket } from "../preferences/PreferencesClient.ts";
+import type { SessionContextUsage } from "./SessionSnapshot.ts";
 
 export interface LiveSubagent extends SubagentLink {
   readonly modelId: string | null;
@@ -17,6 +18,10 @@ export interface SubagentCall extends SubagentLink {
   readonly elapsedMilliseconds: number | null;
   readonly durationIncomplete: boolean;
   readonly cost: SubagentCost;
+  readonly bucket?: ModelBucket | null;
+  readonly contextUsage?: SessionContextUsage | null;
+  readonly contextWindow?: number | null;
+  readonly waitingForBackgroundTools?: boolean;
 }
 
 export interface SubagentCost {

@@ -1,10 +1,12 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import type { TranscriptToolFacts } from "../../../sessions/transcript/Messages.ts";
+import { SubagentReportRequests } from "./SubagentReportRequests.ts";
 import { subagentReportPreview, subagentReportText } from "./SubagentReportText.ts";
 
 const previewLimit = 240;
 const completionRetryDelays = [250, 750, 1_500, 3_000];
+const previewRequests = new SubagentReportRequests(3);
 
 interface ReportProps {
   client: SessionClient;
@@ -36,6 +38,7 @@ function Report({
   visible,
   hasCompletion,
 }: ReportProps) {
+  const toggle = useRef<HTMLButtonElement>(null);
   const [preview, setPreview] = useState<ReportText | null>(null);
   const [detail, setDetail] = useState<ReportText | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -55,14 +58,15 @@ function Report({
     setError(false);
 
     function read() {
-      void client
-        .readToolCallTranscript(
+      const request = () =>
+        client.readToolCallTranscript(
           sessionId,
           requestId,
           callId,
           { expectedHistoryRevision: historyRevision, returned, full },
           controller.signal,
-        )
+        );
+      void (full ? request() : previewRequests.run(controller.signal, request))
         .then((result) => {
           if (controller.signal.aborted) return;
           if (result?.output != null) {
@@ -105,7 +109,6 @@ function Report({
   ]);
 
   const excerpt = preview === null ? null : subagentReportPreview(preview.text, previewLimit);
-  const needsDetail = preview !== null && (preview.truncated || excerpt !== preview.text);
   const outcomeText = tool.interrupted
     ? "Interrupted"
     : outcome === "failed"
@@ -113,53 +116,71 @@ function Report({
       : outcome === "cancelled"
         ? "Cancelled"
         : null;
-  const shownDetail = expanded ? (detail ?? (preview?.truncated === false ? preview : null)) : null;
-  const text = shownDetail?.text ?? excerpt;
+  const hasText = Boolean(preview?.text.trim());
+  const canExpand = preview !== null && hasText;
+  const previewText = excerpt?.replace(/\s+/gu, " ").trim() ?? "";
+  const truncated = preview !== null && (preview.truncated || excerpt !== preview.text);
+  const summary =
+    preview === null
+      ? error
+        ? "Could not load report. Retry"
+        : "Loading report…"
+      : previewText
+        ? `${previewText}${truncated ? "…" : ""}`
+        : "No report";
+  const label = outcomeText ? `${outcomeText}: ${summary}` : summary;
+  const shownDetail = detail ?? (preview?.truncated === false ? preview : null);
 
   return (
-    <div class="subagent-report">
-      {text !== null && (
-        <pre
-          class="subagent-report-text"
-          data-subagent-full={shownDetail !== null ? "" : undefined}
-          tabIndex={shownDetail !== null ? 0 : undefined}
-        >
-          {outcomeText !== null && (text.length ? `${outcomeText}: ` : outcomeText)}
-          {text}
-          {shownDetail === null && needsDetail && "…"}
-        </pre>
-      )}
-      {needsDetail && (
-        <button
-          type="button"
-          class="subagent-report-action"
-          aria-expanded={expanded}
-          onClick={() => {
-            if (expanded) setDetail(null);
+    <>
+      <button
+        ref={toggle}
+        type="button"
+        class="subagent-preview subagent-preview-toggle"
+        aria-expanded={canExpand ? expanded : undefined}
+        aria-disabled={!canExpand && !(preview === null && error) ? "true" : undefined}
+        tabIndex={!canExpand && !(preview === null && error) ? -1 : undefined}
+        onClick={() => {
+          if (preview === null && error) {
             setError(false);
-            setExpanded(!expanded);
-          }}
-        >
-          {expanded ? "Show less" : "Show full report"}
-        </button>
+            setRetry((value) => value + 1);
+          } else if (canExpand) {
+            setError(false);
+            if (expanded) setDetail(null);
+            setExpanded((value) => !value);
+          }
+        }}
+      >
+        {label}
+      </button>
+      {expanded && (
+        <div class="subagent-report">
+          {shownDetail !== null ? (
+            <pre class="subagent-report-text" data-subagent-full="" tabIndex={0}>
+              {outcomeText !== null && `${outcomeText}: `}
+              {shownDetail.text}
+            </pre>
+          ) : error ? (
+            <span class="subagent-report-status" role="status">
+              Could not load full report.{" "}
+              <button
+                type="button"
+                class="subagent-report-action"
+                onClick={() => {
+                  toggle.current?.focus();
+                  setRetry((value) => value + 1);
+                }}
+              >
+                Retry
+              </button>
+            </span>
+          ) : (
+            <span class="subagent-report-status" role="status">
+              Loading full report…
+            </span>
+          )}
+        </div>
       )}
-      {!error && (preview === null || (expanded && shownDetail === null)) && (
-        <span class="subagent-report-status" role="status">
-          {expanded ? "Loading full report…" : "Loading report…"}
-        </span>
-      )}
-      {error && (
-        <span class="subagent-report-status" role="status">
-          Could not load report.{" "}
-          <button
-            type="button"
-            class="subagent-report-action"
-            onClick={() => setRetry((value) => value + 1)}
-          >
-            Retry
-          </button>
-        </span>
-      )}
-    </div>
+    </>
   );
 }

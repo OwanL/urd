@@ -1,13 +1,12 @@
-import { useContext, useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { HoverPopover } from "../../controls/HoverPopover.tsx";
-import type { SessionClient } from "../../sessions/SessionClient.ts";
-import { SubagentCostControl } from "./tool-calls/SubagentCostControl.tsx";
-import { useSubagentCall } from "./tool-calls/useSubagentCall.ts";
-import { SubagentReport } from "./tool-calls/SubagentReport.tsx";
-import { subscribeToToolRowClock } from "./tool-calls/ToolRowClock.ts";
 import { Icon } from "../../controls/Icon.tsx";
-import { toolCallIcons } from "../ToolCallIcons.ts";
+import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
+import type { SessionClient } from "../../sessions/SessionClient.ts";
+import type { SubagentCall } from "../../sessions/SubagentCall.ts";
 import type { TranscriptRow } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { toolCallIcons } from "../ToolCallIcons.ts";
+import { formatTokenCount } from "../TokenCountFormatting.ts";
 import { modelDisplayName } from "../prepass/PrepassPresentation.ts";
 import {
   shortSubagentModel,
@@ -15,9 +14,47 @@ import {
   subagentElapsed,
 } from "../subagents/SubagentMetrics.ts";
 import { SubagentNavigationContext } from "../subagents/SubagentNavigation.ts";
-import type { SubagentRowPresentation } from "./tool-calls/SubagentPresentation.ts";
 import { useViewport, type ViewportActivity } from "./ViewportActivity.ts";
+import { SubagentCostControl } from "./tool-calls/SubagentCostControl.tsx";
+import type { SubagentRowPresentation } from "./tool-calls/SubagentPresentation.ts";
+import { SubagentReport } from "./tool-calls/SubagentReport.tsx";
+import { subscribeToToolRowClock } from "./tool-calls/ToolRowClock.ts";
+import { toolRowStatus, type ToolRowStatus } from "./tool-calls/ToolRowPresentation.ts";
+import { useSubagentCall } from "./tool-calls/useSubagentCall.ts";
 import "./tool-calls/subagent-row.css";
+
+const statusText: Record<ToolRowStatus, string> = {
+  pending: "Queued",
+  running: "Working…",
+  completed: "Completed",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  interrupted: "Interrupted",
+  unknown: "Outcome unavailable",
+  "not-run": "Not run",
+};
+
+type SubagentState = ToolRowStatus | "naming" | "waiting";
+
+function useSubagentMotion(state: SubagentState, title: string, settled: boolean) {
+  const previous = useRef({ state, title, settled });
+  const [motion, setMotion] = useState({ reveal: false, flash: false });
+  useLayoutEffect(() => {
+    const old = previous.current;
+    previous.current = { state, title, settled };
+    if (prefersReducedMotion()) return;
+    const reveal = old.state === "naming" && title !== old.title;
+    const flash = !old.settled && settled;
+    if (!reveal && !flash) return;
+    setMotion({ reveal, flash });
+  }, [state, title, settled]);
+  useEffect(() => {
+    if (!motion.reveal && !motion.flash) return;
+    const timer = window.setTimeout(() => setMotion({ reveal: false, flash: false }), 420);
+    return () => window.clearTimeout(timer);
+  }, [motion]);
+  return motion;
+}
 
 export function SubagentRow({
   row,
@@ -50,14 +87,26 @@ export function SubagentRow({
   );
   const elapsed = tool ? subagentElapsed(details, tool, now) : null;
   const running = elapsed?.running ?? false;
-  const showReport = Boolean(
-    tool &&
-    (tool.isClosed || presentation.hasCompletion) &&
-    (!(child || details) ||
-      !navigate ||
-      tool.interrupted ||
-      (tool.outcome !== null && tool.outcome !== "completed")),
+  const outcome = tool ? toolRowStatus(tool, presentation.kind === "completion") : "unknown";
+  // For a started background tool, the origin's output is only a start acknowledgement.
+  // The child report, including failures, is published separately from the tool outcome.
+  const returned = presentation.kind === "completion" || Boolean(tool?.background && tool.started);
+  const settled = presentation.hasCompletion || tool?.isClosed === true;
+  const showReport =
+    settled &&
+    (presentation.hasCompletion ||
+      (outcome !== "not-run" && (tool?.outcome != null || (tool?.started && !returned))));
+  const knownTitle = details?.title?.trim() || child?.title?.trim();
+  const naming = Boolean(
+    !settled && (details?.titlePending || (!knownTitle && outcome === "running")),
   );
+  const waiting = !settled && details?.live === true && details.waitingForBackgroundTools === true;
+  const state = naming ? "naming" : waiting ? "waiting" : outcome;
+  const title = naming
+    ? "Starting subagent…"
+    : knownTitle || (presentation.kind === "completion" ? "Subagent result" : "Subagent call");
+  const motion = useSubagentMotion(state, title, settled);
+
   useEffect(() => {
     if (!root || !node.current) {
       setVisible(false);
@@ -77,100 +126,169 @@ export function SubagentRow({
   }, [visible, running]);
   if (!tool || !elapsed) return null;
 
-  const title =
-    details?.title?.trim() ||
-    child?.title?.trim() ||
-    (child
-      ? `Subagent ${child.sessionId}`
-      : presentation.kind === "completion"
-        ? "Subagent result"
-        : "Subagent call");
   const model = modelDisplayName(details?.modelId ?? child?.modelId, modelNames ?? null);
   const cost = child ? { usd: child.costUsd, partial: child.costPartial } : null;
   const costLabel = cost && (cost.usd !== null || cost.partial) ? subagentCostLabel(cost) : "—";
-  const titleContent = (
-    <>
-      <span class="subagent-call-icon" data-tool-icon={toolCallIcons.subagent.name}>
-        <Icon name={toolCallIcons.subagent.name} />
-      </span>
-      <span data-streaming-field="title">{title}</span>
-    </>
+  const childId = details?.id ?? child?.sessionId;
+  const titleText = (
+    <span class="subagent-title-text" data-streaming-field="title">
+      {title}
+    </span>
   );
+  const preview =
+    state === "waiting"
+      ? "Waiting for background tools"
+      : statusText[state === "naming" ? "running" : state];
 
   return (
     <div ref={node} class="subagent-row" data-subagent-row="" data-tool-call-id={tool.callId}>
       {presentation.heading !== null && <h3 class="subagent-heading">{presentation.heading}</h3>}
-      <div class="subagent-line">
-        {(child || details) && navigate ? (
-          <button
-            type="button"
-            class="subagent-title"
-            title={title}
-            onClick={() =>
-              navigate({ id: details?.id ?? child!.sessionId, parentId: sessionId, title })
-            }
-          >
-            {titleContent}
-            <Icon name="chevron" />
-          </button>
-        ) : (
-          <span class="subagent-title" title={title}>
-            {titleContent}
+      <div
+        class="subagent-surface"
+        data-subagent-state={state}
+        data-tone={details?.bucket ?? undefined}
+        data-title-arrived={motion.reveal || undefined}
+        data-subagent-flash={motion.flash || undefined}
+      >
+        <div class="subagent-line">
+          <span class="subagent-call-icon" data-tool-icon={toolCallIcons.subagent.name}>
+            <Icon name={toolCallIcons.subagent.name} />
           </span>
-        )}
-        <span class="subagent-model" title={model ?? "Model unavailable"}>
-          <span class="subagent-model-full">{model ?? "—"}</span>
-          <span class="subagent-model-short">
-            {model === null ? "—" : shortSubagentModel(model)}
-          </span>
-        </span>
-        <span class="subagent-elapsed" title={elapsed.description}>
-          {showReport ? (
-            <HoverPopover
-              label={`${elapsed.description}. Open subagent report`}
-              surfaceLabel="Subagent report"
-              class="subagent-metric-control"
-              surfaceClass="subagent-report-popover"
-              enabled={visible}
-              content={
-                <SubagentReport
-                  client={client}
-                  sessionId={sessionId}
-                  historyRevision={row.entry.entry.historyRevision}
-                  tool={tool}
-                  returned={presentation.kind === "completion" || (tool.background && tool.started)}
-                  visible={visible}
-                  hasCompletion={presentation.hasCompletion}
-                />
+          {childId && navigate ? (
+            <button
+              type="button"
+              class="subagent-title"
+              title={title}
+              onClick={() =>
+                navigate({ id: childId, parentId: sessionId, title: knownTitle || title })
               }
             >
-              <Icon name="return" />
-              <span class="subagent-elapsed-value">{elapsed.text}</span>
-            </HoverPopover>
+              {titleText}
+              <Icon name="chevron" />
+            </button>
           ) : (
-            <span title={elapsed.description}>
-              {elapsed.running && <span class="subagent-running" aria-hidden="true" />}
-              <span class="subagent-elapsed-value">{elapsed.text}</span>
+            <span class="subagent-title" title={title}>
+              {titleText}
             </span>
           )}
-        </span>
-        {details ? (
-          <SubagentCostControl cost={details.cost} visible={visible} />
-        ) : (
-          <span
-            class={`subagent-cost${costLabel === "—" ? " subagent-cost-missing" : ""}`}
-            title={
-              cost?.partial
-                ? "Subagent cost incomplete"
-                : costLabel === "—"
-                  ? "Cost not available"
-                  : "Subagent cost"
-            }
-          >
-            {costLabel}
+          {model !== null && (
+            <span class="subagent-model" title={model}>
+              {shortSubagentModel(model)}
+            </span>
+          )}
+          {details && <SubagentContext details={details} model={model} visible={visible} />}
+          {details ? (
+            <SubagentCostControl cost={details.cost} visible={visible} />
+          ) : (
+            <span
+              class={`subagent-cost${costLabel === "—" ? " subagent-cost-missing" : ""}`}
+              title={
+                cost?.partial
+                  ? "Subagent cost incomplete"
+                  : costLabel === "—"
+                    ? "Cost not available"
+                    : "Subagent cost"
+              }
+            >
+              {costLabel}
+            </span>
+          )}
+          <span class="subagent-elapsed">
+            {tool.background && (
+              <span
+                class="tool-row-background"
+                role="img"
+                aria-label="Background call"
+                title="Background call"
+              >
+                <Icon name="background" />
+              </span>
+            )}
+            <span class="subagent-elapsed-value" title={elapsed.description}>
+              {elapsed.text}
+            </span>
           </span>
+        </div>
+        {showReport ? (
+          <SubagentReport
+            client={client}
+            sessionId={sessionId}
+            historyRevision={row.entry.entry.historyRevision}
+            tool={tool}
+            returned={returned}
+            visible={visible}
+            hasCompletion={presentation.hasCompletion}
+          />
+        ) : (
+          <div class="subagent-preview">{preview}</div>
         )}
       </div>
     </div>
+  );
+}
+
+function SubagentContext({
+  details,
+  model,
+  visible,
+}: {
+  details: SubagentCall;
+  model: string | null;
+  visible: boolean;
+}) {
+  const usage = details.contextUsage;
+  const capacity = details.contextWindow;
+  if (usage == null && capacity == null) return null;
+  const estimated = usage?.source === "estimated";
+  const source = estimated
+    ? "Estimated"
+    : usage?.source === "lastMeasured"
+      ? "Last measured"
+      : "Measured";
+  const value = `${estimated ? "~" : ""}${formatTokenCount(usage?.usedTokens)}/${formatTokenCount(capacity)}`;
+  return (
+    <span
+      class="subagent-context"
+      data-high-context={
+        (usage != null &&
+          capacity != null &&
+          capacity > 0 &&
+          usage.usedTokens / capacity >= 0.75) ||
+        undefined
+      }
+    >
+      <HoverPopover
+        label={`Context window: ${value}${estimated ? ", estimated" : ""}`}
+        surfaceLabel="Subagent context window"
+        class="subagent-metric-control"
+        surfaceClass="detail-card detail-card-text subagent-cost-popover"
+        enabled={visible}
+        content={
+          <>
+            <h2 class="detail-card-title">Context window</h2>
+            <dl class="detail-card-fields">
+              {model && (
+                <div class="detail-card-field">
+                  <dt>Model</dt>
+                  <dd>{model}</dd>
+                </div>
+              )}
+              <div class="detail-card-field">
+                <dt>Tokens</dt>
+                <dd>{value}</dd>
+              </div>
+              {usage && (
+                <div class="detail-card-field">
+                  <dt>Usage</dt>
+                  <dd>{source}</dd>
+                </div>
+              )}
+            </dl>
+          </>
+        }
+      >
+        <span class="subagent-context-amount">{value}</span>
+      </HoverPopover>
+    </span>
   );
 }

@@ -13,7 +13,13 @@ public sealed partial class SessionManager {
             id => registry.FindChild(id)!.Bucket);
       }, cancellation);
 
-  public Task<SubagentCall?> FindSubagentByCallAsync(Guid parentId, Guid requestId, string callId,
-      CancellationToken cancellation = default) => registry.RunOpenAsync(() =>
-        store.Sessions.ReadSubagentCall(parentId, requestId, callId, id => registry.FindChild(id) is not null), cancellation);
+  public async Task<SubagentCall?> FindSubagentByCallAsync(Guid parentId, Guid requestId, string callId,
+      CancellationToken cancellation = default) {
+    SubagentSession? child = null;
+    StoredSubagentCall? stored = await registry.RunOpenAsync(() => store.Sessions.ReadSubagentCall(parentId, requestId,
+        callId, id => (child = registry.FindChild(id))?.Bucket), cancellation);
+    // Never take the child guard while holding the registry lock or a read transaction.
+    return child is not null && stored is { ActiveExecutionId: not null }
+        ? await child.WithLiveCallStateAsync(stored, cancellation) : stored?.Call;
+  }
 }

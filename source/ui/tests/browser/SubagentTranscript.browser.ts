@@ -91,6 +91,14 @@ void test(
         `#chat-view [data-subagent-row][data-tool-call-id="${callId}"] button.subagent-title`,
       );
     await openChild().waitFor({ state: "visible" });
+    const row = rootTranscript.locator(`[data-subagent-row][data-tool-call-id="${callId}"]`);
+    assert.equal(
+      await row.locator(".subagent-surface").getAttribute("data-subagent-state"),
+      "completed",
+    );
+    const preview = row.locator(".subagent-preview-toggle");
+    await preview.getByText(childMarker, { exact: false }).waitFor({ state: "visible" });
+    assert.equal(await preview.getAttribute("aria-expanded"), "false");
     const [watch] = await Promise.all([waitForChildWatch(page, child.id), openChild().click()]);
     assert.equal(watch.version, 4);
     assert.equal(watch.root, root, "child watch must use its registered root");

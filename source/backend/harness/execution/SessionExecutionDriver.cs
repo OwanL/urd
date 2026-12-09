@@ -28,6 +28,8 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   internal void RetireContextEstimate() => execution.RetireContextEstimate();
   internal void SetCompacting(bool value) => execution.IsCompacting = value;
   internal bool IsWaitingForBackgroundTools { get; private set; }
+  // Caller holds the session lock. The published waiting state can outlast the parked wait.
+  internal bool IsParkedOnBackgroundTools => executionWake is not null && IsWaitingForBackgroundTools && execution.HasPendingTools;
   internal BackgroundToolActivity? ReadBackgroundTools() => execution.ReadBackgroundTools();
   internal ActivityPhase? ReadActivityPhase() => execution.Activity.Read();
   internal IReadOnlyList<ActiveToolCall> ReadActivityCalls(int limit, out int additionalCount) =>

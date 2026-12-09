@@ -199,28 +199,60 @@ internal sealed partial class SessionStorage(Database database, Action<Guid> chi
   internal SubagentIdentity? FindSubagentByCall(Guid parentId, Guid requestId, string callId) =>
       database.Read(transaction => FindSubagentByCall(transaction, parentId, requestId, callId));
 
-  internal SubagentCall? ReadSubagentCall(Guid parentId, Guid requestId, string callId, Func<Guid, bool> isLive) =>
-      database.Read(transaction => {
+  internal StoredSubagentCall? ReadSubagentCall(Guid parentId, Guid requestId, string callId,
+      Func<Guid, ModelBucket?> readLiveBucket) => database.Read<StoredSubagentCall?>(transaction => {
         if (FindSubagentByCall(transaction, parentId, requestId, callId) is not { } child)
           return null;
 
         // Every bounded child owns one assignment. Its working-time interval covers that run,
         // including waits, but not the parent call's selection and resource cleanup.
-        bool live = isLive(child.Id);
+        ModelBucket? bucket = readLiveBucket(child.Id);
+        bool live = bucket is not null;
         var run = database.QuerySingleOrDefault(transaction, """
-            SELECT r.run_id, r.outcome, r.working_started_at, s.completed_working_ms, s.working_time_incomplete
+            SELECT r.run_id, r.outcome, r.stopping, r.working_started_at, s.history_revision,
+                s.completed_working_ms, s.working_time_incomplete
             FROM sessions s LEFT JOIN execution_runs r ON r.session_id = s.session_id
             WHERE s.session_id = $session ORDER BY r.ordinal DESC LIMIT 1;
             """, row => (Id: row.NullableGuid("run_id"), Finished: row.NullableInt("outcome") is not null,
+                Stopping: row.NullableLong("stopping") == 1, Revision: row.Long("history_revision"),
                 StartedAt: row.NullableTimestamp("working_started_at"), Elapsed: row.Long("completed_working_ms"),
                 Incomplete: row.Bool("working_time_incomplete")), ("$session", child.Id));
-        string? modelId = run.Id is Guid runId ? LlmSelectionJson.Read(database.Scalar<string?>(transaction,
-            SnapshotReader.SnapshotSelectionSql, ("$session", child.Id), ("$run", runId)))?.ModelId : null;
+        LlmSelection? selection = SnapshotReader.ReadLatestSelection(database, transaction, child.Id, run.Id);
+        SessionContextUsage? usage = selection is null ? null
+            : SnapshotReader.ReadContextUsage(database, transaction, child.Id, run.Revision, run.Id, selection);
         DateTimeOffset? startedAt = live && !run.Finished ? run.StartedAt : null;
         long? elapsed = run.Finished && (!run.Incomplete || run.Elapsed > 0) ? run.Elapsed : null;
-        return new SubagentCall(child.Id, child.ParentId, child.Title, live && child.TitlePending, live,
-            modelId, startedAt, elapsed, run.Incomplete, ReadSubagentCost(transaction, child.Id));
+        var call = new SubagentCall(child.Id, child.ParentId, child.Title, live && child.TitlePending, live,
+            selection?.ModelId, startedAt, elapsed, run.Incomplete, ReadSubagentCost(transaction, child.Id),
+            bucket ?? ReadRetainedSubagentBucket(transaction, parentId, requestId, callId), usage, selection?.ContextWindow);
+        return new(call, !run.Finished && !run.Stopping ? run.Id : null, run.Revision);
       });
+
+  private ModelBucket? ReadRetainedSubagentBucket(SqliteTransaction transaction, Guid parentId, Guid requestId, string callId) {
+    // An exact, indexed owning-call read uses only the bounded argument excerpt, never the task payload.
+    string? excerpt = database.Scalar<string?>(transaction, """
+        SELECT t.arguments_excerpt FROM execution_tools t JOIN execution_runs r ON r.run_id = t.run_id
+        WHERE t.request_id = $request AND t.call_id = $call AND t.name = 'subagent' AND t.started = 1
+            AND r.session_id = $parent;
+        """, ("$request", requestId), ("$call", callId), ("$parent", parentId));
+    if (excerpt is null)
+      return null;
+
+    try {
+      using JsonDocument arguments = JsonDocument.Parse(excerpt);
+      if (arguments.RootElement.ValueKind != JsonValueKind.Object || arguments.RootElement.TryGetProperty("$omitted", out _)
+          || !arguments.RootElement.TryGetProperty("bucket", out JsonElement bucket) || bucket.ValueKind != JsonValueKind.String)
+        return null;
+      return bucket.GetString() switch {
+        "small" => ModelBucket.Small,
+        "medium" => ModelBucket.Medium,
+        "large" => ModelBucket.Large,
+        _ => null
+      };
+    } catch (JsonException) {
+      return null;
+    }
+  }
 
   private SubagentCost ReadSubagentCost(SqliteTransaction transaction, Guid sessionId) =>
       database.QuerySingleOrDefault(transaction, """

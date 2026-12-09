@@ -45,8 +45,11 @@ void test("subagent elapsed time uses the child's start and freezes at its measu
     description: "Elapsed time: 1:18",
     running: false,
   });
-  assert.equal(subagentElapsed(null, { ...tool, started: false }, now).text, "Queued");
-  assert.equal(subagentElapsed(null, { ...tool, interrupted: true }, now).text, "Interrupted");
+  assert.equal(subagentElapsed(null, { ...tool, started: false }, now).description, "Queued");
+  assert.equal(
+    subagentElapsed(null, { ...tool, interrupted: true }, now).description,
+    "Interrupted",
+  );
   assert.equal(subagentElapsed({ ...settled, durationIncomplete: true }, tool, now).text, "≥1:18");
 });
 

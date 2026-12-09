@@ -96,7 +96,7 @@ internal sealed partial class SnapshotReader {
     ORDER BY r.ordinal DESC LIMIT 1;
     """;
 
-  internal const string SnapshotSelectionSql = """
+  private const string SnapshotSelectionSql = """
     SELECT COALESCE(r.llm_selection_json, d.llm_selection_json) FROM execution_runs r
     LEFT JOIN input_decisions d ON d.session_id = r.session_id AND d.input_id = r.input_id
     WHERE r.session_id = $session AND r.run_id = $run;
@@ -139,10 +139,10 @@ internal sealed partial class SnapshotReader {
     long historyRevision = ReadHistoryRevision(transaction, sessionId);
     var (unsettled, stopping, _, _) = ReadUnsettledExecution(transaction, sessionId);
     Guid? latest = unsettled ?? ReadLastSettlement(transaction, sessionId)?.ExecutionId;
-    LlmSelection? selection = ReadLatestSelection(transaction, sessionId, latest);
+    LlmSelection? selection = ReadLatestSelection(database, transaction, sessionId, latest);
     return new StoredSessionMetrics(historyRevision, unsettled, stopping,
         ReadWorkingTimeTotals(transaction, sessionId, startedAt: null),
-        ReadContextUsage(transaction, sessionId, historyRevision, latest, selection), selection?.ContextWindow);
+        ReadContextUsage(database, transaction, sessionId, historyRevision, latest, selection), selection?.ContextWindow);
   });
 
   // Child footer facts only: no transcript previews, pending inputs or prepass reads.
@@ -159,10 +159,10 @@ internal sealed partial class SnapshotReader {
           return (null, null, false);
         var (unsettled, stopping, startedAt, _) = ReadUnsettledExecution(transaction, sessionId);
         Guid? latest = unsettled ?? ReadLastSettlement(transaction, sessionId)?.ExecutionId;
-        LlmSelection? selection = ReadLatestSelection(transaction, sessionId, latest);
+        LlmSelection? selection = ReadLatestSelection(database, transaction, sessionId, latest);
         var view = new SubagentView(child.Revision, live, child.Title, child.Parent,
             selection?.ModelId, selection is null ? null : PrepassDetailsReader.ReadReasoningEffort(selection),
-            selection?.ContextWindow, ReadContextUsage(transaction, sessionId, child.Revision, latest, selection),
+            selection?.ContextWindow, ReadContextUsage(database, transaction, sessionId, child.Revision, latest, selection),
             ReadWorkingTime(transaction, sessionId, live ? startedAt : null), AdmissionFenced: true);
         return ((SubagentView?)view, unsettled, stopping);
       });
@@ -172,7 +172,7 @@ internal sealed partial class SnapshotReader {
     var (unsettledExecution, stopRequested, startedAt, queuedInputExecution) = ReadUnsettledExecution(transaction, sessionId);
     SessionExecutionResult? lastSettlement = ReadLastSettlement(transaction, sessionId);
     Guid? latestExecution = unsettledExecution ?? lastSettlement?.ExecutionId;
-    LlmSelection? latestSelection = ReadLatestSelection(transaction, sessionId, latestExecution);
+    LlmSelection? latestSelection = ReadLatestSelection(database, transaction, sessionId, latestExecution);
     string? firstUserPreview = ReadFirstUserPreview(transaction, sessionId, historyRevision);
     PendingInputPreview[] pendingInputs = (queuedInputExecution ?? unsettledExecution) is { } pendingRun
         ? ReadPendingInputs(transaction, pendingRun) : [];
@@ -183,12 +183,12 @@ internal sealed partial class SnapshotReader {
     return new(sessionId, historyRevision, AdmissionFenced: true, CanChangeWorkingDirectory: false,
         unsettledExecution, stopRequested, lastSettlement, firstUserPreview, pendingInputs, latestSelection,
         WorkingTime: ReadWorkingTime(transaction, sessionId, startedAt),
-        ContextUsage: ReadContextUsage(transaction, sessionId, historyRevision, latestExecution, latestSelection),
+        ContextUsage: ReadContextUsage(database, transaction, sessionId, historyRevision, latestExecution, latestSelection),
         CanContinue: ReadCanContinue(transaction, sessionId, historyRevision),
         Title: database.Scalar<string?>(transaction, PrepassTitleSql, ("$session", sessionId)),
         Pruning: ReadPruningStatuses(transaction, sessionId), PendingResponse: pendingResponse,
         QueuedInputExecutionId: queuedInputExecution,
-        QueuedInputLlmSelection: ReadLatestSelection(transaction, sessionId, queuedInputExecution));
+        QueuedInputLlmSelection: ReadLatestSelection(database, transaction, sessionId, queuedInputExecution));
   }
 
   private long ReadHistoryRevision(SqliteTransaction transaction, Guid sessionId) =>
@@ -235,7 +235,7 @@ internal sealed partial class SnapshotReader {
       database.Scalar<bool>(transaction, CanContinueSql,
           ("$session", sessionId), ("$revision", historyRevision));
 
-  private SessionContextUsage? ReadContextUsage(SqliteTransaction transaction, Guid sessionId, long historyRevision,
+  internal static SessionContextUsage? ReadContextUsage(Database database, SqliteTransaction transaction, Guid sessionId, long historyRevision,
       Guid? latestExecution, LlmSelection? selection) {
     var latest = database.QuerySingleOrDefault(transaction, ContextUsageSql, row => (
         Boundary: row.NullableGuid("latest_compaction_id"), CompactedTokens: row.NullableLong("tokens_after"),
@@ -252,16 +252,16 @@ internal sealed partial class SnapshotReader {
       return CanReuse(latestRun) ? new(measured, SessionContextUsageSource.LastMeasured) : compacted;
     }
 
-    (Guid Run, long? Tokens) compatible = RecentMeasurement(transaction, sessionId, historyRevision, latest.Boundary);
+    (Guid Run, long? Tokens) compatible = RecentMeasurement(database, transaction, sessionId, historyRevision, latest.Boundary);
     return compatible.Tokens is long earlier && CanReuse(compatible.Run)
         ? new(earlier, SessionContextUsageSource.LastMeasured) : compacted;
 
-    bool CanReuse(Guid run) => run == latestExecution || (ReadLatestSelection(transaction, sessionId, run) is { } earlierSelection
+    bool CanReuse(Guid run) => run == latestExecution || (ReadLatestSelection(database, transaction, sessionId, run) is { } earlierSelection
         && earlierSelection.ModelId == selection.ModelId && earlierSelection.EffectiveApi == selection.EffectiveApi
         && ProviderManager.SameBinding(earlierSelection.Connection, selection.Connection));
   }
 
-  private (Guid Run, long? Tokens) RecentMeasurement(SqliteTransaction transaction, Guid sessionId, long revision, Guid? boundary) {
+  private static (Guid Run, long? Tokens) RecentMeasurement(Database database, SqliteTransaction transaction, Guid sessionId, long revision, Guid? boundary) {
     using SqliteCommand read = database.Command(transaction, RecentContextUsageSql,
         ("$session", sessionId), ("$revision", revision), ("$boundary", boundary));
     using SqliteDataReader reader = read.ExecuteReader();
@@ -299,7 +299,7 @@ internal sealed partial class SnapshotReader {
           row => new SessionExecutionResult(row.Guid("run_id"), (ExecutionOutcome)row.Int("outcome"), row.NullableString("error")),
           ("$session", sessionId));
 
-  private LlmSelection? ReadLatestSelection(SqliteTransaction transaction, Guid sessionId, Guid? executionId) {
+  internal static LlmSelection? ReadLatestSelection(Database database, SqliteTransaction transaction, Guid sessionId, Guid? executionId) {
     if (executionId is null)
       return null;
 

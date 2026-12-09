@@ -695,12 +695,16 @@ public sealed class SubagentRunTests {
   public async Task NestedSubagentReturnsReportsThroughBothOwningCalls() {
     const string nestedTask = "nested compass mission";
     const string nestedReport = "nested report";
+    const string nestedModel = "gpt-6.1-terra";
     var nestedEntered = Signal();
     var nestedRelease = Signal();
     ScriptedRequest? grandchildRequest = null;
     var client = new ScriptedChatClient(Route);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
-    new PreferenceManager(fixture.Store).SetMaxSubagentDepth(2);
+    var preferences = new PreferenceManager(fixture.Store);
+    preferences.SetMaxSubagentDepth(2);
+    ConfiguredModel medium = Assert.Single(preferences.Read().ModelChoices.ModelsFor(ModelBucket.Medium));
+    preferences.SetBucketModels(ModelBucket.Medium, [new(medium.ConnectionId, nestedModel)]);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
     Guid execution = await StartParentAsync(parent);
     SessionRecord child;
@@ -711,7 +715,11 @@ public sealed class SubagentRunTests {
       nested = ChildForCall(fixture, "inner");
       SubagentCall live = await ReadOwnedCallAsync(nested, "inner");
       Assert.True(live.Live);
-      Assert.Equal("gpt-5.10-terra", live.ModelId);
+      Assert.Equal(nestedModel, live.ModelId);
+      Assert.Equal(ModelBucket.Medium, live.Bucket);
+      Assert.Equal(32_000, live.ContextWindow);
+      Assert.True(live.ContextUsage is { UsedTokens: > 0, Source: SessionContextUsageSource.Estimated });
+      Assert.False(live.WaitingForBackgroundTools);
       Assert.NotNull(live.StartedAt);
       Assert.Null(live.ElapsedMilliseconds);
       Assert.False(live.DurationIncomplete);
@@ -725,7 +733,7 @@ public sealed class SubagentRunTests {
             Assert.Equal(nested.Id, item.Id);
             Assert.Equal(child.Id, item.ParentId);
             Assert.Equal(ModelBucket.Medium, item.Bucket);
-            Assert.Equal("gpt-5.10-terra", item.ModelId);
+            Assert.Equal(nestedModel, item.ModelId);
             Assert.True(item.ElapsedMilliseconds >= 0);
             Assert.False(item.DurationIncomplete);
             Assert.NotNull(item.OwnCost);
@@ -753,9 +761,14 @@ public sealed class SubagentRunTests {
     await AssertOwnedChild(fixture, child.Id, nested.Id, "inner");
     SubagentCall retainedChild = await ReadOwnedCallAsync(child, "outer");
     SubagentCall retainedNested = await ReadOwnedCallAsync(nested, "inner");
+    Assert.Equal(ModelBucket.Small, retainedChild.Bucket);
+    Assert.Equal(ModelBucket.Medium, retainedNested.Bucket);
+    Assert.Equal(new SessionContextUsage(15, SessionContextUsageSource.Measured), retainedNested.ContextUsage);
     foreach (SubagentCall retained in new[] { retainedChild, retainedNested }) {
       Assert.False(retained.Live);
-      Assert.Equal(retained.Id == child.Id ? "subagent-fixture" : "gpt-5.10-terra", retained.ModelId);
+      Assert.False(retained.WaitingForBackgroundTools);
+      Assert.Equal(32_000, retained.ContextWindow);
+      Assert.Equal(retained.Id == child.Id ? "subagent-fixture" : nestedModel, retained.ModelId);
       Assert.Null(retained.StartedAt);
       Assert.True(retained.ElapsedMilliseconds is >= 0);
       Assert.False(retained.DurationIncomplete);
@@ -774,7 +787,7 @@ public sealed class SubagentRunTests {
         case "conversation":
           if (HasUserText(request, nestedTask)) {
             grandchildRequest = request;
-            return NestedResponse(token);
+            return NestedResponse(request, token);
           }
           if (HasUserText(request, AssignmentTask))
             return HasResult(request, "inner") ? TextUpdates([ChildReport], token)
@@ -798,12 +811,18 @@ public sealed class SubagentRunTests {
       return found;
     }
 
-    async IAsyncEnumerable<ChatResponseUpdate> NestedResponse(
+    async IAsyncEnumerable<ChatResponseUpdate> NestedResponse(ScriptedRequest request,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token) {
+      ChatOptions options = Assert.IsType<ChatOptions>(request.Options);
+      var estimate = Assert.IsType<RequestContextEstimate>(options.AdditionalProperties![RequestContextEstimate.PropertyName]);
+      estimate.Prepare(request.Messages, options, request.Messages);
+      while (estimate.UsedTokens is null)
+        await Task.Delay(10, token);
       nestedEntered.TrySetResult();
       await nestedRelease.Task.WaitAsync(token);
-      await foreach (ChatResponseUpdate update in TextUpdates([nestedReport], token))
-        yield return update;
+      yield return Text(nestedReport);
+      yield return new() { Contents = [new UsageContent(new UsageDetails { InputTokenCount = 12, OutputTokenCount = 3 })] };
+      yield return new() { FinishReason = ChatFinishReason.Stop };
     }
   }
 
@@ -1316,6 +1335,72 @@ public sealed class SubagentRunTests {
   }
 
   [Fact]
+  public async Task ByCallReportsOnlyCurrentBackgroundToolWaits() {
+    const string childCall = "waiting-child";
+    var toolEntered = Signal();
+    var toolRelease = Signal();
+    var followUpEntered = Signal();
+    var followUpRelease = Signal();
+    var tool = new TestAgentTool("sleeper", async (_, _, token) => {
+      toolEntered.TrySetResult();
+      await toolRelease.Task.WaitAsync(token);
+      return new ToolOutput("woke", []);
+    });
+    var client = new ScriptedChatClient(Route);
+    await using var fixture = await SubagentRunFixture.OpenAsync(client, [tool]);
+    PrimarySession parent = await fixture.Manager.GetPrimaryAsync(fixture.ParentSessionId);
+    Guid execution = await StartParentAsync(parent);
+    try {
+      await toolEntered.Task.WaitAsync(TestTimeout);
+      SessionRecord child = ChildForCall(fixture, childCall);
+      Guid requestId = child.OwningRequestId!.Value;
+      using var timeout = new CancellationTokenSource(TestTimeout);
+      SubagentCall parked;
+      do {
+        parked = await ReadCallAsync(requestId, timeout.Token);
+        if (!parked.WaitingForBackgroundTools)
+          await Task.Delay(10, timeout.Token);
+      } while (!parked.WaitingForBackgroundTools);
+      Assert.True(parked.Live);
+
+      toolRelease.TrySetResult();
+      await followUpEntered.Task.WaitAsync(TestTimeout);
+      SubagentCall awake = await ReadCallAsync(requestId, timeout.Token);
+      Assert.True(awake.Live);
+      Assert.False(awake.WaitingForBackgroundTools);
+    } finally {
+      toolRelease.TrySetResult();
+      followUpRelease.TrySetResult();
+    }
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await parent.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+
+    async Task<SubagentCall> ReadCallAsync(Guid requestId, CancellationToken token) => Assert.IsType<SubagentCall>(
+        await fixture.Manager.FindSubagentByCallAsync(parent.Id, requestId, childCall, token));
+
+    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
+      if (request.Purpose == "title")
+        return TextUpdates([ChildTitle], token);
+      if (request.Purpose != "conversation")
+        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+      if (!HasUserText(request, AssignmentTask))
+        return HasResult(request, childCall) ? Complete(token) : ToolBatch(token, Delegate(childCall, AssignmentTask));
+      if (toolRelease.Task.IsCompleted)
+        return FollowUp(token);
+      return HasResult(request, "sleep") ? Complete(token) : ToolBatch(token, new FunctionCallContent("sleep", "sleeper",
+          new Dictionary<string, object?> { ["background"] = true }));
+    }
+
+    async IAsyncEnumerable<ChatResponseUpdate> FollowUp(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token) {
+      followUpEntered.TrySetResult();
+      await followUpRelease.Task.WaitAsync(token);
+      yield return Text(ChildReport);
+      yield return new() { FinishReason = ChatFinishReason.Stop };
+    }
+  }
+
+  [Fact]
   public async Task ParentInterruptPausesNestedSubagentsAndJoinsCleanup() {
     const string nestedTask = "nested compass mission";
     var entered = Signal();
@@ -1594,7 +1679,7 @@ public sealed class SubagentRunTests {
 
     private static string BucketCatalog => JsonSerializer.Serialize(new {
       @object = "list",
-      data = new[] { "subagent-fixture", "gpt-5.9-terra", "gpt-5.10-terra" }.Select(id =>
+      data = new[] { "subagent-fixture", "gpt-5.9-terra", "gpt-5.10-terra", "gpt-6.1-terra" }.Select(id =>
           new { id, @object = "model", created = 1_700_000_000, owned_by = "fixture", context_window = 32_000 })
     });
   }

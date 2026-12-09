@@ -40,7 +40,9 @@ void test("subagent row shows live duration and descendant cost details", async 
   });
   await page.goto(`${server.resolvedUrls!.local[0]}subagent-row-test`);
   await page.getByRole("button", { name: "Live child" }).waitFor();
-  await page.locator(".subagent-running").waitFor();
+  const surface = page.locator(".subagent-surface");
+  assert.equal(await surface.getAttribute("data-subagent-state"), "running");
+  assert.equal(await page.locator(".subagent-running").count(), 0);
   assert.match(await page.locator(".subagent-elapsed").innerText(), /^0:\d\d$/);
   await page.locator(".subagent-cost").getByRole("button").click();
   const breakdown = page.getByRole("dialog", { name: "Subagent cost breakdown" });

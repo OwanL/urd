@@ -9,7 +9,9 @@ import type { TranscriptRow } from "../../sessions/transcript/TranscriptProtocol
 
 const client = new SessionClient(new URL(location.href));
 const viewport = new ViewportActivity();
-const failed = new URLSearchParams(location.search).has("failed");
+const params = new URLSearchParams(location.search);
+const failed = params.has("failed");
+const completed = params.has("completed");
 const row: TranscriptRow = {
   entryOrder: 1,
   entry: {
@@ -20,13 +22,13 @@ const row: TranscriptRow = {
       requestId: "request",
       callId: "call",
       name: "subagent",
-      started: true,
+      started: !params.has("pending"),
       interrupted: false,
-      background: false,
+      background: params.has("background"),
       batchedWithPrevious: false,
       batchedWithNext: false,
-      outcome: failed ? "failed" : null,
-      isClosed: failed,
+      outcome: failed ? "failed" : completed ? "completed" : null,
+      isClosed: failed || completed,
       startedAt: null,
       endedAt: null,
     },
@@ -39,19 +41,34 @@ const row: TranscriptRow = {
 
 function Fixture() {
   const [opened, setOpened] = useState("");
+  const [settled, setSettled] = useState(failed || completed);
+  const currentRow = settled
+    ? {
+        ...row,
+        entry: {
+          ...row.entry,
+          tool: {
+            ...row.entry.tool!,
+            isClosed: true,
+            outcome: failed ? ("failed" as const) : ("completed" as const),
+          },
+        },
+      }
+    : row;
   return (
-    <div ref={(node) => viewport.setRoot(node)} style={{ height: 120, overflow: "auto" }}>
+    <div ref={(node) => viewport.setRoot(node)} style={{ height: 240, overflow: "auto" }}>
       <SubagentNavigationContext.Provider value={(child) => setOpened(child.id)}>
         <SubagentRow
-          row={row}
+          row={currentRow}
           client={client}
           sessionId="parent"
           viewport={viewport}
-          presentation={{ kind: "call", heading: "Subagent", hasCompletion: false }}
+          presentation={{ kind: "call", heading: "Subagent", hasCompletion: settled }}
           modelNames={new Map([["fixture-model", "Claude Sonnet 4.6"]])}
         />
       </SubagentNavigationContext.Provider>
       {opened && <output>{opened}</output>}
+      <button onClick={() => setSettled(true)}>Complete fixture</button>
     </div>
   );
 }

@@ -76,8 +76,8 @@ public sealed class SubagentRoutesTests {
       using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
       JsonElement item = body.RootElement;
       Assert.Equal(JsonValueKind.Object, item.ValueKind);
-      Assert.Equal(new[] { "cost", "durationIncomplete", "elapsedMilliseconds", "id", "live", "modelId", "parentId",
-          "startedAt", "title", "titlePending" },
+      Assert.Equal(new[] { "bucket", "contextUsage", "contextWindow", "cost", "durationIncomplete", "elapsedMilliseconds",
+          "id", "live", "modelId", "parentId", "startedAt", "title", "titlePending", "waitingForBackgroundTools" },
           item.EnumerateObject().Select(property => property.Name).OrderBy(name => name, StringComparer.Ordinal));
       Assert.Equal(expectedId, item.GetProperty("id").GetGuid());
       Assert.Equal(expectedParentId, item.GetProperty("parentId").GetGuid());
@@ -85,6 +85,10 @@ public sealed class SubagentRoutesTests {
       Assert.False(item.GetProperty("titlePending").GetBoolean());
       Assert.False(item.GetProperty("live").GetBoolean());
       Assert.Null(item.GetProperty("modelId").GetString());
+      Assert.Null(item.GetProperty("bucket").GetString());
+      Assert.Equal(JsonValueKind.Null, item.GetProperty("contextUsage").ValueKind);
+      Assert.Equal(JsonValueKind.Null, item.GetProperty("contextWindow").ValueKind);
+      Assert.False(item.GetProperty("waitingForBackgroundTools").GetBoolean());
       Assert.Equal(JsonValueKind.Null, item.GetProperty("startedAt").ValueKind);
       Assert.Equal(JsonValueKind.Null, item.GetProperty("elapsedMilliseconds").ValueKind);
       Assert.False(item.GetProperty("durationIncomplete").GetBoolean());

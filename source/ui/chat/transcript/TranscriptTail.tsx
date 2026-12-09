@@ -34,19 +34,38 @@ export const TranscriptTail = memo(function TranscriptTail({
           <ToolDraftRow
             key={draft.entryId}
             draftEntryId={draft.entryId}
-            preview={draft.state === "drafting" ? presentation.preview : null}
+            preview={
+              draft.name !== "subagent" && draft.state === "drafting" ? presentation.preview : null
+            }
             continueBatch={batchedWithNext}
             immediateHeader={draft.name !== "subagent"}
           >
             {draft.name === "subagent" ? (
               <div class="subagent-row">
                 {subagentHeading && <h3 class="subagent-heading">{subagentHeading}</h3>}
-                <div class="subagent-title">
-                  <span class="subagent-call-icon" data-tool-icon={toolCallIcons.subagent.name}>
-                    <Icon name={toolCallIcons.subagent.name} />
-                  </span>
-                  <span data-streaming-field="title">Subagent call</span>
-                  {draft.state === "drafting" ? " · Drafting" : " · Drafted"}
+                <div
+                  class="subagent-surface"
+                  data-subagent-state={draft.state === "drafting" ? "drafting" : "drafted"}
+                >
+                  <div class="subagent-line">
+                    <span class="subagent-call-icon" data-tool-icon={toolCallIcons.subagent.name}>
+                      <Icon name={toolCallIcons.subagent.name} />
+                    </span>
+                    <span class="subagent-title">
+                      <span class="subagent-title-text" data-streaming-field="title">
+                        Subagent
+                      </span>
+                    </span>
+                    <span class="subagent-elapsed">
+                      {draft.state === "drafting" ? "Drafting" : "Drafted"} ·{" "}
+                      {draft.argumentBytes.toLocaleString()} B
+                    </span>
+                  </div>
+                  <div class="subagent-preview" data-streaming-field="preview">
+                    {presentation.preview?.style === "prose"
+                      ? presentation.preview.text.replace(/\s+/g, " ").trim()
+                      : ""}
+                  </div>
                 </div>
               </div>
             ) : (

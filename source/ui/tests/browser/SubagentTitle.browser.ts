@@ -39,7 +39,7 @@ async function setup(t: TestContext, width = 800) {
   return { page, url: `${server.resolvedUrls!.local[0]}subagent-title-test` };
 }
 
-void test("a visible subagent row retries a pending title and polls live metadata until settled", async (t) => {
+void test("pending title resolves in place without losing focus and live metadata stops polling", async (t) => {
   const { page, url } = await setup(t);
   let title = "Subagent";
   let titlePending = true;
@@ -50,147 +50,154 @@ void test("a visible subagent row retries a pending title and polls live metadat
     await route.fulfill({ json: subagentCall({ title, titlePending, live }) });
   });
   await page.goto(url);
-
-  await page.getByRole("button", { name: "Subagent", exact: true }).focus({ timeout: 5_000 });
-  await page.locator(".subagent-running").waitFor();
+  const surface = page.locator(".subagent-surface");
+  const starting = page.getByRole("button", { name: "Starting subagent…", exact: true });
+  await starting.waitFor();
+  assert.equal(await surface.getAttribute("data-subagent-state"), "naming");
+  await starting.focus();
   const nextRead = () =>
     page.waitForResponse("**/api/sessions/parent/subagents/by-call/request/call");
   await Promise.all([nextRead(), page.clock.runFor(1_000)]);
   assert.ok(reads > 1, "pending title is retried");
-
   title = "Fixture child";
   titlePending = false;
   const renamed = page.getByRole("button", { name: title, exact: true });
-  await renamed.waitFor({ timeout: 5_000 });
+  await Promise.all([nextRead(), page.clock.runFor(2_000)]);
+  await renamed.waitFor();
   assert.equal(await renamed.evaluate((button) => document.activeElement === button), true);
-
-  await Promise.all([nextRead(), page.clock.runFor(3_000)]);
+  assert.equal(await surface.getAttribute("data-subagent-state"), "running");
+  assert.equal(await page.locator(".subagent-running").count(), 0);
   live = false;
-  await page.locator(".subagent-running").waitFor({ state: "hidden", timeout: 5_000 });
-  assert.equal(await page.locator(".subagent-elapsed").innerText(), "0:12");
+  await Promise.all([nextRead(), page.clock.runFor(3_000)]);
+  await page.locator(".subagent-elapsed").getByText("0:12", { exact: true }).waitFor();
   const settledReads = reads;
   await page.clock.runFor(5_000);
   assert.equal(reads, settledReads, "polling stops after the call is no longer live");
-  assert.equal(await page.locator(".subagent-elapsed").innerText(), "0:12");
 });
 
-void test("a narrow subagent row keeps title, model, elapsed time, and cost on one line with a dismissible cost breakdown", async (t) => {
-  const { page, url } = await setup(t, 245);
-  await page.route("**/api/sessions/parent/subagents/by-call/request/call", async (route) => {
-    await route.fulfill({
-      json: subagentCall({
-        title: "A long subagent title to truncate on a narrow pane",
-        titlePending: false,
-        live: false,
-      }),
-    });
-  });
-  await page.goto(url);
-
-  const line = page.locator(".subagent-line");
-  await page
-    .getByRole("button", { name: "A long subagent title to truncate on a narrow pane" })
-    .waitFor({ timeout: 5_000 });
-  for (const selector of [
-    ".subagent-title",
-    ".subagent-model",
-    ".subagent-elapsed",
-    ".subagent-cost",
-  ]) {
-    await page.locator(selector).waitFor({ timeout: 5_000 });
-  }
-  const aligned = await Promise.all(
-    [".subagent-title", ".subagent-model", ".subagent-elapsed", ".subagent-cost"].map((selector) =>
-      page.locator(selector).evaluate((element) => {
-        const line = element.closest(".subagent-line")!;
-        const bounds = element.getBoundingClientRect();
-        const lineBounds = line.getBoundingClientRect();
-        return { center: (bounds.top + bounds.bottom) / 2, lineHeight: lineBounds.height };
-      }),
-    ),
-  );
-  assert.ok(
-    Math.max(...aligned.map((bounds) => bounds.center)) -
-      Math.min(...aligned.map((bounds) => bounds.center)) <=
-      8,
-    "metadata is vertically aligned on one line",
-  );
-  assert.ok(
-    aligned.every((bounds) => bounds.lineHeight <= 36),
-    "the narrow row remains one line high",
-  );
-  assert.ok(
-    await line.evaluate((element) => element.scrollWidth <= element.clientWidth),
-    "the aligned row fits the narrow viewport without horizontal overflow",
-  );
-  assert.equal(
-    await page.locator(".subagent-report:not(:empty)").count(),
-    0,
-    "no inline report is rendered",
-  );
-
-  const cost = page.locator(".subagent-cost").getByRole("button");
-  const name = await cost.getAttribute("aria-label");
-  assert.ok(name?.includes("$0.30"), `cost control names its formatted amount: ${name}`);
-  assert.match(name ?? "", /descendant/i, "cost control name indicates descendant costs");
-  await cost.click();
-  const breakdown = page.getByRole("dialog", { name: "Subagent cost breakdown" });
-  await breakdown.waitFor({ timeout: 5_000 });
-  for (const label of ["This subagent", "Nested subagents", "Total"]) {
-    assert.ok(
-      await breakdown.getByText(label, { exact: true }).count(),
-      `missing ${label} cost row`,
-    );
-  }
-  await page.keyboard.press("Escape");
-  await breakdown.waitFor({ state: "hidden", timeout: 5_000 });
-  assert.equal(await page.locator(".subagent-model").innerText(), "Sonnet 4.6");
-  await page.setViewportSize({ width: 800, height: 480 });
-  assert.equal(await page.locator(".subagent-model").innerText(), "Claude Sonnet 4.6");
-  await page
-    .getByRole("button", { name: "A long subagent title to truncate on a narrow pane" })
-    .click();
-  await page.locator("output").getByText("child", { exact: true }).waitFor();
-});
-
-void test("a failed subagent report is available on demand without changing the row height", async (t) => {
-  const { page, url } = await setup(t, 360);
+void test("collapsed surface stays stable across widths and completion, with navigable report and cost", async (t) => {
+  const { page, url } = await setup(t);
+  const title = "A long subagent title to truncate on a narrow pane";
   let reports = 0;
   await page.route("**/api/sessions/parent/subagents/by-call/request/call", async (route) => {
-    await route.fulfill({ status: 404 });
+    await route.fulfill({ json: subagentCall({ title, titlePending: false, live: true }) });
   });
   await page.route("**/api/sessions/parent/tool-calls/request/call?**", async (route) => {
     reports++;
-    await route.fulfill({ json: { output: "No eligible model", truncated: false } });
+    await route.fulfill({
+      json: {
+        output: "First line of the child report.\nSecond line of the child report.",
+        truncated: false,
+      },
+    });
+  });
+  await page.goto(url);
+  const titleButton = page.getByRole("button", { name: title });
+  await titleButton.waitFor();
+  const surface = page.locator(".subagent-surface");
+  const line = page.locator(".subagent-line");
+  const preview = page.locator(".subagent-preview");
+  await preview.waitFor();
+  const height = (await surface.boundingBox())!.height;
+  for (const width of [360, 245, 160, 800]) {
+    await page.setViewportSize({ width, height: 480 });
+    assert.equal(
+      (await surface.boundingBox())!.height,
+      height,
+      `collapsed surface height at ${width}px`,
+    );
+    assert.equal(await line.count(), 1);
+    assert.ok(
+      await line.evaluate((element) => element.scrollWidth <= element.clientWidth),
+      `header fits at ${width}px`,
+    );
+    assert.ok(
+      await preview.evaluate((element) => element.getBoundingClientRect().height <= 30),
+      `preview remains one line at ${width}px`,
+    );
+    if (width === 160) assert.equal(await page.locator(".subagent-model").isVisible(), false);
+  }
+  assert.equal(reports, 0, "active calls do not fetch reports");
+  await page.getByRole("button", { name: "Complete fixture" }).click();
+  const toggle = page.locator(".subagent-preview-toggle");
+  await toggle.getByText("First line of the child report.", { exact: false }).waitFor();
+  assert.equal(await surface.getAttribute("data-subagent-state"), "completed");
+  assert.equal(
+    (await surface.boundingBox())!.height,
+    height,
+    "completion does not resize collapsed surface",
+  );
+  assert.ok(reports >= 1, "visible settled navigable call fetches report without interaction");
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.locator(".subagent-report").count(), 0);
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  await page
+    .locator(".subagent-report")
+    .getByText("Second line of the child report.", { exact: false })
+    .waitFor();
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+  assert.equal((await surface.boundingBox())!.height, height);
+
+  const cost = page.locator(".subagent-cost").getByRole("button");
+  assert.match((await cost.getAttribute("aria-label")) ?? "", /\$0\.30/);
+  await cost.click();
+  const breakdown = page.getByRole("dialog", { name: "Subagent cost breakdown" });
+  await breakdown.waitFor();
+  for (const label of ["This subagent", "Nested subagents", "Total"]) {
+    assert.ok(await breakdown.getByText(label, { exact: true }).count());
+  }
+  await page.keyboard.press("Escape");
+  await breakdown.waitFor({ state: "hidden" });
+  await titleButton.click();
+  await page.locator("output").getByText("child", { exact: true }).waitFor();
+});
+
+void test("failed settled call loads an inline preview and expands its report", async (t) => {
+  const { page, url } = await setup(t, 360);
+  let reports = 0;
+  await page.route("**/api/sessions/parent/subagents/by-call/request/call", (route) =>
+    route.fulfill({ status: 404 }),
+  );
+  await page.route("**/api/sessions/parent/tool-calls/request/call?**", (route) => {
+    reports++;
+    return route.fulfill({ json: { output: "No eligible model", truncated: false } });
   });
   await page.goto(`${url}?failed`);
-  const line = page.locator(".subagent-line");
-  const report = page.getByRole("button", { name: "Failed. Open subagent report" });
-  await report.waitFor();
-  const height = (await line.boundingBox())!.height;
-  for (const [selector, offset] of [
-    [".subagent-model-short", 16],
-    [".subagent-cost-missing", -16],
-  ] as const) {
-    assert.equal(
-      await line.locator(selector).evaluate((text, offset) => {
-        const range = document.createRange();
-        range.selectNodeContents(text);
-        const bounds = range.getBoundingClientRect();
-        const x = bounds.left + bounds.width / 2 + offset;
-        const y = bounds.top + bounds.height / 2;
-        return document.elementFromPoint(x, y)?.closest("[title]")?.getAttribute("title");
-      }, offset),
-      undefined,
-      `blank space beside ${selector} has no hint`,
-    );
-  }
-  assert.equal(reports, 0);
-  await report.focus();
-  const dialog = page.getByRole("dialog", { name: "Subagent report" });
-  await dialog.getByText("Failed: No eligible model", { exact: true }).waitFor();
-  assert.equal(reports, 1);
-  assert.equal((await line.boundingBox())!.height, height);
-  await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
+  const surface = page.locator(".subagent-surface");
+  const toggle = page.locator(".subagent-preview-toggle");
+  await toggle.getByText("No eligible model", { exact: false }).waitFor();
+  assert.equal(await surface.getAttribute("data-subagent-state"), "failed");
+  assert.ok(reports > 0, "report is fetched while visible, before opening");
+  const height = (await surface.boundingBox())!.height;
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+  await page.locator(".subagent-report").getByText("No eligible model", { exact: false }).waitFor();
+  await toggle.click();
+  assert.equal((await surface.boundingBox())!.height, height);
+});
+
+void test("pending and waiting background calls expose truthful state and the standard icon", async (t) => {
+  const { page, url } = await setup(t);
+  await page.goto(`${url}?pending&background`);
+  const surface = page.locator(".subagent-surface");
+  await surface.waitFor();
+  assert.equal(await surface.getAttribute("data-subagent-state"), "pending");
+  await surface.locator(".subagent-preview").getByText("Queued", { exact: true }).waitFor();
+  await surface.getByRole("img", { name: "Background call" }).waitFor();
+
+  await page.route("**/api/sessions/parent/subagents/by-call/request/call", (route) =>
+    route.fulfill({
+      json: {
+        ...subagentCall({ title: "Waiting child", titlePending: false, live: true }),
+        waitingForBackgroundTools: true,
+      },
+    }),
+  );
+  await page.goto(`${url}?background`);
+  await page.getByRole("button", { name: "Waiting child" }).waitFor();
+  assert.equal(await surface.getAttribute("data-subagent-state"), "waiting");
+  await surface.locator(".subagent-preview").getByText("Waiting for background tools").waitFor();
+  await surface.getByRole("img", { name: "Background call" }).waitFor();
 });

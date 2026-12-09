@@ -33,6 +33,19 @@ public sealed class SubagentSession : SessionBase {
     Bucket = bucket;
   }
 
+  internal async Task<SubagentCall> WithLiveCallStateAsync(StoredSubagentCall stored, CancellationToken cancellation) {
+    using var held = await LockAsync(cancellation);
+    if (!CanStartWork || IsInterrupted || HistoryRevision != stored.HistoryRevision
+        || CurrentExecution is not { IsStopping: false } execution || execution.ExecutionId != stored.ActiveExecutionId)
+      return stored.Call;
+
+    return stored.Call with {
+      ContextUsage = execution is { IsCompacting: false, ContextEstimate.UsedTokens: long tokens }
+          ? new(tokens, SessionContextUsageSource.Estimated) : stored.Call.ContextUsage,
+      WaitingForBackgroundTools = execution.IsParkedOnBackgroundTools
+    };
+  }
+
   // The inherited quote opens the assignment; the task follows as its own input.
   internal Task<Guid> StartAssignmentAsync(string task, SubagentContextInput? context, LlmSelection selection) {
     ArgumentException.ThrowIfNullOrWhiteSpace(task);

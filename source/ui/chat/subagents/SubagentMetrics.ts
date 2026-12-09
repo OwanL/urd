@@ -41,8 +41,9 @@ export function subagentElapsed(
           ? "Running"
           : "";
   if (milliseconds === null) {
-    const text = status || (!tool.started && !tool.isClosed ? "Queued" : "—");
-    return { text, description: text === "—" ? "Elapsed time unavailable" : text, running };
+    const description =
+      status || (!tool.started && !tool.isClosed ? "Queued" : "Elapsed time unavailable");
+    return { text: "—", description, running };
   }
 
   const duration = subagentDuration(milliseconds);

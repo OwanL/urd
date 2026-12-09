@@ -100,11 +100,6 @@
   background: #1c1c1c;
 }
 
-.tool-row.is-call-row:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: -2px;
-}
-
 .tool-row.is-call-row .tool-row-icon {
   display: grid;
   flex: 0 0 26px;
@@ -114,6 +109,22 @@
   padding: 0;
   border-radius: var(--radius-4);
   cursor: default;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.tool-row.is-call-row:not(.is-draft) .tool-row-icon {
+  cursor: pointer;
+}
+
+.tool-row-icon:hover {
+  background: #292929;
+}
+
+.tool-row-icon:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
 }
 
 .tool-row.is-call-row.is-drafting .tool-row-icon {

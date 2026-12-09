@@ -1,13 +1,23 @@
 import { Fragment, type RefObject } from "preact";
+import type { TranscriptMarkdown } from "../../../sessions/transcript/TranscriptProtocol.ts";
+import { MarkdownContent } from "../TranscriptMarkdown.tsx";
 import type { ToolInspectionPresentation } from "./ToolInspectionPresentation.ts";
 
 interface Props {
   presentation: ToolInspectionPresentation;
   outputRow: RefObject<HTMLDivElement | null>;
-  outputRoot: RefObject<HTMLPreElement | null>;
+  outputRoot: RefObject<HTMLElement | null>;
+  outputMarkdown?: readonly TranscriptMarkdown[] | null;
+  raw: boolean;
 }
 
-export function ToolInspectionArtifacts({ presentation: p, outputRow, outputRoot }: Props) {
+export function ToolInspectionArtifacts({
+  presentation: p,
+  outputRow,
+  outputRoot,
+  outputMarkdown,
+  raw,
+}: Props) {
   const exactEditCounts =
     p.kind === "edit" && p.changes.every((c) => c.added !== null && c.removed !== null);
   const proseOutput = p.kind === "ask_user" || p.kind === "agent";
@@ -21,11 +31,30 @@ export function ToolInspectionArtifacts({ presentation: p, outputRow, outputRoot
   ]
     .filter(Boolean)
     .join(" ");
+  const showMarkdown = p.kind === "agent" && !raw && Boolean(outputMarkdown?.length);
   const output = (
     <div class="tool-inspection-output" ref={outputRow} data-live-height-output>
-      <pre ref={outputRoot} class={outputClass}>
-        {outputText}
-      </pre>
+      {showMarkdown ? (
+        <div
+          ref={(node) => {
+            outputRoot.current = node;
+          }}
+          class={`${outputClass} tool-inspection-markdown`}
+        >
+          {outputMarkdown!.map((markdown, index) => (
+            <MarkdownContent key={index} markdown={markdown} renderImage={() => null} />
+          ))}
+        </div>
+      ) : (
+        <pre
+          ref={(node) => {
+            outputRoot.current = node;
+          }}
+          class={outputClass}
+        >
+          {outputText}
+        </pre>
+      )}
     </div>
   );
   return (
@@ -110,6 +139,11 @@ export function ToolInspectionArtifacts({ presentation: p, outputRow, outputRoot
             <span>{p.query}</span>
             <span>{p.results.length + p.omitted} results</span>
           </div>
+          {p.warning && (
+            <p class="tool-artifact-warning" role="status">
+              {p.warning}
+            </p>
+          )}
           <div class="tool-artifact-results">
             {p.results.map((result, i) => (
               <div class="tool-artifact-result" key={i}>

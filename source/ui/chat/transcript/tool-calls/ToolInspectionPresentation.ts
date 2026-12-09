@@ -30,6 +30,7 @@ export type ToolInspectionPresentation = Common &
         query: string;
         results: { title: string; url: string; hostname: string; snippet: string }[];
         omitted: number;
+        warning: string | null;
       }
     | { kind: "web_read"; url: string; title: string; finalUrl: string; excerpt: string }
     | { kind: "browser"; action: string; args: Row[] }
@@ -45,6 +46,24 @@ export type ToolInspectionPresentation = Common &
 // Reject large structured payloads before JSON parsing or quadratic diff work.
 const MAX_PARSE = 256_000;
 const MAX_EDITS = 100;
+const MAX_DRAFT_TITLE_BRIDGE = 50;
+const draftTitleBridge = new Map<string, { title: string; detail: string | null }>();
+
+export function rememberDraftTitle(entryId: string, title: string, detail: string | null) {
+  if (!title) return;
+  draftTitleBridge.delete(entryId);
+  draftTitleBridge.set(entryId, { title, detail });
+  while (draftTitleBridge.size > MAX_DRAFT_TITLE_BRIDGE)
+    draftTitleBridge.delete(draftTitleBridge.keys().next().value!);
+}
+
+export function bridgedDraftTitle(entryId: string) {
+  return draftTitleBridge.get(entryId);
+}
+
+export function clearDraftTitle(entryId: string) {
+  draftTitleBridge.delete(entryId);
+}
 function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -308,14 +327,20 @@ export function buildToolInspectionPresentation(
     output.length <= MAX_PARSE &&
     status !== "failed"
   ) {
+    const normalizedOutput = output.replace(/\r\n/g, "\n");
+    const warningMatch = normalizedOutput.match(
+      /^You\.com: [^\n]+\nBing: [^\n]+\n(Partial results: one source did not complete\.|No results from the completed source; the other source did not complete\.|Search failed: neither source completed\.|No results\.)$/m,
+    );
+    const warning = warningMatch?.[1] ?? null;
+    const resultOutput = warningMatch
+      ? normalizedOutput.replace(warningMatch[0], warningMatch[0].replace(`\n${warning}`, ""))
+      : normalizedOutput;
     const matches = [
-      ...output
-        .replace(/\r\n/g, "\n")
-        .matchAll(
-          /(?:^|\n)(\d+)\. ([^\n]+)\n(https?:\/\/[^\s]+)\nSources: [^\n]+(?:\nPublished: [^\n]+)?(?:\n([^\n]*))?/g,
-        ),
+      ...resultOutput.matchAll(
+        /(?:^|\n)(\d+)\. ([^\n]+)\n(https?:\/\/[^\s]+)\nSources: [^\n]+(?:\nPublished: [^\n]+)?(?:\n([^\n]*))?/g,
+      ),
     ];
-    if (!matches.length) return generic();
+    if (!matches.length && !warning) return generic();
     const results = [];
     for (const match of matches.slice(0, 6)) {
       try {
@@ -334,6 +359,7 @@ export function buildToolInspectionPresentation(
       kind: "web_search",
       query: data.query,
       results,
+      warning,
       omitted: Math.max(0, matches.length - 6),
     };
   }

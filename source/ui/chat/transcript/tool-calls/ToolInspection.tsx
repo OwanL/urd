@@ -32,8 +32,6 @@ export function ToolInspection({
   sessionId,
   active,
   shownPreview,
-  onPointerEnter,
-  onPointerLeave,
   onFocusIn,
   onFocusOut,
 }: {
@@ -41,8 +39,6 @@ export function ToolInspection({
   sessionId: string;
   active: InspectionTarget;
   shownPreview: Preview | null;
-  onPointerEnter: () => void;
-  onPointerLeave: () => void;
   onFocusIn: (event: FocusEvent) => void;
   onFocusOut: (event: FocusEvent) => void;
 }) {
@@ -56,7 +52,7 @@ export function ToolInspection({
   const failed = loaded?.transcript === null;
   const transcript = loaded?.transcript ?? preview;
   const outputRow = useRef<HTMLDivElement>(null);
-  const outputRoot = useRef<HTMLPreElement>(null);
+  const outputRoot = useRef<HTMLElement>(null);
   const height = useRef<LiveTranscriptHeight | null>(null);
   const reveal = useRef<StreamingTextReveal | null>(null);
   const sawRunning = useRef(false);
@@ -95,7 +91,7 @@ export function ToolInspection({
     );
     if (!supportsStreamingReveal()) return;
     reveal.current ??= new StreamingTextReveal();
-    const hasOutput = transcript?.output != null;
+    const hasOutput = transcript?.output != null && !transcript.outputMarkdown?.length;
     reveal.current.update(
       root,
       hasOutput ? [{ key: "output", element: root, kind: "plain", animateNew: final }] : [],
@@ -152,13 +148,7 @@ export function ToolInspection({
     transcript?.outputTokens ?? null,
   );
   return (
-    <div
-      class="tool-inspection"
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
-      onFocusIn={onFocusIn}
-      onFocusOut={onFocusOut}
-    >
+    <div class="tool-inspection" onFocusIn={onFocusIn} onFocusOut={onFocusOut}>
       <header class="tool-inspection-header">
         <div class="tool-inspection-heading">
           <span
@@ -195,6 +185,8 @@ export function ToolInspection({
           presentation={presentation}
           outputRow={outputRow}
           outputRoot={outputRoot}
+          outputMarkdown={transcript.outputMarkdown ?? null}
+          raw={raw}
         />
       ) : (
         (!shownPreview || shownPreview.state === "loading") && (

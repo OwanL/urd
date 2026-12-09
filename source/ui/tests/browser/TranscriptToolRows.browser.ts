@@ -105,8 +105,8 @@ void test("transcript tool rows retain drafts and support whole-row inspection",
     durationFits: true,
   });
   assert.equal(
-    await narrow.getAttribute("aria-label"),
-    "Inspect Browser: navigate to example.com, Running",
+    await narrow.locator(".tool-row-icon").getAttribute("aria-label"),
+    "Inspect Browser: navigate to example.com",
   );
   await page.setViewportSize({ width: 1280, height: 720 });
   assert.equal(await drafts.last().locator("[data-tool-title]").count(), 0);
@@ -114,9 +114,10 @@ void test("transcript tool rows retain drafts and support whole-row inspection",
   const subagents = page.getByRole("region", { name: "Subagent grouping" });
   assert.equal(await subagents.locator("[data-subagent-row]").count(), 3);
   assert.equal(await subagents.locator('[data-tool-icon="subagents"]').count(), 3);
-  assert.deepEqual(await subagents.locator(".subagent-heading").allTextContents(), [
-    "Subagents",
-    "Subagent",
+  assert.deepEqual(await subagents.locator(".subagent-title-text").allTextContents(), [
+    "Subagent call",
+    "Subagent call",
+    "Subagent result",
   ]);
   assert.equal(await subagents.locator('[data-tool-call-id="first-call"]').count(), 1);
   assert.equal(await subagents.locator('[data-tool-call-id="orphan-call"]').count(), 1);
@@ -125,13 +126,15 @@ void test("transcript tool rows retain drafts and support whole-row inspection",
   const inspect = saved;
   const position = await page.addStyleTag({ content: "body { padding-top: 590px; }" });
   await saved.locator(".tool-row-icon").click();
-  assert.equal(await page.getByRole("dialog", { name: "Tool call details" }).count(), 0);
+  const inspection = page.getByRole("dialog", { name: "Tool call details" });
+  await inspection.waitFor();
+  await page.keyboard.press("Escape");
+  await inspection.waitFor({ state: "detached" });
   await saved.locator("[data-tool-title]").click();
   assert.equal(await page.getByRole("dialog", { name: "Tool call details" }).count(), 0);
   await saved.locator(".tool-row-icon").hover();
-  const inspection = page.getByRole("dialog", { name: "Tool call details" });
   await inspection.waitFor();
-  assert.equal(await inspect.getAttribute("aria-expanded"), "true");
+  assert.equal(await inspect.locator(".tool-row-icon").getAttribute("aria-expanded"), "true");
   assert.equal(await saved.getAttribute("data-inspection-open"), "true");
   const attachment = await inspection.evaluateHandle((card) => {
     const measure = () => {
@@ -167,10 +170,10 @@ void test("transcript tool rows retain drafts and support whole-row inspection",
   assert.equal(requests[0]?.searchParams.get("expectedHistoryRevision"), "7");
   assert.notEqual(requests[0]?.searchParams.get("full"), "true");
   await inspection.getByRole("button", { name: "Raw" }).click();
-  assert.equal(requests.length, 1, "opening Raw must not fetch the full call");
+  assert.equal(requests.length, 2, "opening Raw must not fetch the full call");
   await page.getByRole("button", { name: "Show more" }).click();
   await inspection.getByText("Complete output").first().waitFor();
-  assert.equal(requests[1]?.searchParams.get("full"), "true");
+  assert.equal(requests[2]?.searchParams.get("full"), "true");
   await page.keyboard.press("Escape");
   await position.evaluate((style) => style.parentNode?.removeChild(style));
   assert.equal(await page.getByRole("button", { name: "File actions: file.txt" }).count(), 0);
@@ -178,12 +181,13 @@ void test("transcript tool rows retain drafts and support whole-row inspection",
 
   await page.mouse.move(1200, 10);
   await page.keyboard.press("Tab");
-  await inspect.focus();
+  const inspectButton = inspect.locator(".tool-row-icon");
+  await inspectButton.focus();
   await inspection.waitFor();
   assert.equal(
-    await inspect.evaluate((node) => node === document.activeElement),
+    await inspectButton.evaluate((node) => node === document.activeElement),
     true,
-    "keyboard focus stays on the row",
+    "keyboard focus stays on the inspection button",
   );
   const raw = inspection.getByRole("button", { name: "Raw" });
   await page.keyboard.press("Tab");
@@ -196,13 +200,13 @@ void test("transcript tool rows retain drafts and support whole-row inspection",
   assert.equal(await inspection.count(), 1, "focus inside keeps the inspection open");
   await page.keyboard.press("Escape");
   await inspection.waitFor({ state: "detached" });
-  assert.equal(await inspect.evaluate((node) => node === document.activeElement), true);
-  await inspect.blur();
-  await inspect.dispatchEvent("pointerup", { pointerType: "touch", isPrimary: true, button: 0 });
+  assert.equal(await inspectButton.evaluate((node) => node === document.activeElement), true);
+  await inspectButton.blur();
+  await inspectButton.click();
   await inspection.waitFor();
   await page.waitForTimeout(300);
-  assert.equal(await inspection.count(), 1, "touch inspection persists");
-  await inspect.dispatchEvent("pointerup", { pointerType: "touch", isPrimary: true, button: 0 });
+  assert.equal(await inspection.count(), 1, "click inspection persists");
+  await inspectButton.click();
   await inspection.waitFor({ state: "detached" });
 
   await page.route("**/api/sessions/session/tool-calls/request/batch-*?**", (route) =>
@@ -219,15 +223,20 @@ void test("transcript tool rows retain drafts and support whole-row inspection",
   );
   const firstRow = page.locator('[data-tool-call-id="batch-a"]');
   const secondRow = page.locator('[data-tool-call-id="batch-b"]');
-  await firstRow.hover();
+  const firstIcon = firstRow.locator("button.tool-row-icon");
+  const secondIcon = secondRow.locator("button.tool-row-icon");
+  await secondRow.locator(".tool-row-content").hover();
+  await page.waitForTimeout(350);
+  assert.equal(await inspection.count(), 0, "hovering row content does not open inspection");
+  await secondIcon.hover();
   await inspection.waitFor();
-  await secondRow.hover();
+  await firstIcon.hover();
   await inspection.hover();
   await page.waitForTimeout(300);
   assert.equal(
-    await firstRow.getAttribute("data-inspection-open"),
+    await secondRow.getAttribute("data-inspection-open"),
     "true",
-    "crossing a neighboring row must not hijack the card",
+    "crossing a neighboring icon must not hijack the card",
   );
-  assert.equal(await secondRow.getAttribute("data-inspection-open"), null);
+  assert.equal(await firstRow.getAttribute("data-inspection-open"), null);
 });

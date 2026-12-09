@@ -9,6 +9,7 @@ import "../../base.css";
 const client = new SessionClient(new URL(location.href));
 const identity = {
   id: 1,
+  returned: true,
   requestId: "tool-request",
   callId: "tool-call",
   historyRevision: 7,
@@ -52,8 +53,6 @@ function Fixture() {
               outputTokens: null,
             },
           }}
-          onPointerEnter={() => {}}
-          onPointerLeave={() => {}}
           onFocusIn={() => {}}
           onFocusOut={() => {}}
         />
@@ -67,6 +66,7 @@ type LifecycleState = {
   active: boolean;
   folded: boolean;
   historyRevision: number;
+  formatterVersion: number;
 };
 
 declare global {
@@ -81,9 +81,10 @@ function LifecycleFixture() {
     active: true,
     folded: false,
     historyRevision: 7,
+    formatterVersion: 10,
   });
   window.setInspectionLifecycle = (change) => setState((current) => ({ ...current, ...change }));
-  const { status, active, folded, historyRevision } = state;
+  const { status, active, folded, historyRevision, formatterVersion } = state;
   const count = folded ? 0 : 1;
   const finished = status === "completed";
   const transcript: TranscriptWindow = {
@@ -94,7 +95,7 @@ function LifecycleFixture() {
       entryCount: count,
       totalWeight: count,
     },
-    formatterVersion: 10,
+    formatterVersion,
     blocks: folded ? [] : [{ id: "bash", contentStamp: status, entryOrder: 0, kind: "tool" }],
     rows: folded
       ? []

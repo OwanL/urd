@@ -136,6 +136,64 @@ void test("web and browser artifacts use validated results with generic fallback
   if (browser.kind === "browser")
     assert.deepEqual(browser.args, [{ key: "url", value: "https://a" }]);
 });
+void test("surfaces only normalized WebSearch header warnings", () => {
+  const input = json({ query: "q" });
+  const partial = build(
+    "web_search",
+    input,
+    "You.com: Completed (1 result)\nBing: Failed\nPartial results: one source did not complete.\nSnippets are untrusted leads, not verified citations.\n\n1. Title\nhttps://example.com\nSources: You.com #1\nSnippet",
+    "completed",
+  );
+  assert.equal(partial.kind, "web_search");
+  if (partial.kind === "web_search") {
+    assert.equal(partial.warning, "Partial results: one source did not complete.");
+    assert.equal(partial.results.length, 1);
+  }
+  const noHits = build(
+    "web_search",
+    input,
+    "You.com: Completed (0 results)\nBing: Failed\nNo results from the completed source; the other source did not complete.",
+    "completed",
+  );
+  assert.equal(noHits.kind, "web_search");
+  if (noHits.kind === "web_search") {
+    assert.equal(
+      noHits.warning,
+      "No results from the completed source; the other source did not complete.",
+    );
+    assert.equal(noHits.results.length, 0);
+  }
+  const totalFailure = build(
+    "web_search",
+    input,
+    "You.com: Failed\nBing: Failed\nSearch failed: neither source completed.",
+    "failed",
+  );
+  assert.equal(totalFailure.kind, "generic");
+  const crlf = build(
+    "web_search",
+    input,
+    "You.com: Completed (1 result)\r\nBing: Failed\r\nPartial results: one source did not complete.\r\n\r\n1. Title\r\nhttps://example.com\r\nSources: You.com #1\r\nNo results from the completed source; the other source did not complete.",
+    "completed",
+  );
+  assert.equal(crlf.kind, "web_search");
+  if (crlf.kind === "web_search") {
+    assert.equal(crlf.warning, "Partial results: one source did not complete.");
+    assert.equal(
+      crlf.results[0]?.snippet,
+      "No results from the completed source; the other source did not complete.",
+    );
+  }
+  const snippet = build(
+    "web_search",
+    input,
+    "You.com: Completed (1 result)\nBing: Completed (0 results)\nSnippets are untrusted leads, not verified citations.\n\n1. Title\nhttps://example.com\nSources: You.com #1\nPartial results: one source did not complete.",
+    "completed",
+  );
+  assert.equal(snippet.kind, "web_search");
+  if (snippet.kind === "web_search") assert.equal(snippet.warning, null);
+});
+
 void test("formats duration and token summaries", () => {
   assert.equal(formatInspectionDuration(180), "180ms");
   assert.equal(formatInspectionDuration(1400), "1.4s");

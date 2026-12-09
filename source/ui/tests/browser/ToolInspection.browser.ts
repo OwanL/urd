@@ -153,7 +153,7 @@ void test("inspection follows a hovered call through staged surface replacement"
     },
   );
   await page.goto(`${url}?lifecycle`);
-  const row = page.locator(".transcript-surface:not([inert]) .tool-row");
+  const row = page.locator(".transcript-surface:not([inert]) .tool-row-icon");
   const card = page.locator(".tool-inspection-popover");
   const advance = (change: Parameters<typeof window.setInspectionLifecycle>[0]) =>
     page.evaluate((change) => window.setInspectionLifecycle(change), change);
@@ -161,31 +161,52 @@ void test("inspection follows a hovered call through staged surface replacement"
   await port.focus();
   await row.hover();
   await card.getByText("Running…").waitFor();
+  const border = await card.evaluate((node) => getComputedStyle(node).borderColor);
+  await card.hover();
+  await page.waitForTimeout(300);
+  assert.equal(await card.count(), 1, "hovering the card retains its border/card attachment");
+  assert.equal(await card.evaluate((node) => getComputedStyle(node).borderColor), border);
   assert.equal(
     await port.evaluate((node) => node === document.activeElement),
     true,
     "hover must not steal focus",
   );
   assert.equal(await row.getAttribute("aria-expanded"), "true");
-  assert.equal(await row.getAttribute("data-inspection-open"), "true");
+  assert.equal(
+    await row.evaluate((node) => node.closest(".tool-row")?.getAttribute("data-inspection-open")),
+    "true",
+  );
   const initialRow = (await row.elementHandle())!;
   const initialCard = (await card.elementHandle())!;
   const raw = card.getByRole("button", { name: "Raw" });
-  await advance({ status: "running" });
-  await page.locator('.tool-row[aria-label*="Running"]').waitFor();
+  await raw.click();
+  await advance({ status: "running", formatterVersion: 11 });
+  await page.locator('.tool-row[data-tool-status="running"] .tool-row-icon').waitFor();
   assert.equal(await initialRow.evaluate((node) => node.isConnected), false);
   assert.equal(await initialCard.evaluate((node) => node.matches(":popover-open")), true);
+  assert.equal(
+    await raw.getAttribute("aria-expanded"),
+    "true",
+    "Raw state survives forced replacement",
+  );
   assert.equal(requests.length, 1, "anchor replacement must not reload the preview");
-  await raw.focus();
   completed = true;
   await advance({ status: "completed" });
-  await card.getByText(output).waitFor();
+  await card.locator(".tool-inspection-output").getByText(output).waitFor();
   assert.equal(await initialCard.evaluate((node) => node.matches(":popover-open")), true);
   assert.equal(await raw.evaluate((node) => node === document.activeElement), true);
   assert.equal(requests.length, 2, "completion refreshes once");
   await page.keyboard.press("Escape");
   await card.waitFor({ state: "detached" });
   assert.equal(await row.evaluate((node) => node === document.activeElement), true);
+  await row.press("Enter");
+  await card.waitFor();
+  await page.keyboard.press("Escape");
+  await card.waitFor({ state: "detached" });
+  await row.press("Space");
+  await card.waitFor();
+  await page.keyboard.press("Escape");
+  await card.waitFor({ state: "detached" });
   await page.waitForTimeout(300);
   assert.equal(await card.count(), 0, "Escape must not reopen under a resting pointer");
   await page.mouse.move(850, 300);

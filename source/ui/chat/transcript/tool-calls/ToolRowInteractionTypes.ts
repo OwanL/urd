@@ -31,6 +31,7 @@ export interface PreviewIdentity {
   readonly callId: string;
   readonly historyRevision: number;
   readonly payloadFinished: boolean;
+  readonly returned: boolean;
 }
 
 export type Preview =

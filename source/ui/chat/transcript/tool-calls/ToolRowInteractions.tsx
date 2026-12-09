@@ -9,7 +9,7 @@ import { isToolAnchorVisible, useToolAnchorVisibility } from "./useToolAnchorVis
 import "./tool-row-interactions.css";
 
 interface ToolRowInteractionContext {
-  readonly openInspection: (anchor: HTMLElement, activation: "focus" | "touch") => void;
+  readonly openInspection: (anchor: HTMLElement, activation: "focus" | "touch" | "click") => void;
   readonly scheduleInspection: (anchor: HTMLElement) => void;
   readonly registerInspection: (anchor: HTMLElement, source: InspectionSource) => () => void;
   readonly leaveSource: (anchor: HTMLElement) => void;
@@ -26,11 +26,7 @@ export function useToolRowInteractions(): ToolRowInteractionContext {
 }
 
 function sameCall(source: InspectionSource, target: InspectionSource) {
-  return (
-    source.requestId === target.requestId &&
-    source.callId === target.callId &&
-    source.returned === target.returned
-  );
+  return source.requestId === target.requestId && source.callId === target.callId;
 }
 
 export function ToolRowInteractionsProvider({
@@ -155,6 +151,22 @@ export function ToolRowInteractionsProvider({
   const registerInspection = useCallback(
     (anchor: HTMLElement, source: InspectionSource) => {
       sources.current.set(anchor, source);
+      const current = activeRef.current;
+      const view = scope.current;
+      if (
+        current &&
+        current.focusOpen &&
+        sameCall(source, current) &&
+        document.activeElement === anchor &&
+        (!current.anchor.isConnected ||
+          !sources.current.has(current.anchor) ||
+          !isToolAnchorVisible(current.anchor, view.root)) &&
+        isToolAnchorVisible(anchor, view.root)
+      ) {
+        const rebound = { ...current, ...source, anchor, focusAnchor: anchor };
+        activeRef.current = rebound;
+        setActive(rebound);
+      }
       function changed() {
         const current = activeRef.current;
         if (current && sameCall(source, current)) syncInspection();
@@ -170,7 +182,7 @@ export function ToolRowInteractionsProvider({
   );
 
   const openInspection = useCallback(
-    (anchor: HTMLElement, activation: "hover" | "focus" | "touch") => {
+    (anchor: HTMLElement, activation: "hover" | "focus" | "touch" | "click") => {
       const view = scope.current;
       const source = sources.current.get(anchor);
       if (
@@ -191,9 +203,9 @@ export function ToolRowInteractionsProvider({
         return;
       clearTimers();
       const focusOpen = activation === "focus";
-      const touchOpen = activation === "touch";
+      const touchOpen = activation === "touch" || activation === "click";
       if (current?.anchor === anchor) {
-        if (touchOpen && current.touchOpen) dismiss();
+        if (activation === "click" && current.touchOpen) dismiss();
         else if (touchOpen || (focusOpen && !current.focusOpen)) {
           const updated = { ...current, touchOpen: touchOpen || current.touchOpen, focusOpen };
           activeRef.current = updated;
@@ -307,6 +319,14 @@ export function ToolRowInteractionsProvider({
       {active && (
         <Popover
           key={active.id}
+          onPointerEnter={() => {
+            popoverHoveredRef.current = true;
+            clearTimers();
+          }}
+          onPointerLeave={() => {
+            popoverHoveredRef.current = false;
+            scheduleClose();
+          }}
           anchor={popoverAnchor}
           focusAnchor={focusAnchor}
           class="tool-inspection-popover"
@@ -328,14 +348,6 @@ export function ToolRowInteractionsProvider({
             sessionId={sessionId}
             active={active}
             shownPreview={preview?.id === active.id ? preview : null}
-            onPointerEnter={() => {
-              popoverHoveredRef.current = true;
-              clearTimers();
-            }}
-            onPointerLeave={() => {
-              popoverHoveredRef.current = false;
-              scheduleClose();
-            }}
             onFocusIn={() => {
               popoverFocusedRef.current = true;
               clearTimers();

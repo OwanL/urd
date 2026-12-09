@@ -6,6 +6,11 @@ import { prefersReducedMotion } from "../../../preferences/MotionPreference.ts";
 import { useToolRowInteractions } from "./ToolRowInteractions.tsx";
 import type { presentToolDraft } from "./ToolDraftPresentation.ts";
 import {
+  bridgedDraftTitle,
+  clearDraftTitle,
+  rememberDraftTitle,
+} from "./ToolInspectionPresentation.ts";
+import {
   formatElapsedTime,
   toolCallDisplay,
   toolElapsedMilliseconds,
@@ -57,6 +62,7 @@ export function ToolRow({
   | { draftRow: DraftToolRowProps; tool?: never; label?: never }
 )) {
   const row = useRef<HTMLDivElement>(null);
+  const iconButton = useRef<HTMLButtonElement>(null);
   const interactions = useToolRowInteractions();
   const [now, setNow] = useState(() => Date.now());
   const rowStatus = tool ? toolRowStatus(tool, completion) : null;
@@ -114,7 +120,34 @@ export function ToolRow({
     };
   }, [paused, root, running]);
 
-  const display = toolCallDisplay(tool?.name, draftRow?.presentation ?? label ?? null, {
+  const bridgeKey = tool?.callId ?? draftRow?.draft.entryId;
+  const bridged = bridgeKey ? bridgedDraftTitle(bridgeKey) : undefined;
+  const hasTool = Boolean(tool);
+  const toolClosed = tool?.isClosed ?? false;
+  useLayoutEffect(() => {
+    if (draftRow) {
+      rememberDraftTitle(
+        draftRow.draft.entryId,
+        draftRow.presentation.title,
+        draftRow.presentation.detail,
+      );
+      if (draftRow.draft.callId !== draftRow.draft.entryId)
+        rememberDraftTitle(
+          draftRow.draft.callId,
+          draftRow.presentation.title,
+          draftRow.presentation.detail,
+        );
+    }
+    if (hasTool && bridgeKey) {
+      if (label?.title || toolClosed) clearDraftTitle(bridgeKey);
+    }
+  }, [bridgeKey, draftRow, hasTool, label?.title, toolClosed]);
+  const effectiveLabel = label?.title
+    ? label
+    : tool && !tool.isClosed && bridged
+      ? { ...label, title: bridged.title, detail: bridged.detail }
+      : label;
+  const display = toolCallDisplay(tool?.name, draftRow?.presentation ?? effectiveLabel ?? null, {
     completion,
     kind: draftRow?.presentation.icon,
   });
@@ -127,8 +160,15 @@ export function ToolRow({
   const registerInspection = interactions.registerInspection;
   const { requestId, callId, isClosed, outcome, endedAt, name } = tool ?? {};
   useLayoutEffect(() => {
-    if (!row.current || !rowStatus || requestId === undefined || callId === undefined) return;
-    return registerInspection(row.current, {
+    if (
+      !row.current ||
+      !iconButton.current ||
+      !rowStatus ||
+      requestId === undefined ||
+      callId === undefined
+    )
+      return;
+    return registerInspection(iconButton.current, {
       requestId,
       callId,
       returned: completion,
@@ -157,7 +197,9 @@ export function ToolRow({
     title,
   ]);
 
-  const open = Boolean(tool && row.current && interactions.openAnchor === row.current);
+  const open = Boolean(
+    tool && iconButton.current && interactions.openAnchor === iconButton.current,
+  );
   const timeText = draftRow
     ? `${draftRow.draft.argumentBytes.toLocaleString()} B`
     : measuredElapsed === null
@@ -188,60 +230,46 @@ export function ToolRow({
       data-tool-background={tool?.background}
       data-batched-with-previous={batchedWithPrevious}
       data-batched-with-next={next}
-      tabIndex={tool ? 0 : undefined}
-      aria-label={tool ? `Inspect ${inspectLabel}, ${statusLabels[status]}` : undefined}
-      aria-haspopup={tool ? "dialog" : undefined}
-      aria-expanded={tool ? open : undefined}
       data-inspection-open={open || undefined}
-      onPointerEnter={
-        tool
-          ? (event) => {
-              if (event.pointerType !== "touch")
-                interactions.scheduleInspection(event.currentTarget);
-            }
-          : undefined
-      }
-      onPointerLeave={
-        tool
-          ? (event) => {
-              if (event.pointerType !== "touch") interactions.leaveSource(event.currentTarget);
-            }
-          : undefined
-      }
-      onPointerUp={
-        tool
-          ? (event) => {
-              if (event.pointerType === "touch")
-                interactions.openInspection(event.currentTarget, "touch");
-            }
-          : undefined
-      }
-      onFocus={
-        tool
-          ? (event) => {
-              if (event.currentTarget.matches(":focus-visible"))
-                interactions.openInspection(event.currentTarget, "focus");
-            }
-          : undefined
-      }
-      onBlur={
-        tool
-          ? (event) => interactions.blurSource(event.currentTarget, event.relatedTarget)
-          : undefined
-      }
     >
       {rail && batchedWithPrevious && next && (
         <span class="tool-row-rail-extension" aria-hidden="true" />
       )}
       {tool && flash && <span class="tool-row-flash" aria-hidden="true" />}
-      <span
-        class={`tool-row-icon${failed ? " is-failed" : ""}`}
-        aria-label={draftRow ? iconLabel : undefined}
-        role={draftRow ? "img" : undefined}
-        data-tool-icon={iconName}
-      >
-        {glyph}
-      </span>
+      {tool ? (
+        <button
+          ref={iconButton}
+          type="button"
+          class={`tool-row-icon${failed ? " is-failed" : ""}`}
+          aria-label={`Inspect ${inspectLabel}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          data-tool-icon={iconName}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== "touch") interactions.scheduleInspection(event.currentTarget);
+          }}
+          onPointerLeave={(event) => {
+            if (event.pointerType !== "touch") interactions.leaveSource(event.currentTarget);
+          }}
+          onFocus={(event) => {
+            if (event.currentTarget.matches(":focus-visible"))
+              interactions.openInspection(event.currentTarget, "focus");
+          }}
+          onBlur={(event) => interactions.blurSource(event.currentTarget, event.relatedTarget)}
+          onClick={(event) => interactions.openInspection(event.currentTarget, "click")}
+        >
+          {glyph}
+        </button>
+      ) : (
+        <span
+          class={`tool-row-icon${failed ? " is-failed" : ""}`}
+          aria-label={iconLabel}
+          role="img"
+          data-tool-icon={iconName}
+        >
+          {glyph}
+        </span>
+      )}
       <div class="tool-row-content">
         {title && (
           <span class={titleClass} data-tool-title="" data-streaming-field="title">

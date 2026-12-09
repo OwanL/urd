@@ -91,6 +91,7 @@
     monospace;
 }
 .tool-inspection-output pre,
+.tool-inspection-markdown,
 .tool-artifact-code,
 .tool-artifact-input,
 .tool-inspection-section pre {
@@ -110,6 +111,17 @@
   user-select: text;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.tool-inspection-markdown {
+  font:
+    12px/1.5 system-ui,
+    sans-serif;
+}
+.tool-inspection-markdown > :first-child {
+  margin-top: 0;
+}
+.tool-inspection-markdown > :last-child {
+  margin-bottom: 0;
 }
 .tool-inspection-output pre.is-prose {
   padding: 8px 10px;

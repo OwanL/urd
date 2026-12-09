@@ -17,6 +17,9 @@ export interface PopoverProps {
   initialFocus?: RefObject<HTMLElement | null>;
   // Hover-opened surfaces must not take focus from what the user is doing.
   autoFocus?: boolean;
+  // Link sequential keyboard navigation to a non-autofocusing trigger.
+  followAnchorTabOrder?: boolean;
+  closeOnOutsideFocus?: boolean;
   onClose: (returnFocus: boolean) => void;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
@@ -66,6 +69,8 @@ export function Popover({
   growFromAnchor = false,
   initialFocus,
   autoFocus = true,
+  followAnchorTabOrder = false,
+  closeOnOutsideFocus = true,
   onClose,
   onPointerEnter,
   onPointerLeave,
@@ -175,7 +180,7 @@ export function Popover({
       if (anchor.current !== observedAnchor) position();
     };
     element.style.visibility = "hidden";
-    element.showPopover();
+    element.showPopover(followAnchorTabOrder ? { source: anchor.current } : undefined);
     position();
     if (interactive) {
       document.dispatchEvent(new Event("urd:popover-open"));
@@ -183,7 +188,7 @@ export function Popover({
     }
     observer.observe(element);
     document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("focusin", outside, true);
+    if (closeOnOutsideFocus) document.addEventListener("focusin", outside, true);
     document.addEventListener("keydown", escape, !interactive);
     window.addEventListener("resize", schedule);
     window.addEventListener("scroll", onAncestorScroll, true);
@@ -198,7 +203,7 @@ export function Popover({
       window.removeEventListener("scroll", onAncestorScroll, true);
       if (element.matches(":popover-open")) element.hidePopover();
     };
-  }, [anchor, growFromAnchor, placement, role]);
+  }, [anchor, closeOnOutsideFocus, followAnchorTabOrder, growFromAnchor, placement, role]);
 
   // Some consumers replace the control while leaving the surface open and focused.
   useLayoutEffect(() => refreshAnchor.current?.());

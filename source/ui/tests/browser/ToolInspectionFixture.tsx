@@ -29,11 +29,16 @@ function Fixture() {
           sessionId="session"
           active={{
             ...identity,
-            kind: "inspection",
             anchor: document.body,
             returned: true,
             label: "Tool inspection",
-            pinned: true,
+            iconName: "terminal",
+            toolName: "bash",
+            target: null,
+            status: "completed",
+            elapsedMs: null,
+            touchOpen: false,
+            focusOpen: false,
           }}
           shownPreview={{
             ...identity,
@@ -47,10 +52,10 @@ function Fixture() {
               outputTokens: null,
             },
           }}
-          copyState="idle"
           onPointerEnter={() => {}}
           onPointerLeave={() => {}}
-          onCopy={() => {}}
+          onFocusIn={() => {}}
+          onFocusOut={() => {}}
         />
       )}
     </>

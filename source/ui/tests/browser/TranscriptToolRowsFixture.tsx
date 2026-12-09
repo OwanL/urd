@@ -182,6 +182,16 @@ render(
         responseStatusContext={undefined}
       />
     </section>
+    <section aria-label="Dense batch">
+      {(["batch-a", "batch-b"] as const).map((callId, index) => (
+        <ToolRow
+          tool={{ ...tool, callId, batchedWithPrevious: index === 1, batchedWithNext: index === 0 }}
+          label={{ icon: "read", title: callId, detail: null, path: null }}
+          root={null}
+          paused
+        />
+      ))}
+    </section>
   </ToolRowInteractionsProvider>,
   document.body,
 );

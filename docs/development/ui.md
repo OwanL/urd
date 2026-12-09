@@ -331,10 +331,12 @@ The current shape in [`WorkspaceState.ts`](../../source/ui/workspace/WorkspaceSt
 alongside placeholder/generated title provenance, so a generated backend title is not
 mistaken for an unnamed tab. Incompatible earlier state is discarded.
 The palette uses neutral black/charcoal surfaces and grey controls; semantic error
-colours remain distinct. Transcript text uses the Markdown renderer. Tool icons open a shared
-inspection card by hover, click or keyboard; hover alone preserves composer focus. A pinned card
-stays attached to the same visible call when its row is replaced and refreshes when the call
-finishes. File rows offer Copy path and Reveal in Explorer.
+colours remain distinct. Transcript text uses the Markdown renderer. Saved tool rows open a shared
+inspection card on whole-row hover, keyboard focus or touch tap, without taking focus on open.
+Mouse clicks do not activate rows, and file titles are plain labels. Inspection stays attached to
+the same visible call across row replacement while it is still hovered, focused or touch-open.
+The card shows a tool-specific preview and a **Raw** disclosure. Only **Show more** requests the
+full transcript; the request is abortable and scoped to the call and its history revision.
 
 Subagent calls use single-line rows showing the child title, model, elapsed assignment time, and
 cost including descendants. Visible rows refresh pending titles and live metrics. Selecting a

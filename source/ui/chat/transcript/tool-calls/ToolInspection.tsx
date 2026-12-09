@@ -1,11 +1,26 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import type { ToolCallTranscript } from "../../../sessions/transcript/Messages.ts";
-import { formatTokenCount } from "../../TokenCountFormatting.ts";
+import { Icon } from "../../../controls/Icon.tsx";
 import { LiveTranscriptHeight } from "../LiveTranscriptHeight.ts";
 import { StreamingTextReveal, supportsStreamingReveal } from "../StreamingTextReveal.ts";
 import { formatToolInput } from "./ToolCallInspection.ts";
-import type { CopyState, InspectionTarget, Preview } from "./ToolRowInteractionTypes.ts";
+import { ToolInspectionArtifacts } from "./ToolInspectionArtifacts.tsx";
+import {
+  buildToolInspectionPresentation,
+  formatInspectionDuration,
+  formatInspectionTokens,
+} from "./ToolInspectionPresentation.ts";
+import type { InspectionTarget, Preview } from "./ToolRowInteractionTypes.ts";
+
+const statusLabels: Partial<Record<InspectionTarget["status"], string>> = {
+  failed: "Failed",
+  cancelled: "Cancelled",
+  interrupted: "Interrupted",
+  "not-run": "Not run",
+  running: "Running",
+  pending: "Pending",
+};
 
 interface FullInspection {
   source: ToolCallTranscript;
@@ -17,21 +32,22 @@ export function ToolInspection({
   sessionId,
   active,
   shownPreview,
-  copyState,
   onPointerEnter,
   onPointerLeave,
-  onCopy,
+  onFocusIn,
+  onFocusOut,
 }: {
   client: Pick<SessionClient, "readToolCallTranscript">;
   sessionId: string;
   active: InspectionTarget;
   shownPreview: Preview | null;
-  copyState: CopyState;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
-  onCopy: () => void;
+  onFocusIn: (event: FocusEvent) => void;
+  onFocusOut: (event: FocusEvent) => void;
 }) {
   const preview = shownPreview?.state === "ready" ? shownPreview.transcript : null;
+  const [raw, setRaw] = useState(false);
   const [readAttempt, setReadAttempt] = useState<number | null>(null);
   const [detail, setDetail] = useState<FullInspection | null>(null);
   const { requestId, callId, historyRevision, returned } = active;
@@ -49,7 +65,6 @@ export function ToolInspection({
   useLayoutEffect(() => {
     const row = outputRow.current;
     const root = outputRoot.current;
-    if (!row || !root) return;
     if (readAttempt !== null) usedDetail.current = true;
     // Only a running preview observed in this open, non-history card can make its
     // subsequent final preview eligible. Detail reads and historical opens are baselines.
@@ -61,6 +76,7 @@ export function ToolInspection({
       shownPreview.transcript.output === null
     )
       sawRunning.current = true;
+    if (!row || !root) return;
     const final =
       !usedDetail.current &&
       sawRunning.current &&
@@ -119,25 +135,52 @@ export function ToolInspection({
     setReadAttempt(expanded && !failed ? null : (readAttempt ?? 0) + 1);
   }
 
+  const presentation = useMemo(
+    () =>
+      buildToolInspectionPresentation(
+        active.toolName,
+        transcript?.input ?? null,
+        transcript?.output ?? null,
+        active.status,
+      ),
+    [active.toolName, active.status, transcript?.input, transcript?.output],
+  );
+  const status = statusLabels[active.status];
+  const duration = active.elapsedMs === null ? null : formatInspectionDuration(active.elapsedMs);
+  const tokens = formatInspectionTokens(
+    transcript?.inputTokens ?? null,
+    transcript?.outputTokens ?? null,
+  );
   return (
-    <div class="tool-inspection" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
-      <header class="detail-card-heading tool-inspection-header">
-        <h2 class="detail-card-title">{active.label}</h2>
-        <button
-          type="button"
-          class="tool-overlay-action"
-          aria-label="Copy full tool input and output"
-          aria-disabled={copyState === "copying"}
-          onClick={onCopy}
-        >
-          {copyState === "copying"
-            ? "Copying…"
-            : copyState === "copied"
-              ? "Copied"
-              : copyState === "error"
-                ? "Copy failed"
-                : "Copy"}
-        </button>
+    <div
+      class="tool-inspection"
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onFocusIn={onFocusIn}
+      onFocusOut={onFocusOut}
+    >
+      <header class="tool-inspection-header">
+        <div class="tool-inspection-heading">
+          <span
+            class={
+              active.status === "failed" ? "tool-inspection-icon is-danger" : "tool-inspection-icon"
+            }
+          >
+            <Icon name={active.iconName} />
+          </span>
+          <strong>{active.toolName ?? active.label}</strong>
+          {active.returned && <span class="tool-inspection-returned">Returned</span>}
+          {active.target && active.target !== (active.toolName ?? active.label) && (
+            <span class="tool-inspection-target">{active.target}</span>
+          )}
+        </div>
+        <div class="tool-inspection-meta">
+          {status && <span class={active.status === "failed" ? "is-danger" : ""}>{status}</span>}
+          {status && duration && <span> · </span>}
+          {duration && <span>{duration}</span>}
+          {(status || duration) && tokens && <span> · </span>}
+          {tokens && <span class="tool-inspection-tokens">{tokens}</span>}
+        </div>
       </header>
       {shownPreview?.state === "missing" && (
         <p class="tool-inspection-message">Tool call is no longer available.</p>
@@ -147,56 +190,75 @@ export function ToolInspection({
           Could not load tool call.
         </p>
       )}
-      <div class="tool-inspection-section">
-        <h3>
-          {active.returned ? "Original call input" : "Input"}
-          <TokenCount tokens={transcript?.inputTokens ?? null} />
-        </h3>
-        <pre>{transcript ? formatToolInput(transcript.input) : previewStatus(shownPreview)}</pre>
-        {active.returned && (
-          <p class="tool-inspection-note">Shown for reference; not resent to the model.</p>
-        )}
-      </div>
-      <div class="tool-inspection-section">
-        <h3>
-          Output
-          <TokenCount tokens={transcript?.outputTokens ?? null} />
-        </h3>
-        <div ref={outputRow} data-live-height-output>
-          <pre ref={outputRoot}>
-            {transcript ? (transcript.output ?? "Running…") : previewStatus(shownPreview)}
-          </pre>
-        </div>
-      </div>
-      {preview?.truncated && (
-        <div class="tool-inspection-note">
-          <button
-            type="button"
-            class="tool-overlay-action"
-            aria-expanded={expanded && !failed}
-            onClick={toggleDetail}
+      {transcript ? (
+        <ToolInspectionArtifacts
+          presentation={presentation}
+          outputRow={outputRow}
+          outputRoot={outputRoot}
+        />
+      ) : (
+        (!shownPreview || shownPreview.state === "loading") && (
+          <div class="tool-inspection-artifact">Loading…</div>
+        )
+      )}
+      <footer class="tool-inspection-footer">
+        <button
+          type="button"
+          class="tool-inspection-raw-toggle"
+          aria-expanded={raw}
+          onClick={() => setRaw(!raw)}
+        >
+          <span
+            aria-hidden="true"
+            class={raw ? "tool-inspection-chevron is-open" : "tool-inspection-chevron"}
           >
-            {failed ? "Retry" : expanded ? "Show less" : "Show more"}
-          </button>
-          {expanded && !loaded?.transcript && (
-            <span role="status">
-              {failed ? " Could not load full tool call." : " Loading full tool call…"}
-            </span>
-          )}
+            ▸
+          </span>{" "}
+          Raw
+        </button>
+        {preview?.truncated && (
+          <div class="tool-inspection-detail">
+            <button
+              type="button"
+              class="tool-inspection-more"
+              aria-expanded={expanded && !failed}
+              onClick={toggleDetail}
+            >
+              {failed ? "Retry" : expanded ? "Show less" : "Show more"}
+            </button>
+            {expanded && !loaded?.transcript && (
+              <span role="status">
+                {failed ? " Could not load full tool call." : " Loading full tool call…"}
+              </span>
+            )}
+          </div>
+        )}
+      </footer>
+      {raw && (
+        <div class="tool-inspection-raw">
+          <section class="tool-inspection-section">
+            <h3>{active.returned ? "Original call input" : "Input"}</h3>
+            <pre>
+              {transcript ? formatToolInput(transcript.input) : previewStatus(shownPreview)}
+            </pre>
+            {active.returned && (
+              <p class="tool-inspection-note">Shown for reference; not resent to the model.</p>
+            )}
+          </section>
+          <section class="tool-inspection-section">
+            <h3>Output</h3>
+            <pre>
+              {transcript
+                ? (transcript.output ?? presentation.outputPlaceholder)
+                : previewStatus(shownPreview)}
+            </pre>
+          </section>
         </div>
       )}
-      <span class="tool-inspection-feedback" aria-live="polite">
-        {copyState === "error" ? "Could not copy tool call." : ""}
-      </span>
     </div>
   );
 }
 
 function previewStatus(preview: Preview | null): string {
   return !preview || preview.state === "loading" ? "Loading…" : "—";
-}
-
-function TokenCount({ tokens }: { tokens: number | null }) {
-  if (tokens === null) return null;
-  return <span class="tool-inspection-tokens">~{formatTokenCount(tokens)} tokens</span>;
 }

@@ -1,19 +1,19 @@
 import type { RefObject } from "preact";
 import { useEffect, type Dispatch, type StateUpdater } from "preact/hooks";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
-import type { ActiveTarget, Preview, PreviewIdentity } from "./ToolRowInteractionTypes.ts";
+import type { InspectionTarget, Preview, PreviewIdentity } from "./ToolRowInteractionTypes.ts";
 
 export function useToolPreview(
-  active: ActiveTarget | null,
-  activeRef: RefObject<ActiveTarget | null>,
+  active: InspectionTarget | null,
+  activeRef: RefObject<InspectionTarget | null>,
   client: SessionClient,
   sessionId: string,
   setPreview: Dispatch<StateUpdater<Preview | null>>,
 ) {
-  const resultStamp = active?.kind === "inspection" ? active.resultStamp : undefined;
+  const resultStamp = active?.resultStamp;
   useEffect(() => {
     const target = activeRef.current;
-    if (!target || target.kind !== "inspection") return;
+    if (!target) return;
     const controller = new AbortController();
     const identity: PreviewIdentity = {
       id: target.id,
@@ -31,8 +31,7 @@ export function useToolPreview(
       const active = activeRef.current;
       return (
         !controller.signal.aborted &&
-        active?.kind === "inspection" &&
-        active.id === target.id &&
+        active?.id === target.id &&
         active.resultStamp === target.resultStamp
       );
     };

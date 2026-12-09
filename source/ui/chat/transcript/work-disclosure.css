@@ -52,14 +52,3 @@
 .transcript-work-content > .message {
   margin-bottom: 0;
 }
-
-.transcript-work-entry .tool-row.is-call-row button.tool-row-icon[aria-expanded="false"]:hover {
-  color: var(--text-secondary);
-  background: transparent;
-}
-
-.transcript-work-entry
-  .tool-row.is-call-row
-  button.tool-row-icon.is-failed[aria-expanded="false"]:hover {
-  color: var(--danger);
-}

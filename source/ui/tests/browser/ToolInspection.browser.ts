@@ -54,11 +54,14 @@ void test("tool inspection requests full text only on demand, retries, and abort
     else await pending;
   });
   await page.goto(url);
-  const showMore = page.getByRole("button", { name: "Show more" });
-  await showMore.waitFor();
+  const raw = page.getByRole("button", { name: "Raw" });
+  await raw.waitFor();
+  assert.equal(await raw.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.getByRole("button", { name: /Copy/ }).count(), 0);
+  assert.equal(await page.locator(".tool-inspection-header").getByText("Completed").count(), 0);
+  assert.equal(await page.getByText("Original call input").count(), 0);
   assert.equal(requests.length, 0);
-  assert.equal(await page.locator(".tool-inspection-tokens").count(), 1);
-  const initialOutput = page.locator(".tool-inspection-section pre").last();
+  const initialOutput = page.locator(".tool-inspection-output[data-live-height-output] pre");
   assert.equal(await initialOutput.textContent(), "Output prefix");
   assert.equal(
     await initialOutput.evaluate((pre) =>
@@ -70,11 +73,34 @@ void test("tool inspection requests full text only on demand, retries, and abort
     "opening historical output must not animate",
   );
 
+  const outputElement = (await initialOutput.elementHandle())!;
+  await raw.press("Enter");
+  assert.equal(
+    await initialOutput.evaluate((node, original) => node === original, outputElement),
+    true,
+  );
+  assert.equal(
+    await initialOutput.evaluate((pre) =>
+      [...CSS.highlights.values()].some((highlight) =>
+        [...highlight].some((range) => pre.contains(range.startContainer)),
+      ),
+    ),
+    false,
+    "opening Raw must not replay historical output",
+  );
+  assert.equal(await raw.getAttribute("aria-expanded"), "true");
+  await page.getByText("Original call input").waitFor();
+  await page.getByText("Shown for reference; not resent to the model.").waitFor();
+  assert.equal(requests.length, 0, "Raw does not request full text");
+  const showMore = page.getByRole("button", { name: "Show more" });
   await showMore.press("Enter");
   await page.getByText("Could not load full tool call.").waitFor();
   await page.getByRole("button", { name: "Retry" }).press("Enter");
-  await page.getByText(full.output).waitFor();
-  assert.equal(await page.locator(".tool-inspection-tokens").count(), 2);
+  await initialOutput.filter({ hasText: full.output }).waitFor();
+  assert.match(
+    (await page.locator(".tool-inspection-tokens").allTextContents()).join(" "),
+    /1 in.*6 out/,
+  );
   assert.deepEqual(
     [...requests[1]!.searchParams],
     [
@@ -85,7 +111,7 @@ void test("tool inspection requests full text only on demand, retries, and abort
   );
 
   await page.getByRole("button", { name: "Show less" }).press("Enter");
-  await page.getByText(full.output).waitFor({ state: "detached" });
+  await initialOutput.filter({ hasText: full.output }).waitFor({ state: "detached" });
   const started = page.waitForRequest(endpoint);
   await showMore.press("Enter");
   await started;
@@ -97,12 +123,13 @@ void test("tool inspection requests full text only on demand, retries, and abort
   await aborted;
   release();
   await page.getByRole("button", { name: "Open inspection" }).click();
+  await raw.click();
   await showMore.waitFor();
   assert.equal(requests.length, 3);
   assert.equal(await page.getByText(full.output).count(), 0);
 });
 
-void test("pinned inspection follows the same visible call through staged surface replacement", async (t) => {
+void test("inspection follows a hovered call through staged surface replacement", async (t) => {
   const { browser, url } = await inspectionFixture(t);
   const page = await browser.newPage({ viewport: { width: 1040, height: 740 } });
   page.setDefaultTimeout(5_000);
@@ -112,8 +139,7 @@ void test("pinned inspection follows the same visible call through staged surfac
   await page.route(
     "**/api/sessions/session/tool-calls/tool-request/tool-call?**",
     async (route) => {
-      const request = new URL(route.request().url());
-      requests.push(request);
+      requests.push(new URL(route.request().url()));
       await route.fulfill({
         json: {
           input: '{"command":"printf ready"}',
@@ -127,102 +153,57 @@ void test("pinned inspection follows the same visible call through staged surfac
     },
   );
   await page.goto(`${url}?lifecycle`);
-  const inspect = page.locator(".transcript-surface:not([inert]) .tool-row-icon");
+  const row = page.locator(".transcript-surface:not([inert]) .tool-row");
   const card = page.locator(".tool-inspection-popover");
   const advance = (change: Parameters<typeof window.setInspectionLifecycle>[0]) =>
     page.evaluate((change) => window.setInspectionLifecycle(change), change);
-  await inspect.click();
+  const port = page.getByRole("region", { name: "Conversation" });
+  await port.focus();
+  await row.hover();
   await card.getByText("Running…").waitFor();
-  const initialButton = (await inspect.elementHandle())!;
+  assert.equal(
+    await port.evaluate((node) => node === document.activeElement),
+    true,
+    "hover must not steal focus",
+  );
+  assert.equal(await row.getAttribute("aria-expanded"), "true");
+  assert.equal(await row.getAttribute("data-inspection-open"), "true");
+  const initialRow = (await row.elementHandle())!;
   const initialCard = (await card.elementHandle())!;
-  const pendingTop = (await inspect.boundingBox())!.y;
-  const copy = card.getByRole("button", { name: "Copy full tool input and output" });
-  await copy.focus();
-
+  const raw = card.getByRole("button", { name: "Raw" });
   await advance({ status: "running" });
-  await page.getByRole("button", { name: /Inspect Terminal.*Running/ }).waitFor();
-  assert.equal(
-    await initialButton.evaluate((button) => button.isConnected),
-    false,
-    "must replace the original DOM anchor",
-  );
-  assert.ok(
-    Math.abs((await inspect.boundingBox())!.y - pendingTop) <= 1,
-    "the visible row stayed in place",
-  );
-  assert.equal(
-    await card.count(),
-    1,
-    "the pinned inspection disappeared when the visible call started",
-  );
-  assert.equal(await initialCard.evaluate((card) => card.matches(":popover-open")), true);
-  assert.equal(await copy.evaluate((button) => button === document.activeElement), true);
-  assert.equal(await inspect.getAttribute("aria-expanded"), "true");
-  assert.equal(requests.length, 1, "replacing the anchor alone must not reload the preview");
-
+  await page.locator('.tool-row[aria-label*="Running"]').waitFor();
+  assert.equal(await initialRow.evaluate((node) => node.isConnected), false);
+  assert.equal(await initialCard.evaluate((node) => node.matches(":popover-open")), true);
+  assert.equal(requests.length, 1, "anchor replacement must not reload the preview");
+  await raw.focus();
   completed = true;
   await advance({ status: "completed" });
   await card.getByText(output).waitFor();
-  assert.equal(await initialCard.evaluate((card) => card.matches(":popover-open")), true);
-  assert.equal(await copy.evaluate((button) => button === document.activeElement), true);
-  assert.equal(requests.length, 2, "completion refreshes the result once");
+  assert.equal(await initialCard.evaluate((node) => node.matches(":popover-open")), true);
+  assert.equal(await raw.evaluate((node) => node === document.activeElement), true);
+  assert.equal(requests.length, 2, "completion refreshes once");
   await page.keyboard.press("Escape");
   await card.waitFor({ state: "detached" });
-  assert.ok(
-    await inspect.evaluate((button) => button === document.activeElement),
-    "Escape returns focus to the replacement",
-  );
-
-  const port = page.getByRole("region", { name: "Conversation" });
-  await port.focus();
+  assert.equal(await row.evaluate((node) => node === document.activeElement), true);
+  await page.waitForTimeout(300);
+  assert.equal(await card.count(), 0, "Escape must not reopen under a resting pointer");
   await page.mouse.move(850, 300);
-  await inspect.hover();
+  await row.hover();
   await card.waitFor();
-  assert.ok(
-    await port.evaluate((node) => node === document.activeElement),
-    "hover does not steal focus",
-  );
   await page.mouse.move(850, 300);
   await card.waitFor({ state: "detached" });
-  await inspect.hover();
+  await row.hover();
   await card.waitFor();
-  await advance({ status: "running" });
-  await card.waitFor({ state: "detached" });
-  await page.getByRole("button", { name: /Inspect Terminal.*Running/ }).waitFor();
-  await page.mouse.move(850, 300);
-  await inspect.hover();
-  await card.waitFor();
-  await inspect.click();
-  await page.mouse.move(850, 300);
-  // Let a hover-only surface's close delay elapse; a pinned one must stay open.
-  await page.waitForTimeout(250);
-  assert.equal(await card.count(), 1, "a deliberate click pins a hover-opened card");
   await advance({ folded: true });
   await card.waitFor({ state: "detached" });
-  await inspect.waitFor({ state: "detached" });
-
   await advance({ folded: false });
-  await inspect.click();
+  await page.mouse.move(850, 300);
+  await row.hover();
   await card.waitFor();
   await advance({ historyRevision: 8 });
   await card.waitFor({ state: "detached" });
-  await page.waitForFunction(() =>
-    document.querySelector('[data-transcript-position-version="2"] .tool-row-icon'),
-  );
-  await inspect.click();
-  await card.waitFor();
-  await page.setViewportSize({ width: 1040, height: 500 });
-  await card.waitFor({ state: "detached" });
-  assert.equal(
-    await inspect.evaluate((button) => button === document.activeElement),
-    false,
-    "dismissal never focuses a clipped row",
-  );
-  await page.setViewportSize({ width: 1040, height: 740 });
-  await inspect.click();
-  await card.waitFor();
   await advance({ active: false });
-  await card.waitFor({ state: "detached" });
 });
 
 void test(
@@ -250,8 +231,8 @@ void test(
     });
     host.model.enqueue({ text: "Tool finished.", delayMs: 600, chunkSize: 1 });
     await host.run(session, "Run the terminal fixture.");
-    const inspect = page.getByRole("button", { name: /Inspect Terminal.*(?:Pending|Running)$/ });
-    await inspect.click();
+    const inspect = page.locator('.tool-row[aria-label^="Inspect Terminal"]');
+    await inspect.hover();
     const card = page.getByRole("dialog", { name: "Tool call details" });
     await card.getByText("Running…").waitFor();
     const initialCard = (await card.elementHandle())!;
@@ -274,11 +255,13 @@ void test(
     );
     assert.equal((await result.textContent())?.trim(), output, "reveal must not change DOM text");
     assert.ok(await result.isVisible());
-    assert.equal(
-      await initialCard.evaluate(
-        (card) => card.matches(":popover-open") && card.contains(document.activeElement),
-      ),
-      true,
-    );
+    assert.equal(await initialCard.evaluate((card) => card.matches(":popover-open")), true);
+
+    const work = page.getByRole("button", { name: /Worked for|Finished work/ });
+    await inspect.waitFor({ state: "hidden" });
+    assert.equal(await work.getAttribute("aria-expanded"), "false");
+    await work.click();
+    await inspect.hover();
+    await card.getByText(output, { exact: true }).waitFor();
   },
 );

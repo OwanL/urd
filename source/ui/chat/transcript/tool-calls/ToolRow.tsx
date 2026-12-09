@@ -57,15 +57,10 @@ export function ToolRow({
   | { draftRow: DraftToolRowProps; tool?: never; label?: never }
 )) {
   const row = useRef<HTMLDivElement>(null);
-  const icon = useRef<HTMLButtonElement>(null);
-  const titleNode = useRef<HTMLButtonElement>(null);
   const interactions = useToolRowInteractions();
   const [now, setNow] = useState(() => Date.now());
-  const status = tool
-    ? toolRowStatus(tool, completion)
-    : draftRow?.draft.state === "drafting"
-      ? "drafting"
-      : "drafted";
+  const rowStatus = tool ? toolRowStatus(tool, completion) : null;
+  const status = rowStatus ?? (draftRow?.draft.state === "drafting" ? "drafting" : "drafted");
   const batchedWithPrevious = draftRow?.batchedWithPrevious ?? tool?.batchedWithPrevious ?? false;
   const next = draftRow?.batchedWithNext ?? (batchContinues || (tool?.batchedWithNext ?? false));
   const previous = useRef({ status, next });
@@ -88,14 +83,6 @@ export function ToolRow({
   }, [flash, rail]);
   const running = status === "running";
   const failed = status === "failed";
-  const path = label?.path;
-  const fileMenuUnmounted = interactions.fileMenuUnmounted;
-  useEffect(() => {
-    const source = titleNode.current;
-    if (!source || !path) return;
-    return () => fileMenuUnmounted(source);
-  }, [path, fileMenuUnmounted]);
-
   useEffect(() => {
     const node = row.current;
     if (!running || paused || !node || !root) return;
@@ -133,22 +120,6 @@ export function ToolRow({
   const glyphInfo = toolCallIcons[kind];
   const iconName = completion ? "return" : glyphInfo.name;
   const iconLabel = completion ? "Returned tool output" : glyphInfo.label;
-  const registerInspection = interactions.registerInspection;
-  const requestId = tool?.requestId;
-  const callId = tool?.callId;
-  const { isClosed, outcome, endedAt } = tool ?? {};
-  useLayoutEffect(() => {
-    if (!icon.current || requestId === undefined || callId === undefined) return;
-    return registerInspection(icon.current, {
-      requestId,
-      callId,
-      returned: completion,
-      label: iconLabel,
-      payloadFinished: Boolean(isClosed && outcome !== null),
-      resultStamp: JSON.stringify([isClosed, outcome, endedAt]),
-    });
-  }, [callId, completion, endedAt, iconLabel, isClosed, outcome, registerInspection, requestId]);
-
   const glyph = <Icon name={iconName} />;
   const title = isAskUser
     ? "Question"
@@ -158,6 +129,40 @@ export function ToolRow({
   const titleClass = `tool-row-title${mono}`;
   const inspectLabel = title && iconLabel !== title ? `${iconLabel}: ${title}` : iconLabel;
   const measuredElapsed = tool ? toolElapsedMilliseconds(tool, now, completion) : null;
+  const registerInspection = interactions.registerInspection;
+  const { requestId, callId, isClosed, outcome, endedAt, name } = tool ?? {};
+  useLayoutEffect(() => {
+    if (!row.current || !rowStatus || requestId === undefined || callId === undefined) return;
+    return registerInspection(row.current, {
+      requestId,
+      callId,
+      returned: completion,
+      label: iconLabel,
+      iconName,
+      toolName: name ?? null,
+      target: title || null,
+      status: rowStatus,
+      elapsedMs: measuredElapsed,
+      payloadFinished: Boolean(isClosed && outcome !== null),
+      resultStamp: JSON.stringify([isClosed, outcome, endedAt]),
+    });
+  }, [
+    callId,
+    completion,
+    endedAt,
+    iconLabel,
+    iconName,
+    isClosed,
+    measuredElapsed,
+    name,
+    outcome,
+    registerInspection,
+    requestId,
+    rowStatus,
+    title,
+  ]);
+
+  const open = Boolean(tool && row.current && interactions.openAnchor === row.current);
   const timeText = draftRow
     ? `${draftRow.draft.argumentBytes.toLocaleString()} B`
     : measuredElapsed === null
@@ -188,68 +193,65 @@ export function ToolRow({
       data-tool-background={tool?.background}
       data-batched-with-previous={batchedWithPrevious}
       data-batched-with-next={next}
+      tabIndex={tool ? 0 : undefined}
+      aria-label={tool ? `Inspect ${inspectLabel}, ${statusLabels[status]}` : undefined}
+      aria-haspopup={tool ? "dialog" : undefined}
+      aria-expanded={tool ? open : undefined}
+      data-inspection-open={open || undefined}
+      onPointerEnter={
+        tool
+          ? (event) => {
+              if (event.pointerType !== "touch")
+                interactions.scheduleInspection(event.currentTarget);
+            }
+          : undefined
+      }
+      onPointerLeave={
+        tool
+          ? (event) => {
+              if (event.pointerType !== "touch") interactions.leaveSource(event.currentTarget);
+            }
+          : undefined
+      }
+      onPointerUp={
+        tool
+          ? (event) => {
+              if (event.pointerType === "touch")
+                interactions.openInspection(event.currentTarget, "touch");
+            }
+          : undefined
+      }
+      onFocus={
+        tool
+          ? (event) => {
+              if (event.currentTarget.matches(":focus-visible"))
+                interactions.openInspection(event.currentTarget, "focus");
+            }
+          : undefined
+      }
+      onBlur={
+        tool
+          ? (event) => interactions.blurSource(event.currentTarget, event.relatedTarget)
+          : undefined
+      }
     >
       {rail && batchedWithPrevious && next && (
         <span class="tool-row-rail-extension" aria-hidden="true" />
       )}
       {tool && flash && <span class="tool-row-flash" aria-hidden="true" />}
-      {tool ? (
-        <button
-          ref={icon}
-          type="button"
-          class={`tool-row-icon${failed ? " is-failed" : ""}`}
-          aria-label={`Inspect ${inspectLabel}, ${statusLabels[status]}`}
-          aria-haspopup="dialog"
-          aria-expanded={icon.current ? interactions.isOpen(icon.current, "inspection") : false}
-          data-tool-icon={iconName}
-          onClick={(event) => interactions.openInspection(event.currentTarget, true)}
-          onPointerEnter={(event) => {
-            if (event.pointerType === "touch") return;
-            interactions.scheduleInspection(event.currentTarget);
-          }}
-          onPointerLeave={(event) => interactions.leaveSource(event.currentTarget)}
-        >
-          {glyph}
-        </button>
-      ) : (
-        <span class="tool-row-icon" aria-label={iconLabel} role="img" data-tool-icon={iconName}>
-          {glyph}
-        </span>
-      )}
+      <span
+        class={`tool-row-icon${failed ? " is-failed" : ""}`}
+        aria-label={draftRow ? iconLabel : undefined}
+        role={draftRow ? "img" : undefined}
+        data-tool-icon={iconName}
+      >
+        {glyph}
+      </span>
       <div class="tool-row-content">
-        {path ? (
-          <button
-            ref={titleNode}
-            class={titleClass}
-            type="button"
-            title={path}
-            aria-label={`File actions: ${title}`}
-            aria-haspopup="menu"
-            aria-expanded={
-              titleNode.current ? interactions.isOpen(titleNode.current, "menu") : false
-            }
-            data-tool-title=""
-            data-streaming-field="title"
-            data-tool-path={path}
-            onClick={(event) => interactions.openFileMenu(event.currentTarget, path)}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              interactions.openFileMenu(event.currentTarget, path);
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
-              event.preventDefault();
-              interactions.openFileMenu(event.currentTarget, path);
-            }}
-          >
+        {title && (
+          <span class={titleClass} data-tool-title="" data-streaming-field="title">
             {title}
-          </button>
-        ) : (
-          title && (
-            <span class={titleClass} data-tool-title="" data-streaming-field="title">
-              {title}
-            </span>
-          )
+          </span>
         )}
         {detail !== null && (
           <span class={`tool-row-detail${mono}`} title={detail} data-streaming-field="detail">

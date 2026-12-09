@@ -1,7 +1,7 @@
 import type { RefObject } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 import { visibleTranscriptArea } from "../TranscriptVisibleArea.ts";
-import type { ActiveTarget } from "./ToolRowInteractionTypes.ts";
+import type { InspectionTarget } from "./ToolRowInteractionTypes.ts";
 
 export function isToolAnchorVisible(anchor: HTMLElement, root: HTMLElement | null) {
   if (!anchor.isConnected || anchor.closest("[inert]") || (root && !root.contains(anchor)))
@@ -20,17 +20,17 @@ export function isToolAnchorVisible(anchor: HTMLElement, root: HTMLElement | nul
 }
 
 export function useToolAnchorVisibility(
-  active: ActiveTarget | null,
-  activeRef: RefObject<ActiveTarget | null>,
+  active: InspectionTarget | null,
+  activeRef: RefObject<InspectionTarget | null>,
   root: HTMLElement | null,
-  dismiss: (returnFocus: boolean) => void,
+  dismiss: () => void,
 ) {
   const activeId = active?.id;
   const anchor = active?.anchor;
   useLayoutEffect(() => {
     if (!anchor || activeId === undefined) return;
     if (!isToolAnchorVisible(anchor, root)) {
-      dismiss(false);
+      dismiss();
       return;
     }
     // Source registration reconciles a detached anchor after the surface commit.
@@ -44,14 +44,14 @@ export function useToolAnchorVisibility(
       );
     }
     function outsideRoot() {
-      if (anchor && stillWatching() && !isToolAnchorVisible(anchor, root)) dismiss(false);
+      if (anchor && stillWatching() && !isToolAnchorVisible(anchor, root)) dismiss();
     }
     const observer =
       typeof IntersectionObserver === "undefined"
         ? null
         : new IntersectionObserver(
             ([entry]) => {
-              if (entry && !entry.isIntersecting && stillWatching()) dismiss(false);
+              if (entry && !entry.isIntersecting && stillWatching()) dismiss();
             },
             { root },
           );

@@ -2,29 +2,19 @@ import { createContext, type ComponentChildren } from "preact";
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Popover } from "../../../controls/Popover.tsx";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
-import { reusableToolCallPreview, toolCallClipboardText } from "./ToolCallInspection.ts";
-import type {
-  ActiveTarget,
-  CopyState,
-  InspectionSource,
-  InspectionTarget,
-  MenuTarget,
-  Preview,
-} from "./ToolRowInteractionTypes.ts";
-import { ToolFileMenu } from "./ToolFileMenu.tsx";
+import type { InspectionSource, InspectionTarget, Preview } from "./ToolRowInteractionTypes.ts";
 import { ToolInspection } from "./ToolInspection.tsx";
 import { useToolPreview } from "./useToolPreview.ts";
 import { isToolAnchorVisible, useToolAnchorVisibility } from "./useToolAnchorVisibility.ts";
 import "./tool-row-interactions.css";
 
 interface ToolRowInteractionContext {
-  readonly openInspection: (anchor: HTMLElement, pin: boolean) => void;
+  readonly openInspection: (anchor: HTMLElement, activation: "focus" | "touch") => void;
   readonly scheduleInspection: (anchor: HTMLElement) => void;
   readonly registerInspection: (anchor: HTMLElement, source: InspectionSource) => () => void;
   readonly leaveSource: (anchor: HTMLElement) => void;
-  readonly openFileMenu: (anchor: HTMLElement, path: string) => void;
-  readonly isOpen: (anchor: HTMLElement, kind: ActiveTarget["kind"]) => boolean;
-  readonly fileMenuUnmounted: (anchor: HTMLElement) => void;
+  readonly blurSource: (anchor: HTMLElement, relatedTarget: EventTarget | null) => void;
+  readonly openAnchor: HTMLElement | null;
 }
 
 const ToolRowInteractionContext = createContext<ToolRowInteractionContext | null>(null);
@@ -58,42 +48,68 @@ export function ToolRowInteractionsProvider({
   root: HTMLElement | null;
   enabled?: boolean;
 }) {
-  const [active, setActive] = useState<ActiveTarget | null>(null);
-  const activeRef = useRef<ActiveTarget | null>(null);
+  const [active, setActive] = useState<InspectionTarget | null>(null);
+  const activeRef = useRef<InspectionTarget | null>(null);
   const scope = useRef({ historyRevision, enabled, root });
   scope.current = { historyRevision, enabled, root };
   const sources = useRef(new Map<HTMLElement, InspectionSource>());
   const inspectionSyncQueued = useRef(false);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [copyState, setCopyState] = useState<CopyState>("idle");
-  const [menuMessage, setMenuMessage] = useState<{ id: number; text: string } | null>(null);
-  const [announcement, setAnnouncement] = useState("");
   const nextId = useRef(0);
   const hoverTimer = useRef<number | undefined>(undefined);
   const closeTimer = useRef<number | undefined>(undefined);
-  const copyTimer = useRef<number | undefined>(undefined);
-  const menuMessageTimer = useRef<number | undefined>(undefined);
-  const announcementTimer = useRef<number | undefined>(undefined);
-  const copyController = useRef<AbortController | null>(null);
+  const popoverHoveredRef = useRef(false);
+  const popoverFocusedRef = useRef(false);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const dismissedHover = useRef<HTMLElement | null>(null);
   const popoverAnchor = useRef<HTMLElement | null>(null);
   popoverAnchor.current = active?.anchor ?? null;
 
-  const dismiss = useCallback((returnFocus: boolean) => {
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    function trackPointer(event: PointerEvent) {
+      if (event.pointerType === "touch") return;
+      if (event.type === "pointerout") {
+        if (!event.relatedTarget) pointer.current = null;
+      } else if (pointer.current) {
+        pointer.current.x = event.clientX;
+        pointer.current.y = event.clientY;
+      } else {
+        pointer.current = { x: event.clientX, y: event.clientY };
+      }
+    }
+    document.addEventListener("pointermove", trackPointer, true);
+    document.addEventListener("pointerout", trackPointer, true);
+    return () => {
+      pointer.current = null;
+      document.removeEventListener("pointermove", trackPointer, true);
+      document.removeEventListener("pointerout", trackPointer, true);
+    };
+  }, [enabled]);
+
+  const isHovered = useCallback((node: HTMLElement) => {
+    if (node.matches(":hover")) return true;
+    // Chromium can leave :hover unset after replacing a node under a stationary
+    // pointer. Hit-test the last position instead of waiting for another move.
+    const position = pointer.current;
+    return position !== null && node.contains(document.elementFromPoint(position.x, position.y));
+  }, []);
+
+  const clearTimers = useCallback(() => {
     clearTimeout(hoverTimer.current);
     clearTimeout(closeTimer.current);
     hoverTimer.current = undefined;
     closeTimer.current = undefined;
-    copyController.current?.abort();
-    copyController.current = null;
-    const current = activeRef.current;
-    if (!current) return;
+  }, []);
+
+  const dismiss = useCallback(() => {
+    clearTimers();
+    popoverHoveredRef.current = false;
+    popoverFocusedRef.current = false;
     activeRef.current = null;
     setActive(null);
     setPreview(null);
-    setCopyState("idle");
-    setMenuMessage(null);
-    if (returnFocus && current.anchor.isConnected) current.anchor.focus({ preventScroll: true });
-  }, []);
+  }, [clearTimers]);
 
   const syncInspection = useCallback(() => {
     if (inspectionSyncQueued.current) return;
@@ -104,48 +120,47 @@ export function ToolRowInteractionsProvider({
       inspectionSyncQueued.current = false;
       const current = activeRef.current;
       const view = scope.current;
-      if (current?.kind !== "inspection") return;
+      if (!current) return;
       if (!view.enabled || view.historyRevision !== current.historyRevision) {
-        dismiss(false);
+        dismiss();
         return;
       }
       let anchor = current.anchor;
       let source = sources.current.get(anchor);
       if (!source || !sameCall(source, current) || !isToolAnchorVisible(anchor, view.root)) {
-        // A hover belongs to the original pointer target, never a replacement.
-        const replacement = current.pinned
-          ? [...sources.current].find(
-              ([node, call]) => sameCall(call, current) && isToolAnchorVisible(node, view.root),
-            )
-          : undefined;
+        const replacement = [...sources.current].find(
+          ([node, call]) =>
+            sameCall(call, current) &&
+            isToolAnchorVisible(node, view.root) &&
+            (isHovered(node) ||
+              popoverHoveredRef.current ||
+              popoverFocusedRef.current ||
+              node === document.activeElement ||
+              current.touchOpen),
+        );
         if (!replacement) {
-          dismiss(false);
+          dismiss();
           return;
         }
         [anchor, source] = replacement;
       }
-      if (
-        anchor === current.anchor &&
-        source.label === current.label &&
-        source.resultStamp === current.resultStamp
-      )
-        return;
       const updated = { ...current, ...source, anchor };
       activeRef.current = updated;
       setActive(updated);
     });
-  }, [dismiss]);
+  }, [dismiss, isHovered]);
 
   const registerInspection = useCallback(
     (anchor: HTMLElement, source: InspectionSource) => {
       sources.current.set(anchor, source);
       function changed() {
         const current = activeRef.current;
-        if (current?.kind === "inspection" && sameCall(source, current)) syncInspection();
+        if (current && sameCall(source, current)) syncInspection();
       }
       changed();
       return () => {
         sources.current.delete(anchor);
+        if (dismissedHover.current === anchor) dismissedHover.current = null;
         changed();
       };
     },
@@ -153,7 +168,7 @@ export function ToolRowInteractionsProvider({
   );
 
   const openInspection = useCallback(
-    (anchor: HTMLElement, pin: boolean) => {
+    (anchor: HTMLElement, activation: "hover" | "focus" | "touch") => {
       const view = scope.current;
       const source = sources.current.get(anchor);
       if (
@@ -164,223 +179,125 @@ export function ToolRowInteractionsProvider({
       )
         return;
       const current = activeRef.current;
-      if (!pin && current?.kind === "inspection" && current.pinned) return;
-      clearTimeout(hoverTimer.current);
-      clearTimeout(closeTimer.current);
-      hoverTimer.current = undefined;
-      closeTimer.current = undefined;
-      if (current?.kind === "inspection" && current.anchor === anchor) {
-        if (!pin) return;
-        if (current.pinned) {
-          dismiss(false);
-          return;
+      if (
+        activation === "hover" &&
+        (dismissedHover.current === anchor ||
+          current?.touchOpen ||
+          popoverHoveredRef.current ||
+          popoverFocusedRef.current)
+      )
+        return;
+      clearTimers();
+      const focusOpen = activation === "focus";
+      const touchOpen = activation === "touch";
+      if (current?.anchor === anchor) {
+        if (touchOpen && current.touchOpen) dismiss();
+        else if (touchOpen || (focusOpen && !current.focusOpen)) {
+          const updated = { ...current, touchOpen: touchOpen || current.touchOpen, focusOpen };
+          activeRef.current = updated;
+          setActive(updated);
         }
-        const pinned = { ...current, pinned: true };
-        activeRef.current = pinned;
-        setActive(pinned);
         return;
       }
       const next: InspectionTarget = {
         ...source,
-        kind: "inspection",
         id: ++nextId.current,
         anchor,
         historyRevision: view.historyRevision,
-        pinned: pin,
+        touchOpen,
+        focusOpen,
       };
-      copyController.current?.abort();
-      copyController.current = null;
+      popoverHoveredRef.current = false;
+      popoverFocusedRef.current = false;
       activeRef.current = next;
       setActive(next);
       setPreview(null);
-      setCopyState("idle");
-      setMenuMessage(null);
     },
-    [dismiss],
+    [clearTimers, dismiss],
   );
 
   const scheduleInspection = useCallback(
     (anchor: HTMLElement) => {
-      if (anchor.closest(".transcript-work-entry")) return;
-      clearTimeout(hoverTimer.current);
-      clearTimeout(closeTimer.current);
-      closeTimer.current = undefined;
+      if (dismissedHover.current === anchor || activeRef.current?.touchOpen) return;
+      clearTimers();
+      if (activeRef.current?.anchor === anchor) return;
+      // Keep the current card while the pointer crosses a neighboring row in
+      // the gap. Entering the card cancels the neighboring row's hover intent.
       hoverTimer.current = window.setTimeout(() => {
         hoverTimer.current = undefined;
-        openInspection(anchor, false);
+        if (isHovered(anchor)) openInspection(anchor, "hover");
       }, 300);
     },
-    [openInspection],
+    [clearTimers, isHovered, openInspection],
   );
+
+  const scheduleClose = useCallback(() => {
+    clearTimeout(closeTimer.current);
+    const id = activeRef.current?.id;
+    if (id === undefined) return;
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = undefined;
+      const current = activeRef.current;
+      if (
+        current?.id === id &&
+        !isHovered(current.anchor) &&
+        !(current.focusOpen && current.anchor.matches(":focus-visible")) &&
+        !popoverHoveredRef.current &&
+        !popoverFocusedRef.current &&
+        !current.touchOpen
+      )
+        dismiss();
+    }, 220);
+  }, [dismiss, isHovered]);
 
   const leaveSource = useCallback(
     (anchor: HTMLElement) => {
+      if (dismissedHover.current === anchor) dismissedHover.current = null;
       clearTimeout(hoverTimer.current);
       hoverTimer.current = undefined;
-      clearTimeout(closeTimer.current);
-      closeTimer.current = window.setTimeout(() => {
-        closeTimer.current = undefined;
-        const current = activeRef.current;
-        if (current?.anchor === anchor && (current.kind !== "inspection" || !current.pinned))
-          dismiss(false);
-      }, 220);
+      scheduleClose();
     },
-    [dismiss],
+    [scheduleClose],
   );
 
-  const openFileMenu = useCallback((anchor: HTMLElement, path: string) => {
-    clearTimeout(hoverTimer.current);
-    clearTimeout(closeTimer.current);
-    hoverTimer.current = undefined;
-    closeTimer.current = undefined;
-    copyController.current?.abort();
-    copyController.current = null;
-    const next: MenuTarget = {
-      kind: "menu",
-      id: ++nextId.current,
-      anchor,
-      path,
-    };
-    activeRef.current = next;
-    setActive(next);
-    setPreview(null);
-    setCopyState("idle");
-    setMenuMessage(null);
-  }, []);
-
-  const fileMenuUnmounted = useCallback(
-    (anchor: HTMLElement) => {
-      if (activeRef.current?.kind === "menu" && activeRef.current.anchor === anchor) dismiss(false);
+  const blurSource = useCallback(
+    (anchor: HTMLElement, relatedTarget: EventTarget | null) => {
+      if (activeRef.current?.anchor !== anchor) return;
+      if (relatedTarget instanceof Element && relatedTarget.closest(".tool-inspection-popover"))
+        return;
+      scheduleClose();
     },
-    [dismiss],
+    [scheduleClose],
   );
 
-  const isOpen = useCallback(
-    (anchor: HTMLElement, kind: ActiveTarget["kind"]) =>
-      active?.anchor === anchor && active.kind === kind,
-    [active],
-  );
-
+  const openAnchor = active?.anchor ?? null;
   const interactions = useMemo(
     () => ({
       openInspection,
       scheduleInspection,
-      leaveSource,
-      openFileMenu,
-      isOpen,
-      fileMenuUnmounted,
       registerInspection,
+      leaveSource,
+      blurSource,
+      openAnchor,
     }),
-    [
-      isOpen,
-      leaveSource,
-      openFileMenu,
-      openInspection,
-      scheduleInspection,
-      fileMenuUnmounted,
-      registerInspection,
-    ],
+    [blurSource, leaveSource, openAnchor, openInspection, registerInspection, scheduleInspection],
   );
 
   useLayoutEffect(() => {
-    dismiss(false);
-  }, [dismiss, enabled, historyRevision]);
+    dismissedHover.current = null;
+    dismiss();
+  }, [dismiss, enabled, historyRevision, sessionId]);
 
   useLayoutEffect(
     () => () => {
       activeRef.current = null;
-      copyController.current?.abort();
-      for (const timer of [hoverTimer, closeTimer, copyTimer, menuMessageTimer, announcementTimer])
-        clearTimeout(timer.current);
+      clearTimers();
     },
-    [],
+    [clearTimers],
   );
 
   useToolPreview(active, activeRef, client, sessionId, setPreview);
-
   useToolAnchorVisibility(active, activeRef, root, dismiss);
-
-  async function copyFullTranscript(target: InspectionTarget) {
-    if (copyController.current) return;
-    const controller = new AbortController();
-    copyController.current = controller;
-    clearTimeout(copyTimer.current);
-    setCopyState("copying");
-    try {
-      const current = activeRef.current;
-      const readyPreview =
-        current?.kind === "inspection" && current.id === target.id
-          ? reusableToolCallPreview(
-              preview?.state === "ready" ? preview : null,
-              current,
-              scope.current.historyRevision,
-            )
-          : null;
-      const transcript =
-        readyPreview ??
-        (await client.readToolCallTranscript(
-          sessionId,
-          target.requestId,
-          target.callId,
-          {
-            expectedHistoryRevision: target.historyRevision,
-            returned: target.returned,
-            full: true,
-          },
-          controller.signal,
-        ));
-      if (controller.signal.aborted || activeRef.current?.id !== target.id) return;
-      if (!transcript) throw new Error("Tool call is no longer available.");
-      if (!navigator.clipboard?.writeText) throw new Error("Clipboard is unavailable.");
-      await navigator.clipboard.writeText(toolCallClipboardText(transcript));
-      if (controller.signal.aborted || activeRef.current?.id !== target.id) return;
-      setCopyState("copied");
-      copyTimer.current = window.setTimeout(() => {
-        if (activeRef.current?.id === target.id) setCopyState("idle");
-      }, 1_500);
-    } catch {
-      if (!controller.signal.aborted && activeRef.current?.id === target.id) setCopyState("error");
-    } finally {
-      if (copyController.current === controller) copyController.current = null;
-    }
-  }
-
-  function showMenuMessage(target: MenuTarget, text: string) {
-    if (activeRef.current?.id !== target.id) return;
-    clearTimeout(menuMessageTimer.current);
-    setMenuMessage({ id: target.id, text });
-    menuMessageTimer.current = window.setTimeout(() => {
-      if (activeRef.current?.id === target.id) setMenuMessage(null);
-      menuMessageTimer.current = undefined;
-    }, 2_200);
-  }
-
-  async function copyPath(target: MenuTarget) {
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error("Clipboard is unavailable.");
-      await navigator.clipboard.writeText(target.path);
-      if (activeRef.current?.id !== target.id) return;
-      setAnnouncement("Path copied.");
-      clearTimeout(announcementTimer.current);
-      announcementTimer.current = window.setTimeout(() => setAnnouncement(""), 2_000);
-      dismiss(true);
-    } catch {
-      showMenuMessage(target, "Could not copy path.");
-    }
-  }
-
-  async function revealPath(target: MenuTarget) {
-    try {
-      await client.revealPath(target.path);
-      if (activeRef.current?.id === target.id) dismiss(true);
-    } catch {
-      showMenuMessage(target, "Could not reveal in Explorer.");
-    }
-  }
-
-  const shownPreview = active?.kind === "inspection" && preview?.id === active.id ? preview : null;
-  const shownMenuMessage =
-    active?.kind === "menu" && menuMessage?.id === active.id ? menuMessage.text : null;
 
   return (
     <ToolRowInteractionContext.Provider value={interactions}>
@@ -389,46 +306,50 @@ export function ToolRowInteractionsProvider({
         <Popover
           key={active.id}
           anchor={popoverAnchor}
-          class={
-            active.kind === "inspection"
-              ? "detail-card detail-card-text tool-inspection-popover"
-              : "tool-file-menu"
-          }
-          label={active.kind === "inspection" ? "Tool call details" : "File actions"}
-          role={active.kind === "inspection" ? "dialog" : "menu"}
+          class="tool-inspection-popover"
+          label="Tool call details"
           placement="below"
-          growFromAnchor={active.kind === "inspection"}
-          autoFocus={active.kind === "menu" || active.pinned}
-          onClose={(returnFocus) => {
-            if (activeRef.current?.id === active.id) dismiss(returnFocus);
+          growFromAnchor
+          autoFocus={false}
+          followAnchorTabOrder
+          closeOnOutsideFocus={false}
+          onClose={() => {
+            const current = activeRef.current;
+            if (current?.id !== active.id) return;
+            if (isHovered(current.anchor)) dismissedHover.current = current.anchor;
+            dismiss();
           }}
         >
-          {active.kind === "inspection" ? (
-            <ToolInspection
-              client={client}
-              sessionId={sessionId}
-              active={active}
-              shownPreview={shownPreview}
-              copyState={copyState}
-              onPointerEnter={() => {
-                clearTimeout(closeTimer.current);
-                closeTimer.current = undefined;
-              }}
-              onPointerLeave={() => leaveSource(active.anchor)}
-              onCopy={() => void copyFullTranscript(active)}
-            />
-          ) : (
-            <ToolFileMenu
-              shownMenuMessage={shownMenuMessage}
-              onCopy={() => void copyPath(active)}
-              onReveal={() => void revealPath(active)}
-            />
-          )}
+          <ToolInspection
+            client={client}
+            sessionId={sessionId}
+            active={active}
+            shownPreview={preview?.id === active.id ? preview : null}
+            onPointerEnter={() => {
+              popoverHoveredRef.current = true;
+              clearTimers();
+            }}
+            onPointerLeave={() => {
+              popoverHoveredRef.current = false;
+              scheduleClose();
+            }}
+            onFocusIn={() => {
+              popoverFocusedRef.current = true;
+              clearTimers();
+            }}
+            onFocusOut={(event: FocusEvent) => {
+              if (
+                event.currentTarget instanceof Element &&
+                event.relatedTarget instanceof Node &&
+                event.currentTarget.contains(event.relatedTarget)
+              )
+                return;
+              popoverFocusedRef.current = false;
+              scheduleClose();
+            }}
+          />
         </Popover>
       )}
-      <span class="tool-overlay-announcement" role="status" aria-live="polite">
-        {announcement}
-      </span>
     </ToolRowInteractionContext.Provider>
   );
 }

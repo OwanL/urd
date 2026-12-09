@@ -39,9 +39,10 @@ without stretching the scroll range. Closing presses the departing tab down as n
 the gap. Only a confirmed permanent close plays into the **closed today** tally. The host counts
 primary closes for its local day across windows and reloads, without retaining session identities in
 the tally. Tab-strip motion never holds up selection, close, reorder, or focus.
-When switching between open root chats, the incoming transcript fades in over 120 ms once it is
-ready at its saved reading position. The tab strip and composer do not fade. The transcript is
-interactive throughout, and another selection cancels the fade instead of queuing it.
+When switching between sessions, the incoming transcript fades in over 120 ms once it is ready at
+its saved reading position, including when opening or leaving a subagent view. The tab strip and
+composer are not part of the transcript fade. The transcript is interactive throughout, and another
+selection cancels the fade instead of queuing it.
 Reduced motion skips the fade and shows the confirmed tally without animation.
 **New chat** opens a single local composer page without a tab. A fresh workspace opens this page,
 and returning to it retains the draft, attachments and explicit choices. It remains navigable and
@@ -260,15 +261,18 @@ to the headline.
 Unselected, unpinned chats that are running, waiting for tools or compacting move out of the tab
 strip. The far-left **Working sessions** badge counts the off-strip chats and the selected working
 chat joined to the button, independently of metrics. Briefly hover the icon to open the menu without
-moving focus. It stays open while the pointer moves into it. When it lists exactly one chat,
-click, tap or keyboard activation opens that chat directly; Arrow Down opens the menu. Otherwise,
-activation opens the menu. The selected working chat joins the Working sessions button once its
-transcript is shown, regardless of how it was opened. A queued Send alone does not move a tab.
+moving focus. It stays open while the pointer moves into it. Click, tap or keyboard activation on
+the icon or joined title cycles through working chats in saved tab order, wrapping after the last.
+This dismisses the menu; hover the icon or press Arrow Down to pick a chat directly. The selected
+working chat joins the Working sessions button once its transcript is shown. A queued Send alone
+does not move a tab.
 When work finishes, the selected tab returns immediately to its saved strip position without
 switching chats. Pinned chats and chats waiting for an answer stay in the strip. Switching to another
-working chat reuses the joined slot. It grows with the title and leaves room for regular tabs;
-a tooltip reveals truncated titles. Tabs animate into and out of the strip, respecting reduced
-motion. The menu button stays available while a tab is joined, even when no other chats are working.
+working chat reuses the joined slot: its new title slides in slightly from the right and fades in,
+whether selected by cycling or from the menu. The slot grows with the title and leaves room for
+regular tabs; a tooltip reveals truncated titles. Tabs animate into and out of the strip, respecting
+reduced motion. The menu button stays available while a tab is joined, even when no other chats
+are working.
 The layout of the saved strip does not change. The menu uses the same rows and keyboard navigation
 as the tab context menu, with the chat name, working time and API-equivalent cost on one line.
 The cost is not a billing total. Uncertain values have a dotted underline;

@@ -44,7 +44,7 @@ void test("question tabs lead the unpinned strip without changing saved order", 
       "active-working",
       "opening",
     ],
-    workingTabs: ["working"],
+    workingTabs: ["working", "active-working"],
     workingTabId: "active-working",
   });
   const restored = projectWorkspaceTabs(

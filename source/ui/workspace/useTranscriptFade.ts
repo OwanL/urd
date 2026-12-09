@@ -7,25 +7,23 @@ const enterClass = "transcript-tab-enter";
 // The staged viewport is already measured when the workspace makes it visible.
 export function useTranscriptFade(
   stack: RefObject<HTMLDivElement | null>,
-  visibleRoot: string | null,
+  visible: string | null,
   requested: string | null,
 ) {
   const previous = useRef<string | null>(null);
   useLayoutEffect(() => {
     const outgoing = previous.current;
-    previous.current = visibleRoot;
+    previous.current = visible;
     if (
       !outgoing ||
-      !visibleRoot ||
-      outgoing === visibleRoot ||
-      visibleRoot !== requested ||
+      !visible ||
+      outgoing === visible ||
+      visible !== requested ||
       prefersReducedMotion()
     )
       return;
 
-    const viewport = stack.current?.querySelector<HTMLElement>(
-      "#chat-view[data-chat-session] .transcript-viewport",
-    );
+    const viewport = stack.current?.querySelector<HTMLElement>("#chat-view .transcript-viewport");
     if (!viewport) return;
 
     const stop = () => {
@@ -41,5 +39,5 @@ export function useTranscriptFade(
     viewport.addEventListener("animationcancel", onAnimationDone);
     viewport.classList.add(enterClass);
     return stop;
-  }, [requested, stack, visibleRoot]);
+  }, [requested, stack, visible]);
 }

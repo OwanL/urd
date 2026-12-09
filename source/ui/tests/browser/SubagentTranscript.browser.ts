@@ -60,10 +60,17 @@ void test(
     const page = await host.browserPage(
       await browser.newContext({
         viewport: { width: 1_280, height: 800 },
-        reducedMotion: "reduce",
       }),
       root,
       async (page) => {
+        await page.addInitScript(() => {
+          document.addEventListener("DOMContentLoaded", () => {
+            const style = document.createElement("style");
+            style.textContent =
+              ".transcript-tab-enter { animation-play-state: paused !important; }";
+            document.head.append(style);
+          });
+        });
         page.on("request", (request) => {
           const path = new URL(request.url()).pathname;
           if (path.includes("/markdown/") || path.includes("/support/")) legacyReads.push(path);
@@ -73,6 +80,11 @@ void test(
     const rootPane = page.locator("#chat-view");
     const rootTranscript = rootPane.locator("[data-transcript]");
     await rootTranscript.getByText(rootMarker, { exact: true }).waitFor({ state: "visible" });
+    assert.equal(
+      await page.locator(".transcript-tab-enter").count(),
+      0,
+      "first reveal does not fade",
+    );
     await rootTranscript.locator('[data-work-trigger][aria-expanded="false"]').click();
     const openChild = () =>
       page.locator(
@@ -88,6 +100,10 @@ void test(
     const childTranscript = page.locator("#chat-view [data-transcript]");
     await childTranscript.getByText(childMarker, { exact: true }).waitFor({ state: "visible" });
     assert.equal(
+      await page.locator("#chat-view .transcript-viewport.transcript-tab-enter").count(),
+      1,
+    );
+    assert.equal(
       await childTranscript
         .locator("[data-transcript-row]")
         .filter({ hasText: childMarker })
@@ -97,12 +113,23 @@ void test(
 
     await breadcrumb.getByRole("button").first().click();
     await rootTranscript.getByText(rootMarker, { exact: true }).waitFor({ state: "visible" });
+    assert.equal(
+      await page.locator(".transcript-tab-enter").count(),
+      1,
+      "return cancels the child fade",
+    );
+    assert.equal(
+      await page.locator("#chat-view .transcript-viewport.transcript-tab-enter").count(),
+      1,
+    );
     await page.waitForFunction(() => {
       const chat = document.querySelector("#chat-view");
       return chat?.contains(document.activeElement) && document.activeElement !== document.body;
     });
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await openChild().click();
     await childTranscript.getByText(childMarker, { exact: true }).waitFor({ state: "visible" });
+    assert.equal(await page.locator(".transcript-tab-enter").count(), 0);
     assert.equal(
       await childTranscript
         .locator("[data-transcript-row]")

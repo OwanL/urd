@@ -92,6 +92,10 @@
   outline-offset: -2px;
 }
 
+.working-tab-slot .tab-label {
+  overflow: hidden;
+}
+
 .working-tab-slot .tab-title {
   overflow: hidden;
   text-overflow: ellipsis;

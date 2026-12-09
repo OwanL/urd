@@ -411,6 +411,65 @@ for (const activation of ["click", "hover then click", "Enter", "Space"] as cons
   );
 }
 
+void test(
+  "cycling and the hover menu share an in-place working title transition",
+  { timeout: 20_000 },
+  async (t) => {
+    const first = chatId(2);
+    const second = chatId(3);
+    const third = chatId(4);
+    const host = await startMembershipHost(t, [readingId, first, second, third]);
+    for (const id of [first, second, third]) host.status(id, "running");
+    const { page, url } = await host.view(readingId);
+    await Promise.all([page.goto(url), waitForRegistration(page, readingId)]);
+    const trigger = page.getByRole("button", { name: "Working sessions: 3", exact: true });
+    const menu = page.getByRole("menu", { name: "Working sessions" });
+    const slot = page.locator(".working-tab-slot");
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const animation = animate.apply(this, args);
+        if (this.matches(".working-tab-slot .tab-title")) animation.pause();
+        return animation;
+      };
+    });
+    const assertTitleSlide = async () => {
+      const frames = await slot.locator(".tab-title").evaluate((el) =>
+        el.getAnimations().flatMap((animation) =>
+          (animation.effect as KeyframeEffect).getKeyframes().map(({ translate, opacity }) => ({
+            translate,
+            opacity,
+          })),
+        ),
+      );
+      assert.deepEqual(frames, [
+        { translate: "8px", opacity: "0" },
+        { translate: "0px", opacity: "1" },
+      ]);
+      assert.equal(await slot.locator(".chat-tab").evaluate((el) => el.getAnimations().length), 0);
+    };
+
+    await trigger.hover();
+    await menu.waitFor();
+    await trigger.click();
+    await assertSelection(page, first);
+    assert.equal(await menu.count(), 0, "clicking dismisses an open hover menu");
+    await tab(page, first).click();
+    await assertSelection(page, second);
+    await assertTitleSlide();
+    await trigger.press("Space");
+    await assertSelection(page, third);
+    assert.equal(await menu.count(), 0, "keyboard activation cycles without opening the list");
+    await trigger.click();
+    await assertSelection(page, first);
+    await draft(page).hover();
+    await trigger.hover();
+    await menu.getByRole("menuitem", { name: /^Chat 4\b/ }).click();
+    await assertSelection(page, third);
+    await assertTitleSlide();
+  },
+);
+
 void test("working time ticks after delayed metrics arrive", { timeout: 20_000 }, async (t) => {
   const background = chatId(2);
   const host = await startMembershipHost(t, [readingId, background]);
@@ -458,14 +517,14 @@ void test(
     await page.locator(`.working-tab-slot #tab-${ids[0]}[aria-selected="true"]`).waitFor();
     assert.equal(await tab(page, ids[4]!).count(), 1, "pinned work stays in the strip");
     await page.getByRole("button", { name: "Working sessions: 4", exact: true }).waitFor();
-    assert.equal(await trigger.getAttribute("aria-keyshortcuts"), null);
+    assert.equal(await trigger.getAttribute("aria-keyshortcuts"), "ArrowDown");
     assert.equal(
       await trigger.textContent(),
       "4",
       "the visible count includes active work but excludes pinned work",
     );
     assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
-    await trigger.press("Enter");
+    await trigger.press("ArrowDown");
     const initialMenu = page.getByRole("menu", { name: "Working sessions" });
     assert.equal(await initialMenu.getByRole("menuitem").count(), 3);
     await page.keyboard.press("Escape");
@@ -510,7 +569,7 @@ void test(
       });
       observer.observe(document.body, { childList: true, subtree: true });
     });
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
     const menu = page.getByRole("menu", { name: "Working sessions" });
     await menu.waitFor();
     for (const number of [2, 3, 4])
@@ -533,7 +592,7 @@ void test(
     await menu.waitFor({ state: "hidden" });
     assert.equal(await trigger.evaluate((element) => element === document.activeElement), true);
 
-    await trigger.press("Enter");
+    await trigger.press("ArrowDown");
     await menu.getByRole("menuitem", { name: /Chat 2/ }).waitFor();
     assert.match(await menu.innerText(), /\$2\.34/);
     assert.deepEqual(dropdownReads, []);
@@ -561,7 +620,7 @@ void test(
     await Promise.all([tab(page, readingId).click(), waitForRegistration(page, readingId)]);
     await assertSelection(page, readingId);
     await tab(page, ids[2]!).waitFor({ state: "detached" });
-    await trigger.press("Enter");
+    await trigger.press("ArrowDown");
     await menu.waitFor();
     const pendingRow = menu.getByRole("menuitem", { name: /Chat 3/ });
     await pendingRow.waitFor();
@@ -633,7 +692,7 @@ void test(
           left: element.getBoundingClientRect().left,
         })),
       );
-    await trigger.click();
+    await trigger.press("ArrowDown");
     await menu.getByRole("menuitem", { name: /^Chat 2\b/ }).click();
     await assertSelection(page, first);
     await slot.getByRole("tab", { selected: true }).waitFor();
@@ -681,6 +740,7 @@ void test(
     );
     await tab(page, first).waitFor({ state: "detached" });
     assert.equal(await trigger.textContent(), "2", "switching working chats keeps the same count");
+    assert.equal(await slot.locator(".tab-title").evaluate((el) => el.getAnimations().length), 0);
     const secondBounds = await slot.boundingBox();
     assert.ok(secondBounds);
     assert.ok(Math.abs(firstBounds.width - secondBounds.width) <= 1, "slot width remains stable");
@@ -759,7 +819,9 @@ void test(
     assert.equal(await trigger.getAttribute("aria-label"), "Working sessions: 1");
     assert.equal(await trigger.textContent(), "1");
     await trigger.press("Enter");
-    await menu.waitFor();
+    await assertSelection(page, working);
+    assert.equal(await menu.count(), 0);
+    await trigger.press("ArrowDown");
     await menu
       .getByRole("menuitem", { name: "No other working sessions", disabled: true })
       .waitFor();

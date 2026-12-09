@@ -242,7 +242,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   const shownActiveId = handoff.visible?.rootId ?? null;
   useTranscriptFade(
     transcriptStack,
-    !transcriptPaused && handoff.visible?.path.length === 0 ? shownActiveId : null,
+    !transcriptPaused ? conversationId(handoff.visible) : null,
     conversationId(destination),
   );
   const promotedId = promotedChat?.id === activeId ? promotedChat.id : null;

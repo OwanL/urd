@@ -14,6 +14,7 @@ const reorderTravel = { duration: 140 };
 const boundedTravel = { ...tabTravel, easing: "cubic-bezier(0.15, 0.8, 0.2, 1)" };
 const landingSpring = springEasing(0.48);
 const landingCompression = 0.82;
+const titleSwap = { duration: 180, easing: "cubic-bezier(0.2, 0.7, 0.3, 1)" };
 const tabExit = { duration: 155 };
 const tabExitFrames: Keyframe[] = [
   { transform: "none", opacity: 1, easing: "ease-out" },
@@ -106,11 +107,13 @@ export function useTabMotion({
   const remaining = moving && committed.layout !== layout ? new Set(stripIds) : null;
   // Read from the committed DOM before Preact moves tabs between containers.
   const attaching = moving && attached && committed.attached !== attached;
-  const dockFrom = attaching
-    ? visibleBounds(strip.current, committed.positions.get(attached)?.element)?.left
-    : undefined;
+  const swapping = !!attaching && committed.attached !== null;
+  const dockFrom =
+    attaching && !swapping
+      ? visibleBounds(strip.current, committed.positions.get(attached)?.element)?.left
+      : undefined;
   const launchFrom =
-    attaching && previousWorking.has(attached)
+    attaching && !swapping && previousWorking.has(attached)
       ? launcher?.current?.getBoundingClientRect()
       : undefined;
   const detached = moving && committed.attached !== attached ? committed.attached : null;
@@ -124,7 +127,7 @@ export function useTabMotion({
     element,
     bounds: visibleBounds(strip.current, element),
   }));
-  if (detached && oldAttached && !stripIds.includes(detached))
+  if (detached && oldAttached && !swapping && !stripIds.includes(detached))
     departures.push({ id: detached, element: oldAttached, bounds: returnFrom ?? null });
   const isOrdinary = (id: string) => !workingIds.has(id) && !closingIds?.has(id);
   const wasOverflowing = !!strip.current && strip.current.scrollWidth > strip.current.clientWidth;
@@ -310,7 +313,18 @@ export function useTabMotion({
 
     const attachedTab = destination.querySelector<HTMLElement>(".chat-tab");
     if (attached && attachedTab) {
-      if (before.attached !== attached) {
+      if (swapping) {
+        const title = attachedTab.querySelector<HTMLElement>(".tab-title");
+        if (title)
+          animate(
+            title,
+            [
+              { translate: "8px", opacity: 0 },
+              { translate: "0px", opacity: 1 },
+            ],
+            titleSwap,
+          );
+      } else if (before.attached !== attached) {
         const { left } = attachedTab.getBoundingClientRect();
         const from =
           dockFrom ?? (launchFrom?.width ? launchFrom.left + launchFrom.width / 2 : left);

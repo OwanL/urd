@@ -129,6 +129,14 @@ export function ChatTabs({
   const closeTally = useTabCloseTally(emptyFocusTarget);
   const workingFocusRequest = useRef<string | null>(null);
   const attachedTab = tabs.find((tab) => tab.id === workingTabId);
+  const backgroundWorkingTabs = workingTabs.filter(({ id }) => id !== attachedTab?.id);
+  // Advance from the latest request even if the previous transcript is still on screen.
+  const openingIndex =
+    opening && !openingFailed ? workingTabs.findIndex(({ id }) => id === opening.tabId) : -1;
+  const cycleIndex =
+    openingIndex >= 0 ? openingIndex : workingTabs.findIndex(({ id }) => id === attachedTab?.id);
+  const nextIndex = cycleIndex + 1 < workingTabs.length ? cycleIndex + 1 : 0;
+  const cycleTarget = nextIndex === cycleIndex ? undefined : workingTabs[nextIndex]?.id;
   const lastAttachment = useRef<{ title: string; exitWidth?: number } | null>(null);
   // Keep the outgoing width as the exit label has no status or action controls.
   const departingWidth = attachedTab
@@ -217,7 +225,7 @@ export function ChatTabs({
       ]),
     ),
     stripIds,
-    working: workingTabs.map(({ id }) => id).join(","),
+    working: backgroundWorkingTabs.map(({ id }) => id).join(","),
     attached: attachedTab?.id ?? null,
     activeId,
     dragging,
@@ -242,6 +250,17 @@ export function ChatTabs({
   function finishSnooze(anchor: RefObject<HTMLElement | null>) {
     setContext((current) => (current?.anchor === anchor ? null : current));
     requestAnimationFrame(restoreTabFocus);
+  }
+
+  function openWorkingTab(id: string, focus: "tab" | "launcher") {
+    if (onOpenWorkingTab) {
+      const watching = onOpenWorkingTab(id);
+      workingFocusRequest.current = watching && focus === "tab" ? id : null;
+    } else {
+      onOpen(id);
+      if (focus === "tab") focusTab(id);
+    }
+    workingToggle.current?.focus({ preventScroll: true });
   }
 
   function selectedTab() {
@@ -339,6 +358,7 @@ export function ChatTabs({
           : "Answer needed";
     const canClose = closeAvailable && !questionLabel;
     const shortcuts = canArrange && !attached ? ["Alt+Shift+ArrowLeft Alt+Shift+ArrowRight"] : []; // gitleaks:allow -- public keyboard shortcuts, not a credential
+    if (attached) shortcuts.push("ArrowDown");
     if (canClose) shortcuts.push("Delete");
     shortcuts.push("Shift+F10");
     const pausedBusy = status === "updates-paused" && isBusySessionStatus(knownStatus);
@@ -402,6 +422,9 @@ export function ChatTabs({
         id={`tab-${id}`}
         role="tab"
         aria-label={tabLabel}
+        aria-description={
+          attached && cycleTarget ? "Activate to cycle working sessions." : undefined
+        }
         aria-selected={id === activeId}
         aria-busy={closing || (openingHere && !openingFailed)}
         aria-controls="chat-view"
@@ -418,6 +441,11 @@ export function ChatTabs({
         }}
         onDragStart={(event) => event.preventDefault()}
         onClick={() => {
+          if (attached && cycleTarget) {
+            setWorkingMenu(null);
+            openWorkingTab(cycleTarget, "tab");
+            return;
+          }
           workingFocusRequest.current = null;
           onOpen(id);
         }}
@@ -431,6 +459,9 @@ export function ChatTabs({
           if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
             event.preventDefault();
             if (!event.repeat) openTabMenu(id, event.currentTarget);
+          } else if (attached && event.key === "ArrowDown") {
+            event.preventDefault();
+            setWorkingMenu("explicit");
           } else if (event.key === "Delete" && !event.repeat) {
             event.preventDefault();
             if (canClose) void closeTab(id);
@@ -583,7 +614,7 @@ export function ChatTabs({
     focusTab(id);
   }
 
-  const launcherVisible = workingTabs.length > 0 || !!attachedTab;
+  const launcherVisible = workingTabs.length > 0;
   return (
     <div
       class={`chat-tab-bar${launcherVisible ? " has-working-sessions" : ""}${attachedTab ? " has-working-tab" : ""}`}
@@ -591,21 +622,14 @@ export function ChatTabs({
       <div class="working-sessions-anchor">
         <WorkingSessionsMenu
           anchor={workingToggle}
-          tabs={workingTabs}
+          tabs={backgroundWorkingTabs}
           hasAttachedTab={!!attachedTab}
           metricsStore={metricsStore}
           mode={workingMenu}
           setMode={setWorkingMenu}
           canHover={!dragging && !context}
-          onOpen={(id) => {
-            if (!onOpenWorkingTab) {
-              onOpen(id);
-              focusTab(id);
-              return;
-            }
-            workingFocusRequest.current = onOpenWorkingTab(id) ? id : null;
-            workingToggle.current?.focus({ preventScroll: true });
-          }}
+          {...(cycleTarget && { onCycle: () => openWorkingTab(cycleTarget, "launcher") })}
+          onOpen={(id) => openWorkingTab(id, "tab")}
           focusFallback={restoreTabFocus}
         />
       </div>

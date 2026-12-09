@@ -23,11 +23,12 @@ export function projectWorkspaceTabs(
   for (const id of openTabs) {
     const group = tabGroup(pinnedTabs.has(id), !!questionStatuses[id]);
     const working = id !== exposedTabId && group === "regular" && isBusySessionStatus(statuses[id]);
-    if (working && id !== activeId) workingTabs.push(id);
-    else {
-      if (working) workingTabId = id;
-      groups[group].push(id);
+    if (working) {
+      workingTabs.push(id);
+      if (id !== activeId) continue;
+      workingTabId = id;
     }
+    groups[group].push(id);
   }
   const visibleTabs = [...groups.pinned, ...groups.waiting, ...groups.regular];
   return { visibleTabs, workingTabs, workingTabId };

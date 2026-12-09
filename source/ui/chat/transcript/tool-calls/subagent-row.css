@@ -23,27 +23,12 @@
   --subagent-idle: #121212;
   --subagent-active: #161616;
   --subagent-hover: #1a1a1a;
+  --subagent-faint: var(--text-faint, #6e6e6e);
   position: relative;
   margin-block: 2px 6px;
   padding: 10px 14px 12px 10px;
   border-radius: var(--radius-12);
   background: var(--subagent-idle);
-}
-
-/* Tone can arrive after the call is drawn. It must not change the row's footprint. */
-.subagent-surface[data-tone="small"] {
-  --subagent-idle: #0d0d0d;
-  --subagent-active: #111;
-  --subagent-hover: #151515;
-  border-radius: var(--radius-10);
-}
-
-.subagent-surface[data-tone="large"] {
-  --subagent-idle: #161616;
-  --subagent-active: #191919;
-  --subagent-hover: #1e1e1e;
-  border-radius: var(--radius-14);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4.5%);
 }
 
 .subagent-surface:is(
@@ -63,15 +48,15 @@
   align-items: center;
   min-height: 26px;
   min-width: 0;
-  gap: 8px;
+  gap: 12px;
 }
 
 .subagent-inspection-anchor {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   align-items: center;
   min-width: 0;
-  gap: 8px;
+  gap: 6px;
   border-radius: var(--radius-4);
 }
 
@@ -79,7 +64,6 @@
   display: grid;
   flex: 0 0 26px;
   height: 26px;
-  margin-right: -2px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-4);
@@ -116,7 +100,9 @@
 .subagent-model,
 .subagent-cost-amount,
 .subagent-context-amount,
-.subagent-elapsed-value {
+.subagent-elapsed-value,
+.subagent-activity-title,
+.subagent-activity-detail {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -127,7 +113,7 @@
   flex: none;
   width: 12px;
   height: 12px;
-  color: var(--text-secondary);
+  color: var(--subagent-faint);
   opacity: 0;
   transform: rotate(-90deg);
 }
@@ -142,10 +128,14 @@ button.subagent-title,
   cursor: pointer;
 }
 
-button.subagent-title:hover,
+button.subagent-title:hover .subagent-title-text,
 .subagent-preview-toggle:hover:not([aria-disabled="true"]) {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+button.subagent-title:hover .subagent-title-text {
+  text-decoration-color: #555;
 }
 
 .subagent-call-icon:focus-visible,
@@ -163,7 +153,7 @@ button.subagent-title:hover,
 .subagent-cost {
   flex: 0 1 auto;
   min-width: 0;
-  color: var(--text-secondary);
+  color: var(--subagent-faint);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -172,9 +162,14 @@ button.subagent-title:hover,
   max-width: 22%;
 }
 
+.subagent-elapsed {
+  color: var(--text-secondary);
+}
+
 .subagent-context,
 .subagent-elapsed,
 .subagent-cost {
+  flex: 0 0 auto;
   font-variant-numeric: tabular-nums;
 }
 
@@ -226,6 +221,7 @@ button.subagent-title:hover,
 .subagent-preview {
   display: block;
   width: calc(100% - 32px);
+  min-height: 20px;
   margin: 3px 0 0 32px;
   padding: 0;
   overflow: hidden;
@@ -233,12 +229,48 @@ button.subagent-title:hover,
   border-radius: var(--radius-4);
   background: transparent;
   color: var(--text-secondary);
-  font: inherit;
-  line-height: 1.5rem;
-  min-height: 1.5rem;
+  font-size: 12.5px;
+  line-height: 20px;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.subagent-activity-tool {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.subagent-activity-prefix {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.subagent-activity-tool > .icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--subagent-faint);
+}
+
+.subagent-activity-title {
+  flex: 0 1 auto;
+  font-weight: 500;
+}
+
+.subagent-activity-detail {
+  flex: 1 1 0;
+  color: var(--subagent-faint);
+  font-weight: 400;
+}
+
+.subagent-activity-tool.tool-row-mono {
+  font-size: 12px;
 }
 
 .subagent-preview-toggle[aria-disabled="true"] {
@@ -255,20 +287,7 @@ button.subagent-title:hover,
   }
 
   .subagent-line {
-    gap: 6px;
-  }
-
-  .subagent-inspection-anchor {
-    display: flex;
-    flex: 1 1 auto;
-    align-items: center;
-    min-width: 0;
     gap: 8px;
-    border-radius: var(--radius-4);
-  }
-
-  .subagent-call-icon {
-    margin-right: 0;
   }
 }
 
@@ -284,20 +303,7 @@ button.subagent-title:hover,
   }
 
   .subagent-line {
-    column-gap: 4px;
-  }
-
-  .subagent-inspection-anchor {
-    display: flex;
-    flex: 1 1 auto;
-    align-items: center;
-    min-width: 0;
-    gap: 8px;
-    border-radius: var(--radius-4);
-  }
-
-  .subagent-call-icon {
-    margin-right: 2px;
+    gap: 4px;
   }
 }
 

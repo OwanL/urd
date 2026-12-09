@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   shortSubagentModel,
   subagentCostLabel,
+  subagentDuration,
   subagentElapsed,
 } from "../../../../chat/subagents/SubagentMetrics.ts";
 import type { SubagentCall } from "../../../../sessions/SubagentCall.ts";
@@ -36,13 +37,23 @@ const live: SubagentCall = {
   cost: { own: missing, descendants: missing, total: missing, hasDescendants: false },
 };
 
+void test("subagent duration uses compact units across minute and hour boundaries", () => {
+  assert.equal(subagentDuration(0), "0s");
+  assert.equal(subagentDuration(59_999), "59s");
+  assert.equal(subagentDuration(60_000), "1m 00s");
+  assert.equal(subagentDuration(69_000), "1m 09s");
+  assert.equal(subagentDuration(3_599_999), "59m 59s");
+  assert.equal(subagentDuration(3_600_000), "1h 00m");
+  assert.equal(subagentDuration(3_660_000), "1h 01m");
+});
+
 void test("subagent elapsed time uses the child's start and freezes at its measured duration", () => {
   const now = Date.parse("2026-11-28T10:00:24Z");
-  assert.equal(subagentElapsed(live, tool, now).text, "0:24");
+  assert.equal(subagentElapsed(live, tool, now).text, "24s");
   const settled = { ...live, startedAt: null, elapsedMilliseconds: 78_000, live: false };
   assert.deepEqual(subagentElapsed(settled, tool, now + 100_000), {
-    text: "1:18",
-    description: "Elapsed time: 1:18",
+    text: "1m 18s",
+    description: "Elapsed time: 1m 18s",
     running: false,
   });
   assert.equal(subagentElapsed(null, { ...tool, started: false }, now).description, "Queued");
@@ -50,14 +61,22 @@ void test("subagent elapsed time uses the child's start and freezes at its measu
     subagentElapsed(null, { ...tool, interrupted: true }, now).description,
     "Interrupted",
   );
-  assert.equal(subagentElapsed({ ...settled, durationIncomplete: true }, tool, now).text, "≥1:18");
+  assert.equal(
+    subagentElapsed({ ...settled, durationIncomplete: true }, tool, now).text,
+    "≥1m 18s",
+  );
 });
 
 void test("subagent cost distinguishes missing, zero and partial pricing", () => {
   assert.equal(subagentCostLabel(missing), "—");
   assert.equal(subagentCostLabel({ usd: null, partial: true }), "—");
+  assert.equal(subagentCostLabel({ usd: Number.NaN, partial: true }), "—");
+  assert.equal(subagentCostLabel({ usd: Infinity, partial: true }), "—");
   assert.equal(subagentCostLabel({ usd: 0, partial: false }), "$0.00");
-  assert.equal(subagentCostLabel({ usd: 0.004, partial: false }), "<$0.01");
+  assert.equal(subagentCostLabel({ usd: 0.004, partial: false }), "$0.00");
+  assert.equal(subagentCostLabel({ usd: 0.005, partial: false }), "$0.01");
+  assert.equal(subagentCostLabel({ usd: -0.004, partial: true }), "~$0.00");
+  assert.equal(subagentCostLabel({ usd: -0.005, partial: true }), "~−$0.01");
   assert.equal(subagentCostLabel({ usd: 0.084, partial: true }), "~$0.08");
 });
 

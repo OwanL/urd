@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+import type { SubagentCall } from "../../sessions/SubagentCall.ts";
 
 const subagentCall = (values: { title: string; titlePending: boolean; live: boolean }) => ({
   id: "child",
@@ -69,7 +70,7 @@ void test("pending title resolves in place without losing focus and live metadat
   assert.equal(await page.locator(".subagent-running").count(), 0);
   live = false;
   await Promise.all([nextRead(), page.clock.runFor(3_000)]);
-  await page.locator(".subagent-elapsed").getByText("0:12", { exact: true }).waitFor();
+  await page.locator(".subagent-elapsed").getByText("12s", { exact: true }).waitFor();
   const settledReads = reads;
   await page.clock.runFor(5_000);
   assert.equal(reads, settledReads, "polling stops after the call is no longer live");
@@ -91,7 +92,7 @@ void test("collapsed surface stays stable across widths and completion, with nav
       },
     });
   });
-  await page.goto(url);
+  await page.goto(`${url}?projected`);
   const titleButton = page.getByRole("button", { name: title });
   await titleButton.waitFor();
   const surface = page.locator(".subagent-surface");
@@ -189,36 +190,82 @@ void test("pending and waiting background calls expose truthful state and the st
   assert.equal(await surface.getAttribute("data-subagent-state"), "waiting");
   await surface
     .locator(".subagent-preview")
-    .getByText("Waiting for background tools: bash, browser…")
+    .getByText("Waiting on bash, browser…", { exact: true })
     .waitFor();
   assert.equal(
     await surface.locator(".subagent-preview").evaluate((el) => getComputedStyle(el).color),
-    await surface.locator(".subagent-model").evaluate((el) => getComputedStyle(el).color),
+    await surface.locator(".subagent-elapsed").evaluate((el) => getComputedStyle(el).color),
   );
   await surface.getByRole("img", { name: "Background call" }).waitFor();
 });
 
-void test("live activity uses truthful single-line fallbacks", async (t) => {
+void test("live tool activity shows muted labels and fits on one line in a narrow pane", async (t) => {
   const { page, url } = await setup(t, 245);
-  let activity: { kind: string; text: string } | null = null;
+  let activity: SubagentCall["activity"];
   await page.route("**/api/sessions/parent/subagents/by-call/request/call", (route) =>
     route.fulfill({
       json: { ...subagentCall({ title: "Child", titlePending: false, live: true }), activity },
     }),
   );
-  for (const [value, expected] of [
+  const preview = page.locator(".subagent-preview");
+  const title = page.getByRole("button", { name: "Child", exact: true });
+  const plainTextCases = [
     [null, ""],
-    [{ kind: "runningTool", text: "bash" }, "Running: bash"],
-    [{ kind: "lastTool", text: "browser" }, "Last tool: browser"],
-    [{ kind: "reasoning", text: "Considering options" }, "Considering options"],
-    [{ kind: "text", text: "Progress update" }, "Progress update"],
-  ] as const) {
+    [{ kind: "reasoning", text: "   Considering\n\toptions  " }, "Considering options"],
+    [{ kind: "text", text: "Progress\n\n  update\t" }, "Progress update"],
+  ] as const;
+  for (const [value, expected] of plainTextCases) {
     activity = value;
     await page.goto(url);
-    await page.getByRole("button", { name: "Child" }).waitFor();
-    const preview = page.locator(".subagent-preview");
-    assert.equal(await preview.innerText(), expected);
-    assert.ok(await preview.evaluate((el) => el.getBoundingClientRect().height <= 30));
+    await title.waitFor();
+    assert.equal(await preview.textContent(), expected);
+    assert.equal(await preview.locator("svg").count(), 0);
+  }
+  const plainHeight = (await preview.boundingBox())!.height;
+  assert.ok(plainHeight > 0 && plainHeight <= 30, "plain activity uses one line");
+  const toolCases = [
+    {
+      kind: "runningTool",
+      text: "bash",
+      toolName: "bash",
+      toolLabel: { icon: "terminal", title: "git status", detail: "-sb", path: null },
+    },
+    {
+      kind: "lastTool",
+      text: "read",
+      toolName: "read",
+      toolLabel: { icon: "read", title: "SubagentRow.tsx", detail: "lines 1–80", path: null },
+    },
+    { kind: "runningTool", text: "fixture_tool", toolName: "fixture_tool", toolLabel: null },
+  ] as const;
+  for (const value of toolCases) {
+    activity = value;
+    await page.goto(url);
+    await title.waitFor();
+    const activityTitle = preview.locator(".subagent-activity-title");
+    assert.equal(await activityTitle.textContent(), value.toolLabel?.title ?? value.toolName);
+    const icon = preview.locator('svg[aria-hidden="true"]');
+    assert.equal(await icon.isVisible(), true);
+    const iconColor = await icon.evaluate((el) => getComputedStyle(el).color);
+    const previewColor = await preview.evaluate((el) => getComputedStyle(el).color);
+    const detail = preview.locator(".subagent-activity-detail");
+    if (value.toolLabel) {
+      assert.equal(await detail.textContent(), value.toolLabel.detail);
+      assert.equal(await detail.evaluate((el) => getComputedStyle(el).color), iconColor);
+    } else assert.equal(await detail.count(), 0);
+    assert.notEqual(iconColor, previewColor, "the glyph is dimmer than the activity title");
+    assert.equal(await activityTitle.evaluate((el) => getComputedStyle(el).color), previewColor);
+    assert.notEqual(await title.evaluate((el) => getComputedStyle(el).color), previewColor);
+    const prefix = value.kind === "lastTool" ? "Last tool:" : "Running tool:";
+    assert.ok((await preview.ariaSnapshot()).includes(prefix));
+    assert.ok(
+      await preview.getByText(prefix, { exact: true }).evaluate((el) => {
+        const bounds = el.getBoundingClientRect();
+        return bounds.width <= 1 && bounds.height <= 1;
+      }),
+      "activity prefix is exposed to assistive technology without taking visual space",
+    );
+    assert.equal((await preview.boundingBox())!.height, plainHeight);
   }
 });
 

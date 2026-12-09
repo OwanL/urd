@@ -20,6 +20,7 @@ import type { SubagentRowPresentation } from "./tool-calls/SubagentPresentation.
 import { SubagentReport } from "./tool-calls/SubagentReport.tsx";
 import { subscribeToToolRowClock } from "./tool-calls/ToolRowClock.ts";
 import {
+  toolCallDisplay,
   toolElapsedMilliseconds,
   toolRowStatus,
   type ToolRowStatus,
@@ -180,17 +181,6 @@ export function SubagentRow({
       {title}
     </span>
   );
-  const names = details?.backgroundTools?.names ?? [];
-  const activity = details?.activity;
-  const preview = waiting
-    ? `Waiting for background tools${names.length ? `: ${names.join(", ")}${details?.backgroundTools?.additionalCount ? "…" : ""}` : ""}`
-    : !settled && outcome === "running"
-      ? activity?.kind === "runningTool"
-        ? `Running: ${activity.text}`
-        : activity?.kind === "lastTool"
-          ? `Last tool: ${activity.text}`
-          : (activity?.text ?? "")
-      : statusText[outcome];
   const open = interactions.openAnchor === header.current;
 
   return (
@@ -199,7 +189,6 @@ export function SubagentRow({
       <div
         class="subagent-surface"
         data-subagent-state={state}
-        data-tone={details?.bucket ?? undefined}
         data-title-arrived={motion.reveal || undefined}
         data-subagent-flash={motion.flash || undefined}
       >
@@ -296,10 +285,42 @@ export function SubagentRow({
             hasCompletion={presentation.hasCompletion}
           />
         ) : (
-          <div class="subagent-preview">{preview}</div>
+          <div class="subagent-preview">
+            {waiting ? (
+              backgroundWaitText(details?.backgroundTools)
+            ) : !settled && (outcome === "running" || naming) ? (
+              <SubagentActivity activity={details?.activity} />
+            ) : (
+              statusText[outcome]
+            )}
+          </div>
         )}
       </div>
     </div>
+  );
+}
+
+function backgroundWaitText(tools: SubagentCall["backgroundTools"]) {
+  return tools?.names.length
+    ? `Waiting on ${tools.names.join(", ")}${tools.additionalCount ? "…" : ""}`
+    : "Waiting on background tools";
+}
+
+function SubagentActivity({ activity }: { activity: SubagentCall["activity"] }) {
+  if (!activity) return null;
+  if (activity.kind !== "runningTool" && activity.kind !== "lastTool")
+    return activity.text.replace(/\s+/gu, " ").trim();
+
+  const display = toolCallDisplay(activity.toolName ?? activity.text, activity.toolLabel ?? null);
+  return (
+    <span class={`subagent-activity-tool${display.mono ? " tool-row-mono" : ""}`}>
+      <span class="subagent-activity-prefix">
+        {activity.kind === "runningTool" ? "Running tool: " : "Last tool: "}
+      </span>
+      <Icon name={display.iconName} />
+      <span class="subagent-activity-title">{display.title || display.iconLabel}</span>
+      {display.detail && <span class="subagent-activity-detail">{display.detail}</span>}
+    </span>
   );
 }
 

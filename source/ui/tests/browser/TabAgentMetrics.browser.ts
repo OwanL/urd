@@ -52,14 +52,14 @@ void test("live agents show inline own metrics and assigned bucket colors in a n
 
   const child = menu.getByRole("button", { name: /Model: GPT-6-Luna \(small bucket\)/ });
   await child.getByText("Luna", { exact: true }).waitFor();
-  await child.getByText("1:05", { exact: true }).waitFor();
+  await child.getByText("1m 05s", { exact: true }).waitFor();
   await child.getByText("~$0.08", { exact: true }).waitFor();
   const nested = menu.getByRole("button", { name: /Model: GPT-6\.1 Terra \(medium bucket\)/ });
   await nested.getByText("Terra", { exact: true }).waitFor();
-  await nested.getByText("0:12", { exact: true }).waitFor();
+  await nested.getByText("12s", { exact: true }).waitFor();
   const high = menu.getByRole("button", { name: /Model: GPT-6\.1 Sol \(large bucket\)/ });
   await high.getByText("Sol", { exact: true }).waitFor();
-  await high.getByText("≥0:42", { exact: true }).waitFor();
+  await high.getByText("≥42s", { exact: true }).waitFor();
 
   const warmth = await menu.locator(".tab-subagent-model").evaluateAll((models) => {
     const canvas = document.createElement("canvas");

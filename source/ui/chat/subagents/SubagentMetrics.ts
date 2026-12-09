@@ -8,17 +8,16 @@ export function shortSubagentModel(name: string): string {
 
 export function subagentCostLabel(amount: SubagentCostAmount): string {
   const value = formatCostUsd(amount.usd);
-  return amount.usd !== null && amount.partial ? `~${value}` : value;
+  return amount.usd !== null && Number.isFinite(amount.usd) && amount.partial ? `~${value}` : value;
 }
 
 export function subagentDuration(milliseconds: number): string {
   const seconds = Math.floor(milliseconds / 1_000);
+  if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
   const hours = Math.floor(minutes / 60);
-  const clock = (value: number) => String(value).padStart(2, "0");
-  return hours > 0
-    ? `${hours}:${clock(minutes % 60)}:${clock(seconds % 60)}`
-    : `${minutes}:${clock(seconds % 60)}`;
+  return `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
 export function subagentElapsed(

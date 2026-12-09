@@ -1,5 +1,9 @@
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Urd.Core.Sessions;
+using Urd.Core.Storage;
+using Urd.Core.ToolCallDisplay;
+using Urd.Core.Tools;
 
 namespace Urd.Core.Execution;
 
@@ -11,10 +15,34 @@ internal sealed class SubagentActivity {
   private SubagentActivityValue? beforeResponse;
   private bool latestFromResponse;
 
-  internal void ObserveTool(string name) {
+  internal void ObserveTool(string name, ToolCallLabel? label = null) {
     lock (gate) {
-      latest = new("lastTool", Limit(name));
+      latest = new("lastTool", Limit(name), Limit(name), label);
       latestFromResponse = false;
+    }
+  }
+
+  internal static ToolCallLabel CreateToolLabel(LlmToolCall call, string? workingDirectory) {
+    try {
+      ToolArgumentsExcerpt.TryCreate(call.Arguments, out string? excerpt);
+      if (call.Name is SubagentTool.ToolName or "subagent_silent") {
+        string? detail = null;
+        if (ToolCallExcerpt.TryParse(excerpt, out JsonDocument? document)) {
+          using (document) {
+            JsonElement arguments = document!.RootElement;
+            if (ToolCallExcerpt.TryGetExactString(arguments, "task", out string task))
+              detail = task;
+            else if (ToolCallExcerpt.TryGetProperty(arguments, "task", out JsonElement value) &&
+                ToolCallExcerpt.IsTruncated(value) && value.TryGetProperty("$truncated", out JsonElement prefix) &&
+                prefix.ValueKind == JsonValueKind.String)
+              detail = prefix.GetString();
+          }
+        }
+        return ToolCallLabels.CreateLabel(ToolCallIcon.Generic, call.Name, detail, null);
+      }
+      return ToolCallLabels.Create(call.Name, excerpt, workingDirectory) with { Path = null };
+    } catch {
+      return ToolCallLabels.Create(call.Name, null, null) with { Path = null };
     }
   }
 

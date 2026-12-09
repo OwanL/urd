@@ -26,7 +26,7 @@ export function toolCallKind(
   name: string | null | undefined,
   projected?: ToolCallLabel["icon"],
 ): ToolCallKind {
-  if (projected && projected !== "generic") return projected;
+  if (projected && projected !== "generic" && projected in toolCallIcons) return projected;
   switch (name) {
     case "bash":
     case "shell":

@@ -33,7 +33,11 @@ void test("elapsed runs from the published start to the published finish", () =>
 void test("costs distinguish pending, available and absent totals", () => {
   assert.equal(prepassCostLabel(0.0003, false), "Cost pending");
   assert.equal(prepassCostLabel(null, false), "Cost pending");
-  assert.equal(prepassCostLabel(0.0003, true), "<$0.01");
+  assert.equal(prepassCostLabel(0.0003, true), "$0.00");
+  assert.equal(prepassCostLabel(0.0049, true), "$0.00");
+  assert.equal(prepassCostLabel(0.005, true), "$0.01");
+  assert.equal(prepassCostLabel(-0.004, true), "$0.00");
+  assert.equal(prepassCostLabel(-0.005, true), "−$0.01");
   assert.equal(prepassCostLabel(1.25, true), "$1.25");
   assert.equal(prepassCostLabel(1, true), "$1.00");
   assert.equal(prepassCostLabel(null, true), "—");

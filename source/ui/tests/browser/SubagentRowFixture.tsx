@@ -35,7 +35,7 @@ const row: TranscriptRow = {
     sessionId: "child",
     title: "Projected title",
     modelId: "fixture-model",
-    costUsd: 0.3,
+    costUsd: 0.004,
     costPartial: false,
   },
   toolLabel: null,

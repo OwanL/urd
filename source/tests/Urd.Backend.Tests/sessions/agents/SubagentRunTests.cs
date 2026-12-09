@@ -12,6 +12,7 @@ using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.Tools;
+using Urd.Core.ToolCallDisplay;
 using Xunit;
 using static Urd.Backend.Tests.Support.ScriptedResponses;
 using static Urd.Backend.Tests.Support.TestAsync;
@@ -1363,7 +1364,8 @@ public sealed class SubagentRunTests {
       } while (!parked.WaitingForBackgroundTools);
       Assert.True(parked.Live);
       Assert.Equal(new[] { "sleeper" }, Assert.IsType<BackgroundToolActivity>(parked.BackgroundTools).Names);
-      Assert.Equal(new SubagentActivityValue("runningTool", "sleeper"), parked.Activity);
+      Assert.Equal("runningTool", parked.Activity?.Kind);
+      Assert.Equal("sleeper", parked.Activity?.Text);
       using var wire = JsonDocument.Parse(JsonSerializer.Serialize(parked, JsonSerializerOptions.Web));
       Assert.Equal("sleeper", wire.RootElement.GetProperty("backgroundTools").GetProperty("names")[0].GetString());
       Assert.Equal("runningTool", wire.RootElement.GetProperty("activity").GetProperty("kind").GetString());
@@ -1396,6 +1398,79 @@ public sealed class SubagentRunTests {
         return FollowUp(token);
       return HasResult(request, "sleep") ? Complete(token) : ToolBatch(token, new FunctionCallContent("sleep", "sleeper",
           new Dictionary<string, object?> { ["background"] = true }));
+    }
+
+    async IAsyncEnumerable<ChatResponseUpdate> FollowUp(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token) {
+      followUpEntered.TrySetResult();
+      await followUpRelease.Task.WaitAsync(token);
+      yield return Text(ChildReport);
+      yield return new() { FinishReason = ChatFinishReason.Stop };
+    }
+  }
+
+  [Theory]
+  [InlineData("bash", ToolCallIcon.Terminal, "git status", "--short --branch")]
+  [InlineData("read", ToolCallIcon.Read, "app.cs", "lines 40–120")]
+  public async Task ByCallReportsRichRunningAndLastToolLabels(string toolName, ToolCallIcon icon,
+      string title, string detail) {
+    const string childCall = "label-child";
+    var toolEntered = Signal();
+    var toolRelease = Signal();
+    var followUpEntered = Signal();
+    var followUpRelease = Signal();
+    var tool = new TestAgentTool(toolName, async (_, _, token) => {
+      toolEntered.TrySetResult();
+      await toolRelease.Task.WaitAsync(token);
+      return new ToolOutput("done", []);
+    });
+    var client = new ScriptedChatClient(Route);
+    await using var fixture = await SubagentRunFixture.OpenAsync(client, [tool]);
+    PrimarySession parent = await fixture.Manager.GetPrimaryAsync(fixture.ParentSessionId);
+    Guid execution = await StartParentAsync(parent);
+    try {
+      await toolEntered.Task.WaitAsync(TestTimeout);
+      SessionRecord child = ChildForCall(fixture, childCall);
+      Guid requestId = child.OwningRequestId!.Value;
+      AssertLabel(await ReadCallAsync(requestId), "runningTool");
+
+      toolRelease.TrySetResult();
+      await followUpEntered.Task.WaitAsync(TestTimeout);
+      AssertLabel(await ReadCallAsync(requestId), "lastTool");
+    } finally {
+      toolRelease.TrySetResult();
+      followUpRelease.TrySetResult();
+    }
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await parent.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+
+    void AssertLabel(SubagentCall call, string kind) {
+      SubagentActivityValue activity = Assert.IsType<SubagentActivityValue>(call.Activity);
+      Assert.Equal(kind, activity.Kind);
+      Assert.Equal(toolName, activity.ToolName);
+      Assert.Equal(new ToolCallLabel(icon, title, detail, null), activity.ToolLabel);
+      using var wire = JsonDocument.Parse(JsonSerializer.Serialize(call, JsonSerializerOptions.Web));
+      JsonElement label = wire.RootElement.GetProperty("activity").GetProperty("toolLabel");
+      Assert.Equal(title, label.GetProperty("title").GetString());
+      Assert.Equal(JsonValueKind.Null, label.GetProperty("path").ValueKind);
+    }
+
+    async Task<SubagentCall> ReadCallAsync(Guid requestId) => Assert.IsType<SubagentCall>(
+        await fixture.Manager.FindSubagentByCallAsync(parent.Id, requestId, childCall).WaitAsync(TestTimeout));
+
+    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
+      if (request.Purpose == "title")
+        return TextUpdates([ChildTitle], token);
+      if (request.Purpose != "conversation")
+        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+      if (!HasUserText(request, AssignmentTask))
+        return HasResult(request, childCall) ? Complete(token) : ToolBatch(token, Delegate(childCall, AssignmentTask));
+      if (HasResult(request, "tool"))
+        return FollowUp(token);
+      var arguments = toolName == "bash"
+          ? new Dictionary<string, object?> { ["command"] = "git status --short --branch" }
+          : new Dictionary<string, object?> { ["path"] = "src/app.cs", ["offset"] = 40, ["limit"] = 81 };
+      return ToolBatch(token, new FunctionCallContent("tool", toolName, arguments));
     }
 
     async IAsyncEnumerable<ChatResponseUpdate> FollowUp(

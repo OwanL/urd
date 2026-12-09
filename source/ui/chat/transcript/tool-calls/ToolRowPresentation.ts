@@ -1,4 +1,34 @@
 import type { TranscriptToolFacts, ToolCallLabel } from "../../../sessions/transcript/Messages.ts";
+import { toolCallIcons, toolCallKind, type ToolCallKind } from "../../ToolCallIcons.ts";
+
+export function toolCallDisplay(
+  toolName: string | null | undefined,
+  label:
+    | (Pick<ToolCallLabel, "title" | "detail"> & {
+        readonly icon?: ToolCallLabel["icon"] | ToolCallKind;
+      })
+    | null,
+  options?: { completion?: boolean; kind?: ToolCallKind | undefined },
+) {
+  const kind =
+    options?.kind ??
+    toolCallKind(
+      toolName,
+      label?.icon === "askUser" || label?.icon === "subagent" ? "generic" : label?.icon,
+    );
+  const isAskUser = kind === "askUser";
+  const glyph = toolCallIcons[kind];
+  return {
+    kind,
+    iconName: options?.completion ? "return" : glyph.name,
+    iconLabel: options?.completion ? "Returned tool output" : glyph.label,
+    title: isAskUser
+      ? "Question"
+      : (label?.title ?? (kind === "generic" ? (toolName ?? "Tool") : "")),
+    detail: isAskUser ? null : (label?.detail ?? null),
+    mono: !isAskUser && (kind === "terminal" || kind === "generic"),
+  } as const;
+}
 
 export function toolCallLabelKey(tool: Pick<TranscriptToolFacts, "requestId" | "callId">): string {
   return `${tool.requestId}/${tool.callId}`;

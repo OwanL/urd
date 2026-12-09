@@ -78,7 +78,9 @@ internal sealed class SessionExecution : IDisposable {
   internal SessionActivityPhase Activity { get; }
   internal SubagentActivityValue? ReadSubagentActivity() {
     if (subagentActivity is null) return null;
-    return toolExecution.ReadInvokingName() is { } name ? new("runningTool", SubagentActivity.Limit(name)) : subagentActivity.Read();
+    return toolExecution.ReadInvokingTool() is { } invoking
+        ? new("runningTool", SubagentActivity.Limit(invoking.Name), SubagentActivity.Limit(invoking.Name), invoking.Label)
+        : subagentActivity.Read();
   }
   internal IReadOnlyList<ActiveToolCall> ReadActivityCalls(int limit, out int additionalCount) =>
       toolExecution.ReadActiveCalls(limit, out additionalCount);

@@ -30,12 +30,11 @@ export function usageColors(keys: readonly string[]): Record<string, string> {
 export function formatCostUsd(costUsd: number | null): string {
   if (costUsd === null || !Number.isFinite(costUsd)) return "—";
   const absolute = Math.abs(costUsd);
-  const sign = costUsd < 0 ? "−" : "";
-  if (absolute > 0 && absolute < 0.01) return `${sign}<$0.01`;
   const formatted = absolute.toLocaleString("en-US", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+  const sign = costUsd < 0 && formatted !== "0.00" ? "−" : "";
   return `${sign}$${formatted}`;
 }
 

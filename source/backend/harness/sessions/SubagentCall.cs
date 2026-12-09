@@ -1,5 +1,6 @@
 using Urd.Core.Preferences;
 using Urd.Core.Tools;
+using Urd.Core.ToolCallDisplay;
 
 namespace Urd.Core.Sessions;
 
@@ -10,7 +11,7 @@ public sealed record SubagentCall(Guid Id, Guid ParentId, string Title, bool Tit
     bool WaitingForBackgroundTools = false, BackgroundToolActivity? BackgroundTools = null,
     SubagentActivityValue? Activity = null);
 
-public sealed record SubagentActivityValue(string Kind, string Text);
+public sealed record SubagentActivityValue(string Kind, string Text, string? ToolName = null, ToolCallLabel? ToolLabel = null);
 
 internal sealed record StoredSubagentCall(SubagentCall Call, Guid? ActiveExecutionId, long HistoryRevision);
 

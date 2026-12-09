@@ -18,6 +18,50 @@ public sealed class ToolArgumentsExcerptTests {
     AssertBounded(excerpt);
   }
 
+  [Theory]
+  [InlineData("null")]
+  [InlineData("[]")]
+  [InlineData("\"text\"")]
+  [InlineData("1")]
+  [InlineData("true")]
+  [InlineData("false")]
+  public void ElementOverloadRejectsNonObjects(string json) {
+    using JsonDocument document = JsonDocument.Parse(json);
+    Assert.False(ToolArgumentsExcerpt.TryCreate(document.RootElement, out string? excerpt));
+    Assert.Null(excerpt);
+    Assert.False(ToolArgumentsExcerpt.TryCreate(default, out excerpt));
+    Assert.Null(excerpt);
+  }
+
+  [Fact]
+  public void ElementOverloadMatchesStringOverloadForLargeArguments() {
+    string json = JsonSerializer.Serialize(new {
+      text = new string('x', 3000),
+      nested = new { items = Enumerable.Range(0, 10000).ToArray() },
+      flag = true
+    });
+    using JsonDocument document = JsonDocument.Parse(json);
+
+    Assert.True(ToolArgumentsExcerpt.TryCreate(document.RootElement, out string? excerpt));
+    Assert.Equal(ToolArgumentsExcerpt.Create(json), excerpt);
+    AssertBounded(excerpt!);
+  }
+
+  [Fact]
+  public void ElementOverloadDoesNotAllocateWholeLargeJson() {
+    string json = "{\"items\":[" + string.Join(',', Enumerable.Repeat("123456789", 100000)) + "]}";
+    using JsonDocument document = JsonDocument.Parse(json);
+    ToolArgumentsExcerpt.TryCreate(document.RootElement, out _); // Warm pooled buffers and JIT.
+
+    long before = GC.GetAllocatedBytesForCurrentThread();
+    bool created = ToolArgumentsExcerpt.TryCreate(document.RootElement, out string? excerpt);
+    long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+    Assert.True(created);
+    AssertBounded(excerpt!);
+    Assert.True(allocated < json.Length / 2, $"Allocated {allocated} bytes for {json.Length} characters.");
+  }
+
   [Fact]
   public void LongTopLevelStringUsesTruncationMarker() {
     string value = new('x', 3000);

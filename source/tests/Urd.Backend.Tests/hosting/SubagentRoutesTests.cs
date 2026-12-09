@@ -76,9 +76,11 @@ public sealed class SubagentRoutesTests {
       using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
       JsonElement item = body.RootElement;
       Assert.Equal(JsonValueKind.Object, item.ValueKind);
-      Assert.Equal(new[] { "bucket", "contextUsage", "contextWindow", "cost", "durationIncomplete", "elapsedMilliseconds",
+      Assert.Equal(new[] { "activity", "backgroundTools", "bucket", "contextUsage", "contextWindow", "cost", "durationIncomplete", "elapsedMilliseconds",
           "id", "live", "modelId", "parentId", "startedAt", "title", "titlePending", "waitingForBackgroundTools" },
           item.EnumerateObject().Select(property => property.Name).OrderBy(name => name, StringComparer.Ordinal));
+      Assert.Equal(JsonValueKind.Null, item.GetProperty("activity").ValueKind);
+      Assert.Equal(JsonValueKind.Null, item.GetProperty("backgroundTools").ValueKind);
       Assert.Equal(expectedId, item.GetProperty("id").GetGuid());
       Assert.Equal(expectedParentId, item.GetProperty("parentId").GetGuid());
       Assert.Equal("Subagent", item.GetProperty("title").GetString());

@@ -1,6 +1,7 @@
 import type { SubagentLink } from "../chat/subagents/SubagentNavigation.ts";
 import type { ModelBucket } from "../preferences/PreferencesClient.ts";
 import type { BackgroundTools, SessionContextUsage } from "./SessionSnapshot.ts";
+import type { ToolCallLabel } from "./transcript/Messages.ts";
 
 export interface LiveSubagent extends SubagentLink {
   readonly modelId: string | null;
@@ -26,6 +27,8 @@ export interface SubagentCall extends SubagentLink {
   readonly activity?: {
     readonly kind: "runningTool" | "lastTool" | "reasoning" | "text";
     readonly text: string;
+    readonly toolName?: string | null;
+    readonly toolLabel?: ToolCallLabel | null;
   } | null;
 }
 

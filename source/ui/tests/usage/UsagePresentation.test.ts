@@ -25,15 +25,21 @@ const summary = (overrides: Partial<UsageSummary> = {}): UsageSummary => ({
   ...overrides,
 });
 
-void test("USD formatting uses two decimals and distinguishes sub-cent costs from zero", () => {
+void test("USD formatting rounds to two decimals without negative zero", () => {
   assert.equal(formatCostUsd(0), "$0.00");
   assert.equal(formatCostUsd(1.2), "$1.20");
   assert.equal(formatCostUsd(0.126), "$0.13");
   assert.equal(formatCostUsd(0.01), "$0.01");
-  assert.equal(formatCostUsd(0.005), "<$0.01");
-  assert.equal(formatCostUsd(0.0000001), "<$0.01");
-  assert.equal(formatCostUsd(-0.005), "−<$0.01");
+  assert.equal(formatCostUsd(0.0049), "$0.00");
+  assert.equal(formatCostUsd(0.005), "$0.01");
+  assert.equal(formatCostUsd(0.0000001), "$0.00");
+  assert.equal(formatCostUsd(-0.004), "$0.00");
+  assert.equal(formatCostUsd(-0.005), "−$0.01");
+  assert.equal(formatCostUsd(-0), "$0.00");
   assert.equal(formatCostUsd(null), "—");
+  assert.equal(formatCostUsd(Number.NaN), "—");
+  assert.equal(formatCostUsd(Infinity), "—");
+  assert.equal(formatCostUsd(-Infinity), "—");
 });
 
 void test("usage costs show a plain amount, or a dash when no amount is available", () => {
@@ -47,7 +53,7 @@ void test("usage costs show a plain amount, or a dash when no amount is availabl
     formatUsageCost(
       totals({ costUsd: 0.005, requests: 2, estimatedRequests: 2, unknownRequests: 2 }),
     ),
-    "<$0.01",
+    "$0.01",
   );
 });
 

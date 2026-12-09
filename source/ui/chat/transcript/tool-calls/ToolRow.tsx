@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TranscriptToolFacts, ToolCallLabel } from "../../../sessions/transcript/Messages.ts";
 import type { ToolDraft } from "../../../sessions/SessionEvents.ts";
 import { Icon } from "../../../controls/Icon.tsx";
-import { toolCallIcons, toolCallKind } from "../../ToolCallIcons.ts";
 import { prefersReducedMotion } from "../../../preferences/MotionPreference.ts";
 import { useToolRowInteractions } from "./ToolRowInteractions.tsx";
 import type { presentToolDraft } from "./ToolDraftPresentation.ts";
 import {
   formatElapsedTime,
+  toolCallDisplay,
   toolElapsedMilliseconds,
   toolRowStatus,
   type ToolRowStatus,
@@ -114,18 +114,13 @@ export function ToolRow({
     };
   }, [paused, root, running]);
 
-  const presentation = draftRow?.presentation ?? label;
-  const kind = draftRow?.presentation.icon ?? toolCallKind(tool?.name, label?.icon);
-  const isAskUser = kind === "askUser";
-  const glyphInfo = toolCallIcons[kind];
-  const iconName = completion ? "return" : glyphInfo.name;
-  const iconLabel = completion ? "Returned tool output" : glyphInfo.label;
+  const display = toolCallDisplay(tool?.name, draftRow?.presentation ?? label ?? null, {
+    completion,
+    kind: draftRow?.presentation.icon,
+  });
+  const { iconName, iconLabel, title, detail } = display;
   const glyph = <Icon name={iconName} />;
-  const title = isAskUser
-    ? "Question"
-    : (presentation?.title ?? (kind === "generic" ? (tool?.name ?? "Tool") : ""));
-  const detail = isAskUser ? null : (presentation?.detail ?? null);
-  const mono = !isAskUser && (kind === "terminal" || kind === "generic") ? " tool-row-mono" : "";
+  const mono = display.mono ? " tool-row-mono" : "";
   const titleClass = `tool-row-title${mono}`;
   const inspectLabel = title && iconLabel !== title ? `${iconLabel}: ${title}` : iconLabel;
   const measuredElapsed = tool ? toolElapsedMilliseconds(tool, now, completion) : null;

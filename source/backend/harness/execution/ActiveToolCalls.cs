@@ -11,10 +11,10 @@ internal sealed class ActiveToolCalls(CancellationToken executionStop) {
   private readonly Dictionary<(Guid RequestId, string CallId), LinkedListNode<Call>> calls = [];
   private readonly LinkedList<Call> startOrder = new();
 
-  internal Call Start(Guid requestId, LlmToolCall call, bool background, bool canCancel, CancellationToken ownerStop) {
+  internal Call Start(Guid requestId, LlmToolCall call, bool background, bool canCancel, ToolCallLabel? toolLabel, CancellationToken ownerStop) {
     var row = new ActiveToolCall(requestId, call.CallId, call.Name, ReadLabel(call), DateTimeOffset.UtcNow,
         background, Stopping: false, CanCancel: canCancel);
-    var invocation = new Call(row, executionStop, ownerStop);
+    var invocation = new Call(row, toolLabel, executionStop, ownerStop);
     var node = new LinkedListNode<Call>(invocation);
     lock (gate) {
       if (!calls.TryAdd((requestId, call.CallId), node)) {
@@ -46,15 +46,15 @@ internal sealed class ActiveToolCalls(CancellationToken executionStop) {
   }
 
   // Examine a bounded prefix; prefer foreground work without treating a reservation or save as invocation.
-  internal string? ReadInvokingName() {
+  internal (string Name, ToolCallLabel? Label)? ReadInvokingTool() {
     lock (gate) {
-      string? background = null;
+      (string Name, ToolCallLabel? Label)? background = null;
       foreach (Call call in startOrder.Take(16)) {
         if (!call.IsInvoking)
           continue;
         if (!call.Row.IsBackground)
-          return call.Row.Name;
-        background ??= call.Row.Name;
+          return (call.Row.Name, call.ToolLabel);
+        background ??= (call.Row.Name, call.ToolLabel);
       }
       return background;
     }
@@ -101,14 +101,16 @@ internal sealed class ActiveToolCalls(CancellationToken executionStop) {
     internal bool IsInvoking => Volatile.Read(ref invoking) != 0;
     internal void SetInvoking(bool value) => Volatile.Write(ref invoking, value ? 1 : 0);
 
-    internal Call(ActiveToolCall row, CancellationToken executionStop, CancellationToken ownerStop) {
+    internal Call(ActiveToolCall row, ToolCallLabel? toolLabel, CancellationToken executionStop, CancellationToken ownerStop) {
       Row = row;
+      ToolLabel = toolLabel;
       this.executionStop = executionStop;
       this.ownerStop = ownerStop;
       ownerCancellation = ownerStop.UnsafeRegister(static state => ((Call)state!).CancelFromOwner(), this);
     }
 
     internal ActiveToolCall Row { get; }
+    internal ToolCallLabel? ToolLabel { get; }
     internal CancellationToken Token => cancellation.Token;
     internal bool IsOwnerStopping => ownerStop.IsCancellationRequested;
     private bool IsStopping => executionStop.IsCancellationRequested || IsOwnerStopping;

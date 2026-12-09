@@ -5,6 +5,7 @@ using Urd.Core.Providers;
 using Urd.Core.Preferences;
 using Urd.Core.Storage;
 using Urd.Core.Tools;
+using Urd.Core.ToolCallDisplay;
 
 namespace Urd.Core.Execution;
 
@@ -47,7 +48,7 @@ internal sealed class SessionToolExecution {
 
   internal IReadOnlyList<ActiveToolCall> ReadActiveCalls() => activeCalls.Read(int.MaxValue, out _);
   internal IReadOnlyList<ActiveToolCall> ReadActiveCalls(int limit, out int additionalCount) => activeCalls.Read(limit, out additionalCount);
-  internal string? ReadInvokingName() => activeCalls.ReadInvokingName();
+  internal (string Name, ToolCallLabel? Label)? ReadInvokingTool() => activeCalls.ReadInvokingTool();
   internal bool HasActiveCall(Guid requestId, string callId) => activeCalls.Contains(requestId, callId);
   internal bool RequestCancelCall(Guid requestId, string callId) => activeCalls.RequestCancel(requestId, callId);
 
@@ -209,7 +210,8 @@ internal sealed class SessionToolExecution {
 
   private async Task RunTrackedToolAsync(Guid requestId, LlmToolCall call, bool background, bool canCancel,
       RunTool run, CancellationToken ownerStop) {
-    ActiveToolCalls.Call activity = activeCalls.Start(requestId, call, background, canCancel, ownerStop);
+    ToolCallLabel? label = subagentActivity is null ? null : SubagentActivity.CreateToolLabel(call, session.WorkingDirectory);
+    ActiveToolCalls.Call activity = activeCalls.Start(requestId, call, background, canCancel, label, ownerStop);
     CancellationToken cancellation = activity.Token;
     int reportedProgress = 0;
     void ReportProgress(ToolOutput output) {
@@ -250,7 +252,7 @@ internal sealed class SessionToolExecution {
       else
         timing?.StartForeground(call.RequestId, call.CallId, ReadToolKind(call.Name));
       activity.SetInvoking(true);
-      subagentActivity?.ObserveTool(call.Name);
+      subagentActivity?.ObserveTool(call.Name, activity.ToolLabel);
       try {
         result = await run(activity, reportProgress);
       } finally {

@@ -34,7 +34,15 @@ const row: TranscriptRow = {
       endedAt: null,
     },
   },
-  child: null,
+  child: params.has("projected")
+    ? {
+        sessionId: "child",
+        title: "Projected child",
+        modelId: "fixture-model",
+        costUsd: 0.3,
+        costPartial: false,
+      }
+    : null,
   toolLabel: null,
   fold: null,
   managedImages: [],

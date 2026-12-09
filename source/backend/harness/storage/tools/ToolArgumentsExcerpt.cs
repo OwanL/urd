@@ -20,7 +20,21 @@ internal static class ToolArgumentsExcerpt {
     if (document.RootElement.ValueKind != JsonValueKind.Object)
       throw new ArgumentException("Tool arguments must be a JSON object.", nameof(argumentsJson));
 
-    int memberCount = document.RootElement.EnumerateObject().Count();
+    return Create(document.RootElement);
+  }
+
+  internal static bool TryCreate(JsonElement root, out string? excerpt) {
+    if (root.ValueKind != JsonValueKind.Object) {
+      excerpt = null;
+      return false;
+    }
+
+    excerpt = Create(root);
+    return true;
+  }
+
+  private static string Create(JsonElement root) {
+    int memberCount = root.EnumerateObject().Count();
     byte[] candidateBytes = ArrayPool<byte>.Shared.Rent(MaximumCandidateBufferBytes);
     byte[] outputBytes = ArrayPool<byte>.Shared.Rent(MaximumBytes);
     try {
@@ -33,7 +47,7 @@ internal static class ToolArgumentsExcerpt {
       bool stopped = false;
       output.WriteByte((byte)'{');
 
-      foreach (JsonProperty property in document.RootElement.EnumerateObject()) {
+      foreach (JsonProperty property in root.EnumerateObject()) {
         if (!IsScalar(property.Value.ValueKind))
           continue;
 
@@ -44,7 +58,7 @@ internal static class ToolArgumentsExcerpt {
       }
 
       if (!stopped) {
-        foreach (JsonProperty property in document.RootElement.EnumerateObject()) {
+        foreach (JsonProperty property in root.EnumerateObject()) {
           if (IsScalar(property.Value.ValueKind))
             continue;
 

@@ -37,3 +37,34 @@
   height: 100%;
   object-fit: contain;
 }
+
+.transcript-image {
+  position: relative;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.transcript-image > :is(img, a) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.transcript-image [tabindex="-1"]:focus-visible,
+.transcript-image > a:focus-visible {
+  outline-offset: -2px;
+}
+
+.transcript-image-action {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  max-width: 100%;
+  text-align: center;
+}
+
+.transcript-image-action > button {
+  max-width: 100%;
+  padding: 0 4px;
+  font: inherit;
+}

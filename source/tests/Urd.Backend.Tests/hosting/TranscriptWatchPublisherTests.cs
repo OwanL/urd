@@ -1,5 +1,8 @@
 using System.Text.Json;
+using SkiaSharp;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Execution;
+using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Server;
@@ -169,6 +172,55 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.DoesNotContain("original", snapshot.GetRawText(), StringComparison.Ordinal);
 
     Task<JsonElement> ReadAsync(string name, Guid id) => ReadFrameAsync(host.Page, name, id, host.Deadline.Token);
+  }
+
+  [Fact]
+  public async Task StoredMarkdownImageUpdatesSettledWatchWithoutReconciliationHeartbeat() {
+    await using var host = new TranscriptWatchFixture();
+    var session = await host.Sessions.CreatePrimaryAsync();
+    var run = TranscriptWorkFixture.Begin(host.Store, session.Id);
+    Guid provider = TranscriptWorkFixture.StartRequest(host.Store, run), message = Guid.NewGuid();
+    const string destination = "preview.png";
+    var chunk = new LlmResponseChunk(provider, message, 0, $"![preview]({destination})", true);
+    Assert.True(host.Store.LlmResponses.Append(run, chunk));
+    Assert.True(host.Store.LlmResponses.CompleteRequest(run, new(provider, ExecutionOutcome.Completed)));
+    Assert.Equal(ExecutionOutcome.Completed, host.Store.Executions.TryFinish(session.Id, run.ExecutionId,
+        ExecutionOutcome.Completed, canStartQueuedInput: false).Result!.Outcome);
+
+    await host.Page.UpdateAsync(host.Sessions, [session.Id], [session.Id], host.Deadline.Token);
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session.Id, Guid.NewGuid(),
+        TranscriptWatchTarget.Tail, Command: 1);
+    Assert.Equal(204, await host.Page.SetTranscriptAsync(request, host.Deadline.Token));
+    var initial = await ReadFrameAsync(host.Page, "transcriptSnapshot", request.RequestId, host.Deadline.Token);
+    Assert.Empty(ManagedImages(initial));
+
+    // Hold back the import until the watch has already published the final text.
+    string directory = Path.GetDirectoryName(host.Store.DatabasePath)!;
+    using var bitmap = new SKBitmap(20, 10);
+    using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+    await File.WriteAllBytesAsync(Path.Combine(directory, destination), png.ToArray(), host.Deadline.Token);
+    var observer = host.Store.MarkdownImageImports.ObserveExecution(run, directory);
+    observer.Observe(chunk);
+    await observer.JoinAsync().WaitAsync(host.Deadline.Token);
+    var messageRef = new MessageRef(run.ExecutionId, message, MessageRole.Assistant, run.HistoryRevision);
+    string key = MarkdownImageTarget.FromDestination(destination)!.Key;
+    Assert.NotNull(await session.Transcript.ReadMarkdownImageAsync(messageRef, key, host.Deadline.Token));
+
+    var delta = await ReadFrameAsync(host.Page, "transcriptDelta", request.RequestId, host.Deadline.Token);
+    Assert.Equal(initial.GetProperty("epoch").GetGuid(), delta.GetProperty("epoch").GetGuid());
+    Assert.Equal(initial.GetProperty("sequence").GetInt64(), delta.GetProperty("baseSequence").GetInt64());
+    Assert.Equal(initial.GetProperty("watermark").GetString(), delta.GetProperty("watermark").GetString());
+    Assert.Empty(delta.GetProperty("window").GetProperty("blocks").EnumerateArray());
+    var image = Assert.Single(ManagedImages(delta));
+    Assert.Equal(key, image.GetProperty("key").GetString());
+    Assert.Equal(png.Size, image.GetProperty("byteLength").GetInt64());
+    Assert.Equal(20, image.GetProperty("width").GetInt32());
+    Assert.Equal(10, image.GetProperty("height").GetInt32());
+
+    JsonElement.ArrayEnumerator ManagedImages(JsonElement frame) => Assert.Single(
+        frame.GetProperty("window").GetProperty("rows").EnumerateArray(),
+        row => row.GetProperty("entry").GetProperty("entry").GetProperty("entryId").GetGuid() == message)
+        .GetProperty("managedImages").EnumerateArray();
   }
 
   [Fact]

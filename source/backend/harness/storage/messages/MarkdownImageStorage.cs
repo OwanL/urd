@@ -8,7 +8,7 @@ using Urd.Core.Tools;
 namespace Urd.Core.Storage;
 
 // The importer is the only consumer of destination paths. Reads use committed message references.
-internal sealed class MarkdownImageStorage(Database database, string directory) {
+internal sealed class MarkdownImageStorage(Database database, string directory, Action<Guid> imageStored) {
   private const int MaxSourceBytes = 8 * 1024 * 1024;
   private const int MaxSide = 8192;
   private const long MaxPixels = 16_000_000;
@@ -25,7 +25,7 @@ internal sealed class MarkdownImageStorage(Database database, string directory) 
     if (image is null)
       return;
 
-    database.Write(transaction => {
+    int inserted = database.Write(transaction => {
       long? ordinal = database.Scalar<long?>(transaction, $"""
         SELECT m.ordinal FROM execution_messages m JOIN sessions s ON s.session_id = m.session_id
         WHERE m.session_id = $session AND m.run_id = $run AND m.message_id = $message
@@ -47,6 +47,8 @@ internal sealed class MarkdownImageStorage(Database database, string directory) 
           ("$media", reference.MediaType), ("$length", reference.ByteLength),
           ("$width", image.Value.Width), ("$height", image.Value.Height));
     });
+    if (inserted != 0)
+      imageStored(execution.SessionId);
   }
 
   internal DataContent? Read(Guid sessionId, MessageRef message, string key) {

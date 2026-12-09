@@ -212,6 +212,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const [loadingEdge, setLoadingEdge] = useState<Direction | null>(null);
   const markedStage = useRef(0);
   const restoreFocus = useRef<FocusPoint | null>(null);
+  const measuredFallback = useRef<Surface | null>(null);
   // A seek can supersede a measured candidate before its promotion renders.
   const committed =
     surface &&
@@ -285,7 +286,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
   useLayoutEffect(() => {
     if (!segment || segment === committed?.segment) {
-      if (staging) setStaging(null);
+      if (staging && staging.key !== measuredFallback.current?.key) setStaging(null);
       return;
     }
     if (
@@ -365,6 +366,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   useLayoutEffect(() => {
     if (
       !staging ||
+      measuredFallback.current?.key === staging.key ||
       staging.segment !== segment ||
       !visible ||
       validateViewport(staging.segment.window) === false
@@ -529,12 +531,28 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       }
       markTranscript("stage-promote");
       restoreFocus.current = focusPoint(scroll);
-      // Keep the exact measured rows through reveal: trimming can expose padding at a
-      // clipped edge and forces a second row diff during the held workspace switch.
+      // Use the measured range, but keep the live host for a continuing tail. Its keyed
+      // rows can commit the new content without discarding already-visible resources.
       const measured = { ...staging, destination };
+      const keepHost =
+        active &&
+        committed &&
+        !loadingAdjacent &&
+        !props.seekingLatest &&
+        !editing?.draft &&
+        !pinnedWork &&
+        !tailDraftsChanged &&
+        !selectedRange(committed.viewport.node) &&
+        continuesMountedTail(committed, measured);
       rememberRange(proposed.window, destination, range);
-      setSurface(measured);
-      setStaging(null);
+      // A clipped tail must still fill the port if retained state laid out shorter
+      // than the stage. Keep the measured DOM until the live commit checks this.
+      const checkLiveCoverage = keepHost && (range.start > 0 || proposed.window.hasBefore);
+      measuredFallback.current = checkLiveCoverage ? measured : null;
+      setSurface(
+        keepHost ? { ...measured, key: committed.key, viewport: committed.viewport } : measured,
+      );
+      if (!checkLiveCoverage) setStaging(null);
       if (cold && !active) {
         // Commit the held switch with the same measured host, not a newly rendered list.
         onApplied(proposed.window);
@@ -559,6 +577,9 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     active,
     stagedDrafts,
     loadingAdjacent,
+    editing?.draft,
+    pinnedWork,
+    tailDraftsChanged,
     interactionVersion,
     props.seekingLatest,
     spacerPosition,
@@ -666,6 +687,21 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
   useLayoutEffect(() => {
     if (!committed || !scroll || !visible) return;
+    const fallback = measuredFallback.current;
+    if (fallback && surface?.segment === fallback.segment) {
+      measuredFallback.current = null;
+      setStaging(null);
+      if (fallback.segment === committed.segment) {
+        const body = committed.viewport.node?.firstElementChild;
+        if (
+          !body ||
+          body.getBoundingClientRect().height < visibleTranscriptArea(scroll).clientHeight
+        ) {
+          setSurface(fallback);
+          return;
+        }
+      }
+    }
     const pending = appliedSurface.current?.segment.window !== committed.segment.window;
     const accepted = appliedWindow === committed.segment.window;
     if (pending && !accepted && validateViewport(committed.segment.window) === false) {
@@ -697,6 +733,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     if (active) markTranscriptPaint();
   }, [
     committed,
+    surface,
     scroll,
     visible,
     active,
@@ -1483,6 +1520,29 @@ function coversTail({ range, segment }: Surface): boolean {
   return !segment.window.hasAfter && range.end === segment.items.length;
 }
 
+function continuesMountedTail(previous: Surface, next: Surface): boolean {
+  const before = previous.segment.window;
+  const after = next.segment.window;
+  if (
+    !previous.destination.tail ||
+    !next.destination.tail ||
+    !coversTail(previous) ||
+    !coversTail(next) ||
+    !sameTarget(previous.target, next.target) ||
+    before.state.sessionId !== after.state.sessionId ||
+    before.state.historyRevision !== after.state.historyRevision ||
+    before.formatterVersion !== after.formatterVersion
+  )
+    return false;
+  const tail = previous.segment.items[previous.range.end - 1]?.block;
+  if (!tail) return false;
+  for (let index = next.range.start; index < next.range.end; index++) {
+    const candidate = next.segment.items[index]!.block;
+    if (candidate.id === tail.id) return candidate.kind === tail.kind;
+  }
+  return false;
+}
+
 function selectedRange(node: HTMLElement | null): Range | null {
   const selection = node?.ownerDocument.getSelection();
   if (!node || !selection || selection.isCollapsed || !selection.rangeCount) return null;
@@ -1536,6 +1596,7 @@ function trimRange(
 }
 
 interface FocusPoint {
+  readonly element: Element;
   readonly block: string;
   readonly control: number;
 }
@@ -1549,10 +1610,11 @@ function focusPoint(scroll: HTMLElement): FocusPoint | null {
   const row = focused.closest<HTMLElement>("[data-transcript-block]");
   const block = row?.dataset.transcriptBlock;
   const control = row ? [...row.querySelectorAll(focusControls)].indexOf(focused) : -1;
-  return block && control >= 0 ? { block, control } : null;
+  return block && control >= 0 ? { element: focused, block, control } : null;
 }
 
 function restoreSurfaceFocus(scroll: HTMLElement, body: HTMLElement | null, point: FocusPoint) {
+  if (scroll.ownerDocument.activeElement === point.element) return;
   const row = rowsIn(body).find((element) => element.dataset.transcriptBlock === point.block);
   const control = row ? row.querySelectorAll<HTMLElement>(focusControls)[point.control] : null;
   (control ?? scroll).focus({ preventScroll: true });

@@ -59,9 +59,10 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
     projection = TranscriptProjectionReader.Open(store, beforeFormatting);
     projection.ReadChanged += ObserveReadChange;
     store.HistoryRetracted += ObserveRetraction;
-    store.ChildSummaryChanged += ObserveChildSummary;
+    store.ChildSummaryChanged += ObserveRowFactsChange;
+    store.MarkdownImageStored += ObserveRowFactsChange;
     store.Usage.Changed += ObserveUsage;
-    store.Usage.DescendantChanged += ObserveChildSummary;
+    store.Usage.DescendantChanged += ObserveRowFactsChange;
     tasks = [Task.Run(WorkAsync, CancellationToken.None), Task.Run(WorkAsync, CancellationToken.None),
         Task.Run(HeartbeatsAsync, CancellationToken.None)];
   }
@@ -77,9 +78,10 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
     }
   }
 
-  private void ObserveChildSummary(Guid parent) {
+  // Row facts can change without advancing the source cursor.
+  private void ObserveRowFactsChange(Guid session) {
     lock (gate) {
-      if (chats.TryGetValue(parent, out Chat? chat))
+      if (chats.TryGetValue(session, out Chat? chat))
         Mark(chat, reconcile: true);
     }
   }
@@ -397,9 +399,10 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
         return;
       disposed = true;
       store.HistoryRetracted -= ObserveRetraction;
-      store.ChildSummaryChanged -= ObserveChildSummary;
+      store.ChildSummaryChanged -= ObserveRowFactsChange;
+      store.MarkdownImageStored -= ObserveRowFactsChange;
       store.Usage.Changed -= ObserveUsage;
-      store.Usage.DescendantChanged -= ObserveChildSummary;
+      store.Usage.DescendantChanged -= ObserveRowFactsChange;
       if (projection is not null)
         projection.ReadChanged -= ObserveReadChange;
       foreach (Chat chat in chats.Values)

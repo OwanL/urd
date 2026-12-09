@@ -1,46 +1,22 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { chromium, type Browser } from "playwright";
+import { test, type TestContext } from "node:test";
+import { chromium, type Browser, type Page } from "playwright";
 import { createServer } from "vite";
+import { deferred } from "../support/Deferred.ts";
 
 void test(
   "managed GIFs animate and pasted images decode on demand without shifting layout",
   { timeout: 30_000 },
   async (t) => {
-    const server = await createServer({
-      configFile: false,
-      server: { port: 0 },
-      appType: "custom",
-    });
-    let browser: Browser | undefined;
     const releases = new Map<string, () => void>();
-    t.after(async () => {
+    t.after(() => {
       for (const release of releases.values()) release();
-      await browser?.close();
-      await server.close();
     });
-    server.middlewares.use((request, response, next) => {
-      if (request.url !== "/transcript-image-parity") return next();
-      response.setHeader("Content-Type", "text/html");
-      response.end(
-        '<!doctype html><div id="app"></div><script type="module" src="/tests/browser/TranscriptImageParityFixture.tsx"></script>',
-      );
-    });
-    await server.listen();
-    browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
-    page.setDefaultTimeout(5_000);
+    const { page, address } = await imageFixture(t);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(String(error)));
-    const images = await page.evaluate(() => {
-      function png(width: number, height: number) {
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        return canvas.toDataURL("image/png").split(",")[1]!;
-      }
-      return { small: png(40, 20), large: png(3000, 2200) };
-    });
+    const small = await imageBytes(page, 40, 20);
+    const largePng = await imageBytes(page, 3000, 2200);
     // Two differently colored frames in a looping 40 × 20 GIF.
     const gif = Buffer.from(
       "R0lGODlhKAAUAHD/MSH/C05FVFNDQVBFMi4wAwEAAAAh+QQFMgACACwAAAAAKAAUAIEAAP79AAAA/wD///8I" +
@@ -71,13 +47,10 @@ void test(
       }
       await route.fulfill({
         contentType: name === "managed" ? "image/gif" : "image/png",
-        body:
-          name === "managed"
-            ? gif
-            : Buffer.from(name === "legacy" ? images.large : images.small, "base64"),
+        body: name === "managed" ? gif : name === "legacy" ? largePng : small,
       });
     });
-    await page.goto(`${server.resolvedUrls!.local[0]}transcript-image-parity`);
+    await page.goto(address);
     const root = page.locator("#viewport");
     const hosts = page.locator(".stored-user-image");
     await page.waitForFunction(() => document.querySelectorAll(".stored-user-image").length === 3);
@@ -202,6 +175,199 @@ void test(
     assert.equal(requests.filter((name) => name === "legacy").length, 1);
   },
 );
+
+void test("transcript image reads recover after failed fetch and HTTP 503", async (t) => {
+  const { page, address } = await imageFixture(t, "retry");
+  const png = await imageBytes(page, 40, 20);
+  const readCount = new Map<string, number>();
+  await page.route("**/api/sessions/session/**", async (route) => {
+    const name = imageName(route.request().url());
+    const count = (readCount.get(name) ?? 0) + 1;
+    readCount.set(name, count);
+    if (count !== 1) return route.fulfill({ contentType: "image/png", body: png });
+    if (name === "offline") return route.abort("connectionreset");
+    return route.fulfill({ status: 503 });
+  });
+  await page.goto(address);
+  await page.getByAltText("recover", { exact: true }).waitFor();
+  await page.getByAltText("offline", { exact: true }).waitFor();
+  assert.deepEqual(
+    readCount,
+    new Map([
+      ["recover", 2],
+      ["offline", 2],
+    ]),
+  );
+});
+
+void test("saved JPEG dimensions accept only genuine EXIF axis swaps", async (t) => {
+  const { page, address } = await imageFixture(t, "validation");
+  const jpeg = await imageBytes(page, 40, 20, "image/jpeg");
+  // EXIF/TIFF IFD0 with Orientation 6, placed just after SOI. Leave the JPEG pixel data intact.
+  const exif = Buffer.from(
+    "ffe1002245786966000049492a0008000000010012010300010000000600000000000000",
+    "hex",
+  );
+  const rotated = Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]);
+  const requests: string[] = [];
+  await page.route("**/api/sessions/session/**", (route) => {
+    const name = imageName(route.request().url());
+    requests.push(name);
+    if (name === "missing") return route.fulfill({ status: 404 });
+    if (name === "linked") return route.fulfill({ status: 503 });
+    if (name === "wrong-media")
+      return route.fulfill({ contentType: "text/html", body: "Not an image" });
+    if (name === "broken")
+      return route.fulfill({ contentType: "image/png", body: "Invalid image" });
+    return route.fulfill({
+      contentType: "image/jpeg",
+      body: name === "rotated" ? rotated : unrotated,
+    });
+  });
+  const unrotated = await imageBytes(page, 20, 40, "image/jpeg");
+  await page.goto(address);
+  for (const name of ["unrotated", "broken", "wrong-media", "missing"])
+    await page.getByText(`${name} (image unavailable)`, { exact: true }).waitFor();
+  const image = page.getByAltText("rotated", { exact: true });
+  await image.waitFor();
+  assert.deepEqual(
+    await image.evaluate((element: HTMLImageElement) => {
+      const box = element.closest(".stored-user-image")!.getBoundingClientRect();
+      return [element.naturalWidth, element.naturalHeight, box.width, box.height];
+    }),
+    [20, 40, 40, 20],
+  );
+  const linked = page.locator('a[href="#destination"]');
+  await linked.getByText("linked (image unavailable)").waitFor();
+  assert.equal(await linked.locator("button, [tabindex]").count(), 0);
+  await linked.press("Enter");
+  await page.waitForURL(/#destination$/);
+  assert.deepEqual(requests.sort(), [
+    "broken",
+    "linked",
+    "linked",
+    "missing",
+    "rotated",
+    "unrotated",
+    "wrong-media",
+  ]);
+});
+
+void test("an exhausted image releases its slot for another oversized visible image", async (t) => {
+  const { page, address } = await imageFixture(t, "release");
+  const png = await imageBytes(page, 3000, 2200);
+  const requests: string[] = [];
+  await page.route("**/api/sessions/session/**", (route) => {
+    const name = imageName(route.request().url());
+    requests.push(name);
+    return name === "unavailable" && requests.length <= 2
+      ? route.fulfill({ status: 503 })
+      : route.fulfill({ contentType: "image/png", body: png });
+  });
+  await page.goto(address);
+  const retry = page.getByRole("button", { name: "Retry image: unavailable" });
+  await page.getByAltText("following", { exact: true }).waitFor();
+  assert.deepEqual(requests, ["unavailable", "unavailable", "following"]);
+  await retry.press("Enter");
+  await page.getByAltText("unavailable", { exact: true }).waitFor();
+  assert.deepEqual(requests, ["unavailable", "unavailable", "following", "unavailable"]);
+});
+
+void test("visible images can swap the single oversized slot on demand", async (t) => {
+  const secondResponse = deferred<void>();
+  t.after(() => secondResponse.resolve());
+  const { page, address } = await imageFixture(t, "swap");
+  const png = await imageBytes(page, 3000, 2200);
+  const requests: string[] = [];
+  await page.addInitScript(() => {
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    const active = new Set<string>();
+    URL.createObjectURL = (blob) => {
+      const url = create(blob);
+      active.add(url);
+      document.documentElement.dataset.createdImages = String(
+        Number(document.documentElement.dataset.createdImages ?? 0) + 1,
+      );
+      document.documentElement.dataset.peakImages = String(
+        Math.max(active.size, Number(document.documentElement.dataset.peakImages ?? 0)),
+      );
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      active.delete(url);
+      revoke(url);
+    };
+  });
+  await page.route("**/api/sessions/session/**", async (route) => {
+    const name = imageName(route.request().url());
+    requests.push(name);
+    if (name === "second") await secondResponse.promise;
+    return route.fulfill({ contentType: "image/png", body: png });
+  });
+  await page.goto(address);
+  const first = page.getByAltText("first", { exact: true });
+  const second = page.getByAltText("second", { exact: true });
+  const firstLoad = page.getByRole("button", { name: "Load image: first" });
+  const secondLoad = page.getByRole("button", { name: "Load image: second" });
+  await first.waitFor();
+  await secondLoad.press("Enter");
+  const secondLoading = page.getByRole("button", { name: "Loading image: second" });
+  await secondLoading.waitFor();
+  await firstLoad.press("Enter");
+  await page.getByText("Another image is loading. Try again.").waitFor();
+  await secondLoading.focus();
+  secondResponse.resolve();
+  await second.waitFor();
+  assert.equal(await second.evaluate((element) => document.activeElement === element), true);
+  await firstLoad.press("Enter");
+  await first.waitFor();
+  await secondLoad.waitFor();
+  assert.equal(await second.count(), 0);
+  assert.deepEqual(requests, ["first", "second"]);
+  assert.equal(await page.locator("html").getAttribute("data-peak-images"), "1");
+  assert.equal(await page.locator("html").getAttribute("data-created-images"), "3");
+});
+
+async function imageFixture(t: TestContext, scenario?: string) {
+  const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
+  let browser: Browser | undefined;
+  t.after(async () => {
+    await browser?.close();
+    await server.close();
+  });
+  server.middlewares.use((request, response, next) => {
+    if (request.url?.split("?")[0] !== "/transcript-image-parity") return next();
+    response.setHeader("Content-Type", "text/html");
+    response.end(
+      '<!doctype html><div id="app"></div><script type="module" src="/tests/browser/TranscriptImageParityFixture.tsx"></script>',
+    );
+  });
+  await server.listen();
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
+  page.setDefaultTimeout(5_000);
+  const address = `${server.resolvedUrls!.local[0]}transcript-image-parity${scenario ? `?case=${scenario}` : ""}`;
+  return { page, address };
+}
+
+async function imageBytes(page: Page, width: number, height: number, mime = "image/png") {
+  const base64 = await page.evaluate(
+    ({ width, height, mime }) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      return canvas.toDataURL(mime).split(",")[1]!;
+    },
+    { width, height, mime },
+  );
+  return Buffer.from(base64, "base64");
+}
+
+function imageName(address: string) {
+  const segments = new URL(address).pathname.split("/");
+  return segments.at(segments.includes("markdown-images") ? -2 : -1)!;
+}
 
 async function waitForRequest(request: Promise<void>, name: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;

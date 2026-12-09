@@ -38,7 +38,7 @@ public sealed partial class UrdStore : IDisposable {
     Continuations = new(database, toolResults, Compactions);
     MessageEdits = new(database, UserMessages, PublishHistoryRetraction);
     LlmResponses = new(database, PublishHistoryRetraction);
-    MarkdownImageFiles = new(database, markdownImagesPath);
+    MarkdownImageFiles = new(database, markdownImagesPath, PublishMarkdownImageStored);
     MarkdownImageImports = new(MarkdownImageFiles);
     AuxiliaryConversations = new(database, toolResults);
     Pauses = new(database);
@@ -93,6 +93,7 @@ public sealed partial class UrdStore : IDisposable {
   // Raised after the durable write, without reading or formatting a transcript.
   internal event Action<Guid>? HistoryRetracted;
   internal event Action<Guid>? ChildSummaryChanged;
+  internal event Action<Guid>? MarkdownImageStored;
 
   internal string DatabasePath { get; }
   internal TranscriptProjectionStorage TranscriptSources {
@@ -105,6 +106,8 @@ public sealed partial class UrdStore : IDisposable {
   private void PublishHistoryRetraction(Guid sessionId) => HistoryRetracted?.Invoke(sessionId);
 
   internal void PublishChildSummaryChange(Guid parentSessionId) => ChildSummaryChanged?.Invoke(parentSessionId);
+
+  private void PublishMarkdownImageStored(Guid sessionId) => MarkdownImageStored?.Invoke(sessionId);
 
   public static UrdStore Open(string databasePath) => Open(databasePath, beforeUserImageRead: null);
 

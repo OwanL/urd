@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useViewport, type ViewportActivity } from "./ViewportActivity.ts";
-import { imageQueue, observeImage } from "./TranscriptImageLoading.ts";
-import { readStoredUserImage } from "../user-images/readStoredUserImage.ts";
+import {
+  imageQueue,
+  jpegSwapsAxes,
+  observeImage,
+  readTranscriptImage,
+  type ImageActionState,
+  type ImageFailure,
+} from "./TranscriptImageLoading.ts";
 import { userImageUrl } from "../user-images/UserImageClient.ts";
 import "../user-images/stored-user-image.css";
-import { requestBlob } from "../../http/Requests.ts";
 import { isMarkdownImageKey } from "../../markdown-rendering/MarkdownRenderModel.ts";
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 
@@ -23,38 +28,70 @@ type ImageSource =
       readonly height: number | null;
     };
 
-export function TranscriptImage({
-  sessionId,
-  source,
-  alt = "Attached image",
-  viewport,
-  canOpen = false,
-}: {
+type Props = {
   sessionId: string;
   source: ImageSource;
   alt?: string;
   viewport: ViewportActivity;
   canOpen?: boolean;
+};
+
+export function TranscriptImage({ sessionId, source, ...props }: Props) {
+  const { width, height } = source;
+  const path = imagePath(sessionId, source);
+  // A revised row may keep its DOM position; it must not paint the old source while effects settle.
+  return (
+    <ImageResource
+      key={JSON.stringify([path, width, height])}
+      path={path}
+      userImage={source.kind === "user"}
+      width={width}
+      height={height}
+      {...props}
+    />
+  );
+}
+
+function ImageResource({
+  path,
+  userImage,
+  width,
+  height,
+  alt = "Attached image",
+  viewport,
+  canOpen = false,
+}: Omit<Props, "sessionId" | "source"> & {
+  path: string | null;
+  userImage: boolean;
+  width: number | null;
+  height: number | null;
 }) {
   const host = useRef<HTMLSpanElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  const link = useRef<HTMLAnchorElement>(null);
+  const action = useRef<HTMLButtonElement>(null);
+  const moveFocus = useRef(false);
+  const request = useRef<(() => void) | null>(null);
+  const renderFailed = useRef<((src: string) => void) | null>(null);
   const root = useViewport(viewport);
   const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<ImageFailure | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [visible, setVisible] = useState(false);
-  const { width, height } = source;
+  const [actionState, setActionState] = useState<ImageActionState>(null);
   const validSize = isDimension(width) && isDimension(height);
-  const imageId = source.kind === "user" ? source.imageId : null;
-  const key = source.kind === "managed" ? source.key : null;
-  const entry = source.kind === "managed" ? source.entry : null;
-  const executionId = entry?.executionId;
-  const entryId = entry?.entryId;
-  const historyRevision = entry?.historyRevision;
-  const entryKind = entry?.kind;
+
+  useLayoutEffect(() => {
+    if (!url || !moveFocus.current) return;
+    moveFocus.current = false;
+    (link.current ?? image.current)?.focus({ preventScroll: true });
+  }, [url]);
 
   useEffect(() => {
     const element = host.current;
-    if (!element || !root || root !== viewport.root || !validSize) return;
+    if (!element || !root || root !== viewport.root || !validSize || !path) return;
+    const address = new URL(path, window.location.origin);
+    const ownerDocument = element.ownerDocument;
     const blobs = viewport.imageBlobs;
     let priority: "outside" | "retained" | "near" | "visible" = "outside";
     let distance = Infinity;
@@ -62,12 +99,12 @@ export function TranscriptImage({
     let objectUrl: string | null = null;
     let decoder: HTMLImageElement | null = null;
     let controller: AbortController | null = null;
-    let loading: Promise<void> | null = null;
+    let loading: Promise<boolean> | null = null;
     let decoded = false;
     const pinned = () => {
       if (!decoded) return false;
-      if (element.contains(element.ownerDocument.activeElement)) return true;
-      const selection = element.ownerDocument.getSelection();
+      if (element.contains(ownerDocument.activeElement)) return true;
+      const selection = ownerDocument.getSelection();
       return Boolean(
         selection &&
         !selection.isCollapsed &&
@@ -76,7 +113,9 @@ export function TranscriptImage({
       );
     };
     const resource = imageQueue.watch({
-      start: () => {
+      start: (requested) => {
+        if (!requested) setActionState(null);
+        setFailure(null);
         controller = new AbortController();
         loading = load(controller.signal);
         return loading;
@@ -84,12 +123,13 @@ export function TranscriptImage({
       stop: async () => {
         controller?.abort();
         decoder?.removeAttribute("src");
+        image.current?.removeAttribute("src");
         if (objectUrl) URL.revokeObjectURL(objectUrl);
         objectUrl = null;
         decoded = false;
         if (!stopped) {
           setUrl(null);
-          setFailed(false);
+          setActionState(null);
         }
         await loading;
         loading = null;
@@ -98,53 +138,46 @@ export function TranscriptImage({
       decoded: () => decoded,
       pinned,
       blocked: setBlocked,
+      action: setActionState,
     });
+    request.current = resource.request;
+    renderFailed.current = (src) => {
+      if (src !== objectUrl) return;
+      setFailure("unavailable");
+      resource.fail();
+    };
+
     async function load(signal: AbortSignal) {
       try {
-        let address: URL;
-        if (imageId !== null) {
-          address = new URL(userImageUrl(sessionId, imageId), window.location.origin);
-        } else {
-          if (
-            !key ||
-            !isMarkdownImageKey(key) ||
-            entryKind !== "text" ||
-            !executionId ||
-            !entryId ||
-            !Number.isSafeInteger(historyRevision) ||
-            historyRevision! < 0
-          )
-            throw new TypeError("Invalid managed image reference.");
-          const path = `/api/sessions/${encodeURIComponent(sessionId)}/markdown-images/${encodeURIComponent(executionId)}/${encodeURIComponent(entryId)}/${key}`;
-          address = new URL(path, window.location.origin);
-          address.searchParams.set("historyRevision", String(historyRevision));
-        }
         const cacheKey = address.pathname + address.search;
         const cached = blobs?.read(cacheKey);
-        const blob =
-          cached ??
-          (imageId !== null
-            ? await readStoredUserImage(address, signal)
-            : await requestBlob(
-                address,
-                ["image/png", "image/jpeg", "image/webp", "image/gif"],
-                signal,
-              ));
+        const result = cached ?? (await readTranscriptImage(address, userImage, signal));
         signal.throwIfAborted();
-        objectUrl = URL.createObjectURL(blob);
+        if (typeof result === "string") {
+          setFailure(result);
+          return false;
+        }
+        objectUrl = URL.createObjectURL(result);
         decoder = new Image();
         decoder.src = objectUrl;
         await decoder.decode();
         signal.throwIfAborted();
-        if (decoder.naturalWidth !== width || decoder.naturalHeight !== height)
+        const { naturalWidth, naturalHeight } = decoder;
+        if (
+          (naturalWidth !== width || naturalHeight !== height) &&
+          !(naturalWidth === height && naturalHeight === width && (await jpegSwapsAxes(result)))
+        )
           throw new TypeError("Image dimensions do not match its descriptor.");
-        if (!cached) blobs?.remember(cacheKey, blob);
+        signal.throwIfAborted();
+        if (!cached) blobs?.remember(cacheKey, result);
         decoded = true;
+        moveFocus.current =
+          action.current !== null && ownerDocument.activeElement === action.current;
         setUrl(objectUrl);
+        return true;
       } catch {
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        objectUrl = null;
-        if (!signal.aborted) setFailed(true);
+        if (!signal.aborted) setFailure("unavailable");
+        return false;
       } finally {
         decoder = null;
       }
@@ -159,64 +192,110 @@ export function TranscriptImage({
       refresh();
     }
     const unobserve = observeImage(root, element, setPriority);
-    element.ownerDocument.addEventListener("selectionchange", refresh);
+    ownerDocument.addEventListener("selectionchange", refresh);
     element.addEventListener("focusin", refresh);
     element.addEventListener("focusout", refresh);
     return () => {
       stopped = true;
+      controller?.abort();
+      request.current = null;
+      renderFailed.current = null;
+      moveFocus.current = false;
       unobserve();
-      element.ownerDocument.removeEventListener("selectionchange", refresh);
+      ownerDocument.removeEventListener("selectionchange", refresh);
       element.removeEventListener("focusin", refresh);
       element.removeEventListener("focusout", refresh);
       resource.dispose();
       setUrl(null);
-      setFailed(false);
+      setFailure(null);
       setBlocked(false);
       setVisible(false);
+      setActionState(null);
     };
-  }, [
-    viewport,
-    root,
-    sessionId,
-    imageId,
-    key,
-    executionId,
-    entryId,
-    historyRevision,
-    entryKind,
-    width,
-    height,
-    validSize,
-  ]);
+  }, [viewport, root, path, userImage, width, height, validSize]);
 
+  // A managed image with its own Markdown link cannot contain another interactive control.
+  const canRequest = userImage || canOpen;
+  const content = url ? (
+    <img
+      ref={image}
+      src={url}
+      alt={alt}
+      tabIndex={canRequest && !(canOpen && alt) ? -1 : undefined}
+      onError={(event) => renderFailed.current?.(event.currentTarget.src)}
+    />
+  ) : null;
+  const pending = actionState === "pending";
+  const actionLabel = pending ? "Loading" : failure === "retryable" ? "Retry" : "Load";
+  const feedback =
+    actionState === "busy"
+      ? "Another image is loading. Try again."
+      : actionState === "pinned"
+        ? "A visible image is in use. Clear the selection or move focus."
+        : null;
   return (
     <span
       ref={host}
-      class="stored-user-image"
+      class={validSize ? "stored-user-image transcript-image" : "stored-user-image"}
       style={
         validSize
           ? { "--user-image-width": `${width}px`, "--user-image-ratio": width / height }
           : undefined
       }
     >
-      {url && !failed ? (
+      {content && url ? (
         canOpen && alt ? (
-          <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open image: ${alt}`}>
-            <img src={url} alt={alt} onError={() => setFailed(true)} />
+          <a
+            ref={link}
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Open image: ${alt}`}
+          >
+            {content}
           </a>
         ) : (
-          <img src={url} alt={alt} onError={() => setFailed(true)} />
+          content
         )
-      ) : null}
-      {failed || !validSize ? (
+      ) : failure === "unavailable" || (!canRequest && failure) || !validSize || !path ? (
         <span role="status">{alt ? `${alt} (image unavailable)` : "Image unavailable"}</span>
+      ) : canRequest && (blocked || pending || (visible && failure === "retryable")) ? (
+        <span class="transcript-image-action">
+          <button
+            ref={action}
+            type="button"
+            aria-label={alt ? `${actionLabel} image: ${alt}` : `${actionLabel} image`}
+            aria-disabled={pending || undefined}
+            onClick={() => {
+              if (!pending) request.current?.();
+            }}
+          >
+            {actionLabel}
+          </button>
+          {feedback && <span role="status">{feedback}</span>}
+        </span>
       ) : blocked ? (
-        <span role="status">Scroll to load this image.</span>
-      ) : visible && !url ? (
+        <span role="status">{alt ? `${alt} (image not loaded)` : "Image not loaded"}</span>
+      ) : visible ? (
         <span class="stored-user-image-spinner" role="progressbar" aria-label="Loading image" />
       ) : null}
     </span>
   );
+}
+
+function imagePath(sessionId: string, source: ImageSource): string | null {
+  if (source.kind === "user") return userImageUrl(sessionId, source.imageId);
+  const { executionId, entryId, historyRevision, kind } = source.entry;
+  if (
+    !isMarkdownImageKey(source.key) ||
+    kind !== "text" ||
+    !executionId ||
+    !entryId ||
+    !Number.isSafeInteger(historyRevision) ||
+    historyRevision < 0
+  )
+    return null;
+  return `/api/sessions/${encodeURIComponent(sessionId)}/markdown-images/${encodeURIComponent(executionId)}/${encodeURIComponent(entryId)}/${source.key}?historyRevision=${historyRevision}`;
 }
 
 function isDimension(value: number | null): value is number {

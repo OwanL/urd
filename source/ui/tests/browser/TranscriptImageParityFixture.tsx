@@ -48,4 +48,55 @@ function Fixture() {
   );
 }
 
-render(<Fixture />, document.body);
+const cases = {
+  retry: ["recover", "offline"],
+  validation: ["rotated", "unrotated", "broken", "wrong-media", "missing", "linked"],
+  release: ["unavailable", "following"],
+  swap: ["first", "second"],
+} as const;
+
+function ResilienceFixture({ scenario }: { scenario: keyof typeof cases }) {
+  const oversized = scenario === "release" || scenario === "swap";
+  return (
+    <div ref={attachRoot} id="viewport" style={{ height: "500px", overflow: "auto" }}>
+      {cases[scenario].map((name) => {
+        const managed = name === "rotated" || name === "unrotated" || name === "linked";
+        const image = (
+          <TranscriptImage
+            key={name}
+            sessionId="session"
+            viewport={viewport}
+            alt={name}
+            canOpen={managed && name !== "linked"}
+            source={
+              managed
+                ? {
+                    kind: "managed",
+                    key: "b".repeat(64),
+                    entry: { ...entry, entryId: name },
+                    width: 40,
+                    height: 20,
+                  }
+                : {
+                    kind: "user",
+                    imageId: name,
+                    width: oversized ? 3000 : 40,
+                    height: oversized ? 2200 : 20,
+                  }
+            }
+          />
+        );
+        return name === "linked" ? (
+          <a key={name} href="#destination">
+            {image}
+          </a>
+        ) : (
+          image
+        );
+      })}
+    </div>
+  );
+}
+
+const scenario = new URLSearchParams(location.search).get("case") as keyof typeof cases | null;
+render(scenario ? <ResilienceFixture scenario={scenario} /> : <Fixture />, document.body);

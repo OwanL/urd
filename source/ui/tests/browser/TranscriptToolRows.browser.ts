@@ -71,9 +71,10 @@ void test("transcript tool rows retain drafts, inspection and file actions", asy
   assert.doesNotMatch(await browserRows.first().innerText(), /private/);
   const narrow = browserRows.last();
   await page.setViewportSize({ width: 360, height: 720 });
-  const background = page
-    .locator('[data-tool-call-id="background-call"]')
-    .getByRole("img", { name: "Background call" });
+  const backgroundRow = page.locator('[data-tool-call-id="background-call"]');
+  const background = backgroundRow.getByRole("img", { name: "Background call" });
+  assert.equal(await narrow.locator(".tool-row-status").count(), 0);
+  assert.equal(await backgroundRow.locator(".tool-row-status").count(), 0);
   assert.equal(await narrow.getByRole("img", { name: "Background call" }).count(), 0);
   assert.equal(await background.count(), 1);
   const glyph = (await background.locator("svg").boundingBox())!;
@@ -84,15 +85,15 @@ void test("transcript tool rows retain drafts, inspection and file actions", asy
   const layout = await narrow.evaluate((row) => {
     const title = row.querySelector<HTMLElement>(".tool-row-title")!;
     const detail = row.querySelector<HTMLElement>(".tool-row-detail")!;
-    const status = row.querySelector<HTMLElement>(".tool-row-status")!;
-    const bounds = [title, detail, status].map((element) => element.getBoundingClientRect());
+    const duration = row.querySelector<HTMLElement>(".tool-row-time")!;
+    const bounds = [title, detail, duration].map((element) => element.getBoundingClientRect());
     return {
       titleFits: title.scrollWidth <= title.clientWidth,
       detailClips: detail.scrollWidth > detail.clientWidth,
       aligned: bounds.every((box) => Math.abs(box.top - bounds[0]!.top) < 4),
       ordered: bounds[0]!.right <= bounds[1]!.left && bounds[1]!.right <= bounds[2]!.left,
-      statusFits:
-        status.scrollWidth <= status.clientWidth &&
+      durationFits:
+        duration.scrollWidth <= duration.clientWidth &&
         bounds[2]!.right <= row.getBoundingClientRect().right,
     };
   });
@@ -101,7 +102,7 @@ void test("transcript tool rows retain drafts, inspection and file actions", asy
     detailClips: true,
     aligned: true,
     ordered: true,
-    statusFits: true,
+    durationFits: true,
   });
   assert.equal(
     await narrow

@@ -69,7 +69,6 @@ export function ToolRow({
   const batchedWithPrevious = draftRow?.batchedWithPrevious ?? tool?.batchedWithPrevious ?? false;
   const next = draftRow?.batchedWithNext ?? (batchContinues || (tool?.batchedWithNext ?? false));
   const previous = useRef({ status, next });
-  const [transition, setTransition] = useState(false);
   const [flash, setFlash] = useState(false);
   const [rail, setRail] = useState(() => motion && enter && batchedWithPrevious);
   useLayoutEffect(() => {
@@ -77,15 +76,8 @@ export function ToolRow({
     previous.current = { status, next };
     if (prefersReducedMotion()) return;
     if (motion && !old.next && next) setRail(true);
-    if ((old.status === "drafted" || old.status === "pending") && status === "running")
-      setTransition(true);
     if (old.status === "running" && status !== "running" && status !== "pending") setFlash(true);
   }, [status, next, motion]);
-  useEffect(() => {
-    if (!transition) return;
-    const timer = window.setTimeout(() => setTransition(false), 100);
-    return () => window.clearTimeout(timer);
-  }, [transition]);
   useEffect(() => {
     if (!flash && !rail) return;
     const timer = window.setTimeout(() => {
@@ -171,6 +163,7 @@ export function ToolRow({
     : measuredElapsed === null
       ? null
       : formatElapsedTime(measuredElapsed);
+  const showStatus = status !== "completed" && !running;
   const showBackground = tool?.background && !completion;
   const rowClass = [
     "tool-row is-call-row",
@@ -264,17 +257,11 @@ export function ToolRow({
           </span>
         )}
       </div>
-      {(status !== "completed" || showBackground || timeText !== null) && (
+      {(showStatus || showBackground || timeText !== null) && (
         <span class="tool-row-trailing">
-          {status !== "completed" && (
-            <span
-              class={`tool-row-status${failed ? " is-failed" : ""}${transition && running ? " is-transitioning" : ""}`}
-            >
-              {draftRow ? (
-                statusLabels[status]
-              ) : (
-                <span class="tool-row-status-current">{statusLabels[status]}</span>
-              )}
+          {showStatus && (
+            <span class={`tool-row-status${failed ? " is-failed" : ""}`}>
+              {statusLabels[status]}
             </span>
           )}
           {showBackground && (

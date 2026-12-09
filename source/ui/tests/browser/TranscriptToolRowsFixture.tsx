@@ -137,7 +137,14 @@ render(
     />
     <TranscriptTail window={window} pendingDrafts={tail.pending} viewport={viewport} />
     <ToolRow
-      tool={{ ...tool, name: "browser", callId: "browser-call", isClosed: false, outcome: null }}
+      tool={{
+        ...tool,
+        name: "browser",
+        callId: "browser-call",
+        isClosed: false,
+        outcome: null,
+        startedAt: new Date(Date.now() - 14_000).toISOString(),
+      }}
       label={{
         icon: "browser",
         title: "navigate to example.com",

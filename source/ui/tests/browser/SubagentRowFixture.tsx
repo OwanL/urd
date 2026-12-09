@@ -64,7 +64,7 @@ function Fixture() {
             client={client}
             sessionId="parent"
             viewport={viewport}
-            presentation={{ kind: "call", heading: "Subagent", hasCompletion: false }}
+            presentation={{ kind: "call", hasCompletion: false }}
           />
         </SubagentNavigationContext.Provider>
       </ToolRowInteractionsProvider>

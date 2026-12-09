@@ -26,9 +26,12 @@ export function subagentElapsed(
   now: number,
 ): { text: string; description: string; running: boolean } {
   const started = Date.parse(child?.startedAt ?? "");
+  const prior = child?.priorElapsedMilliseconds ?? null;
   const running =
     child?.live === true && Number.isFinite(started) && child.elapsedMilliseconds === null;
-  const milliseconds = running ? Math.max(0, now - started) : (child?.elapsedMilliseconds ?? null);
+  const milliseconds = running
+    ? (prior ?? 0) + Math.max(0, now - started)
+    : (child?.elapsedMilliseconds ?? (child && !child.live ? prior : null));
   const incomplete = child?.durationIncomplete === true;
   const status = tool.interrupted
     ? "Interrupted"

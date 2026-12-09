@@ -279,10 +279,14 @@ void test("header inspection coexists with navigation and metric controls", asyn
   );
   await page.goto(url);
   const title = page.getByRole("button", { name: "Child" });
+  const inspect = page.getByRole("button", { name: "Inspect subagent call" });
   await title.waitFor();
   await title.hover();
   await page.clock.runFor(400);
   const inspector = page.getByRole("dialog", { name: "Tool call details" });
+  assert.equal(await inspector.count(), 0, "hovering the title does not open inspection");
+  await inspect.hover();
+  await page.clock.runFor(400);
   await inspector.waitFor();
   await inspector.getByRole("button", { name: "Raw" }).click();
   await inspector.getByText("Find files", { exact: true }).waitFor();
@@ -292,7 +296,6 @@ void test("header inspection coexists with navigation and metric controls", asyn
   await page.locator(".subagent-cost button").click();
   await page.getByRole("dialog", { name: "Subagent cost breakdown" }).waitFor();
   await page.keyboard.press("Escape");
-  const inspect = page.getByRole("button", { name: "Inspect subagent call" });
   await inspect.focus();
   await page.keyboard.press("Enter");
   await inspector.waitFor();

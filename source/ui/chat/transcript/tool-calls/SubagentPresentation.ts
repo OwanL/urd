@@ -3,10 +3,9 @@ import type { TranscriptEntryDescriptor } from "../../../sessions/transcript/Mes
 export type SubagentRowPresentation =
   | {
       readonly kind: "call";
-      readonly heading: "Subagent" | "Subagents" | null;
       readonly hasCompletion: boolean;
     }
-  | { readonly kind: "completion"; readonly heading: "Subagent"; readonly hasCompletion: true }
+  | { readonly kind: "completion"; readonly hasCompletion: true }
   | { readonly kind: "hidden" };
 
 interface RankedDescriptor {
@@ -15,7 +14,7 @@ interface RankedDescriptor {
 }
 
 // Evaluate the loaded window, not the mounted/overscan slice, so ordinary scrolling
-// doesn't repeat headings or move the report between call and completion rows.
+// doesn't alter pairing or move the report between call and completion rows.
 export function subagentPresentation(
   rows: readonly RankedDescriptor[],
 ): ReadonlyMap<number, SubagentRowPresentation> {
@@ -37,7 +36,7 @@ export function subagentPresentation(
   }
 
   const result = new Map<number, SubagentRowPresentation>();
-  for (const [index, row] of rows.entries()) {
+  for (const row of rows) {
     const key = keys.get(row.rank);
     if (key === undefined) continue;
     if (row.descriptor.entry.kind === "toolCompletion") {
@@ -47,7 +46,6 @@ export function subagentPresentation(
           ? { kind: "hidden" }
           : {
               kind: "completion",
-              heading: "Subagent",
               hasCompletion: true,
             },
       );
@@ -55,31 +53,8 @@ export function subagentPresentation(
     }
     result.set(row.rank, {
       kind: "call",
-      heading: adjacentSiblings(rows[index - 1], row)
-        ? null
-        : adjacentSiblings(row, rows[index + 1])
-          ? "Subagents"
-          : "Subagent",
       hasCompletion: completions.has(key),
     });
   }
   return result;
-}
-
-function adjacentSiblings(
-  left: RankedDescriptor | undefined,
-  right: RankedDescriptor | undefined,
-): boolean {
-  return Boolean(
-    left &&
-    right &&
-    left.rank + 1 === right.rank &&
-    left.descriptor.entry.kind === "tool" &&
-    right.descriptor.entry.kind === "tool" &&
-    left.descriptor.tool?.name === "subagent" &&
-    right.descriptor.tool?.name === "subagent" &&
-    left.descriptor.tool.requestId === right.descriptor.tool.requestId &&
-    left.descriptor.entry.executionId === right.descriptor.entry.executionId &&
-    left.descriptor.entry.historyRevision === right.descriptor.entry.historyRevision,
-  );
 }

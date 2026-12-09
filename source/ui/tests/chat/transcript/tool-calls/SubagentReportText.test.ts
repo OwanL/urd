@@ -22,4 +22,6 @@ void test("limits previews without changing short reports", () => {
   assert.equal(subagentReportPreview("first\n", 10), "first\n");
   assert.equal(subagentReportPreview("A😊", 2), "A");
   assert.equal(subagentReportPreview("1\n2\n3\n4\n5\n6\n7", 100), "1\n2\n3\n4\n5\n6");
+  assert.equal(subagentReportPreview("\n\n\n\n\n\nfirst report", 240), "first report");
+  assert.equal(subagentReportPreview("\n\n\n\n\n\nfirst\nsecond", 240), "first\nsecond");
 });

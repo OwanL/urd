@@ -50,6 +50,18 @@ void test("subagent duration uses compact units across minute and hour boundarie
 void test("subagent elapsed time uses the child's start and freezes at its measured duration", () => {
   const now = Date.parse("2026-11-28T10:00:24Z");
   assert.equal(subagentElapsed(live, tool, now).text, "24s");
+  assert.equal(
+    subagentElapsed({ ...live, priorElapsedMilliseconds: 30_000 }, tool, now).text,
+    "54s",
+  );
+  assert.equal(
+    subagentElapsed(
+      { ...live, live: false, startedAt: null, priorElapsedMilliseconds: 30_000 },
+      tool,
+      now,
+    ).text,
+    "30s",
+  );
   const settled = { ...live, startedAt: null, elapsedMilliseconds: 78_000, live: false };
   assert.deepEqual(subagentElapsed(settled, tool, now + 100_000), {
     text: "1m 18s",
@@ -64,6 +76,10 @@ void test("subagent elapsed time uses the child's start and freezes at its measu
   assert.equal(
     subagentElapsed({ ...settled, durationIncomplete: true }, tool, now).text,
     "≥1m 18s",
+  );
+  assert.equal(
+    subagentElapsed({ ...settled, priorElapsedMilliseconds: 30_000 }, tool, now).text,
+    "1m 18s",
   );
 });
 

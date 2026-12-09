@@ -1,6 +1,7 @@
 import type { CompactionReason } from "../inputs/Compaction.ts";
 import type { ExecutionOutcome } from "../SessionExecutionResult.ts";
 import type { ResponseHeaderInfo, PrepassSummary } from "./Prepass.ts";
+import type { TranscriptMarkdown } from "./TranscriptProtocol.ts";
 
 // Identifies one message within a session's history revision.
 export interface MessageRef {
@@ -72,6 +73,9 @@ export interface ToolCallTranscript {
   readonly input: string;
   readonly output: string | null;
   readonly truncated: boolean;
+  readonly inputTruncated?: boolean | undefined;
+  readonly outputTruncated?: boolean | undefined;
+  readonly outputMarkdown?: readonly TranscriptMarkdown[] | null | undefined;
   readonly projectionFinal: boolean;
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;

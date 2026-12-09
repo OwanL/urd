@@ -14,6 +14,8 @@ export function subagentReportText(output: string, returned: boolean, callId: st
 }
 
 export function subagentReportPreview(text: string, limit: number): string {
+  const leadingBlankLines = /^(?:[\t ]*\r?\n)+/u.exec(text)?.[0].length ?? 0;
+  text = text.slice(leadingBlankLines);
   let end = Math.min(limit, text.length);
   // A short character prefix can still have many lines. Keep the inline report compact.
   let lineEnd = -1;

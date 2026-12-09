@@ -28,7 +28,7 @@ export const TranscriptTail = memo(function TranscriptTail({
   const rows = window.rows.map(({ entry }) => entry);
   const tail = (
     <>
-      {pendingDrafts?.map(({ draft, batchedWithPrevious, batchedWithNext, subagentHeading }) => {
+      {pendingDrafts?.map(({ draft, batchedWithPrevious, batchedWithNext }) => {
         const presentation = presentToolDraft(draft);
         return (
           <ToolDraftRow
@@ -42,7 +42,6 @@ export const TranscriptTail = memo(function TranscriptTail({
           >
             {draft.name === "subagent" ? (
               <div class="subagent-row">
-                {subagentHeading && <h3 class="subagent-heading">{subagentHeading}</h3>}
                 <div
                   class="subagent-surface"
                   data-subagent-state={draft.state === "drafting" ? "drafting" : "drafted"}
@@ -52,9 +51,7 @@ export const TranscriptTail = memo(function TranscriptTail({
                       <Icon name={toolCallIcons.subagent.name} />
                     </span>
                     <span class="subagent-title">
-                      <span class="subagent-title-text" data-streaming-field="title">
-                        Subagent
-                      </span>
+                      <span class="subagent-title-text">Subagent</span>
                     </span>
                     <span class="subagent-elapsed">
                       {draft.state === "drafting" ? "Drafting" : "Drafted"} ·{" "}

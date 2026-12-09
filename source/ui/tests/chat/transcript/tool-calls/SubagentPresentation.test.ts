@@ -57,7 +57,7 @@ function row(
   };
 }
 
-void test("groups adjacent sibling calls and marks paired completions", () => {
+void test("pairs calls and completions without presentation headings", () => {
   const result = subagentPresentation([
     row(20, "tool", { callId: "call-a" }),
     row(21, "tool", { callId: "call-b" }),
@@ -67,12 +67,10 @@ void test("groups adjacent sibling calls and marks paired completions", () => {
   assert.deepEqual([...result.keys()], [20, 21, 22]);
   assert.deepEqual(result.get(20), {
     kind: "call",
-    heading: "Subagents",
     hasCompletion: true,
   });
   assert.deepEqual(result.get(21), {
     kind: "call",
-    heading: null,
     hasCompletion: false,
   });
   assert.deepEqual(result.get(22), { kind: "hidden" });
@@ -90,13 +88,12 @@ void test("keeps unmatched completion rows as dedicated subagent rows", () => {
 
   assert.deepEqual(result.get(7), {
     kind: "completion",
-    heading: "Subagent",
     hasCompletion: true,
   });
-  assert.deepEqual(result.get(8), { kind: "call", heading: "Subagent", hasCompletion: false });
-  assert.deepEqual(result.get(9), { kind: "call", heading: "Subagent", hasCompletion: false });
-  assert.deepEqual(result.get(10), { kind: "call", heading: "Subagent", hasCompletion: false });
-  assert.deepEqual(result.get(11), { kind: "call", heading: "Subagent", hasCompletion: false });
+  assert.deepEqual(result.get(8), { kind: "call", hasCompletion: false });
+  assert.deepEqual(result.get(9), { kind: "call", hasCompletion: false });
+  assert.deepEqual(result.get(10), { kind: "call", hasCompletion: false });
+  assert.deepEqual(result.get(11), { kind: "call", hasCompletion: false });
 });
 
 void test("restarts grouping across rank gaps, intervening entries, or different call scopes", () => {
@@ -113,7 +110,6 @@ void test("restarts grouping across rank gaps, intervening entries, or different
   for (const rank of [1, 3, 4, 5, 6, 8]) {
     assert.deepEqual(result.get(rank), {
       kind: "call",
-      heading: "Subagent",
       hasCompletion: false,
     });
   }
@@ -132,7 +128,6 @@ void test("only exact normalized subagent tool and transcript tool kinds are pre
   for (const rank of [30, 31, 32, 33]) assert.equal(result.get(rank), undefined);
   assert.deepEqual(result.get(34), {
     kind: "completion",
-    heading: "Subagent",
     hasCompletion: true,
   });
 });
@@ -144,5 +139,5 @@ void test("pairs completion rows even when they precede calls in the loaded rows
   ]);
 
   assert.deepEqual(result.get(50), { kind: "hidden" });
-  assert.deepEqual(result.get(51), { kind: "call", heading: "Subagent", hasCompletion: true });
+  assert.deepEqual(result.get(51), { kind: "call", hasCompletion: true });
 });

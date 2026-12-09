@@ -2,6 +2,7 @@ import type { SubagentLink } from "../chat/subagents/SubagentNavigation.ts";
 import type { ModelBucket } from "../preferences/PreferencesClient.ts";
 import type { BackgroundTools, SessionContextUsage } from "./SessionSnapshot.ts";
 import type { ToolCallLabel } from "./transcript/Messages.ts";
+import type { TranscriptMarkdown } from "./transcript/TranscriptProtocol.ts";
 
 export interface LiveSubagent extends SubagentLink {
   readonly modelId: string | null;
@@ -17,6 +18,7 @@ export interface SubagentCall extends SubagentLink {
   readonly modelId: string | null;
   readonly startedAt: string | null;
   readonly elapsedMilliseconds: number | null;
+  readonly priorElapsedMilliseconds?: number | null;
   readonly durationIncomplete: boolean;
   readonly cost: SubagentCost;
   readonly bucket?: ModelBucket | null;
@@ -27,6 +29,7 @@ export interface SubagentCall extends SubagentLink {
   readonly activity?: {
     readonly kind: "runningTool" | "lastTool" | "reasoning" | "text";
     readonly text: string;
+    readonly markdown?: TranscriptMarkdown | null;
     readonly toolName?: string | null;
     readonly toolLabel?: ToolCallLabel | null;
   } | null;

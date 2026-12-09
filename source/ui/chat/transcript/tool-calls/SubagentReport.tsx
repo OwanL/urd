@@ -1,12 +1,16 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import type { TranscriptToolFacts } from "../../../sessions/transcript/Messages.ts";
+import type { TranscriptMarkdown } from "../../../sessions/transcript/TranscriptProtocol.ts";
 import { SubagentReportRequests } from "./SubagentReportRequests.ts";
+import { InlineMarkdownPreview } from "./InlineMarkdownPreview.tsx";
 import { subagentReportPreview, subagentReportText } from "./SubagentReportText.ts";
 
 const previewLimit = 240;
 const completionRetryDelays = [250, 750, 1_500, 3_000];
 const previewRequests = new SubagentReportRequests(3);
+const maxCachedPreviews = 200;
+const previewCache = new WeakMap<SessionClient, Map<string, ReportText>>();
 
 interface ReportProps {
   client: SessionClient;
@@ -16,17 +20,27 @@ interface ReportProps {
   returned: boolean;
   visible: boolean;
   hasCompletion: boolean;
+  fallbackText?: string | undefined;
+  fallbackMarkdown?: TranscriptMarkdown | null | undefined;
 }
 
 interface ReportText {
   text: string;
   truncated: boolean;
+  markdown?: readonly TranscriptMarkdown[] | null | undefined;
+}
+
+function cacheFor(client: SessionClient) {
+  let cache = previewCache.get(client);
+  if (!cache) {
+    cache = new Map();
+    previewCache.set(client, cache);
+  }
+  return cache;
 }
 
 export function SubagentReport(props: ReportProps) {
-  const { sessionId, historyRevision, tool, returned } = props;
-  const key = JSON.stringify([sessionId, historyRevision, tool.requestId, tool.callId, returned]);
-  return <Report key={key} {...props} />;
+  return <Report {...props} />;
 }
 
 function Report({
@@ -37,17 +51,32 @@ function Report({
   returned,
   visible,
   hasCompletion,
+  fallbackText,
+  fallbackMarkdown,
 }: ReportProps) {
-  const [preview, setPreview] = useState<ReportText | null>(null);
+  const { requestId, callId } = tool;
+  const key = JSON.stringify([sessionId, historyRevision, requestId, callId, returned]);
+  const cache = cacheFor(client);
+  const [resolvedPreview, setResolvedPreview] = useState<{
+    key: string;
+    report: ReportText;
+  } | null>(() => {
+    const report = cache.get(key);
+    return report ? { key, report } : null;
+  });
+  const preview = resolvedPreview?.key === key ? resolvedPreview.report : (cache.get(key) ?? null);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const previewTarget = useRef<HTMLDivElement>(null);
   const ready = tool.isClosed || hasCompletion;
   const outcome = tool.outcome;
-  const { requestId, callId } = tool;
-  const needsRead = preview === null;
 
   useEffect(() => {
-    if (!visible || !ready || !needsRead) return;
+    if (!visible || !ready || loaded) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempts = 0;
@@ -66,21 +95,39 @@ function Report({
         .run(controller.signal, request)
         .then((result) => {
           if (controller.signal.aborted) return;
-          if (result?.output != null) {
+          if (result && (result.output != null || result.outputMarkdown?.length)) {
             const report = {
-              text: subagentReportText(result.output, returned, callId),
-              truncated: result.truncated,
+              text: subagentReportText(result.output ?? "", returned, callId),
+              truncated: result.outputTruncated ?? result.truncated,
+              markdown: result.outputMarkdown,
             };
-            setPreview(report);
+            const cache = cacheFor(client);
+            cache.delete(key);
+            cache.set(key, report);
+            if (cache.size > maxCachedPreviews) cache.delete(cache.keys().next().value!);
+            const hadFocus = restoreFocus.current || document.activeElement === retryButton.current;
+            restoreFocus.current = false;
+            setResolvedPreview({ key, report });
+            setError(false);
+            setRetrying(false);
+            setLoaded(true);
+            if (hadFocus) requestAnimationFrame(() => previewTarget.current?.focus());
             return;
           }
-          // The originating call can settle just before its background return is published.
           const delay = completionRetryDelays[attempts++];
           if (returned && outcome !== null && delay !== undefined) timer = setTimeout(read, delay);
-          else setError(true);
+          else {
+            if (preview === null) setError(true);
+            setRetrying(false);
+            setLoaded(true);
+          }
         })
         .catch(() => {
-          if (!controller.signal.aborted) setError(true);
+          if (!controller.signal.aborted) {
+            if (preview === null) setError(true);
+            setRetrying(false);
+            setLoaded(true);
+          }
         });
     }
     read();
@@ -94,12 +141,14 @@ function Report({
     historyRevision,
     requestId,
     callId,
+    key,
     returned,
     visible,
     ready,
     outcome,
     hasCompletion,
-    needsRead,
+    loaded,
+    preview,
     retry,
   ]);
 
@@ -113,28 +162,47 @@ function Report({
         : null;
   const previewText = excerpt?.replace(/\s+/gu, " ").trim() ?? "";
   const truncated = preview !== null && (preview.truncated || excerpt !== preview.text);
-  const summary =
-    preview === null
-      ? error
-        ? "Could not load report. Retry"
-        : "Loading report…"
-      : previewText
-        ? `${previewText}${truncated ? "…" : ""}`
-        : "No report";
-  const label = outcomeText ? `${outcomeText}: ${summary}` : summary;
-  if (preview === null && error) {
-    return (
-      <button
-        type="button"
-        class="subagent-preview subagent-preview-toggle"
-        onClick={() => {
-          setError(false);
-          setRetry((value) => value + 1);
-        }}
-      >
-        {label}
-      </button>
+  const fallback = fallbackMarkdown ? (
+    <InlineMarkdownPreview markdown={fallbackMarkdown} limit={previewLimit} />
+  ) : (
+    (fallbackText ?? "").replace(/\s+/gu, " ").trim()
+  );
+  const body =
+    preview === null ? (
+      fallback || (error ? "Could not load report." : "Loading report…")
+    ) : preview.markdown?.length ? (
+      <InlineMarkdownPreview
+        blocks={preview.markdown}
+        limit={previewLimit}
+        truncated={preview.truncated}
+      />
+    ) : previewText ? (
+      `${previewText}${truncated ? "…" : ""}`
+    ) : (
+      "No report"
     );
-  }
-  return <div class="subagent-preview">{label}</div>;
+  return (
+    <div class="subagent-preview" ref={previewTarget} tabIndex={-1}>
+      {outcomeText ? `${outcomeText}: ` : ""}
+      {body}
+      {(error || retrying) && preview === null && (
+        <button
+          type="button"
+          ref={retryButton}
+          class="subagent-report-action"
+          disabled={retrying}
+          aria-busy={retrying || undefined}
+          onClick={() => {
+            restoreFocus.current = document.activeElement === retryButton.current;
+            setError(false);
+            setRetrying(true);
+            setLoaded(false);
+            setRetry((value) => value + 1);
+          }}
+        >
+          Retry
+        </button>
+      )}
+    </div>
+  );
 }

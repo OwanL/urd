@@ -18,6 +18,7 @@ import { useViewport, type ViewportActivity } from "./ViewportActivity.ts";
 import { SubagentCostControl } from "./tool-calls/SubagentCostControl.tsx";
 import type { SubagentRowPresentation } from "./tool-calls/SubagentPresentation.ts";
 import { SubagentReport } from "./tool-calls/SubagentReport.tsx";
+import { InlineMarkdownPreview } from "./tool-calls/InlineMarkdownPreview.tsx";
 import { subscribeToToolRowClock } from "./tool-calls/ToolRowClock.ts";
 import {
   toolCallDisplay,
@@ -81,7 +82,6 @@ export function SubagentRow({
   const { child } = row;
   const tool = row.entry.tool;
   const node = useRef<HTMLDivElement>(null);
-  const header = useRef<HTMLDivElement>(null);
   const inspectButton = useRef<HTMLButtonElement>(null);
   const interactions = useToolRowInteractions();
   const [visible, setVisible] = useState(false);
@@ -94,7 +94,50 @@ export function SubagentRow({
     tool,
     visible,
   );
-  const elapsed = tool ? subagentElapsed(details, tool, now) : null;
+  const polledDetails = details && (!child || details.id === child.sessionId) ? details : null;
+  const boardTitle = child?.title?.trim() ?? "";
+  const boardCostUsd = child?.costUsd ?? null;
+  const boardCostPartial = child?.costPartial ?? false;
+  const freshness = useRef({
+    polled: polledDetails,
+    boardTitle,
+    boardCostUsd,
+    boardCostPartial,
+    preferBoardTitle: false,
+    preferBoardCost: false,
+  });
+  if (freshness.current.polled !== polledDetails) {
+    freshness.current.polled = polledDetails;
+    freshness.current.preferBoardTitle = false;
+    freshness.current.preferBoardCost = false;
+  }
+  if (freshness.current.boardTitle !== boardTitle) {
+    freshness.current.boardTitle = boardTitle;
+    if (boardTitle) freshness.current.preferBoardTitle = true;
+  }
+  if (
+    freshness.current.boardCostUsd !== boardCostUsd ||
+    freshness.current.boardCostPartial !== boardCostPartial
+  ) {
+    freshness.current.boardCostUsd = boardCostUsd;
+    freshness.current.boardCostPartial = boardCostPartial;
+    if (boardCostUsd !== null || boardCostPartial) freshness.current.preferBoardCost = true;
+  }
+  const currentDetails =
+    polledDetails &&
+    child &&
+    (child.costUsd !== null || child.costPartial) &&
+    (freshness.current.preferBoardCost ||
+      (polledDetails.cost.total.usd === null && !polledDetails.cost.total.partial))
+      ? {
+          ...polledDetails,
+          cost: {
+            ...polledDetails.cost,
+            total: { usd: child.costUsd, partial: child.costPartial },
+          },
+        }
+      : polledDetails;
+  const elapsed = tool ? subagentElapsed(currentDetails, tool, now) : null;
   const running = elapsed?.running ?? false;
   const outcome = tool ? toolRowStatus(tool, presentation.kind === "completion") : "unknown";
   // For a started background tool, the origin's output is only a start acknowledgement.
@@ -105,11 +148,17 @@ export function SubagentRow({
     settled &&
     (presentation.hasCompletion ||
       (outcome !== "not-run" && (tool?.outcome != null || (tool?.started && !returned))));
-  const knownTitle = details?.title?.trim() || child?.title?.trim();
+  const polledTitle = currentDetails?.titlePending ? "" : (currentDetails?.title?.trim() ?? "");
+  const knownTitle =
+    (freshness.current.preferBoardTitle ? boardTitle || polledTitle : polledTitle || boardTitle) ||
+    currentDetails?.title?.trim() ||
+    "";
   const naming = Boolean(
-    !settled && (details?.titlePending || (!knownTitle && outcome === "running")),
+    !settled &&
+    ((currentDetails?.titlePending && !boardTitle) || (!knownTitle && outcome === "running")),
   );
-  const waiting = !settled && details?.live === true && details.waitingForBackgroundTools === true;
+  const waiting =
+    !settled && currentDetails?.live === true && currentDetails.waitingForBackgroundTools === true;
   const state = naming ? "naming" : waiting ? "waiting" : outcome;
   const title = naming
     ? "Starting subagent…"
@@ -140,8 +189,8 @@ export function SubagentRow({
     : null;
   const registerInspection = interactions.registerInspection;
   useLayoutEffect(() => {
-    if (!header.current || !inspectButton.current || !tool) return;
-    return registerInspection(header.current, {
+    if (!inspectButton.current || !tool) return;
+    return registerInspection(inspectButton.current, {
       focusAnchor: inspectButton.current,
       requestId: tool.requestId,
       callId: tool.callId,
@@ -172,20 +221,19 @@ export function SubagentRow({
   ]);
   if (!tool || !elapsed) return null;
 
-  const model = modelDisplayName(details?.modelId ?? child?.modelId, modelNames ?? null);
+  const model = modelDisplayName(child?.modelId ?? currentDetails?.modelId, modelNames ?? null);
   const cost = child ? { usd: child.costUsd, partial: child.costPartial } : null;
   const costLabel = cost && (cost.usd !== null || cost.partial) ? subagentCostLabel(cost) : "—";
-  const childId = details?.id ?? child?.sessionId;
+  const childId = currentDetails?.id ?? child?.sessionId;
   const titleText = (
     <span class="subagent-title-text" data-streaming-field="title">
       {title}
     </span>
   );
-  const open = interactions.openAnchor === header.current;
+  const open = interactions.openAnchor === inspectButton.current;
 
   return (
     <div ref={node} class="subagent-row" data-subagent-row="" data-tool-call-id={tool.callId}>
-      {presentation.heading !== null && <h3 class="subagent-heading">{presentation.heading}</h3>}
       <div
         class="subagent-surface"
         data-subagent-state={state}
@@ -193,17 +241,7 @@ export function SubagentRow({
         data-subagent-flash={motion.flash || undefined}
       >
         <div class="subagent-line">
-          <div
-            class="subagent-inspection-anchor"
-            ref={header}
-            onPointerEnter={(event) => {
-              if (event.pointerType !== "touch")
-                interactions.scheduleInspection(event.currentTarget);
-            }}
-            onPointerLeave={(event) => {
-              if (event.pointerType !== "touch") interactions.leaveSource(event.currentTarget);
-            }}
-          >
+          <div class="subagent-inspection-anchor">
             <button
               type="button"
               ref={inspectButton}
@@ -212,8 +250,16 @@ export function SubagentRow({
               aria-label="Inspect subagent call"
               aria-haspopup="dialog"
               aria-expanded={open}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== "touch")
+                  interactions.scheduleInspection(event.currentTarget);
+              }}
+              onPointerLeave={(event) => {
+                if (event.pointerType !== "touch") interactions.leaveSource(event.currentTarget);
+              }}
               onClick={() => {
-                if (header.current) interactions.openInspection(header.current, "touch");
+                if (inspectButton.current)
+                  interactions.openInspection(inspectButton.current, "click");
               }}
             >
               <Icon name={toolCallIcons.subagent.name} />
@@ -241,9 +287,11 @@ export function SubagentRow({
               {shortSubagentModel(model)}
             </span>
           )}
-          {details && <SubagentContext details={details} model={model} visible={visible} />}
-          {details ? (
-            <SubagentCostControl cost={details.cost} visible={visible} />
+          {currentDetails && (
+            <SubagentContext details={currentDetails} model={model} visible={visible} />
+          )}
+          {currentDetails ? (
+            <SubagentCostControl cost={currentDetails.cost} visible={visible} />
           ) : (
             <span
               class={`subagent-cost${costLabel === "—" ? " subagent-cost-missing" : ""}`}
@@ -283,13 +331,15 @@ export function SubagentRow({
             returned={returned}
             visible={visible}
             hasCompletion={presentation.hasCompletion}
+            fallbackText={currentDetails?.activity?.text}
+            fallbackMarkdown={currentDetails?.activity?.markdown}
           />
         ) : (
           <div class="subagent-preview">
             {waiting ? (
-              backgroundWaitText(details?.backgroundTools)
+              backgroundWaitText(currentDetails?.backgroundTools)
             ) : !settled && (outcome === "running" || naming) ? (
-              <SubagentActivity activity={details?.activity} />
+              <SubagentActivity activity={currentDetails?.activity} />
             ) : (
               statusText[outcome]
             )}
@@ -309,7 +359,11 @@ function backgroundWaitText(tools: SubagentCall["backgroundTools"]) {
 function SubagentActivity({ activity }: { activity: SubagentCall["activity"] }) {
   if (!activity) return null;
   if (activity.kind !== "runningTool" && activity.kind !== "lastTool")
-    return activity.text.replace(/\s+/gu, " ").trim();
+    return activity.markdown ? (
+      <InlineMarkdownPreview markdown={activity.markdown} limit={240} />
+    ) : (
+      activity.text.replace(/\s+/gu, " ").trim()
+    );
 
   const display = toolCallDisplay(activity.toolName ?? activity.text, activity.toolLabel ?? null);
   return (

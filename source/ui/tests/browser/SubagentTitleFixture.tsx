@@ -85,7 +85,7 @@ function Fixture() {
             client={client}
             sessionId="parent"
             viewport={viewport}
-            presentation={{ kind: "call", heading: "Subagent", hasCompletion: settled }}
+            presentation={{ kind: "call", hasCompletion: settled }}
             modelNames={new Map([["fixture-model", "Claude Sonnet 4.6"]])}
           />
         </SubagentNavigationContext.Provider>

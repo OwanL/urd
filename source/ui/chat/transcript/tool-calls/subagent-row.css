@@ -12,18 +12,11 @@
   container-type: inline-size;
 }
 
-.subagent-heading {
-  margin: 5px 0 2px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 500;
-}
-
 .subagent-surface {
   --subagent-idle: #121212;
   --subagent-active: #161616;
   --subagent-hover: #1a1a1a;
-  --subagent-faint: var(--text-faint, #6e6e6e);
+  --subagent-faint: #8e8e8e;
   position: relative;
   margin-block: 2px 6px;
   padding: 10px 14px 12px 10px;
@@ -304,6 +297,26 @@ button.subagent-title:hover .subagent-title-text {
 
   .subagent-line {
     gap: 4px;
+  }
+
+  .subagent-context,
+  .subagent-cost,
+  .subagent-elapsed {
+    flex: 0 1 auto;
+    max-width: 27%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .subagent-context-amount,
+  .subagent-cost-amount,
+  .subagent-elapsed-value {
+    display: block;
+    max-width: 100%;
+  }
+
+  .subagent-elapsed .tool-row-background {
+    display: none;
   }
 }
 

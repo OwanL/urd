@@ -15,8 +15,9 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
         WHERE r.session_id = $session AND t.request_id = $request AND t.call_id = $call;
         """, ("$session", sessionId), ("$request", requestId), ("$call", callId)) is { } value ? results.Read(value) : null);
 
-  internal ToolCallTranscript? ReadTranscript(Guid sessionId, long expectedHistoryRevision,
-      Guid requestId, string callId, bool returned, int? characterLimit = null) => database.Read(transaction => {
+  internal (ToolCallTranscript Transcript, int? MarkdownOffset)? ReadTranscript(Guid sessionId, long expectedHistoryRevision,
+      Guid requestId, string callId, bool returned, int? characterLimit = null) =>
+      database.Read<(ToolCallTranscript, int?)?>(transaction => {
     long revision = database.Scalar<long?>(transaction,
         "SELECT history_revision FROM sessions WHERE session_id = $session;", ("$session", sessionId))
         ?? throw new KeyNotFoundException("The session does not exist.");
@@ -83,6 +84,7 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
     string? output = null;
     bool outputTruncated = false;
     bool projectionFinal = false;
+    int? markdownOffset = null;
     if (!returned && background && started) {
       projectionFinal = true;
       using var startedReader = new StringReader(ToolResultCodec.BackgroundStarted(requestId, callId));
@@ -97,11 +99,22 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
               ReadReceivingModelSupportsImages(reader, "completion_selection_json"), out outputTruncated)
           : results.ReadModelResultText(resultReader, characterLimit,
               ReadReceivingModelSupportsImages(reader, "result_selection_json"), out outputTruncated);
+      if (name is SubagentTool.ToolName or "subagent_silent" or "ask_agent" or "answer_agent") {
+        // Skip only the exact transport header inserted above; ordinary report text may look like a header.
+        if (!returned)
+          markdownOffset = 0;
+        else {
+          string header = ToolResultCodec.CompletionHeader(callId, name, outcome!.Value);
+          if (output.StartsWith(header, StringComparison.Ordinal))
+            markdownOffset = header.Length;
+        }
+      }
     }
 
-    return new ToolCallTranscript(input, output, inputTruncated || outputTruncated, projectionFinal,
+    var transcript = new ToolCallTranscript(input, output, inputTruncated, outputTruncated, projectionFinal,
         inputTruncated ? null : O200kTokens.Estimate(input, input.Length),
         outputTruncated || output is null ? null : O200kTokens.Estimate(output, output.Length));
+    return (transcript, markdownOffset);
   });
 
   private static bool ReadReceivingModelSupportsImages(SqliteDataReader reader, string selectionColumn) {

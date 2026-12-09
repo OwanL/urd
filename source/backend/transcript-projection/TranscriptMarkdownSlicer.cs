@@ -5,14 +5,14 @@ namespace Urd.Core.TranscriptProjection;
 // Preferred cuts are between rows, code lines, items or other syntax units.
 // If the entire unit cannot fit in an empty slice, descend until bounded atoms fit.
 internal sealed class TranscriptMarkdownSlicer(MarkdownRenderData data, TranscriptMarkdownIdentity identity,
-    CancellationToken cancellation) : IDisposable {
+    bool pack, CancellationToken cancellation) : IDisposable {
   readonly TranscriptMarkdownSlice layout = new(data);
   readonly Dictionary<int, int> anchorOccurrences = [];
   int order;
 
   internal IEnumerable<TranscriptMarkdownBlock> Slice() {
     foreach (var top in Children(0)) {
-      var compound = data.ReferencePackingRoots?.Contains(top) == true || Compound(data.Contexts[top].Kind);
+      var compound = !pack && (data.ReferencePackingRoots?.Contains(top) == true || Compound(data.Contexts[top].Kind));
       if (compound && layout.HasRecords)
         yield return Flush();
       foreach (var unit in PreferredUnits(top)) {

@@ -1,6 +1,8 @@
+using System.Text.Json.Serialization;
 using Urd.Core.Preferences;
 using Urd.Core.Tools;
 using Urd.Core.ToolCallDisplay;
+using Urd.Core.TranscriptProjection;
 
 namespace Urd.Core.Sessions;
 
@@ -11,7 +13,12 @@ public sealed record SubagentCall(Guid Id, Guid ParentId, string Title, bool Tit
     bool WaitingForBackgroundTools = false, BackgroundToolActivity? BackgroundTools = null,
     SubagentActivityValue? Activity = null);
 
-public sealed record SubagentActivityValue(string Kind, string Text, string? ToolName = null, ToolCallLabel? ToolLabel = null);
+public sealed record SubagentActivityValue(string Kind, string Text, string? ToolName = null, ToolCallLabel? ToolLabel = null) {
+  internal Lazy<TranscriptMarkdownBlock?>? MarkdownPreview { get; init; }
+
+  [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  internal TranscriptMarkdownBlock? Markdown => MarkdownPreview?.Value;
+}
 
 internal sealed record StoredSubagentCall(SubagentCall Call, Guid? ActiveExecutionId, long HistoryRevision);
 

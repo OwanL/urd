@@ -4,6 +4,7 @@ using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.ToolCallDisplay;
 using Urd.Core.Tools;
+using Urd.Core.TranscriptProjection;
 
 namespace Urd.Core.Execution;
 
@@ -11,6 +12,8 @@ namespace Urd.Core.Execution;
 internal sealed class SubagentActivity {
   private const int TextLimit = 240;
   private readonly Lock gate = new();
+  private readonly Guid sourceId = Guid.NewGuid();
+  private (SubagentActivityValue Source, SubagentActivityValue Value)? presentation;
   private SubagentActivityValue? latest;
   private SubagentActivityValue? beforeResponse;
   private bool latestFromResponse;
@@ -84,8 +87,21 @@ internal sealed class SubagentActivity {
   }
 
   internal SubagentActivityValue? Read() {
-    lock (gate)
-      return latest;
+    lock (gate) {
+      if (latest is not { Kind: "text" or "reasoning" } snapshot)
+        return latest;
+      if (presentation is { } cached && ReferenceEquals(cached.Source, snapshot))
+        return cached.Value;
+
+      // The wire serializer projects a captured observation after the session and observation locks are released.
+      string text = snapshot.Text;
+      Guid id = sourceId;
+      var value = snapshot with {
+        MarkdownPreview = new(() => TranscriptMarkdownPreview.Format(text, id, singleBlock: true)?[0])
+      };
+      presentation = (snapshot, value);
+      return value;
+    }
   }
 
   internal static string Limit(string text) {

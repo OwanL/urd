@@ -14,9 +14,12 @@ internal static class TranscriptMarkdownFormatter {
   internal static int HeaderBytes { get; } = MeasureHeader();
 
   internal static IEnumerable<TranscriptMarkdownBlock> Format(string source, TranscriptMarkdownIdentity identity,
-      bool localImages, CancellationToken cancellation) {
+      bool localImages, CancellationToken cancellation) => Format(source, identity, localImages, pack: false, cancellation);
+
+  internal static IEnumerable<TranscriptMarkdownBlock> Format(string source, TranscriptMarkdownIdentity identity,
+      bool localImages, bool pack, CancellationToken cancellation) {
     var data = MarkdownParser.Parse(source, localImages, cancellation);
-    using var slicer = new TranscriptMarkdownSlicer(data, identity, cancellation);
+    using var slicer = new TranscriptMarkdownSlicer(data, identity, pack, cancellation);
     foreach (var block in slicer.Slice()) {
       cancellation.ThrowIfCancellationRequested();
       yield return Stamp(block);

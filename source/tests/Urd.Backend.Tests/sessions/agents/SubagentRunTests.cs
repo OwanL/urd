@@ -1376,7 +1376,10 @@ public sealed class SubagentRunTests {
       Assert.True(awake.Live);
       Assert.False(awake.WaitingForBackgroundTools);
       Assert.Null(awake.BackgroundTools);
-      Assert.Equal(new SubagentActivityValue("text", "done"), awake.Activity);
+      var activity = Assert.IsType<SubagentActivityValue>(awake.Activity);
+      Assert.Equal(("text", "done"), (activity.Kind, activity.Text));
+      Assert.NotNull(activity.Markdown);
+      Assert.Equal("done", Assert.Single(activity.Markdown.Text).Text);
     } finally {
       toolRelease.TrySetResult();
       followUpRelease.TrySetResult();

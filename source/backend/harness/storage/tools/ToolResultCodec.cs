@@ -90,7 +90,7 @@ internal sealed class ToolResultCodec(ToolImageStore images) {
     return saved;
   }
 
-  private static string CompletionHeader(string callId, string name, ExecutionOutcome outcome) {
+  internal static string CompletionHeader(string callId, string name, ExecutionOutcome outcome) {
     string status = outcome switch {
       ExecutionOutcome.Completed => string.Empty,
       ExecutionOutcome.Failed => " (failed)",

@@ -1,8 +1,11 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.AI;
 using Urd.Core.Compaction;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Storage;
 using Urd.Core.Concurrency;
+using Urd.Core.TranscriptProjection;
 
 namespace Urd.Core.Sessions;
 
@@ -52,8 +55,17 @@ public sealed class SessionTranscript {
     if (characterLimit is < 0)
       throw new ArgumentOutOfRangeException(nameof(characterLimit));
 
-    return await ReadUnderLockAsync(() => store.Tools.ReadTranscript(
+    var read = await ReadUnderLockAsync(() => store.Tools.ReadTranscript(
         sessionId, expectedHistoryRevision, requestId, callId, returned, characterLimit), cancellation);
+    if (read is not { } result)
+      return null;
+    if (result.MarkdownOffset is not { } offset || result.Transcript.Output is not { } output)
+      return result.Transcript;
+
+    // Render the captured text after releasing the session guard and database transaction.
+    byte[] key = SHA256.HashData(Encoding.UTF8.GetBytes($"{requestId:N}:{returned}:{callId}"));
+    var sourceId = new Guid(key.AsSpan(0, 16));
+    return result.Transcript with { OutputMarkdown = TranscriptMarkdownPreview.Format(output, sourceId, offset, cancellation: cancellation) };
   }
 
   internal Task<TranscriptHistoryPage> ReadHistoryAsync(

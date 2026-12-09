@@ -29,6 +29,9 @@ public sealed class ToolCallDisplayRoutesTests {
       Assert.Equal("{\"path\":\"file.txt\"}", transcript.GetProperty("input").GetString());
       Assert.Equal(fullOutput[..65_536], transcript.GetProperty("output").GetString());
       Assert.True(transcript.GetProperty("truncated").GetBoolean());
+      Assert.False(transcript.GetProperty("inputTruncated").GetBoolean());
+      Assert.True(transcript.GetProperty("outputTruncated").GetBoolean());
+      Assert.False(transcript.TryGetProperty("outputMarkdown", out _));
       Assert.True(transcript.GetProperty("inputTokens").GetInt64() > 0);
       Assert.Equal(JsonValueKind.Null, transcript.GetProperty("outputTokens").ValueKind);
     }
@@ -57,6 +60,34 @@ public sealed class ToolCallDisplayRoutesTests {
     using (HttpResponseMessage stale = await RequestAsync(server.Client, HttpMethod.Get,
         endpoint + "?expectedHistoryRevision=1&returned=true&full=false"))
       Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+  }
+
+  [Theory]
+  [InlineData("subagent", false)]
+  [InlineData("subagent", true)]
+  [InlineData("ask_agent", false)]
+  [InlineData("answer_agent", true)]
+  public async Task AgentOutputMarkdownUsesTheTranscriptWireModelWithoutChangingRawOutput(string name, bool full) {
+    using var database = new TemporaryDatabase();
+    SeedToolCall(database, out Guid sessionId, out _, out Guid requestId, out string callId,
+        out _, out _, out _, out _);
+    const string report = "**Bold** and `code`";
+    database.Execute($"UPDATE execution_tools SET name = {Sql(name)}, result_json = "
+        + $"json_set(result_json, '$.text', {Sql(report)}) WHERE request_id = '{requestId:D}';");
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+
+    string endpoint = $"/api/sessions/{sessionId:D}/tool-calls/{requestId:D}/{callId}"
+        + $"?expectedHistoryRevision=0&returned=true&full={full.ToString().ToLowerInvariant()}";
+    using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, endpoint);
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    JsonElement transcript = body.RootElement;
+    Assert.Equal($"Results from background {name} call, ID: {callId}\n{report}", transcript.GetProperty("output").GetString());
+    JsonElement markdown = Assert.Single(transcript.GetProperty("outputMarkdown").EnumerateArray());
+    Assert.Equal("markdown", markdown.GetProperty("kind").GetString());
+    Assert.Contains(markdown.GetProperty("contexts").EnumerateArray(), context => context.GetProperty("kind").GetString() == "strong");
+    Assert.Contains(markdown.GetProperty("text").EnumerateArray(), piece => piece.GetProperty("text").GetString() == "code");
   }
 
   [Fact]

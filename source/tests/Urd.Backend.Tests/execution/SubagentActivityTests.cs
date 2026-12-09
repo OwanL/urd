@@ -1,8 +1,10 @@
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Urd.Core.Execution;
+using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
 using Urd.Core.ToolCallDisplay;
+using Urd.Server;
 using Xunit;
 
 namespace Urd.Backend.Tests.Execution;
@@ -15,13 +17,43 @@ public sealed class SubagentActivityTests {
     activity.ObserveTool("browser");
     activity.BeginResponse();
     activity.Observe(new() { Contents = [new TextReasoningContent("thought"), new TextReasoningContent("") { ProtectedData = "opaque" }] });
-    Assert.Equal(new SubagentActivityValue("reasoning", "thought"), activity.Read());
+    var reasoning = Assert.IsType<SubagentActivityValue>(activity.Read());
+    Assert.Equal(("reasoning", "thought"), (reasoning.Kind, reasoning.Text));
     activity.Observe(new() { Contents = [new TextContent("answer"), new TextContent(" continued")] });
-    Assert.Equal(new SubagentActivityValue("text", "answer continued"), activity.Read());
+    var answer = Assert.IsType<SubagentActivityValue>(activity.Read());
+    Assert.Equal(("text", "answer continued"), (answer.Kind, answer.Text));
     activity.Observe(new() { Contents = [new TextReasoningContent(" ")] });
-    Assert.Equal(new SubagentActivityValue("text", "answer continued"), activity.Read());
+    Assert.Same(answer, activity.Read());
     activity.RetractResponse();
     Assert.Equal(new SubagentActivityValue("lastTool", "browser", "browser"), activity.Read());
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public void ProjectsTextAndReasoningIntoOneWireBlock(bool reasoning) {
+    var activity = new SubagentActivity();
+    const string text = "**Bold**\n\n- *list* with `code`";
+    activity.BeginResponse();
+    activity.Observe(new() { Contents = [reasoning ? new TextReasoningContent(text) : new TextContent(text)] });
+    var value = activity.Read()!;
+
+    Assert.Equal(text, value.Text);
+    Assert.NotNull(value.MarkdownPreview);
+    Assert.False(value.MarkdownPreview.IsValueCreated);
+    Assert.Same(value, activity.Read());
+
+    using var json = JsonDocument.Parse(JsonSerializer.Serialize(value, TranscriptFrame.Json));
+    Assert.Equal("markdown", json.RootElement.GetProperty("markdown").GetProperty("kind").GetString());
+    Assert.True(value.MarkdownPreview.IsValueCreated);
+    var markdown = value.Markdown;
+    Assert.NotNull(markdown);
+    Assert.Contains(markdown.Contexts, context => context.Kind == MarkdownElementKind.Strong);
+    Assert.Contains(markdown.Contexts, context => context.Kind == MarkdownElementKind.Emphasis);
+    Assert.Contains(markdown.Text, piece => piece.Text == "code");
+
+    activity.ObserveTool("browser");
+    Assert.Null(activity.Read()!.Markdown);
   }
 
   [Theory]

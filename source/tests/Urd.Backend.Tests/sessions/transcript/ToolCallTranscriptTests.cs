@@ -98,12 +98,68 @@ public sealed class ToolCallTranscriptTests {
               0, request, call, returned, limit));
           Assert.Equal(ScalarPrefix(full.Input, limit), preview.Input);
           Assert.Equal(ScalarPrefix(full.Output, limit), preview.Output);
-          Assert.Equal(full.Input.Length > limit || full.Output?.Length > limit, preview.Truncated);
-          if (!preview.Truncated)
-            Assert.Equal((full.InputTokens, full.OutputTokens), (preview.InputTokens, preview.OutputTokens));
+          Assert.Equal(full.Input.Length > limit, preview.InputTruncated);
+          Assert.Equal(full.Output?.Length > limit, preview.OutputTruncated);
+          Assert.Equal(preview.InputTruncated || preview.OutputTruncated, preview.Truncated);
+          Assert.Equal(preview.InputTruncated ? null : full.InputTokens, preview.InputTokens);
+          Assert.Equal(preview.OutputTruncated ? null : full.OutputTokens, preview.OutputTokens);
         }
       }
     }
+  }
+
+  [Theory]
+  [InlineData(ExecutionOutcome.Completed)]
+  [InlineData(ExecutionOutcome.Failed)]
+  [InlineData(ExecutionOutcome.Cancelled)]
+  public async Task BackgroundReportProjectionOmitsOnlyTheMatchingTransportHeader(ExecutionOutcome outcome) {
+    var client = new ScriptedChatClient(token => Complete(token));
+    await using var fixture = new ExecutionFixture(client);
+    const string callId = "returned\nΩ";
+    const string report = "**Report**\n\nResults from background subagent call, ID: another\n\n`done`";
+    TranscriptCalls calls = SeedToolCalls(fixture.Database, fixture.Session.Id, returnedOutcome: outcome,
+        returnedToolName: "subagent", returnedCallId: callId, returnedReport: report);
+
+    var transcript = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
+        0, calls.ReturnedRequest, callId, returned: true));
+    Assert.StartsWith("Results from background subagent call, ID: returned\\n\\u03A9", transcript.Output);
+    Assert.EndsWith("\n" + report, transcript.Output);
+    Assert.NotNull(transcript.OutputMarkdown);
+    string rendered = string.Concat(transcript.OutputMarkdown.SelectMany(block => block.Text).Select(piece => piece.Text));
+    Assert.StartsWith("Report", rendered);
+    Assert.Contains("Results from background subagent call, ID: another", rendered);
+    Assert.EndsWith("done", rendered);
+
+    var partial = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
+        0, calls.ReturnedRequest, callId, returned: true, characterLimit: 16));
+    Assert.True(partial.OutputTruncated);
+    Assert.Null(partial.OutputMarkdown);
+
+    int firstParagraphEnd = transcript.Output!.Length - report.Length + "**Report**".Length;
+    var clippedReport = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
+        0, calls.ReturnedRequest, callId, returned: true, characterLimit: firstParagraphEnd));
+    Assert.False(clippedReport.InputTruncated);
+    Assert.True(clippedReport.OutputTruncated);
+    Assert.Equal("Report", Assert.Single(Assert.Single(clippedReport.OutputMarkdown!).Text).Text);
+
+    var started = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
+        0, calls.ReturnedRequest, callId, returned: false));
+    Assert.Null(started.OutputMarkdown);
+  }
+
+  [Fact]
+  public async Task MarkdownBudgetFallsBackToCompleteRawOutput() {
+    var client = new ScriptedChatClient(token => Complete(token));
+    await using var fixture = new ExecutionFixture(client);
+    string report = new('Ω', 40_000);
+    TranscriptCalls calls = SeedToolCalls(fixture.Database, fixture.Session.Id, returnedToolName: "subagent",
+        returnedReport: report);
+
+    var transcript = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
+        0, calls.ReturnedRequest, "returned", returned: true));
+    Assert.False(transcript.OutputTruncated);
+    Assert.EndsWith("\n" + report, transcript.Output);
+    Assert.Null(transcript.OutputMarkdown);
   }
 
   private static string? ScalarPrefix(string? value, int limit) {
@@ -256,7 +312,8 @@ public sealed class ToolCallTranscriptTests {
 
   private static TranscriptCalls SeedToolCalls(TemporaryDatabase database, Guid session,
       bool supportsImages = true, bool returnedImage = false, bool returnedClaimSent = true,
-      bool returnedClaimCompacted = false, ExecutionOutcome returnedOutcome = ExecutionOutcome.Completed) {
+      bool returnedClaimCompacted = false, ExecutionOutcome returnedOutcome = ExecutionOutcome.Completed,
+      string returnedToolName = "work", string returnedCallId = "returned", string returnedReport = "returned result") {
     Guid run = Guid.NewGuid();
     Guid directRequest = Guid.NewGuid(), runningRequest = Guid.NewGuid();
     Guid returnedRequest = Guid.NewGuid(), unicodeRequest = Guid.NewGuid();
@@ -266,9 +323,12 @@ public sealed class ToolCallTranscriptTests {
     string returnedArguments = JsonSerializer.Serialize(new { task = "long" });
     const string unicodeArguments = "{\"unicode\":\"😀\"}";
     const string directResult = "{\"text\":\"direct output\",\"images\":[{\"hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"mediaType\":\"image/png\",\"byteLength\":1}],\"details\":null,\"isError\":false}";
-    string returnedResult = returnedImage
-        ? "{\"text\":\"returned result\",\"images\":[{\"hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"mediaType\":\"image/jpeg\",\"byteLength\":1}],\"details\":null,\"isError\":false}"
-        : "{\"text\":\"returned result\",\"images\":[],\"details\":null,\"isError\":false}";
+    string returnedResult = JsonSerializer.Serialize(new {
+      text = returnedReport,
+      images = returnedImage ? new[] { new { hash = new string('b', 64), mediaType = "image/jpeg", byteLength = 1 } } : [],
+      details = (string?)null,
+      isError = false
+    });
     const string unicodeResult = "{\"text\":\"😀result\",\"images\":[],\"details\":null,\"isError\":false}";
     Guid input = Guid.NewGuid();
     string selection = JsonSerializer.Serialize(TestLlmSelection.Default with { SupportsImages = supportsImages })
@@ -288,17 +348,17 @@ public sealed class ToolCallTranscriptTests {
           (run_id, request_id, call_index, call_id, name, arguments_json, started, background, outcome, result_json)
       VALUES ('{run:D}', '{directRequest:D}', 0, 'direct', 'read', '{directArguments}', 1, 0, 0, '{directResult}'),
           ('{run:D}', '{runningRequest:D}', 0, 'running', 'work', '{runningArguments}', 1, 0, NULL, NULL),
-          ('{run:D}', '{returnedRequest:D}', 0, 'returned', 'work', '{returnedArguments}', 1, 1, {(int)returnedOutcome}, '{returnedResult}'),
+          ('{run:D}', '{returnedRequest:D}', 0, '{returnedCallId}', '{returnedToolName}', '{returnedArguments}', 1, 1, {(int)returnedOutcome}, '{returnedResult}'),
           ('{run:D}', '{unicodeRequest:D}', 0, 'unicode', 'read', '{unicodeArguments}', 1, 0, 0, '{unicodeResult}');
       INSERT INTO execution_tool_completions
           (completion_id, session_id, history_revision, request_id, call_id, created_at, claimed_request_id, published)
-      VALUES ('{completion:D}', '{session:D}', 0, '{returnedRequest:D}', 'returned', '2026-11-12T00:00:00+00:00', '{unicodeRequest:D}', 1);
+      VALUES ('{completion:D}', '{session:D}', 0, '{returnedRequest:D}', '{returnedCallId}', '2026-11-12T00:00:00+00:00', '{unicodeRequest:D}', 1);
       INSERT INTO execution_messages
           (session_id, history_revision, run_id, role, message_id, request_id, call_id, tool_name)
       VALUES ('{session:D}', 0, '{run:D}', 2, '{Guid.NewGuid():D}', '{directRequest:D}', 'direct', 'read'),
           ('{session:D}', 0, '{run:D}', 2, '{Guid.NewGuid():D}', '{runningRequest:D}', 'running', 'work'),
-          ('{session:D}', 0, '{run:D}', 2, '{Guid.NewGuid():D}', '{returnedRequest:D}', 'returned', 'work'),
-          ('{session:D}', 0, '{run:D}', 3, '{completion:D}', '{returnedRequest:D}', 'returned', 'work'),
+          ('{session:D}', 0, '{run:D}', 2, '{Guid.NewGuid():D}', '{returnedRequest:D}', '{returnedCallId}', '{returnedToolName}'),
+          ('{session:D}', 0, '{run:D}', 3, '{completion:D}', '{returnedRequest:D}', '{returnedCallId}', '{returnedToolName}'),
           ('{session:D}', 0, '{run:D}', 2, '{Guid.NewGuid():D}', '{unicodeRequest:D}', 'unicode', 'read');
       """);
     if (returnedClaimCompacted)

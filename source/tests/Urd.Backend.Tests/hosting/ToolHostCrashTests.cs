@@ -96,7 +96,12 @@ public sealed class ToolHostCrashTests {
       await WaitUntilAsync(() => File.Exists(pidPath) && StoredTools.Read(database).Any(tool => tool.Started));
       Assert.Equal("x", await File.ReadAllTextAsync(Path.Combine(workingDirectory, "effect.marker")));
       child = Process.GetProcessById(int.Parse(await File.ReadAllTextAsync(pidPath), CultureInfo.InvariantCulture));
-      Assert.Equal(OperatingSystem.IsWindows() ? "powershell" : "sleep", child.ProcessName, ignoreCase: true);
+      string expectedProcessName = OperatingSystem.IsWindows() ? "powershell" : "sleep";
+      // Bash can publish $! before the child execs sleep. Refresh the cached name while waiting.
+      await WaitUntilAsync(() => {
+        child.Refresh();
+        return string.Equals(child.ProcessName, expectedProcessName, StringComparison.OrdinalIgnoreCase);
+      });
       Assert.False(child.SafeHandle.IsInvalid);
       Assert.False(child.HasExited);
 

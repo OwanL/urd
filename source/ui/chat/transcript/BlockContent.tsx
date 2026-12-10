@@ -1,4 +1,5 @@
 import { memo } from "preact/compat";
+import type { ToolDraft } from "../../sessions/SessionEvents.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import type {
@@ -37,6 +38,7 @@ export const BlockContent = memo(function BlockContent({
   editable,
   subagent,
   batchContinues = false,
+  bashDraft,
   client,
   sessionId,
   viewport,
@@ -52,6 +54,7 @@ export const BlockContent = memo(function BlockContent({
   editable: boolean;
   subagent?: SubagentRowPresentation | undefined;
   batchContinues?: boolean;
+  bashDraft?: ToolDraft | undefined;
   client: SessionClient;
   sessionId: string;
   viewport: ViewportActivity;
@@ -208,6 +211,7 @@ export const BlockContent = memo(function BlockContent({
         sessionId={sessionId}
         viewport={viewport}
         batchContinues={batchContinues}
+        bashDraft={bashDraft}
       />
     );
   }
@@ -226,12 +230,14 @@ function TranscriptToolRow({
   sessionId,
   viewport,
   batchContinues,
+  bashDraft,
 }: {
   row: TranscriptRow;
   client: SessionClient;
   sessionId: string;
   viewport: ViewportActivity;
   batchContinues: boolean;
+  bashDraft?: ToolDraft | undefined;
 }) {
   const { entry: descriptor, toolLabel } = row;
   const { tool, entry } = descriptor;
@@ -259,6 +265,7 @@ function TranscriptToolRow({
       root={root}
       paused={!root}
       batchContinues={batchContinues}
+      bashDraft={completion ? undefined : bashDraft}
     />
   );
 }

@@ -106,6 +106,22 @@ interface Segment {
   readonly items: readonly TranscriptItem[];
 }
 
+function draftsOnDurableBashRows(drafts: readonly ToolDraft[], window: TranscriptWindow): boolean {
+  return drafts.every((draft) =>
+    window.rows.some(
+      (row) =>
+        draft.name === "bash" &&
+        row.entry.entry.kind === "tool" &&
+        row.entry.entry.entryId === draft.entryId &&
+        row.entry.entry.executionId === draft.executionId &&
+        row.entry.tool?.name === "bash" &&
+        row.entry.tool.requestId === draft.requestId &&
+        row.entry.tool.callId === draft.callId &&
+        window.blocks.some((block) => block.kind === "tool" && block.entryOrder === row.entryOrder),
+    ),
+  );
+}
+
 interface Surface {
   readonly key: number;
   readonly viewport: ViewportActivity;
@@ -153,10 +169,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     () => (editing?.active ? { ...editing, active: false } : editing),
     [editing],
   );
-  const tailDraftsChanged =
-    stagedDrafts !== undefined &&
-    stagedDrafts !== drafts &&
-    Boolean(stagedDrafts.length || drafts?.length);
   const segment = useMemo<Segment | null>(
     () => window && { window, items: transcriptItems(window) },
     [window],
@@ -222,6 +234,21 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     validateViewport(surface.segment.window) === false
       ? appliedSurface.current
       : surface;
+  // Drafts on durable Bash rows update those keyed rows rather than the appended tail.
+  // Everything else still requires staging the window and tail atomically.
+  const tailDraftsChanged =
+    stagedDrafts !== undefined &&
+    stagedDrafts !== drafts &&
+    Boolean(stagedDrafts.length || drafts?.length) &&
+    !(
+      committed &&
+      segment &&
+      [committed.segment.window, segment.window].every(
+        (window) =>
+          draftsOnDurableBashRows(drafts ?? [], window) &&
+          draftsOnDurableBashRows(stagedDrafts, window),
+      )
+    );
   const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const interactive = active && visible;
@@ -1236,12 +1263,17 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         >
           <ToolHandoffBoundary
             viewport={surface.viewport}
-            drafts={tail?.pending.map(({ draft }) => draft.entryId) ?? []}
+            drafts={
+              tail?.pending
+                .filter(({ draft }) => draft.name !== "bash")
+                .map(({ draft }) => draft.entryId) ?? []
+            }
             items={content.items}
           >
             <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>
               <TranscriptRows
                 window={content.window}
+                drafts={endsHistory ? surfaceDrafts : undefined}
                 items={content.items}
                 range={range}
                 editTarget={editing?.draft?.target}

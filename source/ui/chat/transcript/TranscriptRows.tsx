@@ -1,5 +1,6 @@
 import { memo } from "preact/compat";
 import { useMemo, useRef } from "preact/hooks";
+import type { ToolDraft } from "../../sessions/SessionEvents.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import type { TranscriptWindow } from "../../sessions/transcript/TranscriptProtocol.ts";
@@ -11,6 +12,7 @@ import type { ViewportActivity } from "./ViewportActivity.ts";
 
 export const TranscriptRows = memo(function TranscriptRows({
   window,
+  drafts,
   items,
   range,
   editTarget,
@@ -23,6 +25,7 @@ export const TranscriptRows = memo(function TranscriptRows({
   responseStatusContext,
 }: {
   window: TranscriptWindow;
+  drafts?: readonly ToolDraft[] | undefined;
   items: readonly TranscriptItem[];
   range: BlockRange;
   editTarget: TranscriptEntryRef | undefined;
@@ -68,6 +71,19 @@ export const TranscriptRows = memo(function TranscriptRows({
       >
         <BlockContent
           {...item}
+          bashDraft={
+            row.entry.tool?.name === "bash" && !row.entry.tool.isClosed
+              ? drafts?.find(
+                  (draft) =>
+                    draft.name === "bash" &&
+                    draft.state !== "discarded" &&
+                    draft.entryId === row.entry.entry.entryId &&
+                    draft.executionId === row.entry.entry.executionId &&
+                    draft.requestId === row.entry.tool?.requestId &&
+                    draft.callId === row.entry.tool?.callId,
+                )
+              : undefined
+          }
           editable={editable}
           subagent={subagents.get(row.entryOrder)}
           batchContinues={row.entry.entry.entryId === batchContinuesFrom}

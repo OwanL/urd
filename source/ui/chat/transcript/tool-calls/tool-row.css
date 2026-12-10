@@ -344,3 +344,36 @@
 .transcript-entry.transcript-tool-entry {
   padding-bottom: 2px;
 }
+
+.tool-row[data-bash-preview="true"] {
+  flex-wrap: wrap;
+  height: auto;
+}
+
+.tool-row-bash-preview {
+  flex: 0 0 calc(100% - 26px);
+}
+
+:where(:root:not([data-reduced-motion]))
+  .tool-row[data-bash-preview-fading="true"]
+  .tool-row-bash-preview {
+  animation: bash-preview-out 160ms ease-out forwards;
+}
+
+:where(:root:not([data-reduced-motion]))
+  .tool-row[data-bash-preview-fading="true"]
+  .tool-row-title {
+  animation: bash-label-in 160ms ease-out;
+}
+
+@keyframes bash-preview-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes bash-label-in {
+  from {
+    opacity: 0;
+  }
+}

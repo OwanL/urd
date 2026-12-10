@@ -21,12 +21,14 @@ internal sealed record TranscriptBlock(string Id, long EntryOrder, TranscriptBlo
 
 internal sealed record TranscriptRowFacts(long EntryOrder, TranscriptEntryDescriptor Entry,
     ToolCallLabel? ToolLabel, TranscriptChildFacts? Child, TranscriptFoldFacts? Fold,
-    IReadOnlyList<TranscriptManagedImage> ManagedImages, long PrefixWeight, long Weight);
+    IReadOnlyList<TranscriptManagedImage> ManagedImages, long PrefixWeight, long Weight,
+    IReadOnlyList<string>? PreparationInWork = null);
 
 internal sealed record TranscriptChildFacts(Guid SessionId, string? Title, string? ModelId,
     decimal? CostUsd, bool CostPartial);
 
-internal sealed record TranscriptFoldFacts(long FirstOrder, long AnswerOrder, long? WorkingMs);
+internal sealed record TranscriptFoldFacts(long FirstOrder, long AnswerOrder, long? WorkingMs,
+    IReadOnlyList<PrepassSummary>? Preparation = null);
 
 internal sealed record TranscriptManagedImage(string Key, int ByteLength, int? Width, int? Height);
 

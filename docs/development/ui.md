@@ -122,7 +122,7 @@ Missing models/resources remain visibly unavailable rather than rebinding. Prote
 discover resources for the default directory; built-in instructions always remain. Response headers
 freeze the model, effort (`medium` shown as a bare label) and start time. Boundary-anchored
 preparation rows cover tools, skills, instructions and title, with truthful
-running/completed/fallback/cancelled/interrupted outcomes. Live rows stay open when preparation settles so the transcript does not jump. Previously settled rows start collapsed.
+running/completed/fallback/cancelled/interrupted outcomes. Preparation collapses when it settles, with a reduced-motion alternative, and can be reopened. Previously settled rows start collapsed.
 All four primary-chat purposes default to Small and resolve through saved bucket mappings or an
 exact provider/model override. Runtime uses saved choices only; unavailable choices are not rebound.
 If no model resolves, skip the call with a warning instead of falling back to the main model;

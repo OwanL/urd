@@ -8,4 +8,4 @@ internal sealed record TranscriptProjectionPlan(TranscriptPositionState State, s
 
 internal sealed record TranscriptProjectionEntry(long Ordinal, long Rank, long SourceBytes, long PrefixWeight,
     long ProjectedWeight, TranscriptEntryDescriptor Entry, TranscriptChildFacts? Child, TranscriptFoldFacts? Fold,
-    bool Collapsed = false);
+    bool Collapsed = false, IReadOnlyList<string>? PreparationInWork = null);

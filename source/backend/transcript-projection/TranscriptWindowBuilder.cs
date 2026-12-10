@@ -98,7 +98,7 @@ internal sealed class TranscriptWindowBuilder(int maximumBlocks, int maximumMark
       IReadOnlyDictionary<long, TranscriptManagedImage[]> images, bool pending, bool tail) {
     TranscriptRowFacts[] rows = Rows.Select(row => new TranscriptRowFacts(row.Ordinal, row.Entry,
         ToolLabel(row, plan.WorkingDirectory), row.Child, row.Fold, images.GetValueOrDefault(row.Ordinal) ?? [],
-        row.PrefixWeight, row.ProjectedWeight)).ToArray();
+        row.PrefixWeight, row.ProjectedWeight, row.PreparationInWork)).ToArray();
     long count = plan.Projection.State.EntryCount;
     bool before = HasBefore || Rows.First?.Value.Rank > 0;
     bool after = HasAfter || Rows.Last?.Value.Rank < count - 1;

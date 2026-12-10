@@ -36,6 +36,37 @@ public sealed class TranscriptFoldProjectionTests {
   }
 
   [Fact]
+  public async Task PreparationMovesToTheWorkMarkerAcrossSeparateWindows() {
+    using var database = new TemporaryDatabase();
+    using var store = UrdStore.Open(database.Path);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var turn = TranscriptWorkFixture.Append(store, session, 2);
+    Assert.True(store.Prepass.WritePruningProgress(turn.Run, Guid.Empty,
+        new("tools", "completed", 2, 1), null, null));
+    await using var reader = TranscriptProjectionReader.Open(store);
+    var before = await Read(reader, session, new(TranscriptProjectionTargetKind.Tail), []);
+    Assert.Contains(before.Rows, row => row.Entry.Preparation?.Any(summary => summary.Category == "tools") == true
+        && row.PreparationInWork is null);
+    turn.Settle(store);
+
+    var marker = await Read(reader, session, new(TranscriptProjectionTargetKind.Anchor, new(turn.First, 0, Before: true)),
+        [], maximumBlocks: 1);
+    var markerRow = Assert.Single(marker.Rows);
+    Assert.Equal(TranscriptBlockKind.WorkedFor, Assert.Single(marker.Blocks).Kind);
+    Assert.Equal("tools", Assert.Single(markerRow.Fold!.Preparation!).Category);
+    Assert.DoesNotContain(marker.Rows, row => row.Entry.Entry.Kind == TranscriptEntryKind.User);
+
+    var user = store.Positions.LocateFraction(session, 0, 0).Entries
+        .First(row => row.Position.Entry.Kind == TranscriptEntryKind.User).Position.Entry;
+    var userWindow = await Read(reader, session, new(TranscriptProjectionTargetKind.Anchor, new(user, 0)),
+        [], maximumBlocks: 1);
+    var userRow = Assert.Single(userWindow.Rows);
+    Assert.Equal("tools", Assert.Single(userRow.PreparationInWork!));
+    Assert.Equal("tools", Assert.Single(userRow.Entry.Preparation!).Category);
+    Assert.DoesNotContain(userWindow.Blocks, block => block.Kind == TranscriptBlockKind.WorkedFor);
+  }
+
+  [Fact]
   public void FoldFactsIncludeAnswerAndUseRawTextExtent() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);

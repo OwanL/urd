@@ -31,6 +31,10 @@ internal sealed class TranscriptHistoryReader(Database database, PrepassDetailsR
     return Describe(history, sessionId, revision, history.Selected(ordinals), hasBefore, hasAfter);
   }
 
+  internal List<(Guid Run, PrepassSummary Summary)> ReadFoldPreparation(SqliteTransaction transaction, Guid sessionId,
+      long revision, Guid[] runs, Guid[] boundaries) =>
+      prepassDetails.ReadFoldSummaries(transaction, sessionId, revision, runs, boundaries);
+
   private static List<TranscriptHistoryRow> Around(TranscriptHistoryStorage history, long anchor) {
     List<TranscriptHistoryRow> before = history.Before(anchor, PageSize / 2 - 1);
     List<TranscriptHistoryRow> after = history.StartingAt(anchor, PageSize - before.Count);

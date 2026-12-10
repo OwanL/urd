@@ -31,6 +31,31 @@ internal sealed class PrepassDetailsReader(Database database) {
   internal IReadOnlyList<PrepassSummary> ReadRunSummaries(SqliteTransaction transaction, Guid sessionId,
       Guid boundaryId, Guid runId) => ReadSummaries(transaction, sessionId, [boundaryId], runId);
 
+  internal List<(Guid Run, PrepassSummary Summary)> ReadFoldSummaries(SqliteTransaction transaction, Guid sessionId,
+      long revision, Guid[] runs, Guid[] boundaries) {
+    if (runs.Length == 0 && boundaries.Length == 0)
+      return [];
+    return database.Query(transaction, """
+      SELECT d.run_id, d.boundary_id, d.category, d.state, d.used_session_model,
+          CASE WHEN d.category = 'title' OR d.candidates_json IS NULL THEN NULL ELSE json_array_length(d.candidates_json) END AS candidate_count,
+          CASE WHEN d.category = 'title' OR d.results_json IS NULL THEN NULL ELSE json_array_length(d.results_json) END AS result_count,
+          d.error
+      FROM session_prepass_details d
+      JOIN transcript_folds f ON f.session_id = d.session_id AND f.run_id = d.run_id AND f.history_revision = $revision
+      WHERE d.session_id = $session AND (d.boundary_id = $initial OR EXISTS (
+          SELECT 1 FROM session_compactions c WHERE c.session_id = d.session_id
+              AND c.history_revision = $revision AND c.compaction_id = d.boundary_id))
+          AND (d.run_id IN (SELECT value FROM json_each($runs))
+          OR d.boundary_id IN (SELECT value FROM json_each($boundaries)))
+      ORDER BY d.boundary_id, CASE d.category WHEN 'tools' THEN 0 WHEN 'skills' THEN 1
+          WHEN 'instructions' THEN 2 ELSE 3 END;
+      """, row => (row.Guid("run_id"), new PrepassSummary(row.Guid("boundary_id"), row.String("category"),
+          row.String("state"), row.NullableInt("candidate_count"), row.NullableInt("result_count"),
+          ScalarPrefix(row.NullableString("error"), MaximumErrorScalars), row.Bool("used_session_model"))),
+        ("$session", sessionId), ("$revision", revision), ("$initial", Guid.Empty), ("$runs", JsonSerializer.Serialize(runs)),
+        ("$boundaries", JsonSerializer.Serialize(boundaries)));
+  }
+
   private PrepassDetails? Read(SqliteTransaction transaction, Guid sessionId, long historyRevision,
       Guid boundaryId, string category, int candidateOffset, int resultOffset) {
     long actualRevision = database.Scalar<long?>(transaction,

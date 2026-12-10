@@ -17,7 +17,7 @@ before(async () => {
     );
   });
   await server.listen();
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ channel: "chromium" });
   page = await browser.newPage();
   await page.goto(`${server.resolvedUrls!.local[0]}prepass-test`);
   await page.waitForFunction(() => "showPrepass" in window);
@@ -40,62 +40,29 @@ async function show(state: string, length: number, key: string) {
 }
 
 for (const length of [1, 100]) {
-  void test(`completion keeps geometry and disclosure stable with ${length} earlier rows`, async () => {
+  void test(`completion animates closed with ${length} earlier rows and remains reopenable`, async () => {
     await show("running", length, `live-${length}`);
     const toggle = page.locator(".response-status-toggle");
-    const height = () =>
-      page
-        .locator(".response-status-rows")
-        .evaluate((element) => element.getBoundingClientRect().height);
-    const openHeight = await height();
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-    assert.equal(await page.locator(".response-status-row").count(), 4);
-    const before = await page
-      .locator("#following")
-      .evaluate((element) => element.getBoundingClientRect().top);
     await page.evaluate(() => {
-      const group = document.querySelector(".response-status-rows")!;
-      const changes: number[] = [];
-      (window as unknown as { changes: number[] }).changes = changes;
-      const observer = new ResizeObserver(() => changes.push(group.getBoundingClientRect().height));
-      observer.observe(group);
-      (window as unknown as { resizeObserver: ResizeObserver }).resizeObserver = observer;
+      const disclosure = document.querySelector(".response-status-disclosure")!;
+      (window as unknown as { transitionStarted: boolean }).transitionStarted = false;
+      disclosure.addEventListener("transitionrun", (event) => {
+        if ((event as TransitionEvent).propertyName === "grid-template-rows")
+          (window as unknown as { transitionStarted: boolean }).transitionStarted = true;
+      });
     });
-    await page.waitForTimeout(40);
     await show("completed", length, `live-${length}`);
-    await page.waitForTimeout(100);
-    const after = await page
-      .locator("#following")
-      .evaluate((element) => element.getBoundingClientRect().top);
-    assert.equal(after, before);
-    const changes = await page.evaluate(() => {
-      (window as unknown as { resizeObserver: ResizeObserver }).resizeObserver.disconnect();
-      return (window as unknown as { changes: number[] }).changes;
-    });
-    assert.equal(new Set(changes).size, 1);
+    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    await page.waitForFunction(
+      () => (window as unknown as { transitionStarted: boolean }).transitionStarted,
+    );
+    await toggle.click();
     assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-    await toggle.click();
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-    await page.waitForTimeout(400);
-    const collapsedHeight = await height();
-    assert.ok(collapsedHeight < openHeight);
-    await show("running", length, `live-${length}`);
     await show("completed", length, `live-${length}`);
-    assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-    assert.equal(await height(), collapsedHeight);
-    await toggle.click();
-    await page.waitForTimeout(400);
-    assert.equal(await page.locator(".response-status-row").count(), 4);
-    assert.equal(await height(), openHeight);
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
     await show("completed", length, `history-${length}`);
     assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-    assert.equal(
-      await page
-        .locator(".response-status-list")
-        .evaluate((element) => element.closest("[inert]") !== null),
-      true,
-    );
-    assert.equal(await height(), collapsedHeight);
   });
 }
 

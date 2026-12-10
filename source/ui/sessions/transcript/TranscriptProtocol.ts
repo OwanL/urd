@@ -6,6 +6,7 @@ import type {
   MarkdownValueKind,
 } from "../../markdown-rendering/MarkdownRenderModel.ts";
 import type { ToolDraft } from "../SessionEvents.ts";
+import type { PrepassSummary } from "./Prepass.ts";
 import type { SessionMetricsValue } from "../SessionMetrics.ts";
 import type { SessionSnapshot } from "../SessionSnapshot.ts";
 import type {
@@ -110,10 +111,12 @@ export interface TranscriptRow {
     readonly costUsd: number | null;
     readonly costPartial: boolean;
   } | null;
+  readonly preparationInWork?: readonly string[] | null;
   readonly fold: {
     readonly firstOrder: number;
     readonly answerOrder: number;
     readonly workingMs: number | null;
+    readonly preparation?: readonly PrepassSummary[] | null;
   } | null;
   readonly managedImages: readonly {
     readonly key: string;

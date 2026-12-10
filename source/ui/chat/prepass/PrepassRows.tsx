@@ -1,5 +1,5 @@
 import type { ComponentChildren, TargetedKeyboardEvent } from "preact";
-import { useId, useLayoutEffect, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { PrepassSummary, ResponseHeaderInfo } from "../../sessions/transcript/Prepass.ts";
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
@@ -109,13 +109,11 @@ export function PrepassRows({
   context,
   historyRevision,
   executionId,
-  pending = false,
 }: {
   preparation: readonly PrepassSummary[];
   context: ResponseStatusContext;
   historyRevision: number;
   executionId?: string | undefined;
-  pending?: boolean;
 }) {
   const rows = orderedPrepass(preparation);
   const outcome = prepassOutcome(preparation);
@@ -123,14 +121,21 @@ export function PrepassRows({
   const boundary = rows[0]?.boundaryId;
   const disclosureKey =
     executionId && boundary ? `${historyRevision}/${executionId}/${boundary}` : null;
-  const remembered = disclosureKey ? context.disclosure?.choices.get(disclosureKey) : undefined;
+  const choice = disclosureKey ? context.disclosure?.choices.get(disclosureKey) : undefined;
   const remember = context.disclosure?.remember;
-  // Keep the initial disclosure through completion and placement; only a click changes it.
-  const [initialOpen, setLocalOpen] = useState(() => outcome === null);
-  const open = remembered ?? initialOpen;
+  const settle = context.disclosure?.settle;
+  const [localOpen, setLocalOpen] = useState(() => outcome === null);
+  const wasRunning = useRef(outcome === null);
+  const open = choice?.open ?? localOpen;
   useLayoutEffect(() => {
-    if (pending && disclosureKey && remembered === undefined) remember?.(disclosureKey, open);
-  }, [pending, disclosureKey, remembered, remember, open]);
+    if (outcome !== null) {
+      if (disclosureKey && settle) settle(disclosureKey);
+      else if (wasRunning.current) setLocalOpen(false);
+    } else if (disclosureKey && !choice) {
+      remember?.(disclosureKey, open, false);
+    }
+    wasRunning.current = outcome === null;
+  }, [outcome, disclosureKey, choice, remember, settle, open]);
 
   if (rows.length === 0) return null;
   const usedSessionModel = prepassUsedSessionModel(preparation);
@@ -142,7 +147,7 @@ export function PrepassRows({
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => {
-          if (disclosureKey && remember) remember(disclosureKey, !open);
+          if (disclosureKey && remember) remember(disclosureKey, !open, outcome !== null);
           else setLocalOpen(!open);
         }}
       >
@@ -360,7 +365,6 @@ export function PendingResponseStatus({
           context={context}
           historyRevision={historyRevision}
           executionId={executionId}
-          pending
         />
       )}
     </div>

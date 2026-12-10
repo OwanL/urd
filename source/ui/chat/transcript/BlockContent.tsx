@@ -6,7 +6,11 @@ import type {
   TranscriptRow,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { EditableMessage } from "../message-editing/EditableMessage.tsx";
-import { boundaryResponseStatus, type ResponseStatusContext } from "../prepass/PrepassRows.tsx";
+import {
+  boundaryResponseStatus,
+  PrepassRows,
+  type ResponseStatusContext,
+} from "../prepass/PrepassRows.tsx";
 import { CompactionMarker } from "./CompactionMarker.tsx";
 import { WorkDisclosure } from "./WorkDisclosure.tsx";
 import { workDisclosureLabel } from "./WorkDisclosurePresentation.ts";
@@ -63,7 +67,9 @@ export const BlockContent = memo(function BlockContent({
     boundaryResponseStatus(
       entry,
       descriptor.response,
-      descriptor.preparation,
+      descriptor.preparation?.filter(
+        (summary) => !row.preparationInWork?.includes(summary.category),
+      ),
       responseStatusContext,
     );
   if (block.kind === "workedFor") {
@@ -74,12 +80,22 @@ export const BlockContent = memo(function BlockContent({
       first: true,
       workingMs: row.fold.workingMs,
     };
+    const open = openWork?.has(entry.executionId) ?? false;
+    const preparationByBoundary = new Map<
+      string,
+      NonNullable<typeof row.fold.preparation>[number][]
+    >();
+    for (const summary of row.fold.preparation ?? []) {
+      const summaries = preparationByBoundary.get(summary.boundaryId) ?? [];
+      summaries.push(summary);
+      preparationByBoundary.set(summary.boundaryId, summaries);
+    }
     return (
       <div class="transcript-block-content" data-live-height-content>
         {onToggleFold ? (
           <WorkDisclosure
             work={work}
-            open={openWork?.has(entry.executionId) ?? false}
+            open={open}
             placeholder={workPinned}
             onToggle={(_, trigger) => {
               const root = viewport.root;
@@ -97,6 +113,17 @@ export const BlockContent = memo(function BlockContent({
         ) : (
           <div class="transcript-work-summary">{workDisclosureLabel(row.fold.workingMs)}</div>
         )}
+        {open &&
+          responseStatusContext &&
+          [...preparationByBoundary].map(([boundary, preparation]) => (
+            <PrepassRows
+              key={boundary}
+              preparation={preparation}
+              context={responseStatusContext}
+              historyRevision={entry.historyRevision}
+              executionId={entry.executionId}
+            />
+          ))}
       </div>
     );
   }

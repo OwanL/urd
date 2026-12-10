@@ -78,7 +78,10 @@ export const TranscriptRows = memo(function TranscriptRows({
           workPinned={block.kind === "workedFor" && row.entry.entry.executionId === pinnedWork}
           onToggleFold={block.kind === "workedFor" ? onToggleFold : undefined}
           responseStatusContext={
-            row.entry.response || row.entry.preparation?.length || row.child
+            row.entry.response ||
+            row.entry.preparation?.length ||
+            row.fold?.preparation?.length ||
+            row.child
               ? responseStatusContext
               : undefined
           }

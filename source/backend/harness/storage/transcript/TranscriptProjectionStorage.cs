@@ -39,13 +39,26 @@ internal sealed class TranscriptProjectionStorage(Database database, TranscriptH
       return new(rawState, directory, [], 0, new(selected.State, version, null), null);
 
     Dictionary<long, TranscriptChildFacts> children = ReadChildren(transaction, rawState, selected.Rows);
+    Guid[] runs = selected.Rows.Where(row => row.Fold?.FirstOrder == row.Ordinal)
+        .Select(row => row.Descriptor.Entry.ExecutionId).Distinct().ToArray();
+    Guid[] boundaries = selected.Rows.SelectMany(row => row.Descriptor.Preparation ?? [])
+        .Select(summary => summary.BoundaryId).Distinct().ToArray();
+    var preparation = history.ReadFoldPreparation(transaction, sessionId, revision, runs, boundaries);
+    var byRun = preparation.ToLookup(item => item.Run, item => item.Summary);
+    var byBoundary = preparation.ToLookup(item => item.Summary.BoundaryId, item => item.Summary.Category);
     var entries = new TranscriptProjectionEntry[selected.Rows.Count];
     for (int index = 0; index < entries.Length; index++) {
       var row = selected.Rows[index];
       bool collapsed = row.Work is { First: true } && !folds.OpenExecutions.Contains(row.Work.ExecutionId);
       long sourceBytes = row.Descriptor.Text is null || collapsed ? 0 : row.RawWeight - 256;
+      TranscriptFoldFacts? fold = row.Fold;
+      if (fold?.FirstOrder == row.Ordinal && byRun[row.Descriptor.Entry.ExecutionId].ToArray() is { Length: > 0 } summaries)
+        fold = fold with { Preparation = summaries };
+      string[] inWork = row.Descriptor.Preparation?.SelectMany(summary => byBoundary[summary.BoundaryId]
+          .Where(category => category == summary.Category)).ToArray() ?? [];
       entries[index] = new(row.Ordinal, row.Position.Rank, sourceBytes, row.Position.PrefixWeight,
-          row.Position.Weight, row.Descriptor, children.GetValueOrDefault(row.Ordinal), row.Fold, collapsed);
+          row.Position.Weight, row.Descriptor, children.GetValueOrDefault(row.Ordinal), fold, collapsed,
+          inWork.Length == 0 ? null : inWork);
     }
     int targetIndex = (int)(selected.Target.Rank - selected.Rows[0].Position.Rank);
     var canonical = target.Anchor;

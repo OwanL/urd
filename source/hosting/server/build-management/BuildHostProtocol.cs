@@ -22,9 +22,11 @@ internal static class BuildHostProtocol {
 internal sealed record BuildHostState(string? CurrentBuildId = null, string? PreviousBuildId = null,
     BuildTrialState? ActiveTrial = null, BuildSwitchOutcome? LastOutcome = null);
 
+internal sealed record BuildCookieBackup(bool Existed, string? BackupPath);
+
 internal sealed record BuildTrialState(string AttemptId, string CandidateBuildId, string PreviousBuildId,
     DateTimeOffset RequestedAtUtc, DateTimeOffset? StartedAtUtc, DateTimeOffset? ReadyAtUtc, DateTimeOffset? DeadlineUtc,
-    string Phase, string DbBackupPath);
+    string Phase, string DbBackupPath, BuildCookieBackup? CookieBackup = null);
 
 internal sealed record BuildTrial(string AttemptId, string CandidateBuildId, string PreviousBuildId,
     DateTimeOffset RequestedAtUtc, DateTimeOffset? StartedAtUtc, DateTimeOffset? ReadyAtUtc, DateTimeOffset? DeadlineUtc,

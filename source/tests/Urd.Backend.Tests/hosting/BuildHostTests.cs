@@ -106,10 +106,100 @@ public sealed class BuildHostTests {
     Assert.False(File.Exists(fixture.Backup));
   }
 
+  [Fact]
+  public async Task SwitchCrashRestoresExistingCookieSidecarBytesAndPermissions() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    byte[] originalCookies = "[{\"name\":\"sid\",\"value\":\"legacy\"}]"u8.ToArray();
+    await File.WriteAllBytesAsync(fixture.Cookies, originalCookies);
+    string staging = fixture.Cookies + ".old.staging";
+    await File.WriteAllTextAsync(staging, "transient-stage");
+    fixture.Build("old", "if [ ! -e \"$URD_HOST_STATE.switched\" ]; then touch \"$URD_HOST_STATE.switched\"; while [ ! -e \"$URD_HOST_STATE.continue\" ]; do sleep 0.02; done; exit 42; fi; exit 0");
+    fixture.Build("candidate", $"printf 'urd-secret-v1:encrypted' > \"{fixture.Cookies}\"; exit 7");
+    fixture.InitialState();
+    Task<int> host = BuildHost.RunAsync(fixture.Options);
+    await fixture.ReleaseTrialAsync();
+    Assert.Equal(0, await host.WaitAsync(TimeSpan.FromSeconds(10)));
+    Assert.Equal(36, fixture.DatabaseVersion());
+    Assert.Equal(originalCookies, await File.ReadAllBytesAsync(fixture.Cookies));
+    Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(fixture.Cookies));
+    Assert.Equal("transient-stage", await File.ReadAllTextAsync(staging));
+    Assert.False(File.Exists(fixture.Backup));
+    Assert.False(File.Exists(fixture.CookieBackup));
+  }
+
+  [Fact]
+  public async Task SwitchCrashRemovesCookieSidecarWhenPreviouslyAbsent() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    Assert.False(File.Exists(fixture.Cookies));
+    fixture.Build("old", "if [ ! -e \"$URD_HOST_STATE.switched\" ]; then touch \"$URD_HOST_STATE.switched\"; while [ ! -e \"$URD_HOST_STATE.continue\" ]; do sleep 0.02; done; exit 42; fi; exit 0");
+    fixture.Build("candidate", $"printf 'urd-secret-v1:created' > \"{fixture.Cookies}\"; exit 7");
+    fixture.InitialState();
+    Task<int> host = BuildHost.RunAsync(fixture.Options);
+    await fixture.ReleaseTrialAsync();
+    Assert.Equal(0, await host.WaitAsync(TimeSpan.FromSeconds(10)));
+    Assert.Equal(36, fixture.DatabaseVersion());
+    Assert.False(File.Exists(fixture.Cookies));
+    Assert.False(File.Exists(fixture.CookieBackup));
+  }
+
+  [Fact]
+  public async Task ReadyCandidateConfirmationDeletesCookieBackup() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    await File.WriteAllTextAsync(fixture.Cookies, "[{\"name\":\"sid\",\"value\":\"before\"}]");
+    fixture.Build("old", "if [ ! -e \"$URD_HOST_STATE.switched\" ]; then touch \"$URD_HOST_STATE.switched\"; while [ ! -e \"$URD_HOST_STATE.continue\" ]; do sleep 0.02; done; exit 42; fi; exit 0");
+    fixture.Build("candidate", "echo '{\"event\":\"urd-ready\"}'; sleep 1; exit 0");
+    fixture.InitialState();
+    Task<int> host = BuildHost.RunAsync(fixture.Options);
+    await fixture.ReleaseTrialAsync();
+    for (int i = 0; i < 200 && fixture.Store.Read().ActiveTrial?.Phase != BuildHostProtocol.AwaitingConfirmation; i++)
+      await Task.Delay(10);
+    Assert.True(File.Exists(fixture.CookieBackup));
+    fixture.Store.Update(state => state.ActiveTrial?.Phase == BuildHostProtocol.AwaitingConfirmation
+        ? state with { ActiveTrial = state.ActiveTrial with { Phase = BuildHostProtocol.Confirmed } } : state);
+    Assert.Equal(0, await host.WaitAsync(TimeSpan.FromSeconds(10)));
+    Assert.False(File.Exists(fixture.Backup));
+    Assert.False(File.Exists(fixture.CookieBackup));
+  }
+
+  [Fact]
+  public async Task MissingCookieBackupFailsClosedBeforeRestoringDatabase() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    await File.WriteAllTextAsync(fixture.Cookies, "urd-secret-v1:candidate");
+    fixture.Build("old", "exit 0");
+    fixture.InitialState();
+    fixture.Trial("starting", new BuildCookieBackup(true, fixture.CookieBackup));
+    await Assert.ThrowsAsync<FileNotFoundException>(() => BuildHost.RunAsync(fixture.Options));
+    Assert.Equal(37, fixture.DatabaseVersion());
+    Assert.Equal("urd-secret-v1:candidate", await File.ReadAllTextAsync(fixture.Cookies));
+    Assert.NotNull(fixture.Store.Read().ActiveTrial);
+  }
+
+  [Fact]
+  public async Task InterruptedTrialRestoresCookieSidecarAndDeletesBackup() {
+    if (OperatingSystem.IsWindows()) return;
+    using var fixture = new HostFixture();
+    await File.WriteAllTextAsync(fixture.Cookies, "urd-secret-v1:candidate");
+    await File.WriteAllTextAsync(fixture.CookieBackup, "[{\"name\":\"sid\",\"value\":\"prior\"}]");
+    fixture.Build("old", "exit 0");
+    fixture.InitialState();
+    fixture.Trial("starting", new BuildCookieBackup(true, fixture.CookieBackup));
+    await BuildHost.RunAsync(fixture.Options);
+    Assert.Equal(36, fixture.DatabaseVersion());
+    Assert.Equal("[{\"name\":\"sid\",\"value\":\"prior\"}]", await File.ReadAllTextAsync(fixture.Cookies));
+    Assert.False(File.Exists(fixture.Backup));
+    Assert.False(File.Exists(fixture.CookieBackup));
+  }
+
   private sealed class HostFixture : IDisposable {
     private readonly string root = Path.Combine(Path.GetTempPath(), "urd-host-test-" + Guid.NewGuid().ToString("N"));
     internal string Backup => Path.Combine(root, "backup");
+    internal string CookieBackup => BuildHostRestore.CookieBackupPath(Backup);
     internal string Database => Path.Combine(root, "profile", "urd.sqlite");
+    internal string Cookies => Path.Combine(root, "profile", BuildHostRestore.CookieFileName);
     internal BuildHostOptions Options => new(Path.Combine(root, "profile"), 0, Path.Combine(root, "builds"), null,
         Path.Combine(root, "profile", "host-state.json"), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3), true, null);
     internal BuildHostStateStore Store => new(Options.StatePath);
@@ -151,8 +241,8 @@ public sealed class BuildHostTests {
     }
 
     internal void InitialState() => Store.Update(_ => new BuildHostState(CurrentBuildId: "old"));
-    internal void Trial(string phase) => Store.Update(state => state with { ActiveTrial = new("attempt", "candidate", "old",
-        DateTimeOffset.UtcNow, null, null, null, phase, Path.Combine(root, "backup")) });
+    internal void Trial(string phase, BuildCookieBackup? cookies = null) => Store.Update(state => state with { ActiveTrial = new("attempt", "candidate", "old",
+        DateTimeOffset.UtcNow, null, null, null, phase, Path.Combine(root, "backup"), cookies) });
     internal async Task ReleaseTrialAsync() {
       string switched = Options.StatePath + ".switched";
       for (int i = 0; i < 200 && !File.Exists(switched); i++)

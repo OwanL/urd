@@ -100,6 +100,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
 
   internal async Task<IResult> ConfirmAsync() {
     string? backup = null;
+    BuildCookieBackup? cookieBackup = null;
     IResult? error = null;
     lock (gate) {
       if (stateStore is null)
@@ -113,6 +114,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
           return state;
         }
         backup = trial.DbBackupPath;
+        cookieBackup = trial.CookieBackup;
         return state with {
           CurrentBuildId = trial.CandidateBuildId,
           PreviousBuildId = trial.PreviousBuildId,
@@ -124,13 +126,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
     }
     if (error is not null)
       return error;
-    if (backup is not null) {
-      try {
-        File.Delete(backup);
-      } catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) {
-        // Promotion is already committed; a leftover backup is safe to remove later.
-      }
-    }
+    BuildHostRestore.TryDeleteBackup(backup, cookieBackup);
     return Results.Ok(await StatusAsync());
   }
 
@@ -164,17 +160,25 @@ internal sealed class BuildManagement : IAsyncDisposable {
         return BuildHostProtocol.RollbackRequestedExitCode;
       if (pending is null || stateStore is null)
         return 0;
-      Directory.CreateDirectory(Path.GetDirectoryName(pending.DbBackupPath)!);
+      BuildHostRestore.EnsureBackupDirectory(pending.DbBackupPath);
       store.BackupTo(pending.DbBackupPath);
+      BuildCookieBackup cookieBackup;
+      try {
+        cookieBackup = BuildHostRestore.CaptureCookies(dataRoot, BuildHostRestore.CookieBackupPath(pending.DbBackupPath));
+      } catch {
+        BuildHostRestore.TryDeleteBackup(pending.DbBackupPath, null);
+        throw;
+      }
+      BuildTrialState readyTrial = pending with { CookieBackup = cookieBackup };
       bool published = false;
       stateStore.Update(state => {
-        if (state.ActiveTrial is not null || state.CurrentBuildId != pending.PreviousBuildId)
+        if (state.ActiveTrial is not null || state.CurrentBuildId != readyTrial.PreviousBuildId)
           return state;
         published = true;
-        return state with { ActiveTrial = pending };
+        return state with { ActiveTrial = readyTrial };
       });
       if (!published) {
-        File.Delete(pending.DbBackupPath);
+        BuildHostRestore.TryDeleteBackup(readyTrial.DbBackupPath, readyTrial.CookieBackup);
         throw new InvalidOperationException("Build state changed before the switch could be published.");
       }
       return BuildHostProtocol.SwitchRequestedExitCode;

@@ -101,8 +101,11 @@ public sealed class BuildRoutesTests {
   public async Task ConfirmCommitsAndDeletesBackup() {
     using var fixture = new Fixture();
     BuildTrialState trial = fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1));
+    string cookieBackupPath = BuildHostRestore.CookieBackupPath(trial.DbBackupPath);
+    trial = trial with { CookieBackup = new BuildCookieBackup(true, cookieBackupPath) };
     fixture.Store.Update(_ => new("old", null, trial));
     await File.WriteAllTextAsync(trial.DbBackupPath, "backup");
+    await File.WriteAllTextAsync(cookieBackupPath, "cookies");
     await using var management = fixture.Management();
     Assert.Equal(200, StatusCode(await management.ConfirmAsync()));
     BuildHostState state = fixture.Store.Read();
@@ -111,6 +114,7 @@ public sealed class BuildRoutesTests {
     Assert.Null(state.ActiveTrial);
     Assert.Equal("promoted", state.LastOutcome?.Status);
     Assert.False(File.Exists(trial.DbBackupPath));
+    Assert.False(File.Exists(cookieBackupPath));
     Assert.Equal(409, StatusCode(await management.ConfirmAsync()));
   }
 
@@ -166,6 +170,27 @@ public sealed class BuildRoutesTests {
     Assert.Equal("new", trial.PreviousBuildId);
     Assert.Equal(BuildHostProtocol.Pending, trial.Phase);
     Assert.True(File.Exists(trial.DbBackupPath));
+    Assert.Equal(new BuildCookieBackup(false, null), trial.CookieBackup);
+  }
+
+  [Fact]
+  public async Task SwitchCapturesExistingCookieSidecarWithOwnerOnlyPermissions() {
+    using var fixture = new Fixture();
+    fixture.AddBuild("candidate");
+    fixture.Store.Update(_ => new("new"));
+    byte[] raw = "urd-secret-v1:sample-payload"u8.ToArray();
+    await File.WriteAllBytesAsync(fixture.CookiePath, raw);
+    await using var management = fixture.Management();
+    Assert.Equal(202, StatusCode(management.Switch("candidate")));
+    using var store = UrdStore.Open(fixture.DatabasePath);
+    Assert.Equal(BuildHostProtocol.SwitchRequestedExitCode, management.FinishShutdown(store));
+    BuildTrialState trial = Assert.IsType<BuildTrialState>(fixture.Store.Read().ActiveTrial);
+    Assert.NotNull(trial.CookieBackup);
+    Assert.True(trial.CookieBackup.Existed);
+    Assert.NotNull(trial.CookieBackup.BackupPath);
+    Assert.Equal(raw, await File.ReadAllBytesAsync(trial.CookieBackup.BackupPath));
+    if (!OperatingSystem.IsWindows())
+      Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(trial.CookieBackup.BackupPath));
   }
 
   private static int? StatusCode(IResult result) => ((IStatusCodeHttpResult)result).StatusCode;
@@ -175,6 +200,7 @@ public sealed class BuildRoutesTests {
     internal bool ShutdownRequested { get; private set; }
     internal BuildHostStateStore Store { get; }
     internal string DatabasePath => System.IO.Path.Combine(root, "urd.sqlite");
+    internal string CookiePath => System.IO.Path.Combine(root, BuildHostRestore.CookieFileName);
 
     internal void AddBuild(string id) {
       string app = System.IO.Path.Combine(root, id, "app");

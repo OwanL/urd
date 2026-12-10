@@ -63,7 +63,7 @@ internal static class BuildHost {
       if (reconciled.ActiveTrial?.AttemptId == attempt && reconciled.ActiveTrial.Phase == BuildHostProtocol.Confirmed)
         FinishConfirmed(store, reconciled.ActiveTrial);
       else if (reconciled.ActiveTrial?.AttemptId == attempt && reconciled.ActiveTrial.Phase == BuildHostProtocol.RollingBack)
-        RollBack(options, store, interrupted, RestartReason, null);
+        RollBack(options, store, reconciled.ActiveTrial, RestartReason, null);
     }
 
     while (!stopping.IsCancellationRequested) {
@@ -82,12 +82,26 @@ internal static class BuildHost {
         continue;
       }
       if (trial is not null) {
+        BuildCookieBackup? capturedCookies = trial.CookieBackup;
+        bool capturedByHost = false;
+        if (capturedCookies is null) {
+          using var lease = AcquireProfileLease(options.DataRoot);
+          capturedCookies = BuildHostRestore.CaptureCookies(options.DataRoot,
+              BuildHostRestore.CookieBackupPath(trial.DbBackupPath));
+          capturedByHost = true;
+        }
         string attempt = trial.AttemptId;
         state = store.Update(current => current.ActiveTrial?.AttemptId == attempt && current.ActiveTrial.Phase == BuildHostProtocol.Pending
-            ? current with { ActiveTrial = current.ActiveTrial with { Phase = BuildHostProtocol.Starting, StartedAtUtc = DateTimeOffset.UtcNow } }
+            ? current with { ActiveTrial = current.ActiveTrial with { Phase = BuildHostProtocol.Starting,
+                StartedAtUtc = DateTimeOffset.UtcNow, CookieBackup = current.ActiveTrial.CookieBackup ?? capturedCookies } }
             : current);
         trial = state.ActiveTrial?.AttemptId == attempt && state.ActiveTrial.Phase == BuildHostProtocol.Starting
-            ? state.ActiveTrial : throw new InvalidOperationException("Trial changed before startup.");
+            ? state.ActiveTrial : null;
+        if (trial is null) {
+          if (capturedByHost)
+            BuildHostRestore.TryDeleteBackup(null, capturedCookies);
+          throw new InvalidOperationException("Trial changed before startup.");
+        }
       }
       using var child = new Process { StartInfo = StartInfo(options, executable, id, hostId, trial) };
       var log = new BuildLog(64, 8192);
@@ -169,7 +183,7 @@ internal static class BuildHost {
                 ? current with { ActiveTrial = current.ActiveTrial with { Phase = BuildHostProtocol.RollingBack } } : current);
             if (state.ActiveTrial?.AttemptId == attempt && state.ActiveTrial.Phase == BuildHostProtocol.RollingBack) {
               rollbackReason ??= code == BuildHostProtocol.RollbackRequestedExitCode ? "Rolled back by user" : $"Candidate exited with code {code} during trial";
-              RollBack(options, store, trial, rollbackReason, log.Snapshot());
+              RollBack(options, store, state.ActiveTrial, rollbackReason, log.Snapshot());
               continue;
             }
             if (state.ActiveTrial?.AttemptId == attempt && state.ActiveTrial.Phase == BuildHostProtocol.Confirmed)
@@ -238,17 +252,17 @@ internal static class BuildHost {
         ? state with { CurrentBuildId = trial.CandidateBuildId, PreviousBuildId = trial.PreviousBuildId, ActiveTrial = null,
             LastOutcome = new(trial.AttemptId, trial.CandidateBuildId, trial.PreviousBuildId, "promoted", "Confirmed by user", DateTimeOffset.UtcNow, null) } : state);
     if (result.ActiveTrial?.AttemptId != trial.AttemptId)
-      File.Delete(trial.DbBackupPath);
+      BuildHostRestore.TryDeleteBackup(trial.DbBackupPath, trial.CookieBackup);
   }
 
   private static void RollBack(BuildHostOptions options, BuildHostStateStore store, BuildTrialState trial, string reason, string? tail) {
     using var lease = AcquireProfileLease(options.DataRoot);
-    BuildHostRestore.Database(options.DataRoot, trial.DbBackupPath);
+    BuildHostRestore.Profile(options.DataRoot, trial.DbBackupPath, trial.CookieBackup);
     BuildHostState result = store.Update(state => state.ActiveTrial?.AttemptId == trial.AttemptId
         ? state with { CurrentBuildId = trial.PreviousBuildId, ActiveTrial = null,
             LastOutcome = new(trial.AttemptId, trial.CandidateBuildId, trial.PreviousBuildId, "rolled-back", reason, DateTimeOffset.UtcNow, tail) } : state);
     if (result.ActiveTrial?.AttemptId != trial.AttemptId)
-      File.Delete(trial.DbBackupPath);
+      BuildHostRestore.TryDeleteBackup(trial.DbBackupPath, trial.CookieBackup);
   }
 
   private static FileStream AcquireProfileLease(string dataRoot) {

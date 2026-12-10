@@ -231,9 +231,17 @@ class BuildsTracker {
   private publishStatus(status: BuildsStatus): void {
     const previous = this.snapshot.status;
     const changedBuild = previous !== null && previous.currentBuildId !== status.currentBuildId;
-    // A fast restart need not produce a failed read. A response from the old build before
-    // shutdown is not a reconnect, but the same build returning after an outage can be.
-    if (changedBuild || this.restart?.wasAway) {
+    const newOutcome =
+      status.lastOutcome !== null &&
+      status.lastOutcome.attemptId !== (previous?.lastOutcome?.attemptId ?? null);
+    // A fast restart or immediate startup crash can finish before the next poll fails.
+    // A response from the old build before shutdown still has the old outcome; a new
+    // completed outcome with no active trial means the switch already resolved.
+    if (
+      changedBuild ||
+      this.restart?.wasAway ||
+      (this.restart !== null && newOutcome && status.trial === null)
+    ) {
       this.restart = null;
       this.actionError = null;
     } else if (this.restart?.probeUntil != null && Date.now() >= this.restart.probeUntil) {
@@ -287,12 +295,19 @@ class BuildsTracker {
   }
 }
 
-function readyBuildId(status: BuildsStatus | null): string | null {
-  return (
-    status?.builds.find(
-      (build) => build.isLatest && !build.isCurrent && build.buildId !== status.currentBuildId,
-    )?.buildId ?? null
+export function readyBuildId(status: BuildsStatus | null): string | null {
+  if (!status?.supervised) return null;
+  const latest = status.builds.find(
+    (build) => build.isLatest && !build.isCurrent && build.buildId !== status.currentBuildId,
   );
+  if (!latest) return null;
+  if (
+    status.lastOutcome &&
+    status.lastOutcome.status !== "promoted" &&
+    status.lastOutcome.targetBuildId === latest.buildId
+  )
+    return null;
+  return latest.buildId;
 }
 
 function describeFailure(cause: unknown, fallback: string): string {

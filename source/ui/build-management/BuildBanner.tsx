@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "preact/hooks";
 import { IconButton } from "../controls/IconButton.tsx";
 import type { BuildEntry, BuildTrial } from "./BuildsClient.ts";
-import type { BuildsState } from "./useBuilds.ts";
+import { readyBuildId, type BuildsState } from "./useBuilds.ts";
 import "./builds.css";
 
 const trialProgress: Record<BuildTrial["phase"], string> = {
@@ -87,11 +87,10 @@ export function BuildBanner({ builds, onManage }: { builds: BuildsState; onManag
     );
   }
 
-  if (!status?.supervised) return null;
-  const latest = status.builds.find(
-    (build) => build.isLatest && !build.isCurrent && build.buildId !== status.currentBuildId,
-  );
-  if (!latest || latest.buildId === builds.dismissedReadyBuildId) return null;
+  const readyId = readyBuildId(status);
+  if (!status || !readyId || readyId === builds.dismissedReadyBuildId) return null;
+  const latest = status.builds.find((build) => build.buildId === readyId);
+  if (!latest) return null;
   return (
     <div class="build-banner">
       <div class="build-banner-text">

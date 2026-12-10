@@ -332,6 +332,58 @@ void test("build management UI", { timeout: 10_000 }, async (t) => {
       assert.equal(client.switchBuild.mock.callCount(), 1);
     },
   );
+
+  await t.test(
+    "a fast crash rollback clears reconnecting and does not re-offer the failed build",
+    async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const { root, view, click } = mount(t);
+      const reload = t.mock.fn();
+      const rolledBack: BuildsStatus = {
+        ...ready,
+        lastOutcome: {
+          attemptId: "attempt-broken",
+          targetBuildId: candidate.buildId,
+          previousBuildId: current.buildId,
+          status: "rolled-back",
+          reason: "Candidate exited with code 1 during trial",
+          completedAtUtc: builtAt,
+          startupLogTail: "Fatal startup error",
+        },
+      };
+      const getStatus = t.mock.fn(async (): Promise<BuildsStatus> => rolledBack);
+      getStatus.mock.mockImplementationOnce(async () => ready, 0);
+      const client = {
+        getStatus,
+        startBuild: async () => runningJob,
+        switchBuild: t.mock.fn(async () => switchReceipt),
+        confirmTrial: async () => status,
+        rollbackTrial: async () => ({
+          status: "rolling-back" as const,
+          targetBuildId: current.buildId,
+        }),
+      };
+      let builds: BuildsState | undefined;
+      function Probe() {
+        builds = useBuilds(client, reload);
+        return h(BuildBanner, { builds, onManage: () => {} });
+      }
+      await view(h(Probe, {}));
+      await act(() => builds!.refresh());
+      assert.match(root.textContent, /New build ready/);
+      await click(/^switch$/i);
+      assert.match(root.textContent, /waiting for Urd to reconnect/i);
+      await act(async () => {
+        t.mock.timers.tick(1_000);
+        await Promise.resolve();
+        await builds!.refresh();
+      });
+      assert.equal(reload.mock.callCount(), 0);
+      assert.equal(builds?.reconnecting, null);
+      assert.equal(builds?.status?.lastOutcome?.attemptId, "attempt-broken");
+      assert.equal(root.textContent, "");
+    },
+  );
 });
 
 function state(status: BuildsStatus, overrides: Partial<BuildsState> = {}): BuildsState {

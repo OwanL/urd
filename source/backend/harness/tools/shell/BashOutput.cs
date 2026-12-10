@@ -54,7 +54,9 @@ internal sealed class BashOutput : IDisposable {
 
   public ToolOutput Result(long durationMs, int? exitCode, bool timedOut, double timeoutSeconds, string executable) {
     SnapshotData snapshot = Snapshot();
-    string text = snapshot.Text.Length == 0 ? "(no output)" : snapshot.Text;
+    string text = snapshot.Text;
+    if (text.Length == 0)
+      text = timedOut ? "Command timed out." : "(no output)";
     int previewEnd = text.Length;
     if (Truncated) {
       long lineBytes = openLine ? lastLineBytes : lastCompletedLineBytes;
@@ -65,9 +67,9 @@ internal sealed class BashOutput : IDisposable {
       text += $"\n\n[{shown} Full output: {spillPath}]";
     }
     int suffixStart = text.Length;
-    if (timedOut)
+    if (timedOut && snapshot.Text.Length != 0)
       text += string.Create(CultureInfo.InvariantCulture, $"\n\nCommand timed out after {timeoutSeconds} seconds (elapsed {durationMs / 1000.0:F2}s).");
-    else if (exitCode is not (0 or null))
+    else if (!timedOut && exitCode is not (0 or null))
       text += $"\n\nCommand exited with code {exitCode}.";
     published = true;
     int? spillPreviewEnd = Truncated ? previewEnd : null;

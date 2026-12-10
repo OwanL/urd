@@ -457,7 +457,7 @@ public sealed class SubagentRunTests {
           properties.GetProperty("bucket").GetProperty("description").GetString());
       Assert.Equal("boolean", properties.GetProperty("includeUserInput").GetProperty("type").GetString());
       Assert.False(properties.TryGetProperty("context", out _));
-      Assert.Contains(declaration.JsonSchema.GetProperty("required").EnumerateArray(),
+      Assert.DoesNotContain(declaration.JsonSchema.GetProperty("required").EnumerateArray(),
           item => item.GetString() == "includeUserInput");
       Assert.Equal("string", properties.GetProperty("task").GetProperty("type").GetString());
       Assert.Equal("boolean", properties.GetProperty("background").GetProperty("type").GetString());
@@ -675,7 +675,7 @@ public sealed class SubagentRunTests {
           if (request.Messages.Any(message => message.Text.StartsWith(
               "Results from background subagent call, ID: background-child\n", StringComparison.Ordinal)))
             return Complete(token);
-          return ToolBatch(token, Delegate("background-child", AssignmentTask, background: true));
+          return ToolBatch(token, Delegate("background-child", AssignmentTask, background: true, includeUserInput: null));
         case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
           return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
         default:
@@ -868,7 +868,8 @@ public sealed class SubagentRunTests {
   [InlineData(false, true)]
   [InlineData(true, false)]
   [InlineData(false, false)]
-  public async Task NestedContextPreservesHumanProvenance(bool childIncludesUserInput, bool nestedIncludesUserInput) {
+  [InlineData(null, true)]
+  public async Task NestedContextPreservesHumanProvenance(bool? childIncludesUserInput, bool nestedIncludesUserInput) {
     const string firstHuman = "parent mission";
     const string secondHuman = "another human request";
     const string parentAssistant = "parent assistant observation";
@@ -897,13 +898,13 @@ public sealed class SubagentRunTests {
         call => call.CallId == "provenance-inner").Outcome);
 
     SubagentContextEntry[] childEntries = ContextEntries(childRequest);
-    Assert.Equal(childIncludesUserInput ? new[] { firstHuman, secondHuman } : [], childEntries.Select(entry => entry.Text));
+    Assert.Equal(childIncludesUserInput == true ? new[] { firstHuman, secondHuman } : [], childEntries.Select(entry => entry.Text));
     Assert.All(childEntries, entry => Assert.Equal("human input", entry.Source));
     Assert.Equal(new[] { AssignmentTask }, childRequest.Messages.Where(message => message.Role == ChatRole.User
         && !message.Text.StartsWith("[PARENT CONTEXT:", StringComparison.Ordinal)).Select(message => message.Text));
 
     SubagentContextEntry[] nestedEntries = ContextEntries(nestedRequest);
-    Assert.Equal(childIncludesUserInput && nestedIncludesUserInput ? new[] { firstHuman, secondHuman } : [],
+    Assert.Equal(childIncludesUserInput == true && nestedIncludesUserInput ? new[] { firstHuman, secondHuman } : [],
         nestedEntries.Select(entry => entry.Text));
     Assert.All(nestedEntries, entry => Assert.Equal("human input", entry.Source));
     Assert.Equal(new[] { nestedTask }, nestedRequest.Messages.Where(message => message.Role == ChatRole.User
@@ -1656,6 +1657,17 @@ public sealed class SubagentRunTests {
     }
   }
 
+  [Theory]
+  [InlineData("null")]
+  [InlineData("\"true\"")]
+  [InlineData("1")]
+  public async Task SubagentRejectsInvalidIncludeUserInput(string value) {
+    using JsonDocument arguments = JsonDocument.Parse("{\"bucket\":\"small\",\"task\":\"test\",\"includeUserInput\":" + value + "}");
+    var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+        new SubagentTool().RunAsync(arguments.RootElement, null!, CancellationToken.None));
+    Assert.Equal("includeUserInput must be a boolean.", error.Message);
+  }
+
   private static async Task<Guid> StartParentAsync(PrimarySession parent, string text = "parent mission") {
     long revision = (await parent.ReadSnapshotAsync().WaitAsync(TestTimeout)).HistoryRevision;
     UserMessageReceipt receipt = await parent.SubmitUserMessageAsync(
@@ -1664,10 +1676,14 @@ public sealed class SubagentRunTests {
   }
 
   private static FunctionCallContent Delegate(string callId, string task, bool background = false, string bucket = "small",
-      bool includeUserInput = false) =>
-      new(callId, "subagent", new Dictionary<string, object?> {
-        ["bucket"] = bucket, ["includeUserInput"] = includeUserInput, ["task"] = task, ["background"] = background
-      });
+      bool? includeUserInput = false) {
+    var arguments = new Dictionary<string, object?> {
+      ["bucket"] = bucket, ["task"] = task, ["background"] = background
+    };
+    if (includeUserInput.HasValue)
+      arguments["includeUserInput"] = includeUserInput.Value;
+    return new(callId, "subagent", arguments);
+  }
 
   private static SubagentContextEntry[] ContextEntries(ScriptedRequest request) {
     ChatMessage[] contexts = [.. request.Messages.Where(message => message.Role == ChatRole.User

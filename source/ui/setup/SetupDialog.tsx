@@ -104,15 +104,7 @@ export function SetupDialog({
 }
 
 // Setup cannot be dismissed; it closes by unmounting once the server confirms completion.
-function SetupModal({
-  title,
-  progress,
-  children,
-}: {
-  title: string;
-  progress?: { current: number; total: number };
-  children: ComponentChildren;
-}) {
+function SetupModal({ title, children }: { title: string; children: ComponentChildren }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const shownTitle = useRef(title);
@@ -143,39 +135,35 @@ function SetupModal({
         <h2 id={titleId} ref={heading} tabIndex={-1}>
           {title}
         </h2>
-        {progress && (
-          <span aria-hidden="true">
-            Step {progress.current} of {progress.total}
-          </span>
-        )}
       </header>
-      {progress && (
-        <div
-          class="setup-progress"
-          role="progressbar"
-          aria-label="Setup progress"
-          aria-valuemin={1}
-          aria-valuemax={progress.total}
-          aria-valuenow={progress.current}
-          aria-valuetext={`Step ${progress.current} of ${progress.total}`}
-        >
-          {setupSteps.map((step, index) => (
-            <span
-              key={step}
-              aria-hidden="true"
-              class={
-                index + 1 === progress.current
-                  ? "current"
-                  : index + 1 < progress.current
-                    ? "previous"
-                    : ""
-              }
-            />
-          ))}
-        </div>
-      )}
       {children}
     </dialog>
+  );
+}
+
+function SetupProgress({ current, total }: { current: number; total: number }) {
+  return (
+    <div
+      class="setup-progress"
+      role="progressbar"
+      aria-label="Setup progress"
+      aria-valuemin={1}
+      aria-valuemax={total}
+      aria-valuenow={current}
+      aria-valuetext={`Step ${current} of ${total}`}
+    >
+      <span class="setup-progress-count">
+        {current} of {total}
+      </span>
+      <div class="setup-progress-segments" aria-hidden="true">
+        {setupSteps.map((step, index) => (
+          <span
+            key={step}
+            class={index + 1 === current ? "current" : index + 1 < current ? "previous" : ""}
+          />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -279,9 +267,10 @@ function Setup({
   if (step === "directory") {
     const directoryError = error ?? preferences.errorFor("workingDirectory");
     return (
-      <SetupModal title={titles.directory} progress={progress}>
+      <SetupModal title={titles.directory}>
         <FolderPicker
           inline
+          footerStart={<SetupProgress current={progress.current} total={progress.total} />}
           initialPath={
             validated.workingDirectoryConfigured
               ? (preferences.preferences?.workingDirectory ?? null)
@@ -315,7 +304,7 @@ function Setup({
     skills: true,
   }[step];
   return (
-    <SetupModal title={titles[step]} progress={progress}>
+    <SetupModal title={titles[step]}>
       <div class="setup-content">
         {step === "provider" && (
           <ProviderSettings
@@ -369,38 +358,41 @@ function Setup({
         </p>
       )}
       <footer class="setup-actions">
-        {index > 0 && (
+        <SetupProgress current={progress.current} total={progress.total} />
+        <div class="setup-navigation">
+          {index > 0 && (
+            <button
+              type="button"
+              disabled={busy || pickerBusy || suggestionsBusy}
+              onClick={() => {
+                setError(null);
+                setStep(setupSteps[index - 1]!);
+              }}
+            >
+              Back
+            </button>
+          )}
+          {(step === "instructions" || step === "skills") && (
+            <button type="button" disabled={busy || pickerBusy} onClick={() => void next()}>
+              Skip
+            </button>
+          )}
           <button
+            class="setup-primary"
             type="button"
-            disabled={busy || pickerBusy || suggestionsBusy}
-            onClick={() => {
-              setError(null);
-              setStep(setupSteps[index - 1]!);
-            }}
+            disabled={
+              !canContinue ||
+              busy ||
+              pickerBusy ||
+              suggestionsBusy ||
+              preferences.pending ||
+              providers.pending !== null
+            }
+            onClick={() => void next()}
           >
-            Back
+            {busy ? "Checking…" : step === "skills" ? "Finish" : "Next"}
           </button>
-        )}
-        {(step === "instructions" || step === "skills") && (
-          <button type="button" disabled={busy || pickerBusy} onClick={() => void next()}>
-            Skip
-          </button>
-        )}
-        <button
-          class="setup-primary"
-          type="button"
-          disabled={
-            !canContinue ||
-            busy ||
-            pickerBusy ||
-            suggestionsBusy ||
-            preferences.pending ||
-            providers.pending !== null
-          }
-          onClick={() => void next()}
-        >
-          {busy ? "Checking…" : step === "skills" ? "Finish" : "Next"}
-        </button>
+        </div>
       </footer>
     </SetupModal>
   );

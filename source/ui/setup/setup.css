@@ -39,51 +39,58 @@
   outline: none;
 }
 
-.setup-header span {
-  flex: none;
-  color: var(--text-secondary);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .setup-progress {
   flex: none;
   display: flex;
-  gap: 4px;
-  padding: 0 20px 12px;
+  align-items: center;
+  gap: 10px;
+  margin-right: auto;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.setup-progress span {
+.setup-progress-count {
+  flex: none;
+}
+
+.setup-progress-segments {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 80px;
+}
+
+.setup-progress-segments span {
   flex: 1 1 0;
   min-width: 0;
-  height: 4px;
+  height: 3px;
   background: var(--border-subtle);
   border-radius: 2px;
 }
 
-.setup-progress span.previous {
+.setup-progress-segments span.previous {
   background: var(--text-secondary);
 }
 
-.setup-progress span.current {
+.setup-progress-segments span.current {
+  flex-grow: 1.6;
   background: var(--text-primary);
-  outline: 1px solid var(--text-primary);
-  outline-offset: 1px;
 }
 
 @media (forced-colors: active) {
-  .setup-progress span {
+  .setup-progress-segments span {
     background: Canvas;
     border: 1px solid GrayText;
   }
 
-  .setup-progress span.previous {
+  .setup-progress-segments span.previous {
     background: GrayText;
   }
 
-  .setup-progress span.current {
+  .setup-progress-segments span.current {
     background: CanvasText;
-    outline-color: CanvasText;
   }
 }
 
@@ -112,10 +119,19 @@
 .setup-actions {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 20px;
   border-top: 1px solid var(--border-subtle);
+}
+
+.setup-navigation {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
 }
 
 .setup-actions button {

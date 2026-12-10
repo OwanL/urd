@@ -14,6 +14,7 @@ type FolderPickerProps = {
   title?: string;
   busy?: boolean;
   feedback?: ComponentChildren;
+  footerStart?: ComponentChildren;
 } & (
   | { inline: true; anchor?: never; onClose?: never }
   | { inline?: false; anchor: RefObject<HTMLElement | null>; onClose(returnFocus: boolean): void }
@@ -31,6 +32,7 @@ export function FolderPicker({
   title = "Working directory",
   busy = false,
   feedback,
+  footerStart,
 }: FolderPickerProps) {
   const directory = useDirectoryTree(initialPath);
   const { location, locating, locationError, locationTarget, browse } = directory;
@@ -277,6 +279,7 @@ export function FolderPicker({
         </div>
       )}
       <footer class="folder-picker-actions">
+        {footerStart}
         {onReset && (resetAvailable || saving === "reset") && (
           <button
             class="folder-picker-reset"

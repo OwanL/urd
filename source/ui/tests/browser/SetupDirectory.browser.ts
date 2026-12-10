@@ -117,14 +117,30 @@ async function assertProgress(page: Page, current: number) {
   assert.equal(await progress.getAttribute("aria-valuemax"), "5");
   assert.equal(await progress.getAttribute("aria-valuenow"), String(current));
   assert.equal(await progress.getAttribute("aria-valuetext"), `Step ${current} of 5`);
-  const segments = progress.locator(":scope > span");
+  const footer = page.locator("dialog[open] .setup-actions, dialog[open] .folder-picker-actions");
+  assert.equal(await footer.locator(".setup-progress-count").textContent(), `${current} of 5`);
+  assert.equal(await page.locator(".setup-header .setup-progress").count(), 0);
+  const segments = progress.locator(".setup-progress-segments > span");
   assert.equal(await segments.count(), 5);
+  const progressBox = await progress.boundingBox();
+  const footerBox = await footer.boundingBox();
+  assert.ok(progressBox && footerBox);
+  assert.ok(progressBox.x >= footerBox.x);
+  assert.ok(progressBox.y >= footerBox.y);
+  const segmentsBox = await progress.locator(".setup-progress-segments").boundingBox();
+  assert.ok(segmentsBox && segmentsBox.width >= 72);
+  for (let index = 0; index < 5; index++) {
+    const segment = await segments.nth(index).boundingBox();
+    assert.ok(
+      segment && segment.width >= 10,
+      `progress segment is too narrow: ${segment?.width}px`,
+    );
+  }
   assert.equal(
-    await page.locator(".setup-header").getByText(`Step ${current} of 5`).isVisible(),
-    true,
+    await progress.locator(".setup-progress-segments").getAttribute("aria-hidden"),
+    "true",
   );
   for (let index = 0; index < 5; index++) {
-    assert.equal(await segments.nth(index).getAttribute("aria-hidden"), "true");
     assert.equal(
       (await segments.nth(index).getAttribute("class")) ?? "",
       index + 1 === current ? "current" : index + 1 < current ? "previous" : "",
@@ -145,8 +161,20 @@ async function directoryDialog(page: Page) {
 void test("setup selects a folder inline, browsing without saving before advancing", async (t) => {
   const { page, reads, writes, setupReads } = await openSetup();
   t.after(() => page.close());
+  await page.setViewportSize({ width: 320, height: 700 });
   const dialog = await directoryDialog(page);
   await assertProgress(page, 1);
+  const pickerFooter = page.locator("dialog[open] .folder-picker-actions");
+  const pickerProgress = await pickerFooter.locator(".setup-progress").boundingBox();
+  const selectButton = await pickerFooter
+    .getByRole("button", { name: "Select folder" })
+    .boundingBox();
+  assert.ok(pickerProgress && selectButton);
+  assert.ok(
+    Math.abs(pickerProgress.y - selectButton.y) <= 1,
+    "directory progress and Select must share one row",
+  );
+  assert.ok(pickerProgress.x + pickerProgress.width <= selectButton.x);
   const path = dialog.getByRole("textbox", { name: "Folder path" });
   const work = dialog.getByRole("treeitem", { name: "work", exact: true });
   const project = dialog.getByRole("treeitem", { name: "project", exact: true });
@@ -225,20 +253,56 @@ void test("setup status failure before a known step has no progress", async (t) 
   assert.equal(await page.getByRole("progressbar").count(), 0);
 });
 
-void test("setup progress follows next, back and skip from an already configured profile", async (t) => {
+async function assertNavigationLayout(page: Page) {
+  const footer = page.locator("dialog[open] .setup-actions");
+  const progress = await footer.locator(".setup-progress").boundingBox();
+  const navigation = footer.locator(".setup-navigation");
+  const navigationBox = await navigation.boundingBox();
+  const footerBox = await footer.boundingBox();
+  assert.ok(progress && navigationBox && footerBox);
+  assert.ok(navigationBox.x >= footerBox.x);
+  assert.ok(navigationBox.x + navigationBox.width <= footerBox.x + footerBox.width);
+  assert.ok(progress.x + progress.width <= footerBox.x + footerBox.width);
+  assert.ok(
+    progress.y + progress.height <= navigationBox.y + 1,
+    "progress must sit above navigation at narrow widths",
+  );
+  const buttons = navigation.locator("button");
+  for (let index = 0; index < (await buttons.count()); index++) {
+    const box = await buttons.nth(index).boundingBox();
+    assert.ok(box && box.width >= 72);
+    assert.ok(
+      box.x >= navigationBox.x && box.x + box.width <= navigationBox.x + navigationBox.width,
+    );
+    if (index > 0) {
+      const previous = await buttons.nth(index - 1).boundingBox();
+      assert.ok(previous && previous.x + previous.width <= box.x);
+    }
+  }
+}
+
+void test("setup progress and grouped navigation fit narrow viewports and retain next, back and skip", async (t) => {
   const { page } = await openSetup(undefined, true);
   t.after(() => page.close());
   const instructions = page.getByRole("dialog", { name: "Instructions" });
   await instructions.waitFor();
-  await assertProgress(page, 4);
-  await instructions.getByRole("button", { name: "Next" }).click();
-  const skills = page.getByRole("dialog", { name: "Skills" });
-  await skills.waitFor();
-  await assertProgress(page, 5);
-  await skills.getByRole("button", { name: "Back" }).click();
-  await instructions.waitFor();
-  await assertProgress(page, 4);
-  await instructions.getByRole("button", { name: "Skip" }).click();
-  await skills.waitFor();
-  await assertProgress(page, 5);
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 700 });
+    await assertProgress(page, 4);
+    await assertNavigationLayout(page);
+    await instructions.getByRole("button", { name: "Next" }).click();
+    const skills = page.getByRole("dialog", { name: "Skills" });
+    await skills.waitFor();
+    await assertProgress(page, 5);
+    await assertNavigationLayout(page);
+    await skills.getByRole("button", { name: "Back" }).click();
+    await instructions.waitFor();
+    await assertProgress(page, 4);
+    await instructions.getByRole("button", { name: "Skip" }).click();
+    await skills.waitFor();
+    await assertProgress(page, 5);
+    await assertNavigationLayout(page);
+    await skills.getByRole("button", { name: "Back" }).click();
+    await instructions.waitFor();
+  }
 });

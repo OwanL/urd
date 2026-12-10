@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
+using Urd.Server;
 using Xunit;
 using static Urd.Backend.Tests.Support.HttpTest;
 
@@ -83,4 +84,64 @@ public sealed class FileRoutesTests {
         "/api/files/directories", JsonBody("{}")))
       Assert.Equal(HttpStatusCode.BadRequest, body.StatusCode);
   }
+  [Fact]
+  public async Task DirectoryPagesCoverSortedFilteredEntriesAndRejectInvalidCursors() {
+    using var database = new TemporaryDatabase();
+    string parent = Path.Combine(Path.GetDirectoryName(database.Path)!, "directory-pages");
+    Directory.CreateDirectory(parent);
+    var names = Enumerable.Range(0, 425).Select(i => $"match-{i:D3}").ToList();
+    if (!OperatingSystem.IsWindows()) {
+      names.Add("MATCH-199");
+      names.Add("Match-199");
+      names.Remove("match-199");
+      names.Add("match-198\\\\page");
+    }
+    names.Add("other");
+    foreach (string name in names)
+      Directory.CreateDirectory(Path.Combine(parent, name));
+
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+    string url = $"/api/files/directories?path={Uri.EscapeDataString(parent)}&filter=MaTcH";
+    var actual = new List<string>();
+    string? cursor = null;
+    do {
+      string pageUrl = cursor is null ? url : $"{url}&after={Uri.EscapeDataString(cursor)}";
+      using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, pageUrl);
+      Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+      using JsonDocument json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+      JsonElement page = json.RootElement;
+      string[] pageNames = page.GetProperty("directories").EnumerateArray()
+          .Select(entry => entry.GetProperty("name").GetString()!).ToArray();
+      Assert.InRange(pageNames.Length, 1, 200);
+      actual.AddRange(pageNames);
+      cursor = page.GetProperty("nextCursor").GetString();
+      Assert.Equal(cursor is not null, page.GetProperty("truncated").GetBoolean());
+      if (cursor is not null)
+        Assert.Equal(pageNames[^1], cursor);
+    } while (cursor is not null);
+
+    string[] expected = names.Where(name => name.Contains("match", StringComparison.OrdinalIgnoreCase))
+        .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(name => name, StringComparer.Ordinal).ToArray();
+    Assert.Equal(expected, actual);
+
+    foreach (string invalid in new[] { "", ".", "..", $"a{Path.DirectorySeparatorChar}b", "\0" }) {
+      using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get,
+          $"{url}&after={Uri.EscapeDataString(invalid)}");
+      Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+    using HttpResponseMessage repeated = await RequestAsync(server.Client, HttpMethod.Get,
+        $"{url}&after=a&after=b");
+    Assert.Equal(HttpStatusCode.BadRequest, repeated.StatusCode);
+  }
+
+  [Fact]
+  public void DirectoryListingHonorsCancellationWithCursor() {
+    using var cancellation = new CancellationTokenSource();
+    cancellation.Cancel();
+    Assert.Throws<OperationCanceledException>(() =>
+        DirectoryListing.ForPath(Path.GetTempPath(), "filter", "cursor", cancellation.Token));
+  }
+
 }

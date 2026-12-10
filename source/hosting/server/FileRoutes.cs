@@ -16,17 +16,22 @@ internal static class FileRoutes {
 
   private static IResult ListDirectories(HttpContext http) {
     if (!TryReadQueryValue(http.Request.Query, "path", out string? path)
-        || !TryReadQueryValue(http.Request.Query, "filter", out string? filter))
+        || !TryReadQueryValue(http.Request.Query, "filter", out string? filter)
+        || !TryReadQueryValue(http.Request.Query, "after", out string? after))
       return Error(StatusCodes.Status400BadRequest, "Query parameters must not be repeated.");
     if (path is not null && !System.IO.Path.IsPathFullyQualified(path))
       return Error(StatusCodes.Status400BadRequest, "Path must be an absolute directory path.");
     if (filter is { Length: > 256 })
       return Error(StatusCodes.Status400BadRequest, "Filter is too long.");
 
+    if (after is not null && (after.Length == 0 || after is "." or ".."
+        || after.IndexOfAny([System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar, '\0']) >= 0))
+      return Error(StatusCodes.Status400BadRequest, "Cursor must be a directory name.");
+
     try {
       DirectoryListing listing = path is null
-          ? DirectoryListing.Roots(filter, http.RequestAborted)
-          : DirectoryListing.ForPath(path, filter, http.RequestAborted);
+          ? DirectoryListing.Roots(filter, after, http.RequestAborted)
+          : DirectoryListing.ForPath(path, filter, after, http.RequestAborted);
       return Results.Ok(listing);
     } catch (UnauthorizedAccessException) {
       return Error(StatusCodes.Status403Forbidden, "Access to the directory was denied.");

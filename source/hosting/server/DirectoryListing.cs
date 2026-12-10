@@ -4,18 +4,22 @@ internal sealed record DirectoryListing(
     string? Path,
     string? ParentPath,
     IReadOnlyList<DirectoryEntry> Directories,
-    bool Truncated) {
+    bool Truncated,
+    string? NextCursor) {
   internal const int MaximumEntries = 200;
 
   private static readonly Comparer<DirectoryEntry> entryComparer = Comparer<DirectoryEntry>.Create((left, right) => {
-    int comparison = StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name);
-    if (comparison != 0)
-      return comparison;
-    comparison = StringComparer.Ordinal.Compare(left.Name, right.Name);
+    int comparison = CompareNames(left.Name, right.Name);
     return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(left.Path, right.Path);
   });
 
-  internal static DirectoryListing ForPath(string path, string? filter, CancellationToken cancellationToken) {
+  private static int CompareNames(string left, string right) {
+    int comparison = StringComparer.OrdinalIgnoreCase.Compare(left, right);
+    return comparison != 0 ? comparison : StringComparer.Ordinal.Compare(left, right);
+  }
+
+  internal static DirectoryListing ForPath(string path, string? filter, string? after,
+      CancellationToken cancellationToken) {
     string fullPath = System.IO.Path.GetFullPath(path);
     cancellationToken.ThrowIfCancellationRequested();
     FileAttributes attributes = File.GetAttributes(fullPath);
@@ -27,28 +31,31 @@ internal sealed record DirectoryListing(
     return Create(fullPath, Directory.GetParent(fullPath)?.FullName,
         directories.Select(directoryPath => new DirectoryEntry(
             System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(directoryPath)), directoryPath)),
-        filter, cancellationToken);
+        filter, after, cancellationToken);
   }
 
-  internal static DirectoryListing Roots(string? filter, CancellationToken cancellationToken) {
+  internal static DirectoryListing Roots(string? filter, string? after, CancellationToken cancellationToken) {
     cancellationToken.ThrowIfCancellationRequested();
     if (!OperatingSystem.IsWindows()) {
       string root = System.IO.Path.GetPathRoot(Environment.CurrentDirectory)!;
-      return ForPath(root, filter, cancellationToken);
+      return ForPath(root, filter, after, cancellationToken);
     }
 
     IEnumerable<DirectoryEntry> drives = DriveInfo.GetDrives()
         .Select(drive => new DirectoryEntry(drive.Name, drive.Name));
-    return Create(null, null, drives, filter, cancellationToken);
+    return Create(null, null, drives, filter, after, cancellationToken);
   }
 
   private static DirectoryListing Create(string? path, string? parentPath,
-      IEnumerable<DirectoryEntry> directories, string? filter, CancellationToken cancellationToken) {
+      IEnumerable<DirectoryEntry> directories, string? filter, string? after, CancellationToken cancellationToken) {
     var entries = new SortedSet<DirectoryEntry>(entryComparer);
     bool truncated = false;
     foreach (DirectoryEntry entry in directories) {
       cancellationToken.ThrowIfCancellationRequested();
       if (filter is not null && !entry.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
+        continue;
+
+      if (after is not null && CompareNames(entry.Name, after) <= 0)
         continue;
 
       if (entries.Count < MaximumEntries) {
@@ -65,7 +72,7 @@ internal sealed record DirectoryListing(
     }
 
     cancellationToken.ThrowIfCancellationRequested();
-    return new(path, parentPath, entries.ToArray(), truncated);
+    return new(path, parentPath, entries.ToArray(), truncated, truncated ? entries.Max!.Name : null);
   }
 }
 

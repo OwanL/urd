@@ -30,6 +30,7 @@ void test("directory listings use the browser API contract", { timeout: 5_000 },
   const client = new DirectoryClient(new URL("/ignored/path", server.origin));
   const roots = await client.list(null);
   const selected = await client.list("C:\\work\\project", "src files");
+  await client.list("C:\\work\\project", "src files", undefined, "src files");
 
   assert.deepEqual(roots, {
     path: null,
@@ -43,6 +44,9 @@ void test("directory listings use the browser API contract", { timeout: 5_000 },
   assert.equal(selectedUrl.pathname, "/api/files/directories");
   assert.equal(selectedUrl.searchParams.get("path"), "C:\\work\\project");
   assert.equal(selectedUrl.searchParams.get("filter"), "src files");
+  const pageUrl = new URL(server.requests[2]!.url, server.origin);
+  assert.equal(pageUrl.searchParams.get("after"), "src files");
+  assert.equal(pageUrl.searchParams.get("filter"), "src files");
   for (const request of server.requests) {
     assert.equal(request.method, "GET");
     assert.equal(request.headers["x-urd-client"], "browser");

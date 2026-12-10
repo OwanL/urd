@@ -125,6 +125,99 @@ public sealed class SourceIgnoreRoutesTests {
     Assert.Equal("CLAUDE.md", Assert.Single(rules.GetProperty("filenames").EnumerateArray()).GetString());
   }
 
+  [Fact]
+  public async Task CombinedPreviewHonorsAnEmptyFolderRuleWhenBothKindsAppear() {
+    using var database = new TemporaryDatabase();
+    var options = RunningServer.OptionsForIsolatedWorkspace(database);
+    string root = Path.Combine(Path.GetDirectoryName(database.Path)!, "workspace");
+    string folder = Path.Combine(root, "future");
+    Directory.CreateDirectory(folder);
+    string guidance = Path.Combine(folder, "AGENTS.md");
+    string skill = Path.Combine(folder, "SKILL.md");
+    string packaged = Path.Combine(AppContext.BaseDirectory, "skills");
+    await using var server = new RunningServer(options);
+    await server.WaitForReadyAsync();
+    await PostAsync(server.Client, "/api/preferences/source-selection", new { path = packaged, kind = "skills", included = false });
+    JsonElement saved = await PostAsync(server.Client, "/api/preferences/source-selection", new { path = folder, kind = "directory", included = false });
+    JsonElement empty = await ReadAsync(server.Client, "/api/preferences/sources");
+    Assert.Equal(root, empty.GetProperty("workingDirectory").GetString());
+    Assert.True(JsonElement.DeepEquals(saved.GetProperty("sourceIgnores"), empty.GetProperty("rules")));
+    Assert.Equal(folder, Assert.Single(empty.GetProperty("rules").GetProperty("instructions").EnumerateArray()).GetString());
+    Assert.Contains(empty.GetProperty("rules").GetProperty("skills").EnumerateArray(), path => path.GetString() == folder);
+    Assert.Contains(empty.GetProperty("filenames").EnumerateArray(), name => name.GetString() == "AGENTS.md");
+    Assert.Empty(empty.GetProperty("instructions").GetProperty("paths").EnumerateArray());
+    string packagedSkill = Path.Combine(packaged, "customize-urd", "SKILL.md");
+    Assert.Contains(empty.GetProperty("skills").GetProperty("paths").EnumerateArray(), path => path.GetString() == packagedSkill);
+
+    await File.WriteAllTextAsync(guidance, "Project instructions.");
+    await File.WriteAllTextAsync(skill, "---\nname: future\ndescription: A future skill.\n---\n");
+    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
+    JsonElement discovered = await ReadAsync(server.Client, "/api/preferences/sources");
+    while (!PreviewContains(discovered, "instructions", guidance) || !PreviewContains(discovered, "skills", skill)) {
+      await Task.Delay(20, deadline.Token);
+      discovered = await ReadAsync(server.Client, "/api/preferences/sources");
+    }
+    foreach (string kind in new[] { "instructions", "skills" }) {
+      JsonElement category = discovered.GetProperty(kind);
+      Assert.Equal(4, category.EnumerateObject().Count());
+      Assert.Equal(0, category.GetProperty("eligibleCount").GetInt32());
+      Assert.Equal(0, category.GetProperty("estimatedTokens").GetInt32());
+      Assert.True(category.GetProperty("partial").ValueKind is JsonValueKind.True or JsonValueKind.False);
+    }
+
+    await PostAsync(server.Client, "/api/preferences/source-filename", new { filename = "agents.md", ignored = true });
+    await PostAsync(server.Client, "/api/preferences/source-selection", new { path = folder, kind = "directory", included = true });
+    JsonElement included = await ReadAsync(server.Client, "/api/preferences/sources");
+    Assert.Equal(0, included.GetProperty("instructions").GetProperty("eligibleCount").GetInt32());
+    Assert.Equal(1, included.GetProperty("skills").GetProperty("eligibleCount").GetInt32());
+    await PostAsync(server.Client, "/api/preferences/source-filename", new { filename = "AGENTS.md", ignored = false });
+    JsonElement enabled = await ReadAsync(server.Client, "/api/preferences/sources");
+    Assert.Equal(1, enabled.GetProperty("instructions").GetProperty("eligibleCount").GetInt32());
+    Assert.True(enabled.GetProperty("instructions").GetProperty("estimatedTokens").GetInt32() > 0);
+
+    JsonElement removed = await PostAsync(server.Client, "/api/preferences/source-path-rule/remove",
+        new { path = packaged, kind = "skills", rule = "exclude" });
+    Assert.Empty(removed.GetProperty("sourceIgnores").GetProperty("skills").EnumerateArray());
+  }
+
+  [Fact]
+  public async Task InvalidSourceOperationsPreservePreferences() {
+    using var database = new TemporaryDatabase();
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
+    await server.WaitForReadyAsync();
+    string path = Path.Combine(Path.GetDirectoryName(database.Path)!, "workspace", "folder");
+    JsonElement saved = await PostAsync(server.Client, "/api/preferences/source-selection",
+        new { path, kind = "directory", included = false });
+    foreach ((string route, string body) in new[] {
+      ("source-selection", """{"path":PATH,"kind":"directory"}"""),
+      ("source-selection", """{"path":PATH,"kind":"instructions","included":null}"""),
+      ("source-selection", """{"path":PATH,"kind":"Directory","included":true}"""),
+      ("source-selection", """{"path":"","kind":"skills","included":true}"""),
+      ("source-selection", """{"path":"child","kind":"skills","included":true}"""),
+      ("source-filename", """{"filename":"CLAUDE.md"}"""),
+      ("source-filename", """{"filename":"CLAUDE.md","ignored":"false"}"""),
+      ("source-filename", """{"filename":"notes/CLAUDE.md","ignored":false}"""),
+      ("source-path-rule/remove", """{"path":PATH,"kind":"directory","rule":"exclude"}"""),
+      ("source-path-rule/remove", """{"path":PATH,"kind":"instructions","rule":"Exclude"}"""),
+      ("source-path-rule/remove", """{"path":"relative","kind":"instructions","rule":"exclude"}""")
+    }) {
+      using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Post,
+          $"/api/preferences/{route}", JsonBody(body.Replace("PATH", JsonSerializer.Serialize(path), StringComparison.Ordinal)));
+      Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+    Assert.True(JsonElement.DeepEquals(saved, await ReadAsync(server.Client, "/api/preferences")));
+  }
+
+  private static bool PreviewContains(JsonElement preview, string kind, string path) =>
+      preview.GetProperty(kind).GetProperty("paths").EnumerateArray().Any(entry => entry.GetString() == path);
+
+  private static async Task<JsonElement> ReadAsync(HttpClient client, string path) {
+    using HttpResponseMessage response = await RequestAsync(client, HttpMethod.Get, path);
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+    return document.RootElement.Clone();
+  }
+
   private static async Task AssertSavedAsync(HttpClient client, string file) {
     using HttpResponseMessage response = await RequestAsync(client, HttpMethod.Get, "/api/preferences");
     Assert.Equal(HttpStatusCode.OK, response.StatusCode);

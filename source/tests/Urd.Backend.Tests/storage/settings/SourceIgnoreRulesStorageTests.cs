@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Preferences;
 using Urd.Core.Storage;
@@ -79,6 +80,90 @@ public sealed class SourceIgnoreRulesStorageTests {
     Assert.Equal(!skill, rules.IsIgnored(Path.Combine(included, "CLAUDE.md"), skill));
     SourceIgnoreRules tied = rules with { Instructions = [included], Skills = [included] };
     Assert.False(tied.IsIgnored(Path.Combine(included, "AGENTS.md"), skill));
+  }
+
+  [Fact]
+  public async Task SelectionUpdatesComposeAndPreserveLegacyRulesOutsideTheTarget() {
+    using var database = new TemporaryDatabase();
+    string root = Path.GetDirectoryName(database.Path)!;
+    string workspace = Path.Combine(root, "workspace");
+    string folder = Path.Combine(workspace, "folder");
+    string descendant = Path.Combine(folder, "descendant");
+    string sibling = Path.Combine(workspace, "folder-other");
+    string skill = Path.Combine(folder, "SKILL.md");
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      var first = new PreferenceManager(store);
+      var second = new PreferenceManager(store);
+      first.SetSourceIgnores(new() {
+        Instructions = [workspace, descendant], InstructionIncludes = [sibling, folder],
+        Skills = [descendant, sibling], SkillIncludes = [descendant], Filenames = ["GEMINI.md"]
+      });
+
+      await Task.WhenAll(
+          Task.Run(() => first.SetSourceSelection(folder, "directory", included: true)),
+          Task.Run(() => second.SetSourceFilenameIgnored("agent-instructions.md", ignored: true)));
+      SourceIgnoreRules changed = first.SetSourceSelection(skill, "skills", included: false).SourceIgnores;
+      Assert.Equal([workspace], changed.Instructions);
+      Assert.Equal([sibling, folder], changed.InstructionIncludes);
+      Assert.Equal([sibling, skill], changed.Skills);
+      Assert.Empty(changed.SkillIncludes);
+      Assert.Equal(["GEMINI.md", "AGENT_INSTRUCTIONS.md"], changed.Filenames);
+    }
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    SourceIgnoreRules saved = new PreferenceManager(reopened).Read().SourceIgnores;
+    Assert.Equal([workspace], saved.Instructions);
+    Assert.Equal([sibling, folder], saved.InstructionIncludes);
+    Assert.Equal([sibling, skill], saved.Skills);
+    Assert.Empty(saved.SkillIncludes);
+    Assert.Equal(["GEMINI.md", "AGENT_INSTRUCTIONS.md"], saved.Filenames);
+  }
+
+  [Fact]
+  public void FailedSharedSelectionDoesNotPersistEitherCategory() {
+    using var database = new TemporaryDatabase();
+    string folder = Path.Combine(Path.GetDirectoryName(database.Path)!, "future");
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      var preferences = new PreferenceManager(store);
+      preferences.SetSourceIgnores(new());
+      // Fail the complete change, but allow a half-write if a future version splits the update.
+      database.Execute("""
+          CREATE TRIGGER reject_shared_source_rules AFTER UPDATE OF source_ignores_json ON preferences
+          WHEN json_array_length(NEW.source_ignores_json, '$.Instructions') +
+               json_array_length(NEW.source_ignores_json, '$.Skills') = 2
+          BEGIN SELECT RAISE(ABORT, 'reject shared source rules'); END;
+          """);
+      Assert.Throws<SqliteException>(() => preferences.SetSourceSelection(folder, "directory", included: false));
+      Assert.Empty(preferences.Read().SourceIgnores.Instructions);
+      Assert.Empty(preferences.Read().SourceIgnores.Skills);
+    }
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    SourceIgnoreRules saved = new PreferenceManager(reopened).Read().SourceIgnores;
+    Assert.Empty(saved.Instructions);
+    Assert.Empty(saved.Skills);
+  }
+
+  [Fact]
+  public void RemovingAPathRuleLeavesTheOtherListsAndDescendantsIntact() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    var preferences = new PreferenceManager(store);
+    string path = Path.Combine(Path.GetDirectoryName(database.Path)!, "missing");
+    string descendant = Path.Combine(path, "future");
+    preferences.SetSourceIgnores(new() {
+      Instructions = [path, descendant], InstructionIncludes = [path, descendant],
+      Skills = [path, descendant], SkillIncludes = [path, descendant]
+    });
+
+    preferences.RemoveSourcePathRule(path + Path.DirectorySeparatorChar, "instructions", "include");
+    preferences.RemoveSourcePathRule(path, "skills", "exclude");
+    SourceIgnoreRules saved = preferences.RemoveSourcePathRule(path, "skills", "exclude").SourceIgnores;
+    Assert.Equal([path, descendant], saved.Instructions);
+    Assert.Equal([descendant], saved.InstructionIncludes);
+    Assert.Equal([descendant], saved.Skills);
+    Assert.Equal([path, descendant], saved.SkillIncludes);
+    Assert.Equal(["CLAUDE.md", "GEMINI.md"], saved.Filenames);
   }
 
   [Fact]

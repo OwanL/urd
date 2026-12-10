@@ -28,6 +28,10 @@ internal static class PreferencesRoutes {
     routes.MapPost("/protected-resources", (Delegate)((HttpContext http) => SetProtectedItemsAsync(http, preferences)));
     routes.MapPost("/source-preview", (Delegate)((HttpContext http) => PreviewSourcesAsync(http, sessions)));
     routes.MapPost("/source-ignores", (Delegate)((HttpContext http) => SetSourceIgnoresAsync(http, preferences)));
+    routes.MapGet("/sources", (Delegate)((HttpContext http) => ReadSourcesAsync(http, sessions)));
+    routes.MapPost("/source-selection", (Delegate)((HttpContext http) => SetSourceSelectionAsync(http, preferences)));
+    routes.MapPost("/source-filename", (Delegate)((HttpContext http) => SetSourceFilenameAsync(http, preferences)));
+    routes.MapPost("/source-path-rule/remove", (Delegate)((HttpContext http) => RemoveSourcePathRuleAsync(http, preferences)));
   }
 
   private static async Task<IResult> SetWorkingDirectoryAsync(HttpContext http, PreferenceManager preferences, UrdStore store) {
@@ -149,6 +153,36 @@ internal static class PreferencesRoutes {
     return Results.Ok(preferences.Read());
   }
 
+  private static async Task<IResult> ReadSourcesAsync(HttpContext http, SessionManager sessions) {
+    var (rules, instructions, skills) = await sessions.PreviewSourcesAsync(http.RequestAborted);
+    return Results.Ok(new {
+      instructions.WorkingDirectory,
+      Rules = rules,
+      Instructions = PreviewCategory(instructions),
+      Skills = PreviewCategory(skills),
+      Filenames = SourceIgnoreRules.InstructionFilenames
+    });
+  }
+
+  private static object PreviewCategory(SourcePreview preview) =>
+      new { preview.Paths, preview.EligibleCount, preview.EstimatedTokens, preview.Partial };
+
+  private static async Task<IResult> SetSourceSelectionAsync(HttpContext http, PreferenceManager preferences) {
+    SourceSelectionRequest? body = await http.Request.ReadFromJsonAsync<SourceSelectionRequest>(http.RequestAborted);
+    return body is null ? Results.BadRequest() :
+        Results.Ok(preferences.SetSourceSelection(body.Path, body.Kind, body.Included));
+  }
+
+  private static async Task<IResult> SetSourceFilenameAsync(HttpContext http, PreferenceManager preferences) {
+    SourceFilenameRequest? body = await http.Request.ReadFromJsonAsync<SourceFilenameRequest>(http.RequestAborted);
+    return body is null ? Results.BadRequest() : Results.Ok(preferences.SetSourceFilenameIgnored(body.Filename, body.Ignored));
+  }
+
+  private static async Task<IResult> RemoveSourcePathRuleAsync(HttpContext http, PreferenceManager preferences) {
+    RemoveSourcePathRuleRequest? body = await http.Request.ReadFromJsonAsync<RemoveSourcePathRuleRequest>(http.RequestAborted);
+    return body is null ? Results.BadRequest() : Results.Ok(preferences.RemoveSourcePathRule(body.Path, body.Kind, body.Rule));
+  }
+
   private sealed record WorkingDirectoryRequest(string? WorkingDirectory);
   private sealed record UiPreferencesRequest(bool? AlwaysAnimate = null, bool? AttentionSounds = null);
   private sealed record CompactionTriggerRequest(
@@ -166,4 +200,7 @@ internal static class PreferencesRoutes {
   private sealed record SourceRulesRequest(string[]? Paths, string[]? Filenames, string[]? Includes = null);
   private sealed record SourcePreviewRequest(string? Category, SourceRulesRequest? Rules);
   private sealed record SourceIgnoresRequest(string? Category, string[]? Paths, string[]? Filenames, string[]? Includes = null);
+  private sealed record SourceSelectionRequest(string Path, string Kind, [property: JsonRequired] bool Included);
+  private sealed record SourceFilenameRequest(string Filename, [property: JsonRequired] bool Ignored);
+  private sealed record RemoveSourcePathRuleRequest(string Path, string Kind, string Rule);
 }

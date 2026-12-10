@@ -12,8 +12,10 @@ public sealed class PreferenceManager {
     this.store = store;
   }
 
-  public UserPreferences Read(string? fallbackWorkingDirectory = null) {
-    UserPreferences persisted = store.Preferences.Read();
+  public UserPreferences Read(string? fallbackWorkingDirectory = null) =>
+      WithWorkingDirectoryFallback(store.Preferences.Read(), fallbackWorkingDirectory);
+
+  private static UserPreferences WithWorkingDirectoryFallback(UserPreferences persisted, string? fallbackWorkingDirectory = null) {
     string? workingDirectory = persisted.WorkingDirectory
         ?? fallbackWorkingDirectory ?? Path.GetPathRoot(Environment.CurrentDirectory);
     return persisted.WorkingDirectory is not null ? persisted : persisted with { WorkingDirectory = workingDirectory };
@@ -187,6 +189,39 @@ public sealed class PreferenceManager {
           : preferences.SourceIgnores with { Skills = normalized.Skills, SkillIncludes = normalized.SkillIncludes }
     });
   }
+
+  internal UserPreferences SetSourceSelection(string path, string kind, bool included) {
+    if (kind is not ("directory" or "instructions" or "skills"))
+      throw new ArgumentException("Source kind must be 'directory', 'instructions', or 'skills'.", nameof(kind));
+    string normalized = SourceIgnoreRules.NormalizePath(path);
+    return UpdateSourceIgnores(rules => {
+      if (kind != "skills")
+        rules = rules.WithPathSelection(normalized, skill: false, included);
+      if (kind != "instructions")
+        rules = rules.WithPathSelection(normalized, skill: true, included);
+      return rules;
+    });
+  }
+
+  internal UserPreferences SetSourceFilenameIgnored(string filename, bool ignored) {
+    string normalized = SourceIgnoreRules.NormalizeFilename(filename);
+    return UpdateSourceIgnores(rules => rules.WithFilenameIgnore(normalized, ignored));
+  }
+
+  internal UserPreferences RemoveSourcePathRule(string path, string kind, string rule) {
+    if (kind is not ("instructions" or "skills"))
+      throw new ArgumentException("Source kind must be 'instructions' or 'skills'.", nameof(kind));
+    if (rule is not ("include" or "exclude"))
+      throw new ArgumentException("Path rule must be 'include' or 'exclude'.", nameof(rule));
+    string normalized = SourceIgnoreRules.NormalizePath(path);
+    return UpdateSourceIgnores(rules => rules.WithoutPathRule(normalized, skill: kind == "skills", include: rule == "include"));
+  }
+
+  private UserPreferences UpdateSourceIgnores(Func<SourceIgnoreRules, SourceIgnoreRules> update) =>
+      WithWorkingDirectoryFallback(store.Preferences.Update(preferences => {
+        SourceIgnoreRules updated = update(preferences.SourceIgnores);
+        return ReferenceEquals(updated, preferences.SourceIgnores) ? preferences : preferences with { SourceIgnores = updated };
+      }));
 
   internal static Guid[]? NormalizeSubagentProviders(IReadOnlyList<Guid>? ids) {
     if (ids is null)

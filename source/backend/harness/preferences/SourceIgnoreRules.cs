@@ -35,6 +35,42 @@ public sealed record SourceIgnoreRules {
     return ignoredLength >= 0 && ignoredLength > includedLength;
   }
 
+  internal SourceIgnoreRules WithPathSelection(string path, bool skill, bool included) {
+    string[] excluded = WithoutSubtree(skill ? Skills : Instructions, path);
+    string[] includedPaths = WithoutSubtree(skill ? SkillIncludes : InstructionIncludes, path);
+    bool inheritsExclusion = LongestMatch(path, excluded) > LongestMatch(path, includedPaths);
+    if (included && inheritsExclusion)
+      includedPaths = [.. includedPaths, path];
+    if (!included && !inheritsExclusion)
+      excluded = [.. excluded, path];
+    return skill ? this with { Skills = excluded, SkillIncludes = includedPaths }
+        : this with { Instructions = excluded, InstructionIncludes = includedPaths };
+  }
+
+  internal SourceIgnoreRules WithoutPathRule(string path, bool skill, bool include) {
+    string[] includes = skill ? SkillIncludes : InstructionIncludes;
+    string[] excludes = skill ? Skills : Instructions;
+    string[] current = include ? includes : excludes;
+    if (!current.Contains(path, pathComparer))
+      return this;
+    string[] remaining = current.Where(entry => !pathComparer.Equals(entry, path)).ToArray();
+    return (skill, include) switch {
+      (true, true) => this with { SkillIncludes = remaining },
+      (true, false) => this with { Skills = remaining },
+      (false, true) => this with { InstructionIncludes = remaining },
+      _ => this with { Instructions = remaining }
+    };
+  }
+
+  internal SourceIgnoreRules WithFilenameIgnore(string filename, bool ignored) {
+    bool alreadyIgnored = Filenames.Contains(filename, StringComparer.Ordinal);
+    if (alreadyIgnored == ignored)
+      return this;
+    return this with {
+      Filenames = ignored ? [.. Filenames, filename] : Filenames.Where(entry => entry != filename).ToArray()
+    };
+  }
+
   public SourceIgnoreRules Normalize() {
     ArgumentNullException.ThrowIfNull(Filenames);
     return new() {
@@ -51,7 +87,7 @@ public sealed record SourceIgnoreRules {
     return paths.Select(NormalizePath).Distinct(pathComparer).ToArray();
   }
 
-  private static string NormalizePath(string path) {
+  internal static string NormalizePath(string path) {
     if (string.IsNullOrWhiteSpace(path) || path.Any(char.IsControl) || !Path.IsPathFullyQualified(path))
       throw new ArgumentException("Source ignore paths must be fully qualified and contain no control characters.", nameof(path));
     try {
@@ -60,6 +96,9 @@ public sealed record SourceIgnoreRules {
       throw new ArgumentException("Source ignore paths must be valid file or directory paths.", nameof(path), failure);
     }
   }
+
+  private static string[] WithoutSubtree(string[] paths, string path) =>
+      paths.Where(entry => !IsAtOrBelow(entry, path)).ToArray();
 
   private static int LongestMatch(string path, string[] roots) => roots
       .Where(Path.IsPathFullyQualified).Select(FullPath)
@@ -71,7 +110,7 @@ public sealed record SourceIgnoreRules {
       (path.Length == root.Length || Path.EndsInDirectorySeparator(root) ||
        path[root.Length] == Path.DirectorySeparatorChar);
 
-  private static string NormalizeFilename(string filename) {
+  internal static string NormalizeFilename(string filename) {
     if (filename is not null) {
       string key = FilenameKey(filename);
       string? label = InstructionFilenames.FirstOrDefault(name => FilenameMatches(name, key));

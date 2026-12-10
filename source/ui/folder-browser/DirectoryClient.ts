@@ -10,6 +10,7 @@ export interface DirectoryListing {
   readonly parentPath: string | null;
   readonly directories: readonly DirectoryEntry[];
   readonly truncated: boolean;
+  readonly nextCursor?: string | null;
 }
 
 // Lists local directories through the browser API; construction performs no I/O.
@@ -20,10 +21,16 @@ export class DirectoryClient {
     this.origin = origin.origin;
   }
 
-  list(path: string | null, filter?: string, signal?: AbortSignal): Promise<DirectoryListing> {
+  list(
+    path: string | null,
+    filter?: string,
+    signal?: AbortSignal,
+    after?: string,
+  ): Promise<DirectoryListing> {
     const url = new URL("/api/files/directories", this.origin);
     if (path !== null) url.searchParams.set("path", path);
     if (filter) url.searchParams.set("filter", filter);
+    if (after !== undefined) url.searchParams.set("after", after);
     return requestJson(url, "GET", undefined, signal);
   }
 }

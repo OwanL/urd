@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Context;
 using Urd.Core.Execution;
+using Urd.Core.MarkdownRendering;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
 using Urd.Core.Sessions;
@@ -27,7 +28,7 @@ public sealed class UserQuestionTests {
     int requests = 0;
     using var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) switch {
       1 => ToolBatch(token, new FunctionCallContent("ask", "ask_user", new Dictionary<string, object?> {
-        ["question"] = "Which option?", ["choices"] = new[] { "A", "B" }, ["background"] = background
+        ["question"] = "**Which** option?", ["context"] = "See `details`", ["choices"] = new[] { "**A**", "B" }, ["background"] = background
       })),
       2 when background => Complete(token),
       _ => Paused(followUp, finish, token)
@@ -43,6 +44,12 @@ public sealed class UserQuestionTests {
     try {
       PendingUserQuestion question = Assert.Single(await WaitForQuestionsAsync(primary, 1));
       Assert.Equal(background, question.Background);
+      Assert.Equal("**Which** option?", question.Question);
+      Assert.Contains(question.QuestionMarkdown!, block => block.Text.Any(piece => piece.Text.Contains("Which", StringComparison.Ordinal)));
+      Assert.Contains(question.QuestionMarkdown!.SelectMany(block => block.Contexts), context => context.Kind == MarkdownElementKind.Strong);
+      Assert.Contains(question.ContextMarkdown!.SelectMany(block => block.Contexts), context => context.Kind == MarkdownElementKind.InlineCode);
+      Assert.Equal(2, question.AnswersMarkdown.Count);
+      Assert.All(question.AnswersMarkdown, markdown => Assert.NotNull(markdown));
       if (background)
         await parked.Task.WaitAsync(TestTimeout);
       SessionSnapshot waiting = await primary.ReadSnapshotAsync();

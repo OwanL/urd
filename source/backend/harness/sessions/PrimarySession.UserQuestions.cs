@@ -28,7 +28,11 @@ public sealed partial class PrimarySession {
 
   internal async Task<string> AskUserAsync(string question, string? context, IReadOnlyList<string> answers,
       bool background, CancellationToken cancellation, Action? onPending = null, HarnessToolContext? caller = null) {
-    var pending = new PendingUserQuestion(Guid.NewGuid(), Id, question, context, answers, SourceTitle: null, Background: background);
+    var id = Guid.NewGuid();
+    var markdown = AskUserMarkdown.Create(question, context, answers, id, cancellation);
+    var pending = new PendingUserQuestion(id, Id, question, context, answers, SourceTitle: null, Background: background) {
+      QuestionMarkdown = markdown.Question, ContextMarkdown = markdown.Context, AnswersMarkdown = markdown.Choices
+    };
     var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
     using var subscribed = cancellation.Register(() => reply.TrySetCanceled(cancellation));
     await ReadUnderLockAsync(() => {

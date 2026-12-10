@@ -15,9 +15,9 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
         WHERE r.session_id = $session AND t.request_id = $request AND t.call_id = $call;
         """, ("$session", sessionId), ("$request", requestId), ("$call", callId)) is { } value ? results.Read(value) : null);
 
-  internal (ToolCallTranscript Transcript, int? MarkdownOffset)? ReadTranscript(Guid sessionId, long expectedHistoryRevision,
+  internal (ToolCallTranscript Transcript, int? MarkdownOffset, bool IsAskUser)? ReadTranscript(Guid sessionId, long expectedHistoryRevision,
       Guid requestId, string callId, bool returned, int? characterLimit = null) =>
-      database.Read<(ToolCallTranscript, int?)?>(transaction => {
+      database.Read<(ToolCallTranscript, int?, bool)?>(transaction => {
     long revision = database.Scalar<long?>(transaction,
         "SELECT history_revision FROM sessions WHERE session_id = $session;", ("$session", sessionId))
         ?? throw new KeyNotFoundException("The session does not exist.");
@@ -114,7 +114,7 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
     var transcript = new ToolCallTranscript(input, output, inputTruncated, outputTruncated, projectionFinal,
         inputTruncated ? null : O200kTokens.Estimate(input, input.Length),
         outputTruncated || output is null ? null : O200kTokens.Estimate(output, output.Length));
-    return (transcript, markdownOffset);
+    return (transcript, markdownOffset, name == "ask_user");
   });
 
   private static bool ReadReceivingModelSupportsImages(SqliteDataReader reader, string selectionColumn) {

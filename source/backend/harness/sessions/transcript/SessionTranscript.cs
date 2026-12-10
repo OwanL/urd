@@ -59,13 +59,18 @@ public sealed class SessionTranscript {
         sessionId, expectedHistoryRevision, requestId, callId, returned, characterLimit), cancellation);
     if (read is not { } result)
       return null;
-    if (result.MarkdownOffset is not { } offset || result.Transcript.Output is not { } output)
+    if ((!result.IsAskUser || result.Transcript.InputTruncated) && result.MarkdownOffset is null)
       return result.Transcript;
 
-    // Render the captured text after releasing the session guard and database transaction.
+    // Render captured text after releasing the session guard and database transaction.
     byte[] key = SHA256.HashData(Encoding.UTF8.GetBytes($"{requestId:N}:{returned}:{callId}"));
     var sourceId = new Guid(key.AsSpan(0, 16));
-    return result.Transcript with { OutputMarkdown = TranscriptMarkdownPreview.Format(output, sourceId, offset, cancellation: cancellation) };
+    var transcript = result.Transcript;
+    if (result.IsAskUser && !transcript.InputTruncated)
+      transcript = transcript with { AskUserMarkdown = AskUserMarkdown.FromInput(transcript.Input, sourceId, cancellation) };
+    if (result.MarkdownOffset is { } offset && transcript.Output is { } output)
+      transcript = transcript with { OutputMarkdown = TranscriptMarkdownPreview.Format(output, sourceId, offset, cancellation: cancellation) };
+    return transcript;
   }
 
   internal Task<TranscriptHistoryPage> ReadHistoryAsync(

@@ -186,6 +186,7 @@ export function ToolInspection({
           outputRow={outputRow}
           outputRoot={outputRoot}
           outputMarkdown={transcript.outputMarkdown ?? null}
+          askUserMarkdown={transcript.askUserMarkdown ?? null}
           raw={raw}
         />
       ) : (

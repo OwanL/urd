@@ -9,6 +9,9 @@ public sealed record ToolCallTranscript(string Input, string? Output, bool Input
     bool ProjectionFinal, long? InputTokens, long? OutputTokens) {
   public bool Truncated => InputTruncated || OutputTruncated;
 
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public AskUserMarkdown? AskUserMarkdown { get; init; }
+
   // Presentation only; Output always keeps the model-facing text, including any transport header.
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
   public IReadOnlyList<TranscriptMarkdownBlock>? OutputMarkdown { get; init; }

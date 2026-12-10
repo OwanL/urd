@@ -69,6 +69,15 @@
   font-weight: 600;
 }
 
+.user-question-text .markdown-renderer,
+.user-question-context .markdown-renderer {
+  line-height: 1.45;
+}
+
+.user-question-options code {
+  font-family: ui-monospace, Consolas, monospace;
+}
+
 .user-question-options {
   gap: 4px;
   min-width: 0;

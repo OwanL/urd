@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
+using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
 using Xunit;
 using static Urd.Backend.Tests.Support.ScriptedResponses;
@@ -310,17 +311,45 @@ public sealed class ToolCallTranscriptTests {
     Assert.EndsWith("returned result\n[image: image/jpeg]", transcript.Output);
   }
 
+  [Fact]
+  public async Task AskUserInspectionProjectsOnlyCompleteValidInput() {
+    var client = new ScriptedChatClient(token => Complete(token));
+    await using var fixture = new ExecutionFixture(client);
+    string input = JsonSerializer.Serialize(new { question = "**Question**", context = "`Context`", choices = new[] { "*Yes*", "No" } });
+    TranscriptCalls calls = SeedToolCalls(fixture.Database, fixture.Session.Id, returnedToolName: "ask_user", input: input);
+    foreach (bool returned in new[] { false, true }) {
+      var transcript = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
+          0, calls.ReturnedRequest, "returned", returned));
+      Assert.Equal(input, transcript.Input);
+      var markdown = Assert.IsType<AskUserMarkdown>(transcript.AskUserMarkdown);
+      Assert.Contains(markdown.Question!.SelectMany(block => block.Contexts), context => context.Kind == MarkdownElementKind.Strong);
+      Assert.Contains(markdown.Context!.SelectMany(block => block.Contexts), context => context.Kind == MarkdownElementKind.InlineCode);
+      Assert.Equal(2, markdown.Choices.Count);
+      Assert.All(markdown.Choices, choice => Assert.NotNull(choice));
+      var truncated = Assert.IsType<ToolCallTranscript>(await fixture.Session.Transcript.ReadToolCallTranscriptAsync(
+          0, calls.ReturnedRequest, "returned", returned, characterLimit: 8));
+      Assert.True(truncated.InputTruncated);
+      Assert.Null(truncated.AskUserMarkdown);
+    }
+    Assert.Null(AskUserMarkdown.FromInput("{bad", Guid.NewGuid(), CancellationToken.None));
+    Assert.Null(AskUserMarkdown.FromInput("{\"question\": 1, \"choices\": []}", Guid.NewGuid(), CancellationToken.None));
+    Assert.Null(AskUserMarkdown.FromInput("{\"question\": \"q\", \"choices\": [\"\", \"yes\"]}", Guid.NewGuid(), CancellationToken.None));
+    Assert.Null(AskUserMarkdown.FromInput("{\"question\": \"q\", \"choices\": [\"yes\", \"yes\"]}", Guid.NewGuid(), CancellationToken.None));
+    Assert.Null(AskUserMarkdown.Create(new string('x', 70_000), null, [], Guid.NewGuid(), CancellationToken.None).Question);
+  }
+
   private static TranscriptCalls SeedToolCalls(TemporaryDatabase database, Guid session,
       bool supportsImages = true, bool returnedImage = false, bool returnedClaimSent = true,
       bool returnedClaimCompacted = false, ExecutionOutcome returnedOutcome = ExecutionOutcome.Completed,
-      string returnedToolName = "work", string returnedCallId = "returned", string returnedReport = "returned result") {
+      string returnedToolName = "work", string returnedCallId = "returned", string returnedReport = "returned result",
+      string? input = null) {
     Guid run = Guid.NewGuid();
     Guid directRequest = Guid.NewGuid(), runningRequest = Guid.NewGuid();
     Guid returnedRequest = Guid.NewGuid(), unicodeRequest = Guid.NewGuid();
     Guid completion = Guid.NewGuid();
     string directArguments = JsonSerializer.Serialize(new { path = "file.txt" });
     string runningArguments = JsonSerializer.Serialize(new { });
-    string returnedArguments = JsonSerializer.Serialize(new { task = "long" });
+    string returnedArguments = input ?? JsonSerializer.Serialize(new { task = "long" });
     const string unicodeArguments = "{\"unicode\":\"😀\"}";
     const string directResult = "{\"text\":\"direct output\",\"images\":[{\"hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"mediaType\":\"image/png\",\"byteLength\":1}],\"details\":null,\"isError\":false}";
     string returnedResult = JsonSerializer.Serialize(new {
@@ -330,15 +359,15 @@ public sealed class ToolCallTranscriptTests {
       isError = false
     });
     const string unicodeResult = "{\"text\":\"😀result\",\"images\":[],\"details\":null,\"isError\":false}";
-    Guid input = Guid.NewGuid();
+    Guid inputId = Guid.NewGuid();
     string selection = JsonSerializer.Serialize(TestLlmSelection.Default with { SupportsImages = supportsImages })
         .Replace("'", "''", StringComparison.Ordinal);
     database.Execute($"""
       INSERT INTO input_decisions
           (session_id, input_id, expected_history_revision, original_text_utf8, decision, run_id, llm_selection_json)
-      VALUES ('{session:D}', '{input:D}', 0, X'', 1, '{run:D}', '{selection}');
+      VALUES ('{session:D}', '{inputId:D}', 0, X'', 1, '{run:D}', '{selection}');
       INSERT INTO execution_runs (session_id, run_id, history_revision, input_id, outcome)
-      VALUES ('{session:D}', '{run:D}', 0, '{input:D}', 0);
+      VALUES ('{session:D}', '{run:D}', 0, '{inputId:D}', 0);
       INSERT INTO execution_requests (request_id, run_id, request_index, attempt, response_final, outcome)
       VALUES ('{directRequest:D}', '{run:D}', 0, 2, 1, 0),
           ('{runningRequest:D}', '{run:D}', 1, 2, 1, 0),

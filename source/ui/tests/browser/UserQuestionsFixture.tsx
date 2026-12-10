@@ -1,6 +1,8 @@
 import { createRef, render } from "preact";
 import { UserQuestions } from "../../chat/ask-user/UserQuestions.tsx";
 import { TranscriptViewport } from "../../chat/transcript/TranscriptViewport.tsx";
+import { ToolInspection } from "../../chat/transcript/tool-calls/ToolInspection.tsx";
+import type { ToolCallTranscript } from "../../sessions/transcript/Messages.ts";
 import { startMotionPreference } from "../../preferences/MotionPreference.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
@@ -91,6 +93,7 @@ let holdAnswer = false;
 const client = {
   getUserQuestions: async () => questions,
   answerUserQuestion: async (_session: string, id: string, answer: string) => {
+    Object.assign(window, { lastAnswer: answer });
     if (holdAnswer)
       await new Promise<void>((resolve) => {
         releaseAnswer = resolve;
@@ -140,6 +143,39 @@ startMotionPreference();
 show([]);
 Object.assign(window, {
   showQuestions: show,
+  showQuestionInspection: (transcript: ToolCallTranscript) => {
+    const identity = {
+      id: 1,
+      returned: true,
+      requestId: "request",
+      callId: "call",
+      historyRevision: 1,
+      payloadFinished: true,
+      resultStamp: "done",
+    };
+    render(
+      <ToolInspection
+        client={client}
+        sessionId="fixture"
+        active={{
+          ...identity,
+          anchor: document.body,
+          label: "Question",
+          iconName: "terminal",
+          toolName: "ask_user",
+          target: null,
+          status: "completed",
+          elapsedMs: null,
+          touchOpen: false,
+          focusOpen: false,
+        }}
+        shownPreview={{ ...identity, state: "ready", transcript }}
+        onFocusIn={() => {}}
+        onFocusOut={() => {}}
+      />,
+      root,
+    );
+  },
   holdAnswer: () => {
     holdAnswer = true;
   },

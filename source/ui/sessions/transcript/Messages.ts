@@ -76,6 +76,11 @@ export interface ToolCallTranscript {
   readonly inputTruncated?: boolean | undefined;
   readonly outputTruncated?: boolean | undefined;
   readonly outputMarkdown?: readonly TranscriptMarkdown[] | null | undefined;
+  readonly askUserMarkdown?: {
+    readonly question: readonly TranscriptMarkdown[] | null;
+    readonly context: readonly TranscriptMarkdown[] | null;
+    readonly choices: readonly (readonly TranscriptMarkdown[] | null)[];
+  } | null;
   readonly projectionFinal: boolean;
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;

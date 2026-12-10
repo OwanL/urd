@@ -1,5 +1,7 @@
 import { Fragment, type RefObject } from "preact";
 import type { TranscriptMarkdown } from "../../../sessions/transcript/TranscriptProtocol.ts";
+import type { ToolCallTranscript } from "../../../sessions/transcript/Messages.ts";
+import { QuestionMarkdown } from "../../ask-user/QuestionMarkdown.tsx";
 import { MarkdownContent } from "../TranscriptMarkdown.tsx";
 import type { ToolInspectionPresentation } from "./ToolInspectionPresentation.ts";
 
@@ -8,6 +10,7 @@ interface Props {
   outputRow: RefObject<HTMLDivElement | null>;
   outputRoot: RefObject<HTMLElement | null>;
   outputMarkdown?: readonly TranscriptMarkdown[] | null;
+  askUserMarkdown?: ToolCallTranscript["askUserMarkdown"];
   raw: boolean;
 }
 
@@ -16,6 +19,7 @@ export function ToolInspectionArtifacts({
   outputRow,
   outputRoot,
   outputMarkdown,
+  askUserMarkdown,
   raw,
 }: Props) {
   const exactEditCounts =
@@ -178,8 +182,14 @@ export function ToolInspectionArtifacts({
       )}
       {p.kind === "ask_user" && (
         <>
-          <div class="tool-artifact-question">{p.question}</div>
-          {p.context && <p class="tool-artifact-context">{p.context}</p>}
+          <div class="tool-artifact-question">
+            <QuestionMarkdown text={p.question} blocks={askUserMarkdown?.question} />
+          </div>
+          {p.context && (
+            <div class="tool-artifact-context">
+              <QuestionMarkdown text={p.context} blocks={askUserMarkdown?.context} />
+            </div>
+          )}
           {p.choices.length > 0 && (
             <div class="tool-artifact-choices">
               {p.choices.map((choice, i) => (
@@ -191,7 +201,7 @@ export function ToolInspectionArtifacts({
                   }
                   key={i}
                 >
-                  {choice}
+                  <QuestionMarkdown text={choice} blocks={askUserMarkdown?.choices[i]} inline />
                 </span>
               ))}
             </div>

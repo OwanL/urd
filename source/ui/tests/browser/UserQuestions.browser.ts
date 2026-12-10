@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { createServer, type ViteDevServer } from "vite";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
+import type { TranscriptMarkdown } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { afterPaint } from "./TranscriptFrames.ts";
 
 let server: ViteDevServer;
@@ -16,6 +17,32 @@ const short: UserQuestion = {
   sourceTitle: null,
   background: false,
 };
+function formatted(bold: string, code: string): TranscriptMarkdown[] {
+  const source = { start: 0, end: 100 };
+  return [
+    {
+      id: "fixture",
+      representationVersion: 9,
+      identity: { entryId: "fixture", messageId: "fixture", entryOrder: 0 },
+      order: 0,
+      kind: "markdown",
+      source,
+      contentStamp: "fixture",
+      geometry: { textUtf8Bytes: 100, lineBreaks: 0 },
+      contexts: [
+        { kind: "paragraph", sourceStart: 0 },
+        { kind: "strong", sourceStart: 0, parent: 1, textStart: 0 },
+        { kind: "inlineCode", sourceStart: 0, parent: 1, textStart: 1 },
+      ],
+      text: [
+        { context: 2, kind: "text", text: bold, source },
+        { context: 3, kind: "text", text: code, source },
+      ],
+      values: [],
+    },
+  ];
+}
+
 const long: UserQuestion = {
   ...short,
   id: "long",
@@ -99,6 +126,115 @@ async function sample(page: Page, action: () => Promise<void>, duration = 650) {
         .samples,
   );
 }
+
+void test("renders Markdown in the pending question", async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await openFixture(page);
+  await show(page, [
+    { ...short, question: "Use **bold** and `code`?", questionMarkdown: formatted("bold", "code") },
+  ]);
+  const question = page.locator(".user-question-text");
+  await question.waitFor();
+  assert.deepEqual(
+    await question.evaluate((element) => ({
+      bold: element.querySelector("strong")?.textContent,
+      code: element.querySelector("code")?.textContent,
+    })),
+    { bold: "bold", code: "code" },
+  );
+});
+
+void test("renders Markdown in the pending question context", async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await openFixture(page);
+  await show(page, [
+    {
+      ...short,
+      context: "Review **details** and `config`.",
+      contextMarkdown: formatted("details", "config"),
+    },
+  ]);
+  const context = page.locator(".user-question-context");
+  await context.waitFor();
+  assert.deepEqual(
+    await context.evaluate((element) => ({
+      bold: element.querySelector("strong")?.textContent,
+      code: element.querySelector("code")?.textContent,
+    })),
+    { bold: "details", code: "config" },
+  );
+});
+
+void test("answered question inspection renders Markdown while raw input remains verbatim", async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await openFixture(page);
+  const input = JSON.stringify({
+    question: "**bold** `code`",
+    context: "**details** `config`",
+    choices: ["**yes** `now`"],
+  });
+  await page.evaluate(
+    ({ input, question, context, choice }) => {
+      (
+        window as unknown as { showQuestionInspection: (transcript: unknown) => void }
+      ).showQuestionInspection({
+        input,
+        output: "**yes** `now`",
+        truncated: false,
+        projectionFinal: true,
+        inputTokens: null,
+        outputTokens: null,
+        askUserMarkdown: { question, context, choices: [choice] },
+      });
+    },
+    {
+      input,
+      question: formatted("bold", "code"),
+      context: formatted("details", "config"),
+      choice: formatted("yes", "now"),
+    },
+  );
+  assert.equal(await page.locator(".tool-artifact-question strong").textContent(), "bold");
+  assert.equal(await page.locator(".tool-artifact-context code").textContent(), "config");
+  assert.equal(await page.locator(".tool-artifact-choice strong").textContent(), "yes");
+  await page.getByRole("button", { name: "Raw" }).click();
+  assert.ok((await page.locator(".tool-inspection").textContent())?.includes("**bold**"));
+});
+
+void test("choice Markdown remains noninteractive and submits its original value", async (t) => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await openFixture(page);
+  const choice = "**bold** [link](https://example.com)";
+  const block = formatted("bold", "link")[0]!;
+  const linked: TranscriptMarkdown = {
+    ...block,
+    contexts: [
+      block.contexts[0]!,
+      block.contexts[1]!,
+      { kind: "link", sourceStart: 0, parent: 1, textStart: 1 },
+    ],
+    values: [
+      { context: 3, kind: "destination", text: "https://example.com", source: block.source },
+    ],
+  };
+  await show(page, [{ ...short, answers: [choice], answersMarkdown: [[linked]] }]);
+  const button = page.getByRole("button", { name: /bold.*link/ });
+  await button.waitFor();
+  assert.equal(await button.locator("strong").textContent(), "bold");
+  assert.equal(await button.locator("a, button, [tabindex]").count(), 0);
+  await button.click();
+  await page.waitForFunction(
+    () => (window as unknown as { lastAnswer?: string }).lastAnswer !== undefined,
+  );
+  assert.equal(
+    await page.evaluate(() => (window as unknown as { lastAnswer: string }).lastAnswer),
+    choice,
+  );
+});
 
 void test("answering the last question returns focus to the composer without stealing later focus", async (t) => {
   const page = await browser.newPage();

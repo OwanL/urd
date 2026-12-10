@@ -364,6 +364,8 @@ or moving the tab. It stays until the last pending question is answered or withd
 `?` shows the last known state while updates are paused. The question panel shows one question
 below the transcript and above the composer. Use its arrows to switch between pending questions. Suggested
 answers submit on click; custom answers are always available without touching the composer draft.
+Question and context use the shared Markdown renderer, including in answered tool inspection.
+Choice labels show inline formatting without interactive links; selecting a choice returns its original text.
 Only the primary agent can ask the user. Reload and reconnect read pending questions from the
 running server; they do not resubmit an answer.
 

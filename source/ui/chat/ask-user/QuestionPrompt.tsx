@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../controls/Icon.tsx";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
+import { QuestionMarkdown } from "./QuestionMarkdown.tsx";
 
 interface QuestionPromptProps {
   question: UserQuestion;
@@ -42,7 +43,9 @@ export function QuestionPrompt({
       <div class="user-question-line">
         <div class="user-question-heading">
           <div class="user-question-title">
-            <span class="user-question-text">{question.question}</span>
+            <div class="user-question-text">
+              <QuestionMarkdown text={question.question} blocks={question.questionMarkdown} />
+            </div>
             {question.sourceTitle && (
               <span class="user-question-source">
                 <Icon name="subagents" />
@@ -50,18 +53,22 @@ export function QuestionPrompt({
               </span>
             )}
           </div>
-          {context && <div class="user-question-context">{context}</div>}
+          {context && (
+            <div class="user-question-context">
+              <QuestionMarkdown text={context} blocks={question.contextMarkdown} />
+            </div>
+          )}
         </div>
         {hasChoices && (
           <div class="user-question-options">
-            {question.answers.map((option) => (
+            {question.answers.map((option, index) => (
               <button
                 key={option}
                 type="button"
                 disabled={disabled}
                 onClick={() => onAnswer(option)}
               >
-                {option}
+                <QuestionMarkdown text={option} blocks={question.answersMarkdown?.[index]} inline />
               </button>
             ))}
             <button

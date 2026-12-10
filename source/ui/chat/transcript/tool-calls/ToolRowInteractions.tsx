@@ -9,8 +9,11 @@ import { isToolAnchorVisible, useToolAnchorVisibility } from "./useToolAnchorVis
 import "./tool-row-interactions.css";
 
 interface ToolRowInteractionContext {
-  readonly openInspection: (anchor: HTMLElement, activation: "focus" | "touch" | "click") => void;
-  readonly scheduleInspection: (anchor: HTMLElement) => void;
+  readonly openInspection: (
+    anchor: HTMLElement,
+    activation: "hover" | "focus" | "touch" | "click",
+    point?: { readonly x: number; readonly y: number },
+  ) => void;
   readonly registerInspection: (anchor: HTMLElement, source: InspectionSource) => () => void;
   readonly leaveSource: (anchor: HTMLElement) => void;
   readonly blurSource: (anchor: HTMLElement, relatedTarget: EventTarget | null) => void;
@@ -52,11 +55,11 @@ export function ToolRowInteractionsProvider({
   const inspectionSyncQueued = useRef(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const nextId = useRef(0);
-  const hoverTimer = useRef<number | undefined>(undefined);
   const closeTimer = useRef<number | undefined>(undefined);
   const popoverHoveredRef = useRef(false);
   const popoverFocusedRef = useRef(false);
   const pointer = useRef<{ x: number; y: number } | null>(null);
+  const suppressHoverAt = useRef<{ x: number; y: number } | null>(null);
   const dismissedHover = useRef<HTMLElement | null>(null);
   const popoverAnchor = useRef<HTMLElement | null>(null);
   popoverAnchor.current = active?.anchor ?? null;
@@ -68,18 +71,30 @@ export function ToolRowInteractionsProvider({
     function trackPointer(event: PointerEvent) {
       if (event.pointerType === "touch") return;
       if (event.type === "pointerout") {
-        if (!event.relatedTarget) pointer.current = null;
-      } else if (pointer.current) {
-        pointer.current.x = event.clientX;
-        pointer.current.y = event.clientY;
+        if (!event.relatedTarget) {
+          pointer.current = null;
+          suppressHoverAt.current = null;
+        }
       } else {
-        pointer.current = { x: event.clientX, y: event.clientY };
+        if (
+          suppressHoverAt.current &&
+          (suppressHoverAt.current.x !== event.clientX ||
+            suppressHoverAt.current.y !== event.clientY)
+        )
+          suppressHoverAt.current = null;
+        if (pointer.current) {
+          pointer.current.x = event.clientX;
+          pointer.current.y = event.clientY;
+        } else {
+          pointer.current = { x: event.clientX, y: event.clientY };
+        }
       }
     }
     document.addEventListener("pointermove", trackPointer, true);
     document.addEventListener("pointerout", trackPointer, true);
     return () => {
       pointer.current = null;
+      suppressHoverAt.current = null;
       document.removeEventListener("pointermove", trackPointer, true);
       document.removeEventListener("pointerout", trackPointer, true);
     };
@@ -94,14 +109,13 @@ export function ToolRowInteractionsProvider({
   }, []);
 
   const clearTimers = useCallback(() => {
-    clearTimeout(hoverTimer.current);
     clearTimeout(closeTimer.current);
-    hoverTimer.current = undefined;
     closeTimer.current = undefined;
   }, []);
 
   const dismiss = useCallback(() => {
     clearTimers();
+    if (activeRef.current && pointer.current) suppressHoverAt.current = { ...pointer.current };
     popoverHoveredRef.current = false;
     popoverFocusedRef.current = false;
     activeRef.current = null;
@@ -182,7 +196,11 @@ export function ToolRowInteractionsProvider({
   );
 
   const openInspection = useCallback(
-    (anchor: HTMLElement, activation: "hover" | "focus" | "touch" | "click") => {
+    (
+      anchor: HTMLElement,
+      activation: "hover" | "focus" | "touch" | "click",
+      point?: { readonly x: number; readonly y: number },
+    ) => {
       const view = scope.current;
       const source = sources.current.get(anchor);
       if (
@@ -193,14 +211,22 @@ export function ToolRowInteractionsProvider({
       )
         return;
       const current = activeRef.current;
-      if (
-        activation === "hover" &&
-        (dismissedHover.current === anchor ||
+      if (activation === "hover") {
+        if (
+          suppressHoverAt.current &&
+          point &&
+          (suppressHoverAt.current.x !== point.x || suppressHoverAt.current.y !== point.y)
+        )
+          suppressHoverAt.current = null;
+        if (
+          dismissedHover.current === anchor ||
+          suppressHoverAt.current !== null ||
           current?.touchOpen ||
           popoverHoveredRef.current ||
-          popoverFocusedRef.current)
-      )
-        return;
+          popoverFocusedRef.current
+        )
+          return;
+      }
       clearTimers();
       const focusOpen = activation === "focus";
       const touchOpen = activation === "touch" || activation === "click";
@@ -230,21 +256,6 @@ export function ToolRowInteractionsProvider({
     [clearTimers, dismiss],
   );
 
-  const scheduleInspection = useCallback(
-    (anchor: HTMLElement) => {
-      if (dismissedHover.current === anchor || activeRef.current?.touchOpen) return;
-      clearTimers();
-      if (activeRef.current?.anchor === anchor) return;
-      // Keep the current card while the pointer crosses a neighboring row in
-      // the gap. Entering the card cancels the neighboring row's hover intent.
-      hoverTimer.current = window.setTimeout(() => {
-        hoverTimer.current = undefined;
-        if (isHovered(anchor)) openInspection(anchor, "hover");
-      }, 300);
-    },
-    [clearTimers, isHovered, openInspection],
-  );
-
   const scheduleClose = useCallback(() => {
     clearTimeout(closeTimer.current);
     const id = activeRef.current?.id;
@@ -267,8 +278,6 @@ export function ToolRowInteractionsProvider({
   const leaveSource = useCallback(
     (anchor: HTMLElement) => {
       if (dismissedHover.current === anchor) dismissedHover.current = null;
-      clearTimeout(hoverTimer.current);
-      hoverTimer.current = undefined;
       scheduleClose();
     },
     [scheduleClose],
@@ -288,13 +297,12 @@ export function ToolRowInteractionsProvider({
   const interactions = useMemo(
     () => ({
       openInspection,
-      scheduleInspection,
       registerInspection,
       leaveSource,
       blurSource,
       openAnchor,
     }),
-    [blurSource, leaveSource, openAnchor, openInspection, registerInspection, scheduleInspection],
+    [blurSource, leaveSource, openAnchor, openInspection, registerInspection],
   );
 
   useLayoutEffect(() => {

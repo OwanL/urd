@@ -104,6 +104,13 @@ void test(
 
     await openChild().hover();
     const inspection = page.getByRole("dialog", { name: "Tool call details" });
+    await page.waitForTimeout(100);
+    assert.equal(
+      await inspection.count(),
+      0,
+      "hovering the subagent title does not open inspection",
+    );
+    await row.getByRole("button", { name: "Inspect subagent call" }).hover();
     await inspection.getByText(secondLine, { exact: false }).waitFor({ state: "visible" });
     const raw = inspection.getByRole("button", { name: "Raw", exact: true });
     if ((await raw.getAttribute("aria-expanded")) === "false") await raw.click();

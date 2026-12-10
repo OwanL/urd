@@ -252,7 +252,10 @@ export function SubagentRow({
               aria-expanded={open}
               onPointerEnter={(event) => {
                 if (event.pointerType !== "touch")
-                  interactions.scheduleInspection(event.currentTarget);
+                  interactions.openInspection(event.currentTarget, "hover", {
+                    x: event.clientX,
+                    y: event.clientY,
+                  });
               }}
               onPointerLeave={(event) => {
                 if (event.pointerType !== "touch") interactions.leaveSource(event.currentTarget);

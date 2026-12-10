@@ -252,7 +252,9 @@ void test(
     });
     host.model.enqueue({ text: "Tool finished.", delayMs: 600, chunkSize: 1 });
     await host.run(session, "Run the terminal fixture.");
-    const inspect = page.locator('.tool-row[aria-label^="Inspect Terminal"]');
+    const inspect = page.locator(
+      '.transcript-surface:not([inert]) .tool-row-icon[aria-label^="Inspect Terminal"]',
+    );
     await inspect.hover();
     const card = page.getByRole("dialog", { name: "Tool call details" });
     await card.getByText("Running…").waitFor();

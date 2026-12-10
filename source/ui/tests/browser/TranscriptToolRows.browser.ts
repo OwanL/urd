@@ -3,7 +3,7 @@ import test from "node:test";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
-void test("transcript tool rows retain drafts and support whole-row inspection", async (t) => {
+void test("transcript tool rows retain drafts and support icon inspection", async (t) => {
   const server = await createServer({
     configFile: false,
     optimizeDeps: { noDiscovery: true },
@@ -226,17 +226,35 @@ void test("transcript tool rows retain drafts and support whole-row inspection",
   const firstIcon = firstRow.locator("button.tool-row-icon");
   const secondIcon = secondRow.locator("button.tool-row-icon");
   await secondRow.locator(".tool-row-content").hover();
-  await page.waitForTimeout(350);
+  await page.waitForTimeout(100);
   assert.equal(await inspection.count(), 0, "hovering row content does not open inspection");
+  await secondRow.locator(".tool-row-content").click();
+  assert.equal(await inspection.count(), 0, "clicking row content does not open inspection");
   await secondIcon.hover();
-  await inspection.waitFor();
-  await firstIcon.hover();
-  await inspection.hover();
-  await page.waitForTimeout(300);
   assert.equal(
     await secondRow.getAttribute("data-inspection-open"),
     "true",
-    "crossing a neighboring icon must not hijack the card",
+    "hovering a tool icon opens inspection immediately",
+  );
+  await secondIcon.click();
+  await firstIcon.hover();
+  await page.waitForTimeout(100);
+  assert.equal(
+    await secondRow.getAttribute("data-inspection-open"),
+    "true",
+    "hovering another icon does not hijack a clicked inspection",
   );
   assert.equal(await firstRow.getAttribute("data-inspection-open"), null);
+  await secondIcon.click();
+  await inspection.waitFor({ state: "detached" });
+  await secondRow.locator(".tool-row-content").hover();
+  await secondIcon.hover();
+  assert.equal(await secondRow.getAttribute("data-inspection-open"), "true");
+  await firstIcon.hover();
+  assert.equal(
+    await firstRow.getAttribute("data-inspection-open"),
+    "true",
+    "hovering another tool icon switches inspection immediately",
+  );
+  assert.equal(await secondRow.getAttribute("data-inspection-open"), null);
 });

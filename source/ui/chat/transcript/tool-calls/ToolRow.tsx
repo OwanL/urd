@@ -246,7 +246,11 @@ export function ToolRow({
           aria-expanded={open}
           data-tool-icon={iconName}
           onPointerEnter={(event) => {
-            if (event.pointerType !== "touch") interactions.scheduleInspection(event.currentTarget);
+            if (event.pointerType !== "touch")
+              interactions.openInspection(event.currentTarget, "hover", {
+                x: event.clientX,
+                y: event.clientY,
+              });
           }}
           onPointerLeave={(event) => {
             if (event.pointerType !== "touch") interactions.leaveSource(event.currentTarget);

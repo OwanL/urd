@@ -17,7 +17,6 @@ import {
   toolRowStatus,
   type ToolRowStatus,
 } from "./ToolRowPresentation.ts";
-import { ToolDraftPreview } from "./ToolDraftRow.tsx";
 import { subscribeToToolRowClock } from "./ToolRowClock.ts";
 import "./tool-row.css";
 
@@ -152,7 +151,11 @@ export function ToolRow({
       ? { ...label, title: bridged.title, detail: bridged.detail }
       : label;
   const bashPreview =
-    bashDraft && !toolClosed ? presentToolDraft({ ...bashDraft, state: "drafting" }).preview : null;
+    draftRow && isBash
+      ? draftRow.presentation.preview
+      : bashDraft && !toolClosed
+        ? presentToolDraft({ ...bashDraft, state: "drafting" }).preview
+        : null;
   const codeBashPreview = bashPreview?.style === "code" ? bashPreview : null;
   const showingBashPreview = Boolean(codeBashPreview && !label?.title);
   const bashIdentity = isBash
@@ -326,11 +329,28 @@ export function ToolRow({
         </span>
       )}
       <div class="tool-row-content">
-        {title && (
+        {isBash && (shownBashPreview || title) ? (
+          <span class="tool-row-bash-text">
+            {shownBashPreview && shownBashPreview.style === "code" && (
+              <span
+                class={`${titleClass} tool-row-bash-preview`}
+                data-streaming-field="preview"
+                aria-hidden={Boolean(outgoingBashPreview) || undefined}
+              >
+                {shownBashPreview.text}
+              </span>
+            )}
+            {title && (
+              <span class={titleClass} data-tool-title="" data-streaming-field="title">
+                {title}
+              </span>
+            )}
+          </span>
+        ) : title ? (
           <span class={titleClass} data-tool-title="" data-streaming-field="title">
             {title}
           </span>
-        )}
+        ) : null}
         {detail !== null && (
           <span class={`tool-row-detail${mono}`} title={detail} data-streaming-field="detail">
             {detail}
@@ -360,13 +380,6 @@ export function ToolRow({
             </span>
           )}
         </span>
-      )}
-      {shownBashPreview && (
-        <ToolDraftPreview
-          preview={shownBashPreview}
-          className="tool-row-bash-preview"
-          hidden={Boolean(outgoingBashPreview)}
-        />
       )}
     </div>
   );

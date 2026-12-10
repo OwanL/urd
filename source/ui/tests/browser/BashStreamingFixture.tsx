@@ -12,7 +12,9 @@ import "../../base.css";
 
 const client = new SessionClient(new URL(location.origin));
 const target = { kind: "tail" } as const;
-const command = "printf abcdefghijklmnopqrstuvwxyz";
+const command = new URLSearchParams(location.search).has("long")
+  ? `printf '${"abcdefghijklmnopqrstuvwxyz".repeat(10)}'\nprintf 'second line'`
+  : "printf abcdefghijklmnopqrstuvwxyz";
 const firstChunk = '{"command":"printf abcdefgh';
 const fullArguments = JSON.stringify({ command });
 type Stage =
@@ -231,7 +233,16 @@ function Fixture() {
       <button onClick={() => go("closed-labeled")}>Close with label</button>
       <button onClick={() => go("wrong-request")}>Mismatched request</button>
       <button onClick={() => go("wrong-execution")}>Mismatched execution</button>
-      <div style={{ display: "grid", height: "400px", width: "720px" }}>
+      <div
+        data-fixture-stage={mode}
+        data-fixture-applied-draft={applied?.drafts[0]?.state ?? "none"}
+        data-fixture-applied-label={String(
+          Boolean(
+            applied?.window.rows.find((item) => item.entry.entry.entryId === "entry")?.toolLabel,
+          ),
+        )}
+        style={{ display: "grid", height: "400px", width: "720px" }}
+      >
         <TranscriptViewport
           active
           client={client}

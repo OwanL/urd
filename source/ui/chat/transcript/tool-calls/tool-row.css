@@ -345,13 +345,21 @@
   padding-bottom: 2px;
 }
 
-.tool-row[data-bash-preview="true"] {
-  flex-wrap: wrap;
-  height: auto;
+.tool-row-bash-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.tool-row-bash-text > .tool-row-title {
+  grid-area: 1 / 1;
+  min-width: 0;
 }
 
 .tool-row-bash-preview {
-  flex: 0 0 calc(100% - 26px);
+  --streaming-text-color: var(--text-primary);
 }
 
 :where(:root:not([data-reduced-motion]))
@@ -362,7 +370,7 @@
 
 :where(:root:not([data-reduced-motion]))
   .tool-row[data-bash-preview-fading="true"]
-  .tool-row-title {
+  .tool-row-title:not(.tool-row-bash-preview) {
   animation: bash-label-in 160ms ease-out;
 }
 

@@ -39,7 +39,7 @@ export const TranscriptTail = memo(function TranscriptTail({
             key={draft.entryId}
             draftEntryId={draft.entryId}
             preview={
-              draft.name !== "subagent" && (draft.state === "drafting" || draft.name === "bash")
+              draft.name !== "subagent" && draft.name !== "bash" && draft.state === "drafting"
                 ? presentation.preview
                 : null
             }

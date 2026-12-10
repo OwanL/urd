@@ -24,6 +24,138 @@ void test("Bash streaming keeps the actual preview through drafting and promotio
   t.after(() => browser.close());
   const url = `${server.resolvedUrls!.local[0]}tests/browser/bash-streaming.html`;
 
+  for (const length of ["short", "long"] as const) {
+    await t.test(
+      `${length} command stays on the icon line through the label crossfade`,
+      async () => {
+        const page = await browser.newPage({ reducedMotion: "no-preference" });
+        try {
+          await page.addInitScript(() => {
+            const original = window.setTimeout.bind(window);
+            window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) =>
+              original(handler, delay === 160 ? 1200 : delay, ...args)) as typeof window.setTimeout;
+          });
+          await page.goto(`${url}${length === "long" ? "?long" : ""}`);
+          await page.addStyleTag({
+            content:
+              '[data-bash-preview-fading="true"] .tool-row-bash-preview, [data-bash-preview-fading="true"] .tool-row-title { animation-duration: 1s !important; }',
+          });
+          const fixture = page.locator("[data-fixture-stage]");
+          const row = page.locator(
+            '[data-transcript-row="entry"] [data-tool-call-id="call"], [data-streaming-draft="entry"] [data-tool-row-kind="draft"]',
+          );
+          const assertInline = async (stage: string) => {
+            const geometry = await row.evaluate((element) => {
+              const icon = element.querySelector("[data-tool-icon]")!.getBoundingClientRect();
+              const preview = element
+                .querySelector(".tool-row-bash-preview")!
+                .getBoundingClientRect();
+              const bounds = element.getBoundingClientRect();
+              return {
+                icon: { x: icon.x, y: icon.y, height: icon.height, right: icon.right },
+                preview: {
+                  x: preview.x,
+                  y: preview.y,
+                  height: preview.height,
+                  right: preview.right,
+                },
+                row: { height: bounds.height, right: bounds.right },
+              };
+            });
+            assert.ok(
+              geometry.preview.x >= geometry.icon.right,
+              `${stage}: preview follows icon: ${JSON.stringify(geometry)}`,
+            );
+            assert.ok(
+              Math.abs(
+                geometry.preview.y +
+                  geometry.preview.height / 2 -
+                  (geometry.icon.y + geometry.icon.height / 2),
+              ) <= 2,
+              `${stage}: preview and icon share a line: ${JSON.stringify(geometry)}`,
+            );
+            assert.ok(
+              geometry.preview.height <= 24 && geometry.row.height <= 32,
+              `${stage}: command remains single-line: ${JSON.stringify(geometry)}`,
+            );
+            assert.ok(
+              geometry.preview.right <= geometry.row.right + 1,
+              `${stage}: preview is contained: ${JSON.stringify(geometry)}`,
+            );
+          };
+          await preview(page, "printf abcdefgh");
+          await assertInline("first chunk");
+          await page.getByRole("button", { name: "Chunk 2" }).click();
+          await fixture.locator('[data-streaming-field="preview"]').waitFor();
+          await page.waitForFunction((long) => {
+            const text = document.querySelector('[data-streaming-field="preview"]')?.textContent;
+            return long
+              ? text?.includes("second line")
+              : text === "printf abcdefghijklmnopqrstuvwxyz";
+          }, length === "long");
+          await assertInline("full command");
+          await page.getByRole("button", { name: "Finish arguments" }).click();
+          await fixture.waitFor();
+          await page.waitForFunction(() =>
+            document.querySelector(
+              '[data-fixture-stage="drafted"][data-fixture-applied-draft="drafted"]',
+            ),
+          );
+          await assertInline("drafted");
+          await page.getByRole("button", { name: "Promote without label" }).click();
+          await page.waitForFunction(() =>
+            document.querySelector(
+              '[data-fixture-stage="unlabeled"][data-fixture-applied-draft="promoted"] [data-tool-row-kind="call"]',
+            ),
+          );
+          await assertInline("promoted without label");
+          await page.getByRole("button", { name: "Supply final label" }).click();
+          await page.waitForFunction(() =>
+            document.querySelector(
+              '[data-fixture-stage="labeled"][data-fixture-applied-label="true"] [data-bash-preview-fading="true"]',
+            ),
+          );
+          await assertInline("crossfade");
+          const overlap = await row.evaluate((element) => {
+            const preview = element
+              .querySelector(".tool-row-bash-preview")!
+              .getBoundingClientRect();
+            const title = element.querySelector("[data-tool-title]")!.getBoundingClientRect();
+            return {
+              x: Math.min(preview.right, title.right) - Math.max(preview.left, title.left),
+              y: Math.min(preview.bottom, title.bottom) - Math.max(preview.top, title.top),
+            };
+          });
+          assert.ok(
+            overlap.x > 0 && overlap.y > 0,
+            `preview and title overlap during crossfade: ${JSON.stringify(overlap)}`,
+          );
+          await page.waitForFunction(
+            () =>
+              !document.querySelector(
+                '[data-transcript-row="entry"] [data-streaming-field="preview"]',
+              ),
+          );
+          const finalGeometry = await row.evaluate((element) => {
+            const icon = element.querySelector("[data-tool-icon]")!.getBoundingClientRect();
+            const title = element.querySelector("[data-tool-title]")!.getBoundingClientRect();
+            return {
+              iconY: icon.y + icon.height / 2,
+              titleY: title.y + title.height / 2,
+              height: element.getBoundingClientRect().height,
+            };
+          });
+          assert.ok(
+            Math.abs(finalGeometry.iconY - finalGeometry.titleY) <= 2 && finalGeometry.height <= 32,
+            `final title stays inline: ${JSON.stringify(finalGeometry)}`,
+          );
+        } finally {
+          await page.close();
+        }
+      },
+    );
+  }
+
   for (const scenario of ["no-preference", "reduce", "promotion-gap"] as const) {
     await t.test(scenario, async () => {
       const page = await browser.newPage({

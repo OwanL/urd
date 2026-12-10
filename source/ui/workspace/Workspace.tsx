@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { BuildBanner } from "../builds/BuildBanner.tsx";
-import { BuildsClient } from "../builds/BuildsClient.ts";
-import { useBuilds } from "../builds/useBuilds.ts";
+import { BuildBanner } from "../build-management/BuildBanner.tsx";
+import { BuildsClient } from "../build-management/BuildsClient.ts";
+import { useBuilds } from "../build-management/useBuilds.ts";
 import { IconButton } from "../controls/IconButton.tsx";
 import { Settings } from "../settings/Settings.tsx";
 import type { ProviderClient } from "../providers/ProviderClient.ts";

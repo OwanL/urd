@@ -1,8 +1,8 @@
 import type { TargetedKeyboardEvent } from "preact";
 import type { RefObject } from "preact";
 import { useId, useRef, useState } from "preact/hooks";
-import { BuildsSettings } from "../builds/BuildsSettings.tsx";
-import type { BuildsState } from "../builds/useBuilds.ts";
+import { BuildsSettings } from "../build-management/BuildsSettings.tsx";
+import type { BuildsState } from "../build-management/useBuilds.ts";
 import { McpSettings } from "../mcp/McpSettings.tsx";
 import { useMcpSettings } from "../mcp/useMcpSettings.ts";
 import { IconButton } from "../controls/IconButton.tsx";

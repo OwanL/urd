@@ -4,8 +4,12 @@ import { fileURLToPath } from "node:url";
 import { h, render, type ComponentChild } from "preact";
 import { act } from "preact/test-utils";
 import { createServer } from "vite";
-import { BuildsClient, type BuildEntry, type BuildsStatus } from "../../builds/BuildsClient.ts";
-import type { BuildsState } from "../../builds/useBuilds.ts";
+import {
+  BuildsClient,
+  type BuildEntry,
+  type BuildsStatus,
+} from "../../build-management/BuildsClient.ts";
+import type { BuildsState } from "../../build-management/useBuilds.ts";
 import { RequestError } from "../../http/RequestError.ts";
 import { startHttpServer } from "../support/HttpTestServer.ts";
 
@@ -380,14 +384,14 @@ async function loadBuildUi(t: TestContext) {
   });
   t.after(() => vite.close());
   const [settings, banner, hook] = await Promise.all([
-    vite.ssrLoadModule("/builds/BuildsSettings.tsx") as Promise<{
-      BuildsSettings: typeof import("../../builds/BuildsSettings.tsx").BuildsSettings;
+    vite.ssrLoadModule("/build-management/BuildsSettings.tsx") as Promise<{
+      BuildsSettings: typeof import("../../build-management/BuildsSettings.tsx").BuildsSettings;
     }>,
-    vite.ssrLoadModule("/builds/BuildBanner.tsx") as Promise<{
-      BuildBanner: typeof import("../../builds/BuildBanner.tsx").BuildBanner;
+    vite.ssrLoadModule("/build-management/BuildBanner.tsx") as Promise<{
+      BuildBanner: typeof import("../../build-management/BuildBanner.tsx").BuildBanner;
     }>,
-    vite.ssrLoadModule("/builds/useBuilds.ts") as Promise<{
-      useBuilds: typeof import("../../builds/useBuilds.ts").useBuilds;
+    vite.ssrLoadModule("/build-management/useBuilds.ts") as Promise<{
+      useBuilds: typeof import("../../build-management/useBuilds.ts").useBuilds;
     }>,
   ]);
   return { ...settings, ...banner, ...hook };

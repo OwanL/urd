@@ -16,7 +16,8 @@ stronger system-color treatment in forced-colors mode. Hover, selection and stat
 keep their own roles; the composer retains its outer focus border rather than an inner ring.
 
 For a new profile, a setup dialog opens over the inert workspace. The workspace does not open
-chats or enable the local composer until setup completes. Setup opens directly on the folder browser.
+chats or enable the local composer until setup completes. Setup shows the current step out of five
+with a segmented progress bar, and opens directly on the folder browser.
 Selecting a folder saves it as the default working directory for new chats and advances setup after
 rechecking the requirements. Browsing alone does not save a choice. Saving starts indexing
 instructions and skills in the background while the user connects a provider and assigns models.

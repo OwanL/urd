@@ -24,9 +24,9 @@ after(async () => {
   await server?.close();
 });
 
-async function openSetup(failure?: "save" | "check") {
+async function openSetup(failure?: "save" | "check" | "initial", configured = false) {
   const page = await browser.newPage({ viewport: { width: 720, height: 700 } });
-  let directory: string | null = null;
+  let directory: string | null = configured ? "/work" : null;
   let setupReads = 0;
   const writes: unknown[] = [];
   const reads: (string | null)[] = [];
@@ -34,6 +34,7 @@ async function openSetup(failure?: "save" | "check") {
     workingDirectory: directory,
     modelChoices: { small: [], medium: [], large: [] },
     protectedResources: { instructions: [], skills: [] },
+    sourceIgnores: { instructions: [], skills: [], filenames: [] },
     subagentProviderConnectionIds: {},
     modelFavorites: [],
     hiddenModels: [],
@@ -48,15 +49,18 @@ async function openSetup(failure?: "save" | "check") {
     let status = 200;
     if (path === "/api/setup") {
       setupReads++;
-      if (failure === "check" && setupReads === 2) {
+      if (
+        (failure === "check" && setupReads === 2) ||
+        (failure === "initial" && setupReads === 1)
+      ) {
         status = 500;
         body = { error: "Setup check failed" };
       } else {
         body = {
           required: true,
           workingDirectoryConfigured: directory !== null,
-          providerConfigured: false,
-          bucketsConfigured: false,
+          providerConfigured: configured,
+          bucketsConfigured: configured,
         };
       }
     } else if (path === "/api/preferences/working-directory") {
@@ -69,6 +73,15 @@ async function openSetup(failure?: "save" | "check") {
         directory = write.workingDirectory;
         body = preferences();
       }
+    } else if (path === "/api/preferences/source-preview") {
+      body = {
+        paths: [],
+        filenames: [],
+        workingDirectory: "/work",
+        eligibleCount: 0,
+        estimatedTokens: 0,
+        partial: false,
+      };
     } else if (path === "/api/preferences") {
       body = preferences();
     } else if (path === "/api/files/directories") {
@@ -97,6 +110,28 @@ async function openSetup(failure?: "save" | "check") {
   return { page, writes, reads, setupReads: () => setupReads };
 }
 
+async function assertProgress(page: Page, current: number) {
+  const progress = page.getByRole("progressbar", { name: "Setup progress" });
+  await progress.waitFor();
+  assert.equal(await progress.getAttribute("aria-valuemin"), "1");
+  assert.equal(await progress.getAttribute("aria-valuemax"), "5");
+  assert.equal(await progress.getAttribute("aria-valuenow"), String(current));
+  assert.equal(await progress.getAttribute("aria-valuetext"), `Step ${current} of 5`);
+  const segments = progress.locator(":scope > span");
+  assert.equal(await segments.count(), 5);
+  assert.equal(
+    await page.locator(".setup-header").getByText(`Step ${current} of 5`).isVisible(),
+    true,
+  );
+  for (let index = 0; index < 5; index++) {
+    assert.equal(await segments.nth(index).getAttribute("aria-hidden"), "true");
+    assert.equal(
+      (await segments.nth(index).getAttribute("class")) ?? "",
+      index + 1 === current ? "current" : index + 1 < current ? "previous" : "",
+    );
+  }
+}
+
 async function directoryDialog(page: Page) {
   const dialog = page.getByRole("dialog", { name: "Default working directory" });
   await dialog.getByRole("treeitem", { name: "project", exact: true }).waitFor();
@@ -111,6 +146,7 @@ void test("setup selects a folder inline, browsing without saving before advanci
   const { page, reads, writes, setupReads } = await openSetup();
   t.after(() => page.close());
   const dialog = await directoryDialog(page);
+  await assertProgress(page, 1);
   const path = dialog.getByRole("textbox", { name: "Folder path" });
   const work = dialog.getByRole("treeitem", { name: "work", exact: true });
   const project = dialog.getByRole("treeitem", { name: "project", exact: true });
@@ -134,6 +170,7 @@ void test("setup selects a folder inline, browsing without saving before advanci
   assert.deepEqual(writes, []);
   await dialog.getByRole("button", { name: "Select folder" }).click();
   await page.getByRole("dialog", { name: "Set up a provider" }).waitFor();
+  await assertProgress(page, 2);
   assert.deepEqual(writes, [{ workingDirectory: "/work/project" }]);
   assert.equal(setupReads(), 2);
   assert.equal(await page.locator("dialog[open]").count(), 1);
@@ -147,6 +184,7 @@ void test("setup preserves the listing and selection after a failed save and ret
   await project.locator(".file-tree-name").click();
   await dialog.getByRole("button", { name: "Select folder" }).click();
   await dialog.getByRole("alert").waitFor();
+  await assertProgress(page, 1);
   assert.equal(await project.getAttribute("aria-selected"), "true");
   assert.equal(setupReads(), 1);
   assert.deepEqual(writes, [{ workingDirectory: "/work/project" }]);
@@ -173,8 +211,34 @@ void test("setup retries its status check without resaving the confirmed folder"
     .getByRole("alert")
     .filter({ hasText: "Setup status could not be loaded." })
     .waitFor();
+  await assertProgress(page, 1);
   await select.click();
   await page.getByRole("dialog", { name: "Set up a provider" }).waitFor();
   assert.deepEqual(writes, [{ workingDirectory: "/work/project" }]);
   assert.equal(setupReads(), 3);
+});
+
+void test("setup status failure before a known step has no progress", async (t) => {
+  const { page } = await openSetup("initial");
+  t.after(() => page.close());
+  await page.getByRole("alert").waitFor();
+  assert.equal(await page.getByRole("progressbar").count(), 0);
+});
+
+void test("setup progress follows next, back and skip from an already configured profile", async (t) => {
+  const { page } = await openSetup(undefined, true);
+  t.after(() => page.close());
+  const instructions = page.getByRole("dialog", { name: "Instructions" });
+  await instructions.waitFor();
+  await assertProgress(page, 4);
+  await instructions.getByRole("button", { name: "Next" }).click();
+  const skills = page.getByRole("dialog", { name: "Skills" });
+  await skills.waitFor();
+  await assertProgress(page, 5);
+  await skills.getByRole("button", { name: "Back" }).click();
+  await instructions.waitFor();
+  await assertProgress(page, 4);
+  await instructions.getByRole("button", { name: "Skip" }).click();
+  await skills.waitFor();
+  await assertProgress(page, 5);
 });

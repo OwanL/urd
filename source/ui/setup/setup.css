@@ -40,8 +40,51 @@
 }
 
 .setup-header span {
+  flex: none;
   color: var(--text-secondary);
   font-size: 12px;
+  white-space: nowrap;
+}
+
+.setup-progress {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 0 20px 12px;
+}
+
+.setup-progress span {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 4px;
+  background: var(--border-subtle);
+  border-radius: 2px;
+}
+
+.setup-progress span.previous {
+  background: var(--text-secondary);
+}
+
+.setup-progress span.current {
+  background: var(--text-primary);
+  outline: 1px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+@media (forced-colors: active) {
+  .setup-progress span {
+    background: Canvas;
+    border: 1px solid GrayText;
+  }
+
+  .setup-progress span.previous {
+    background: GrayText;
+  }
+
+  .setup-progress span.current {
+    background: CanvasText;
+    outline-color: CanvasText;
+  }
 }
 
 .setup-content {

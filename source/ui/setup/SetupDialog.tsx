@@ -110,7 +110,7 @@ function SetupModal({
   children,
 }: {
   title: string;
-  progress?: string;
+  progress?: { current: number; total: number };
   children: ComponentChildren;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -143,8 +143,37 @@ function SetupModal({
         <h2 id={titleId} ref={heading} tabIndex={-1}>
           {title}
         </h2>
-        {progress && <span>{progress}</span>}
+        {progress && (
+          <span aria-hidden="true">
+            Step {progress.current} of {progress.total}
+          </span>
+        )}
       </header>
+      {progress && (
+        <div
+          class="setup-progress"
+          role="progressbar"
+          aria-label="Setup progress"
+          aria-valuemin={1}
+          aria-valuemax={progress.total}
+          aria-valuenow={progress.current}
+          aria-valuetext={`Step ${progress.current} of ${progress.total}`}
+        >
+          {setupSteps.map((step, index) => (
+            <span
+              key={step}
+              aria-hidden="true"
+              class={
+                index + 1 === progress.current
+                  ? "current"
+                  : index + 1 < progress.current
+                    ? "previous"
+                    : ""
+              }
+            />
+          ))}
+        </div>
+      )}
       {children}
     </dialog>
   );
@@ -246,7 +275,7 @@ function Setup({
       setBusy(false);
     }
   };
-  const progress = `${index + 1} of ${setupSteps.length}`;
+  const progress = { current: index + 1, total: setupSteps.length };
   if (step === "directory") {
     const directoryError = error ?? preferences.errorFor("workingDirectory");
     return (

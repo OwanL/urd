@@ -39,7 +39,7 @@ test('capture only the selected commit, even when the checkout changes after pre
   t.after(() => rm(dir, { recursive: true, force: true }));
   const repo = join(dir, 'fixture');
   for (const name of ['source', 'scripts', 'docs']) await mkdir(join(repo, name), { recursive: true });
-  for (const name of ['Build.cmd', 'Build.sh', 'Package.cmd', 'Package.sh', 'Start.sh',
+  for (const name of ['Build.cmd', 'Build.sh', 'Package.cmd', 'Package.sh', 'Start.sh', 'Host.sh',
     '.gitignore', '.gitattributes', '.editorconfig', 'README.md', 'LICENSE', 'AGENTS.md',
     'scripts/git-archive-revision', 'scripts/capture-source.mjs'])
     await cp(join(dirname(import.meta.dirname), name), join(repo, name));

@@ -9,6 +9,16 @@ public sealed partial class SessionManager {
   private const int MaxActivityCallIdLength = 1024;
   private const int MaxActivityDisplayLength = 160;
 
+  internal async Task<int> CountActiveSessionsAsync() {
+    int count = 0;
+    foreach (SessionBase session in await registry.SnapshotAsync()) {
+      using var held = await session.LockAsync();
+      if (session.ReadActivityExecution() is not null)
+        count++;
+    }
+    return count;
+  }
+
   // Reads only the addressed live primary execution; saved or settled work is not activity.
   public Task<ActivityNode?> ReadActivityAsync(Guid rootId, Guid executionId, CancellationToken cancellation = default) =>
       registry.WithActivityRootAsync<ActivityNode>(rootId, readOnly: true, async root => {

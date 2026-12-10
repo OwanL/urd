@@ -27,6 +27,31 @@ internal sealed class Database : IDisposable {
   internal T Read<T>(Func<SqliteTransaction, T> operation) =>
       readers.Use(connection => RunInTransaction(connection, operation, deferred: true));
 
+  internal void BackupTo(string destinationPath) => RunWithWriterLock(() => {
+    Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+    string temporaryPath = destinationPath + ".tmp." + Guid.NewGuid().ToString("N");
+    try {
+      var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+      if (!OperatingSystem.IsWindows())
+        options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+      new FileStream(temporaryPath, options).Dispose();
+      using (var destination = new SqliteConnection(new SqliteConnectionStringBuilder {
+        DataSource = temporaryPath, Mode = SqliteOpenMode.ReadWrite, Pooling = false
+      }.ToString())) {
+        destination.Open();
+        writer.BackupDatabase(destination);
+        destination.Close();
+        SqliteConnection.ClearPool(destination);
+      }
+      if (!OperatingSystem.IsWindows())
+        File.SetUnixFileMode(temporaryPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+      File.Move(temporaryPath, destinationPath, overwrite: true);
+    } finally {
+      File.Delete(temporaryPath);
+    }
+    return 0;
+  });
+
   // Use only for work that must remain ordered with writes, including associated memory or files.
   internal T RunWithWriterLock<T>(Func<T> operation) {
     lock (writerGate) {

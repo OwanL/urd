@@ -26,7 +26,7 @@
 }
 .settings-tabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(min-content, 1fr));
+  grid-template-columns: repeat(6, minmax(min-content, 1fr));
   flex: 0 0 auto;
   border-bottom: 1px solid var(--border-subtle);
 }

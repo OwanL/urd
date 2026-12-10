@@ -24,6 +24,8 @@ internal static class Program {
   public static async Task<int> Main(string[] args) {
     if (OperatingSystem.IsLinux() && LinuxShellSupervisor.TryRun(args, out int supervisorExitCode))
       return supervisorExitCode;
+    if (BuildHost.TryRun(args, out int hostExitCode))
+      return hostExitCode;
     ServerOptions options;
     try {
       options = ServerOptions.Parse(args);
@@ -34,17 +36,20 @@ internal static class Program {
     }
 
     using var stopping = new CancellationTokenSource();
+    Task hostMonitor = BuildParentMonitor.StopWhenHostExitsAsync(stopping);
     IDisposable? tray = null;
     StreamWriter? launchLog = null;
     TextWriter originalError = Console.Error;
     try {
+      if (stopping.IsCancellationRequested)
+        return 0;
       if (options.LauncherPipe is not null) {
         Directory.CreateDirectory(options.DataRoot);
         launchLog = new StreamWriter(new FileStream(Path.Combine(options.DataRoot, "server.log"),
             FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true };
         Console.SetError(launchLog);
       }
-      await RunServerAsync(options, (origin, lanHosting) => {
+      return await RunServerAsync(options, (origin, lanHosting) => {
         Console.Out.WriteLine(JsonSerializer.Serialize(new {
           @event = "urd-ready",
           origin = origin.GetLeftPart(UriPartial.Authority)
@@ -55,11 +60,12 @@ internal static class Program {
           tray = ServerTray.Show(options.DataRoot, origin, lanHosting, stopping.Cancel, sidebar, stopping.Token);
         }
       }, stopping.Token, warmInstructions: true);
-      return 0;
     } catch (Exception failure) {
       await Console.Error.WriteLineAsync(failure.ToString());
       return 1;
     } finally {
+      await stopping.CancelAsync();
+      await hostMonitor;
       tray?.Dispose();
       if (launchLog is not null) {
         Console.SetError(originalError);
@@ -68,13 +74,13 @@ internal static class Program {
     }
   }
 
-  internal static Task RunServerAsync(ServerOptions options, Action<Uri, LanHosting> onReady, CancellationToken stopping,
+  internal static Task<int> RunServerAsync(ServerOptions options, Action<Uri, LanHosting> onReady, CancellationToken stopping,
       bool warmInstructions = false) =>
       RunServerAsync(options, onReady, null, stopping, warmInstructions: warmInstructions);
 
   // Production borrows provider-managed clients. Tests may supply an owned client;
   // the run disposes it only after successful drain, never through a session.
-  internal static async Task RunServerAsync(ServerOptions options, Action<Uri, LanHosting> onReady, Func<IChatClient>? createClient,
+  internal static async Task<int> RunServerAsync(ServerOptions options, Action<Uri, LanHosting> onReady, Func<IChatClient>? createClient,
       CancellationToken stopping, Func<UrdStore, Func<Uri>, ProviderManager>? createProviders = null,
       bool warmInstructions = false, IDataProtector? mcpCredentialProtector = null) {
     ArgumentNullException.ThrowIfNull(options);
@@ -96,6 +102,7 @@ internal static class Program {
     WebApplication? app = null;
     LanHosting? lanHosting = null;
     LauncherPipe? launcherPipe = null;
+    BuildManagement? buildManagement = null;
     Uri? servedOrigin = null;
     ExceptionDispatchInfo? runFailure = null;
     try {
@@ -136,8 +143,10 @@ internal static class Program {
           (id, failure) => errorLog.Write("transcript-sync-read", new { session = id, error = failure.GetType().Name }));
       eventHub = new SessionEventHub(manager, sessionMetrics, transcriptSync);
       var lanAccess = new LanAccess();
+      buildManagement = new BuildManagement(options.DataRoot, manager.CountActiveSessionsAsync,
+          () => app?.Lifetime.StopApplication());
       app = CreateApplication([IPAddress.Loopback], options.Port, manager, providers, eventHub, preferences, store,
-          () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, lan: false, logins);
+          () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, buildManagement, lan: false, logins);
       app.MapMcpConnections(mcp);
       app.MapLanHosting(() => lanHosting, () => Volatile.Read(ref servedOrigin));
       var shutdownRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -153,7 +162,7 @@ internal static class Program {
         try {
           mcpPause = mcp.PauseAgentToolsForLan();
           lanApp = CreateApplication(available, origin.Port, manager, providers, eventHub,
-              preferences, store, () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, lan: true);
+              preferences, store, () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, buildManagement, lan: true);
           await lanApp.StartAsync(stopping);
           return new LanListener(lanApp, mcpPause);
         } catch {
@@ -219,14 +228,24 @@ internal static class Program {
       await app.DisposeAsync();
     providers?.Dispose();
     client?.Dispose();
-    store?.Dispose();
-    await directoryLock.DisposeAsync();
-    runFailure?.Throw();
+    try {
+      if (buildManagement is not null)
+        await buildManagement.DisposeAsync();
+      runFailure?.Throw();
+      return store is null || buildManagement is null ? 0 : buildManagement.FinishShutdown(store);
+    } finally {
+      try {
+        store?.Dispose();
+      } finally {
+        await directoryLock.DisposeAsync();
+      }
+    }
   }
 
   private static WebApplication CreateApplication(IReadOnlyList<IPAddress> addresses, int port, SessionManager manager,
       ProviderManager providers, SessionEventHub eventHub, PreferenceManager preferences, UrdStore store,
-      Func<Uri?> servedOrigin, LanAccess lanAccess, ServerErrorLog errorLog, bool lan, IBrowserLoginStore? logins = null) {
+      Func<Uri?> servedOrigin, LanAccess lanAccess, ServerErrorLog errorLog, BuildManagement buildManagement,
+      bool lan, IBrowserLoginStore? logins = null) {
     // No default appsettings/environment/URL providers: Kestrel configuration can otherwise add listeners.
     WebApplicationBuilder builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions {
       ApplicationName = typeof(Program).Assembly.GetName().Name,
@@ -278,6 +297,7 @@ internal static class Program {
     app.MapPreferences(preferences, manager, store);
     app.MapSetup(store);
     app.MapUsage(store, manager);
+    app.MapBuildRoutes(buildManagement);
     return app;
   }
 

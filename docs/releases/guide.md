@@ -47,6 +47,8 @@ Run `./Package.sh`, extract the tarball in a writable folder, and run `./Start.s
 
 Edit extracted `source/` and run `./Build.sh`; start `Start.sh` in the newly printed folder with an isolated profile. To share the edits run `./Package.sh` in the copy containing them. Normal launches share the per-user profile and require stopping the previous host first. Linux uses a foreground launcher, with no desktop registration.
 
+To manage trial builds from Urd, run `./Build.sh` once, then run `./Host.sh` from the same source root. The host listens on port `8765` by default and uses the normal profile unless you pass `--data-root <absolute-path>`. Stop any other server using that profile first. A switch shuts down the current server and backs up SQLite before starting the candidate. Choose **Keep** before the trial expires, or the host restores the previous database and build. Rollback does not undo changes outside the SQLite database, such as files modified by tools.
+
 A historical Apple Silicon smoke run on macOS 15 covered native packaging, headless
 startup and serving the UI, not desktop launch, signing or edit/stage. That result
 does not qualify the current candidate. Run the native smoke check on the exact new

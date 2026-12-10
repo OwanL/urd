@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { BuildBanner } from "../builds/BuildBanner.tsx";
+import { BuildsClient } from "../builds/BuildsClient.ts";
+import { useBuilds } from "../builds/useBuilds.ts";
 import { IconButton } from "../controls/IconButton.tsx";
 import { Settings } from "../settings/Settings.tsx";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
@@ -49,6 +52,7 @@ import { useSnoozedChats } from "./snooze/useSnoozedChats.ts";
 import type { SetupState } from "../setup/SetupDialog.tsx";
 import "./workspace.css";
 
+const buildsClient = new BuildsClient(new URL(window.location.href));
 const sessions = new SessionClient(new URL(window.location.href));
 const snoozeClient = new SnoozeClient(new URL(window.location.href));
 const tabsClient = new WorkspaceTabsClient(new URL(window.location.href));
@@ -146,6 +150,11 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   }, [commands, messageEditing, navigation.ready]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
+  const builds = useBuilds(buildsClient);
+  const refreshBuilds = builds.refresh;
+  useEffect(() => {
+    if (settingsOpen && settingsTab === "builds") void refreshBuilds();
+  }, [settingsOpen, settingsTab, refreshBuilds]);
   const openSettings = (tab?: SettingsTab) => {
     if (tab) setSettingsTab(tab);
     void preferences.refresh();
@@ -493,11 +502,13 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           retry={requestSnoozeRefresh}
         />
       </header>
+      <BuildBanner builds={builds} onManage={() => openSettings("builds")} />
       <Settings
         open={settingsOpen}
         anchor={settingsAnchor}
         client={providers}
         preferences={preferences}
+        builds={builds}
         tab={settingsTab}
         onTabChange={setSettingsTab}
         onClose={() => setSettingsOpen(false)}

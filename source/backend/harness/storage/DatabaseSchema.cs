@@ -3,8 +3,9 @@ using Microsoft.Data.Sqlite;
 namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
-internal static class DatabaseSchema {
-  private const int SchemaVersion = 70;
+public static class DatabaseSchema {
+  public const int CurrentVersion = 70;
+  private const int SchemaVersion = CurrentVersion;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
 

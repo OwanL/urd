@@ -1,0 +1,203 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Urd.Backend.Tests.Support;
+using Urd.Core.Storage;
+using Urd.Server;
+using Xunit;
+using static Urd.Backend.Tests.Support.HttpTest;
+
+namespace Urd.Backend.Tests.Hosting;
+
+public sealed class BuildRoutesTests {
+  [Fact]
+  public async Task UnsupervisedStatusAndPrivateAdmission() {
+    using var database = new TemporaryDatabase();
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+    using HttpResponseMessage denied = await RequestAsync(server.Client, HttpMethod.Get, "/api/builds", marker: false);
+    Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, "/api/builds");
+    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    AssertPrivateResponse(response);
+    JsonElement status = await response.Content.ReadFromJsonAsync<JsonElement>();
+    Assert.False(status.GetProperty("supervised").GetBoolean());
+    Assert.Equal("idle", status.GetProperty("buildJob").GetProperty("state").GetString());
+    using HttpResponseMessage rejected = await RequestAsync(server.Client, HttpMethod.Post, "/api/builds/switch",
+        JsonBody("{\"buildId\":\"other\"}"));
+    Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+    Assert.NotNull((await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+    using HttpResponseMessage malformed = await RequestAsync(server.Client, HttpMethod.Post, "/api/builds/confirm",
+        JsonBody("{\"unexpected\":true}"));
+    Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+    Assert.NotNull((await malformed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+  }
+
+  [Fact]
+  public async Task ConfirmHttpRequiresEmptyBodyAndPromotesTrial() {
+    using var fixture = new Fixture();
+    fixture.Store.Update(_ => new("old", null, fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1))));
+    await using var management = fixture.Management();
+    WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    await using WebApplication app = builder.Build();
+    Uri? origin = null;
+    app.Use(next => new LocalBrowserGate(next, () => origin).InvokeAsync);
+    app.MapBuildRoutes(management);
+    await app.StartAsync();
+    origin = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
+    using var client = new HttpClient { BaseAddress = origin };
+    using HttpResponseMessage invalid = await RequestAsync(client, HttpMethod.Post, "/api/builds/confirm", JsonBody("{\"extra\":1}"));
+    Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    using HttpResponseMessage confirmed = await RequestAsync(client, HttpMethod.Post, "/api/builds/confirm", JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+    JsonElement status = await confirmed.Content.ReadFromJsonAsync<JsonElement>();
+    Assert.Equal("new", status.GetProperty("currentBuildId").GetString());
+    Assert.Equal("promoted", status.GetProperty("lastOutcome").GetProperty("status").GetString());
+  }
+
+  [Fact]
+  public async Task EnabledLanAdmissionStillRequiresBrowserMarker() {
+    var access = new LanAccess();
+    access.Replace([IPAddress.Parse("192.168.1.3")]);
+    bool reached = false;
+    var gate = new LocalBrowserGate(_ => { reached = true; return Task.CompletedTask; },
+        () => new Uri("http://127.0.0.1:1234"), access);
+    var context = new DefaultHttpContext();
+    context.Request.Path = "/api/builds";
+    context.Request.Host = new HostString("192.168.1.3", 1234);
+    context.Connection.RemoteIpAddress = IPAddress.Parse("192.168.1.4");
+    await gate.InvokeAsync(context);
+    Assert.Equal(403, context.Response.StatusCode);
+    Assert.False(reached);
+    context.Response.StatusCode = 200;
+    context.Request.Headers["X-Urd-Client"] = "browser";
+    await gate.InvokeAsync(context);
+    Assert.True(reached);
+  }
+
+  [Fact]
+  public async Task StatusReportsRunningCandidateBeforePromotion() {
+    using var fixture = new Fixture();
+    fixture.AddBuild("old");
+    fixture.AddBuild("new");
+    fixture.Store.Update(_ => new("old", null, fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1))));
+    await using var management = fixture.Management();
+
+    BuildsStatus status = await management.StatusAsync();
+    Assert.Equal("new", status.CurrentBuildId);
+    Assert.Equal("new", Assert.Single(status.Builds, build => build.IsCurrent).BuildId);
+    Assert.Equal("old", Assert.Single(status.Builds, build => build.IsPrevious).BuildId);
+    Assert.Equal("old", fixture.Store.Read().CurrentBuildId);
+  }
+
+  [Fact]
+  public async Task ConfirmCommitsAndDeletesBackup() {
+    using var fixture = new Fixture();
+    BuildTrialState trial = fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1));
+    fixture.Store.Update(_ => new("old", null, trial));
+    await File.WriteAllTextAsync(trial.DbBackupPath, "backup");
+    await using var management = fixture.Management();
+    Assert.Equal(200, StatusCode(await management.ConfirmAsync()));
+    BuildHostState state = fixture.Store.Read();
+    Assert.Equal("new", state.CurrentBuildId);
+    Assert.Equal("old", state.PreviousBuildId);
+    Assert.Null(state.ActiveTrial);
+    Assert.Equal("promoted", state.LastOutcome?.Status);
+    Assert.False(File.Exists(trial.DbBackupPath));
+    Assert.Equal(409, StatusCode(await management.ConfirmAsync()));
+  }
+
+  [Theory]
+  [InlineData(BuildHostProtocol.AwaitingConfirmation, -60)]
+  [InlineData(BuildHostProtocol.RollingBack, 60)]
+  [InlineData(BuildHostProtocol.Starting, 60)]
+  public async Task OnlyReadyUnexpiredTrialsPermitUserDecisions(string phase, int deadlineSeconds) {
+    using var fixture = new Fixture();
+    BuildTrialState trial = fixture.Trial(DateTimeOffset.UtcNow.AddSeconds(deadlineSeconds)) with { Phase = phase };
+    fixture.Store.Update(_ => new("old", null, trial));
+    await using var management = fixture.Management();
+    Assert.Equal(409, StatusCode(await management.ConfirmAsync()));
+    Assert.Equal(409, StatusCode(management.Rollback()));
+    Assert.Equal(trial, fixture.Store.Read().ActiveTrial);
+    Assert.False(fixture.ShutdownRequested);
+  }
+
+  [Fact]
+  public async Task RollbackPersistsBeforeRequestingShutdown() {
+    using var fixture = new Fixture();
+    fixture.Store.Update(_ => new("old", null, fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1))));
+    await using var management = fixture.Management();
+    Assert.Equal(202, StatusCode(management.Rollback()));
+    Assert.True(fixture.ShutdownRequested);
+    Assert.Equal(BuildHostProtocol.RollingBack, fixture.Store.Read().ActiveTrial?.Phase);
+    Assert.Equal(409, StatusCode(await management.ConfirmAsync()));
+  }
+
+  [Fact]
+  public async Task SwitchRejectsInvalidAndCurrentBuilds() {
+    using var fixture = new Fixture();
+    fixture.Store.Update(_ => new("new"));
+    await using var management = fixture.Management();
+    Assert.Equal(400, StatusCode(management.Switch("../escape")));
+    Assert.Equal(400, StatusCode(management.Switch("new")));
+    Assert.False(fixture.ShutdownRequested);
+  }
+
+  [Fact]
+  public async Task SwitchPublishesTrialOnlyAfterBackup() {
+    using var fixture = new Fixture();
+    fixture.AddBuild("candidate");
+    fixture.Store.Update(_ => new("new"));
+    await using var management = fixture.Management();
+    Assert.Equal(202, StatusCode(management.Switch("candidate")));
+    Assert.True(fixture.ShutdownRequested);
+    Assert.Null(fixture.Store.Read().ActiveTrial);
+    using var store = UrdStore.Open(fixture.DatabasePath);
+    Assert.Equal(BuildHostProtocol.SwitchRequestedExitCode, management.FinishShutdown(store));
+    BuildTrialState trial = Assert.IsType<BuildTrialState>(fixture.Store.Read().ActiveTrial);
+    Assert.Equal("candidate", trial.CandidateBuildId);
+    Assert.Equal("new", trial.PreviousBuildId);
+    Assert.Equal(BuildHostProtocol.Pending, trial.Phase);
+    Assert.True(File.Exists(trial.DbBackupPath));
+  }
+
+  private static int? StatusCode(IResult result) => ((IStatusCodeHttpResult)result).StatusCode;
+
+  private sealed class Fixture : IDisposable {
+    private readonly string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "urd-build-routes-" + Guid.NewGuid().ToString("N"));
+    internal bool ShutdownRequested { get; private set; }
+    internal BuildHostStateStore Store { get; }
+    internal string DatabasePath => System.IO.Path.Combine(root, "urd.sqlite");
+
+    internal void AddBuild(string id) {
+      string app = System.IO.Path.Combine(root, id, "app");
+      Directory.CreateDirectory(System.IO.Path.Combine(app, "wwwroot"));
+      File.WriteAllText(System.IO.Path.Combine(app, "wwwroot", "index.html"), "");
+      string server = System.IO.Path.Combine(app, OperatingSystem.IsWindows() ? "Urd.Server.exe" : "Urd.Server");
+      File.WriteAllText(server, "");
+      if (!OperatingSystem.IsWindows())
+        File.SetUnixFileMode(server, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    internal Fixture() {
+      Directory.CreateDirectory(root);
+      Store = new BuildHostStateStore(System.IO.Path.Combine(root, "state.json"));
+    }
+
+    internal BuildTrialState Trial(DateTimeOffset deadline) => new("attempt", "new", "old", DateTimeOffset.UtcNow,
+        DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, deadline, BuildHostProtocol.AwaitingConfirmation,
+        System.IO.Path.Combine(root, "backup.sqlite"));
+
+    internal BuildManagement Management() => new(root, () => Task.FromResult(0), () => ShutdownRequested = true,
+        System.IO.Path.Combine(root, "state.json"), root, null, "new", "attempt", "host");
+
+    public void Dispose() => Directory.Delete(root, recursive: true);
+  }
+}

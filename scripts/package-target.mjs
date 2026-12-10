@@ -69,7 +69,7 @@ export async function buildTarget({ target, capture, work, output, run, archiveD
   if (target !== 'win-x64' && process.platform !== 'win32') {
     for (const file of [platform.server, `fd/${target}/${platform.fd}`, `.playwright/node/${platform.node}`])
       await chmod(path.join(app, file), 0o755);
-    for (const file of ['Start.sh', 'Build.sh', 'Package.sh']) {
+    for (const file of ['Start.sh', 'Host.sh', 'Build.sh', 'Package.sh']) {
       await requireFile(output, file);
       await chmod(path.join(output, file), 0o755);
     }

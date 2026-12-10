@@ -73,8 +73,18 @@ function Build-Capture([string]$Capture, [string]$Work, [string]$Output, $Tools)
   } finally { Pop-Location }
 }
 
-$temp = Join-Path ([IO.Path]::GetTempPath()) ('urd-build-' + [guid]::NewGuid().ToString('N'))
-$logs = [IO.Directory]::CreateDirectory((Join-Path $root 'builds/logs'))
+$managed = $Action -eq 'Build' -and $env:URD_BUILD_OUTPUT_ROOT
+$builds = Join-Path $root 'builds'
+$tempRoot = [IO.Path]::GetTempPath()
+if ($managed) {
+  if ($env:URD_BUILD_OUTPUT_ROOT -notmatch '^(?:[A-Za-z]:[\\/]|[\\/]{2})') {
+    throw 'URD_BUILD_OUTPUT_ROOT must be an absolute path.'
+  }
+  $builds = [IO.Path]::GetFullPath($env:URD_BUILD_OUTPUT_ROOT)
+  $tempRoot = $builds
+}
+$temp = Join-Path $tempRoot ('.build-' + [guid]::NewGuid().ToString('N'))
+$logs = [IO.Directory]::CreateDirectory((Join-Path $builds 'logs'))
 $log = Join-Path $logs.FullName ('{0}-{1:yyyyMMdd-HHmmss-fff}-{2}.log' -f $Action, (Get-Date), $PID)
 Start-Transcript -LiteralPath $log -NoClobber | Out-Null
 try {
@@ -89,7 +99,7 @@ try {
   Invoke-Checked $tools.Node @((Join-Path $PSScriptRoot 'capture-source.mjs'), $capture)
   New-Item -ItemType Directory -Path $output | Out-Null
   Build-Capture $capture (Join-Path $temp 'work') $output $tools
-  if ($Action -eq 'Build') {
+  if ($Action -eq 'Build' -and -not $managed) {
     Copy-Item -LiteralPath $capture -Destination (Join-Path $output 'snapshot') -Recurse -Force
     . (Join-Path $PSScriptRoot 'windows-stage.ps1')
     Replace-StagedBuild $root $output
@@ -99,14 +109,26 @@ try {
     foreach ($item in Get-ChildItem -LiteralPath $capture -Force | Where-Object { $_.Name -ne 'source' }) {
       Copy-Item -LiteralPath $item.FullName -Destination $output -Recurse -Force
     }
-    $builds = Join-Path $root 'builds'
-    New-Item -ItemType Directory -Path $builds -Force | Out-Null
-    $zip = Join-Path $builds ('Urd-win-x64-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.zip')
-    # Compress-Archive may skip hidden inputs; preserve the entire staged tree.
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    Write-Host 'Compressing the Windows ZIP...'
-    [IO.Compression.ZipFile]::CreateFromDirectory($output, $zip)
-    Write-Host "Package: $zip"
+    $now = [DateTime]::UtcNow
+    $id = 'Urd-win-x64-' + $now.ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    if ($managed) {
+      $schemaSource = Get-Content -Raw -LiteralPath (Join-Path $capture 'source/backend/harness/storage/DatabaseSchema.cs')
+      if ($schemaSource -notmatch '\bpublic\s+const\s+int\s+CurrentVersion\s*=\s*(\d+)\s*;') {
+        throw 'Cannot find DatabaseSchema.CurrentVersion.'
+      }
+      $manifest = @{ version = 1; buildId = $id; rid = 'win-x64'; builtAtUtc = $now.ToString('o'); schemaVersion = [int]$Matches[1] }
+      [IO.File]::WriteAllText((Join-Path $output 'build-manifest.json'), ($manifest | ConvertTo-Json))
+      $destination = Join-Path $builds $id
+      [IO.Directory]::Move($output, $destination)
+      Write-Host "Staged private copy: $destination"
+    } else {
+      $zip = Join-Path $builds "$id.zip"
+      # Compress-Archive may skip hidden inputs; preserve the entire staged tree.
+      Add-Type -AssemblyName System.IO.Compression.FileSystem
+      Write-Host 'Compressing the Windows ZIP...'
+      [IO.Compression.ZipFile]::CreateFromDirectory($output, $zip)
+      Write-Host "Package: $zip"
+    }
   }
 } catch {
   Write-Error $_ -ErrorAction Continue

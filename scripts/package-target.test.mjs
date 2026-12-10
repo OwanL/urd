@@ -25,7 +25,7 @@ for (const [target, [server, fd, node, ...native]] of Object.entries(platforms))
       const output = path.join(root, 'output');
       const capture = path.join(root, 'capture');
       await put(work, 'source/ui/dist/index.html');
-      for (const script of ['Start.sh', 'Build.sh', 'Package.sh']) await put(output, script);
+      for (const script of ['Start.sh', 'Host.sh', 'Build.sh', 'Package.sh']) await put(output, script);
       const commands = [];
       const run = async (command, args, options) => {
         commands.push({ command, args, options });
@@ -48,8 +48,10 @@ for (const [target, [server, fd, node, ...native]] of Object.entries(platforms))
       assert.ok(commands.filter(c => c.args[0] === 'restore').every(c => c.args.includes('--locked-mode')));
       assert.ok(commands.every(c => c.command === 'dotnet' && c.options.cwd === path.join(work, 'source')));
       assert.equal(commands.filter(c => c.args[0] === 'publish').length, target === 'win-x64' ? 2 : 1);
-      if (target !== 'win-x64' && process.platform !== 'win32')
+      if (target !== 'win-x64' && process.platform !== 'win32') {
         assert.ok((await stat(path.join(output, 'app', server))).mode & 0o111);
+        assert.equal((await stat(path.join(output, 'Host.sh'))).mode & 0o777, 0o755);
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -12,12 +12,12 @@ export GIT_COMMITTER_NAME=$GIT_AUTHOR_NAME GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
 cd "$work"; mkdir -p builder/source builder/docs builder/scripts; cd builder
 cp "$scripts/capture-source.mjs" "$scripts/release-git-exclude" scripts/
 cp "$scripts/../.gitattributes" "$scripts/../.gitignore" .
-for file in README.md LICENSE AGENTS.md .editorconfig Build.sh Start.sh Package.sh \
+for file in README.md LICENSE AGENTS.md .editorconfig Build.sh Start.sh Host.sh Package.sh \
   source/edited source/deleted docs/guide; do printf 'original\n' > "$file"; done
 for file in Build.cmd Package.cmd; do printf 'echo original\r\n' > "$file"; done
 mkdir -p source/vendor/fd/linux-x64
 echo fd > source/vendor/fd/linux-x64/fd
-chmod +x Build.sh Start.sh Package.sh source/vendor/fd/linux-x64/fd
+chmod +x Build.sh Start.sh Host.sh Package.sh source/vendor/fd/linux-x64/fd
 git init -q --initial-branch=main
 echo private > private-history; git add .; git commit -qm 'private builder history'
 private=$(git rev-parse HEAD:private-history); git rm -q private-history; git commit -qm release
@@ -34,7 +34,7 @@ capture "$old"
 # Windows seed must have the same commit and local platform configuration.
 node scripts/capture-source.mjs "$work/win-a"
 node scripts/capture-source.mjs "$work/win-b"
-chmod -x "$work/win-b/Build.sh" "$work/win-b/Package.sh" "$work/win-b/Start.sh"
+chmod -x "$work/win-b/Build.sh" "$work/win-b/Package.sh" "$work/win-b/Start.sh" "$work/win-b/Host.sh"
 seed "$work/win-a" --target win-x64
 seed "$work/win-b" --target win-x64
 [ "$(git -C "$work/win-a" rev-parse HEAD)" = "$(git -C "$work/win-b" rev-parse HEAD)" ]
@@ -45,10 +45,11 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) [ "$(git -C "$old" rev-parse HEAD)" = "$(git -C "$work/win-a" rev-parse HEAD)" ] ;;
 esac
 node scripts/capture-source.mjs "$work/unix"
-printf '%s\0' Build.sh Package.sh Start.sh source/vendor/fd/linux-x64/fd > "$work/executables"
+printf '%s\0' Build.sh Package.sh Start.sh Host.sh source/vendor/fd/linux-x64/fd > "$work/executables"
 seed "$work/unix" --target linux-x64 --executables "$work/executables"
 [ "$(git -C "$work/unix" config --local core.filemode)" = true ]
 [ "$(git -C "$work/unix" ls-files -s Build.sh | cut -d' ' -f1)" = 100755 ]
+[ "$(git -C "$work/unix" ls-files -s Host.sh | cut -d' ' -f1)" = 100755 ]
 [ "$(git -C "$work/unix" ls-files -s source/vendor/fd/linux-x64/fd | cut -d' ' -f1)" = 100755 ]
 if seed "$work/bad" --target unknown 2>/dev/null; then exit 1; fi
 printf 'release two\n' > docs/guide; capture "$new"
@@ -61,7 +62,7 @@ fsck=$(git fsck --strict --unreachable); [ -z "$fsck" ]
 if seed "$old" 2>/dev/null; then exit 1; fi
 if git cat-file -e "$private" 2>/dev/null; then exit 1; fi
 [ ! -e .git/logs ]; [ ! -e .git/hooks ]; [ ! -e source/credentials.json ]; [ ! -e data ]
-mkdir app data builds; touch app/runtime data/canary builds/previous unins000.exe .urd-install Start.exe
+mkdir app data builds; touch app/runtime data/canary builds/previous unins000.exe .urd-install Start.exe build-manifest.json
 printf 'my edit\n' > source/edited; rm source/deleted; echo 'my addition' > 'source/new file'
 printf '%s\n' ' D source/deleted' ' M source/edited' '?? "source/new file"' > "$work/expected"
 git status --porcelain > "$work/status"; diff -u "$work/expected" "$work/status"

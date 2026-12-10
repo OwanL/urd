@@ -11,7 +11,7 @@ test('capture carries edits but not profile, build output or linked inputs', () 
     for (const dir of ['scripts', 'docs', 'source/new', 'source/new/data', 'source/new/bin', 'data', 'builds', 'custom/app'])
       mkdirSync(join(root, dir), { recursive: true });
     for (const name of ['README.md', 'LICENSE', 'AGENTS.md', '.editorconfig', '.gitattributes', '.gitignore',
-      'Start.sh', 'Build.sh', 'Package.sh', 'Build.cmd', 'Package.cmd'])
+      'Start.sh', 'Host.sh', 'Build.sh', 'Package.sh', 'Build.cmd', 'Package.cmd'])
       writeFileSync(join(root, name), name);
     const inputs = ['source/new/edit.txt', 'source/new/.git', 'source/new/.git-credentials', 'source/new/.netrc', 'source/new/.env.local', 'source/new/credentials.json',
       'source/new/state.sqlite-wal', 'source/new/data/canary', 'source/new/bin/app', 'data/chat', 'builds/old',
@@ -28,6 +28,7 @@ test('capture carries edits but not profile, build output or linked inputs', () 
       assert.equal(existsSync(join(root, name)), true, name);
     }
     assert.notEqual(capture('out').status, 0);
+    assert.match(capture('source/nested-copy').stderr, /destination must be outside/);
     if (process.platform !== 'win32') {
       symlinkSync(join(root, 'data'), join(root, 'source', 'linked'));
       assert.match(capture('linked-out').stderr, /Cannot capture link/);
@@ -40,7 +41,7 @@ test('capture carries edits but not profile, build output or linked inputs', () 
 function fixture(root) {
   for (const dir of ['scripts', 'docs', 'source']) mkdirSync(join(root, dir), { recursive: true });
   for (const name of ['README.md', 'LICENSE', 'AGENTS.md', '.editorconfig', '.gitignore',
-    'Start.sh', 'Build.sh', 'Package.sh', 'Build.cmd', 'Package.cmd'])
+    'Start.sh', 'Host.sh', 'Build.sh', 'Package.sh', 'Build.cmd', 'Package.cmd'])
     writeFileSync(join(root, name), name);
   writeFileSync(join(root, '.gitignore'), '/scripts/.urd-base\n');
   writeFileSync(join(root, '.gitattributes'), '/scripts/git-archive-revision export-subst\n');

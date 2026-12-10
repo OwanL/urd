@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { copyFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 // Only authored inputs belong in a distributable, never the running copy or its profile.
 const root = dirname(import.meta.dirname);
 const destination = process.argv[2];
 const directories = ['source', 'docs', 'scripts'];
 const files = ['README.md', 'LICENSE', 'AGENTS.md', '.editorconfig', '.gitattributes', '.gitignore',
-  'Build.cmd', 'Package.cmd', 'Start.sh', 'Build.sh', 'Package.sh'];
+  'Build.cmd', 'Package.cmd', 'Start.sh', 'Host.sh', 'Build.sh', 'Package.sh'];
 const excludedDirectories = new Set(['.tools', 'node_modules', 'bin', 'obj', 'dist', 'build', 'builds',
   'artifacts', 'coverage', 'testresults', 'scratch', 'data', 'logs', 'log', 'cache', '.cache', 'tmp', 'temp',
   'backup', 'backups', 'staged', '.vs', '.vscode', '.idea']);
@@ -64,6 +64,10 @@ function copy(parent, target, name) {
   if (process.platform !== 'win32') chmodSync(path, stat.mode & 0o777);
 }
 
+const destinationParent = realpathSync(dirname(resolve(destination)));
+if (directories.includes(relative(realpathSync(root), destinationParent).split(sep, 1)[0].toLowerCase())) {
+  throw new Error('The capture destination must be outside source, docs and scripts.');
+}
 const base = revision();
 mkdirSync(destination); // Refuse to mix a capture with pre-existing files.
 for (const name of directories) {

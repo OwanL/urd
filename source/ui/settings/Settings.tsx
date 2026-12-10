@@ -1,6 +1,8 @@
 import type { TargetedKeyboardEvent } from "preact";
 import type { RefObject } from "preact";
 import { useId, useRef, useState } from "preact/hooks";
+import { BuildsSettings } from "../builds/BuildsSettings.tsx";
+import type { BuildsState } from "../builds/useBuilds.ts";
 import { McpSettings } from "../mcp/McpSettings.tsx";
 import { useMcpSettings } from "../mcp/useMcpSettings.ts";
 import { IconButton } from "../controls/IconButton.tsx";
@@ -16,15 +18,23 @@ import { ModelPreferencesSettings } from "./ModelPreferencesSettings.tsx";
 import { ProtectedResourcesSettings } from "./ProtectedResourcesSettings.tsx";
 import "./settings.css";
 
-export type SettingsTab = "providers" | "general" | "model-buckets" | "prepass" | "mcp";
+export type SettingsTab = "providers" | "general" | "model-buckets" | "prepass" | "mcp" | "builds";
 
-const tabs: readonly SettingsTab[] = ["providers", "general", "model-buckets", "prepass", "mcp"];
+const tabs: readonly SettingsTab[] = [
+  "providers",
+  "general",
+  "model-buckets",
+  "prepass",
+  "mcp",
+  "builds",
+];
 const tabLabels: Record<SettingsTab, string> = {
   providers: "Providers",
   general: "General",
   "model-buckets": "Model buckets",
   prepass: "Prepass",
   mcp: "MCP",
+  builds: "Builds",
 };
 
 interface SettingsProps {
@@ -32,6 +42,7 @@ interface SettingsProps {
   anchor: RefObject<HTMLElement | null>;
   client: ProviderClient;
   preferences: PreferencesState;
+  builds: BuildsState;
   tab: SettingsTab;
   onTabChange: (tab: SettingsTab) => void;
   onClose: (returnFocus: boolean) => void;
@@ -45,6 +56,7 @@ export function Settings({
   anchor,
   client,
   preferences,
+  builds,
   tab,
   onTabChange,
   onClose,
@@ -85,7 +97,7 @@ export function Settings({
       focusTab(tabs[(tabs.indexOf(tab) + direction + tabs.length) % tabs.length] ?? "providers");
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
-      focusTab(event.key === "Home" ? "providers" : "mcp");
+      focusTab(event.key === "Home" ? "providers" : (tabs[tabs.length - 1] ?? "providers"));
     }
   };
   return (
@@ -135,6 +147,15 @@ export function Settings({
           </button>
         ))}
       </div>
+      <section
+        class="settings-page"
+        id={`${id}-builds-panel`}
+        role="tabpanel"
+        aria-labelledby={`${id}-builds-tab`}
+        hidden={tab !== "builds"}
+      >
+        {tab === "builds" && <BuildsSettings builds={builds} />}
+      </section>
       <section
         class="settings-page"
         id={`${id}-mcp-panel`}

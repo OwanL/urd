@@ -16,13 +16,18 @@ source "$root/scripts/unix-build-tools.sh"
 use_build_tools "$root/source"
 
 # Prepare on the destination volume. Never publish over another build or its data.
-mkdir -p "$root/builds"
-work=$(mktemp -d "$root/builds/.build-XXXXXXXX")
+builds_root="$root/builds"
+if [[ $action == build && ${URD_BUILD_OUTPUT_ROOT+x} ]]; then
+  [[ $URD_BUILD_OUTPUT_ROOT == /* ]] || { echo 'URD_BUILD_OUTPUT_ROOT must be an absolute path.' >&2; exit 1; }
+  builds_root=$URD_BUILD_OUTPUT_ROOT
+fi
+mkdir -p "$builds_root"
+work=$(mktemp -d "$builds_root/.build-XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 name="Urd-$rid-$(date -u +%Y%m%d-%H%M%S)-${work##*.build-}"
 copy="$work/$name"
 node "$root/scripts/capture-source.mjs" "$copy"
-chmod +x "$copy/Start.sh" "$copy/Build.sh" "$copy/Package.sh"
+chmod +x "$copy/Start.sh" "$copy/Host.sh" "$copy/Build.sh" "$copy/Package.sh"
 cp -R "$copy/source" "$work/source"
 cd "$work/source/ui"
 npm ci --ignore-scripts --no-audit --no-fund
@@ -41,7 +46,26 @@ done
 for file in Urd.Server "fd/$rid/fd" ".playwright/node/$driver/node"; do
   [[ -x "$copy/app/$file" ]] || { echo "Missing published executable: $file" >&2; exit 1; }
 done
-cd "$root/builds"
+node - "$copy" "$work/source/backend/harness/storage/DatabaseSchema.cs" "$root" "$name" "$rid" <<'NODE'
+const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const [copy, schemaPath, root, buildId, rid] = process.argv.slice(2);
+const schema = fs.readFileSync(schemaPath, 'utf8').match(/\bpublic\s+const\s+int\s+CurrentVersion\s*=\s*(\d+)\s*;/);
+if (!schema) throw new Error('Cannot find DatabaseSchema.CurrentVersion');
+const manifest = { version: 1, buildId, rid, builtAtUtc: new Date().toISOString(), schemaVersion: Number(schema[1]),
+  gitCommit: null, gitBranch: null, gitDirty: null };
+const git = (...args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+if (fs.existsSync(`${root}/.git`)) {
+  const commit = git('rev-parse', 'HEAD');
+  const branch = git('symbolic-ref', '--quiet', '--short', 'HEAD');
+  const status = git('status', '--porcelain');
+  if (commit.status === 0) manifest.gitCommit = commit.stdout.trim();
+  if (branch.status === 0) manifest.gitBranch = branch.stdout.trim();
+  if (status.status === 0) manifest.gitDirty = status.stdout.length > 0;
+}
+fs.writeFileSync(`${copy}/build-manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`);
+NODE
+cd "$builds_root"
 if [[ $action == build ]]; then
   [[ ! -e "$name" ]]
   mv "$copy" "$name"

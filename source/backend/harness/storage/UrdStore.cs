@@ -130,6 +130,16 @@ public sealed partial class UrdStore : IDisposable {
     }
   }
 
+  // Captures the database only; external image and instruction files are not included.
+  public void BackupTo(string destinationPath) {
+    ArgumentException.ThrowIfNullOrWhiteSpace(destinationPath);
+    destinationPath = Path.GetFullPath(destinationPath);
+    if (string.Equals(destinationPath, DatabasePath, OperatingSystem.IsWindows()
+        ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+      throw new ArgumentException("The backup destination must differ from the database path.", nameof(destinationPath));
+    database.BackupTo(destinationPath);
+  }
+
   // The host must hold exclusive data-directory ownership and have no live sessions.
   // Recovery records uncertainty; it never sends a request or invokes a tool.
   public void RecoverInterruptedExecutions() {

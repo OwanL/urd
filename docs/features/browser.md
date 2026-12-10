@@ -126,7 +126,8 @@ Windows Credential Manager holds one login per exact HTTPS origin and Urd data f
 with the current Windows account on this computer, outside the portable folder. Agents can use
 `browser` with `action: fill_saved_login` and the exact site `origin` to sign in when the task
 calls for it. The action fills without submitting or returning credentials. Once filled, the
-page can read the values, just as if they had been typed.
+page can read the values, just as if they had been typed. Urd does not have a saved-password
+store on Linux. An interactive sign-in can still persist in the Chromium profile.
 
 ## Agent tool
 
@@ -200,7 +201,10 @@ its separate unauthenticated browser; private downloaded PDFs need a suitable lo
 
 Page and scoped snapshots use `AriaSnapshotAsync` in AI mode on the page or the element's locator.
 This includes page text, iframes and `[ref=eN]` references; either view's refs resolve with the
-`aria-ref=` locator. The agent hands a captcha or access challenge to the user in the viewer.
+`aria-ref=` locator. The bundled Playwright driver emits `<redacted credentials>` instead of a
+nonempty password input's value before Urd builds a view, diff or spill file. This does not hide
+secrets a site reveals as ordinary text or prevent arbitrary JavaScript from reading the live page.
+The agent hands a captcha or access challenge to the user in the viewer.
 
 
 ## Sign-in and persistence limits
@@ -213,8 +217,12 @@ sign-in with 2FA, persistence across restart and third-party sign-in on one fres
 it does not guarantee current acceptance or other accounts and devices.
 
 Persistent cookies and site storage live in the shared profile. On normal browser exit,
-session cookies are saved and restored on launch; a crash can lose cookies since the
-last save. Sites can end sessions server-side. `web_read` uses a separate browser.
+session cookies are saved in a separate file and restored on launch. Urd limits that file and
+its temporary replacement to the OS user running Urd. This is filesystem protection, not
+encryption: it does not protect against other processes running as that user or against an
+administrator. It does not cover the rest of the Chromium profile or its backups. A crash can
+lose cookies since the last save. Sites can end sessions server-side. `web_read` uses a separate
+browser.
 
 ## Startup failures
 

@@ -1,0 +1,92 @@
+<Project>
+  <!-- Keep the fix at the point where Playwright reads the input, before it builds its
+       AI snapshot. The NuGet package is pinned; fail the build if this code moves. -->
+  <UsingTask TaskName="RedactPlaywrightPasswords" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Bundle ParameterType="System.String" Required="true" />
+      <Destination ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Using Namespace="System.Text" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        // Microsoft.Playwright 1.65.0. Dependency updates must review this patch.
+        const string expectedHash = "4EF8330594818D8F464DE939E32BCA62B758099E0D0E94A56095406DA963F7F1";
+        byte[] original = File.ReadAllBytes(Bundle);
+        using (var sha = SHA256.Create())
+        {
+          if (BitConverter.ToString(sha.ComputeHash(original)).Replace("-", "") != expectedHash)
+          {
+            Log.LogError("Playwright's driver changed. Recheck password redaction before using this driver.");
+            return false;
+          }
+        }
+        const string isPassword = "element instanceof HTMLInputElement && element.type === \"password\"";
+        const string placeholder = "\"<redacted credentials>\"";
+        const string fieldValue = "element.value";
+        const string valueAttribute = "element.getAttribute(\"value\")";
+        const string redactedField = isPassword + " ? (element.value ? " + placeholder + " : \"\") : " + fieldValue;
+        const string redactedAttribute = isPassword + " ? (element.value ? " + placeholder + " : \"\") : " + valueAttribute;
+        const string nameEnd = ", element, options.collectElements);";
+        string patched = Encoding.UTF8.GetString(original);
+        // The field value can also appear as another control's accessible name.
+        foreach (var replacement in new[] {
+          (Before: "result.children = [" + fieldValue + "];", After: "result.children = [" + redactedField + "];", Count: 1),
+          (Before: "return compositeString(" + fieldValue + nameEnd, After: "return compositeString(" + redactedField + nameEnd, Count: 2),
+          (Before: "return compositeString(" + valueAttribute + nameEnd, After: "return compositeString(" + redactedAttribute + nameEnd, Count: 1)
+        })
+        {
+          int count = 0;
+          for (int start = 0, match; (match = patched.IndexOf(replacement.Before, start, StringComparison.Ordinal)) >= 0;
+               start = match + replacement.Before.Length)
+            count++;
+          if (count != replacement.Count)
+          {
+            Log.LogError("Playwright's ARIA snapshot implementation changed. Recheck password redaction before using this driver.");
+            return false;
+          }
+          patched = patched.Replace(replacement.Before, replacement.After);
+        }
+        if (File.Exists(Destination) && File.ReadAllText(Destination) == patched)
+          return true;
+
+        // Project references get the same publish item, even when built concurrently.
+        Directory.CreateDirectory(Path.GetDirectoryName(Destination));
+        string staging = Destination + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+          File.WriteAllText(staging, patched);
+          try
+          {
+            File.Move(staging, Destination);
+          }
+          catch (IOException) when (File.Exists(Destination))
+          {
+            File.Replace(staging, Destination, destinationBackupFileName: null);
+          }
+        }
+        finally
+        {
+          File.Delete(staging);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="UseRedactedPlaywrightDriver" AfterTargets="CopyPlaywrightFilesToOutput" Condition="'$(PlaywrightPlatform)' != 'none'">
+    <ItemGroup>
+      <_PlaywrightBundle Include="@(Content)" Condition="'%(Content.NuGetPackageId)' == 'Microsoft.Playwright' And '%(Content.Filename)%(Content.Extension)' == 'coreBundle.js'" />
+    </ItemGroup>
+    <Error Condition="'@(_PlaywrightBundle->Count())' != '1'" Text="Unable to locate the Playwright bundle for password redaction." />
+    <PropertyGroup>
+      <_RedactedPlaywrightBundle>$(MSBuildThisFileDirectory)backend/obj/urd-playwright/coreBundle.js</_RedactedPlaywrightBundle>
+    </PropertyGroup>
+    <RedactPlaywrightPasswords Bundle="@(_PlaywrightBundle->'%(FullPath)')" Destination="$(_RedactedPlaywrightBundle)" />
+    <ItemGroup>
+      <Content Remove="@(_PlaywrightBundle)" />
+      <Content Include="$(_RedactedPlaywrightBundle)" Link=".playwright/package/lib/coreBundle.js"
+               CopyToOutputDirectory="IfDifferent" CopyToPublishDirectory="IfDifferent" Visible="false" Pack="false" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -34,6 +34,8 @@ internal sealed class PersistentContext : IAsyncDisposable {
 
   internal static async Task<PersistentContext> StartAsync(string profilePath, string cookiePath, string browserCache,
       CancellationToken cancellation) {
+    if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PLAYWRIGHT_DRIVER_SEARCH_PATH")))
+      throw new InvalidOperationException("The agent browser requires Urd's password-redacting Playwright driver. Remove PLAYWRIGHT_DRIVER_SEARCH_PATH.");
     string executable = await WebBrowserInstall.EnsureAsync(browserCache, null, cancellation);
     cancellation.ThrowIfCancellationRequested();
     var browser = new PersistentContext(profilePath, cookiePath);
@@ -134,34 +136,22 @@ internal sealed class PersistentContext : IAsyncDisposable {
   public ValueTask DisposeAsync() => new(ExitAsync());
 
   private async Task RestoreSessionCookiesAsync(IBrowserContext launched, CancellationToken cancellation) {
-    if (!File.Exists(cookiePath))
-      return;
     try {
-      await using FileStream stream = File.OpenRead(cookiePath);
+      await using FileStream stream = SessionCookieFile.OpenRead(cookiePath);
       SessionCookie[]? saved = await JsonSerializer.DeserializeAsync<SessionCookie[]>(stream, CookieJson, cancellation);
       if (saved is not null && saved.Length > 0)
         await launched.AddCookiesAsync(saved.Select(ToCookie).ToArray());
-    } catch (Exception error) when (error is JsonException or IOException) {
-      // An unreadable file starts the browser without restored session cookies.
+    } catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or NotSupportedException) {
+      // An unreadable or unprotectable file starts the browser without restored session cookies.
     }
   }
 
   // Writes the file in one step: a staged file next to the target, then an atomic rename.
   private void StageCookies(List<SessionCookie> cookies) {
-    string staging = cookiePath + ".staging";
     try {
-      Directory.CreateDirectory(Path.GetDirectoryName(cookiePath)!);
-      File.WriteAllText(staging, JsonSerializer.Serialize(cookies, CookieJson));
-      File.Move(staging, cookiePath, overwrite: true);
+      SessionCookieFile.Write(cookiePath, JsonSerializer.Serialize(cookies, CookieJson));
     } catch (Exception) {
       // Best effort; the next exit saves again.
-    } finally {
-      try {
-        if (File.Exists(staging))
-          File.Delete(staging);
-      } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
-        // The staging file is disposable.
-      }
     }
   }
 

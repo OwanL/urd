@@ -57,6 +57,35 @@ public sealed class BrowserToolLoopbackTests {
   }
 
   [Fact]
+  public async Task SnapshotsRedactFilledPasswordsWithoutChangingTheForm() {
+    const string origin = "https://login.example.test";
+    const string username = "dummy-viewable-user";
+    const string password = "dummy-password: keep this out";
+    var fill = new RecordingLoginFill("filled", (page, site, cancellation) =>
+        BrowserLoginForm.FillAsync(page, site, username, password, cancellation));
+    await using Sandbox sandbox = await Sandbox.StartAsync(fill);
+    Guid owner = Guid.NewGuid();
+    IPage page = await sandbox.NavigateToHttpsAsync(owner, origin + "/sign-in", """
+      <form>
+        <input autocomplete="username" aria-label="User name">
+        <input id="secret" type="password" role="textbox" aria-label="Account password">
+        <button aria-labelledby="secret">Sign in</button>
+      </form>
+      """);
+    Assert.Equal("filled", (await sandbox.CallAsync(owner, "fill_saved_login", ("origin", origin))).Text);
+
+    ToolOutput full = await sandbox.CallAsync(owner, "snapshot");
+    Assert.Contains(username, full.Text);
+    Assert.Contains("<redacted credentials>", full.Text);
+    Assert.DoesNotContain("dummy-password", full.Text);
+    string passwordRef = RefFor(full.Text, "Account password");
+    ToolOutput scoped = await sandbox.CallAsync(owner, "snapshot", ("ref", passwordRef));
+    Assert.Contains("<redacted credentials>", scoped.Text);
+    Assert.DoesNotContain(password, scoped.Text);
+    Assert.Equal(password, await page.Locator("#secret").InputValueAsync());
+  }
+
+  [Fact]
   public async Task FillSavedLoginRejectsMismatchedOriginWithoutCallingTheFillService() {
     var fill = new RecordingLoginFill("filled");
     await using Sandbox sandbox = await Sandbox.StartAsync(fill);
@@ -923,9 +952,20 @@ public sealed class BrowserToolLoopbackTests {
 
   [Fact]
   public async Task OversizedSnapshotSpillsOnceAndStillBecomesTheDiffBaseline() {
+    const string dummy = "dummy-password-in-frame";
     await using Sandbox sandbox = await Sandbox.StartAsync();
     Guid owner = Guid.NewGuid();
     ToolOutput navigated = await sandbox.CallAsync(owner, "navigate", ("url", sandbox.Site.Url("/flood")));
+    IPage page = sandbox.PageOf(owner);
+    await page.EvaluateAsync("""
+      () => {
+        const frame = document.createElement('iframe');
+        frame.srcdoc = '<input type="password" aria-label="Frame password">' +
+                       '<input type="password" aria-label="Recovery password">';
+        document.body.prepend(frame);
+      }
+      """);
+    await page.FrameLocator("iframe").GetByLabel("Frame password").FillAsync(dummy);
     ToolOutput flooded = await sandbox.CallAsync(owner, "click", ("ref", RefFor(navigated.Text, "Flood")));
     string spill = Assert.Single(SpillPaths(flooded.Text));
     Assert.True(ToolOutputLimit.Fits(flooded.Text));
@@ -934,11 +974,17 @@ public sealed class BrowserToolLoopbackTests {
     string full = await File.ReadAllTextAsync(spill);
     Assert.Contains("item-0001", full);
     Assert.Contains("item-0600", full);
+    Assert.Contains("<redacted credentials>", full);
+    Assert.DoesNotContain(dummy, full);
 
+    const string recovery = "dummy-recovery-password";
+    await page.FrameLocator("iframe").GetByLabel("Recovery password").FillAsync(recovery);
     ToolOutput marked = await sandbox.CallAsync(owner, "click", ("ref", RefFor(flooded.Text, "Mark")));
     Assert.Empty(SpillPaths(marked.Text));
     Assert.Contains("Changed since browser call ", marked.Text);
     Assert.Contains("mark applied", marked.Text);
+    Assert.Contains("<redacted credentials>", marked.Text);
+    Assert.DoesNotContain(recovery, marked.Text);
     Assert.DoesNotContain("item-0001", marked.Text);
   }
 
@@ -1360,12 +1406,12 @@ public sealed class BrowserToolLoopbackTests {
     public Task<BrowserPage<IPage>> OpenPageAsync(Guid owner) =>
         host.OpenAsync(owner, CancellationToken.None).WaitAsync(StepTimeout);
 
-    public async Task<IPage> NavigateToHttpsAsync(Guid owner, string url) {
+    public async Task<IPage> NavigateToHttpsAsync(Guid owner, string url, string html = "<h1>sign-in page marker</h1>") {
       IPage page = (await OpenPageAsync(owner)).Page;
       await page.RouteAsync("**/*", route => route.FulfillAsync(new() {
         Status = 200,
         ContentType = "text/html",
-        Body = "<h1>sign-in page marker</h1>"
+        Body = html
       }));
       await CallAsync(owner, "navigate", ("url", url));
       return page;
@@ -1423,7 +1469,8 @@ public sealed class BrowserToolLoopbackTests {
     }
   }
 
-  private sealed class RecordingLoginFill(string status) : IBrowserLoginFill {
+  private sealed class RecordingLoginFill(string status,
+      Func<IPage, string, CancellationToken, Task<string>>? fill = null) : IBrowserLoginFill {
     public List<IPage> Pages { get; } = [];
     public List<string> Origins { get; } = [];
 
@@ -1431,7 +1478,7 @@ public sealed class BrowserToolLoopbackTests {
       cancellation.ThrowIfCancellationRequested();
       Pages.Add(page);
       Origins.Add(origin);
-      return Task.FromResult(status);
+      return fill?.Invoke(page, origin, cancellation) ?? Task.FromResult(status);
     }
   }
 

@@ -111,18 +111,56 @@ void test("setup selects a folder inline, browsing without saving before advanci
   const { page, reads, writes, setupReads } = await openSetup();
   t.after(() => page.close());
   const dialog = await directoryDialog(page);
-  const project = dialog.getByRole("option", { name: "project" });
-  await project.click();
-  assert.equal(await project.getAttribute("aria-selected"), "true");
-  assert.deepEqual(reads, ["/work"]);
-  assert.deepEqual(writes, []);
-  await dialog.getByRole("button", { name: "Open", exact: true }).click();
+  const filter = dialog.getByRole("searchbox", { name: "Filter folders" });
+  const location = dialog.locator(".folder-picker-location");
+  const filterBox = await filter.boundingBox();
+  const locationBox = await location.boundingBox();
+  assert.ok(filterBox && locationBox);
+  assert.ok(
+    filterBox.y + filterBox.height <= locationBox.y,
+    "folder filter is above location toolbar",
+  );
+
+  const folderLocation = dialog.getByRole("navigation", { name: "Folder location" });
+  await folderLocation.locator('[aria-current="location"]').click();
+  const address = dialog.getByRole("textbox", { name: "Folder address" });
+  await address.waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "Open folder" }).count(), 0);
+  await address.fill("/work/project");
+  await address.press("Enter");
   await dialog.getByRole("option", { name: "src" }).waitFor();
   assert.equal(reads.at(-1), "/work/project");
   await dialog.getByRole("button", { name: "Parent folder" }).click();
+  await dialog.getByRole("option", { name: "project" }).waitFor();
+
+  const project = dialog.getByRole("option", { name: "project" });
+  await project.click();
+  assert.equal(await project.getAttribute("aria-selected"), "true");
+  assert.deepEqual(reads, ["/work", "/work/project", "/work"]);
+  assert.deepEqual(writes, []);
+  assert.equal(await dialog.getByRole("button", { name: "Type a folder path" }).count(), 0);
+  assert.equal(await dialog.getByRole("button", { name: "Open", exact: true }).count(), 0);
+
+  await project.dblclick();
+  await dialog.getByRole("option", { name: "src" }).waitFor();
+  assert.equal(reads.at(-1), "/work/project");
+  assert.deepEqual(writes, []);
+  await dialog.getByRole("button", { name: "Parent folder" }).click();
+  await dialog.getByRole("option", { name: "project" }).click();
+  const list = dialog.getByRole("listbox");
+  await list.focus();
+  await list.press("Enter");
+  await dialog.getByRole("option", { name: "src" }).waitFor();
+  assert.equal(reads.at(-1), "/work/project");
+  assert.deepEqual(writes, []);
+
+  await dialog.getByRole("button", { name: "Parent folder" }).click();
   await dialog.getByRole("option", { name: "project" }).click();
   assert.deepEqual(writes, []);
-  await dialog.getByRole("button", { name: "Select folder" }).click();
+  const selection = dialog.getByRole("contentinfo");
+  assert.equal(await selection.getByText("project", { exact: true }).count(), 1);
+  assert.equal(await selection.getByText("/work", { exact: true }).count(), 1);
+  await selection.getByRole("button", { name: "Select folder" }).click();
   await page.getByRole("dialog", { name: "Set up a provider" }).waitFor();
   assert.deepEqual(writes, [{ workingDirectory: "/work/project" }]);
   assert.equal(setupReads(), 2);

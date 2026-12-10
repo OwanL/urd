@@ -251,6 +251,79 @@
   border-color: var(--accent);
   font-weight: 600;
 }
+.folder-picker-inline .folder-picker-breadcrumbs {
+  padding-inline: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-5);
+  background: var(--surface-input);
+  cursor: text;
+}
+.folder-picker-inline .folder-picker-breadcrumbs button {
+  min-height: 30px;
+}
+.folder-picker-inline .folder-picker-list {
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-6);
+  background: var(--surface-input);
+}
+.folder-picker-inline .directory-list-row {
+  border: 1px solid transparent;
+  touch-action: manipulation;
+  user-select: none;
+}
+.folder-picker-inline .directory-list-row[data-selected] {
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-input));
+}
+.folder-picker-inline .folder-picker-list:has([role="listbox"]:focus-visible) {
+  outline: var(--focus-outline);
+  outline-offset: -1px;
+}
+.folder-picker-inline .directory-list [role="listbox"]:focus-visible {
+  outline: none;
+}
+.folder-picker-inline .folder-picker-actions {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.folder-picker-inline .folder-picker-selection {
+  min-height: 38px;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+}
+.folder-picker-inline .folder-picker-selection strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+.folder-picker-inline .folder-picker-selection code {
+  color: var(--text-secondary);
+}
+.folder-picker-inline .folder-picker-save {
+  flex: 0 0 auto;
+  padding-inline: 12px;
+  color: var(--surface-input);
+  background: var(--text-primary);
+  border-color: var(--text-primary);
+}
+.folder-picker-inline button.folder-picker-save:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+@media (forced-colors: active) {
+  .folder-picker-inline .directory-list-row[data-selected] {
+    border-color: Highlight;
+  }
+}
 @media (max-height: 450px) {
   .folder-picker {
     padding: 8px;

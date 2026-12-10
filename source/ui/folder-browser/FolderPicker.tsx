@@ -1,5 +1,5 @@
 import type { ComponentChildren, RefObject } from "preact";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { RequestError } from "../http/RequestError.ts";
 import { DirectoryClient } from "./DirectoryClient.ts";
 import type { DirectoryListing } from "./DirectoryClient.ts";
@@ -39,12 +39,14 @@ export function FolderPicker({
   const heading = useRef<HTMLElement>(null);
   const pathInput = useRef<HTMLInputElement>(null);
   const breadcrumbs = useRef<HTMLElement>(null);
+  const restoreAddressFocus = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
   const focusAfterRead = useRef<Element | null>(null);
   const saveInProgress = useRef(false);
   const closed = useRef(false);
   const mounted = useRef(true);
   const readVersion = useRef(0);
+  const selectionId = useId();
   const [request, setRequest] = useState({ path: initialPath, filter: "", version: 0 });
   const [address, setAddress] = useState(initialPath ?? "");
   const [editingAddress, setEditingAddress] = useState(false);
@@ -109,6 +111,12 @@ export function FolderPicker({
       pathInput.current?.select();
     }
   }, [editingAddress]);
+
+  useLayoutEffect(() => {
+    if (editingAddress || loading || !restoreAddressFocus.current) return;
+    restoreAddressFocus.current = false;
+    breadcrumbs.current?.querySelector<HTMLElement>('[aria-current="location"]')?.focus();
+  }, [editingAddress, loading]);
 
   useLayoutEffect(() => {
     const nav = breadcrumbs.current;
@@ -204,8 +212,38 @@ export function FolderPicker({
     }
   };
 
+  const filter = (
+    <input
+      class="folder-picker-filter"
+      type="search"
+      aria-label="Filter folders"
+      placeholder="Filter folders"
+      maxLength={256}
+      value={request.filter}
+      disabled={
+        !canNavigate || !listing || editingAddress || (loading && request.path !== listing.path)
+      }
+      onInput={(event) => read(listing?.path ?? null, event.currentTarget.value, false)}
+    />
+  );
+  const candidateBreadcrumbs = candidate ? folderBreadcrumbs(candidate) : [];
+  const candidateName = candidateBreadcrumbs.at(-1)?.name ?? candidate ?? "Select a location";
+  const candidateParent = candidateBreadcrumbs.at(-2)?.path;
+  const selection = inline ? (
+    <div class="folder-picker-selection" id={selectionId} title={candidate ?? undefined}>
+      <strong>{candidateName}</strong>
+      {candidateParent && <code>{candidateParent}</code>}
+    </div>
+  ) : (
+    <div class="folder-picker-selection">
+      <span>Folder</span>
+      <code title={candidate ?? undefined}>{candidateName}</code>
+    </div>
+  );
+  const locationsAddress = inline && !listing?.path;
   const content = (
     <>
+      {inline && filter}
       <div class="folder-picker-location">
         <button
           type="button"
@@ -222,7 +260,7 @@ export function FolderPicker({
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (canNavigate && address.trim()) navigate(address);
+              if (canNavigate && !loading && address.trim()) navigate(address);
             }}
           >
             <input
@@ -236,67 +274,85 @@ export function FolderPicker({
                 setAddress(event.currentTarget.value);
                 clearFeedback();
               }}
+              onKeyDown={(event) => {
+                if (!inline || event.key !== "Escape") return;
+                event.preventDefault();
+                if (loading) return;
+                restoreAddressFocus.current = true;
+                setAddress(listing?.path ?? "");
+                setEditingAddress(false);
+                if (error) read(listing?.path ?? null, "", false);
+              }}
             />
-            <button
-              type="submit"
-              aria-label="Open folder"
-              disabled={!canNavigate || loading || !address.trim()}
-            >
-              <svg aria-hidden="true" viewBox="0 0 24 24">
-                <path d="M5 12h14m-6-6 6 6-6 6" />
-              </svg>
-            </button>
+            {!inline && (
+              <button
+                type="submit"
+                aria-label="Open folder"
+                disabled={!canNavigate || loading || !address.trim()}
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24">
+                  <path d="M5 12h14m-6-6 6 6-6 6" />
+                </svg>
+              </button>
+            )}
           </form>
         ) : (
           <>
-            <nav ref={breadcrumbs} class="folder-picker-breadcrumbs" aria-label="Folder location">
+            <nav
+              ref={breadcrumbs}
+              class="folder-picker-breadcrumbs"
+              aria-label="Folder location"
+              onClick={(event) => {
+                if (inline && canNavigate && !loading && event.target === event.currentTarget)
+                  setEditingAddress(true);
+              }}
+            >
               <button
                 type="button"
+                aria-current={locationsAddress ? "location" : undefined}
+                title={locationsAddress ? "Edit folder address" : undefined}
                 disabled={!canNavigate || loading}
-                onClick={() => navigate(null)}
+                onClick={() => (locationsAddress ? setEditingAddress(true) : navigate(null))}
               >
                 Locations
               </button>
               {listing?.path &&
-                folderBreadcrumbs(listing.path).map((crumb, index, crumbs) => (
-                  <span key={crumb.path}>
-                    <span aria-hidden="true">›</span>
-                    <button
-                      type="button"
-                      aria-current={index === crumbs.length - 1 ? "location" : undefined}
-                      title={crumb.path}
-                      disabled={!canNavigate || loading}
-                      onClick={() => navigate(crumb.path)}
-                    >
-                      {crumb.name}
-                    </button>
-                  </span>
-                ))}
+                folderBreadcrumbs(listing.path).map((crumb, index, crumbs) => {
+                  const current = index === crumbs.length - 1;
+                  const editAddress = inline && current;
+                  return (
+                    <span key={crumb.path}>
+                      <span aria-hidden="true">›</span>
+                      <button
+                        type="button"
+                        aria-current={current ? "location" : undefined}
+                        title={editAddress ? "Edit folder address" : crumb.path}
+                        disabled={!canNavigate || loading}
+                        onClick={() =>
+                          editAddress ? setEditingAddress(true) : navigate(crumb.path)
+                        }
+                      >
+                        {crumb.name}
+                      </button>
+                    </span>
+                  );
+                })}
             </nav>
-            <button
-              class="folder-picker-type-path"
-              type="button"
-              aria-label="Type a folder path"
-              disabled={!canNavigate || loading}
-              onClick={() => setEditingAddress(true)}
-            >
-              Type path
-            </button>
+            {!inline && (
+              <button
+                class="folder-picker-type-path"
+                type="button"
+                aria-label="Type a folder path"
+                disabled={!canNavigate || loading}
+                onClick={() => setEditingAddress(true)}
+              >
+                Type path
+              </button>
+            )}
           </>
         )}
       </div>
-      <input
-        class="folder-picker-filter"
-        type="search"
-        aria-label="Filter folders"
-        placeholder="Filter folders"
-        maxLength={256}
-        value={request.filter}
-        disabled={
-          !canNavigate || !listing || editingAddress || (loading && request.path !== listing.path)
-        }
-        onInput={(event) => read(listing?.path ?? null, event.currentTarget.value, false)}
-      />
+      {!inline && filter}
       {listing?.truncated && (
         <p class="folder-picker-guidance">More folders available. Filter to narrow the list.</p>
       )}
@@ -339,15 +395,9 @@ export function FolderPicker({
           {saveError && <p role="alert">{saveError}</p>}
         </div>
       )}
-      <div class="folder-picker-selection">
-        <span>Folder</span>
-        <code title={candidate ?? undefined}>
-          {candidate
-            ? (folderBreadcrumbs(candidate).at(-1)?.name ?? candidate)
-            : "Select a location"}
-        </code>
-      </div>
+      {!inline && selection}
       <footer class="folder-picker-actions">
+        {inline && selection}
         {onReset && (resetAvailable || saving === "reset") && (
           <button
             class="folder-picker-reset"
@@ -360,7 +410,7 @@ export function FolderPicker({
             {saving === "reset" ? "Resetting…" : "Reset to root"}
           </button>
         )}
-        {selectedPath && (
+        {!inline && selectedPath && (
           <button
             class="folder-picker-open"
             type="button"
@@ -378,6 +428,7 @@ export function FolderPicker({
         <button
           class="folder-picker-save"
           type="button"
+          aria-describedby={inline ? selectionId : undefined}
           aria-disabled={saveUnavailable}
           onClick={() => {
             if (!saveUnavailable && candidate) void save("select", () => onChoose(candidate));

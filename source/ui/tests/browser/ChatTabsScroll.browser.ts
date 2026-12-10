@@ -22,7 +22,7 @@ void test("tab strip scrolls without activation or reorder, while mouse dragging
     isMobile: true,
   });
   const url = `${server.resolvedUrls!.local[0]}chat-tabs-scroll-test`;
-  const strip = page.getByRole("tablist", { name: "Chats" });
+  const strip = page.locator(".chat-tab-list");
 
   async function checkScrolledWithoutActivation() {
     await page.waitForFunction(() => document.querySelector(".chat-tabs")!.scrollLeft > 0, null, {

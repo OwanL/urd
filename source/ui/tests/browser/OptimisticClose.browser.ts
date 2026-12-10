@@ -19,6 +19,38 @@ async function launchFixture(t: TestContext) {
   return { browser, url: `${server.resolvedUrls!.local[0]}optimistic-close-test` };
 }
 
+void test("Chats contains only tabs in the accessibility tree, even with a menu open", async (t) => {
+  const { browser, url } = await launchFixture(t);
+  const page = await browser.newPage();
+  await page.goto(url);
+
+  const bar = page.locator(".chat-tab-bar");
+  const tablist = page.getByRole("tablist", { name: "Chats" });
+  const first = page.getByRole("tab", { name: "First chat" });
+  const close = page.getByRole("button", { name: "Close First chat" });
+  await first.waitFor();
+
+  async function tabNames() {
+    const [heading, ...children] = (await tablist.ariaSnapshot()).split("\n");
+    assert.equal(heading, '- tablist "Chats":');
+    return children.map((child) => child.match(/^  - tab "([^,]+),/)?.[1] ?? child);
+  }
+
+  assert.deepEqual(await tabNames(), ["First chat", "Second chat"]);
+  assert.match(await bar.ariaSnapshot(), /^- button "Close First chat"$/m);
+  await first.press("Shift+F10");
+  const menu = page.getByRole("menu", { name: "First chat actions" });
+  await menu.waitFor();
+  assert.deepEqual(await tabNames(), ["First chat", "Second chat"]);
+  assert.match(await bar.ariaSnapshot(), /^- menu "First chat actions":$/m);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+
+  await close.click();
+  await first.waitFor({ state: "detached" });
+  assert.deepEqual(await tabNames(), ["Second chat"]);
+});
+
 void test("closing a chat hides its tab and moves focus before the server responds", async (t) => {
   const { browser, url } = await launchFixture(t);
   const page = await browser.newPage();
@@ -170,7 +202,7 @@ void test("pinning keeps selection and restores compact ordered tabs on reload",
   }
   async function order() {
     return page
-      .locator('[role="tablist"][aria-label="Chats"] [role="tab"]')
+      .locator('.chat-tab-list [role="tab"]')
       .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")?.split(",")[0]));
   }
   await first.and(page.locator('[aria-selected="true"]')).waitFor();
@@ -261,7 +293,7 @@ void test("tab order and pins are shared without sharing selection or drafts", a
   await leftSecond.press("Shift+F10");
   await left.getByRole("menuitem", { name: "Pin tab", exact: true }).click();
   await right.waitForFunction(() => {
-    const tabs = document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]');
+    const tabs = document.querySelectorAll('.chat-tab-list [role="tab"]');
     return (
       tabs[0]?.getAttribute("aria-label")?.startsWith("Second chat") &&
       tabs[0]?.closest(".chat-tab")?.classList.contains("is-pinned")
@@ -285,13 +317,13 @@ void test("tab order and pins are shared without sharing selection or drafts", a
     () => JSON.parse(localStorage.getItem("fixture.workspace.tabs")!).revision >= 3,
   );
   await left.waitForFunction(() => {
-    const tabs = document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]');
+    const tabs = document.querySelectorAll('.chat-tab-list [role="tab"]');
     return tabs[0]?.getAttribute("aria-label")?.startsWith("First chat");
   });
   await right.evaluate(() => window.optimisticClose.setHidden(false));
   await right.waitForFunction((previous) => window.optimisticClose.tabReads > previous, reads);
   await right.waitForFunction(() => {
-    const tabs = document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]');
+    const tabs = document.querySelectorAll('.chat-tab-list [role="tab"]');
     return (
       tabs[0]?.getAttribute("aria-label")?.startsWith("First chat") &&
       tabs[0]?.closest(".chat-tab")?.classList.contains("is-pinned")
@@ -303,7 +335,7 @@ void test("tab order and pins are shared without sharing selection or drafts", a
   await rightFirst.waitFor();
   await right.waitForFunction(() => window.optimisticClose.tabReads > 0);
   await right.waitForFunction(() => {
-    const tabs = document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]');
+    const tabs = document.querySelectorAll('.chat-tab-list [role="tab"]');
     return (
       tabs[0]?.getAttribute("aria-label")?.startsWith("First chat") &&
       tabs[0]?.closest(".chat-tab")?.classList.contains("is-pinned")

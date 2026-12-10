@@ -169,8 +169,8 @@ for (const lines of [1, 5]) {
     const page = await host.browserPage(context, existing);
     const work = host.model.enqueueHeld({ text: "Finished response" });
     t.after(work.release);
-    const tabs = page.getByRole("tablist", { name: "Chats" });
-    await tabs.getByRole("tab", { selected: true }).waitFor();
+    const tabs = page.locator(".chat-tab-list").getByRole("tab");
+    await tabs.and(page.getByRole("tab", { selected: true })).waitFor();
     const newChat = page.getByRole("button", { name: "New chat", exact: true });
     await newChat.click();
     const local = page.getByRole("region", { name: "New chat", exact: true });
@@ -234,7 +234,7 @@ for (const lines of [1, 5]) {
     assert.equal(await local.getByText("Input accepted", { exact: true }).count(), 0);
     assert.equal(await draft.inputValue(), "");
     assert.equal(await draft.getAttribute("readonly"), "");
-    assert.equal(await tabs.getByRole("tab").count(), 2, "no transient ordinary tab");
+    assert.equal(await tabs.count(), 2, "no transient ordinary tab");
     const { spare, top } = await draft.evaluate((input) => ({
       spare: parseFloat(getComputedStyle(input).marginBottom),
       top: input.closest("form")!.getBoundingClientRect().top,
@@ -264,6 +264,6 @@ for (const lines of [1, 5]) {
       );
     }
     assert.equal(await local.count(), 0);
-    assert.equal(await tabs.getByRole("tab").count(), 3);
+    assert.equal(await tabs.count(), 3);
   });
 }

@@ -83,6 +83,7 @@ function updateTabStripEdges(strip: HTMLDivElement) {
 
 const noWorkingTabs: readonly { id: string; title: string; status?: string | undefined }[] = [];
 const arrangementGroup = (tab: ChatTab) => tabGroup(tab.pinned, !!tab.questionStatus);
+const tabButtonId = (id: string) => `tab-${id}`;
 
 export function ChatTabs({
   tabs,
@@ -274,7 +275,9 @@ export function ChatTabs({
 
   function focusTab(id: string) {
     requestAnimationFrame(() => {
-      const tab = tabList.current?.querySelector<HTMLButtonElement>(`#tab-${CSS.escape(id)}`);
+      const tab = tabList.current?.querySelector<HTMLButtonElement>(
+        `#${CSS.escape(tabButtonId(id))}`,
+      );
       (tab ?? workingToggle.current)?.focus({ preventScroll: true });
       const strip = drag.strip.current;
       const slot = tab?.closest<HTMLElement>(".chat-tab");
@@ -288,7 +291,7 @@ export function ChatTabs({
     });
   }
   async function closeTab(id: string) {
-    const closingTab = document.getElementById(`tab-${id}`);
+    const closingTab = document.getElementById(tabButtonId(id));
     const gesture = animateChanges ? closeTally.capture(closingTab) : null;
     closingTab?.focus({ preventScroll: true });
     const closing = onClose(id);
@@ -306,7 +309,7 @@ export function ChatTabs({
     const revealActive = () => {
       if (strip.classList.contains("is-reordering")) return;
       strip
-        .querySelector(`#tab-${CSS.escape(activeId)}`)
+        .querySelector(`#${CSS.escape(tabButtonId(activeId))}`)
         ?.closest(".chat-tab")
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     };
@@ -419,7 +422,7 @@ export function ChatTabs({
     const tabButton = (
       <button
         type="button"
-        id={`tab-${id}`}
+        id={tabButtonId(id)}
         role="tab"
         aria-label={tabLabel}
         aria-description={
@@ -530,7 +533,7 @@ export function ChatTabs({
             placement="below"
             canOpen={() => {
               if (!attached) return true;
-              const label = document.getElementById(`tab-${id}`)?.querySelector(".tab-title");
+              const label = document.getElementById(tabButtonId(id))?.querySelector(".tab-title");
               return !!label && label.scrollWidth > label.clientWidth;
             }}
             disabled={dragging || (target?.rootId === id && target.explicit) || context?.id === id}
@@ -633,11 +636,18 @@ export function ChatTabs({
           focusFallback={restoreTabFocus}
         />
       </div>
+      {/* The visual strip also contains close buttons and menus; the tablist owns only tabs. */}
+      {tabOrder.length > 0 && (
+        <div
+          class="chat-tab-list-semantics"
+          role="tablist"
+          aria-label="Chats"
+          aria-owns={tabOrder.map(({ id }) => tabButtonId(id)).join(" ")}
+        />
+      )}
       <div
         ref={tabList}
         class="chat-tab-list"
-        role="tablist"
-        aria-label="Chats"
         onPointerDownCapture={drag.resetClick}
         onClickCapture={drag.suppressClick}
         onKeyDown={navigateTabs}

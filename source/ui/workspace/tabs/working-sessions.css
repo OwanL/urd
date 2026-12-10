@@ -11,6 +11,10 @@
   container-type: inline-size;
 }
 
+.chat-tab-list-semantics {
+  position: absolute;
+}
+
 .chat-tab-list {
   display: flex;
   flex: 1 1 0;

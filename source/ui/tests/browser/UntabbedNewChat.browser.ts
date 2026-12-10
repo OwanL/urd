@@ -108,7 +108,7 @@ void test("new chat stays local until an accepted first message, including while
     return route.fulfill({ status: 404 });
   });
   await page.goto(`${server.resolvedUrls!.local[0]}new-chat-test`);
-  const tabsInHeader = page.locator('[role="tablist"][aria-label="Chats"] [role="tab"]');
+  const tabsInHeader = page.locator('.chat-tab-list [role="tab"]');
   const existing = page.locator(`#tab-${sessionId}`);
   await existing.waitFor();
   await page.getByRole("button", { name: "New chat", exact: true }).click();
@@ -168,8 +168,7 @@ void test("new chat stays local until an accepted first message, including while
   await draft.fill("Existing chat draft");
   accept?.();
   await page.waitForFunction(
-    () =>
-      document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]').length === 2,
+    () => document.querySelectorAll('.chat-tab-list [role="tab"]').length === 2,
   );
   assert.ok(submittedSession);
   assert.equal(
@@ -187,8 +186,7 @@ void test("new chat stays local until an accepted first message, including while
   await draft.fill("Another first message");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await page.waitForFunction(
-    () =>
-      document.querySelectorAll('[role="tablist"][aria-label="Chats"] [role="tab"]').length === 3,
+    () => document.querySelectorAll('.chat-tab-list [role="tab"]').length === 3,
   );
   await page.locator(`.chat-tabs #tab-${submittedSession}[aria-selected="true"]`).waitFor();
 

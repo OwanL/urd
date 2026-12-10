@@ -1,0 +1,108 @@
+.file-tree {
+  min-width: 0;
+  padding-block: 5px;
+  background: transparent;
+  font-size: 13px;
+}
+.file-tree-branch {
+  outline: none;
+}
+.file-tree-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: calc(6px + min((var(--depth) - 1) * 20px, 42%)) 8px;
+  color: var(--text-primary);
+  cursor: default;
+  user-select: none;
+}
+.file-tree-row:hover,
+.file-tree-row[aria-selected="true"],
+.file-tree-branch[aria-selected="true"] > .file-tree-row {
+  background: var(--surface-hover);
+}
+.file-tree-row[aria-selected="true"],
+.file-tree-branch[aria-selected="true"] > .file-tree-row {
+  box-shadow: inset 2px 0 var(--accent);
+}
+.file-tree-branch:focus-visible > .file-tree-row {
+  outline: var(--focus-outline);
+  outline-offset: -2px;
+}
+.file-tree .file-tree-disclosure {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 25px;
+  height: 28px;
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  background: transparent;
+}
+.file-tree-disclosure svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  transition: transform 100ms;
+}
+.file-tree-disclosure[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.file-tree-icon {
+  flex: 0 0 17px;
+  height: 17px;
+  margin-inline: 2px 8px;
+  fill: none;
+  stroke: var(--text-secondary);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+}
+.file-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-tree-check {
+  display: grid;
+  flex: 0 0 24px;
+  min-height: 28px;
+  align-items: center;
+  cursor: pointer;
+}
+.file-tree-check svg {
+  width: 15px;
+  height: 15px;
+  margin-inline-start: 1px;
+  border: 1px solid var(--text-secondary);
+  border-radius: 3px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+.file-tree-check[data-checked="true"] svg,
+.file-tree-check[data-checked="mixed"] svg {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--surface-input);
+}
+.file-tree-check[data-disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+@media (forced-colors: active) {
+  .file-tree-row[aria-selected="true"],
+  .file-tree-branch[aria-selected="true"] > .file-tree-row {
+    border-inline-start: 2px solid Highlight;
+    padding-inline-start: calc(4px + min((var(--depth) - 1) * 20px, 42%));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .file-tree-disclosure svg {
+    transition: none;
+  }
+}

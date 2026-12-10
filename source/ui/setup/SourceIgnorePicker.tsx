@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { FileTree, type FileTreeNode } from "../controls/FileTree.tsx";
 import { requestJson } from "../http/Requests.ts";
 import {
   buildSourceTree,
@@ -70,6 +71,8 @@ function Picker({
   const [revision, setRevision] = useState(0);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const openedDirectory = useRef<string | null>(null);
+  const removedFocusedPath = useRef<string | null>(null);
+  const sourcesRegion = useRef<HTMLElement | null>(null);
   const generation = useRef(0);
   const saving = useRef(false);
   const callback = useRef(onBusyChange);
@@ -183,71 +186,18 @@ function Picker({
     [kind, rules],
   );
 
+  const { fileTree, nodesById } = useMemo(() => buildFileTree(tree, rules), [tree, rules]);
+  useLayoutEffect(() => {
+    if (!removedFocusedPath.current) return;
+    removedFocusedPath.current = null;
+    if (!fileTree.length && document.activeElement === document.body)
+      sourcesRegion.current?.focus();
+  }, [fileTree]);
   if (!active) return null;
-  function row(node: SourceNode, depth: number) {
-    if (!rules) return null;
-    const byName =
-      node.file && rules.filenames.some((name) => filenameKey(name) === filenameKey(node.name));
-    const selection = sourceSelection(node, rules, rules.filenames);
-    const checked = selection === "all";
-    const open = expanded.has(pathKey(node.path));
-    return (
-      <div key={node.path}>
-        <div class="source-preview-row" style={{ paddingLeft: 8 + depth * 18 }}>
-          {!node.file ? (
-            <button
-              class="source-preview-disclosure"
-              type="button"
-              aria-label={`${open ? "Collapse" : "Expand"} ${node.path}`}
-              aria-expanded={open}
-              onClick={() =>
-                setExpanded((old) => {
-                  const next = new Set(old);
-                  if (open) next.delete(pathKey(node.path));
-                  else next.add(pathKey(node.path));
-                  return next;
-                })
-              }
-            >
-              {open ? "▾" : "▸"}
-            </button>
-          ) : (
-            <span class="source-preview-spacer" />
-          )}
-          <span class="source-preview-name" title={node.path}>
-            {node.name}
-          </span>
-          {!node.file && (
-            <span class="source-preview-muted">{formatSourceCount(node.count, kind)}</span>
-          )}
-          {byName && <span class="source-preview-inherited">Filename</span>}
-          <input
-            type="checkbox"
-            aria-label={`Ignore ${node.path}`}
-            checked={checked}
-            ref={(element) => {
-              if (element) element.indeterminate = selection === "partial";
-            }}
-            disabled={byName || busy}
-            onChange={() => void save({ ...rules, ...setSourceIgnored(rules, node, !checked) })}
-          />
-        </div>
-        {open && node.children.map((child) => row(child, depth + 1))}
-      </div>
-    );
+  const names = [...(listing?.filenames ?? [])];
+  for (const name of rules?.filenames ?? []) {
+    if (!names.some((item) => filenameKey(item) === filenameKey(name))) names.push(name);
   }
-  const visiblePaths = new Set<string>();
-  function collect(nodes: SourceNode[]) {
-    for (const node of nodes) {
-      visiblePaths.add(pathKey(node.path));
-      collect(node.children);
-    }
-  }
-  collect(tree);
-  const missingRoots = rules
-    ? [...rules.paths, ...rules.includes].filter((path) => !visiblePaths.has(pathKey(path)))
-    : [];
-  const names = listing?.filenames ?? [];
   const nameCounts = new Map<string, number>();
   for (const path of listing?.paths ?? []) {
     const name = path.split(/[\\/]/).pop() ?? path;
@@ -270,11 +220,45 @@ function Picker({
         !readFailed && <div>Loading {kind}…</div>
       ) : (
         <>
+          <section
+            ref={sourcesRegion}
+            class="source-preview-section"
+            aria-label="Sources"
+            tabIndex={-1}
+          >
+            {fileTree.length ? (
+              <FileTree
+                label={`${kind} sources`}
+                nodes={fileTree}
+                expandedIds={[...expanded]}
+                onExpandedChange={(ids) => setExpanded(new Set(ids))}
+                disabled={busy}
+                onToggle={(id) => {
+                  const focused = document.activeElement;
+                  removedFocusedPath.current =
+                    focused instanceof HTMLElement &&
+                    focused.matches('[role="treeitem"]') &&
+                    focused.dataset.value === id
+                      ? id
+                      : null;
+                  const node = nodesById.get(id);
+                  if (!node) return;
+                  // A filename rule affects the display, not the location action. A mixed
+                  // location becomes fully included; a wholly included location can be excluded.
+                  const locationSelection = sourceSelection(node, rules, []);
+                  void save({
+                    ...rules,
+                    ...setSourceIgnored(rules, node, locationSelection === "none"),
+                  });
+                }}
+              />
+            ) : (
+              <div>No sources found.</div>
+            )}
+          </section>
           {kind === "instructions" && (
-            <section class="source-preview-section" aria-label="Ignore by filename">
-              <div class="source-preview-heading">
-                Ignore by filename <span class="source-preview-muted">All folders</span>
-              </div>
+            <details class="source-preview-section source-preview-filenames">
+              <summary class="source-preview-heading">Ignore by filename</summary>
               <div class="source-preview-names">
                 {names.map((name) => {
                   const count = nameCounts.get(filenameKey(name)) ?? 0;
@@ -307,43 +291,8 @@ function Picker({
                   );
                 })}
               </div>
-            </section>
+            </details>
           )}
-          <section class="source-preview-section" aria-label="Ignore by location">
-            <div class="source-preview-heading">
-              Ignore by location <span class="source-preview-muted">Ignore</span>
-            </div>
-            <div class="source-preview-tree">
-              {tree.length ? (
-                tree.map((node) => row(node, 0))
-              ) : (
-                <div class="source-preview-row">No sources found.</div>
-              )}
-            </div>
-            {missingRoots.map((path) => {
-              const node: SourceNode = { name: path, path, children: [], count: 0, file: false };
-              const selection = sourceSelection(node, rules, rules.filenames);
-              return (
-                <label class="source-preview-row" key={path}>
-                  <span class="source-preview-name" title={path}>
-                    {path}
-                  </span>
-                  <input
-                    type="checkbox"
-                    aria-label={`Ignore ${path}`}
-                    checked={selection === "all"}
-                    ref={(element) => {
-                      if (element) element.indeterminate = selection === "partial";
-                    }}
-                    disabled={busy}
-                    onChange={() =>
-                      void save({ ...rules, ...setSourceIgnored(rules, node, selection !== "all") })
-                    }
-                  />
-                </label>
-              );
-            })}
-          </section>
           <div class="source-preview-estimate" role="status">
             {formatEstimate(listing, kind)}
             {readFailed ? " · Out of date" : listing.partial || updating ? " · Updating…" : ""}
@@ -352,6 +301,43 @@ function Picker({
       )}
     </div>
   );
+}
+
+function buildFileTree(tree: SourceNode[], rules: Rules | null) {
+  const nodesById = new Map<string, SourceNode>();
+  if (!rules) return { fileTree: [], nodesById };
+  const filenameRules = new Set(rules.filenames.map(filenameKey));
+  const toFileTreeNode = (node: SourceNode): FileTreeNode => {
+    const id = pathKey(node.path);
+    nodesById.set(id, node);
+    let check: FileTreeNode["check"];
+    return {
+      id,
+      name: node.name,
+      kind: node.file ? "file" : "folder",
+      detail: node.path,
+      children: node.children.map(toFileTreeNode),
+      // Resolve on first display, once per rule and listing snapshot.
+      get check(): NonNullable<FileTreeNode["check"]> {
+        if (check) return check;
+        const byName = node.file && filenameRules.has(filenameKey(node.name));
+        const selection = sourceSelection(node, rules, rules.filenames);
+        check = {
+          state: selection === "partial" ? "mixed" : selection === "none",
+          disabled: byName,
+          ...(byName ? { reason: "Excluded by filename" } : {}),
+        };
+        return check;
+      },
+    };
+  };
+  const fileTree = tree.map(toFileTreeNode);
+  for (const path of [...rules.paths, ...rules.includes]) {
+    if (!nodesById.has(pathKey(path))) {
+      fileTree.push(toFileTreeNode({ name: path, path, children: [], count: 0, file: false }));
+    }
+  }
+  return { fileTree, nodesById };
 }
 
 function formatSourceCount(count: number, kind: Kind): string {

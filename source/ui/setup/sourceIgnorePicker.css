@@ -6,16 +6,12 @@
   margin: 0 0 16px;
 }
 .source-preview-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
   margin: 0 0 8px;
   font-size: 13px;
   font-weight: 600;
+  cursor: pointer;
 }
-.source-preview-muted,
-.source-preview-inherited {
+.source-preview-muted {
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 400;
@@ -37,56 +33,6 @@
 .source-preview-name-option > input {
   flex: none;
   margin: 0;
-}
-.source-preview-name-option .source-preview-muted {
-  flex: none;
-}
-.source-preview-tree {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-6);
-  padding: 4px 0;
-}
-.source-preview-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 30px;
-  padding-right: 10px;
-  font-size: 13px;
-}
-.source-preview-disclosure,
-.source-preview-spacer {
-  flex: none;
-  width: 20px;
-  height: 24px;
-}
-.source-preview-disclosure {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font: inherit;
-}
-.source-preview-disclosure:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: -2px;
-}
-.source-preview-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.source-preview-row > input {
-  flex: none;
-  margin: 0 0 0 auto;
-}
-.source-preview-inherited {
-  margin-left: auto;
-  white-space: nowrap;
-}
-.source-preview-inherited + input {
-  margin-left: 0;
 }
 .source-preview input {
   accent-color: var(--text-primary);

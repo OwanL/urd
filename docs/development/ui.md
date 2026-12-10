@@ -137,18 +137,24 @@ session status, including inactive tabs, without reading their transcripts. With
 title they keep the existing placeholder.
 Before the first Send, New chat shows the current working directory with an explicit Edit action;
 Settings owns the default. An existing empty chat also shows its current directory. Edit opens a
-single directory editor with breadcrumbs and an editable address, with an explicit Select
-folder/Cancel decision; browsing never applies a change.
+folder tree with an editable path and an explicit Select folder/Cancel decision; expanding or
+selecting a tree row never applies a change.
 An unset default resolves to the filesystem root. Changing the current path affects only the local
 draft or the selected empty chat; changes in Settings do not overwrite an explicit directory.
 Typing keeps the choice visible; the composer always uses “Ask Urd”. Acceptance locks the chat's directory,
 including when provider setup fails before visible history. Changing a chat's directory
 never changes the default.
-The shared folder browser uses Zag's Preact listbox for selection, keyboard navigation
-and typeahead. Click selects a folder; double-click, Enter or Open browses it. Breadcrumbs,
-Up and filtering all follow the displayed location. Select folder applies the selected child
-or the current location when no child is selected. Pending reads and uncommitted typed addresses
-block selection; failed reads retain the last location and can be retried.
+Folder selection and instruction/skill inclusion share a headless Zag tree with Urd's own
+row styling, keyboard navigation and focus treatment. Folder rows select; their chevrons expand
+without selecting or saving. Direct path entry reveals another location. Directory children load
+on expansion, not through a recursive filesystem scan. Truncated branches expose filtering on
+demand. Select folder confirms the selected directory; uncommitted typed paths cannot silently
+save the previous selection. Failed reads can be retried without losing the usable tree.
+Instruction and skill checkboxes mean included, with mixed states for partially included folders.
+Folder toggles apply inherited location rules rather than enumerating only visible descendants.
+Filename exclusions, location exceptions and saved paths absent from the current scan remain
+intact; expanding a source never changes its inclusion. Filename rules remain available on demand.
+Source changes still save immediately through the existing preferences API.
 Unknown directory saves block Send until an explicit snapshot read confirms the current
 directory; writes are never automatically repeated.
 The composer gives the caret its new line immediately as the top edge eases into place.

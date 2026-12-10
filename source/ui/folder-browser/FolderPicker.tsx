@@ -1,11 +1,8 @@
 import type { ComponentChildren, RefObject } from "preact";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { RequestError } from "../http/RequestError.ts";
-import { DirectoryClient } from "./DirectoryClient.ts";
-import type { DirectoryListing } from "./DirectoryClient.ts";
-import { DirectoryList } from "./DirectoryList.tsx";
-import { folderBreadcrumbs } from "./FolderPath.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { FileTree } from "../controls/FileTree.tsx";
 import { Popover } from "../controls/Popover.tsx";
+import { useDirectoryTree, type DirectoryBranch } from "./useDirectoryTree.ts";
 import "./folder-picker.css";
 
 type FolderPickerProps = {
@@ -35,25 +32,20 @@ export function FolderPicker({
   busy = false,
   feedback,
 }: FolderPickerProps) {
-  const client = useMemo(() => new DirectoryClient(new URL(window.location.origin)), []);
-  const heading = useRef<HTMLElement>(null);
-  const pathInput = useRef<HTMLInputElement>(null);
-  const breadcrumbs = useRef<HTMLElement>(null);
-  const restoreAddressFocus = useRef(false);
-  const listRef = useRef<HTMLDivElement>(null);
-  const focusAfterRead = useRef<Element | null>(null);
+  const directory = useDirectoryTree(initialPath);
+  const { location, locating, locationError, locationTarget, browse } = directory;
+  const initialFocus = useRef<HTMLDivElement>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const focusAfterBrowse = useRef<Element | null>(null);
   const saveInProgress = useRef(false);
   const closed = useRef(false);
   const mounted = useRef(true);
-  const readVersion = useRef(0);
-  const selectionId = useId();
-  const [request, setRequest] = useState({ path: initialPath, filter: "", version: 0 });
-  const [address, setAddress] = useState(initialPath ?? "");
-  const [editingAddress, setEditingAddress] = useState(false);
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [listing, setListing] = useState<DirectoryListing | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{
+    location: typeof location;
+    selectedPath: string | null;
+    address: string;
+  } | null>(null);
   const [saving, setSaving] = useState<"select" | "reset" | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -67,7 +59,8 @@ export function FolderPicker({
 
   // This centered picker obscures its surroundings, unlike the nonmodal menus using Popover.
   useLayoutEffect(() => {
-    const picker = heading.current?.closest<HTMLElement>(".folder-picker");
+    if (inline) return;
+    const picker = initialFocus.current?.closest<HTMLElement>(".folder-picker");
     if (!picker) return;
     const containFocus = (event: KeyboardEvent) => {
       const active = picker.ownerDocument.activeElement;
@@ -80,12 +73,13 @@ export function FolderPicker({
       )
         return;
       const controls = Array.from(
-        picker.querySelectorAll<HTMLElement>("button, input, [tabindex]"),
+        picker.querySelectorAll<HTMLElement>("button, input, summary, [tabindex]"),
       ).filter(
         (element) =>
           element.tabIndex >= 0 &&
           !element.matches(":disabled") &&
-          element.getClientRects().length > 0,
+          element.getClientRects().length > 0 &&
+          element.checkVisibility(),
       );
       const first = controls[0];
       const last = controls.at(-1);
@@ -103,91 +97,52 @@ export function FolderPicker({
     const ownerDocument = picker.ownerDocument;
     ownerDocument.addEventListener("keydown", containFocus);
     return () => ownerDocument.removeEventListener("keydown", containFocus);
-  }, []);
+  }, [inline]);
 
   useLayoutEffect(() => {
-    if (editingAddress) {
-      pathInput.current?.focus({ preventScroll: true });
-      pathInput.current?.select();
-    }
-  }, [editingAddress]);
-
-  useLayoutEffect(() => {
-    if (editingAddress || loading || !restoreAddressFocus.current) return;
-    restoreAddressFocus.current = false;
-    breadcrumbs.current?.querySelector<HTMLElement>('[aria-current="location"]')?.focus();
-  }, [editingAddress, loading]);
-
-  useLayoutEffect(() => {
-    const nav = breadcrumbs.current;
-    if (!nav || editingAddress) return;
-    const revealLocation = () => {
-      nav.scrollLeft = nav.scrollWidth;
-    };
-    revealLocation();
-    const observer = new ResizeObserver(revealLocation);
-    observer.observe(nav);
-    return () => observer.disconnect();
-  }, [listing?.path, editingAddress]);
-
-  useLayoutEffect(() => {
-    if (loading) return;
-    const origin = focusAfterRead.current;
-    focusAfterRead.current = null;
+    if (!location) return;
+    if (scroll.current) scroll.current.scrollTop = 0;
+    const origin = focusAfterBrowse.current;
+    focusAfterBrowse.current = null;
     const active = document.activeElement;
     if (
-      !error &&
-      (active?.classList.contains("folder-picker") ||
-        (origin && (active === origin || active === document.body)))
+      active !== initialFocus.current &&
+      !(origin && (active === origin || active === document.body))
     )
-      listRef.current?.focus({ preventScroll: true });
-  }, [listing, loading, error]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const version = request.version;
-    void client
-      .list(request.path, request.filter, controller.signal)
-      .then((result) => {
-        if (controller.signal.aborted || version !== readVersion.current) return;
-        setListing(result);
-        setAddress(result.path ?? "");
-        setEditingAddress(false);
-      })
-      .catch((cause: unknown) => {
-        if (!controller.signal.aborted && version === readVersion.current)
-          setError(readFailure(cause));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted && version === readVersion.current) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [client, request]);
+      return;
+    const row = treeRef.current?.querySelector<HTMLElement>(
+      '[role="treeitem"][aria-selected="true"], [role="treeitem"][tabindex="0"]',
+    );
+    (row ?? initialFocus.current)?.focus({ preventScroll: true });
+  }, [location]);
 
   const clearFeedback = () => {
     setSaveError(null);
+    directory.clearLocationError();
     onDraftChange?.();
   };
-  const read = (path: string | null, filter: string, restoreFocus: boolean) => {
-    if (saving || busy) return;
-    focusAfterRead.current = restoreFocus ? document.activeElement : null;
-    const version = ++readVersion.current;
-    setLoading(true);
-    setError(null);
-    setSelectedPath(null);
-    clearFeedback();
-    setRequest({ path, filter, version });
-  };
-  const navigate = (path: string | null) => read(path, "", true);
   const close = (returnFocus: boolean) => {
     if (closed.current || !onClose) return;
     closed.current = true;
     onClose(returnFocus);
   };
-  const candidate = selectedPath ?? listing?.path ?? null;
-  const addressDirty = editingAddress && address !== (listing?.path ?? "");
-  const saveUnavailable = !!saving || busy || loading || !!error || addressDirty || !candidate;
-  const canNavigate = !saving && !busy;
+  const currentDraft = draft?.location === location ? draft : null;
+  const candidate = currentDraft?.selectedPath ?? location?.path ?? null;
+  const address = currentDraft?.address ?? candidate ?? (!location ? (initialPath ?? "") : "");
+  const addressDirty = address !== (candidate ?? (!location ? (initialPath ?? "") : ""));
+  const locked = !!saving || busy;
+  const saveUnavailable = locked || locating || addressDirty || !candidate;
+  const select = (path: string) => {
+    setDraft({ location, selectedPath: path, address: path });
+    clearFeedback();
+  };
+  const openLocation = (path: string | null) => {
+    focusAfterBrowse.current = document.activeElement;
+    clearFeedback();
+    browse(path);
+  };
+  const parent = location?.parentPath;
+  const canGoUp = location?.path && (parent != null || /^[A-Za-z]:|^\\\\/.test(location.path));
 
   const save = async (action: "select" | "reset", performSave: () => Promise<boolean>) => {
     if (saveInProgress.current || busy) return;
@@ -197,195 +152,121 @@ export function FolderPicker({
     try {
       const saved = await performSave();
       if (!mounted.current || closed.current) return;
-      saveInProgress.current = false;
-      setSaving(null);
       if (saved) close(true);
     } catch {
       if (!mounted.current || closed.current) return;
-      saveInProgress.current = false;
-      setSaving(null);
       setSaveError(
         action === "reset"
           ? "Reset could not be confirmed. Check the current directory before trying again."
           : "Folder selection could not be confirmed. Check the current directory before trying again.",
       );
+    } finally {
+      saveInProgress.current = false;
+      if (mounted.current && !closed.current) setSaving(null);
     }
   };
+  const renderBranch = (path: string | null) => {
+    const branch = directory.branches.get(path);
+    return (
+      <BranchFeedback
+        key={path ?? "locations"}
+        name={path ?? "Locations"}
+        branch={branch}
+        disabled={locked || locating}
+        onFilter={(filter) => directory.readBranch(path, filter)}
+        onRetry={(trigger, filter) => {
+          (trigger.closest<HTMLElement>('[role="treeitem"]') ?? initialFocus.current)?.focus({
+            preventScroll: true,
+          });
+          directory.readBranch(path, filter);
+        }}
+      />
+    );
+  };
 
-  const filter = (
-    <input
-      class="folder-picker-filter"
-      type="search"
-      aria-label="Filter folders"
-      placeholder="Filter folders"
-      maxLength={256}
-      value={request.filter}
-      disabled={
-        !canNavigate || !listing || editingAddress || (loading && request.path !== listing.path)
-      }
-      onInput={(event) => read(listing?.path ?? null, event.currentTarget.value, false)}
-    />
-  );
-  const candidateBreadcrumbs = candidate ? folderBreadcrumbs(candidate) : [];
-  const candidateName = candidateBreadcrumbs.at(-1)?.name ?? candidate ?? "Select a location";
-  const candidateParent = candidateBreadcrumbs.at(-2)?.path;
-  const selection = inline ? (
-    <div class="folder-picker-selection" id={selectionId} title={candidate ?? undefined}>
-      <strong>{candidateName}</strong>
-      {candidateParent && <code>{candidateParent}</code>}
-    </div>
-  ) : (
-    <div class="folder-picker-selection">
-      <span>Folder</span>
-      <code title={candidate ?? undefined}>{candidateName}</code>
-    </div>
-  );
-  const locationsAddress = inline && !listing?.path;
   const content = (
     <>
-      {inline && filter}
-      <div class="folder-picker-location">
-        <button
-          type="button"
-          aria-label="Parent folder"
-          title="Parent folder"
-          disabled={!canNavigate || loading || !listing?.parentPath}
-          onClick={() => listing?.parentPath && navigate(listing.parentPath)}
+      <div ref={initialFocus} class="folder-picker-initial" tabIndex={-1} autoFocus={inline}>
+        <form
+          class="folder-picker-path"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!locked && addressDirty && address.trim()) openLocation(address);
+          }}
         >
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <path d="M12 19V5m-7 7 7-7 7 7" />
-          </svg>
-        </button>
-        {editingAddress ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (canNavigate && !loading && address.trim()) navigate(address);
+          <input
+            aria-label="Folder path"
+            autoComplete="off"
+            spellcheck={false}
+            placeholder="Type an absolute path"
+            value={address}
+            readOnly={locked || locating}
+            onInput={(event) => {
+              setDraft({ location, selectedPath: candidate, address: event.currentTarget.value });
+              clearFeedback();
             }}
-          >
-            <input
-              ref={pathInput}
-              aria-label="Folder address"
-              autoComplete="off"
-              spellcheck={false}
-              value={address}
-              readOnly={!canNavigate || loading}
-              onInput={(event) => {
-                setAddress(event.currentTarget.value);
-                clearFeedback();
-              }}
-              onKeyDown={(event) => {
-                if (!inline || event.key !== "Escape") return;
-                event.preventDefault();
-                if (loading) return;
-                restoreAddressFocus.current = true;
-                setAddress(listing?.path ?? "");
-                setEditingAddress(false);
-                if (error) read(listing?.path ?? null, "", false);
-              }}
-            />
-            {!inline && (
-              <button
-                type="submit"
-                aria-label="Open folder"
-                disabled={!canNavigate || loading || !address.trim()}
-              >
-                <svg aria-hidden="true" viewBox="0 0 24 24">
-                  <path d="M5 12h14m-6-6 6 6-6 6" />
-                </svg>
-              </button>
-            )}
-          </form>
-        ) : (
-          <>
-            <nav
-              ref={breadcrumbs}
-              class="folder-picker-breadcrumbs"
-              aria-label="Folder location"
-              onClick={(event) => {
-                if (inline && canNavigate && !loading && event.target === event.currentTarget)
-                  setEditingAddress(true);
-              }}
-            >
-              <button
-                type="button"
-                aria-current={locationsAddress ? "location" : undefined}
-                title={locationsAddress ? "Edit folder address" : undefined}
-                disabled={!canNavigate || loading}
-                onClick={() => (locationsAddress ? setEditingAddress(true) : navigate(null))}
-              >
-                Locations
-              </button>
-              {listing?.path &&
-                folderBreadcrumbs(listing.path).map((crumb, index, crumbs) => {
-                  const current = index === crumbs.length - 1;
-                  const editAddress = inline && current;
-                  return (
-                    <span key={crumb.path}>
-                      <span aria-hidden="true">›</span>
-                      <button
-                        type="button"
-                        aria-current={current ? "location" : undefined}
-                        title={editAddress ? "Edit folder address" : crumb.path}
-                        disabled={!canNavigate || loading}
-                        onClick={() =>
-                          editAddress ? setEditingAddress(true) : navigate(crumb.path)
-                        }
-                      >
-                        {crumb.name}
-                      </button>
-                    </span>
-                  );
-                })}
-            </nav>
-            {!inline && (
-              <button
-                class="folder-picker-type-path"
-                type="button"
-                aria-label="Type a folder path"
-                disabled={!canNavigate || loading}
-                onClick={() => setEditingAddress(true)}
-              >
-                Type path
-              </button>
-            )}
-          </>
-        )}
-      </div>
-      {!inline && filter}
-      {listing?.truncated && (
-        <p class="folder-picker-guidance">More folders available. Filter to narrow the list.</p>
-      )}
-      <div class="folder-picker-list" aria-busy={loading}>
-        {loading && <p role="status">Loading folders…</p>}
-        {error && (
-          <div class="folder-picker-error">
-            <p role="alert">{error}</p>
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || !addressDirty) return;
+              event.preventDefault();
+              clearFeedback();
+              setDraft({
+                location,
+                selectedPath: candidate,
+                address: candidate ?? (!location ? (initialPath ?? "") : ""),
+              });
+            }}
+          />
+          {canGoUp && (
             <button
               type="button"
-              disabled={!canNavigate}
-              onClick={() => read(request.path, request.filter, true)}
+              class="folder-picker-up"
+              aria-label={parent ? "Parent folder" : "Drive locations"}
+              title={parent ?? "Drive locations"}
+              aria-disabled={locked || locating}
+              onClick={() => {
+                if (!locked && !locating) openLocation(parent ?? null);
+              }}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M12 19V5m-7 7 7-7 7 7" />
+              </svg>
+            </button>
+          )}
+        </form>
+      </div>
+      <div class="folder-picker-scroll" ref={scroll}>
+        {locating && (
+          <p class="folder-branch-note" role="status">
+            Loading folders…
+          </p>
+        )}
+        {locationError && (
+          <div class="folder-branch-note folder-branch-error">
+            <span role="alert">{locationError}</span>
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => {
+                initialFocus.current?.focus({ preventScroll: true });
+                openLocation(locationTarget);
+              }}
             >
               Retry
             </button>
           </div>
         )}
-        {listing && (
-          <DirectoryList
-            key={request.version}
-            listRef={listRef}
-            directories={listing.directories}
-            selectedPath={selectedPath}
-            emptyMessage={
-              loading ? undefined : request.filter ? "No matching folders." : "No subfolders."
-            }
-            disabled={!canNavigate || loading || !!error}
-            onSelect={(path) => {
-              if (!canNavigate || loading || error) return;
-              setSelectedPath(path);
-              clearFeedback();
-            }}
-            onOpen={navigate}
+        {location?.path === null && renderBranch(null)}
+        {directory.nodes.length > 0 && (
+          <FileTree
+            label="Folders"
+            nodes={directory.nodes}
+            treeRef={treeRef}
+            expandedIds={directory.expanded}
+            onExpandedChange={directory.setExpanded}
+            selectedId={candidate}
+            onSelect={select}
+            disabled={locked || locating}
+            renderBranch={renderBranch}
           />
         )}
       </div>
@@ -395,29 +276,17 @@ export function FolderPicker({
           {saveError && <p role="alert">{saveError}</p>}
         </div>
       )}
-      {!inline && selection}
       <footer class="folder-picker-actions">
-        {inline && selection}
         {onReset && (resetAvailable || saving === "reset") && (
           <button
             class="folder-picker-reset"
             type="button"
-            aria-disabled={!!saving || busy || !resetAvailable}
+            aria-disabled={locked || !resetAvailable}
             onClick={() => {
               if (resetAvailable) void save("reset", onReset);
             }}
           >
             {saving === "reset" ? "Resetting…" : "Reset to root"}
-          </button>
-        )}
-        {!inline && selectedPath && (
-          <button
-            class="folder-picker-open"
-            type="button"
-            disabled={!canNavigate || loading}
-            onClick={() => navigate(selectedPath)}
-          >
-            Open
           </button>
         )}
         {!inline && (
@@ -428,7 +297,6 @@ export function FolderPicker({
         <button
           class="folder-picker-save"
           type="button"
-          aria-describedby={inline ? selectionId : undefined}
           aria-disabled={saveUnavailable}
           onClick={() => {
             if (!saveUnavailable && candidate) void save("select", () => onChoose(candidate));
@@ -447,10 +315,10 @@ export function FolderPicker({
       class="folder-picker"
       label={title}
       placement="center"
-      initialFocus={listRef}
+      initialFocus={initialFocus}
       onClose={close}
     >
-      <header ref={heading} class="folder-picker-heading">
+      <header class="folder-picker-heading">
         <h2>{title}</h2>
       </header>
       {content}
@@ -458,12 +326,71 @@ export function FolderPicker({
   );
 }
 
-function readFailure(cause: unknown): string {
-  if (cause instanceof RequestError) {
-    const body = cause.responseBody as { error?: unknown } | null;
-    if (typeof body?.error === "string" && body.error.trim()) return body.error;
-    if (cause.status === 400 || cause.status === 404) return "Folder was not found.";
-    if (cause.status === 403) return "Access to this folder was denied.";
-  }
-  return "Folders could not be loaded.";
+function BranchFeedback({
+  branch,
+  name,
+  disabled,
+  onFilter,
+  onRetry,
+}: {
+  branch: DirectoryBranch | undefined;
+  name: string;
+  disabled: boolean;
+  onFilter(filter: string): void;
+  onRetry(trigger: HTMLButtonElement, filter: string): void;
+}) {
+  const [filter, setFilter] = useState(branch?.filter ?? "");
+  return (
+    <>
+      {branch?.filterable && (
+        <details class="folder-branch-note folder-branch-filter">
+          <summary>{branch.filter ? `Filter: ${branch.filter}` : "More folders · Filter"}</summary>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!disabled) onFilter(filter);
+            }}
+          >
+            <input
+              type="search"
+              aria-label={`Filter folders in ${name}`}
+              placeholder="Filter folders"
+              maxLength={256}
+              value={filter}
+              readOnly={disabled}
+              onInput={(event) => setFilter(event.currentTarget.value)}
+            />
+            <button type="submit" disabled={disabled}>
+              Filter
+            </button>
+          </form>
+          {branch.filter && branch.listing?.truncated && (
+            <p>More matches available. Narrow the filter.</p>
+          )}
+        </details>
+      )}
+      {(!branch || branch.loading) && (
+        <p class="folder-branch-note" role="status">
+          Loading folders…
+        </p>
+      )}
+      {branch?.error && (
+        <div class="folder-branch-note folder-branch-error">
+          <span role="alert">{branch.error}</span>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={(event) => onRetry(event.currentTarget, branch.filter)}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {branch && !branch.loading && !branch.error && branch.listing?.directories.length === 0 && (
+        <p class="folder-branch-note">
+          {branch.filter ? "No matching folders." : "No subfolders."}
+        </p>
+      )}
+    </>
+  );
 }

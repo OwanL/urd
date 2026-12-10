@@ -99,7 +99,7 @@ async function openSetup(failure?: "save" | "check") {
 
 async function directoryDialog(page: Page) {
   const dialog = page.getByRole("dialog", { name: "Default working directory" });
-  await dialog.getByRole("option", { name: "project" }).waitFor();
+  await dialog.getByRole("treeitem", { name: "project", exact: true }).waitFor();
   assert.equal(await page.locator("dialog[open]").count(), 1);
   for (const name of ["Choose…", "Next", "Cancel"]) {
     assert.equal(await dialog.getByRole("button", { name, exact: true }).count(), 0);
@@ -111,56 +111,28 @@ void test("setup selects a folder inline, browsing without saving before advanci
   const { page, reads, writes, setupReads } = await openSetup();
   t.after(() => page.close());
   const dialog = await directoryDialog(page);
-  const filter = dialog.getByRole("searchbox", { name: "Filter folders" });
-  const location = dialog.locator(".folder-picker-location");
-  const filterBox = await filter.boundingBox();
-  const locationBox = await location.boundingBox();
-  assert.ok(filterBox && locationBox);
-  assert.ok(
-    filterBox.y + filterBox.height <= locationBox.y,
-    "folder filter is above location toolbar",
-  );
-
-  const folderLocation = dialog.getByRole("navigation", { name: "Folder location" });
-  await folderLocation.locator('[aria-current="location"]').click();
-  const address = dialog.getByRole("textbox", { name: "Folder address" });
-  await address.waitFor();
-  assert.equal(await dialog.getByRole("button", { name: "Open folder" }).count(), 0);
-  await address.fill("/work/project");
-  await address.press("Enter");
-  await dialog.getByRole("option", { name: "src" }).waitFor();
-  assert.equal(reads.at(-1), "/work/project");
-  await dialog.getByRole("button", { name: "Parent folder" }).click();
-  await dialog.getByRole("option", { name: "project" }).waitFor();
-
-  const project = dialog.getByRole("option", { name: "project" });
-  await project.click();
-  assert.equal(await project.getAttribute("aria-selected"), "true");
-  assert.deepEqual(reads, ["/work", "/work/project", "/work"]);
+  const path = dialog.getByRole("textbox", { name: "Folder path" });
+  const work = dialog.getByRole("treeitem", { name: "work", exact: true });
+  const project = dialog.getByRole("treeitem", { name: "project", exact: true });
+  const src = dialog.getByRole("treeitem", { name: "src", exact: true });
+  assert.equal(await work.evaluate((element) => element === document.activeElement), true);
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await project.evaluate((element) => element === document.activeElement), true);
+  await page.keyboard.press("Space");
+  assert.equal(await path.inputValue(), "/work/project");
+  assert.deepEqual(reads, ["/work"]);
+  await page.keyboard.press("ArrowRight");
+  await src.waitFor();
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await src.evaluate((element) => element === document.activeElement), true);
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await src.waitFor({ state: "detached" });
+  await project.locator(".file-tree-name").first().dblclick();
+  await src.waitFor();
+  assert.deepEqual(reads, ["/work", "/work/project", "/work/project"]);
   assert.deepEqual(writes, []);
-  assert.equal(await dialog.getByRole("button", { name: "Type a folder path" }).count(), 0);
-  assert.equal(await dialog.getByRole("button", { name: "Open", exact: true }).count(), 0);
-
-  await project.dblclick();
-  await dialog.getByRole("option", { name: "src" }).waitFor();
-  assert.equal(reads.at(-1), "/work/project");
-  assert.deepEqual(writes, []);
-  await dialog.getByRole("button", { name: "Parent folder" }).click();
-  await dialog.getByRole("option", { name: "project" }).click();
-  const list = dialog.getByRole("listbox");
-  await list.focus();
-  await list.press("Enter");
-  await dialog.getByRole("option", { name: "src" }).waitFor();
-  assert.equal(reads.at(-1), "/work/project");
-  assert.deepEqual(writes, []);
-
-  await dialog.getByRole("button", { name: "Parent folder" }).click();
-  await dialog.getByRole("option", { name: "project" }).click();
-  assert.deepEqual(writes, []);
-  const selection = dialog.getByRole("contentinfo");
-  assert.equal(await selection.getByText("project", { exact: true }).count(), 1);
-  assert.equal(await selection.getByText("/work", { exact: true }).count(), 1);
-  await selection.getByRole("button", { name: "Select folder" }).click();
+  await dialog.getByRole("button", { name: "Select folder" }).click();
   await page.getByRole("dialog", { name: "Set up a provider" }).waitFor();
   assert.deepEqual(writes, [{ workingDirectory: "/work/project" }]);
   assert.equal(setupReads(), 2);
@@ -171,8 +143,8 @@ void test("setup preserves the listing and selection after a failed save and ret
   const { page, writes, setupReads } = await openSetup("save");
   t.after(() => page.close());
   const dialog = await directoryDialog(page);
-  const project = dialog.getByRole("option", { name: "project" });
-  await project.click();
+  const project = dialog.getByRole("treeitem", { name: "project", exact: true });
+  await project.locator(".file-tree-name").click();
   await dialog.getByRole("button", { name: "Select folder" }).click();
   await dialog.getByRole("alert").waitFor();
   assert.equal(await project.getAttribute("aria-selected"), "true");
@@ -191,7 +163,10 @@ void test("setup retries its status check without resaving the confirmed folder"
   const { page, writes, setupReads } = await openSetup("check");
   t.after(() => page.close());
   const dialog = await directoryDialog(page);
-  await dialog.getByRole("option", { name: "project" }).click();
+  await dialog
+    .getByRole("treeitem", { name: "project", exact: true })
+    .locator(".file-tree-name")
+    .click();
   const select = dialog.getByRole("button", { name: "Select folder" });
   await select.click();
   await dialog

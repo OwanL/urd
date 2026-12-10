@@ -53,11 +53,6 @@ void test("working directory reset is available in the picker and can recover fr
   await choose.click();
   assert.equal(await picker.getByRole("button", { name: "Reset to root" }).count(), 0);
   await picker.getByRole("button", { name: "Cancel" }).click();
-  await page
-    .getByRole("region", { name: "Setup" })
-    .getByRole("button", { name: "Choose…" })
-    .click();
-  assert.equal(await picker.getByRole("button", { name: "Reset to root" }).count(), 0);
 });
 
 void test("folder pickers contain keyboard focus and dismiss predictably", async (t) => {
@@ -87,9 +82,6 @@ void test("folder pickers contain keyboard focus and dismiss predictably", async
   await page.goto(`${server.resolvedUrls!.local[0]}folder-picker-test`);
   const general = page.getByRole("region", { name: "General" });
   const settingsTrigger = general.getByRole("button", { name: "Edit…" });
-  const setupTrigger = page
-    .getByRole("region", { name: "Setup" })
-    .getByRole("button", { name: "Choose…" });
   const chatTrigger = page.getByRole("button", { name: "Edit chat directory" });
 
   let releaseRead = () => {};
@@ -132,7 +124,6 @@ void test("folder pickers contain keyboard focus and dismiss predictably", async
 
   for (const [trigger, title] of [
     [settingsTrigger, "Default working directory"],
-    [setupTrigger, "Default working directory"],
     [chatTrigger, "Chat working directory"],
   ] as const) {
     await trigger.click();

@@ -7,7 +7,6 @@ import type { PreferencesState } from "../../preferences/usePreferences.ts";
 
 function Fixture() {
   const button = useRef<HTMLButtonElement>(null);
-  const setupButton = useRef<HTMLButtonElement>(null);
   const [directory, setDirectory] = useState<string | null>("C:\\work");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -41,14 +40,6 @@ function Fixture() {
           Compaction{" "}
           <input aria-label="Compaction" type="range" min="0" max="10" defaultValue="5" />
         </label>
-      </section>
-      <section aria-label="Setup">
-        <WorkingDirectorySetting
-          state={state}
-          buttonRef={setupButton}
-          resettable={false}
-          chosen={false}
-        />
       </section>
       <WorkingDirectoryRow
         label="Chat directory"

@@ -51,6 +51,15 @@
   padding: 0 20px 16px;
 }
 
+.setup-dialog > .folder-picker-inline {
+  flex: 1 1 auto;
+  width: auto;
+  height: 420px;
+  min-height: 0;
+  padding: 0 20px 16px;
+  overflow: auto;
+}
+
 .setup-error {
   margin: 0;
   padding: 0 20px 12px;

@@ -8,20 +8,22 @@ import { folderBreadcrumbs } from "./FolderPath.ts";
 import { Popover } from "../controls/Popover.tsx";
 import "./folder-picker.css";
 
-export interface FolderPickerProps {
-  anchor: RefObject<HTMLElement | null>;
+type FolderPickerProps = {
   initialPath: string | null;
   onChoose(path: string): Promise<boolean>;
   onReset?(): Promise<boolean>;
   resetAvailable?: boolean;
-  onClose(returnFocus: boolean): void;
   onDraftChange?(): void;
   title?: string;
   busy?: boolean;
   feedback?: ComponentChildren;
-}
+} & (
+  | { inline: true; anchor?: never; onClose?: never }
+  | { inline?: false; anchor: RefObject<HTMLElement | null>; onClose(returnFocus: boolean): void }
+);
 
 export function FolderPicker({
+  inline,
   anchor,
   initialPath,
   onChoose,
@@ -170,7 +172,7 @@ export function FolderPicker({
   };
   const navigate = (path: string | null) => read(path, "", true);
   const close = (returnFocus: boolean) => {
-    if (closed.current) return;
+    if (closed.current || !onClose) return;
     closed.current = true;
     onClose(returnFocus);
   };
@@ -202,18 +204,8 @@ export function FolderPicker({
     }
   };
 
-  return (
-    <Popover
-      anchor={anchor}
-      class="folder-picker"
-      label={title}
-      placement="center"
-      initialFocus={listRef}
-      onClose={close}
-    >
-      <header ref={heading} class="folder-picker-heading">
-        <h2>{title}</h2>
-      </header>
+  const content = (
+    <>
       <div class="folder-picker-location">
         <button
           type="button"
@@ -378,9 +370,11 @@ export function FolderPicker({
             Open
           </button>
         )}
-        <button type="button" onClick={() => close(true)}>
-          Cancel
-        </button>
+        {!inline && (
+          <button type="button" onClick={() => close(true)}>
+            Cancel
+          </button>
+        )}
         <button
           class="folder-picker-save"
           type="button"
@@ -392,6 +386,23 @@ export function FolderPicker({
           {saving === "select" ? "Selecting…" : "Select folder"}
         </button>
       </footer>
+    </>
+  );
+
+  if (inline) return <div class="folder-picker folder-picker-inline">{content}</div>;
+  return (
+    <Popover
+      anchor={anchor}
+      class="folder-picker"
+      label={title}
+      placement="center"
+      initialFocus={listRef}
+      onClose={close}
+    >
+      <header ref={heading} class="folder-picker-heading">
+        <h2>{title}</h2>
+      </header>
+      {content}
     </Popover>
   );
 }

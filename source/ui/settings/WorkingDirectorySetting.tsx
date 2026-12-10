@@ -3,26 +3,15 @@ import { useState } from "preact/hooks";
 import { FolderPicker } from "../folder-browser/FolderPicker.tsx";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 
-/** The default working directory control shared by Settings and first-run setup. */
 export function WorkingDirectorySetting({
   state,
   buttonRef,
-  emptyLabel = "…",
-  resettable = true,
-  chosen = true,
-  onChoose = state.saveWorkingDirectory,
 }: {
   state: PreferencesState;
   buttonRef: RefObject<HTMLButtonElement | null>;
-  emptyLabel?: string;
-  resettable?: boolean;
-  /** False while the value is only the server's fallback rather than a saved choice. */
-  chosen?: boolean;
-  onChoose?(path: string): Promise<boolean>;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const workingDirectory = state.preferences?.workingDirectory ?? null;
-  const shown = chosen ? workingDirectory : null;
   const error = state.errorFor("workingDirectory");
 
   return (
@@ -30,7 +19,7 @@ export function WorkingDirectorySetting({
       <div class="working-directory-setting">
         <div class="general-settings-field">
           <span>Working directory for new chats</span>
-          <code class="general-settings-path">{shown ?? emptyLabel}</code>
+          <code class="general-settings-path">{workingDirectory ?? "…"}</code>
         </div>
         <div class="general-settings-actions">
           <button
@@ -42,7 +31,7 @@ export function WorkingDirectorySetting({
               setPickerOpen(true);
             }}
           >
-            {shown === null ? "Choose…" : "Edit…"}
+            {workingDirectory === null ? "Choose…" : "Edit…"}
           </button>
         </div>
       </div>
@@ -65,8 +54,8 @@ export function WorkingDirectorySetting({
           initialPath={workingDirectory}
           busy={state.pending}
           feedback={error && <p role="alert">{error}</p>}
-          onChoose={onChoose}
-          {...(resettable ? { onReset: () => state.saveWorkingDirectory(null) } : {})}
+          onChoose={state.saveWorkingDirectory}
+          onReset={() => state.saveWorkingDirectory(null)}
           resetAvailable={state.loaded && workingDirectory !== null}
           onDraftChange={state.clearError}
           onClose={(returnFocus) => {

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "preact/hooks";
+import { FolderPicker } from "../folder-browser/FolderPicker.tsx";
 import { requestJson } from "../http/Requests.ts";
 import { PreferencesClient } from "../preferences/PreferencesClient.ts";
 import { PreferencesContext, usePreferences } from "../preferences/usePreferences.ts";
@@ -29,7 +30,6 @@ import {
   type SetupStep,
 } from "./SetupSteps.ts";
 import { SourceIgnorePicker } from "./SourceIgnorePicker.tsx";
-import { WorkingDirectorySetting } from "../settings/WorkingDirectorySetting.tsx";
 import "../settings/settings.css";
 import "./setup.css";
 
@@ -167,7 +167,7 @@ function Setup({
   const [pickerBusy, setPickerBusy] = useState(false);
   const [suggestionsBusy, setSuggestionsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const folderButton = useRef<HTMLButtonElement>(null);
+  const savedFolderAwaitingCheck = useRef<string | null>(null);
   const preferenceClient = useMemo(() => new PreferencesClient(new URL(window.location.href)), []);
   const preferences = usePreferences(preferenceClient);
   const models = useModelOptions(providerClient);
@@ -201,14 +201,6 @@ function Setup({
       (connection) =>
         connection.authentication !== "none" && !!providers.errors[`credentials:${connection.id}`],
     );
-  // The server validates each step again; this only avoids offering an action that must fail.
-  const canContinue = {
-    directory: validated.workingDirectoryConfigured,
-    provider: readyProvider && !providers.uncertain && !providers.errors.connections,
-    models: buckets.every((bucket) => preferences.preferences?.modelChoices[bucket].length),
-    instructions: true,
-    skills: true,
-  }[step];
   const next = async () => {
     if (busy) return;
     setBusy(true);
@@ -216,6 +208,7 @@ function Setup({
     try {
       const current = await requestJson<SetupStatus>(endpoint, "GET");
       setValidated(current);
+      savedFolderAwaitingCheck.current = null;
       if (!current.required) {
         onComplete();
         return;
@@ -253,8 +246,47 @@ function Setup({
       setBusy(false);
     }
   };
+  const progress = `${index + 1} of ${setupSteps.length}`;
+  if (step === "directory") {
+    const directoryError = error ?? preferences.errorFor("workingDirectory");
+    return (
+      <SetupModal title={titles.directory} progress={progress}>
+        <FolderPicker
+          inline
+          initialPath={
+            validated.workingDirectoryConfigured
+              ? (preferences.preferences?.workingDirectory ?? null)
+              : null
+          }
+          busy={busy || preferences.pending}
+          feedback={directoryError && <p role="alert">{directoryError}</p>}
+          onDraftChange={() => {
+            setError(null);
+            preferences.clearError();
+          }}
+          onChoose={async (path) => {
+            if (savedFolderAwaitingCheck.current !== path) {
+              savedFolderAwaitingCheck.current = null;
+              if (!(await preferences.saveWorkingDirectory(path))) return false;
+              savedFolderAwaitingCheck.current = path;
+            }
+            await next();
+            return true;
+          }}
+        />
+      </SetupModal>
+    );
+  }
+
+  // The server validates each step again; this only avoids offering an action that must fail.
+  const canContinue = {
+    provider: readyProvider && !providers.uncertain && !providers.errors.connections,
+    models: buckets.every((bucket) => preferences.preferences?.modelChoices[bucket].length),
+    instructions: true,
+    skills: true,
+  }[step];
   return (
-    <SetupModal title={titles[step]} progress={`${index + 1} of ${setupSteps.length}`}>
+    <SetupModal title={titles[step]} progress={progress}>
       <div class="setup-content">
         {step === "provider" && (
           <ProviderSettings
@@ -294,23 +326,6 @@ function Setup({
               onBusyChange={setSuggestionsBusy}
             />
           </PreferencesContext.Provider>
-        )}
-        {step === "directory" && (
-          <div class="general-settings">
-            <WorkingDirectorySetting
-              state={preferences}
-              buttonRef={folderButton}
-              emptyLabel="Not chosen"
-              resettable={false}
-              chosen={validated.workingDirectoryConfigured}
-              onChoose={async (path) => {
-                const saved = await preferences.saveWorkingDirectory(path);
-                if (saved)
-                  setValidated((current) => ({ ...current, workingDirectoryConfigured: true }));
-                return saved;
-              }}
-            />
-          </div>
         )}
         {step === "instructions" && (
           <SourceIgnorePicker key="instructions" kind="instructions" onBusyChange={setPickerBusy} />

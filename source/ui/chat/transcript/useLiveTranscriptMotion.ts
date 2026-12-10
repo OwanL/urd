@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
 import type { TranscriptWindow } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { LiveTranscriptHeight, type LiveHeightTarget } from "./LiveTranscriptHeight.ts";
+import { ToolHandoff } from "./ToolHandoff.ts";
 import {
   StreamingTextReveal,
   supportsStreamingReveal,
@@ -39,6 +40,7 @@ export function useLiveTranscriptMotion(
 ) {
   const reveal = useRef<StreamingTextReveal | null>(null);
   const height = useRef<LiveTranscriptHeight | null>(null);
+  const handoff = useRef<ToolHandoff | null>(null);
   const baseline = useRef<LiveTail | null>(null);
 
   useLayoutEffect(() => {
@@ -46,14 +48,24 @@ export function useLiveTranscriptMotion(
     if (!surface || !root || !scrollport || !epoch) {
       reveal.current?.reset();
       height.current?.reset();
+      handoff.current?.reset();
       baseline.current = null;
       return;
     }
     const { window, items } = surface.segment;
-    // A measured candidate may be visible for a commit before its ordered
-    // publication is applied. Read the new rows and drafts only once applied.
+    // A measured candidate may be visible before publication. Only the visual
+    // handoff can run there; text and height baselines wait for application.
     if (window !== applied) {
       height.current?.suspend();
+      const prior = baseline.current;
+      const eligible =
+        prior?.epoch === epoch &&
+        prior.window.state.historyRevision === window.state.historyRevision &&
+        prior.window.formatterVersion === window.formatterVersion &&
+        prior.window.openWork === window.openWork
+          ? prior.drafts
+          : null;
+      (handoff.current ??= new ToolHandoff()).update(root, scrollport, eligible);
       return;
     }
     const prior = baseline.current;
@@ -64,6 +76,7 @@ export function useLiveTranscriptMotion(
       prior.window.openWork === window.openWork
         ? prior
         : null;
+    (handoff.current ??= new ToolHandoff()).update(root, scrollport, previous?.drafts ?? null);
     const draftIds = new Set(drafts?.map(({ entryId }) => entryId));
     baseline.current = {
       epoch,
@@ -102,6 +115,7 @@ export function useLiveTranscriptMotion(
     () => () => {
       height.current?.reset();
       reveal.current?.reset();
+      handoff.current?.reset();
     },
     [],
   );

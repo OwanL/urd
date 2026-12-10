@@ -56,6 +56,7 @@ import { ViewportActivity } from "./ViewportActivity.ts";
 import { TranscriptTail } from "./TranscriptTail.tsx";
 import { tailDrafts } from "./TranscriptTailDrafts.ts";
 import { useLiveTranscriptMotion } from "./useLiveTranscriptMotion.ts";
+import { ToolHandoffBoundary } from "./ToolHandoffBoundary.tsx";
 import "./transcript.css";
 
 export interface TranscriptViewportProps {
@@ -1233,32 +1234,38 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             paddingBottom: endsHistory ? undefined : 0,
           }}
         >
-          <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>
-            <TranscriptRows
-              window={content.window}
-              items={content.items}
-              range={range}
-              editTarget={editing?.draft?.target}
-              client={client}
-              sessionId={sessionId}
-              viewport={surface.viewport}
-              onToggleFold={props.onToggleFold && toggleInlineWork}
-              pinnedWork={!pending ? pinnedWork?.row.entry.entry.executionId : undefined}
-              batchContinuesFrom={tail?.continuesFrom}
-              responseStatusContext={props.responseStatusContext}
-            />
-          </MessageEditingContext.Provider>
-          {endsHistory && (
-            <TranscriptTail
-              window={content.window}
-              pendingDrafts={tail?.pending}
-              renderPrepass={props.renderPrepass}
-              emptyState={props.emptyState}
-              viewport={surface.viewport}
-            >
-              {props.children}
-            </TranscriptTail>
-          )}
+          <ToolHandoffBoundary
+            viewport={surface.viewport}
+            drafts={tail?.pending.map(({ draft }) => draft.entryId) ?? []}
+            items={content.items}
+          >
+            <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>
+              <TranscriptRows
+                window={content.window}
+                items={content.items}
+                range={range}
+                editTarget={editing?.draft?.target}
+                client={client}
+                sessionId={sessionId}
+                viewport={surface.viewport}
+                onToggleFold={props.onToggleFold && toggleInlineWork}
+                pinnedWork={!pending ? pinnedWork?.row.entry.entry.executionId : undefined}
+                batchContinuesFrom={tail?.continuesFrom}
+                responseStatusContext={props.responseStatusContext}
+              />
+            </MessageEditingContext.Provider>
+            {endsHistory && (
+              <TranscriptTail
+                window={content.window}
+                pendingDrafts={tail?.pending}
+                renderPrepass={props.renderPrepass}
+                emptyState={props.emptyState}
+                viewport={surface.viewport}
+              >
+                {props.children}
+              </TranscriptTail>
+            )}
+          </ToolHandoffBoundary>
         </div>
       </div>
     );

@@ -1,349 +1,180 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { FileTree, type FileTreeNode } from "../controls/FileTree.tsx";
-import { requestJson } from "../http/Requests.ts";
-import {
-  buildSourceTree,
-  filenameKey,
-  pathKey,
-  setSourceIgnored,
-  sourceSelection,
-  type SourceNode,
-} from "./sourceTree.ts";
+import { useLayoutEffect, useMemo, useRef } from "preact/hooks";
+import { FileTree } from "../controls/FileTree.tsx";
+import type { SourcesPreview } from "../preferences/PreferencesClient.ts";
+import { SourceFilenames, SourceSavedPathRules } from "./SourceRuleControls.tsx";
+import { pathKey, sourceChecks, unknownSourceRules, type SourceChange } from "./sourceRules.ts";
+import { buildSourceCatalog } from "./sourceTree.ts";
+import { useSourceDirectories } from "./useSourceDirectories.ts";
+import { useSourcePreferences } from "./useSourcePreferences.ts";
 import "./sourceIgnorePicker.css";
 
-type Kind = "instructions" | "skills";
-interface Rules {
-  paths: string[];
-  includes: string[];
-  filenames: string[];
-}
-interface Preferences {
-  sourceIgnores: Record<Kind | "filenames", string[]> & {
-    instructionIncludes?: string[];
-    skillIncludes?: string[];
-  };
-}
-interface Preview {
-  paths: string[];
-  filenames: string[];
-  workingDirectory: string;
-  eligibleCount: number;
-  estimatedTokens: number;
-  partial: boolean;
-}
-
-const url = (path: string) => new URL(path, window.location.href);
-const preview = (kind: Kind, rules: Rules, signal?: AbortSignal) =>
-  requestJson<Preview>(
-    url("/api/preferences/source-preview"),
-    "POST",
-    { category: kind, rules },
-    signal,
-  );
-
 export function SourceIgnorePicker({
-  kind,
   active = true,
   onBusyChange,
 }: {
-  kind: Kind;
   active?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
-  return <Picker key={kind} kind={kind} active={active} onBusyChange={onBusyChange} />;
-}
-
-function Picker({
-  kind,
-  active,
-  onBusyChange,
-}: {
-  kind: Kind;
-  active: boolean;
-  onBusyChange: ((busy: boolean) => void) | undefined;
-}) {
-  const [rules, setRules] = useState<Rules | null>(null);
-  const [listing, setListing] = useState<Preview | null>(null);
-  const [updating, setUpdating] = useState(false);
-  const [readFailed, setReadFailed] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [revision, setRevision] = useState(0);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const openedDirectory = useRef<string | null>(null);
-  const removedFocusedPath = useRef<string | null>(null);
-  const sourcesRegion = useRef<HTMLElement | null>(null);
-  const generation = useRef(0);
-  const saving = useRef(false);
-  const callback = useRef(onBusyChange);
-  callback.current = onBusyChange;
-
-  useEffect(() => {
-    if (!active) return;
-    const current = ++generation.current;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let request: AbortController | null = null;
-    let delay = 1000;
-    const read = async () => {
-      if (document.hidden || request || saving.current) return;
-      const controller = new AbortController();
-      request = controller;
-      const isCurrent = () => !controller.signal.aborted && generation.current === current;
-      try {
-        const preferences = await requestJson<Preferences>(
-          url("/api/preferences"),
-          "GET",
-          undefined,
-          controller.signal,
-        );
-        const next = {
-          paths: preferences.sourceIgnores[kind],
-          includes:
-            (kind === "instructions"
-              ? preferences.sourceIgnores.instructionIncludes
-              : preferences.sourceIgnores.skillIncludes) ?? [],
-          filenames: kind === "instructions" ? preferences.sourceIgnores.filenames : [],
-        };
-        const selected = await preview(kind, next, controller.signal);
-        if (!isCurrent()) return;
-        setRules(next);
-        setListing(selected);
-        setUpdating(false);
-        setReadFailed(false);
-        if (selected.paths.length && openedDirectory.current !== selected.workingDirectory) {
-          openedDirectory.current = selected.workingDirectory;
-          setExpanded(
-            new Set(
-              buildSourceTree(selected.paths, selected.workingDirectory).map((node) =>
-                pathKey(node.path),
-              ),
-            ),
-          );
-        }
-        delay = selected.partial ? Math.min(delay * 2, 5000) : 30000;
-      } catch {
-        if (isCurrent()) setReadFailed(true);
-        delay = Math.min(delay * 2, 30000);
-      } finally {
-        if (request === controller) request = null;
-        if (isCurrent() && !document.hidden) timer = setTimeout(() => void read(), delay);
-      }
-    };
-    const stop = () => {
-      clearTimeout(timer);
-      request?.abort();
-      request = null;
-    };
-    const visibilityChanged = () => {
-      stop();
-      if (!document.hidden) void read();
-    };
-    void read();
-    document.addEventListener("visibilitychange", visibilityChanged);
-    return () => {
-      stop();
-      document.removeEventListener("visibilitychange", visibilityChanged);
-    };
-  }, [active, kind, revision]);
-
-  useEffect(
-    () => () => {
-      callback.current?.(false);
-    },
-    [],
+  const { preview, busy, readFailed, error, refreshing, save } = useSourcePreferences(
+    active,
+    onBusyChange,
   );
-  const tree = useMemo(
-    () => (listing ? buildSourceTree(listing.paths, listing.workingDirectory) : []),
-    [listing],
-  );
-  const save = useCallback(
-    async (next: Rules) => {
-      if (!rules || saving.current) return;
-      saving.current = true;
-      setBusy(true);
-      callback.current?.(true);
-      setError(null);
-      setRules(next);
-      setUpdating(true);
-      generation.current++;
-      try {
-        await requestJson<unknown>(url("/api/preferences/source-ignores"), "POST", {
-          category: kind,
-          paths: next.paths,
-          includes: next.includes,
-          filenames: next.filenames,
-        });
-      } catch {
-        setRules(rules);
-        setError("Could not confirm the save.");
-      } finally {
-        saving.current = false;
-        setRevision((value) => value + 1);
-        setBusy(false);
-        callback.current?.(false);
-      }
-    },
-    [kind, rules],
-  );
-
-  const { fileTree, nodesById } = useMemo(() => buildFileTree(tree, rules), [tree, rules]);
-  useLayoutEffect(() => {
-    if (!removedFocusedPath.current) return;
-    removedFocusedPath.current = null;
-    if (!fileTree.length && document.activeElement === document.body)
-      sourcesRegion.current?.focus();
-  }, [fileTree]);
+  // Unmount the tree and its branch cache, but retain pending writes and errors.
   if (!active) return null;
-  const names = [...(listing?.filenames ?? [])];
-  for (const name of rules?.filenames ?? []) {
-    if (!names.some((item) => filenameKey(item) === filenameKey(name))) names.push(name);
-  }
-  const nameCounts = new Map<string, number>();
-  for (const path of listing?.paths ?? []) {
-    const name = path.split(/[\\/]/).pop() ?? path;
-    const key = filenameKey(name);
-    nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
-  }
   return (
-    <div class="source-preview">
+    <div class="source-picker">
       {error && (
-        <div class="source-preview-error" role="alert">
+        <p class="source-picker-error" role="alert">
           {error}
-        </div>
+        </p>
       )}
       {readFailed && (
-        <div class="source-preview-error" role="status">
-          Could not update {kind}. Retrying…
-        </div>
+        <p class="source-picker-error" role="status">
+          Could not update sources. Retrying…
+        </p>
       )}
-      {!rules || !listing ? (
-        !readFailed && <div>Loading {kind}…</div>
+      {preview ? (
+        <SourcePickerContent
+          key={pathKey(preview.workingDirectory)}
+          preview={preview}
+          busy={busy}
+          freshness={
+            readFailed
+              ? "Out of date"
+              : refreshing || preview.instructions.partial || preview.skills.partial
+                ? "Updating…"
+                : ""
+          }
+          save={(change) => void save(change)}
+        />
       ) : (
-        <>
-          <section
-            ref={sourcesRegion}
-            class="source-preview-section"
-            aria-label="Sources"
-            tabIndex={-1}
-          >
-            {fileTree.length ? (
-              <FileTree
-                label={`${kind} sources`}
-                nodes={fileTree}
-                expandedIds={[...expanded]}
-                onExpandedChange={(ids) => setExpanded(new Set(ids))}
-                disabled={busy}
-                onToggle={(id) => {
-                  const focused = document.activeElement;
-                  removedFocusedPath.current =
-                    focused instanceof HTMLElement &&
-                    focused.matches('[role="treeitem"]') &&
-                    focused.dataset.value === id
-                      ? id
-                      : null;
-                  const node = nodesById.get(id);
-                  if (!node) return;
-                  // A filename rule affects the display, not the location action. A mixed
-                  // location becomes fully included; a wholly included location can be excluded.
-                  const locationSelection = sourceSelection(node, rules, []);
-                  void save({
-                    ...rules,
-                    ...setSourceIgnored(rules, node, locationSelection === "none"),
-                  });
-                }}
-              />
-            ) : (
-              <div>No sources found.</div>
-            )}
-          </section>
-          {kind === "instructions" && (
-            <details class="source-preview-section source-preview-filenames">
-              <summary class="source-preview-heading">Ignore by filename</summary>
-              <div class="source-preview-names">
-                {names.map((name) => {
-                  const count = nameCounts.get(filenameKey(name)) ?? 0;
-                  return (
-                    <label class="source-preview-name-option" key={name}>
-                      <input
-                        type="checkbox"
-                        disabled={busy}
-                        checked={rules.filenames.some(
-                          (item) => filenameKey(item) === filenameKey(name),
-                        )}
-                        onChange={() =>
-                          void save({
-                            ...rules,
-                            filenames: rules.filenames.some(
-                              (item) => filenameKey(item) === filenameKey(name),
-                            )
-                              ? rules.filenames.filter(
-                                  (item) => filenameKey(item) !== filenameKey(name),
-                                )
-                              : [...rules.filenames, name],
-                          })
-                        }
-                      />
-                      <span>{name}</span>
-                      {count > 0 && (
-                        <span class="source-preview-muted">{formatSourceCount(count, kind)}</span>
-                      )}
-                    </label>
-                  );
-                })}
-              </div>
-            </details>
-          )}
-          <div class="source-preview-estimate" role="status">
-            {formatEstimate(listing, kind)}
-            {readFailed ? " · Out of date" : listing.partial || updating ? " · Updating…" : ""}
-          </div>
-        </>
+        !readFailed && <p role="status">Loading sources…</p>
       )}
     </div>
   );
 }
 
-function buildFileTree(tree: SourceNode[], rules: Rules | null) {
-  const nodesById = new Map<string, SourceNode>();
-  if (!rules) return { fileTree: [], nodesById };
-  const filenameRules = new Set(rules.filenames.map(filenameKey));
-  const toFileTreeNode = (node: SourceNode): FileTreeNode => {
-    const id = pathKey(node.path);
-    nodesById.set(id, node);
-    let check: FileTreeNode["check"];
-    return {
-      id,
-      name: node.name,
-      kind: node.file ? "file" : "folder",
-      detail: node.path,
-      children: node.children.map(toFileTreeNode),
-      // Resolve on first display, once per rule and listing snapshot.
-      get check(): NonNullable<FileTreeNode["check"]> {
-        if (check) return check;
-        const byName = node.file && filenameRules.has(filenameKey(node.name));
-        const selection = sourceSelection(node, rules, rules.filenames);
-        check = {
-          state: selection === "partial" ? "mixed" : selection === "none",
-          disabled: byName,
-          ...(byName ? { reason: "Excluded by filename" } : {}),
-        };
-        return check;
-      },
-    };
-  };
-  const fileTree = tree.map(toFileTreeNode);
-  for (const path of [...rules.paths, ...rules.includes]) {
-    if (!nodesById.has(pathKey(path))) {
-      fileTree.push(toFileTreeNode({ name: path, path, children: [], count: 0, file: false }));
-    }
-  }
-  return { fileTree, nodesById };
+function SourcePickerContent({
+  preview,
+  busy,
+  freshness,
+  save,
+}: {
+  preview: SourcesPreview;
+  busy: boolean;
+  freshness: string;
+  save(change: SourceChange): void;
+}) {
+  const { workingDirectory, instructions, skills, rules } = preview;
+  const catalog = useMemo(
+    () => buildSourceCatalog({ workingDirectory, instructions, skills }),
+    [workingDirectory, instructions, skills],
+  );
+  const checks = useMemo(
+    () => sourceChecks(rules, instructions.paths),
+    [rules, instructions.paths],
+  );
+  const tree = useSourceDirectories(catalog, checks);
+  const unknown = useMemo(() => unknownSourceRules(rules, tree.knownIds), [rules, tree.knownIds]);
+  return (
+    <>
+      <section class="source-picker-region" aria-label="Sources">
+        <FileTree
+          label="Sources"
+          nodes={tree.nodes}
+          expandedIds={[...tree.expanded]}
+          onExpandedChange={tree.setExpanded}
+          disabled={busy}
+          onToggle={(id) => {
+            const target = tree.targets.get(id);
+            const change = target && checks.toggle(target);
+            if (change) save(change);
+          }}
+          renderBranchEnd={(id, childCount) => {
+            if (!tree.reachable.has(id)) return null;
+            const branch = tree.branches.get(id);
+            return (
+              <SourceBranchStatus
+                loading={!branch || branch.loading}
+                busy={busy}
+                failed={!!branch?.failed}
+                more={!!branch?.cursor}
+                empty={childCount === 0}
+                read={() => tree.readMore(id)}
+              />
+            );
+          }}
+        />
+      </section>
+      <SourceSavedPathRules rules={unknown} busy={busy} remove={save} />
+      <SourceFilenames
+        available={preview.filenames}
+        ignored={rules.filenames}
+        busy={busy}
+        onChange={(filename, ignored) => save({ filename, ignored })}
+      />
+      <div class="source-picker-estimate" role="status">
+        Eligible: {formatCount(instructions.eligibleCount, "instruction")},{" "}
+        {formatCount(skills.eligibleCount, "skill")}
+        {` · ~${(instructions.estimatedTokens + skills.estimatedTokens).toLocaleString()} catalog tokens`}
+        {freshness && ` · ${freshness}`}
+      </div>
+    </>
+  );
 }
 
-function formatSourceCount(count: number, kind: Kind): string {
-  return `${count.toLocaleString()} ${count === 1 ? kind.slice(0, -1) : kind}`;
+function SourceBranchStatus({
+  loading,
+  busy,
+  failed,
+  more,
+  empty,
+  read,
+}: {
+  loading: boolean;
+  busy: boolean;
+  failed: boolean;
+  more: boolean;
+  empty: boolean;
+  read(): void;
+}) {
+  const action = failed ? "Retry loading folders" : more ? "Show more folders" : null;
+  const focused = useRef<{ button: HTMLButtonElement; branch: HTMLElement } | null>(null);
+  useLayoutEffect(() => {
+    const previous = focused.current;
+    if (!previous || previous.button.isConnected || document.activeElement !== document.body)
+      return;
+    focused.current = null;
+    previous.branch.focus({ preventScroll: true });
+  }, [action]);
+  if (!action && !loading && !empty) return null;
+  return (
+    <div class="source-picker-branch">
+      {failed && !loading && <span role="status">Could not load folders.</span>}
+      {action ? (
+        <button
+          type="button"
+          aria-disabled={busy || loading || undefined}
+          onFocus={(event) => {
+            const button = event.currentTarget;
+            const branch = button.closest<HTMLElement>('[role="treeitem"]');
+            if (branch) focused.current = { button, branch };
+          }}
+          onClick={() => {
+            if (!busy && !loading) read();
+          }}
+        >
+          {loading ? "Loading folders…" : action}
+        </button>
+      ) : (
+        <span role={loading ? "status" : undefined}>
+          {loading ? "Loading folders…" : "No sources or subfolders."}
+        </span>
+      )}
+    </div>
+  );
 }
 
-function formatEstimate(value: Preview, kind: Kind): string {
-  return `${formatSourceCount(value.eligibleCount, kind)} eligible · ~${value.estimatedTokens.toLocaleString()} catalog tokens`;
+function formatCount(count: number, item: string): string {
+  return `${count.toLocaleString()} ${item}${count === 1 ? "" : "s"}`;
 }

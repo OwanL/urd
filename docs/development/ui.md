@@ -16,16 +16,16 @@ stronger system-color treatment in forced-colors mode. Hover, selection and stat
 keep their own roles; the composer retains its outer focus border rather than an inner ring.
 
 For a new profile, a setup dialog opens over the inert workspace. The workspace does not open
-chats or enable the local composer until setup completes. Setup shows the current step out of five
+chats or enable the local composer until setup completes. Setup shows the current step out of four
 with a segmented progress bar, and opens directly on the folder browser.
 Selecting a folder saves it as the default working directory for new chats and advances setup after
 rechecking the requirements. Browsing alone does not save a choice. Saving starts indexing
 instructions and skills in the background while the user connects a provider and assigns models.
 ChatGPT sign-in opens a tab from the provider choice; the successful callback closes it. Model discovery
-runs automatically. Accepting suggestions for all three buckets advances straight to Instructions.
-Missing assignments and manual choices open the editor. Instructions and Skills update automatically
-if the scan is still running. Changes are saved as you go; refresh opens the first unmet requirement,
-or Instructions if the required settings are already saved. The dialog cannot be dismissed early. After
+runs automatically. Accepting suggestions for all three buckets advances straight to Sources.
+Missing assignments and manual choices open the editor. Sources combines instructions and skills and
+updates automatically if the scan is still running. Changes are saved as you go; refresh opens the
+first unmet requirement, or Sources if the required settings are already saved. The dialog cannot be dismissed early. After
 completion it stays closed while the workspace and Settings remain available for later provider,
 bucket and directory recovery.
 
@@ -151,11 +151,18 @@ without selecting or saving. Direct path entry reveals another location. Directo
 on expansion, not through a recursive filesystem scan. Truncated branches expose filtering on
 demand. Select folder confirms the selected directory; uncommitted typed paths cannot silently
 save the previous selection. Failed reads can be retried without losing the usable tree.
-Instruction and skill checkboxes mean included, with mixed states for partially included folders.
-Folder toggles apply inherited location rules rather than enumerating only visible descendants.
-Filename exclusions, location exceptions and saved paths absent from the current scan remain
-intact; expanding a source never changes its inclusion. Filename rules remain available on demand.
-Source changes still save immediately through the existing preferences API.
+The combined Sources tree in setup and Settings shows directories even without discovered resources,
+with typed instruction and skill files alongside them. Directory children load on expansion, with
+paging for large branches; collapsing and reopening refreshes a folder listing. Discovery previews
+poll independently. External discovered resources remain visible without enabling unrestricted
+browsing outside the working directory. Checkboxes mean included, with mixed states for exceptions.
+Folder toggles atomically apply inherited location rules to both resource types, including future
+sources, rather than enumerating only visible descendants. Existing category-specific differences
+remain intact and visible as mixed until explicitly changed. Individual source toggles affect their
+resource type. Filename exclusions, location exceptions and saved paths absent from the current scan
+remain actionable; expanding a source never changes its inclusion. Filename rules remain accurately
+labeled and available on demand. Source changes save immediately through operation-based preferences
+updates so unrelated rules from another client are not overwritten.
 Unknown directory saves block Send until an explicit snapshot read confirms the current
 directory; writes are never automatically repeated.
 The composer gives the caret its new line immediately as the top edge eases into place.

@@ -1,103 +1,176 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { SourceIgnoreRules } from "../../preferences/PreferencesClient.ts";
 import {
-  buildSourceTree,
+  applySourceChange,
   filenameKey,
   isWithin,
   pathKey,
-  setSourceIgnored,
-  sourceSelection,
+  sourceChecks,
+  sourceTargetId,
+  unknownSourceRules,
+} from "../../setup/sourceRules.ts";
+import {
+  buildSourceCatalog,
+  externalSourcesId,
+  projectSourceTree,
 } from "../../setup/sourceTree.ts";
 
-void test("groups sources and counts descendants without prefix collisions", () => {
-  const roots = buildSourceTree(
-    ["/repo/a/AGENTS.md", "/repo/a/nested/AGENTS.md", "/repo/ab/AGENTS.md", "/packaged/SKILL.md"],
-    "/repo",
-  );
-  assert.equal(roots[0]?.count, 3);
-  assert.equal(roots[0]?.children[0]?.count, 2);
-  assert.equal(roots[1]?.count, 1);
-  assert.equal(isWithin("/repo/ab/file", "/repo/a"), false);
+const emptyRules: SourceIgnoreRules = {
+  instructions: [],
+  skills: [],
+  instructionIncludes: [],
+  skillIncludes: [],
+  filenames: [],
+};
+const directory = (path: string) => ({ kind: "directory" as const, path });
+const preview = (paths: string[]) => ({
+  paths,
+  eligibleCount: 0,
+  estimatedTokens: 0,
+  partial: false,
 });
 
-void test("recognizes Windows separators and case for inheritance", () => {
-  const roots = buildSourceTree(
-    ["C:\\Repo\\src\\AGENTS.md", "C:\\Repo\\src\\CLAUDE.md"],
-    "c:\\repo",
-  );
-  assert.equal(roots[0]?.children[0]?.count, 2);
-  assert.equal(isWithin("C:\\REPO\\src\\AGENTS.md", "c:/repo/SRC"), true);
-});
-
-void test("filename groups ignore case and hyphen aliases without changing path identity", () => {
-  assert.equal(filenameKey("agent-instructions.md"), filenameKey("AGENT_INSTRUCTIONS.md"));
-  assert.notEqual(pathKey("/repo/agent-instructions.md"), pathKey("/repo/AGENT_INSTRUCTIONS.md"));
-});
-
-void test("filesystem roots include descendants and retain absolute child paths", () => {
-  assert.equal(isWithin("/repo/AGENTS.md", "/"), true);
-  assert.equal(isWithin("C:\\repo\\AGENTS.md", "c:\\"), true);
-  assert.equal(isWithin("\\\\server\\share\\dir\\AGENTS.md", "\\\\SERVER\\SHARE\\"), true);
-  const posix = buildSourceTree(["/repo/AGENTS.md"], "/");
-  assert.equal(posix[0]?.path, "/");
-  assert.equal(posix[0]?.children[0]?.path, "/repo");
-  const drive = buildSourceTree(["C:\\repo\\AGENTS.md"], "C:\\");
-  assert.equal(drive[0]?.children[0]?.path, "C:/repo");
-  const unc = buildSourceTree(["\\\\server\\share\\dir\\AGENTS.md"], "\\\\server\\share\\");
-  assert.equal(unc[0]?.children[0]?.path, "\\\\server\\share/dir");
-});
-
-void test("refines an inherited subtree and reports partial parents", () => {
-  const tree = buildSourceTree(["/repo/a/one.md", "/repo/a/two.md", "/repo/b/three.md"], "/repo");
-  const root = tree[0]!;
-  const a = root.children[0]!;
-  const one = a.children[0]!;
-  const rules = setSourceIgnored({ paths: ["/repo", "/elsewhere"], includes: [] }, one, false);
-  assert.deepEqual(rules, { paths: ["/repo", "/elsewhere"], includes: ["/repo/a/one.md"] });
-  assert.equal(sourceSelection(root, rules, []), "partial");
-  assert.equal(sourceSelection(a, rules, []), "partial");
-  assert.equal(sourceSelection(one, rules, []), "none");
-  assert.deepEqual(setSourceIgnored(rules, a, true), {
-    paths: ["/repo", "/elsewhere"],
-    includes: [],
+void test("merges inferred and listed folders, showing empty folders and both typed leaves", () => {
+  const catalog = buildSourceCatalog({
+    workingDirectory: "/repo",
+    instructions: preview(["/repo/a/nested/AGENTS.md", "/repo/a/SKILL.md"]),
+    skills: preview(["/repo/a/SKILL.md", "/packaged/reader/SKILL.md"]),
   });
-  assert.deepEqual(setSourceIgnored(rules, a, false), {
-    paths: ["/repo", "/elsewhere"],
-    includes: ["/repo/a"],
-  });
-});
-
-void test("filename rules contribute to selection without changing location rules", () => {
-  const tree = buildSourceTree(["/repo/AGENTS.md", "/repo/CLAUDE.md"], "/repo");
-  const rules = { paths: ["/repo"], includes: ["/repo/CLAUDE.md"] };
-  assert.equal(sourceSelection(tree[0]!, rules, ["CLAUDE.md"]), "partial");
-  assert.equal(sourceSelection(tree[0]!.children[1]!, rules, ["CLAUDE.md"]), "all");
-});
-
-void test("nested and missing exceptions affect parents and survive unrelated changes", () => {
-  const root = buildSourceTree(["/repo/a/one.md", "/repo/b/two.md"], "/repo")[0]!;
-  const rules = { paths: ["/repo", "/repo/missing/deeper"], includes: ["/repo/missing"] };
-  assert.equal(sourceSelection(root, rules, []), "partial");
-  assert.equal(sourceSelection(root.children[0]!, rules, []), "all");
-  const missing = { name: "missing", path: "/repo/missing", children: [], count: 0, file: false };
-  assert.equal(sourceSelection(missing, rules, []), "partial");
-  assert.deepEqual(setSourceIgnored(rules, missing, false), {
-    paths: ["/repo"],
-    includes: ["/repo/missing"],
-  });
-  assert.deepEqual(setSourceIgnored(rules, root, false), { paths: [], includes: [] });
-});
-
-void test("external roots retain their identity rather than collapsing into relative paths", () => {
-  const roots = buildSourceTree(
-    ["/outside/AGENTS.md", "outside/CLAUDE.md", "\\\\host\\share\\AGENTS.md"],
-    "/repo",
+  const a = sourceTargetId(directory("/repo/a"));
+  const tree = projectSourceTree(
+    catalog,
+    new Map([
+      [
+        catalog.rootId,
+        {
+          directories: [
+            { name: "a", path: "/repo/a" },
+            { name: "empty", path: "/repo/empty" },
+          ],
+        },
+      ],
+    ]),
+    new Set([catalog.rootId, a, externalSourcesId, "external:/packaged/reader"]),
+    sourceChecks(emptyRules, []),
   );
   assert.deepEqual(
-    roots.map((root) => root.path),
-    ["/outside", "outside", "//host"],
+    tree.nodes[0]?.children?.map(({ name }) => name),
+    ["a", "empty"],
   );
-  assert.equal(roots[0]?.count, 1);
-  assert.equal(roots[1]?.count, 1);
-  assert.equal(isWithin("/other/AGENTS.md", "/repo"), false);
+  assert.deepEqual(
+    tree.nodes[0]?.children?.[0]?.children?.map(
+      ({ name, accessibleLabel }) => accessibleLabel ?? name,
+    ),
+    ["nested", "SKILL.md, instruction", "SKILL.md, skill"],
+  );
+  assert.equal(tree.nodes[1]?.children?.[0]?.children?.[0]?.accessibleLabel, "SKILL.md, skill");
+  assert.deepEqual([...tree.reachable.values()], ["/repo", "/repo/a"]);
+});
+
+void test("inherits across Windows separators and roots without matching sibling prefixes", () => {
+  assert.equal(isWithin("C:\\REPO\\src\\AGENTS.md", "c:/repo/SRC"), true);
+  assert.equal(isWithin("C:\\repo\\AGENTS.md", "c:\\"), true);
+  assert.equal(isWithin("\\\\server\\share\\dir\\AGENTS.md", "\\\\SERVER\\SHARE\\"), true);
+  assert.equal(isWithin("/repo/AGENTS.md", "/"), true);
+  assert.equal(isWithin("/repo/ab/file", "/repo/a"), false);
+  assert.notEqual(pathKey("/repo/a\\b"), pathKey("/repo/a/b"));
+});
+
+void test("a POSIX directory with a literal backslash stays distinct from a nested path", () => {
+  const path = "/repo/with\\backslash";
+  const nested = "/repo/with/backslash";
+  const catalog = buildSourceCatalog({
+    workingDirectory: "/repo",
+    instructions: preview([`${path}/AGENTS.md`, `${nested}/AGENTS.md`]),
+    skills: preview([]),
+  });
+  const parentId = sourceTargetId(directory("/repo/with"));
+  const literalId = sourceTargetId(directory(path));
+  const rules = applySourceChange(emptyRules, { ...directory(path), included: false });
+  const dirs = new Map([[catalog.rootId, { directories: [{ name: "with\\backslash", path }] }]]);
+  const tree = projectSourceTree(
+    catalog,
+    dirs,
+    new Set([catalog.rootId, parentId]),
+    sourceChecks(rules, []),
+  );
+  const children = tree.nodes[0]?.children;
+  assert.equal(children?.find(({ id }) => id === literalId)?.check?.state, false);
+  assert.equal(children?.find(({ id }) => id === literalId)?.name, "with\\backslash");
+  assert.equal(children?.find(({ id }) => id === parentId)?.children?.[0]?.check?.state, true);
+});
+
+void test("shared folder selection changes policy for both kinds, including future files", () => {
+  const legacy = { ...emptyRules, instructions: ["/repo/a"] };
+  const folder = directory("/repo/a");
+  const before = sourceChecks(legacy, []);
+  assert.equal(before.check(folder), "mixed");
+  const both = applySourceChange(legacy, before.toggle(folder)!);
+  assert.deepEqual(both, emptyRules);
+  const excluded = applySourceChange(both, sourceChecks(both, []).toggle(folder)!);
+  for (const kind of ["instructions", "skills"] as const) {
+    assert.equal(sourceChecks(excluded, []).check({ kind, path: "/repo/a/new/file.md" }), false);
+    assert.equal(sourceChecks(excluded, []).check({ kind, path: "/repo/ab/new/file.md" }), true);
+  }
+});
+
+void test("typed leaves and nested folder includes create category-local or shared exceptions", () => {
+  const rule = { ...emptyRules, instructions: ["/repo"], skills: ["/repo"] };
+  const path = "/repo/a/AGENTS.md";
+  const instruction = { kind: "instructions" as const, path };
+  const toggled = applySourceChange(rule, { ...instruction, included: true });
+  const first = sourceChecks(toggled, []);
+  assert.equal(first.check(directory("/repo")), "mixed");
+  assert.equal(first.check(directory("/repo/a")), "mixed");
+  assert.equal(first.check(instruction), true);
+  assert.equal(first.check({ kind: "skills", path }), false);
+  const folder = directory("/repo/a");
+  const second = applySourceChange(toggled, first.toggle(folder)!);
+  assert.deepEqual(second, {
+    ...rule,
+    instructionIncludes: [folder.path],
+    skillIncludes: [folder.path],
+  });
+  assert.equal(sourceChecks(second, []).check(folder), true);
+  assert.deepEqual(applySourceChange(second, { ...folder, included: false }), rule);
+});
+
+void test("filename exclusions never imply excluding future sources or block skills", () => {
+  assert.equal(filenameKey("agent-instructions.md"), filenameKey("AGENT_INSTRUCTIONS.md"));
+  assert.notEqual(pathKey("/repo/agent-instructions.md"), pathKey("/repo/AGENT_INSTRUCTIONS.md"));
+  const path = "/repo/agent-instructions.md";
+  const rules = { ...emptyRules, filenames: ["AGENT_INSTRUCTIONS.md"] };
+  const folder = directory("/repo");
+  const checks = sourceChecks(rules, [path]);
+  assert.equal(checks.check(folder), "mixed");
+  assert.deepEqual(checks.toggle(folder), { ...folder, included: false });
+  assert.equal(checks.toggle({ kind: "instructions", path }), null);
+  assert.equal(checks.check({ kind: "skills", path }), true);
+  assert.deepEqual(
+    applySourceChange(rules, { filename: "agent-instructions.md", ignored: false }),
+    emptyRules,
+  );
+});
+
+void test("unknown path rules stay distinct and can be removed without altering descendants", () => {
+  const rules = {
+    ...emptyRules,
+    instructions: ["/repo", "/elsewhere"],
+    instructionIncludes: ["/repo/unknown"],
+    skills: ["/repo/unknown/deeper"],
+  };
+  const [include, exclude] = unknownSourceRules(
+    rules,
+    new Set([
+      sourceTargetId(directory("/repo")),
+      sourceTargetId({ kind: "instructions", path: "/elsewhere" }),
+    ]),
+  );
+  assert.deepEqual(include, { kind: "instructions", rule: "include", path: "/repo/unknown" });
+  assert.deepEqual(exclude, { kind: "skills", rule: "exclude", path: "/repo/unknown/deeper" });
+  assert.equal(sourceChecks(rules, []).check(directory("/repo")), "mixed");
+  const changed = applySourceChange(rules, { ...directory("/repo/sibling"), included: false });
+  assert.deepEqual(changed.instructionIncludes, rules.instructionIncludes);
+  assert.deepEqual(applySourceChange(rules, include!), { ...rules, instructionIncludes: [] });
 });

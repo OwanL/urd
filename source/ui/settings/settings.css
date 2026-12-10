@@ -127,27 +127,6 @@
   gap: 8px;
   padding: 4px 0 10px;
 }
-.source-settings-categories {
-  display: flex;
-  gap: 6px;
-}
-.source-settings-categories button {
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-5);
-  background: transparent;
-  color: var(--text-secondary);
-}
-.source-settings-categories button:hover:not(:disabled),
-.source-settings-categories button[aria-pressed="true"] {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-.source-settings-categories button[aria-pressed="true"] {
-  border-color: var(--border-subtle);
-  font-weight: 600;
-}
 @media (max-width: 490px) {
   .settings-page .working-directory-setting {
     grid-template-columns: minmax(0, 1fr);

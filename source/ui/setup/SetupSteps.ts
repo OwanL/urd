@@ -1,4 +1,4 @@
-export const setupSteps = ["directory", "provider", "models", "instructions", "skills"] as const;
+export const setupSteps = ["directory", "provider", "models", "sources"] as const;
 export type SetupStep = (typeof setupSteps)[number];
 
 export interface SetupStatus {
@@ -18,6 +18,5 @@ export function missingSetupStep(status: SetupStatus) {
 export function nextSetupStep(step: SetupStep, status: SetupStatus) {
   const missing = missingSetupStep(status);
   if (missing) return missing;
-  if (step === "skills") return null;
-  return step === "instructions" ? "skills" : "instructions";
+  return step === "sources" ? null : "sources";
 }

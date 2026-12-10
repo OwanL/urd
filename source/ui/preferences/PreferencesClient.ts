@@ -61,11 +61,49 @@ export interface UiPreferences {
 export type UiPreference = keyof UiPreferences;
 export type UiPreferencePatch = Partial<Record<UiPreference, boolean>>;
 
+export type SourceKind = "instructions" | "skills";
+
+export interface SourceIgnoreRules {
+  readonly instructions: readonly string[];
+  readonly skills: readonly string[];
+  readonly instructionIncludes: readonly string[];
+  readonly skillIncludes: readonly string[];
+  readonly filenames: readonly string[];
+}
+
+export interface SourceCategoryPreview {
+  readonly paths: readonly string[];
+  readonly eligibleCount: number;
+  readonly estimatedTokens: number;
+  readonly partial: boolean;
+}
+
+export interface SourcesPreview {
+  readonly workingDirectory: string;
+  readonly rules: SourceIgnoreRules;
+  readonly instructions: SourceCategoryPreview;
+  readonly skills: SourceCategoryPreview;
+  readonly filenames: readonly string[];
+}
+
+export interface SourceSelection {
+  readonly path: string;
+  readonly kind: "directory" | SourceKind;
+  readonly included: boolean;
+}
+
+export interface SavedSourcePathRule {
+  readonly path: string;
+  readonly kind: SourceKind;
+  readonly rule: "include" | "exclude";
+}
+
 export interface Preferences {
   readonly workingDirectory: string | null;
   readonly compactionTriggerTokenCount: number | null;
   readonly modelChoices: AuxiliaryModelPreferences;
   readonly protectedResources: ProtectedResourcePreferences;
+  readonly sourceIgnores?: SourceIgnoreRules;
   readonly subagentProviderConnectionIds: SubagentProviderConnectionIds;
   readonly modelFavorites: readonly ModelFavorite[];
   readonly hiddenModels: readonly ModelIdentity[];
@@ -91,6 +129,33 @@ export class PreferencesClient {
       "GET",
       undefined,
       signal,
+    );
+  }
+
+  getSources(signal?: AbortSignal): Promise<SourcesPreview> {
+    return requestJson(new URL("/api/preferences/sources", this.origin), "GET", undefined, signal);
+  }
+
+  setSourceSelection(selection: SourceSelection): Promise<Preferences> {
+    return requestJson(
+      new URL("/api/preferences/source-selection", this.origin),
+      "POST",
+      selection,
+    );
+  }
+
+  setSourceFilename(filename: string, ignored: boolean): Promise<Preferences> {
+    return requestJson(new URL("/api/preferences/source-filename", this.origin), "POST", {
+      filename,
+      ignored,
+    });
+  }
+
+  removeSourcePathRule(rule: SavedSourcePathRule): Promise<Preferences> {
+    return requestJson(
+      new URL("/api/preferences/source-path-rule/remove", this.origin),
+      "POST",
+      rule,
     );
   }
 

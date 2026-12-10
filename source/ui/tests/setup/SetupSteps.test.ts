@@ -15,9 +15,8 @@ void test("choose a directory first, then connect and assign models before revie
   status.providerConfigured = true;
   assert.equal(missingSetupStep(status), "models");
   status.bucketsConfigured = true;
-  assert.equal(nextSetupStep("models", status), "instructions");
-  assert.equal(nextSetupStep("instructions", status), "skills");
-  assert.equal(nextSetupStep("skills", status), null);
+  assert.equal(nextSetupStep("models", status), "sources");
+  assert.equal(nextSetupStep("sources", status), null);
 });
 
 void test("a replacement directory doesn't require repeating configured steps", () => {
@@ -27,7 +26,7 @@ void test("a replacement directory doesn't require repeating configured steps", 
     providerConfigured: true,
     bucketsConfigured: true,
   };
-  assert.equal(nextSetupStep("skills", status), "directory");
+  assert.equal(nextSetupStep("sources", status), "directory");
   status.workingDirectoryConfigured = true;
-  assert.equal(nextSetupStep("directory", status), "instructions");
+  assert.equal(nextSetupStep("directory", status), "sources");
 });

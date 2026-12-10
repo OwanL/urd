@@ -41,8 +41,7 @@ const titles = {
   directory: "Default working directory",
   provider: "Set up a provider",
   models: "Assign models",
-  instructions: "Instructions",
-  skills: "Skills",
+  sources: "Sources",
 };
 const missingMessage = {
   directory: "Choose an existing working directory to continue.",
@@ -121,21 +120,30 @@ function SetupModal({ title, children }: { title: string; children: ComponentChi
     if (!dialog.current?.open) dialog.current?.showModal();
     if (shownTitle.current === title) return;
     shownTitle.current = title;
-    heading.current?.focus();
+    const providerHeading =
+      title === titles.provider
+        ? (dialog.current?.querySelector<HTMLElement>(".provider-settings-panel-heading h3") ??
+          dialog.current?.querySelector<HTMLElement>(".provider-settings"))
+        : null;
+    (providerHeading ?? heading.current)?.focus();
   });
+  const providerStep = title === titles.provider;
   return (
     <dialog
       ref={dialog}
       class="setup-dialog"
-      aria-labelledby={titleId}
+      aria-label={providerStep ? title : undefined}
+      aria-labelledby={providerStep ? undefined : titleId}
       onCancel={(event) => event.preventDefault()}
       onClose={() => dialog.current?.showModal()}
     >
-      <header class="setup-header">
-        <h2 id={titleId} ref={heading} tabIndex={-1}>
-          {title}
-        </h2>
-      </header>
+      {!providerStep && (
+        <header class="setup-header">
+          <h2 id={titleId} ref={heading} tabIndex={-1}>
+            {title}
+          </h2>
+        </header>
+      )}
       {children}
     </dialog>
   );
@@ -176,7 +184,7 @@ function Setup({
   status: SetupStatus;
   onComplete(): void;
 }) {
-  const [step, setStep] = useState<SetupStep>(() => missingSetupStep(status) ?? "instructions");
+  const [step, setStep] = useState<SetupStep>(() => missingSetupStep(status) ?? "sources");
   const index = setupSteps.indexOf(step);
   const [validated, setValidated] = useState(status);
   const [editModels, setEditModels] = useState(status.bucketsConfigured);
@@ -232,11 +240,7 @@ function Setup({
       }
       const following = nextSetupStep(step, current);
       if (following) {
-        if (
-          following !== "instructions" &&
-          following !== "skills" &&
-          setupSteps.indexOf(following) <= index
-        ) {
+        if (following !== "sources" && setupSteps.indexOf(following) <= index) {
           if (following === "models") setEditModels(true);
           setError(missingMessage[following]);
         }
@@ -255,7 +259,7 @@ function Setup({
       onComplete();
     } catch {
       setError(
-        step === "skills"
+        step === "sources"
           ? "Setup could not be confirmed. Try again."
           : "Setup status could not be loaded. Try again.",
       );
@@ -300,12 +304,11 @@ function Setup({
   const canContinue = {
     provider: readyProvider && !providers.uncertain && !providers.errors.connections,
     models: buckets.every((bucket) => preferences.preferences?.modelChoices[bucket].length),
-    instructions: true,
-    skills: true,
+    sources: true,
   }[step];
   return (
     <SetupModal title={titles[step]}>
-      <div class="setup-content">
+      <div class={`setup-content${step === "provider" ? " setup-content-provider" : ""}`}>
         {step === "provider" && (
           <ProviderSettings
             state={providers}
@@ -345,12 +348,7 @@ function Setup({
             />
           </PreferencesContext.Provider>
         )}
-        {step === "instructions" && (
-          <SourceIgnorePicker key="instructions" kind="instructions" onBusyChange={setPickerBusy} />
-        )}
-        {step === "skills" && (
-          <SourceIgnorePicker key="skills" kind="skills" onBusyChange={setPickerBusy} />
-        )}
+        {step === "sources" && <SourceIgnorePicker onBusyChange={setPickerBusy} />}
       </div>
       {error && (
         <p class="setup-error" role="alert">
@@ -372,7 +370,7 @@ function Setup({
               Back
             </button>
           )}
-          {(step === "instructions" || step === "skills") && (
+          {step === "sources" && (
             <button type="button" disabled={busy || pickerBusy} onClick={() => void next()}>
               Skip
             </button>
@@ -390,7 +388,7 @@ function Setup({
             }
             onClick={() => void next()}
           >
-            {busy ? "Checking…" : step === "skills" ? "Finish" : "Next"}
+            {busy ? "Checking…" : step === "sources" ? "Finish" : "Next"}
           </button>
         </div>
       </footer>

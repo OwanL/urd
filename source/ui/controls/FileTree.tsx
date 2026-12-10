@@ -7,6 +7,8 @@ import "./file-tree.css";
 export interface FileTreeNode {
   id: string;
   name: string;
+  accessibleLabel?: string;
+  iconPath?: string;
   kind: "folder" | "file";
   children?: readonly FileTreeNode[];
   expandable?: boolean;
@@ -25,6 +27,7 @@ interface FileTreeProps {
   disabled?: boolean;
   treeRef?: RefObject<HTMLDivElement | null>;
   renderBranch?(id: string): ComponentChildren;
+  renderBranchEnd?(id: string, childCount: number): ComponentChildren;
 }
 
 export function FileTree({
@@ -38,6 +41,7 @@ export function FileTree({
   disabled = false,
   treeRef,
   renderBranch,
+  renderBranchEnd,
 }: FileTreeProps) {
   const tree = useMemo(
     () =>
@@ -155,11 +159,14 @@ export function FileTree({
           </span>
         )}
         <svg class="file-tree-icon" viewBox="0 0 20 20" aria-hidden="true">
-          {node.kind === "folder" ? (
-            <path d="M2.5 5.2h5l1.5 1.6h8.5v8.6H2.5z" />
-          ) : (
-            <path d="M5 2.8h6l4 4v10.4H5z M11 2.8v4h4" />
-          )}
+          <path
+            d={
+              node.iconPath ??
+              (node.kind === "folder"
+                ? "M2.5 5.2h5l1.5 1.6h8.5v8.6H2.5z"
+                : "M5 2.8h6l4 4v10.4H5z M11 2.8v4h4")
+            }
+          />
         </svg>
         <span class="file-tree-name" title={node.detail ?? node.name}>
           {node.name}
@@ -167,7 +174,7 @@ export function FileTree({
       </>
     );
     const semantics = {
-      "aria-label": node.name,
+      "aria-label": node.accessibleLabel ?? node.name,
       "aria-description": check?.reason,
       "aria-checked": check?.state,
       "aria-disabled": disabled || (!branch && check?.disabled) || undefined,
@@ -231,6 +238,7 @@ export function FileTree({
           <div {...api.getBranchContentProps(props)}>
             {renderBranch?.(node.id)}
             {node.children?.map((child, index) => renderNode(child, [...indexPath, index]))}
+            {renderBranchEnd?.(node.id, node.children?.length ?? 0)}
           </div>
         )}
       </div>
@@ -274,7 +282,7 @@ export function FileTree({
           }
         }
         // The optional expand-siblings shortcut would fan out reads in a lazy folder tree.
-        if (renderBranch && event.key === "*") {
+        if ((renderBranch || renderBranchEnd) && event.key === "*") {
           event.preventDefault();
           return;
         }

@@ -1,46 +1,85 @@
-.source-preview {
-  font: inherit;
+.source-picker {
   color: var(--text-primary);
 }
-.source-preview-section {
-  margin: 0 0 16px;
+.source-picker-region {
+  max-height: min(360px, 48vh);
+  margin-bottom: 8px;
+  overflow: auto;
+  scrollbar-width: thin;
 }
-.source-preview-heading {
-  margin: 0 0 8px;
+.source-picker-branch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 2px 8px 4px calc(31px + min(var(--depth) * 20px, 34%));
+}
+.source-picker button:not(.file-tree-disclosure) {
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-5);
+  color: var(--text-primary);
+  background: transparent;
+}
+.source-picker button:not(.file-tree-disclosure):hover:not([aria-disabled="true"]) {
+  background: var(--surface-hover);
+}
+.source-picker button[aria-disabled="true"] {
+  cursor: default;
+}
+.source-picker-disclosure {
+  margin: 3px 0;
   font-size: 13px;
-  font-weight: 600;
+}
+.source-picker-disclosure summary {
+  width: fit-content;
+  min-height: 28px;
+  padding-block: 5px;
   cursor: pointer;
 }
-.source-preview-muted {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 400;
-}
-.source-preview-names {
+.source-picker-names {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr));
-  gap: 8px 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 4px 12px;
+  margin: 4px 0 8px;
 }
-.source-preview-name-option {
+.source-picker-name {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: 26px;
-  font-size: 13px;
+  min-height: 28px;
   cursor: pointer;
 }
-.source-preview-name-option > input {
+.source-picker-name > input {
   flex: none;
   margin: 0;
-}
-.source-preview input {
   accent-color: var(--text-primary);
 }
-.source-preview-estimate {
+.source-picker-rules {
+  margin: 4px 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.source-picker-rules li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+.source-picker-estimate,
+.source-picker-branch,
+.source-picker-muted {
   color: var(--text-secondary);
   font-size: 12px;
 }
-.source-preview-error {
-  margin-bottom: 12px;
+.source-picker-estimate {
+  margin-top: 8px;
+}
+.source-picker-error {
+  margin: 0 0 8px;
+  color: var(--danger);
 }

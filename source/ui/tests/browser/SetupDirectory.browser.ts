@@ -73,14 +73,22 @@ async function openSetup(failure?: "save" | "check" | "initial", configured = fa
         directory = write.workingDirectory;
         body = preferences();
       }
-    } else if (path === "/api/preferences/source-preview") {
+    } else if (path === "/api/setup/complete") {
+      body = { required: false };
+    } else if (path === "/api/preferences/sources") {
+      const preview = { paths: [], eligibleCount: 0, estimatedTokens: 0, partial: false };
       body = {
-        paths: [],
-        filenames: [],
         workingDirectory: "/work",
-        eligibleCount: 0,
-        estimatedTokens: 0,
-        partial: false,
+        rules: {
+          instructions: [],
+          skills: [],
+          instructionIncludes: [],
+          skillIncludes: [],
+          filenames: [],
+        },
+        instructions: preview,
+        skills: preview,
+        filenames: [],
       };
     } else if (path === "/api/preferences") {
       body = preferences();
@@ -114,14 +122,14 @@ async function assertProgress(page: Page, current: number) {
   const progress = page.getByRole("progressbar", { name: "Setup progress" });
   await progress.waitFor();
   assert.equal(await progress.getAttribute("aria-valuemin"), "1");
-  assert.equal(await progress.getAttribute("aria-valuemax"), "5");
+  assert.equal(await progress.getAttribute("aria-valuemax"), "4");
   assert.equal(await progress.getAttribute("aria-valuenow"), String(current));
-  assert.equal(await progress.getAttribute("aria-valuetext"), `Step ${current} of 5`);
+  assert.equal(await progress.getAttribute("aria-valuetext"), `Step ${current} of 4`);
   const footer = page.locator("dialog[open] .setup-actions, dialog[open] .folder-picker-actions");
-  assert.equal(await footer.locator(".setup-progress-count").textContent(), `${current} of 5`);
+  assert.equal(await footer.locator(".setup-progress-count").textContent(), `${current} of 4`);
   assert.equal(await page.locator(".setup-header .setup-progress").count(), 0);
   const segments = progress.locator(".setup-progress-segments > span");
-  assert.equal(await segments.count(), 5);
+  assert.equal(await segments.count(), 4);
   const progressBox = await progress.boundingBox();
   const footerBox = await footer.boundingBox();
   assert.ok(progressBox && footerBox);
@@ -129,7 +137,7 @@ async function assertProgress(page: Page, current: number) {
   assert.ok(progressBox.y >= footerBox.y);
   const segmentsBox = await progress.locator(".setup-progress-segments").boundingBox();
   assert.ok(segmentsBox && segmentsBox.width >= 72);
-  for (let index = 0; index < 5; index++) {
+  for (let index = 0; index < 4; index++) {
     const segment = await segments.nth(index).boundingBox();
     assert.ok(
       segment && segment.width >= 10,
@@ -140,7 +148,7 @@ async function assertProgress(page: Page, current: number) {
     await progress.locator(".setup-progress-segments").getAttribute("aria-hidden"),
     "true",
   );
-  for (let index = 0; index < 5; index++) {
+  for (let index = 0; index < 4; index++) {
     assert.equal(
       (await segments.nth(index).getAttribute("class")) ?? "",
       index + 1 === current ? "current" : index + 1 < current ? "previous" : "",
@@ -199,6 +207,15 @@ void test("setup selects a folder inline, browsing without saving before advanci
   await dialog.getByRole("button", { name: "Select folder" }).click();
   await page.getByRole("dialog", { name: "Set up a provider" }).waitFor();
   await assertProgress(page, 2);
+  const provider = page.getByRole("dialog", { name: "Set up a provider" });
+  assert.equal(await provider.locator(".setup-header").count(), 0);
+  await provider.getByText("How do you want to connect?").waitFor();
+  assert.equal(
+    await provider
+      .locator(".provider-settings")
+      .evaluate((element) => element.contains(document.activeElement)),
+    true,
+  );
   assert.deepEqual(writes, [{ workingDirectory: "/work/project" }]);
   assert.equal(setupReads(), 2);
   assert.equal(await page.locator("dialog[open]").count(), 1);
@@ -281,28 +298,25 @@ async function assertNavigationLayout(page: Page) {
   }
 }
 
-void test("setup progress and grouped navigation fit narrow viewports and retain next, back and skip", async (t) => {
+void test("setup sources progress and navigation fit narrow viewports", async (t) => {
+  for (const width of [320, 360]) {
+    const { page } = await openSetup(undefined, true);
+    t.after(() => page.close());
+    await page.setViewportSize({ width, height: 700 });
+    const sources = page.getByRole("dialog", { name: "Sources" });
+    await sources.waitFor();
+    await assertProgress(page, 4);
+    await assertNavigationLayout(page);
+    await sources.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("dialog", { name: "Assign models" }).waitFor();
+    await assertProgress(page, 3);
+  }
+});
+
+void test("skipping sources completes setup", async (t) => {
   const { page } = await openSetup(undefined, true);
   t.after(() => page.close());
-  const instructions = page.getByRole("dialog", { name: "Instructions" });
-  await instructions.waitFor();
-  for (const width of [320, 360]) {
-    await page.setViewportSize({ width, height: 700 });
-    await assertProgress(page, 4);
-    await assertNavigationLayout(page);
-    await instructions.getByRole("button", { name: "Next" }).click();
-    const skills = page.getByRole("dialog", { name: "Skills" });
-    await skills.waitFor();
-    await assertProgress(page, 5);
-    await assertNavigationLayout(page);
-    await skills.getByRole("button", { name: "Back" }).click();
-    await instructions.waitFor();
-    await assertProgress(page, 4);
-    await instructions.getByRole("button", { name: "Skip" }).click();
-    await skills.waitFor();
-    await assertProgress(page, 5);
-    await assertNavigationLayout(page);
-    await skills.getByRole("button", { name: "Back" }).click();
-    await instructions.waitFor();
-  }
+  const sources = page.getByRole("dialog", { name: "Sources" });
+  await sources.getByRole("button", { name: "Skip" }).click();
+  await sources.waitFor({ state: "detached" });
 });

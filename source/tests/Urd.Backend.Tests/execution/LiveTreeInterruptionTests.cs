@@ -169,7 +169,9 @@ public sealed class LiveTreeInterruptionTests {
     var heldJoining = Signal();
     var releaseSibling = Signal();
     var releaseProvider = Signal();
+    var releaseFault = Signal();
     Guid primaryId, run;
+    ContinuationReceipt receipt;
     using var client = new ScriptedChatClient((request, token) => PrepassOr(request, () =>
         request.LastUserText switch {
           "faulting branch" => FaultOnCancellation(token),
@@ -194,6 +196,10 @@ public sealed class LiveTreeInterruptionTests {
         StopReceipt interrupt = await root.RequestStopAsync(run, StopAction.Interrupt);
         Assert.Equal(StopAction.Interrupt, interrupt.Action);
         await heldJoining.Task.WaitAsync(TestTimeout);
+        receipt = Assert.IsType<ContinuationReceipt>(await root.ContinueAsync(new(Guid.NewGuid(), 0, run,
+            TestLlmSelection.Create(connection), ResumePaused: true, ExpectedInterruptId: interrupt.InterruptId)));
+        Assert.Equal(receipt.OperationId, (await root.ReadSnapshotAsync()).PendingResumeOperationId);
+        releaseFault.TrySetResult();
         await published.Task.WaitAsync(TestTimeout);
         Assert.Equal(StopStatus.Unavailable, (await root.RequestStopAsync(run, StopAction.Interrupt)).Status);
         SessionSnapshot fenced = await root.ReadSnapshotAsync();
@@ -202,8 +208,11 @@ public sealed class LiveTreeInterruptionTests {
         Assert.Null(fenced.Pauses);
         Assert.Null(fenced.LastSettlement);
         Assert.False(fenced.CanContinue);
+        Assert.Null(fenced.PendingResumeOperationId);
+        Assert.Equal(receipt, await root.ReadContinuationReceiptAsync(receipt.OperationId));
         Assert.Equal(run, fenced.UnsettledExecutionId);
       } finally {
+        releaseFault.TrySetResult();
         releaseSibling.TrySetResult();
         releaseProvider.TrySetResult();
         Exception shutdown = await Assert.ThrowsAnyAsync<Exception>(() => ShutdownAsync(manager, providers));
@@ -219,11 +228,15 @@ public sealed class LiveTreeInterruptionTests {
     Assert.Null(snapshot.Pauses);
     Assert.Null(snapshot.UnsettledExecutionId);
     Assert.Equal(new SessionExecutionResult(run, ExecutionOutcome.Failed, snapshot.LastSettlement?.Error), snapshot.LastSettlement);
+    Assert.Equal(receipt, await recovered.ReadContinuationReceiptAsync(receipt.OperationId));
     Assert.Null(await recovered.ContinueAsync(new(Guid.NewGuid(), snapshot.HistoryRevision, run,
         TestLlmSelection.Default, ResumePaused: true)));
 
     async IAsyncEnumerable<ChatResponseUpdate> FaultOnCancellation([EnumeratorCancellation] CancellationToken token) {
-      token.Register(() => throw new InvalidOperationException(failure));
+      token.Register(() => {
+        releaseFault.Task.WaitAsync(TestTimeout).GetAwaiter().GetResult();
+        throw new InvalidOperationException(failure);
+      });
       yield return Text("working");
       failingEntered.TrySetResult();
       await Task.Delay(Timeout.InfiniteTimeSpan, token);
@@ -273,10 +286,11 @@ public sealed class LiveTreeInterruptionTests {
           wake: true, deadline.Token);
       await WaitUntilAsync(() => Task.FromResult(manager.Questions.Queued(childId).Count == 1));
       Assert.Equal(StopStatus.Requested, (await root.RequestStopAsync(run)).Status);
-      await WaitForPauseAsync(root, run);
+      SessionSnapshot paused = await WaitForPauseAsync(root, run);
       Assert.Equal(AgentQuestions.RecipientFinished, (await oldAsk.WaitAsync(TestTimeout)).Error);
 
-      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Create(connection), ResumePaused: true);
+      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Create(connection),
+          ResumePaused: true, ExpectedInterruptId: paused.InterruptId);
       Assert.Equal(run, Assert.IsType<ContinuationReceipt>(await root.ContinueAsync(resume)).ExecutionId);
       await resumed.Task.WaitAsync(TestTimeout);
       ActivityNode recovery = Assert.IsType<ActivityNode>(await manager.ReadActivityAsync(root.Id, run));

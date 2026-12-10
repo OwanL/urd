@@ -9,6 +9,7 @@ import { RequestError } from "../../http/RequestError.ts";
 import { requestJson } from "../../http/Requests.ts";
 import { PreferencesClient } from "../../preferences/PreferencesClient.ts";
 import { SessionClient } from "../../sessions/SessionClient.ts";
+import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
 import { SessionEvents } from "../../sessions/SessionEvents.ts";
 import { readTranscript } from "../support/ReadTranscript.ts";
 import { ServerProcess } from "../support/ServerProcess.ts";
@@ -159,15 +160,16 @@ async function setup(t: TestContext) {
   };
 }
 
-type UserQuestion = {
-  id: string;
-  askingSessionId: string;
-  question: string;
-  context: string | null;
-  answers: string[];
-  sourceTitle: string | null;
-  background: boolean;
-};
+function assertQuestion(
+  question: UserQuestion,
+  expected: Omit<UserQuestion, "questionMarkdown" | "contextMarkdown" | "answersMarkdown">,
+): void {
+  const { questionMarkdown, contextMarkdown, answersMarkdown, ...content } = question;
+  assert.deepEqual(content, expected);
+  assert.ok(questionMarkdown?.length);
+  assert.equal(Boolean(contextMarkdown?.length), Boolean(expected.context));
+  assert.equal(answersMarkdown?.length, expected.answers.length);
+}
 
 async function rejectsStatus(work: Promise<unknown>, status: number) {
   await assert.rejects(work, (error: unknown) => {
@@ -328,7 +330,7 @@ void test("ask_user returns the verbatim custom answer", { timeout: 90_000 }, as
   const id = await f.create();
   const execution = await f.submit(id, f.firstConnection, "Ask me.");
   const question = await f.pending(id);
-  assert.deepEqual(question, {
+  assertQuestion(question, {
     id: question.id,
     askingSessionId: id,
     question: args.question,
@@ -387,7 +389,7 @@ void test(
     const id = await f.create();
     const execution = await f.submit(id, f.firstConnection, "Ask in the background.");
     const question = await f.pending(id);
-    assert.deepEqual(question, {
+    assertQuestion(question, {
       id: question.id,
       askingSessionId: id,
       question: args.question,

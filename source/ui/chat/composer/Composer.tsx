@@ -45,6 +45,10 @@ interface ComposerProps {
   stopping: boolean;
   canStop: boolean;
   executionId?: string | null;
+  resumeCheckpoint?: boolean;
+  pendingResumeOperationId?: string | null;
+  activeResumeOperationId?: string | null;
+  interruptId?: string | null;
   activityEnabled?: boolean;
   activityClient?: SessionClient | null;
   activitySessionId?: string | null;
@@ -91,6 +95,10 @@ export function Composer({
   stopping,
   canStop,
   executionId = null,
+  resumeCheckpoint = false,
+  pendingResumeOperationId = null,
+  activeResumeOperationId = null,
+  interruptId = null,
   activityEnabled = true,
   activityClient = null,
   activitySessionId = null,
@@ -120,22 +128,34 @@ export function Composer({
   const submissionLabel =
     queueDraft && submission.label === "Send" ? "Queue message" : submission.label;
   let actionState: ComposerActionState = "idle";
-  if (stopping) actionState = "stopping";
+  if (pendingResumeOperationId) actionState = "working";
+  else if (resumeCheckpoint) actionState = "idle";
+  else if (stopping) actionState = "stopping";
   else if (working) actionState = backgroundWork ? "background" : "working";
   else if (starting) actionState = "starting";
-  const action =
-    actionState === "idle"
-      ? submission.action
-      : working && canStop && !stopping && !starting
-        ? "stop"
-        : null;
-  const actionLabel = {
-    idle: submissionLabel,
-    starting: "Starting…",
-    working: "Stop",
-    background: "Stop",
-    stopping: "Stopping…",
-  }[actionState];
+  const action = pendingResumeOperationId
+    ? canStop
+      ? "stop"
+      : null
+    : resumeCheckpoint
+      ? canContinue
+        ? "continue"
+        : null
+      : actionState === "idle"
+        ? submission.action
+        : working && canStop && !stopping && !starting
+          ? "stop"
+          : null;
+  const actionLabel =
+    resumeCheckpoint && !pendingResumeOperationId
+      ? "Resume"
+      : {
+          idle: submissionLabel,
+          starting: "Starting…",
+          working: "Stop",
+          background: "Stop",
+          stopping: "Stopping…",
+        }[actionState];
   function submit() {
     if (submission.action === "send") onSend();
     else if (submission.action === "continue") onContinue();
@@ -242,6 +262,9 @@ export function Composer({
               state={actionState}
               action={action}
               executionId={executionId}
+              interruptId={interruptId}
+              pendingResumeOperationId={pendingResumeOperationId}
+              activeResumeOperationId={activeResumeOperationId}
               label={actionLabel}
               activityEnabled={activityEnabled}
               activityClient={activityClient}
@@ -252,11 +275,17 @@ export function Composer({
                   "Saving model settings…"
                 ) : (
                   <>
-                    {submissionLabel} <kbd>Enter</kbd>
+                    {resumeCheckpoint ? "Resume" : submissionLabel}
+                    {!resumeCheckpoint && (
+                      <>
+                        {" "}
+                        <kbd>Enter</kbd>
+                      </>
+                    )}
                   </>
                 )
               }
-              onActivate={working ? onStop : submit}
+              onActivate={action === "stop" ? onStop : resumeCheckpoint ? onContinue : submit}
             />
           </>
         }

@@ -107,10 +107,40 @@ internal sealed class ExecutionPauseStorage(Database database) {
       """, row => new SessionPause((PauseReason)row.Int("reason"), row.NullableGuid("provider_id"),
         row.NullableString("provider_name"), row.Int("agents")), ("$session", sessionId)).ToArray());
 
-  internal Guid? ReadInterruptId(ExecutionIdentity run) => database.Read(transaction => database.QuerySingleOrDefault<Guid?>(transaction, """
-      SELECT p.pause_id FROM execution_pauses p JOIN execution_runs r ON r.run_id = p.run_id
-      WHERE p.run_id = $run AND r.session_id = $session AND r.history_revision = $revision AND p.reason = $reason;
-      """, row => row.Guid("pause_id"), ExecutionSql.Parameters(run, ("$reason", (int)PauseReason.Interrupted))));
+  internal InterruptControl? ReadInterrupt(ExecutionIdentity run) => database.Read(transaction => ReadInterrupt(transaction, run));
+
+  internal InterruptControl? ReadInterrupt(SqliteTransaction transaction, ExecutionIdentity run) =>
+      database.QuerySingleOrDefault<InterruptControl?>(transaction, """
+        SELECT p.pause_id, p.resume_operation_id FROM execution_pauses p JOIN execution_runs r ON r.run_id = p.run_id
+        WHERE p.run_id = $run AND r.session_id = $session AND r.history_revision = $revision AND p.reason = $reason;
+        """, row => new InterruptControl(row.Guid("pause_id"), row.NullableGuid("resume_operation_id")),
+        ExecutionSql.Parameters(run, ("$reason", (int)PauseReason.Interrupted)));
+
+  internal (Guid? OperationId, RecoveredExecution? Recovery) ApplyPendingResume(ExecutionIdentity run) {
+    var (operationId, _, _, recovery) = Admit(run.SessionId, ownExecution: false, (transaction, cold, _) => {
+      Guid? pending = cold?.Id == run.ExecutionId ? ReadInterrupt(transaction, run)?.PendingResumeOperationId : null;
+      return (pending, pending is not null);
+    });
+    return (operationId, recovery);
+  }
+
+  internal bool SupersedeResume(InterruptControl expected, Guid newInterruptId) => database.Write(transaction =>
+      database.Execute(transaction, """
+        UPDATE execution_pauses SET pause_id = $next, resume_operation_id = NULL
+        WHERE pause_id = $interrupt AND resume_operation_id = $resume;
+        """, ("$next", newInterruptId), ("$interrupt", expected.Id), ("$resume", expected.PendingResumeOperationId)) == 1);
+
+  // A saved receipt remains readable after restart, but pending intent cannot start a driver
+  // across a host boundary. A fresh Resume must address the new checkpoint identity.
+  internal static void RevokePendingResumes(Database database, SqliteTransaction transaction) {
+    Guid[] paused = database.Query(transaction, """
+      SELECT pause_id FROM execution_pauses WHERE resume_operation_id IS NOT NULL;
+      """, row => row.Guid("pause_id")).ToArray();
+    foreach (Guid checkpoint in paused)
+      database.Execute(transaction, """
+        UPDATE execution_pauses SET pause_id = $next, resume_operation_id = NULL WHERE pause_id = $interrupt;
+        """, ("$next", Guid.NewGuid()), ("$interrupt", checkpoint));
+  }
 
   internal RecoveredExecution? ReadExecution(Guid sessionId) => database.Read(transaction => ReadExecution(transaction, sessionId));
 
@@ -157,6 +187,8 @@ internal sealed class ExecutionPauseStorage(Database database) {
     internal TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
   }
 }
+
+internal readonly record struct InterruptControl(Guid Id, Guid? PendingResumeOperationId);
 
 internal sealed record RecoveredExecution(Guid Id, LlmSelection Selection, ManualCompactionRequest? Compaction);
 

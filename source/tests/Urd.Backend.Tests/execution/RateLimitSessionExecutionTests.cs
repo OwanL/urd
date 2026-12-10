@@ -154,7 +154,7 @@ public sealed class RateLimitSessionExecutionTests {
     Assert.Equal(1, Volatile.Read(ref attempts));
 
     var continuation = new ContinuationSubmission(Guid.NewGuid(), paused.HistoryRevision, run,
-        input.Submission.LlmSelection, ResumePaused: true);
+        input.Submission.LlmSelection, ResumePaused: true, ExpectedInterruptId: paused.InterruptId);
     Assert.Equal(run, Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(continuation)).ExecutionId);
     Assert.Equal(ExecutionOutcome.Completed,
         (await fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
@@ -560,7 +560,9 @@ public sealed class RateLimitSessionExecutionTests {
     }
 
     async Task ResumeAsync(PrimarySession primary, LlmSelection selection, UrdStore store) {
-      var submission = new ContinuationSubmission(Guid.NewGuid(), 0, run, selection, ResumePaused: true);
+      SessionSnapshot paused = await primary.ReadSnapshotAsync();
+      var submission = new ContinuationSubmission(Guid.NewGuid(), 0, run, selection,
+          ResumePaused: true, ExpectedInterruptId: paused.InterruptId);
       ContinuationReceipt accepted = Assert.IsType<ContinuationReceipt>(await primary.ContinueAsync(submission));
       Assert.Equal(run, accepted.ExecutionId);
       Assert.Equal(accepted, await primary.ContinueAsync(submission));

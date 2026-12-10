@@ -11,5 +11,10 @@ export interface StopReceipt {
 
 export type StopAction = "interrupt" | "endPaused";
 
+export interface StopRequest {
+  readonly expectedAction: StopAction;
+  readonly expectedResumeOperationId?: string;
+}
+
 // Conflicts retain their receipt in the HTTP 409 error body.
 export type StopStatus = "requested" | "settled" | "notFound" | "unavailable" | "stale";

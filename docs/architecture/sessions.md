@@ -109,9 +109,13 @@ Stop addresses one execution. A request acknowledgement is saved intent, not com
 Wrong or stale IDs cannot stop later work. On a live primary, Stop saves an interrupt checkpoint
 and cancels and joins the whole work tree: provider calls, tools, title/pruning and bounded
 descendants. Provider pauses in that tree do not turn Stop into End. New prompts can be queued
-while interruption drains, but dispatch waits for an explicit Continue or End. Continue releases
-held prompts into the resumed run; End settles the saved run without starting its driver and lets
-waiting prompts begin a fresh run. Repeating Stop during the drain acknowledges the same intent.
+while interruption drains, but dispatch waits for an explicit Resume. Resume uses the Continue
+command and can be accepted before cleanup finishes. Its saved intent targets the exact interrupt
+checkpoint; the old owner and queue hold remain until the whole tree drains safely. The resumed
+run then receives held prompts through ordinary queue admission. Interrupting a pending Resume
+cancels that exact intent and leaves the queue held. Stale commands and receipt retries cannot
+resume or interrupt a later transition. The UI has no separate End paused run step; the legacy
+terminal `endPaused` API remains available to existing callers.
 Interruption fences new tool starts. A running `ask_user` cannot publish a question after that
 fence, even if cancellation has not reached the call yet. Other unowned unresolved work is
 unavailable, not fictitiously settled. Child registration and assignment start are fenced against
@@ -133,7 +137,11 @@ replay does not resume a later pause, and children cannot resume independently.
 
 Host startup explicitly recovers interrupted runs under the data-directory lease, before admitting
 later work. Opening the store alone does not recover it. Saved trees stay paused until an explicit
-resume or terminal Stop. A known interrupt-drain fault fences the tree from resume; it does not
+resume or legacy terminal Stop. Startup revokes an accepted but still-pending Resume intent; its
+receipt remains readable without restarting work. Once Resume has been applied and its pause
+cleared, an abrupt crash follows ordinary unfinished-run recovery instead: claimed inputs and
+uncertain effects are not replayed, while provably unclaimed prompts can return to the queue.
+A known interrupt-drain fault fences the tree from resume; it does not
 claim cleanup finished. Such trees and other unfinished runs follow failure recovery. Recovery
 keeps committed history, restores the saved preview for a retracted auxiliary response, and
 distinguishes unstarted calls from unknown effects without replaying tools. A new

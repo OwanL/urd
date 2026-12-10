@@ -169,21 +169,27 @@ action visible. A small chevron expands long previews on request; claimed inputs
 Removal never stops active work. With an empty composer, an eligible idle conversation offers Continue
 instead of Send, without adding a user message. Continue journals its exact operation before dispatch;
 reload checks receipts, and an
-uncertain result offers explicit check/retry without clearing a newer draft. The backend's Stop
-command interrupts an active unpaused tree; pending input survives. Stop on a paused tree is
-terminal. The composer keeps its model
+uncertain result offers explicit check/retry without clearing a newer draft. Interrupt holds the
+execution tree and its queued inputs. The same play/stop control offers Resume immediately;
+there is no separate End paused run action. Resume preserves the draft and releases queued inputs
+once cancellation cleanup finishes safely. Enter with a draft still queues it without resuming an
+interrupted session. Interrupt can cancel a pending Resume. The composer keeps its model
 and reasoning pickers and one play/stop control visible on one row at every width. Idle Play sends
-a draft or invokes an eligible Continue; an initial empty chat cannot start. Active work always
-shows Stop, including while typing a steering message. A filled square means agent work; an
+a draft or invokes an eligible Continue; an initial empty chat cannot start. An explicitly
+interrupted chat offers Resume even with a draft. Active work always shows Stop, including while
+typing a steering message. A filled square means agent work; an
 outlined square means the execution is parked waiting for background tools. Hover or focus Stop to
 see the current Activity, including active calls and work nested under their delegations. On touch
 screens, tap the separate Activity button to open the panel without stopping the execution. The composer
 reads live Activity only while the overlay is open, scoped to the execution shown by Stop. A call's
 leading icon becomes its Stop control on hover or keyboard focus, without shifting the row. An
 accepted call stop shows **Stopping…** until that call leaves the live list. The main Stop button
-still stops the whole execution tree. Starting and stopping acknowledge pending work with
-a disabled square; stopping is not completion. Fenced or disconnected active work retains its square
-but cannot be stopped from the control until available.
+still interrupts the whole execution tree. Control clicks acknowledge intent immediately without
+waiting for cancellation cleanup. Resume admission is serialized behind its targeted Interrupt
+acknowledgement, not behind the drain; a pending Resume remains interruptible. The old owner stays
+fenced until it has drained, so a responsive control never starts overlapping work. An initial
+Send without a known execution target still shows Starting until it can be addressed safely.
+Fenced or disconnected active work retains its square but cannot be stopped until available.
 The play/stop control has a muted tile, a 32px desktop target and a 10px stop symbol. Its
 right and bottom insets are equal, with a tighter corner radius than the surrounding composer.
 Brief play/stop shape transitions respect reduced motion; activity does not animate continuously.

@@ -404,7 +404,7 @@ public sealed class AgentQuestionExecutionTests {
     LlmSelection selected = Assert.IsType<LlmSelection>(saved.LatestLlmSelection);
     await recipient.QueuePromptAsync(new(Guid.NewGuid(), saved.HistoryRevision, "new steering after restart", selected));
     Assert.Equal(execution, (await recipient.ContinueAsync(new(Guid.NewGuid(), saved.HistoryRevision, execution,
-        selected, ResumePaused: true)))?.ExecutionId);
+        selected, ResumePaused: true, ExpectedInterruptId: saved.InterruptId)))?.ExecutionId);
     CapturedCall call = await fixture.NextCallAsync();
     AssertNoQuestionOffer(fixture.ConversationRequests[^1]);
     Assert.False(((IAgentQuestions)restarted).AnswerAgent(call.Context, "stale answer"));

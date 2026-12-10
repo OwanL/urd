@@ -28,7 +28,7 @@ import type {
   SubagentViewSnapshot,
 } from "./SessionSnapshot.ts";
 import type { UserQuestion } from "./inputs/UserQuestion.ts";
-import type { StopAction, StopReceipt } from "./inputs/Stop.ts";
+import type { StopAction, StopReceipt, StopRequest } from "./inputs/Stop.ts";
 import type { PromptQueue, PromptQueueReceipt } from "./inputs/PromptQueue.ts";
 import type { UserMessageReceipt, UserMessageSubmission } from "./inputs/UserMessageSubmission.ts";
 import type { PendingUserMessagePresentation } from "./transcript/TranscriptProtocol.ts";
@@ -452,9 +452,14 @@ export class SessionClient {
     sessionId: string,
     executionId: string,
     expectedAction: StopAction,
+    expectedResumeOperationId?: string,
   ): Promise<StopReceipt> {
     const path = `/${encodeURIComponent(sessionId)}/executions/${encodeURIComponent(executionId)}/stop`;
-    return requestJson(this.url(path), "POST", { expectedAction });
+    const request: StopRequest = {
+      expectedAction,
+      ...(expectedResumeOperationId === undefined ? {} : { expectedResumeOperationId }),
+    };
+    return requestJson(this.url(path), "POST", request);
   }
 
   startCompaction(

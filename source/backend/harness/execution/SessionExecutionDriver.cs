@@ -17,6 +17,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   internal SessionExecutionRecorder Recorder => execution.Recorder;
   internal SessionWorkingTimer? WorkingTime => execution.WorkingTime;
   internal Guid ExecutionId => Identity.ExecutionId;
+  internal Guid? ResumeOperationId { get; init; }
   internal bool IsDrainingInterrupt => HasInterruptIntent && !InterruptDrainFailed;
   internal bool HasInterruptIntent => Recorder.IsInterrupted();
   internal bool InterruptDrainFailed { get; private set; }
@@ -116,6 +117,12 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
       Task stopCallbacks;
       ExecutionIdentity? faultedPrimary = null;
       using (await sessionLock.AcquireAsync()) {
+        // A restored driver can own the same run ID. Never fence that owner from a released driver.
+        if (session.CurrentExecution is { } owner && !ReferenceEquals(owner, this)) {
+          settlement.TrySetException(failure);
+          _ = settlement.Task.Exception;
+          return;
+        }
         if (IsDrainingInterrupt) {
           InterruptDrainFailed = true;
           try {
@@ -174,6 +181,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
     bool settled = false;
     bool notifyCompletion = false;
     TaskCompletionSource? wakeStart = null;
+    Exception? wakeFailure = null;
     while (!settled) {
       Task? wake = null;
       Task stopCallbacks;
@@ -215,9 +223,9 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
           settled = execution.StopCallbacks.IsCompletedSuccessfully;
           if (settled) {
             if (IsDrainingInterrupt) {
-              session.FinishInterruptDrain(this);
+              (wakeStart, wakeFailure) = session.FinishInterruptDrain(this);
               settlement.TrySetCanceled();
-              return null;
+              break;
             }
             if (outcome == ExecutionOutcome.Completed && !IsStopping) {
               ClaimedLlmRequest? next = ClaimContinuation();
@@ -236,7 +244,10 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
       }
     }
     // The waking run gates on this start signal, so release it only outside the settlement lock.
-    wakeStart?.SetResult();
+    if (wakeFailure is not null)
+      wakeStart!.SetException(wakeFailure);
+    else
+      wakeStart?.SetResult();
     if (notifyCompletion)
       session.NotifyCompletion();
     return null;

@@ -4,7 +4,7 @@ namespace Urd.Backend.Tests.Support;
 
 // Isolated SQLite file in a temp directory, with raw SQL helpers for test setup and checks.
 internal sealed class TemporaryDatabase : IDisposable {
-  internal const long CurrentSchemaVersion = 69;
+  internal const long CurrentSchemaVersion = 70;
   private readonly string directory;
 
   internal TemporaryDatabase(string directoryPrefix = "urd-identity-tests") {
@@ -57,7 +57,18 @@ internal sealed class TemporaryDatabase : IDisposable {
   internal SqliteConnection OpenReadOnlyConnection() => OpenConnection(SqliteOpenMode.ReadOnly);
 
   // Removes schema 68 and later additions before reconstructing an older fixture.
-  internal void RemovePromptQueueSchema() => Execute("DROP TABLE IF EXISTS prompt_queue; DROP TABLE IF EXISTS closed_session_daily_counts;");
+  internal void RemovePromptQueueSchema() {
+    RemoveInterruptResumeSchema();
+    Execute("DROP TABLE IF EXISTS prompt_queue; DROP TABLE IF EXISTS closed_session_daily_counts;");
+  }
+
+  internal void RemoveInterruptResumeSchema() {
+    Execute("DROP INDEX IF EXISTS execution_pauses_resume_operation;");
+    if (Scalar("SELECT 1 FROM pragma_table_info('execution_pauses') WHERE name = 'resume_operation_id';") is not null)
+      Execute("ALTER TABLE execution_pauses DROP COLUMN resume_operation_id;");
+    if (Scalar("SELECT 1 FROM pragma_table_info('execution_resume_receipts') WHERE name = 'expected_interrupt_id';") is not null)
+      Execute("ALTER TABLE execution_resume_receipts DROP COLUMN expected_interrupt_id;");
+  }
 
   // Removes dimensions before reconstructing a schema 64 or earlier fixture.
   internal void RemoveMarkdownImageDimensions() {

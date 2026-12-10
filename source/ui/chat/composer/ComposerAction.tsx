@@ -12,6 +12,9 @@ interface ComposerActionProps {
   state: ComposerActionState;
   action: "send" | "continue" | "stop" | null;
   executionId: string | null;
+  interruptId: string | null;
+  pendingResumeOperationId: string | null;
+  activeResumeOperationId: string | null;
   label: string;
   hint: ComponentChildren;
   activityEnabled: boolean;
@@ -25,6 +28,9 @@ export function ComposerAction({
   state,
   action,
   executionId,
+  interruptId,
+  pendingResumeOperationId,
+  activeResumeOperationId,
   label,
   hint,
   activityEnabled,
@@ -33,7 +39,14 @@ export function ComposerAction({
   backgroundTools,
   onActivate,
 }: ComposerActionProps) {
-  const actionIdentity = action === "stop" ? `stop:${executionId}` : action;
+  const actionIdentity = JSON.stringify([
+    action,
+    activitySessionId,
+    executionId,
+    interruptId,
+    pendingResumeOperationId,
+    activeResumeOperationId,
+  ]);
   const pressedAction = useRef<string | null | undefined>(undefined);
   const anchor = useRef<HTMLButtonElement>(null);
   const activityAnchor = useRef<HTMLButtonElement>(null);
@@ -47,6 +60,11 @@ export function ComposerAction({
   const visible = open && available;
   const shape =
     state === "idle" ? "M6 4 L20 12 L6 20 L6 12 Z" : "M4.5 4.5 L19.5 4.5 L19.5 19.5 L4.5 19.5 Z";
+
+  useLayoutEffect(() => {
+    if (pressedAction.current !== undefined && pressedAction.current !== actionIdentity)
+      pressedAction.current = null;
+  }, [actionIdentity]);
 
   useLayoutEffect(() => {
     if (!available) {
@@ -156,7 +174,7 @@ export function ComposerAction({
             const pressed = pressedAction.current;
             pressedAction.current = undefined;
             if (available) close();
-            // A press must not change action or target a different execution on release.
+            // A press must not change action or target a different control on release.
             if (action !== null && (pressed === undefined || pressed === actionIdentity))
               onActivate();
           }}

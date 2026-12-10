@@ -77,7 +77,7 @@ public sealed class SubagentRoutesTests {
       JsonElement item = body.RootElement;
       Assert.Equal(JsonValueKind.Object, item.ValueKind);
       Assert.Equal(new[] { "activity", "backgroundTools", "bucket", "contextUsage", "contextWindow", "cost", "durationIncomplete", "elapsedMilliseconds",
-          "id", "live", "modelId", "parentId", "startedAt", "title", "titlePending", "waitingForBackgroundTools" },
+          "id", "live", "modelId", "parentId", "priorElapsedMilliseconds", "startedAt", "title", "titlePending", "waitingForBackgroundTools" },
           item.EnumerateObject().Select(property => property.Name).OrderBy(name => name, StringComparer.Ordinal));
       Assert.Equal(JsonValueKind.Null, item.GetProperty("activity").ValueKind);
       Assert.Equal(JsonValueKind.Null, item.GetProperty("backgroundTools").ValueKind);
@@ -93,6 +93,7 @@ public sealed class SubagentRoutesTests {
       Assert.False(item.GetProperty("waitingForBackgroundTools").GetBoolean());
       Assert.Equal(JsonValueKind.Null, item.GetProperty("startedAt").ValueKind);
       Assert.Equal(JsonValueKind.Null, item.GetProperty("elapsedMilliseconds").ValueKind);
+      Assert.Equal(JsonValueKind.Null, item.GetProperty("priorElapsedMilliseconds").ValueKind);
       Assert.False(item.GetProperty("durationIncomplete").GetBoolean());
       JsonElement cost = item.GetProperty("cost");
       JsonElement own = cost.GetProperty("own");

@@ -55,7 +55,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     SchedulePromptDispatch();
   }
 
-  // A terminal cancellation can return still-unclaimed work from the execution to the chat.
+  // Settlement can return still-unclaimed work from the execution to the chat.
   internal void RefreshWaitingPrompts() {
     if (session.Kind == SessionKind.Primary)
       hasWaitingPrompts = store.PromptQueue.HasWaiting(session.Id);
@@ -176,30 +176,39 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     ArgumentNullException.ThrowIfNull(submission);
     TaskCompletionSource? executionStart = null;
     ContinuationReceipt? receipt;
-    using (await sessionLock.AcquireAsync()) {
-      session.ThrowIfClosed();
-      var (admission, _, resumed, recovery) = session.WriteToStore(() => session.DecideInputAdmission(open => store.Pauses.Admit(session.Id,
-          session.CurrentExecution is not null, (transaction, cold, paused) => {
-            SessionExecutionDriver? current = session.CurrentExecution;
-            Guid? resumable = paused && current?.IsStopping != true ? current?.ExecutionId ?? cold?.Id : null;
-            var decision = store.Continuations.Start(transaction, session.Id, session.HistoryRevision, submission,
-                open && session.CanStartWork && (current is null || resumable is not null), resumable);
-            return (decision, decision?.New == true);
-          })));
-      if (admission is null)
-        return null;
+    try {
+      using (await sessionLock.AcquireAsync()) {
+        session.ThrowIfClosed();
+        SessionExecutionDriver? current = session.CurrentExecution;
+        bool draining = current?.IsDrainingInterrupt == true;
+        var (admission, _, resumed, recovery) = session.WriteToStore(() => session.DecideInputAdmission(open => store.Pauses.Admit(session.Id,
+            current is not null, (transaction, cold, paused) => {
+              Guid? resumable = paused && (current?.IsStopping != true || draining) ? current?.ExecutionId ?? cold?.Id : null;
+              InterruptControl? interrupt = resumable is { } run && session.IsInterrupted
+                  ? store.Pauses.ReadInterrupt(transaction, new(session.Id, run, session.HistoryRevision)) : null;
+              var decision = store.Continuations.Start(transaction, session.Id, session.HistoryRevision, submission,
+                  open && session.CanStartWork && (current is null || resumable is not null), resumable, new(interrupt, draining));
+              return (decision, decision?.New == true && !draining);
+            })));
+        if (admission is null)
+          return null;
 
-      receipt = admission.Value.Receipt;
-      if (admission.Value.New) {
-        if (recovery is not null)
-          executionStart = session.RestoreExecutionAfterUnlock(recovery);
-        else if (!resumed)
-          executionStart = session.StartExecutionAfterUnlock(receipt.ExecutionId, submission.LlmSelection!);
-        if (resumed)
-          session.RefreshPauses();
-        else
-          session.PublishChange();
+        receipt = admission.Value.Receipt;
+        if (admission.Value.New) {
+          if (recovery is not null)
+            executionStart = session.RestoreExecutionAfterUnlock(recovery, receipt.OperationId);
+          else if (!resumed && !draining)
+            executionStart = session.StartExecutionAfterUnlock(receipt.ExecutionId, submission.LlmSelection!);
+          if (resumed)
+            session.RefreshPauses();
+          else
+            session.PublishChange();
+        }
       }
+    } catch (Exception failure) when (executionStart is not null) {
+      // The replacement must fence on this failure, but only after releasing the session lock.
+      executionStart.SetException(failure);
+      throw;
     }
 
     executionStart?.SetResult();

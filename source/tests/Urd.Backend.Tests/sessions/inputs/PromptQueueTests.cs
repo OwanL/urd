@@ -1,6 +1,8 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
+using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Xunit;
@@ -63,6 +65,131 @@ public sealed class PromptQueueTests {
     Assert.Empty((await session.ReadNotSentInputsAsync()).Inputs);
     Assert.Single(StoredDeliveries.Read(fixture.Database));
     Assert.Equal(1, client.Calls);
+  }
+
+  [Fact]
+  public async Task ResumeAcceptsDuringInterruptCleanupButWaitsToDispatch() {
+    var entered = Signal();
+    var releaseProvider = Signal();
+    var cleanupEntered = Signal();
+    var releaseCleanup = Signal();
+    var resumed = Signal();
+    var releaseResumed = Signal();
+    var dispatched = Signal();
+    var releaseDispatch = Signal();
+    int requests = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) switch {
+      1 => Paused(entered, releaseProvider, token, cleanupEntered, releaseCleanup),
+      2 => Paused(resumed, releaseResumed, token),
+      _ => Paused(dispatched, releaseDispatch, token)
+    });
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
+    Guid run = await fixture.StartExecutionAsync("Interrupt this run");
+    Task<SessionExecutionResult> draining = session.WaitForExecutionFinishAsync(run);
+    UserMessageSubmission queued = MakePrompts(count: 1)[0];
+    try {
+      await entered.Task.WaitAsync(TestTimeout);
+      StopReceipt stop = await session.RequestStopAsync(run, StopAction.Interrupt);
+      Assert.Equal(StopStatus.Requested, stop.Status);
+      Guid interrupt = Assert.IsType<Guid>(stop.InterruptId);
+      await cleanupEntered.Task.WaitAsync(TestTimeout);
+      await session.QueuePromptAsync(queued);
+      await AssertQueueAsync(session, held: true, [queued]);
+      SessionSnapshot paused = await session.ReadSnapshotAsync();
+      Assert.True(paused.StopRequested);
+      Assert.True(paused.CanContinue);
+      Assert.Equal(interrupt, paused.InterruptId);
+      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default,
+          ResumePaused: true, ExpectedInterruptId: interrupt);
+      Assert.Null(await session.ContinueAsync(resume with { ExpectedInterruptId = null }));
+      Assert.Null(await session.ContinueAsync(resume with { ExpectedInterruptId = Guid.NewGuid() }));
+      var expected = new ContinuationReceipt(session.Id, resume.OperationId, run);
+      Assert.Equal(expected, await session.ContinueAsync(resume).WaitAsync(TestTimeout));
+      Assert.Equal(expected, await session.ReadContinuationReceiptAsync(resume.OperationId));
+      Assert.Equal(expected, await session.ContinueAsync(resume));
+      await Assert.ThrowsAsync<UserMessageConflictException>(() => session.ContinueAsync(resume with { ExpectedInterruptId = null }));
+      SessionSnapshot pending = await session.ReadSnapshotAsync();
+      Assert.False(pending.CanContinue);
+      Assert.Equal(StopAction.Interrupt, pending.StopAction);
+      Assert.Equal(resume.OperationId, pending.PendingResumeOperationId);
+      await AssertQueueAsync(session, held: true, [queued]);
+      Assert.False(draining.IsCompleted);
+      Assert.Equal(1, client.Calls);
+      Assert.Single(StoredDeliveries.Read(fixture.Database));
+
+      releaseCleanup.TrySetResult();
+      await resumed.Task.WaitAsync(TestTimeout);
+      SessionSnapshot running = await session.ReadSnapshotAsync();
+      Assert.Equal(run, running.UnsettledExecutionId);
+      Assert.Null(running.PendingResumeOperationId);
+      Assert.Null(running.InterruptId);
+      // The recovered original request is immutable. Steering hits its next safe boundary.
+      Assert.DoesNotContain(client.LastRequest, message => message.Role == ChatRole.User && message.Text == queued.Text);
+      releaseResumed.TrySetResult();
+      await dispatched.Task.WaitAsync(TestTimeout);
+      Assert.Single(client.LastRequest, message => message.Role == ChatRole.User && message.Text == queued.Text);
+    } finally {
+      releaseCleanup.TrySetResult();
+      releaseProvider.TrySetResult();
+      releaseResumed.TrySetResult();
+      releaseDispatch.TrySetResult();
+    }
+
+    Assert.Equal(ExecutionOutcome.Completed,
+        (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+    Assert.Equal(new PromptQueueReceipt(session.Id, queued, PromptQueueStatus.Dispatched),
+        await session.ReadPromptQueueReceiptAsync(queued.SubmissionId));
+    await AssertQueueAsync(session, held: false, []);
+    Assert.Equal(3, client.Calls);
+  }
+
+  [Fact]
+  public async Task ProviderFailureDoesNotLoseAdmittedButUnclaimedPrompt() {
+    var entered = Signal();
+    var fail = Signal();
+    var dispatched = Signal();
+    var release = Signal();
+    int requests = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) == 1
+        ? FailAfterRelease(entered, fail, token) : Paused(dispatched, release, token));
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
+    UserMessageSubmission queued = MakePrompts(count: 1)[0];
+    Guid run = await fixture.StartExecutionAsync("This request will fail");
+    Guid next;
+    try {
+      await entered.Task.WaitAsync(TestTimeout);
+      await session.QueuePromptAsync(queued);
+      Assert.Equal(run, await WaitForAdmissionAsync(session, queued.SubmissionId));
+      Assert.Null(Assert.Single(StoredDeliveries.Read(fixture.Database), input => input.SubmissionId == queued.SubmissionId).RequestId);
+
+      fail.TrySetResult();
+      Assert.Equal(ExecutionOutcome.Failed, (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+      PromptQueueReceipt receipt = Assert.IsType<PromptQueueReceipt>(await session.ReadPromptQueueReceiptAsync(queued.SubmissionId));
+      Assert.NotEqual(PromptQueueStatus.Removed, receipt.Status);
+      await dispatched.Task.WaitAsync(TestTimeout);
+      next = Assert.IsType<Guid>((await session.ReadSnapshotAsync()).UnsettledExecutionId);
+      Assert.NotEqual(run, next);
+      Assert.Single(client.LastRequest, message => message.Role == ChatRole.User && message.Text == queued.Text);
+    } finally {
+      fail.TrySetResult();
+      release.TrySetResult();
+    }
+
+    Assert.Equal(ExecutionOutcome.Completed, (await session.WaitForExecutionFinishAsync(next).WaitAsync(TestTimeout)).Outcome);
+    Assert.Equal(new PromptQueueReceipt(session.Id, queued, PromptQueueStatus.Dispatched),
+        await session.ReadPromptQueueReceiptAsync(queued.SubmissionId));
+    Assert.Single(StoredDeliveries.Read(fixture.Database), input => input.SubmissionId == queued.SubmissionId);
+    Assert.Equal(2, client.Calls);
+  }
+
+  private static async IAsyncEnumerable<ChatResponseUpdate> FailAfterRelease(TaskCompletionSource entered,
+      TaskCompletionSource fail, [EnumeratorCancellation] CancellationToken token) {
+    yield return Text("partial failure");
+    entered.TrySetResult();
+    await fail.Task.WaitAsync(token);
+    throw new ProviderOperationException(ProviderFailure.ProviderUnavailable);
   }
 
   [Fact]
@@ -207,7 +334,7 @@ public sealed class PromptQueueTests {
 
     if (resume) {
       var continuation = new ContinuationSubmission(Guid.NewGuid(), paused.HistoryRevision, interruptedRun,
-          TestLlmSelection.Default, ResumePaused: true);
+          TestLlmSelection.Default, ResumePaused: true, ExpectedInterruptId: paused.InterruptId);
       ContinuationReceipt receipt = Assert.IsType<ContinuationReceipt>(await recovered.ContinueAsync(continuation));
       Assert.Equal(interruptedRun, receipt.ExecutionId);
     } else {
@@ -247,6 +374,69 @@ public sealed class PromptQueueTests {
       Assert.NotNull(input.RequestId);
       Assert.Equal(ExecutionOutcome.Completed, input.Outcome);
     });
+  }
+
+  [Fact]
+  public async Task RestartRevokesPendingResumeWithoutDiscardingItsReceiptOrQueue() {
+    var entered = Signal();
+    var joining = Signal();
+    var releaseProvider = Signal();
+    var releaseCleanup = Signal();
+    using var database = new TemporaryDatabase();
+    UserMessageSubmission queued = MakePrompts(count: 1)[0];
+    ContinuationSubmission resume;
+    ContinuationReceipt receipt;
+    Guid sessionId, run;
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      using var client = new ScriptedChatClient(token => Paused(entered, releaseProvider, token, joining, releaseCleanup));
+      await using var manager = new SessionManager(store, _ => new PrepassTolerantChatClient(client, disposeInner: false));
+      PrimarySession session = await manager.CreatePrimaryAsync();
+      sessionId = session.Id;
+      run = Assert.IsType<Guid>((await session.SubmitUserMessageAsync(
+          new(Guid.NewGuid(), 0, "Interrupt before host shutdown", TestLlmSelection.Default))).ExecutionId);
+      try {
+        await entered.Task.WaitAsync(TestTimeout);
+        StopReceipt interrupt = await session.RequestStopAsync(run, StopAction.Interrupt);
+        await joining.Task.WaitAsync(TestTimeout);
+        await session.QueuePromptAsync(queued);
+        resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default,
+            ResumePaused: true, ExpectedInterruptId: interrupt.InterruptId);
+        receipt = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
+        Assert.Equal(resume.OperationId, (await session.ReadSnapshotAsync()).PendingResumeOperationId);
+
+        // Cancellation abandons only the wait; the manager has already fenced admission.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => manager.ShutdownSessionsAsync(new CancellationToken(canceled: true)));
+      } finally {
+        releaseCleanup.TrySetResult();
+        releaseProvider.TrySetResult();
+      }
+      await manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
+      Assert.Equal(1, client.Calls);
+      Assert.Equal(resume.OperationId, store.Pauses.ReadInterrupt(new(sessionId, run, 0))?.PendingResumeOperationId);
+    }
+
+    using var restartedClient = new ScriptedChatClient(Complete);
+    using var reopened = UrdStore.Open(database.Path);
+    reopened.RecoverInterruptedExecutions();
+    await using var restarted = new SessionManager(reopened, _ => new PrepassTolerantChatClient(restartedClient, disposeInner: false));
+    await restarted.OpenPromptQueuesAsync(CancellationToken.None).WaitAsync(TestTimeout);
+    PrimarySession recovered = await restarted.GetPrimaryAsync(sessionId);
+    SessionSnapshot paused = await recovered.ReadSnapshotAsync();
+    Assert.True(paused.CanContinue);
+    Assert.Null(paused.PendingResumeOperationId);
+    Assert.NotNull(paused.InterruptId);
+    Assert.NotEqual(resume.ExpectedInterruptId, paused.InterruptId);
+    Assert.Equal(receipt, await recovered.ReadContinuationReceiptAsync(resume.OperationId));
+    Assert.Equal(receipt, await recovered.ContinueAsync(resume));
+    Assert.Null(await recovered.ContinueAsync(resume with { OperationId = Guid.NewGuid() }));
+    await AssertQueueAsync(recovered, held: true, [queued]);
+    Assert.Equal(0, restartedClient.Calls);
+
+    Assert.Equal(run, (await recovered.ContinueAsync(resume with { OperationId = Guid.NewGuid(),
+        ExpectedInterruptId = paused.InterruptId }))?.ExecutionId);
+    Assert.Equal(ExecutionOutcome.Completed, (await recovered.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+    Assert.Equal(new PromptQueueReceipt(sessionId, queued, PromptQueueStatus.Dispatched),
+        await recovered.ReadPromptQueueReceiptAsync(queued.SubmissionId));
   }
 
   [Fact]

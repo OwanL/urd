@@ -58,11 +58,47 @@ public sealed class DatabaseSchemaTests {
   }
 
   [Fact]
+  public void Schema69InterruptResumeMigrationRollsBackAndPreservesCheckpointAndReceipt() {
+    using var database = new TemporaryDatabase();
+    Guid session = Guid.NewGuid(), run = Guid.NewGuid(), checkpoint = Guid.NewGuid();
+    var identity = new ExecutionIdentity(session, run, 0);
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default, ResumePaused: true);
+    var receipt = new ContinuationReceipt(session, resume.OperationId, run);
+    using (UrdStore store = UrdStore.Open(database.Path)) {
+      store.Sessions.CreatePrimary(session);
+      Assert.True(store.UserMessages.Submit(session, 0,
+          new(Guid.NewGuid(), 0, "retained prompt", TestLlmSelection.Default), true, run).NewlyAccepted);
+      Assert.Contains(run, store.Executions.RequestInterrupt(identity));
+      var resumed = store.Pauses.Admit(session, ownExecution: true, (transaction, _, _) => {
+        var result = store.Continuations.Start(transaction, session, 0, resume, accepting: true, pausedExecution: run);
+        return (result?.Receipt, result?.New == true);
+      });
+      Assert.Equal(receipt, resumed.Receipt);
+      Assert.Contains(run, store.Executions.RequestInterrupt(identity, checkpoint));
+    }
+
+    database.RemoveInterruptResumeSchema();
+    database.Execute("ALTER TABLE execution_pauses ADD COLUMN resume_operation_id TEXT; PRAGMA user_version = 69;");
+    Assert.Equal(69L, database.Scalar("PRAGMA user_version;")); // raw-sql: confirm the source version before opening
+    var failure = Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
+    Assert.Contains("duplicate column name: resume_operation_id", failure.Message, StringComparison.Ordinal);
+    Assert.Equal(69L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed migration retains the source version
+    Assert.Null(database.Scalar("SELECT 1 FROM pragma_table_info('execution_resume_receipts') WHERE name = 'expected_interrupt_id';")); // raw-sql: first ALTER is rolled back
+
+    database.RemoveInterruptResumeSchema();
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry upgrades the same profile
+    Assert.Equal(new InterruptControl(checkpoint, null), reopened.Pauses.ReadInterrupt(identity));
+    Assert.Equal(receipt, reopened.Continuations.ReadReceipt(session, resume.OperationId));
+  }
+
+  [Fact]
   public void Schema68DailyCountsMigrationPreservesDataWithoutBackfill() {
     using var database = new TemporaryDatabase();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(Guid.NewGuid());
 
+    database.RemoveInterruptResumeSchema();
     database.Execute("""
         INSERT INTO closed_session_usage (session_id, first_started_at, last_started_at, cost_nano_usd,
             requests, estimated_requests, unknown_requests, errors)
@@ -89,6 +125,7 @@ public sealed class DatabaseSchemaTests {
     using var database = new TemporaryDatabase();
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(Guid.NewGuid());
+    database.RemoveInterruptResumeSchema();
     database.Execute("DROP TABLE closed_session_daily_counts; CREATE VIEW closed_session_daily_counts AS SELECT 1; PRAGMA user_version = 68;");
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
     Assert.Equal(68L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed migration preserves source version
@@ -105,7 +142,8 @@ public sealed class DatabaseSchemaTests {
     using (UrdStore store = UrdStore.Open(database.Path))
       store.Sessions.CreatePrimary(Guid.NewGuid());
 
-    database.Execute("DROP TABLE closed_session_daily_counts; DROP TABLE prompt_queue; CREATE VIEW prompt_queue_order AS SELECT 1; PRAGMA user_version = 67;");
+    database.RemovePromptQueueSchema();
+    database.Execute("CREATE VIEW prompt_queue_order AS SELECT 1; PRAGMA user_version = 67;");
     Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
     Assert.Equal(67L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed schema 68 migration retains the source version
     Assert.Null(database.Scalar("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'prompt_queue';")); // raw-sql: table creation is rolled back with its index failure
@@ -133,9 +171,8 @@ public sealed class DatabaseSchemaTests {
       INSERT INTO markdown_images SELECT ordinal, 'fresh-gif', 'fresh-hash', 'image/gif', 42, NULL, NULL FROM execution_messages LIMIT 1;
       """); // raw-sql: fresh schema must accept a GIF before reconstructing the older schema
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM markdown_images WHERE image_key = 'fresh-gif';")); // raw-sql: confirm the fresh GIF was inserted
+    database.RemovePromptQueueSchema();
     database.Execute("""
-      DROP TABLE closed_session_daily_counts;
-      DROP TABLE prompt_queue;
       DROP TABLE markdown_images;
       CREATE TABLE markdown_images (
           message_ordinal INTEGER NOT NULL REFERENCES execution_messages(ordinal) ON DELETE CASCADE,
@@ -186,12 +223,11 @@ public sealed class DatabaseSchemaTests {
       Guid request = store.Executions.CreateNextRequest(execution)!.RequestId;
       Assert.True(store.Executions.StartRequest(execution, request));
     }
+    database.RemovePromptQueueSchema();
     database.Execute("""
       INSERT INTO markdown_images (message_ordinal, image_key, file_hash, media_type, byte_length)
       SELECT ordinal, 'legacy-key', 'legacy-hash', 'image/png', 123 FROM execution_messages LIMIT 1;
       ALTER TABLE markdown_images DROP COLUMN width;
-      DROP TABLE closed_session_daily_counts;
-      DROP TABLE prompt_queue;
       PRAGMA user_version = 64;
       """); // raw-sql: retain height to fail the second migration step
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM markdown_images;")); // raw-sql: verify the legacy fixture contains an image
@@ -479,7 +515,7 @@ public sealed class DatabaseSchemaTests {
     Assert.Equal(CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry succeeds without resetting the profile
     Assert.Equal("table", database.Scalar("SELECT type FROM sqlite_schema WHERE name = 'auxiliary_preview_checkpoints';")); // raw-sql: the 54→55 table is installed
     Assert.Equal(receipt, reopened.Continuations.ReadReceipt(session, resume.OperationId));
-    Assert.Equal(interrupt, reopened.Pauses.ReadInterruptId(identity));
+    Assert.Equal(interrupt, reopened.Pauses.ReadInterrupt(identity)?.Id);
     Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 1), Assert.Single(reopened.Pauses.ReadNotices(session)));
     var detail = Assert.IsType<PrepassDetails>(reopened.PrepassDetails.Read(session, 0, Guid.Empty, "tools", 0, 0));
     Assert.Equal("retained output", detail.Output);

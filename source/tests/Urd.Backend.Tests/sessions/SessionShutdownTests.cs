@@ -193,9 +193,10 @@ public sealed class SessionShutdownTests {
     Guid run = Assert.IsType<Guid>(originalReceipt.ExecutionId);
     await first.Task.WaitAsync(TestTimeout);
     await session.RequestStopAsync(run);
-    await WaitForPauseAsync(session, run);
+    SessionSnapshot firstPause = await WaitForPauseAsync(session, run);
 
-    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default, ResumePaused: true);
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default,
+        ResumePaused: true, ExpectedInterruptId: firstPause.InterruptId);
     ContinuationReceipt receipt = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
     await second.Task.WaitAsync(TestTimeout);
     await session.RequestStopAsync(run);
@@ -236,6 +237,7 @@ public sealed class SessionShutdownTests {
     using var database = new TemporaryDatabase();
     using var client = new ScriptedChatClient(Response);
     Guid sessionId, run;
+    ContinuationReceipt receipt;
     using (var store = UrdStore.Open(database.Path)) {
       var manager = new SessionManager(store, _ => client);
       PrimarySession session = await manager.CreatePrimaryAsync();
@@ -244,8 +246,13 @@ public sealed class SessionShutdownTests {
           new(Guid.NewGuid(), 0, "interrupt with fault", TestLlmSelection.Default))).ExecutionId);
       try {
         await entered.Task.WaitAsync(TestTimeout);
-        Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
+        StopReceipt stop = await session.RequestStopAsync(run, StopAction.Interrupt);
+        Assert.Equal(StopStatus.Requested, stop.Status);
         Assert.Equal(PauseReason.Interrupted, Assert.Single((await session.ReadSnapshotAsync()).Pauses!).Reason);
+        var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default,
+            ResumePaused: true, ExpectedInterruptId: stop.InterruptId);
+        receipt = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
+        Assert.Equal(receipt.OperationId, (await session.ReadSnapshotAsync()).PendingResumeOperationId);
         releaseCallback.TrySetResult();
         Exception fault = await ExpectFailureAsync(session.WaitForExecutionFinishAsync(run));
         Assert.Contains(failureMessage, fault.ToString(), StringComparison.Ordinal);
@@ -255,6 +262,8 @@ public sealed class SessionShutdownTests {
         Assert.True(faulted.RequiresRecovery);
         Assert.False(faulted.CanContinue);
         Assert.Null(faulted.Pauses);
+        Assert.Null(faulted.PendingResumeOperationId);
+        Assert.Equal(receipt, await session.ReadContinuationReceiptAsync(receipt.OperationId));
       } finally {
         releaseCallback.TrySetResult();
         Exception shutdownFault = await ExpectFailureAsync(manager.ShutdownSessionsAsync());
@@ -265,7 +274,9 @@ public sealed class SessionShutdownTests {
     using var reopened = UrdStore.Open(database.Path);
     reopened.RecoverInterruptedExecutions();
     await using var restarted = new SessionManager(reopened, _ => client);
-    SessionSnapshot recovered = await (await restarted.GetPrimaryAsync(sessionId)).ReadSnapshotAsync();
+    PrimarySession reopenedSession = await restarted.GetPrimaryAsync(sessionId);
+    Assert.Equal(receipt, await reopenedSession.ReadContinuationReceiptAsync(receipt.OperationId));
+    SessionSnapshot recovered = await reopenedSession.ReadSnapshotAsync();
     Assert.Null(recovered.UnsettledExecutionId);
     Assert.Null(recovered.Pauses);
     Assert.Equal(run, recovered.LastSettlement!.ExecutionId);

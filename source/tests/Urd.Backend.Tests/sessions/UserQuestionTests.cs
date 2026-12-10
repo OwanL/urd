@@ -132,7 +132,7 @@ public sealed class UserQuestionTests {
     Assert.Equal("interrupted; may or may not have run", result.Error);
 
     Assert.NotNull(await primary.ContinueAsync(new(Guid.NewGuid(), paused.HistoryRevision, execution,
-        TestLlmSelection.Default, ResumePaused: true)));
+        TestLlmSelection.Default, ResumePaused: true, ExpectedInterruptId: paused.InterruptId)));
     Assert.Equal(ExecutionOutcome.Completed,
         (await primary.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
     Assert.Equal(2, client.Calls);

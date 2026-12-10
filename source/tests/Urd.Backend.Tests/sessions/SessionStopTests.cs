@@ -168,7 +168,8 @@ public sealed class SessionStopTests {
     });
     Assert.Equal(accepted, await fixture.Session.ReadUserMessageReceiptAsync(submission.SubmissionId));
 
-    Assert.Equal(executionId, Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(continuation)).ExecutionId);
+    Assert.Equal(executionId, Assert.IsType<ContinuationReceipt>(await fixture.Session.ContinueAsync(
+        continuation with { ExpectedInterruptId = paused.InterruptId })).ExecutionId);
     Assert.Equal(ExecutionOutcome.Completed,
         (await fixture.Session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
     Assert.Equal(2, Volatile.Read(ref effects));
@@ -179,6 +180,122 @@ public sealed class SessionStopTests {
     Assert.Equal(new[] { "first", "second" }, results.Select(result => result.CallId));
     Assert.All(results, result => Assert.Contains("interrupted; may or may not have run", result.Result!.ToString(),
         StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task ReinterruptSupersedesOnlyTheAddressedPendingResume() {
+    var entered = Signal();
+    var releaseProvider = Signal();
+    var joining = Signal();
+    var releaseCleanup = Signal();
+    int requests = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) == 1
+        ? Paused(entered, releaseProvider, token, joining, releaseCleanup) : Complete(token));
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
+    Guid run = await fixture.StartExecutionAsync("Interrupt and change my mind");
+    Task<SessionExecutionResult> draining = session.WaitForExecutionFinishAsync(run);
+    try {
+      await entered.Task.WaitAsync(TestTimeout);
+      StopReceipt first = await session.RequestStopAsync(run, StopAction.Interrupt);
+      Assert.Equal(StopStatus.Requested, first.Status);
+      await joining.Task.WaitAsync(TestTimeout);
+      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default,
+          ResumePaused: true, ExpectedInterruptId: first.InterruptId);
+      ContinuationReceipt accepted = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
+
+      // Delayed Stop for the initial owner cannot undo the accepted Resume.
+      Assert.Equal(StopStatus.Stale, (await session.RequestStopAsync(run, StopAction.Interrupt)).Status);
+      StopReceipt second = await session.RequestStopAsync(run, StopAction.Interrupt, resume.OperationId);
+      Assert.Equal(StopStatus.Requested, second.Status);
+      Assert.NotNull(second.InterruptId);
+      Assert.NotEqual(first.InterruptId, second.InterruptId);
+      Assert.Equal(accepted, await session.ContinueAsync(resume));
+      Assert.Null(await session.ContinueAsync(resume with { OperationId = Guid.NewGuid() }));
+      SessionSnapshot stoppedAgain = await session.ReadSnapshotAsync();
+      Assert.True(stoppedAgain.CanContinue);
+      Assert.Null(stoppedAgain.PendingResumeOperationId);
+      Assert.Equal(second.InterruptId, stoppedAgain.InterruptId);
+
+      releaseCleanup.TrySetResult();
+      await WaitForPauseAsync(session, run, draining);
+      Assert.Equal(1, client.Calls);
+      Assert.Equal(accepted, await session.ReadContinuationReceiptAsync(resume.OperationId));
+      ContinuationSubmission next = resume with { OperationId = Guid.NewGuid(), ExpectedInterruptId = second.InterruptId };
+      Assert.Equal(run, (await session.ContinueAsync(next))?.ExecutionId);
+      Assert.Equal(ExecutionOutcome.Completed,
+          (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+      Assert.Equal(2, client.Calls);
+    } finally {
+      releaseProvider.TrySetResult();
+      releaseCleanup.TrySetResult();
+    }
+  }
+
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public async Task ResumeHandoffProjectionFailureFencesTheReplacementWithoutLeavingItsStartGateParked(bool pendingDuringDrain) {
+    var entered = Signal();
+    var joining = Signal();
+    var releaseProvider = Signal();
+    var releaseCleanup = Signal();
+    int requests = 0;
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref requests) == 1
+        ? Paused(entered, releaseProvider, token, joining, releaseCleanup) : Complete(token));
+    await using var fixture = new ExecutionFixture(client) { ExpectFencedExecution = true };
+    PrimarySession session = fixture.Session;
+    Guid run = await fixture.StartExecutionAsync("interrupt before the projection fault");
+    Task<SessionExecutionResult> draining = session.WaitForExecutionFinishAsync(run);
+    try {
+      await entered.Task.WaitAsync(TestTimeout);
+      StopReceipt stop = await session.RequestStopAsync(run, StopAction.Interrupt);
+      await joining.Task.WaitAsync(TestTimeout);
+      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default,
+          ResumePaused: true, ExpectedInterruptId: stop.InterruptId);
+      ContinuationReceipt? receipt = null;
+      if (pendingDuringDrain)
+        receipt = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
+      else {
+        releaseCleanup.TrySetResult();
+        await WaitForPauseAsync(session, run, draining);
+      }
+      if (pendingDuringDrain) {
+        fixture.Database.Execute("""
+            CREATE TRIGGER fail_resume_projection AFTER DELETE ON execution_pauses
+            WHEN OLD.resume_operation_id IS NOT NULL
+            BEGIN
+              UPDATE execution_runs SET working_started_at = 'invalid timestamp' WHERE run_id = OLD.run_id;
+            END;
+            """); // raw-sql: induce a snapshot fault after pending Resume commits
+      } else {
+        fixture.Database.Execute("""
+            CREATE TRIGGER fail_resume_projection AFTER DELETE ON execution_pauses
+            BEGIN
+              INSERT INTO execution_pauses (pause_id, primary_session_id, run_id, reason, provider_id, provider_name, purpose)
+              VALUES ('projection-fault', OLD.primary_session_id, OLD.run_id, 1, 'invalid guid', 'fixture', 'fixture');
+            END;
+            """); // raw-sql: induce a pause projection fault after direct Resume commits
+      }
+
+      if (pendingDuringDrain) {
+        releaseCleanup.TrySetResult();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => draining.WaitAsync(TestTimeout));
+      } else {
+        await Assert.ThrowsAsync<FormatException>(() => session.ContinueAsync(resume));
+      }
+      await Assert.ThrowsAsync<FormatException>(() => session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout));
+      Assert.Equal(1, client.Calls);
+      ContinuationReceipt stored = Assert.IsType<ContinuationReceipt>(await session.ReadContinuationReceiptAsync(resume.OperationId));
+      Assert.Equal(resume.OperationId, stored.OperationId);
+      Assert.Equal(run, stored.ExecutionId);
+      if (pendingDuringDrain)
+        Assert.Equal(receipt, stored);
+    } finally {
+      releaseProvider.TrySetResult();
+      releaseCleanup.TrySetResult();
+      fixture.Database.Execute("DROP TRIGGER IF EXISTS fail_resume_projection; DELETE FROM execution_pauses WHERE pause_id = 'projection-fault'; UPDATE execution_runs SET working_started_at = NULL WHERE working_started_at = 'invalid timestamp';");
+    }
   }
 
   [Fact]
@@ -196,8 +313,8 @@ public sealed class SessionStopTests {
     SessionSnapshot paused = await WaitForPauseAsync(session, run);
     Assert.True(paused.CanContinue);
     var delayed = new ContinuationSubmission(Guid.NewGuid(), paused.HistoryRevision, run,
-        TestLlmSelection.Default, ResumePaused: true);
-    Assert.Null(await session.ContinueAsync(delayed with { ResumePaused = false }));
+        TestLlmSelection.Default, ResumePaused: true, ExpectedInterruptId: paused.InterruptId);
+    Assert.Null(await session.ContinueAsync(delayed with { ResumePaused = false, ExpectedInterruptId = null }));
     Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
     SessionSnapshot settled = await session.ReadSnapshotAsync();
     Assert.True(settled.CanContinue); // Same tail and revision, but it's no longer resumable.
@@ -208,7 +325,7 @@ public sealed class SessionStopTests {
     Assert.Null(await session.ReadContinuationReceiptAsync(delayed.OperationId));
     Assert.Equal(1, client.Calls);
 
-    var fresh = delayed with { OperationId = Guid.NewGuid(), ResumePaused = false };
+    var fresh = delayed with { OperationId = Guid.NewGuid(), ResumePaused = false, ExpectedInterruptId = null };
     Assert.Equal(fresh.OperationId, Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(fresh)).ExecutionId);
     Assert.Equal(ExecutionOutcome.Completed,
         (await session.WaitForExecutionFinishAsync(fresh.OperationId).WaitAsync(TestTimeout)).Outcome);
@@ -264,14 +381,20 @@ public sealed class SessionStopTests {
     SessionSnapshot firstPause = await WaitForPauseAsync(session, run);
     Assert.Equal(StopStatus.Stale, (await session.RequestStopAsync(run, StopAction.Interrupt)).Status);
 
-    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default, ResumePaused: true);
+    var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default,
+        ResumePaused: true, ExpectedInterruptId: firstPause.InterruptId);
+    Assert.Null(await session.ContinueAsync(resume with { ExpectedInterruptId = null }));
     ContinuationReceipt continued = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
     Assert.Equal(run, continued.ExecutionId);
     await secondRequest.Task.WaitAsync(TestTimeout);
     // Delayed Stop paused run from the first pause must not interrupt the resumed run.
     Assert.Equal(StopStatus.Stale, (await session.RequestStopAsync(run, StopAction.EndPaused)).Status);
-    Assert.False((await session.ReadSnapshotAsync()).StopRequested);
-    StopReceipt secondStop = await session.RequestStopAsync(run, StopAction.Interrupt);
+    Assert.Equal(StopStatus.Stale, (await session.RequestStopAsync(run, StopAction.Interrupt)).Status);
+    Assert.Equal(StopStatus.Stale, (await session.RequestStopAsync(run, StopAction.Interrupt, Guid.NewGuid())).Status);
+    SessionSnapshot running = await session.ReadSnapshotAsync();
+    Assert.False(running.StopRequested);
+    Assert.Equal(resume.OperationId, running.ActiveResumeOperationId);
+    StopReceipt secondStop = await session.RequestStopAsync(run, StopAction.Interrupt, resume.OperationId);
     Assert.Equal(StopAction.Interrupt, secondStop.Action);
     SessionSnapshot secondPause = await WaitForPauseAsync(session, run);
     Assert.NotNull(secondStop.InterruptId);

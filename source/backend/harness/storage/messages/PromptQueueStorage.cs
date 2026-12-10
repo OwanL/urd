@@ -127,17 +127,19 @@ internal sealed class PromptQueueStorage(Database database, UserMessageStorage m
     return (first, promoted, HasWaiting(transaction, sessionId));
   }
 
-  // End and host recovery may retire the run before it claims these prompts. Move only inputs
-  // that never belonged to a request back to the chat queue, retaining their original IDs/order.
-  internal static void RequeueUnclaimed(Database database, SqliteTransaction transaction, Guid executionId) {
+  // Move only inputs that never belonged to a request back to the queue, keeping their IDs and order.
+  // A terminal failure must not retry the initiating prompt if it failed even before claiming it.
+  internal static void RequeueUnclaimed(Database database, SqliteTransaction transaction, Guid executionId,
+      bool includeInitiator = true) {
     var prompts = database.Query(transaction, """
       SELECT p.session_id, p.input_id, r.input_id IS p.input_id AS initiator
       FROM execution_inputs i JOIN prompt_queue p USING (session_id, input_id)
       JOIN execution_runs r ON r.run_id = i.run_id
       WHERE i.run_id = $run AND i.request_id IS NULL AND i.outcome IS NULL AND p.admission = 1
+          AND ($includeInitiator OR r.input_id IS NOT p.input_id)
           AND NOT EXISTS (SELECT 1 FROM execution_messages m WHERE m.session_id = p.session_id AND m.input_id = p.input_id);
       """, row => (Session: row.Guid("session_id"), Input: row.Guid("input_id"), Initiator: row.Bool("initiator")),
-        ("$run", executionId));
+        ("$run", executionId), ("$includeInitiator", includeInitiator));
     foreach (var (sessionId, submissionId, initiator) in prompts) {
       if (initiator) {
         // A user-input run needs its original selection and an input decision even after it ends.

@@ -252,11 +252,13 @@ public abstract partial class SessionBase {
     bool canRemovePending = CanStartWork && !snapshot.AdmissionFenced && !snapshot.StopRequested
         && CurrentExecution is { IsStopping: false } && snapshot.UnsettledExecutionId == CurrentExecution.ExecutionId;
     string? compactionReason = CompactionUnavailableReason(snapshot);
+    InterruptControl? interrupt = IsInterrupted && snapshot.UnsettledExecutionId is { } executionId
+        ? store.Pauses.ReadInterrupt(new(Id, executionId, snapshot.HistoryRevision)) : null;
     return snapshot with {
-      StopAction = ReadStopAction(snapshot),
-      InterruptId = snapshot.Pauses?.Any(pause => pause.Reason == PauseReason.Interrupted) == true
-          && snapshot.UnsettledExecutionId is { } executionId
-          ? store.Pauses.ReadInterruptId(new(Id, executionId, snapshot.HistoryRevision)) : null,
+      StopAction = ReadStopAction(snapshot, interrupt),
+      InterruptId = interrupt?.Id,
+      PendingResumeOperationId = interrupt?.PendingResumeOperationId,
+      ActiveResumeOperationId = CurrentExecution?.ResumeOperationId,
       RequiresRecovery = needsAttention,
       CanCloseAfterFailure = CurrentExecution?.CanCloseAfterFailure == true,
       IsCompacting = CurrentExecution?.IsCompacting == true,
@@ -268,7 +270,7 @@ public abstract partial class SessionBase {
           ? new(liveTokens, SessionContextUsageSource.Estimated) : snapshot.ContextUsage,
       WorkingDirectory = WorkingDirectory,
       CanChangeWorkingDirectory = CanChangeWorkingDirectory(snapshot),
-      CanContinue = (snapshot.CanContinue && locallyIdle) || CanResume(snapshot),
+      CanContinue = (snapshot.CanContinue && locallyIdle) || CanResume(snapshot, interrupt),
       CanCompact = compactionReason is null,
       PendingInputs = snapshot.PendingInputs.Select(input => input with {
         CanRemove = input.CanRemove && canRemovePending
@@ -350,18 +352,22 @@ public abstract partial class SessionBase {
     await Task.WhenAll(executionController.StopAndDrainAsync(), MessageEditing.JoinPendingEditAsync(pendingEdit));
   }
 
-  public Task<StopReceipt> RequestStopAsync(Guid executionId, StopAction? expectedAction = null) {
+  public Task<StopReceipt> RequestStopAsync(Guid executionId, StopAction? expectedAction = null,
+      Guid? expectedResumeOperationId = null) {
     if (executionId == Guid.Empty)
       throw new ArgumentException("An execution ID is required.", nameof(executionId));
     if (expectedAction is { } action && !Enum.IsDefined(action))
       throw new ArgumentOutOfRangeException(nameof(expectedAction));
+    if (expectedResumeOperationId == Guid.Empty || (expectedResumeOperationId is not null && expectedAction != StopAction.Interrupt))
+      throw new ArgumentOutOfRangeException(nameof(expectedResumeOperationId));
     return IsPrimary && manager is not null
-        ? manager.StopTreeAsync(this, executionId, expectedAction) : StopLocalAsync(executionId, expectedAction);
+        ? manager.StopTreeAsync(this, executionId, expectedAction, expectedResumeOperationId)
+        : StopLocalAsync(executionId, expectedAction, expectedResumeOperationId);
   }
 
-  private async Task<StopReceipt> StopLocalAsync(Guid executionId, StopAction? expectedAction) {
+  private async Task<StopReceipt> StopLocalAsync(Guid executionId, StopAction? expectedAction, Guid? expectedResumeOperationId) {
     using var _ = await sessionLock.AcquireAsync();
-    return StopTree(executionId, [this], expectedAction);
+    return StopTree(executionId, [this], expectedAction, expectedResumeOperationId);
   }
   internal Task<SessionExecutionResult> WaitForExecutionFinishAsync(Guid executionId, CancellationToken cancellation = default) =>
       executionController.WaitForFinishAsync(executionId, cancellation);
@@ -394,10 +400,10 @@ public abstract partial class SessionBase {
   // Caller holds the session lock. The driver starts only after admission releases it.
   internal TaskCompletionSource StartExecutionAfterUnlock(Guid executionId, LlmSelection selection,
       ManualCompactionRequest? compaction = null, ClaimedLlmRequest? firstRequest = null, string? compactionSkipReason = null,
-      bool recovering = false) {
+      bool recovering = false, Guid? resumeOperationId = null) {
     if (compaction is null && !recovering)
       status.ClearResponseWarning();
-    return executionController.Register(executionId, selection, compaction, firstRequest, compactionSkipReason, recovering);
+    return executionController.Register(executionId, selection, compaction, firstRequest, compactionSkipReason, recovering, resumeOperationId);
   }
 
   // Caller holds the session lock after accepting and saving the model response.
@@ -417,7 +423,7 @@ public abstract partial class SessionBase {
     executionController.ReleaseDriver(execution);
     notifications.ClearToolDrafts();
     status.Settled(saved);
-    if (saved.Outcome == ExecutionOutcome.Cancelled)
+    if (saved.Outcome != ExecutionOutcome.Completed)
       inputs.RefreshWaitingPrompts();
     if (pauses.Length != 0)
       pauses = store.Pauses.ReadNotices(Id);

@@ -640,6 +640,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
                 commands={commands}
                 messageEditing={messageEditing}
                 stop={commandState.stopping[id]}
+                resuming={commandState.resuming?.[id]}
                 checking={commandState.checking[id] ?? false}
                 checkingContinuation={commandState.checkingContinuations[id] ?? false}
                 models={models}

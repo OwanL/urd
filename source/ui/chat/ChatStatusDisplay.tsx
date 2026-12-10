@@ -59,7 +59,8 @@ interface ChatStatusDisplayProps {
   providerResponseWarning: boolean;
   pauses: readonly SessionPause[];
   onResumePaused: (() => void) | undefined;
-  onEndPaused: (() => void) | undefined;
+  interruptPending: boolean;
+  interruptConfirmed: boolean;
   continuationStatus: "sending" | "uncertain" | null;
   editStatus: {
     status: "loading" | "editing" | "saving" | "uncertain";
@@ -91,7 +92,8 @@ export function ChatStatusDisplay({
   providerResponseWarning,
   pauses,
   onResumePaused,
-  onEndPaused,
+  interruptPending,
+  interruptConfirmed,
   continuationStatus,
   editStatus,
   checking,
@@ -138,11 +140,6 @@ export function ChatStatusDisplay({
                   Continue
                 </button>
               )}
-              {onEndPaused && (
-                <button type="button" onClick={onEndPaused}>
-                  End paused run
-                </button>
-              )}
             </>
           )}
         </WarningRow>
@@ -163,9 +160,13 @@ export function ChatStatusDisplay({
           status !== "paused" &&
           status !== "accepted" && (
             <span class={statusClass}>
-              {status === "failed"
-                ? settlementError || executionLabels.failed
-                : executionLabels[status]}{" "}
+              {status === "stopping" && interruptPending
+                ? interruptConfirmed
+                  ? "Interrupted"
+                  : null
+                : status === "failed"
+                  ? settlementError || executionLabels.failed
+                  : executionLabels[status]}{" "}
             </span>
           )
         ))}

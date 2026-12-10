@@ -13,7 +13,8 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
         Start(transaction, sessionId, historyRevision, submission, accepting));
 
   internal (ContinuationReceipt Receipt, bool New)? Start(SqliteTransaction transaction, Guid sessionId,
-      long historyRevision, ContinuationSubmission submission, bool accepting, Guid? pausedExecution = null) {
+      long historyRevision, ContinuationSubmission submission, bool accepting, Guid? pausedExecution = null,
+      InterruptAdmission interrupt = default) {
     if (compactions.HasQueuedOperationReservation(submission.OperationId))
       throw new UserMessageConflictException(submission.OperationId);
     ContinuationReceipt? retained = ReadReceipt(transaction, sessionId, submission.OperationId, submission);
@@ -26,13 +27,19 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
       return null;
 
     if (pausedExecution is { } paused) {
-      if (paused != submission.ExpectedLastExecutionId)
+      if (paused != submission.ExpectedLastExecutionId || interrupt.Checkpoint?.PendingResumeOperationId is not null
+          || (interrupt.Draining && interrupt.Checkpoint is null) || submission.ExpectedInterruptId != interrupt.Checkpoint?.Id)
         return null;
       database.Execute(transaction, """
-        INSERT INTO execution_resume_receipts (operation_id, run_id, history_revision, llm_selection_json)
-        VALUES ($operation, $run, $revision, $selection);
+        INSERT INTO execution_resume_receipts (operation_id, run_id, history_revision, llm_selection_json, expected_interrupt_id)
+        VALUES ($operation, $run, $revision, $selection, $interrupt);
         """, ("$operation", submission.OperationId), ("$run", paused), ("$revision", historyRevision),
-        ("$selection", LlmSelectionJson.Write(submission.LlmSelection)));
+        ("$selection", LlmSelectionJson.Write(submission.LlmSelection)), ("$interrupt", submission.ExpectedInterruptId));
+      if (interrupt.Draining && database.Execute(transaction, """
+          UPDATE execution_pauses SET resume_operation_id = $operation
+          WHERE pause_id = $interrupt AND resume_operation_id IS NULL;
+          """, ("$interrupt", interrupt.Checkpoint?.Id), ("$operation", submission.OperationId)) != 1)
+        throw new InvalidOperationException("The pending resume must own the interrupt checkpoint.");
       return (new ContinuationReceipt(sessionId, submission.OperationId, paused), true);
     }
 
@@ -88,10 +95,11 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
       ContinuationSubmission? submission) {
     return database.QuerySingleOrDefault<ContinuationReceipt?>(transaction, """
       SELECT session_id, kind, run_id, continuation_expected_history_revision,
-          continuation_expected_last_execution_id, llm_selection_json, 0 AS resume_paused
+          continuation_expected_last_execution_id, llm_selection_json, 0 AS resume_paused, NULL AS expected_interrupt_id
       FROM execution_runs WHERE run_id = $operation
       UNION ALL
-      SELECT r.session_id, $continuation, r.run_id, receipt.history_revision, r.run_id, receipt.llm_selection_json, 1
+      SELECT r.session_id, $continuation, r.run_id, receipt.history_revision, r.run_id, receipt.llm_selection_json, 1,
+          receipt.expected_interrupt_id
       FROM execution_resume_receipts receipt JOIN execution_runs r ON r.run_id = receipt.run_id
       WHERE receipt.operation_id = $operation;
       """, row => {
@@ -104,6 +112,7 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
         if (submission is not null && (row.NullableLong("continuation_expected_history_revision") != submission.ExpectedHistoryRevision
             || row.NullableGuid("continuation_expected_last_execution_id") != submission.ExpectedLastExecutionId
             || row.Bool("resume_paused") != submission.ResumePaused
+            || row.NullableGuid("expected_interrupt_id") != submission.ExpectedInterruptId
             || LlmSelectionJson.Read(row.NullableString("llm_selection_json")) != submission.LlmSelection))
           throw new UserMessageConflictException(operationId);
 
@@ -130,9 +139,12 @@ internal sealed class ContinuationStorage(Database database, ToolResultCodec too
 
   private static void Validate(Guid sessionId, ContinuationSubmission submission) {
     if (sessionId == Guid.Empty || submission.OperationId == Guid.Empty
-        || submission.ExpectedLastExecutionId == Guid.Empty || submission.LlmSelection is null)
+        || submission.ExpectedLastExecutionId == Guid.Empty || submission.LlmSelection is null
+        || submission.ExpectedInterruptId == Guid.Empty || (!submission.ResumePaused && submission.ExpectedInterruptId is not null))
       throw new ArgumentException("Continuation requires operation, tail and model identities.", nameof(submission));
     ArgumentOutOfRangeException.ThrowIfNegative(submission.ExpectedHistoryRevision);
     submission.LlmSelection.Validate();
   }
 }
+
+internal readonly record struct InterruptAdmission(InterruptControl? Checkpoint, bool Draining);

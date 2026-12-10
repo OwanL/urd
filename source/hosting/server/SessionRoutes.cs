@@ -289,12 +289,13 @@ internal static class SessionRoutes {
       return Results.BadRequest();
 
     StopRequest? request = await http.Request.ReadFromJsonAsync<StopRequest>(http.RequestAborted);
-    if (request?.ExpectedAction is not { } expectedAction)
+    if (request?.ExpectedAction is not { } expectedAction || request.ExpectedResumeOperationId == Guid.Empty
+        || (request.ExpectedResumeOperationId is not null && expectedAction != StopAction.Interrupt))
       return Results.BadRequest();
 
     return await WithSessionAsync(http, sessions, sessionId, async session => {
       // Disconnecting cannot undo admitted Stop intent; cleanup remains owned by Core.
-      StopReceipt receipt = await session.RequestStopAsync(executionId, expectedAction);
+      StopReceipt receipt = await session.RequestStopAsync(executionId, expectedAction, request.ExpectedResumeOperationId);
       return receipt.Status switch {
         StopStatus.Requested or StopStatus.Settled => Results.Ok(receipt),
         StopStatus.NotFound => Results.NotFound(),
@@ -336,7 +337,7 @@ internal static class SessionRoutes {
 
   private sealed record PreparationRequest([property: JsonRequired] string? WorkingDirectory,
       [property: JsonRequired] IReadOnlyList<Guid>? ConnectionIds);
-  private sealed record StopRequest(StopAction? ExpectedAction);
+  private sealed record StopRequest(StopAction? ExpectedAction, Guid? ExpectedResumeOperationId = null);
   private sealed record WorkingDirectoryRequest(string? WorkingDirectory);
   private sealed record SubagentProvidersRequest([property: JsonRequired] IReadOnlyList<Guid>? ConnectionIds);
 }

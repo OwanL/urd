@@ -126,9 +126,10 @@ export class SubmissionCommands {
     snapshot: SessionSnapshot,
     canContinue: boolean,
     defaultSelection: LlmSelection | null,
-  ): Promise<void> {
+    interrupt?: { operationId: string; interruptId: string },
+  ): Promise<ContinuationReceipt | null> {
     const latest = this.access.read().chats[id];
-    const pausedId = pausedExecutionId(snapshot);
+    const pausedId = interrupt ? snapshot.unsettledExecutionId : pausedExecutionId(snapshot);
     const selection = pausedId
       ? snapshot.latestLlmSelection
       : idleChatSelection(latest, snapshot, defaultSelection);
@@ -139,9 +140,10 @@ export class SubmissionCommands {
       !this.access.canPersist() ||
       snapshot.sessionId !== id ||
       snapshot.canContinue !== true ||
+      (snapshot.pauses?.some(({ reason }) => reason === "interrupted") && !interrupt) ||
       (snapshot.unsettledExecutionId !== null && !pausedId) ||
       snapshot.admissionFenced ||
-      snapshot.stopRequested ||
+      (snapshot.stopRequested && !interrupt) ||
       !expectedLastExecutionId ||
       !latest ||
       !selection ||
@@ -150,16 +152,17 @@ export class SubmissionCommands {
       latest.messageEdit ||
       (!pausedId && latest.draftImages.length > 0) ||
       (latest.knownExecutionId && latest.knownExecutionId !== pausedId) ||
-      this.coordinator.isStopping(id) ||
+      (this.coordinator.isStopping(id) && !interrupt) ||
       this.coordinator.hasPendingInputRemoval(id) ||
       (!pausedId && this.coordinator.isCompacting(id))
     )
-      return;
+      return null;
 
     const original: ContinuationSubmission = {
-      operationId: newUuid(),
+      operationId: interrupt?.operationId ?? newUuid(),
       expectedHistoryRevision: snapshot.historyRevision,
       expectedLastExecutionId,
+      expectedInterruptId: interrupt?.interruptId ?? null,
       resumePaused: pausedId !== null,
       llmSelection: structuredClone(selection),
     };
@@ -179,9 +182,9 @@ export class SubmissionCommands {
             }
           : previous,
       );
-      return;
+      return null;
     }
-    await this.retryOriginalContinuation(id);
+    return this.retryOriginalContinuation(id);
   }
 
   async resendNotSent(

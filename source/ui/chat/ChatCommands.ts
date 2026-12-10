@@ -4,6 +4,7 @@ import type {
 } from "../providers/subagents/SubagentProviderSelection.ts";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { ContinuationReceipt } from "../sessions/inputs/Continuation.ts";
+import type { StopAction } from "../sessions/inputs/Stop.ts";
 import type { PromptQueueReceipt } from "../sessions/inputs/PromptQueue.ts";
 import type { UserMessageReceipt } from "../sessions/inputs/UserMessageSubmission.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
@@ -14,6 +15,16 @@ export interface ChatStopState {
   readonly executionId: string;
   readonly pending: boolean;
   readonly error: string | null;
+  readonly action?: StopAction;
+  readonly interruptId?: string;
+  readonly expectedResumeOperationId?: string;
+}
+
+export interface ChatResumeState {
+  readonly executionId: string;
+  readonly operationId: string;
+  readonly interruptId?: string;
+  readonly phase: "waiting-for-interrupt" | "admitting" | "accepted";
 }
 
 // Status of a pending-input removal shown by the chat.

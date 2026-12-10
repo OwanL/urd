@@ -100,6 +100,8 @@ export interface SessionSnapshot {
   readonly manualCompactionId?: string | null;
   readonly compactionUnavailableReason?: string | null;
   readonly unsettledExecutionId: string | null;
+  readonly pendingResumeOperationId?: string | null;
+  readonly activeResumeOperationId?: string | null;
   readonly queuedInputExecutionId?: string | null;
   readonly queuedInputLlmSelection?: LlmSelection | null;
   readonly isCompacting?: boolean;

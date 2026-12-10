@@ -97,7 +97,7 @@ internal sealed class SessionStatus(long historyRevision) {
       return execution?.CanCloseAfterFailure == true ? "faulted-can-close" : "needs-attention";
     if (admissionFenced)
       return "fenced";
-    if (pauses is { Count: > 0 } && execution?.IsStopping != true)
+    if (pauses is { Count: > 0 } && (execution?.IsStopping != true || pauses.Any(pause => pause.Reason == PauseReason.Interrupted)))
       return "paused";
     if (execution is not null) {
       if (execution.IsCompacting)

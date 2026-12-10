@@ -6,6 +6,8 @@ import type { ContinuationSubmission } from "../../sessions/inputs/Continuation.
 import {
   sessionId,
   firstExecutionId,
+  nextExecutionId,
+  snapshot,
   selection,
   fixture,
   commands,
@@ -55,6 +57,7 @@ void test("Continue journals before dispatch, checks after reload, and retries t
     operationId: firstSubmission.operationId,
     expectedHistoryRevision: 14,
     expectedLastExecutionId: firstExecutionId,
+    expectedInterruptId: null,
     resumePaused: false,
     llmSelection: selection,
   });
@@ -148,6 +151,7 @@ void test("paused Continue uses the saved execution selection and rejects a mism
     unsettledExecutionId: firstExecutionId,
     lastSettlement: null,
     latestLlmSelection: savedSelection,
+    interruptId: nextExecutionId,
     pauses: [{ reason: "interrupted", providerId: null, providerName: null, agentCount: 0 }],
   });
   const submissions: ContinuationSubmission[] = [];
@@ -168,6 +172,7 @@ void test("paused Continue uses the saved execution selection and rejects a mism
 
   assert.equal(submissions[0]?.expectedLastExecutionId, firstExecutionId);
   assert.equal(submissions[0]?.resumePaused, true);
+  assert.equal(submissions[0]?.expectedInterruptId, nextExecutionId);
   assert.deepEqual(submissions[0]?.llmSelection, savedSelection);
   assert.equal(workspace.read().lastSelection?.modelId, selection.modelId);
   assert.equal(workspace.read().chats[sessionId]?.pendingContinuation?.status, "uncertain");
@@ -212,4 +217,37 @@ void test("a quota pause on this browser's own execution can journal Continue", 
   assert.equal(workspace.read().chats[sessionId]?.pendingContinuation, null);
   assert.equal(workspace.reload().chats[sessionId]?.knownExecutionId, firstExecutionId);
   assert.equal(workspace.read().chats[sessionId]?.draft, "submitted text");
+});
+
+void test("an uncertain interrupted Resume retains its checkpoint on reload without replay", async () => {
+  const workspace = fixture();
+  let posts = 0;
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    continueSession: async () => {
+      posts++;
+      throw new Error("receipt lost");
+    },
+  });
+  await coordinator.continueSession(
+    sessionId,
+    snapshot({
+      unsettledExecutionId: firstExecutionId,
+      stopRequested: true,
+      canContinue: true,
+      interruptId: nextExecutionId,
+    }),
+    true,
+  );
+  assert.equal(posts, 1);
+  assert.equal(
+    coordinator.status.resuming[sessionId]?.operationId,
+    workspace.read().chats[sessionId]?.pendingContinuation?.original.operationId,
+  );
+  workspace.reload();
+  const pending = workspace.read().chats[sessionId]?.pendingContinuation;
+  assert.equal(pending?.status, "uncertain");
+  assert.equal(pending?.original.expectedInterruptId, nextExecutionId);
+  assert.equal(workspace.read().chats[sessionId]?.draft, "submitted text");
+  assert.equal(posts, 1);
 });

@@ -97,6 +97,35 @@ void test("rate limit status follows execution precedence and remains truthful a
   );
 });
 
+void test("an interrupt checkpoint remains resumable while cleanup drains", () => {
+  const draining = snapshot({
+    unsettledExecutionId: executionId,
+    stopRequested: true,
+    interruptId: otherExecutionId,
+    canContinue: true,
+  });
+  const state = deriveChatStatus(chat, draining, undefined, true, true);
+  assert.equal(state.canContinue, true);
+  assert.equal(state.continuationAvailable, true);
+});
+
+void test("a local interrupt offers resume before acknowledgement without targeting another run", () => {
+  const running = snapshot({ unsettledExecutionId: executionId });
+  const stop: ChatStopState = {
+    executionId,
+    pending: true,
+    action: "interrupt",
+    error: null,
+  };
+  assert.equal(deriveChatStatus(chat, running, stop, true, true).canContinue, true);
+  assert.equal(
+    deriveChatStatus(chat, { ...running, unsettledExecutionId: otherExecutionId }, stop, true, true)
+      .canContinue,
+    false,
+  );
+  assert.equal(deriveChatStatus(chat, running, stop, false, true).canContinue, false);
+});
+
 void test("paused chat uses its saved selection until the run ends", () => {
   const paused = snapshot({
     unsettledExecutionId: executionId,

@@ -60,9 +60,12 @@ public abstract partial class SessionBase {
 
   private bool AllowsInterruption => !needsAttention && !messageEditing.IsEditing;
 
-  private StopAction? ReadStopAction(SessionSnapshot snapshot) {
-    if (!IsPrimary || !AllowsInterruption || snapshot.AdmissionFenced || snapshot.StopRequested
-        || snapshot.UnsettledExecutionId is not { } executionId)
+  private StopAction? ReadStopAction(SessionSnapshot snapshot, InterruptControl? interrupt) {
+    if (!IsPrimary || !AllowsInterruption || snapshot.AdmissionFenced || snapshot.UnsettledExecutionId is not { } executionId)
+      return null;
+    if (interrupt?.PendingResumeOperationId is not null)
+      return StopAction.Interrupt;
+    if (snapshot.StopRequested)
       return null;
     if (CurrentExecution is { } owner)
       return owner.ExecutionId == executionId && !owner.HasInterruptIntent ? StopAction.Interrupt : null;
@@ -70,9 +73,10 @@ public abstract partial class SessionBase {
   }
 
   // The root and all live descendants are guarded for the decision and cancellation signals.
-  internal StopReceipt StopTree(Guid executionId, SessionBase[] tree, StopAction? expectedAction) {
+  internal StopReceipt StopTree(Guid executionId, SessionBase[] tree, StopAction? expectedAction, Guid? expectedResumeOperationId) {
     ThrowIfClosed();
-    return executionController.StopTree(executionId, tree, expectedAction, allowsInterruption: IsPrimary && AllowsInterruption);
+    return executionController.StopTree(executionId, tree, expectedAction, expectedResumeOperationId,
+        allowsInterruption: IsPrimary && AllowsInterruption);
   }
 
   // Caller holds the session lock.
@@ -99,26 +103,47 @@ public abstract partial class SessionBase {
       executionController.InterruptTreeForShutdown(tree);
   }
 
-  // Cancellation has drained, including pending subagent calls. Only now can Send or Continue
-  // acquire a new driver for the same execution, or Stop durably end the saved tree.
-  internal void FinishInterruptDrain(SessionExecutionDriver execution) {
+  // The driver's ownership join includes its tools, subagents and cancellation callbacks.
+  // Keep the session guard through checkpoint, release and handoff to avoid a new owner racing Stop.
+  internal (TaskCompletionSource? Start, Exception? StartFailure) FinishInterruptDrain(SessionExecutionDriver execution) {
     WorkingTimeCheckpoint? checkpoint = execution.WorkingTime?.Finish();
-    bool removed = WriteToStore(() => store.Executions.FinishInterrupt(execution.Identity, checkpoint));
+    var (removed, hasPendingResume) = WriteToStore(() => store.Executions.FinishInterrupt(execution.Identity, checkpoint));
     Questions.FinishExecution(failedConversation: false);
     executionController.ReleaseDriver(execution, interrupted: true);
     notifications.ClearToolDrafts();
     completionPending = false;
-    status.Update(store.Snapshots.ReadPersisted(Id), execution: null);
-    pauses = store.Pauses.ReadNotices(Id);
-    PublishChange(transcriptRemoved: removed);
+    TaskCompletionSource? start = null;
+    if (hasPendingResume && IsPrimary && CanStartWork)
+      start = DecideInputAdmission(open => open ? ApplyPendingInterruptResume(execution.Identity) : null);
+    if (start is not null)
+      pauses = []; // Applying Resume removed the durable pause for the tree.
+    try {
+      status.Update(store.Snapshots.ReadPersisted(Id), CurrentExecution);
+      if (start is null)
+        pauses = store.Pauses.ReadNotices(Id);
+      PublishChange(transcriptRemoved: removed);
+      return (start, null);
+    } catch (Exception failure) when (start is not null) {
+      // Route the failure to the replacement after unlocking so it can fence
+      // without sending. The released driver must not handle it as its own fault.
+      return (start, failure);
+    }
   }
 
-  private bool CanResume(SessionSnapshot snapshot) => IsPrimary && CanStartWork
-      && pauses.Length != 0 && !snapshot.AdmissionFenced && !snapshot.StopRequested && snapshot.UnsettledExecutionId is not null;
+  private TaskCompletionSource? ApplyPendingInterruptResume(ExecutionIdentity run) {
+    var (operationId, recovery) = WriteToStore(() => store.Pauses.ApplyPendingResume(run));
+    return recovery is null ? null : RestoreExecutionAfterUnlock(recovery, operationId);
+  }
+
+  private bool CanResume(SessionSnapshot snapshot, InterruptControl? interrupt) {
+    if (!IsPrimary || !CanStartWork || snapshot.AdmissionFenced || snapshot.UnsettledExecutionId is null)
+      return false;
+    return interrupt is { } checkpoint ? checkpoint.PendingResumeOperationId is null : pauses.Length != 0 && !snapshot.StopRequested;
+  }
 
   // Caller holds the session lock and a user command has committed resume for the tree.
-  internal TaskCompletionSource RestoreExecutionAfterUnlock(RecoveredExecution recovery) =>
-      StartExecutionAfterUnlock(recovery.Id, recovery.Selection, recovery.Compaction, recovering: true);
+  internal TaskCompletionSource RestoreExecutionAfterUnlock(RecoveredExecution recovery, Guid? resumeOperationId = null) =>
+      StartExecutionAfterUnlock(recovery.Id, recovery.Selection, recovery.Compaction, recovering: true, resumeOperationId: resumeOperationId);
 
   // Caller holds the session lock; no execution owner exists to publish this settlement.
   internal void PublishColdStop(Guid executionId) {

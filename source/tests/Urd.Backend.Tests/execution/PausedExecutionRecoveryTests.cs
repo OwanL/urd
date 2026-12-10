@@ -398,7 +398,9 @@ public sealed class PausedExecutionRecoveryTests {
       Func<int> ChatRequests, Func<int> ToolStarts) {
     internal Task<SessionExecutionResult> FinishAsync() => Primary.WaitForExecutionFinishAsync(RunId).WaitAsync(TestTimeout);
     internal async Task ResumeAsync() {
-      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, RunId, Selection, ResumePaused: true);
+      SessionSnapshot paused = await Primary.ReadSnapshotAsync();
+      var resume = new ContinuationSubmission(Guid.NewGuid(), 0, RunId, Selection,
+          ResumePaused: true, ExpectedInterruptId: paused.InterruptId);
       Assert.Equal(RunId, Assert.IsType<ContinuationReceipt>(await Primary.ContinueAsync(resume)).ExecutionId);
     }
   }

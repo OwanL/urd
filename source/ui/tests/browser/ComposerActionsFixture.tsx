@@ -20,9 +20,14 @@ interface State {
   continuationAvailable: boolean;
   canStop: boolean;
   executionId: string | null;
+  interruptId: string | null;
+  pendingResumeOperationId: string | null;
+  activeResumeOperationId: string | null;
+  resumeCheckpoint: boolean;
   activitySessionId: string | null;
   working: boolean;
   manualCompaction: boolean;
+  queueDraft: boolean;
   selectionLocked: boolean;
   stopping: boolean;
   starting: boolean;
@@ -58,9 +63,14 @@ const initial: State = {
   continuationAvailable: false,
   canStop: true,
   executionId: "execution-a",
+  interruptId: null,
+  pendingResumeOperationId: null,
+  activeResumeOperationId: null,
+  resumeCheckpoint: false,
   activitySessionId: "session-a",
   working: false,
   manualCompaction: false,
+  queueDraft: false,
   selectionLocked: false,
   stopping: false,
   starting: false,
@@ -124,10 +134,15 @@ function update(changes: Partial<State>) {
       continuationAvailable={state.continuationAvailable}
       canStop={state.canStop}
       executionId={state.executionId}
+      interruptId={state.interruptId}
+      pendingResumeOperationId={state.pendingResumeOperationId}
+      activeResumeOperationId={state.activeResumeOperationId}
+      resumeCheckpoint={state.resumeCheckpoint}
       activityClient={activityClient}
       activitySessionId={state.activitySessionId}
       working={state.working}
       manualCompaction={state.manualCompaction}
+      queueDraft={state.queueDraft}
       stopping={state.stopping}
       starting={state.starting}
       backgroundWork={state.backgroundWork}

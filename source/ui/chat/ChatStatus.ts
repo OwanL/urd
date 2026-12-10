@@ -78,7 +78,26 @@ export function deriveChatStatus(
 ): ChatStatus {
   const active = Boolean(snapshot?.unsettledExecutionId && !snapshot.admissionFenced);
   const pausedId = pausedExecutionId(snapshot);
-  const stopId = stop?.pending ? stop.executionId : undefined;
+  const stopTargetsSnapshot = Boolean(
+    stop?.pending &&
+    snapshot &&
+    (stop.executionId === snapshot.unsettledExecutionId ||
+      (!snapshot.unsettledExecutionId &&
+        stop.executionId === chat.knownExecutionId &&
+        snapshot.lastSettlement?.executionId !== stop.executionId)),
+  );
+  const stopId = stopTargetsSnapshot ? stop?.executionId : undefined;
+  const interrupting = Boolean(stopTargetsSnapshot && stop?.action === "interrupt");
+  const supersedingResume = Boolean(
+    interrupting &&
+    stop?.expectedResumeOperationId &&
+    stop.expectedResumeOperationId === chat.pendingContinuation?.original.operationId,
+  );
+  const checkpointId = interrupting
+    ? (stop?.executionId ?? null)
+    : snapshot?.unsettledExecutionId && snapshot.interruptId && snapshot.canContinue
+      ? snapshot.unsettledExecutionId
+      : null;
   const useSavedSelection = usesSavedMessageSelection(snapshot, active);
   const selectionLocked = Boolean(
     useSavedSelection ||
@@ -130,25 +149,28 @@ export function deriveChatStatus(
     !textError &&
     canResendNotSent,
   );
+  const resumeId = pausedId ?? checkpointId;
   const continuationAvailable = Boolean(
-    snapshot?.canContinue === true && (pausedId ?? snapshot.lastSettlement?.executionId),
+    interrupting ||
+    (snapshot?.canContinue === true && (resumeId ?? snapshot.lastSettlement?.executionId)),
   );
-  const continueSelection = pausedId ? snapshot?.latestLlmSelection : selection;
+  const continueSelection = resumeId ? snapshot?.latestLlmSelection : selection;
   const canContinue = Boolean(
     ready &&
     canPersist &&
     continuationAvailable &&
     snapshot !== null &&
-    (!snapshot.unsettledExecutionId || pausedId !== null) &&
+    (!snapshot.unsettledExecutionId || resumeId !== null) &&
     !snapshot.admissionFenced &&
-    !snapshot.stopRequested &&
+    (!snapshot.stopRequested || checkpointId !== null) &&
+    (!snapshot.pendingResumeOperationId || interrupting) &&
     continueSelection &&
     availableProviderIds?.has(continueSelection.connection.id) !== false &&
     !chat.pending &&
-    !chat.pendingContinuation &&
+    (!chat.pendingContinuation || supersedingResume) &&
     !chat.messageEdit &&
-    (!chat.knownExecutionId || chat.knownExecutionId === pausedId) &&
-    !stopId &&
+    (!chat.knownExecutionId || chat.knownExecutionId === resumeId) &&
+    (!stopId || interrupting) &&
     !pendingCommand,
   );
 

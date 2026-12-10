@@ -258,9 +258,10 @@ public sealed class ManualCompactionTests {
       CompactionReceipt queued = Assert.IsType<CompactionReceipt>(await session.CompactAsync(compaction));
       Assert.True(queued.Queued);
       Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run)).Status);
-      await WaitForPauseAsync(session, run);
+      SessionSnapshot paused = await WaitForPauseAsync(session, run);
 
-      var continuation = new ContinuationSubmission(compaction.OperationId, 0, run, Selection, ResumePaused: true);
+      var continuation = new ContinuationSubmission(compaction.OperationId, 0, run, Selection,
+          ResumePaused: true, ExpectedInterruptId: paused.InterruptId);
       await Assert.ThrowsAsync<UserMessageConflictException>(() => session.ContinueAsync(continuation));
       Assert.Null(await session.ReadContinuationReceiptAsync(compaction.OperationId));
       Assert.Equal(queued, await session.ReadCompactionReceiptAsync(compaction.OperationId));

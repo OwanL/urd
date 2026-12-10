@@ -71,6 +71,14 @@ const mappings: MappingCase[] = [
     response: stopReceipt,
   },
   {
+    name: "Stop can fence a pending resume operation",
+    call: (client) => client.stopExecution(sessionId, executionId, "endPaused", operationId),
+    method: "POST",
+    path: `/api/sessions/${sessionId}/executions/${executionId}/stop`,
+    body: { expectedAction: "endPaused", expectedResumeOperationId: operationId },
+    response: stopReceipt,
+  },
+  {
     name: "manual compaction preserves the frozen selection and focus",
     call: (client) => client.startCompaction(sessionId, compactionSubmission),
     method: "POST",

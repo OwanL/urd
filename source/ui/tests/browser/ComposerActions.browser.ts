@@ -60,6 +60,92 @@ void test("idle action sends a draft or continues an eligible empty conversation
   assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["send", "continue"]);
 });
 
+void test("an acknowledged interrupt offers Resume with a draft while Enter queues it", async () => {
+  await page.evaluate(() =>
+    window.composerFixture.update({
+      working: true,
+      stopping: true,
+      canContinue: true,
+      continuationAvailable: true,
+      queueDraft: true,
+      resumeCheckpoint: true,
+      interruptId: "interrupt-a",
+      text: "held draft",
+    }),
+  );
+  assert.equal(await action().getAttribute("aria-label"), "Resume");
+  assert.equal(await action().isEnabled(), true);
+  await action().click();
+  assert.equal(await input().inputValue(), "held draft");
+  await input().press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["continue", "send"]);
+});
+
+void test("a pending Resume offers Stop while preserving the draft", async () => {
+  await page.evaluate(() =>
+    window.composerFixture.update({
+      working: true,
+      stopping: true,
+      starting: true,
+      resumeCheckpoint: true,
+      pendingResumeOperationId: "resume-a",
+      interruptId: "interrupt-a",
+      queueDraft: true,
+      text: "held draft",
+    }),
+  );
+  assert.equal(await action().getAttribute("aria-label"), "Stop");
+  assert.equal(await action().isEnabled(), true);
+  await action().click();
+  assert.equal(await input().inputValue(), "held draft");
+  await input().press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop", "send"]);
+});
+
+void test("held Resume and Stop gestures cannot target a different control token", async () => {
+  await page.evaluate(() =>
+    window.composerFixture.update({
+      working: true,
+      stopping: true,
+      canContinue: true,
+      resumeCheckpoint: true,
+      interruptId: "interrupt-a",
+      text: "draft",
+    }),
+  );
+  const box = (await action().boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.evaluate(() => window.composerFixture.update({ interruptId: "interrupt-b" }));
+  await page.evaluate(() => window.composerFixture.update({ interruptId: "interrupt-a" }));
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
+  await page.evaluate(() =>
+    window.composerFixture.update({ pendingResumeOperationId: "resume-a" }),
+  );
+  await action().focus();
+  await page.keyboard.down("Space");
+  await page.evaluate(() =>
+    window.composerFixture.update({ pendingResumeOperationId: "resume-b" }),
+  );
+  await page.keyboard.up("Space");
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
+  await action().click();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), ["stop"]);
+});
+
+void test("a held Stop cannot interrupt a newer active Resume generation", async () => {
+  await page.evaluate(() =>
+    window.composerFixture.update({ working: true, activeResumeOperationId: "resume-a" }),
+  );
+  const box = (await action().boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.evaluate(() => window.composerFixture.update({ activeResumeOperationId: "resume-b" }));
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(() => window.composerFixture.calls()), []);
+});
+
 void test("active action stops while Enter steers, with newline and IME guards", async () => {
   await page.evaluate(() => window.composerFixture.update({ working: true, text: "steer" }));
   assert.equal(await action().getAttribute("data-state"), "working");

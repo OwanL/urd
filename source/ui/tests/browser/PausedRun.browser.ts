@@ -18,8 +18,8 @@ import {
   snapshot,
 } from "../workspace/WorkspaceCommandsFixture.ts";
 
-for (const ending of ["continue", "stop"] as const) {
-  void test(`interrupted run drains and ${ending === "stop" ? "ends" : "continues"} after reload`, async (t) => {
+for (const queueMessages of [false, true]) {
+  void test(`interrupted run continues after reload${queueMessages ? " with held messages" : ""}`, async (t) => {
     const server = await createServer({ server: { port: 0 }, appType: "custom" });
     t.after(() => server.close());
     server.middlewares.use((request, response, next) => {
@@ -47,7 +47,7 @@ for (const ending of ["continue", "stop"] as const) {
         sessionStorage.setItem("urd.workspace.v1", json);
     }, encodeWorkspace(workspace));
     const running = snapshot({ unsettledExecutionId: firstExecutionId, stopAction: "interrupt" });
-    const mixed = ending === "stop";
+    const mixed = queueMessages;
     let current = mixed
       ? {
           ...running,
@@ -229,7 +229,7 @@ for (const ending of ["continue", "stop"] as const) {
     await stop.waitFor();
     await stop.focus();
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.querySelector('[aria-label="Stopping…"]'));
+    await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
     current = snapshot({
       unsettledExecutionId: firstExecutionId,
       canContinue: true,
@@ -241,10 +241,11 @@ for (const ending of ["continue", "stop"] as const) {
     await notify("paused");
     await page.getByText(/Paused: Run interrupted/).waitFor();
     assert.equal(await draft.inputValue(), "Draft to preserve");
+    assert.equal(await page.getByRole("button", { name: "End paused run" }).count(), 0);
     await page.reload();
     await page.getByText(/Paused: Run interrupted/).waitFor();
     assert.equal(await draft.inputValue(), "Draft to preserve");
-    if (ending === "stop") {
+    if (queueMessages) {
       const promptA = page.getByRole("button", { name: "Remove queued input: first held prompt" });
       const promptB = page.getByRole("button", { name: "Remove queued input: second held prompt" });
       await draft.fill("first held prompt");
@@ -281,38 +282,205 @@ for (const ending of ["continue", "stop"] as const) {
       await promptB.waitFor({ state: "detached" });
       assert.equal(queued.length, 0);
       await draft.fill("Draft to preserve");
-      const button = page.getByRole("button", { name: "End paused run" });
-      await button.focus();
-      await page.keyboard.press("Enter");
-      await page.waitForFunction(() => document.querySelector('[aria-label="Stopping…"]'));
-      current = snapshot({
-        canContinue: true,
-        lastSettlement: { executionId: firstExecutionId, outcome: "cancelled" },
-      });
-      await notify("idle");
-      await page.getByText("Cancelled.", { exact: true }).waitFor();
-      assert.equal(await draft.inputValue(), "Draft to preserve");
-      assert.equal(await draft.evaluate((element) => element === document.activeElement), true);
-      assert.deepEqual(actions, ["interrupt", "endPaused"]);
-    } else {
-      const button = page.getByRole("button", { name: "Continue", exact: true });
-      await button.waitFor({ state: "visible" });
-      const continued = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === `/api/sessions/${sessionId}/continuations`,
-      );
-      await button.focus();
-      await page.keyboard.press("Enter");
-      await continued;
-      await notify("running");
-      await stop.waitFor();
-      const saved = decodeWorkspace(
-        await page.evaluate(() => sessionStorage.getItem("urd.workspace.v1")!),
-      );
-      assert.equal(saved.chats[sessionId]?.pendingContinuation, null);
-      assert.equal(saved.chats[sessionId]?.knownExecutionId, firstExecutionId);
-      assert.equal(await draft.inputValue(), "Draft to preserve");
-      assert.deepEqual(actions, ["interrupt", `continue:true:${firstExecutionId}`]);
     }
+    const button = page.getByRole("button", { name: "Continue", exact: true });
+    await button.waitFor({ state: "visible" });
+    const continued = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === `/api/sessions/${sessionId}/continuations`,
+    );
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await continued;
+    await notify("running");
+    await stop.waitFor();
+    const saved = decodeWorkspace(
+      await page.evaluate(() => sessionStorage.getItem("urd.workspace.v1")!),
+    );
+    assert.equal(saved.chats[sessionId]?.pendingContinuation, null);
+    assert.equal(saved.chats[sessionId]?.knownExecutionId, firstExecutionId);
+    assert.equal(await draft.inputValue(), "Draft to preserve");
+    assert.deepEqual(actions, ["interrupt", `continue:true:${firstExecutionId}`]);
   });
 }
+
+void test("rapid interrupt, resume, and interrupt waits for matching receipts", async (t) => {
+  const server = await createServer({ server: { port: 0 }, appType: "custom" });
+  t.after(() => server.close());
+  server.middlewares.use((request, response, next) => {
+    if (request.url !== "/paused-run") return next();
+    response.setHeader("Content-Type", "text/html");
+    response.end(
+      '<!doctype html><script type="module" src="/tests/browser/PausedRunFixture.tsx"></script>',
+    );
+  });
+  await server.listen();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8_000);
+  const workspace = emptyWorkspace();
+  workspace.tabs = [sessionId];
+  workspace.activeId = sessionId;
+  workspace.lastSelection = selection;
+  workspace.chats[sessionId] = {
+    ...editDraft(newChat(selection), "Draft to preserve"),
+    knownExecutionId: firstExecutionId,
+  };
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.addInitScript(
+    (json) => sessionStorage.setItem("urd.workspace.v1", json),
+    encodeWorkspace(workspace),
+  );
+
+  const running = snapshot({ unsettledExecutionId: firstExecutionId, stopAction: "interrupt" });
+  // The accepted execution is known locally before its first active snapshot arrives.
+  let current = snapshot({ queuedInputExecutionId: firstExecutionId });
+  const stops: Array<{ expectedAction: string; expectedResumeOperationId?: string | null }> = [];
+  const continuations: ContinuationSubmission[] = [];
+  let releaseStop!: () => void;
+  let releaseContinue!: () => void;
+  let continuationReceived!: () => void;
+  let secondStopReceived!: () => void;
+  const continuationPosted = new Promise<void>((resolve) => {
+    continuationReceived = resolve;
+  });
+  const secondStopPosted = new Promise<void>((resolve) => {
+    secondStopReceived = resolve;
+  });
+  const stopReceipt = new Promise<void>((resolve) => {
+    releaseStop = resolve;
+  });
+  const continueReceipt = new Promise<void>((resolve) => {
+    releaseContinue = resolve;
+  });
+  t.after(() => {
+    releaseStop();
+    releaseContinue();
+  });
+  const stopPath = `/api/sessions/${sessionId}/executions/${firstExecutionId}/stop`;
+  const continuePath = `/api/sessions/${sessionId}/continuations`;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    switch (path) {
+      case "/api/workspace/tabs":
+        return route.fulfill({ json: { revision: 0, tabs: [sessionId], pinnedCount: 0 } });
+      case "/api/sessions":
+        return route.fulfill({ json: { sessionIds: [sessionId], nextCursor: null } });
+      case "/api/sessions/snoozed":
+        return route.fulfill({ json: { now: "2026-11-01T00:00:00Z", sessions: [] } });
+      case "/api/providers/model-reference":
+        return route.fulfill({ json: { changed: false } });
+      case "/api/providers":
+      case "/api/providers/available":
+        return route.fulfill({ json: [selection.connection] });
+      case "/api/providers/health":
+        return route.fulfill({ json: [] });
+      case `/api/providers/${selection.connection.id}/models`:
+      case `/api/providers/${selection.connection.id}/models/refresh`:
+        return route.fulfill({
+          json: {
+            connectionId: selection.connection.id,
+            refreshedAt: "2026-11-01T00:00:00Z",
+            models: [{ id: selection.modelId, name: selection.modelId, api: "openAIResponses" }],
+          },
+        });
+      case `/api/providers/${selection.connection.id}/model-settings`:
+        return route.fulfill({ json: [] });
+      case "/api/preferences":
+        return route.fulfill({
+          json: { modelChoices: { small: [], medium: [], large: [] }, modelFavorites: [] },
+        });
+      case `/api/sessions/${sessionId}/snapshot`:
+        return route.fulfill({ json: current });
+      case `/api/sessions/${sessionId}/prompt-queue`:
+        return route.fulfill({ json: { sessionId, entries: [], held: false } });
+      case `/api/sessions/${sessionId}/user-questions`:
+      case `/api/sessions/${sessionId}/subagents/live`:
+        return route.fulfill({ json: [] });
+      case stopPath: {
+        stops.push(route.request().postDataJSON());
+        if (stops.length === 1) await stopReceipt;
+        else secondStopReceived();
+        return route.fulfill({
+          json: {
+            executionId: firstExecutionId,
+            status: "requested",
+            outcome: null,
+            action: "interrupt",
+            interruptId: nextExecutionId,
+          },
+        });
+      }
+      case continuePath: {
+        const submission = route.request().postDataJSON() as ContinuationSubmission;
+        continuations.push(submission);
+        continuationReceived();
+        await continueReceipt;
+        return route.fulfill({
+          json: { sessionId, operationId: submission.operationId, executionId: firstExecutionId },
+        });
+      }
+      default:
+        return route.fulfill({ status: 404 });
+    }
+  });
+  await page.goto(`${server.resolvedUrls!.local[0]}paused-run`);
+  const draft = page.getByRole("textbox", { name: "Message" });
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  const resume = page.getByRole("button", { name: "Resume", exact: true });
+  const assertPreserved = async () => {
+    assert.equal(await draft.inputValue(), "Draft to preserve");
+    assert.equal(await page.getByRole("button", { name: "End paused run" }).count(), 0);
+  };
+  await stop.click().catch(async (error: Error) => {
+    throw new Error(
+      `${error.message}\nPage: ${await page.locator("body").innerText()}\nErrors: ${pageErrors.join(", ")}`,
+    );
+  });
+  await page.waitForFunction(() => document.querySelector('[aria-label="Resume"]'));
+  await resume.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Stop"]'));
+  await page.waitForTimeout(250);
+  assert.equal(stops.length, 1);
+  assert.equal(stops[0]?.expectedAction, "interrupt");
+  assert.equal(continuations.length, 0, "Continue must wait for the interrupt receipt");
+  await assertPreserved();
+
+  current = snapshot({
+    unsettledExecutionId: firstExecutionId,
+    canContinue: true,
+    stopAction: "endPaused",
+    interruptId: nextExecutionId,
+    pauses: [{ reason: "interrupted", providerId: null, providerName: null, agentCount: 1 }],
+  });
+  const continueRequest = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === continuePath,
+  );
+  releaseStop();
+  await continueRequest;
+  await continuationPosted;
+  assert.equal(continuations.length, 1);
+  assert.equal(continuations[0]?.resumePaused, true);
+  assert.equal(continuations[0]?.expectedLastExecutionId, firstExecutionId);
+  assert.equal(continuations[0]?.expectedInterruptId, nextExecutionId);
+  const resumeOperationId = continuations[0]!.operationId;
+  assert.ok(resumeOperationId);
+  current = snapshot({ ...running, pendingResumeOperationId: resumeOperationId });
+  await page.evaluate((id) => window.pausedRunFixture.notify(id, "running"), sessionId);
+  await stop.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Resume"]'));
+  await page.waitForTimeout(250);
+  assert.equal(stops.length, 1, "second Stop must wait for the Continue receipt");
+  await assertPreserved();
+  const secondStopRequest = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === stopPath,
+  );
+  releaseContinue();
+  await secondStopRequest;
+  await secondStopPosted;
+  assert.equal(stops.length, 2);
+  assert.equal(stops[1]?.expectedAction, "interrupt");
+  assert.equal(stops[1]?.expectedResumeOperationId, resumeOperationId);
+  await assertPreserved();
+});

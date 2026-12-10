@@ -16,8 +16,9 @@ public sealed partial class SessionManager {
       await session.PublishInterruptRecoveryAsync(primary);
   }
 
-  internal Task<StopReceipt> StopTreeAsync(SessionBase primary, Guid executionId, StopAction? expectedAction) =>
-      registry.WithTreeAsync(primary, tree => primary.StopTree(executionId, tree, expectedAction));
+  internal Task<StopReceipt> StopTreeAsync(SessionBase primary, Guid executionId, StopAction? expectedAction,
+      Guid? expectedResumeOperationId) =>
+      registry.WithTreeAsync(primary, tree => primary.StopTree(executionId, tree, expectedAction, expectedResumeOperationId));
 
   internal Task SignalEditStopAsync(SessionBase primary, Func<Task> beginStop) =>
       registry.WithTreeAsync(primary, tree => {

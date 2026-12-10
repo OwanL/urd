@@ -1605,7 +1605,7 @@ public sealed class SubagentRunTests {
       Assert.Equal(new SessionPause(PauseReason.Interrupted, null, null, 2), Assert.Single(saved.Pauses!));
       Assert.True(saved.CanContinue);
       var continuation = new ContinuationSubmission(Guid.NewGuid(), saved.HistoryRevision, execution,
-          TestLlmSelection.Default, ResumePaused: true);
+          TestLlmSelection.Default, ResumePaused: true, ExpectedInterruptId: saved.InterruptId);
       Assert.Equal(execution, Assert.IsType<ContinuationReceipt>(await resumed.ContinueAsync(continuation)).ExecutionId);
       await resumedEntered.Task.WaitAsync(TestTimeout);
       Guid requestId = Assert.Single(StoredTools.Read(fixture.Database), call => call.CallId == "restart-child").RequestId;

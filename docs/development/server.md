@@ -211,7 +211,7 @@ provider calls.
 | DELETE `/api/sessions/{sessionId}/prompt-queue[/{submissionId}]` | 204; removes all or one unclaimed prompt, without changing already claimed requests |
 | POST `/api/sessions/{sessionId}/message-edits` | `MessageEditSubmission` → 200 `MessageEditReceipt` after Stop/settlement and committed replacement |
 | GET `/api/sessions/{sessionId}/message-edits/{operationId}` | 200 committed edit receipt or literal JSON `null` |
-| POST `/api/sessions/{sessionId}/executions/{executionId}/stop` | `{expectedAction: "interrupt"}` or `{expectedAction: "endPaused"}` → 200 `StopReceipt` for Requested or Settled; 404 NotFound; 409 Unavailable or Stale |
+| POST `/api/sessions/{sessionId}/executions/{executionId}/stop` | `{expectedAction: "interrupt", expectedResumeOperationId?}` or legacy `{expectedAction: "endPaused"}` → 200 `StopReceipt` for Requested or Settled; 404 NotFound; 409 Unavailable or Stale |
 | POST `/api/sessions/{sessionId}/continuations` | `ContinuationSubmission` → 200 `{sessionId, operationId, executionId}`; 409 when stale or unavailable |
 | GET `/api/sessions/{sessionId}/continuations/{operationId}` | 200 retained receipt or literal JSON `null` |
 | POST `/api/sessions/{sessionId}/executions/{executionId}/pending-inputs/{submissionId}/remove` | Empty JSON object `{}` → 200 boolean; false if already claimed, retired or unavailable |
@@ -258,15 +258,23 @@ original PUT under the same ID. Never fall back to legacy create to retry an unc
 
 ### Session commands and reads
 
-Stop requires the action observed by the caller: `interrupt` for an active unpaused run or
-`endPaused` for a paused run. A stale action/state pairing returns 409 and does not perform the
-other action. Requested interrupt receipts include an `interruptId`, which is persisted on the
-primary interrupted pause and exposed in its snapshot; the ID correlates acknowledgement to the
-specific interrupt and its later drain. Stop acknowledgement does not mean cleanup has drained.
+Stop requires the action observed by the caller: `interrupt` for owned work, or the legacy
+`endPaused` action for a drained saved run. The UI uses Interrupt/Resume only. The legacy terminal
+action is run-scoped, not checkpoint-fenced: it can end a later pause of the same run and release
+its queue. It must not be used as an ordinary Interrupt retry. A stale action/state pairing
+returns 409 and does not perform the other action. Requested interrupt receipts include
+an `interruptId`, persisted on the primary interrupted pause and exposed in its snapshot.
+Stop acknowledgement means the interrupt intent was saved, not that cleanup has drained.
 
-Continue requires `resumePaused`. When `true`, `expectedLastExecutionId` must name the paused
-execution and the receipt returns that same ID. When `false`, it must name the latest settled
-execution and the receipt returns the operation ID of the new run.
+Continue requires `resumePaused`. When `true`, `expectedLastExecutionId` names the paused execution
+and `expectedInterruptId` targets its explicit interrupt checkpoint. The receipt returns the same
+execution ID. Resume can be accepted during cleanup without clearing the pause or starting an
+overlapping driver. `pendingResumeOperationId` identifies the saved intent in snapshots, and
+`activeResumeOperationId` identifies the resumed driver after handoff. Stop must send the matching
+`expectedResumeOperationId` for either state; null only matches an initial, unresumed owner.
+Superseding a pending Resume changes the interrupt checkpoint. Explicit-interrupt Resume requires
+`expectedInterruptId` even after cleanup; ordinary Continue and provider-pause resumption omit it. When `resumePaused` is `false`, the target must be the latest
+settled execution and the receipt returns the operation ID of the new run.
 
 Message submissions and edits can include up to eight ordered `imageIds` from their session.
 Omitting `imageIds` on an edit preserves the original attachments; `[]` removes them from the replacement.
@@ -439,10 +447,11 @@ It never stops the run, changes the accepted receipt or creates a not-sent warni
 reply means removal did not win; reread the snapshot instead of assuming it was removed.
 
 `ContinuationSubmission` is `{operationId, expectedHistoryRevision, expectedLastExecutionId,
-llmSelection}`. Admission atomically checks the target and eligibility reported by `canContinue`.
+llmSelection, resumePaused, expectedInterruptId?}`. Admission atomically checks the target and eligibility reported by `canContinue`.
 For a settled tail, the accepted execution ID equals the operation ID. For a paused tree,
 use `unsettledExecutionId` as `expectedLastExecutionId`; the receipt returns that existing run, which
-keeps its saved model selection. A newly accepted prompt to the primary can also resume the tree.
+keeps its saved model selection. A newly accepted prompt can resume a provider pause, but never
+an explicit user interrupt.
 A paused primary snapshot includes `pauses` with `reason` (`outage`, `quota` or `interrupted`) and
 `agentCount`. Provider pauses include `providerId` and `providerName` and do not stop healthy work;
 `interrupted` covers the whole tree and has no provider identity. The `status` SSE event carries
@@ -556,7 +565,9 @@ The chat prompt queue persists input separately from execution admission and is 
 windows. A receipt is not a provider delivery receipt. The queue preserves arrival order and
 waits for execution capacity; a live run still accepts up to eight nonterminal input deliveries.
 Tool results precede steering at the next safe request boundary. Manual compaction delays dispatch
-and an explicit Stop holds it until Continue or End. The direct `message-submissions` route keeps
+and an explicit Interrupt holds it until Resume. On failed settlement, provably unclaimed queued
+steering survives for a later run; claimed inputs are not automatically resent. The direct
+`message-submissions` route keeps
 its existing admission receipts for clients using immediate admission.
 History entries include tool names and execution status. Inspect arguments/results on demand
 at `/api/sessions/{sessionId}/tool-calls/{requestId}/{callId}` with explicit `returned` and
@@ -570,10 +581,11 @@ revision. Copy can reuse a complete preview only when that flag is true and the 
 has finished.
 
 Stop addresses the observed execution ID, never a replacement: `Requested` acknowledges committed
-intent, not finished cleanup. On active unpaused work it saves interruption and preserves pending
-steering; on a paused tree it saves terminal cancellation and retires pending steering. `Settled`
-includes the saved terminal outcome. A repeat during interruption cleanup acknowledges the same
-intent; a repeat after the drain can end the paused tree. Missing/wrong-session executions return
+intent, not finished cleanup. Interrupt saves the checkpoint and preserves pending steering.
+Only the legacy explicit `endPaused` action terminates a saved paused tree; an Interrupt request
+does not silently become terminal after cleanup. `Settled` includes the saved terminal outcome.
+A repeated Interrupt acknowledges the same intent; a checkpoint-fenced re-interrupt can cancel
+a pending Resume. Missing/wrong-session executions return
 404; an unresolved unowned execution returns 409 with an `Unavailable` receipt, without mutation or
 fake settlement. Poll snapshots for stopping, pause notices and saved settlement. Core signals
 local cancellation even if the Stop write fails, fences admission and returns 503 rather than a
@@ -633,11 +645,15 @@ Normal reopen preserves saved history and does not replay work. Opening a store 
 **not** recover orphan executions. Host startup explicitly recovers them under the directory
 lease before creating sessions: retain saved pauses, fail other unfinished runs, distinguish
 unstarted calls from uncertain effects, and preserve committed results. Missing results are never
-repaired by rerunning tools. Normal shutdown checkpoints active trees so they stay paused.
+repaired by rerunning tools. Accepted but still-pending Resume intents are revoked while their
+receipts remain readable. If Resume already cleared the pause before an abrupt crash, ordinary
+unfinished-run recovery applies; only provably unclaimed queued prompts can return to dispatch.
+Normal shutdown checkpoints active trees so they stay paused.
 The addressed Stop command interrupts the owned tree, including provider-paused descendants,
 and preserves its unclaimed prompt queue. Separate independent worker chats continue. Once
-the checkpoint is saved, Continue resumes that execution; End cancels it and releases queued
-prompts into fresh work. See [session design](../architecture/sessions.md#stop-recovery-and-shutdown).
+the checkpoint is saved, Resume can be requested immediately and resumes that execution only after
+safe cleanup. The legacy terminal End API cancels it and releases queued prompts into fresh work;
+the UI does not expose this separate action. See [session design](../architecture/sessions.md#stop-recovery-and-shutdown).
 Stop cannot undo effects or forcibly kill arbitrary in-process functions. Processes retained by
 completed shell calls survive Stop until chat/backend shutdown.
 

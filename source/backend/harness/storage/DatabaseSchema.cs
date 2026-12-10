@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 internal static class DatabaseSchema {
-  private const int SchemaVersion = 69;
+  private const int SchemaVersion = 70;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
 
@@ -85,6 +85,18 @@ internal static class DatabaseSchema {
       CREATE TRIGGER resume_operation_id_not_reserved BEFORE INSERT ON execution_resume_receipts
       WHEN EXISTS (SELECT 1 FROM execution_runs WHERE run_id = NEW.operation_id)
       BEGIN SELECT RAISE(ABORT, 'resume operation ID reserved by execution'); END;
+      """;
+
+  private const string ResumeReceiptInterruptColumn =
+      "ALTER TABLE execution_resume_receipts ADD COLUMN expected_interrupt_id TEXT;";
+
+  private const string PauseResumeOperationColumn = """
+      ALTER TABLE execution_pauses ADD COLUMN resume_operation_id TEXT
+          REFERENCES execution_resume_receipts(operation_id) ON DELETE SET NULL;
+      """;
+
+  private const string PauseResumeOperationIndex = """
+      CREATE INDEX execution_pauses_resume_operation ON execution_pauses(resume_operation_id) WHERE resume_operation_id IS NOT NULL;
       """;
 
   private const string SnoozedSessionsIndex = """
@@ -399,7 +411,8 @@ internal static class DatabaseSchema {
       TranscriptFoldPositions.Backfill
     ],
     [67] = [PromptQueueStorage.Schema],
-    [68] = [ClosedSessionDailyCountsTable]
+    [68] = [ClosedSessionDailyCountsTable],
+    [69] = [ResumeReceiptInterruptColumn, PauseResumeOperationColumn, PauseResumeOperationIndex]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -606,6 +619,9 @@ internal static class DatabaseSchema {
       {{ExecutionPauseTable}}
       {{PauseIndexes}}
       {{ResumeReceiptSchema}}
+      {{ResumeReceiptInterruptColumn}}
+      {{PauseResumeOperationColumn}}
+      {{PauseResumeOperationIndex}}
       CREATE TABLE execution_requests (
           request_id TEXT PRIMARY KEY NOT NULL,
           run_id TEXT NOT NULL REFERENCES execution_runs(run_id),

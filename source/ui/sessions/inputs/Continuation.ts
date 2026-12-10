@@ -4,6 +4,7 @@ export interface ContinuationSubmission {
   readonly operationId: string;
   readonly expectedHistoryRevision: number;
   readonly expectedLastExecutionId: string;
+  readonly expectedInterruptId?: string | null;
   readonly resumePaused: boolean;
   readonly llmSelection: LlmSelection;
 }

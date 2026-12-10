@@ -72,7 +72,8 @@ public sealed class RequestPreparationTests {
     var recovered = new PrimarySession(reopened.Sessions.Read(chatA)!, reopened, _ => restartedClient);
     try {
       Assert.Equal(0, restartedClient.Calls);
-      Assert.Equal(runId, (await recovered.ReadSnapshotAsync()).UnsettledExecutionId);
+      SessionSnapshot paused = await recovered.ReadSnapshotAsync();
+      Assert.Equal(runId, paused.UnsettledExecutionId);
       Assert.Equal(requestId, ReadDelivery(database, original).RequestId);
       Assert.Equal(1L, ReadAttempt(database, requestId));
       if (!resume) {
@@ -85,7 +86,8 @@ public sealed class RequestPreparationTests {
         return;
       }
 
-      var continuation = new ContinuationSubmission(Guid.NewGuid(), 0, runId, selection, ResumePaused: true);
+      var continuation = new ContinuationSubmission(Guid.NewGuid(), 0, runId, selection,
+          ResumePaused: true, ExpectedInterruptId: paused.InterruptId);
       Assert.Equal(runId, (await recovered.ContinueAsync(continuation))!.ExecutionId);
       await resumedRead.Entered.Task.WaitAsync(TestTimeout);
       Assert.Equal(1L, ReadAttempt(database, requestId));

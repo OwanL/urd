@@ -23,7 +23,7 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
   // Caller holds the session lock; the start signal is released after admission unlocks.
   internal TaskCompletionSource Register(Guid executionId, LlmSelection selection,
       ManualCompactionRequest? compaction = null, ClaimedLlmRequest? firstRequest = null, string? compactionSkipReason = null,
-      bool recovering = false) {
+      bool recovering = false, Guid? resumeOperationId = null) {
     var executionStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     var identity = new ExecutionIdentity(session.Id, executionId, session.HistoryRevision);
     var recorder = new SessionExecutionRecorder(session, store, sessionLock, identity, subagents);
@@ -32,7 +32,7 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
         startingContextBuilder, tools, pending, compaction, compactionSkipReason,
         (subagents as SessionManager)?.RemoteMcpTools, fallback);
     interruptedExecutionId = null;
-    Current = new SessionExecutionDriver(session, sessionLock, work, store);
+    Current = new SessionExecutionDriver(session, sessionLock, work, store) { ResumeOperationId = resumeOperationId };
     RetainedTask = Current.RunAsync(executionStart.Task, firstRequest, recovering);
     return executionStart;
   }
@@ -52,16 +52,19 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
   }
 
   // The caller holds the root and live descendant session locks.
-  internal StopReceipt StopTree(Guid executionId, SessionBase[] tree, StopAction? expectedAction, bool allowsInterruption) {
+  internal StopReceipt StopTree(Guid executionId, SessionBase[] tree, StopAction? expectedAction,
+      Guid? expectedResumeOperationId, bool allowsInterruption) {
     if (Current is not { } current || current.ExecutionId != executionId)
-      return StopSavedExecution(executionId, expectedAction);
+      return expectedResumeOperationId is null ? StopSavedExecution(executionId, expectedAction) : new(executionId, StopStatus.Stale);
 
     // A provider pause parks requests, not the execution owner. Ending a saved pause
     // must never cancel an owned run, even if that run is paused or still draining.
     if (expectedAction == StopAction.EndPaused)
       return new(executionId, StopStatus.Stale);
     if (current.HasInterruptIntent)
-      return AcknowledgeInterrupt(current, tree);
+      return AcknowledgeInterrupt(current, tree, expectedAction == StopAction.Interrupt, expectedResumeOperationId);
+    if (expectedAction == StopAction.Interrupt && current.ResumeOperationId != expectedResumeOperationId)
+      return new(executionId, StopStatus.Stale);
     if (allowsInterruption && !current.IsStopping) {
       Guid interruptId = InterruptTree(current, tree);
       return new(executionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: interruptId);
@@ -79,13 +82,25 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
     }
   }
 
-  private StopReceipt AcknowledgeInterrupt(SessionExecutionDriver current, SessionBase[] tree) {
-    Guid? interruptId = store.Pauses.ReadInterruptId(current.Identity);
-    if (interruptId is null || tree.Any(member => member.CurrentExecution?.InterruptDrainFailed == true)) {
+  private StopReceipt AcknowledgeInterrupt(SessionExecutionDriver current, SessionBase[] tree,
+      bool addressed, Guid? expectedResumeOperationId) {
+    if (store.Pauses.ReadInterrupt(current.Identity) is not { } interrupt
+        || tree.Any(member => member.CurrentExecution?.InterruptDrainFailed == true)) {
       session.PublishInterruptRecovery();
       return new(current.ExecutionId, StopStatus.Unavailable);
     }
-    return new(current.ExecutionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: interruptId);
+    Guid? pendingResume = interrupt.PendingResumeOperationId;
+    if (addressed && expectedResumeOperationId != (pendingResume ?? current.ResumeOperationId))
+      return new(current.ExecutionId, StopStatus.Stale);
+    if (!addressed || pendingResume is null)
+      return new(current.ExecutionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: interrupt.Id);
+
+    // Stop targets a single accepted Resume, even when the old driver still owns cleanup.
+    Guid replacement = Guid.NewGuid();
+    if (!session.WriteToStore(() => store.Pauses.SupersedeResume(interrupt, replacement)))
+      return new(current.ExecutionId, StopStatus.Stale);
+    session.RefreshPauses();
+    return new(current.ExecutionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: replacement);
   }
 
   private StopReceipt StopSavedExecution(Guid executionId, StopAction? expectedAction) {

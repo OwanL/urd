@@ -164,6 +164,7 @@ public sealed class SessionSubscriptionTests {
       SessionSnapshot stoppingSnapshot = await fixture.Session.ReadSnapshotAsync();
       Assert.True(stoppingSnapshot.StopRequested);
       Assert.Equal(executionId, stoppingSnapshot.UnsettledExecutionId);
+      Assert.Equal("paused", unwatched.Last().Status);
       Assert.True(watched.Last().Version > versionBeforeStop);
       versionAtStop = watched.Last().Version;
 
@@ -179,7 +180,8 @@ public sealed class SessionSubscriptionTests {
     Assert.NotNull(completedTool.ResultJson);
 
     SessionChange[] changes = watched.ToArray();
-    SessionChange[] watchedChanges = changes.Where(change => change.Status is null).ToArray();
+    // Row-facts invalidation is a same-version hint, not a new session change.
+    SessionChange[] watchedChanges = changes.Where(change => change is { Status: null, RowFactsDirty: false }).ToArray();
     Assert.All(watchedChanges.Zip(watchedChanges.Skip(1)), pair =>
         Assert.True(pair.First.Version < pair.Second.Version));
     SessionChange[] statuses = changes.Where(change => change.Status is not null).ToArray();

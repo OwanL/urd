@@ -414,6 +414,8 @@ function isContinuationSubmission(value: unknown): value is ContinuationSubmissi
     isId(value.operationId) &&
     isRevision(value.expectedHistoryRevision) &&
     isId(value.expectedLastExecutionId) &&
+    (value.expectedInterruptId == null ||
+      (value.resumePaused === true && isId(value.expectedInterruptId))) &&
     typeof value.resumePaused === "boolean" &&
     isSelection(value.llmSelection) &&
     value.llmSelection !== null

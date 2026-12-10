@@ -265,8 +265,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     if (settlement.AlreadySettled)
       return (result, null);
 
-    if (checkpointed)
-      PromptQueueStorage.RequeueUnclaimed(database, transaction, executionId);
+    if (checkpointed || settlement.Outcome == ExecutionOutcome.Failed)
+      PromptQueueStorage.RequeueUnclaimed(database, transaction, executionId, includeInitiator: checkpointed);
 
     // Cleanup joined the live tree. A cold resume may have been stopped before all saved
     // children acquired drivers. Retire what is still owned before settling the parent call.
@@ -369,18 +369,18 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     return tree.Select(run => run.ExecutionId).ToHashSet();
   });
 
-  internal bool FinishInterrupt(ExecutionIdentity run, WorkingTimeCheckpoint? checkpoint = null) {
-    bool removed = database.Write(transaction => {
-      if (!database.Scalar<bool>(transaction, """
-          SELECT EXISTS (SELECT 1 FROM execution_pauses
-              WHERE run_id = $run AND reason = $reason);
-          """, ("$run", run.ExecutionId), ("$reason", (int)PauseReason.Interrupted)))
-        throw new InvalidOperationException("The execution's interrupt checkpoint was revoked.");
-      return CheckpointPausedExecution(transaction, run, interrupted: true, restarting: false, checkpoint);
+  internal (bool RemovedEntries, bool HasPendingResume) FinishInterrupt(ExecutionIdentity run, WorkingTimeCheckpoint? checkpoint = null) {
+    var (removed, pendingResume) = database.Write(transaction => {
+      bool pending = database.QuerySingleOrDefault<bool?>(transaction, """
+        SELECT resume_operation_id IS NOT NULL AS pending_resume FROM execution_pauses
+        WHERE run_id = $run AND reason = $reason;
+        """, row => row.Bool("pending_resume"), ("$run", run.ExecutionId), ("$reason", (int)PauseReason.Interrupted))
+          ?? throw new InvalidOperationException("The execution's interrupt checkpoint was revoked.");
+      return (CheckpointPausedExecution(transaction, run, interrupted: true, restarting: false, checkpoint), pending);
     });
     if (removed)
       historyRetracted(run.SessionId);
-    return removed;
+    return (removed, pendingResume);
   }
 
   // Revoke the checkpoint without settling anything: cleanup may still be running or have
@@ -444,6 +444,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
   // alone never changes history or restarts work. Completed facts remain untouched.
   internal void RecoverInterruptedExecutions() {
     database.Write(transaction => {
+      ExecutionPauseStorage.RevokePendingResumes(database, transaction);
       var preserved = database.Query(transaction, $"""
           {ExecutionPauseStorage.PausedTree}
           SELECT r.run_id, r.session_id, r.history_revision, EXISTS (SELECT 1 FROM execution_pauses p

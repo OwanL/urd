@@ -11,6 +11,7 @@ import { errorMessage, requestErrorDescription } from "../http/ErrorMessages.ts"
 import { compactionBlocksSend } from "../chat/ChatCommands.ts";
 import type {
   ChatCompactionState,
+  ChatResumeState,
   ChatStopState,
   PendingInputRemovalState,
 } from "../chat/ChatCommands.ts";
@@ -22,6 +23,8 @@ import type {
   SubagentProviders,
 } from "../providers/subagents/SubagentProviderSelection.ts";
 import type { ContinuationReceipt } from "../sessions/inputs/Continuation.ts";
+import type { StopReceipt } from "../sessions/inputs/Stop.ts";
+import { newUuid } from "../Uuid.ts";
 import { executionSettled, idleChatSelection, isRecord } from "../chat/ChatState.ts";
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 
@@ -48,6 +51,7 @@ export interface WorkspaceCommandState {
   readonly subagentProviderError: { readonly sessionId: string; readonly message: string } | null;
   readonly compactions: Readonly<Record<string, WorkspaceCompactionState>>;
   readonly stopping: Readonly<Record<string, WorkspaceStopState>>;
+  readonly resuming: Readonly<Record<string, ChatResumeState>>;
   readonly checking: Readonly<Record<string, boolean>>;
   readonly checkingContinuations: Readonly<Record<string, boolean>>;
   readonly pendingInputRemovals: Readonly<Record<string, PendingInputRemovalState>>;
@@ -76,6 +80,7 @@ export const emptyWorkspaceCommandState: WorkspaceCommandState = {
   subagentProviderError: null,
   compactions: {},
   stopping: {},
+  resuming: {},
   checking: {},
   checkingContinuations: {},
   pendingInputRemovals: {},
@@ -115,6 +120,10 @@ export class WorkspaceCommands {
   private readonly continuationChecks = new Set<string>();
   private readonly continuationReceiptReads = new Map<string, AbortController>();
   private readonly stoppingRequests = new Set<string>();
+  private readonly stopAdmissions = new Map<string, Promise<StopReceipt | null>>();
+  private readonly resumeAdmissions = new Map<string, Promise<void>>();
+  private readonly resumeChecks = new Set<string>();
+  private readonly stopChecks = new Set<string>();
   private readonly settlementReads = new Set<string>();
 
   constructor(
@@ -147,7 +156,7 @@ export class WorkspaceCommands {
       isCompacting: (id) => this.isCompacting(id),
       compactionBlocksSend: (id, snapshot) =>
         compactionBlocksSend(snapshot, this.state.compactions[id]),
-      isStopping: (id) => !!this.state.stopping[id],
+      isStopping: (id) => this.state.stopping[id]?.pending === true,
       hasPendingInputRemoval: (id) => this.hasPendingInputRemoval(id),
       isChecking: (id) => this.checks.has(id),
       isCheckingContinuation: (id) => this.continuationChecks.has(id),
@@ -355,8 +364,60 @@ export class WorkspaceCommands {
     canContinue: boolean,
     defaultSelection: LlmSelection | null = null,
   ): Promise<void> {
-    if (this.state.closing.has(id)) return Promise.resolve();
-    return this.submissions.continueSession(id, snapshot, canContinue, defaultSelection);
+    if (this.state.closing.has(id) || !canContinue || this.resumeAdmissions.has(id))
+      return Promise.resolve();
+    const stopping = this.state.stopping[id];
+    const executionId = snapshot.unsettledExecutionId;
+    const interrupting =
+      stopping?.pending && stopping.action === "interrupt" && stopping.executionId === executionId;
+    const checkpoint = interrupting ? stopping.interruptId : snapshot.interruptId;
+    if (!executionId || (!interrupting && !checkpoint))
+      return this.submissions
+        .continueSession(id, snapshot, canContinue, defaultSelection)
+        .then(() => {});
+
+    const operationId = newUuid();
+    const state: ChatResumeState = {
+      executionId,
+      operationId,
+      phase: interrupting && !checkpoint ? "waiting-for-interrupt" : "admitting",
+    };
+    this.setResuming(id, state);
+    const pendingStop = interrupting ? this.stopAdmissions.get(id) : undefined;
+    const request = (async () => {
+      const receipt = pendingStop ? await pendingStop : null;
+      const interruptId = checkpoint ?? receipt?.interruptId;
+      if (!interruptId || (pendingStop && !receipt)) {
+        if (this.state.resuming[id]?.operationId === operationId) this.setResuming(id, null);
+        return;
+      }
+      if (this.state.resuming[id]?.operationId !== operationId) return;
+      this.setResuming(id, { ...state, interruptId, phase: "admitting" });
+      const resumed = await this.submissions.continueSession(
+        id,
+        { ...snapshot, unsettledExecutionId: executionId, canContinue: true, interruptId },
+        true,
+        defaultSelection,
+        { operationId, interruptId },
+      );
+      if (this.state.resuming[id]?.operationId !== operationId) return;
+      if (
+        resumed?.sessionId === id &&
+        resumed.operationId === operationId &&
+        resumed.executionId === executionId
+      ) {
+        this.setResuming(id, { ...state, interruptId, phase: "accepted" });
+        void this.checkResumed(id, operationId, executionId);
+      } else if (
+        this.access.read().chats[id]?.pendingContinuation?.original.operationId === operationId
+      ) {
+        this.setResuming(id, { ...state, interruptId, phase: "admitting" });
+      } else this.setResuming(id, null);
+    })();
+    this.resumeAdmissions.set(id, request);
+    return request.finally(() => {
+      if (this.resumeAdmissions.get(id) === request) this.resumeAdmissions.delete(id);
+    });
   }
   resendNotSent(
     id: string,
@@ -451,47 +512,91 @@ export class WorkspaceCommands {
 
   async stop(id: string, snapshot: SessionSnapshot, stopId: string | undefined): Promise<void> {
     const executionId = snapshot.unsettledExecutionId;
-    const expectedAction = snapshot.stopAction;
-    if (!id || !executionId || !expectedAction || stopId || this.state.closing.has(id)) return;
-    const requestKey = `${id}/${executionId}`;
+    const localResume = this.state.resuming[id];
+    const resumeId =
+      (localResume?.executionId === executionId ? localResume.operationId : null) ??
+      snapshot.pendingResumeOperationId ??
+      snapshot.activeResumeOperationId;
+    const expectedAction = resumeId ? "interrupt" : snapshot.stopAction;
+    if (
+      !id ||
+      !executionId ||
+      !expectedAction ||
+      (stopId && !resumeId) ||
+      this.state.closing.has(id)
+    )
+      return;
+    const requestKey = `${id}/${executionId}/${resumeId ?? "interrupt"}`;
     if (this.stoppingRequests.has(requestKey)) return;
     this.stoppingRequests.add(requestKey);
-    const pending = { executionId, pending: true, observeAfter: nextSnapshotOrder(), error: null };
+    const pending = {
+      executionId,
+      action: expectedAction,
+      ...(resumeId ? { expectedResumeOperationId: resumeId } : {}),
+      pending: true,
+      observeAfter: nextSnapshotOrder(),
+      error: null,
+    };
     this.setStopping(id, pending);
-    try {
-      const receipt = await this.client.stopExecution(id, executionId, expectedAction);
-      if (
-        receipt.executionId !== executionId ||
-        (receipt.status !== "settled" &&
-          (receipt.status !== "requested" ||
-            receipt.action !== expectedAction ||
-            (receipt.action === "interrupt" && !receipt.interruptId)))
-      )
-        throw new Error("Stop was not acknowledged.");
-      if (this.state.stopping[id] === pending)
-        this.setStopping(id, {
-          ...pending,
-          observeAfter: nextSnapshotOrder(),
-          ...(receipt.interruptId ? { interruptId: receipt.interruptId } : {}),
-        });
-    } catch (cause) {
-      if (this.state.stopping[id] === pending) {
-        const stale =
-          cause instanceof RequestError &&
-          cause.status === 409 &&
-          isRecord(cause.responseBody) &&
-          cause.responseBody.status === "stale";
-        this.setStopping(id, {
-          ...pending,
-          pending: false,
-          error: stale
-            ? "Stop was rejected because the run changed state."
-            : `Stop acknowledgement uncertain: ${errorMessage(cause)}`,
-        });
+    const waitForResume =
+      resumeId && localResume?.operationId === resumeId ? this.resumeAdmissions.get(id) : undefined;
+    const request = (async (): Promise<StopReceipt | null> => {
+      try {
+        if (waitForResume) await waitForResume;
+        const receipt = await this.client.stopExecution(
+          id,
+          executionId,
+          expectedAction,
+          resumeId ?? undefined,
+        );
+        if (
+          receipt.executionId !== executionId ||
+          (receipt.status !== "settled" &&
+            (receipt.status !== "requested" ||
+              receipt.action !== expectedAction ||
+              (receipt.action === "interrupt" && !receipt.interruptId)))
+        )
+          throw new Error("Stop was not acknowledged.");
+        if (this.state.stopping[id] === pending)
+          this.setStopping(
+            id,
+            receipt.status === "settled"
+              ? null
+              : {
+                  ...pending,
+                  observeAfter: nextSnapshotOrder(),
+                  ...(receipt.interruptId ? { interruptId: receipt.interruptId } : {}),
+                },
+          );
+        if (resumeId && this.state.resuming[id]?.operationId === resumeId)
+          this.setResuming(id, null);
+        return receipt;
+      } catch (cause) {
+        if (this.state.stopping[id] === pending) {
+          const stale =
+            cause instanceof RequestError &&
+            cause.status === 409 &&
+            isRecord(cause.responseBody) &&
+            cause.responseBody.status === "stale";
+          this.setStopping(id, {
+            ...pending,
+            pending: false,
+            error: stale
+              ? "Stop was rejected because the run changed state."
+              : `Stop acknowledgement uncertain: ${errorMessage(cause)}`,
+          });
+        }
+        return null;
+      } finally {
+        this.stoppingRequests.delete(requestKey);
+        this.refreshSnapshot();
       }
+    })();
+    this.stopAdmissions.set(id, request);
+    try {
+      await request;
     } finally {
-      this.stoppingRequests.delete(requestKey);
-      this.refreshSnapshot();
+      if (this.stopAdmissions.get(id) === request) this.stopAdmissions.delete(id);
     }
   }
 
@@ -500,6 +605,20 @@ export class WorkspaceCommands {
     knownWhenRead: string | null,
     readOrder?: number,
   ): void {
+    const resume = this.state.resuming[snapshot.sessionId];
+    if (
+      resume?.phase === "admitting" &&
+      !this.access.read().chats[snapshot.sessionId]?.pendingContinuation &&
+      (snapshot.pendingResumeOperationId === resume.operationId ||
+        snapshot.activeResumeOperationId === resume.operationId)
+    )
+      this.setResuming(snapshot.sessionId, { ...resume, phase: "accepted" });
+    if (
+      this.state.resuming[snapshot.sessionId]?.phase === "accepted" &&
+      resume &&
+      snapshot.pendingResumeOperationId !== resume.operationId
+    )
+      void this.checkResumed(snapshot.sessionId, resume.operationId, resume.executionId);
     const compaction = this.state.compactions[snapshot.sessionId];
     const observedId = snapshot.manualCompactionId ?? snapshot.queuedCompactionId;
     if (
@@ -540,19 +659,79 @@ export class WorkspaceCommands {
       !snapshot.stopRequested &&
       snapshot.interruptId === stopping.interruptId &&
       snapshot.pauses?.some(({ reason }) => reason === "interrupted");
-    // A fresh read after acknowledgement may instead see a resume or a later interruption
-    // in another window. The acknowledged checkpoint is no longer current in either case.
-    const interruptionReplaced =
-      stopping.interruptId &&
-      !snapshot.stopRequested &&
-      snapshot.interruptId !== stopping.interruptId;
     if (
-      snapshot.unsettledExecutionId !== stopping.executionId ||
+      stopping.interruptId &&
+      (snapshot.unsettledExecutionId !== stopping.executionId ||
+        snapshot.interruptId !== stopping.interruptId)
+    ) {
+      void this.checkStopReplaced(snapshot.sessionId, stopping);
+      return;
+    }
+    if (
       snapshot.requiresRecovery ||
-      interruptionDrained ||
-      interruptionReplaced
+      (interruptionDrained && !this.state.resuming[snapshot.sessionId])
     )
       this.setStopping(snapshot.sessionId, null);
+  }
+
+  private async checkStopReplaced(id: string, stopping: WorkspaceStopState): Promise<void> {
+    if (this.stopChecks.has(id)) return;
+    this.stopChecks.add(id);
+    try {
+      const snapshot = await this.client.getSnapshot(id, AbortSignal.timeout(5_000));
+      if (
+        this.state.stopping[id] === stopping &&
+        !this.state.resuming[id] &&
+        (snapshot.unsettledExecutionId !== stopping.executionId ||
+          (stopping.interruptId && snapshot.interruptId !== stopping.interruptId))
+      )
+        this.setStopping(id, null);
+    } catch {
+      // An unavailable observation cannot establish that the target changed.
+    } finally {
+      this.stopChecks.delete(id);
+    }
+  }
+
+  private async checkResumed(id: string, operationId: string, executionId: string): Promise<void> {
+    if (this.resumeChecks.has(id)) return;
+    this.resumeChecks.add(id);
+    try {
+      const snapshot = await this.client.getSnapshot(id, AbortSignal.timeout(5_000));
+      const resume = this.state.resuming[id];
+      const applied =
+        snapshot.activeResumeOperationId === operationId &&
+        !snapshot.pendingResumeOperationId &&
+        !snapshot.stopRequested &&
+        !snapshot.pauses?.some(({ reason }) => reason === "interrupted") &&
+        snapshot.stopAction === "interrupt";
+      const superseded =
+        (snapshot.pendingResumeOperationId && snapshot.pendingResumeOperationId !== operationId) ||
+        (!snapshot.pendingResumeOperationId &&
+          ((snapshot.activeResumeOperationId && snapshot.activeResumeOperationId !== operationId) ||
+            (resume?.interruptId &&
+              snapshot.interruptId &&
+              snapshot.interruptId !== resume.interruptId)));
+      // This read starts after Resume was accepted. A quick settlement or successor
+      // is authoritative too; waiting only for the resumed driver can miss it entirely.
+      const settled = executionSettled(snapshot, executionId, executionId);
+      if (
+        snapshot.sessionId === id &&
+        resume?.operationId === operationId &&
+        this.state.stopping[id]?.expectedResumeOperationId !== operationId &&
+        (settled || (snapshot.unsettledExecutionId === executionId && (applied || superseded)))
+      ) {
+        this.setResuming(id, null);
+        const stopping = this.state.stopping[id];
+        if (stopping?.executionId === executionId && !stopping.expectedResumeOperationId)
+          this.setStopping(id, null);
+        this.refreshSnapshot();
+      }
+    } catch {
+      // A failed observation does not repeat or infer the command.
+    } finally {
+      this.resumeChecks.delete(id);
+    }
   }
 
   private async checkExecutionSettlement(id: string, executionId: string): Promise<void> {
@@ -625,6 +804,13 @@ export class WorkspaceCommands {
     if (checking) next[id] = true;
     else delete next[id];
     this.publish({ checking: next });
+  }
+
+  private setResuming(id: string, state: ChatResumeState | null): void {
+    const next = { ...this.state.resuming };
+    if (state) next[id] = state;
+    else delete next[id];
+    this.publish({ resuming: next });
   }
 
   private setStopping(id: string, state: WorkspaceStopState | null): void {

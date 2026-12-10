@@ -34,7 +34,9 @@ public sealed record SessionSnapshot(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BackgroundToolActivity? BackgroundTools = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LlmSelection? QueuedInputLlmSelection = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StopAction? StopAction = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderResponseWarning? ProviderResponseWarning = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderResponseWarning? ProviderResponseWarning = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? PendingResumeOperationId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ActiveResumeOperationId = null);
 
 public sealed record StartingResourcePruningStatus(
     string Category, string State, int Total, int Retained, string? Error = null);

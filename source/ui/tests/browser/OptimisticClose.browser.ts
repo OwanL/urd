@@ -30,6 +30,11 @@ void test("closing a chat hides its tab and moves focus before the server respon
   const draft = page.getByRole("textbox", { name: "Message" });
   await first.click();
   await draft.fill("Keep this draft if the close fails");
+  const announcement = page.locator(
+    '.chat-tab-bar > .tab-announcement[aria-live="polite"][aria-atomic="true"]',
+  );
+  assert.equal(await announcement.count(), 1, "the live region sits outside the tablist");
+  assert.equal(await announcement.textContent(), "");
   await first.focus();
   await close.waitFor();
   const firstTabId = await first.getAttribute("id");
@@ -105,10 +110,7 @@ void test("closing a chat hides its tab and moves focus before the server respon
   assert.match((await tally.locator(".tally-number").textContent())!, /6$/);
   assert.match((await tally.textContent())!, /closed today/);
   assert.equal(await tally.getAttribute("aria-hidden"), "true");
-  assert.equal(
-    await page.locator('.tab-announcement[aria-live="polite"]').textContent(),
-    "6 closed today",
-  );
+  assert.equal(await announcement.textContent(), "6 closed today");
   await page.waitForFunction(
     (id) => !sessionStorage.getItem("urd.workspace.v1")?.includes(id),
     firstTabId.slice("tab-".length),

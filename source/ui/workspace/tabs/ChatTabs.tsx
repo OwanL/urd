@@ -712,10 +712,10 @@ export function ChatTabs({
             onClose={closeMenu}
           />
         )}
-        <span class="tab-announcement" aria-live="polite" aria-atomic="true">
-          {announcement}
-        </span>
       </div>
+      <span class="tab-announcement" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </span>
     </div>
   );
 }

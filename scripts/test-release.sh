@@ -38,18 +38,7 @@ printf '\n== Release backend tests (excluding Chromium and live-web fixtures) ==
 printf '\n== UI/server SDK integration (loopback provider) ==\n'
 (cd source/ui && npm run test:integration)
 
-printf '\n== Release selection and source capture fixtures ==\n'
-node --test scripts/package.test.mjs scripts/package-target.test.mjs scripts/capture-source.test.mjs scripts/*-release.test.mjs
-
-printf '\n== Archive and editable repository fixtures ==\n'
-(
-  cd source
-  for project in tools/portable-archive/PortableArchive.csproj tools/release-repository/ReleaseRepository.csproj; do
-    dotnet restore "$project" --locked-mode --disable-parallel -m:1 -nodeReuse:false
-    dotnet build "$project" --no-restore --configuration Release --disable-build-servers -m:1 -p:UseSharedCompilation=false
-  done
-)
-node --test source/tools/portable-archive/portable-archive.test.mjs
-sh scripts/release-repository.test.sh "$root/source/tools/release-repository/bin/Release/net10.0/ReleaseRepository.dll"
+printf '\n== Release fixtures ==\n'
+bash scripts/test-release-fixtures.sh
 
 printf '\nRelease source/fixture checks passed. Chromium and packaged acceptance are separate.\n'

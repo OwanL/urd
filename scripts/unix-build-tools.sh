@@ -1,4 +1,5 @@
 # Source this file, then call use_build_tools with the captured source directory.
+# Pass --installed-only to use PATH and the existing cache without downloading tools.
 
 _urd_error() { printf 'Build tools: %s\n' "$*" >&2; }
 
@@ -25,7 +26,11 @@ _urd_verify() {
 
 # Only one process populates a given cache entry. Never replace an existing entry.
 _urd_install() (
-  local destination=$1 kind=$2 lock stage
+  local destination=$1 kind=$2 mode=$3 lock stage
+  if [ "$mode" = --installed-only ]; then
+    _urd_error "Required tool not installed: $(basename "$destination"). Install it before running local checks."
+    return 1
+  fi
   lock="$destination.lock"
   if ! mkdir "$lock" 2>/dev/null; then
     _urd_error "Tool installation is already in progress or has a stale lock: $lock"
@@ -101,7 +106,7 @@ _urd_dotnet_ok() {
 }
 
 use_build_tools() {
-  local source=${1-} sdk_version node_version npm_version platform rid node_arch dotnet_arch cache node node_dir dotnet dotnet_dir npm_dir candidate
+  local source=${1-} mode=${2-} sdk_version node_version npm_version platform rid node_arch dotnet_arch cache node node_dir dotnet dotnet_dir npm_dir candidate
   [ -f "$source/global.json" ] && [ -f "$source/ui/package.json" ] || { _urd_error 'Expected captured source with global.json and ui/package.json.'; return 1; }
   case "$(uname -s):$(uname -m)" in
     Linux:x86_64) platform=linux-x64; rid=linux-x64; node_arch=x64; dotnet_arch=x64 ;;
@@ -122,7 +127,7 @@ use_build_tools() {
   node=$(command -v node 2>/dev/null || :)
   if [ -z "$node" ] || [ "$("$node" --version 2>/dev/null)" != "v$node_version" ] || [ "$("$node" -p 'process.arch' 2>/dev/null)" != "$node_arch" ]; then
     node="$cache/node-$node_version-$platform/bin/node"
-    if [ ! -e "$node" ]; then _urd_install "$cache/node-$node_version-$platform" node || return 1; fi
+    if [ ! -e "$node" ]; then _urd_install "$cache/node-$node_version-$platform" node "$mode" || return 1; fi
     [ "$("$node" --version 2>/dev/null)" = "v$node_version" ] && [ "$("$node" -p 'process.arch' 2>/dev/null)" = "$node_arch" ] || { _urd_error "Invalid cached Node: $node"; return 1; }
   fi
   node_dir=$(cd "$(dirname "$node")" && pwd -P) || return 1
@@ -131,7 +136,7 @@ use_build_tools() {
   if [ -z "$dotnet" ] || ! _urd_dotnet_ok "$dotnet"; then
     dotnet_dir="$cache/dotnet-$sdk_version-$rid"
     dotnet="$dotnet_dir/dotnet"
-    if [ ! -e "$dotnet" ]; then _urd_install "$dotnet_dir" dotnet || return 1; fi
+    if [ ! -e "$dotnet" ]; then _urd_install "$dotnet_dir" dotnet "$mode" || return 1; fi
     _urd_dotnet_ok "$dotnet" || { _urd_error "Invalid cached SDK: $dotnet_dir"; return 1; }
   else
     dotnet_dir=$(cd "$(dirname "$dotnet")" && pwd -P) || return 1
@@ -140,7 +145,7 @@ use_build_tools() {
   npm_dir=$node_dir
   if [ ! -x "$npm_dir/npm" ] || [ "$(PATH="$node_dir:$PATH" "$npm_dir/npm" --version 2>/dev/null)" != "$npm_version" ]; then
     npm_dir="$cache/npm-$npm_version/bin"
-    if [ ! -e "$npm_dir/npm" ]; then _urd_install "$cache/npm-$npm_version" npm || return 1; fi
+    if [ ! -e "$npm_dir/npm" ]; then _urd_install "$cache/npm-$npm_version" npm "$mode" || return 1; fi
     [ -x "$npm_dir/npm" ] && [ "$(readlink "$npm_dir/npm" 2>/dev/null)" = npm-cli.js ] && [ "$("$node" "$npm_dir/npm-cli.js" --version 2>/dev/null)" = "$npm_version" ] || { _urd_error "Invalid cached npm: $npm_dir"; return 1; }
   fi
   PATH="$npm_dir:$node_dir:$dotnet_dir:$PATH"

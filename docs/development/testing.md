@@ -18,7 +18,7 @@ in maintenance cost and must not be used to evade the budget.
 | Boundary | Representative guarantees |
 | --- | --- |
 | Storage | Admission/receipt atomicity, durable output ordering, Stop retirement rollback, tool claim/result failure, provider/native-context rollback, Unicode content paging, indexed recent history and keyset listing. |
-| Schema | Fresh creation, reopen, refusal of unsupported versions, current constraints and large payload retention. `DatabaseSchemaTests` covers targeted upgrade and rollback cases with reconstructed schemas. `Schema36UpgradeSmokeTests` verifies that opening a database created from frozen historical schema-36 DDL preserves representative synthetic data. This is not acceptance against a populated profile shipped by a historical release. |
+| Schema | Fresh creation, reopen, refusal of unsupported versions, current constraints and large payload retention. The `DatabaseSchema*Tests` classes cover targeted upgrades and rollbacks with reconstructed schemas. `Schema36UpgradeSmokeTests` verifies that opening a database created from frozen historical schema-36 DDL preserves representative synthetic data. This is not acceptance against a populated profile shipped by a historical release. |
 | Sessions | Concurrent exact retries, canonical handles, initiating selection, safe-boundary steering, stale Stop isolation, held cleanup/callbacks, failed Stop writes and multi-session shutdown. Starting-context composition and exact instruction/tool restoration across loops and reopening, without duplicate user input or stale-definition execution. |
 | Execution | Positive completion evidence, buffered Unicode output/deadline flush, write-failure fencing, parallel/background tool ownership, waiting, Stop/failure drain and explicit no-replay recovery. Real SDK loops exercise both provider APIs, direct/background image results, native context persistence and reopen. |
 | Providers | Issued identity/state/account binding, private context scope, uncertain refresh persistence/recovery, credential mutation and cancellation drain, representative rejected native output and secret-safe errors. |
@@ -59,8 +59,10 @@ report and primary-only user-question checks, including CRLF/Unicode answers, no
 answer-input variation.
 
 Routine transcript tests use smaller histories and indexed query-plan checks, not a
-100,000-entry latency workload. Catalog fixtures cover selection and scripted overflow,
-not large-catalog stress. Qualify scale and native resource recovery separately.
+100,000-entry latency workload. Formatting fixtures cross background-format and cache-pack
+boundaries; they do not qualify multi-megabyte message latency or memory use. Catalog
+fixtures cover selection and scripted overflow, not large-catalog stress. Qualify scale
+and native resource recovery separately.
 
 Schemas below 36 are unsupported. Every later durable schema change still requires
 migration and failure-recovery verification under [the data policy](../../AGENTS.md).
@@ -138,10 +140,31 @@ the fixture and preparation guards only; it does not launch Urd or Chromium.
 
 ## Verification
 
-Use the pinned toolchains and commands in [backend development](backend.md#prerequisite-and-commands)
-and [browser development](ui.md#toolchain-and-checks): Release
-backend tests, UI static checks/unit tests, and the offline SDK integration test.
-Run the separate Chromium checks when touching the browser tool or viewer.
+On Linux x64, run `bash scripts/test.sh` for local end-to-end verification. It checks
+and builds the UI, builds the Release backend, and runs the backend, Chromium,
+UI/server integration, VS Code and release fixture suites. Independent suites
+overlap; the real-server suites wait for the build that stages the UI assets.
+The runner reports each stage's time, total wall time, and a directory with all logs.
+Windows-only fixtures skip on Linux. Actual release packaging and native desktop acceptance
+are still separate.
+
+Before using the runner, install the pinned tools, locked UI dependencies and Playwright
+Chromium as described in [UI development](ui.md#toolchain-and-checks) and
+[backend development](backend.md#prerequisite-and-commands). Restore NuGet dependencies
+from `source/` before the first run and after package changes:
+
+```bash
+dotnet restore Urd.slnx --locked-mode
+dotnet restore tools/portable-archive/PortableArchive.csproj --locked-mode
+dotnet restore tools/release-repository/ReleaseRepository.csproj --locked-mode
+```
+
+Warm the pinned backend Chromium cache with a focused `Category=BrowserToolLoopback` run
+before timing this command. Backend outputs go to `bin/LocalTests/` so the runner does not
+replace a running development server's build. For focused checks,
+use the commands in [backend development](backend.md#prerequisite-and-commands) and
+[browser development](ui.md#toolchain-and-checks).
+
 The size budget is a maintenance constraint, not a substitute for these checks or for
 reviewing whether assertions would catch a real regression. Test fixtures must
 use owned temporary data and fake providers, never the user's live profile.

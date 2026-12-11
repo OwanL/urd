@@ -133,8 +133,8 @@ relevant tests. For a broader pass without launching the browser-tool Chromium
 fixtures, use `--filter 'Category!=BrowserToolLoopback'`. Run the real browser-tool
 suite with `--filter 'Category=BrowserToolLoopback'` when changing that tool, or
 omit the filter to run the full suite. For an isolated run, point `URD_TEST_BROWSER_CACHE`
-at an absolute, disposable directory before running `BrowserToolLoopbackTests` or
-`WebPageVisitorLiveTests`. A cold cache downloads the pinned Chromium. The latter
+at an absolute, disposable directory before running the browser-tool Chromium fixtures
+or `WebPageVisitorLiveTests`. A cold cache downloads the pinned Chromium. The latter
 also requires `URD_TEST_LIVE_WEB=1`; its rendering fixture serves HTML inside the
 browser and checks text produced by JavaScript, without contacting a public site.
 

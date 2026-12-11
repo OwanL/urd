@@ -326,6 +326,13 @@ void test("the native transcript scrollbar reaches the composer beside pending q
   await page.mouse.up();
   assert.ok((await measure()).top < start.top - 80, "native thumb did not drag alongside the tray");
   await page.getByRole("button", { name: "Jump to latest" }).waitFor();
+  const behindTray = await port.evaluate((element) => {
+    const tray = document.querySelector(".user-question-tray")!.getBoundingClientRect();
+    return document
+      .elementsFromPoint(tray.left + 40, tray.top + 20)
+      .some((hit) => element.contains(hit));
+  });
+  assert.equal(behindTray, false, "only the scrollbar should extend into the question tray");
   await page.mouse.move(start.trayLeft + 100, start.visibleBottom / 2);
   await page.mouse.wheel(0, 2_000);
   await page.getByRole("button", { name: "Jump to latest" }).waitFor({ state: "hidden" });

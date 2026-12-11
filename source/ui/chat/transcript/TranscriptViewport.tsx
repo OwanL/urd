@@ -1391,6 +1391,7 @@ function extendPortToDock(port: HTMLElement, area: HTMLElement, dock: HTMLElemen
   const parent = dock.parentElement;
   let lastInset = 0;
   let lastGutter = 0;
+  let lastDockGutter = 0;
   function measure() {
     const bounds = dock.getBoundingClientRect();
     const { marginTop, marginBottom } = getComputedStyle(dock);
@@ -1399,14 +1400,19 @@ function extendPortToDock(port: HTMLElement, area: HTMLElement, dock: HTMLElemen
       bounds.height + parseFloat(marginTop) + bottomMargin > 0
         ? Math.max(0, bounds.bottom + bottomMargin - area.getBoundingClientRect().bottom)
         : 0;
-    const gutter = inset > 0 ? port.offsetWidth - port.clientWidth : 0;
+    const gutter = port.offsetWidth - port.clientWidth;
+    const dockGutter = inset > 0 ? gutter : 0;
     if (inset !== lastInset) {
       area.style.setProperty("--transcript-dock-inset", `${inset}px`);
       lastInset = inset;
     }
     if (gutter !== lastGutter) {
-      parent?.style.setProperty("--transcript-dock-gutter", `${gutter}px`);
+      area.style.setProperty("--transcript-gutter", `${gutter}px`);
       lastGutter = gutter;
+    }
+    if (dockGutter !== lastDockGutter) {
+      parent?.style.setProperty("--transcript-dock-gutter", `${dockGutter}px`);
+      lastDockGutter = dockGutter;
     }
   }
   measure();
@@ -1417,6 +1423,7 @@ function extendPortToDock(port: HTMLElement, area: HTMLElement, dock: HTMLElemen
   return () => {
     observer.disconnect();
     area.style.removeProperty("--transcript-dock-inset");
+    area.style.removeProperty("--transcript-gutter");
     parent?.style.removeProperty("--transcript-dock-gutter");
   };
 }

@@ -41,7 +41,9 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
           break;
       } catch (ProviderOperationException failure) when (!cancellationToken.IsCancellationRequested) {
         ProviderDiagnostic? diagnostic = diagnose is null ? null : CreateDiagnostic(state.Connection, sessionId,
-            progress.Transport, progress.Stage, failure.Failure, failure.DiagnosticCause, progress);
+            progress.Transport, progress.Stage, failure.Failure, failure.DiagnosticCause, progress) with {
+              CompletedOutputLimit = failure.OutputLimit
+            };
         if (failure.IsSocketConnectionLost && socketRun is not null && reportSocketLoss is not null)
           reportSocketLoss(new(state, socketRun, progress.StreamStarted, diagnostic));
         else if (diagnostic is not null)

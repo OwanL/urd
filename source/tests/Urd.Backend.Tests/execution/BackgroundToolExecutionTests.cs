@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Compaction;
 using Urd.Core.Execution;
+using Urd.Core.Providers;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.Tools;
@@ -257,6 +258,50 @@ public sealed class BackgroundToolExecutionTests {
           providerCancelled.TrySetResult();
       }
       yield return new() { FinishReason = ChatFinishReason.Stop };
+    }
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task OversizedResponseDuringBackgroundWorkGetsOneReplacement(bool repeatFailure) {
+    var release = Signal();
+    var tool = new TestAgentTool("work", async (_, _, cancellation) => {
+      await release.Task.WaitAsync(cancellation);
+      return new ToolOutput("work survived", []);
+    });
+    int requests = 0;
+    var client = new ScriptedChatClient(token => ++requests switch {
+      1 => ToolBatch(token, Background("running")),
+      2 => Oversized(),
+      3 when repeatFailure => Oversized(),
+      3 => Replacement(token),
+      _ => Complete(token)
+    });
+    await using var fixture = new ExecutionFixture(client, tools: [tool]);
+    Guid run = await fixture.StartExecutionAsync("start");
+    var result = await fixture.Session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout);
+    Assert.Equal(repeatFailure ? ExecutionOutcome.Failed : ExecutionOutcome.Completed, result.Outcome);
+    Assert.Equal(repeatFailure ? 3 : 4, client.Calls);
+    Assert.Null(client.Options[2]!.Tools);
+    Assert.Single(StoredTools.Read(fixture.Database));
+    if (!repeatFailure) {
+      Assert.Contains(client.LastRequest, message => message.Text.Contains("work survived", StringComparison.Ordinal));
+      Assert.DoesNotContain(client.LastRequest, message => message.Text.Contains("discard me", StringComparison.Ordinal));
+    }
+
+    async IAsyncEnumerable<ChatResponseUpdate> Replacement([EnumeratorCancellation] CancellationToken token) {
+      release.TrySetResult();
+      await foreach (var update in Complete(token))
+        yield return update;
+    }
+
+    static async IAsyncEnumerable<ChatResponseUpdate> Oversized() {
+      yield return Text("discard me");
+      await Task.Yield();
+      throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse) {
+        OutputLimit = new("output-item-done", "reasoning", 1, 4200000, 4200100, LlmProviderContext.MaximumBytes)
+      };
     }
   }
 

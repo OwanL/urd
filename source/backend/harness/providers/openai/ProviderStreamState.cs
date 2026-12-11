@@ -81,9 +81,8 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
         output = completed.Response.OutputItems.ToArray();
         int bytes = 0;
         for (int index = 0; index < output.Length; index++) {
-          ValidateItem(output[index]);
           string json = Encode(output[index]);
-          bytes = Add(bytes, Encoding.UTF8.GetByteCount(json), "completed output size limit exceeded");
+          bytes = ValidateItem(json, index, bytes, "response-completed");
           if (completedItems.TryGetValue(index, out string? previous) && previous != json)
             throw Invalid("completed output item differs from streamed item");
         }
@@ -110,9 +109,8 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
         draftCapture?.ArgumentsDone(argumentsDone);
         break;
       case StreamingResponseOutputItemDoneUpdate done:
-        ValidateItem(done.Item);
         string encoded = Encode(done.Item);
-        completedBytes = Add(completedBytes, Encoding.UTF8.GetByteCount(encoded), "completed output size limit exceeded");
+        completedBytes = ValidateItem(encoded, done.OutputIndex, completedBytes, "output-item-done");
         if (done.OutputIndex < 0) throw Invalid("negative output item index");
         if (!completedItems.TryAdd(done.OutputIndex, encoded)) throw Invalid("duplicate output item index");
         draftCapture?.ItemDone(done.OutputIndex, done.Item);
@@ -250,8 +248,8 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     if (call.InformationalOnly) throw Invalid("informational function call");
   }
 
-  private void ValidateItem(ResponseItem item) {
-    using var document = JsonDocument.Parse(Encode(item));
+  private int ValidateItem(string json, int index, int previousBytes, string stage) {
+    using var document = JsonDocument.Parse(json);
     var root = document.RootElement;
     string? type = root.GetProperty("type").GetString();
     if (type is "message") {
@@ -267,6 +265,16 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
     } else if (type != "reasoning") {
       throw Invalid("unexpected output item type", type);
     }
+
+    int bytes = Encoding.UTF8.GetByteCount(json);
+    long total = (long)previousBytes + bytes;
+    if (total > LlmProviderContext.MaximumBytes) {
+      throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse,
+          $"Completed output exceeded 4 MiB at {type} item {index} ({total} bytes total).") {
+        OutputLimit = new(stage, type, index, bytes, total, LlmProviderContext.MaximumBytes)
+      };
+    }
+    return (int)total;
   }
 
   private void Count(string? value) => contentBytes = Add(contentBytes, Encoding.UTF8.GetByteCount(value ?? ""),

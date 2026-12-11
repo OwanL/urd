@@ -507,13 +507,21 @@ internal sealed class SessionExecution : IDisposable {
     }
     if (drafts is not null)
       options.AdditionalProperties[ToolDraftBuffer.PropertyName] = drafts;
-    subagentActivity?.BeginResponse();
-    LlmResponseRunner.Result response = await LlmResponseRunner.RunAsync(client, messages, options,
-        request.RequestId, SaveChunkAsync,
-        (callId, name) => RecordToolCallAsync(request.RequestId, callId, name, drafts),
-        () => RequireSavedAsync(recorder.RetractResponseAsync(request.RequestId, drafts),
-            static failure => new OutputSaveException(failure)),
-        stop.Token, contextEstimate: estimate, timing: WorkingTime, activity: Activity, subagentActivity: subagentActivity);
+    bool waitingOnTools = HasPendingTools;
+    LlmResponseRunner.Result response = await ReadResponseAsync();
+    // A rejected exchange never reaches RunBatchAsync. Replace only that provisional response,
+    // once, without offering new calls; the normal driver can then park or deliver queued results.
+    if (waitingOnTools && !IsStopping && response.Failure is ProviderOperationException { OutputLimit: not null }
+        && response.Usage is null && await recorder.RetractResponseAsync(request.RequestId, drafts)) {
+      RetireSocket();
+      session.PromptCache.Reset();
+      subagentActivity?.RetractResponse();
+      if (estimate is not null)
+        await estimate.ResetOutputAsync();
+      offeredTools = [];
+      options.Tools = null;
+      response = await ReadResponseAsync();
+    }
     LlmRequestResult result = CreateRequestResult(request.RequestId, response.Failure);
     if (result.Outcome != ExecutionOutcome.Completed)
       session.PromptCache.Reset();
@@ -524,6 +532,15 @@ internal sealed class SessionExecution : IDisposable {
       OutputObserved = response.OutputObserved,
       ResponseWarning = result.Outcome == ExecutionOutcome.Completed ? response.ResponseWarning : null
     }, offeredTools, stamp);
+
+    Task<LlmResponseRunner.Result> ReadResponseAsync() {
+      subagentActivity?.BeginResponse();
+      return LlmResponseRunner.RunAsync(client, messages, options, request.RequestId, SaveChunkAsync,
+          (callId, name) => RecordToolCallAsync(request.RequestId, callId, name, drafts),
+          () => RequireSavedAsync(recorder.RetractResponseAsync(request.RequestId, drafts),
+              static failure => new OutputSaveException(failure)),
+          stop.Token, contextEstimate: estimate, timing: WorkingTime, activity: Activity, subagentActivity: subagentActivity);
+    }
   }
 
   private LlmRequestResult CreateRequestResult(Guid requestId, Exception? failure) {

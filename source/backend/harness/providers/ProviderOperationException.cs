@@ -25,6 +25,7 @@ public sealed class ProviderOperationException : Exception {
 
   public ProviderFailure Failure { get; }
   public string? Reason { get; }
+  internal CompletedOutputLimit? OutputLimit { get; init; }
   internal ProviderFailureKind FailureKind { get; private init; }
   internal TimeSpan? RetryAfter { get; private init; }
   internal bool IsRetryableRateLimit { get; private init; }

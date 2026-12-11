@@ -279,6 +279,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
         : session.Questions.ClaimNextRequest(Identity, execution.HasPendingTools);
     if (next is not null) {
       IsWaitingForBackgroundTools = false;
+      session.InvalidatePromptQueueEntries();
       session.PublishChange();
     }
     return next;

@@ -215,11 +215,14 @@ public sealed class PromptQueueTests {
       Assert.NotNull(inputs[0].RequestId);
       Assert.All(inputs.Skip(1), input => Assert.Null(input.RequestId));
       await AssertQueueAsync(session, held: false, prompts[1..]);
-
+      long version = Assert.IsType<long>((await session.ReadSnapshotAsync()).PromptQueueVersion);
+      Assert.Equal(PromptQueueStatus.Queued, (await session.QueuePromptAsync(prompts[1])).Status);
       await session.ClearPromptQueueAsync(prompts[0].SubmissionId);
       await AssertQueueAsync(session, held: false, prompts[1..]);
+      Assert.Equal(version, (await session.ReadSnapshotAsync()).PromptQueueVersion);
       await session.ClearPromptQueueAsync(prompts[1].SubmissionId);
       await AssertQueueAsync(session, held: false, prompts[2..]);
+      Assert.NotEqual(version, (await session.ReadSnapshotAsync()).PromptQueueVersion);
       await session.ClearPromptQueueAsync();
       await AssertQueueAsync(session, held: false, []);
       Assert.False((await session.ReadSnapshotAsync()).StopRequested);

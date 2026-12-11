@@ -115,6 +115,7 @@ export interface SessionSnapshot {
   readonly interruptId?: string | null;
   readonly promptQueueInterruptId?: string | null;
   readonly promptQueueResumeOperationId?: string | null;
+  readonly promptQueueVersion?: number;
   readonly lastSettlement: SessionExecutionResult | null;
   readonly latestLlmSelection: LlmSelection | null;
   readonly firstUserPreview: string | null;

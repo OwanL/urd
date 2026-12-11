@@ -11,16 +11,39 @@ namespace Urd.Core.Sessions;
 internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLock sessionLock) {
   private bool hasWaitingPrompts = session.Kind == SessionKind.Primary && store.PromptQueue.HasWaiting(session.Id);
   private bool promptDispatchScheduled;
+  private bool queueMayHaveEntries = session.Kind == SessionKind.Primary;
+  private bool lastQueueHeld;
+  internal long PromptQueueVersion { get; private set; }
   internal Guid? QueueInterruptId { get; private set; } = session.Kind == SessionKind.Primary
       ? store.UserMessages.Operations.ReadQueueHold(session.Id) : null;
 
   // Caller holds the session lock; the queue-control write has committed.
   internal void SetQueueHold(Guid? interruptId) => QueueInterruptId = interruptId;
 
+  private bool IsQueueHeld => QueueInterruptId is not null || session.IsInterrupted
+      || session.CurrentExecution is { IsDrainingInterrupt: true };
+
+  // Caller holds the session lock. Track the projected hold, including an empty queue.
+  internal void ObservePromptQueueHold() {
+    bool held = IsQueueHeld;
+    if (session.Kind != SessionKind.Primary || held == lastQueueHeld)
+      return;
+    lastQueueHeld = held;
+    PromptQueueVersion++;
+  }
+
+  // Admission and requeue preserve membership. Only enqueue can add to a known-empty list.
+  // Invalidate on operations that can retire visible entries without rereading SQLite on every snapshot.
+  internal void InvalidatePromptQueueEntries() {
+    if (queueMayHaveEntries)
+      PromptQueueVersion++;
+  }
+
   internal Task<PromptQueueView> ReadPromptQueueAsync(CancellationToken cancellation) => session.ReadUnderLockAsync(() => {
     session.ThrowIfClosed();
-    return new PromptQueueView(session.Id, store.PromptQueue.ReadEntries(session.Id),
-        QueueInterruptId is not null || session.IsInterrupted || session.CurrentExecution is { IsDrainingInterrupt: true });
+    var entries = store.PromptQueue.ReadEntries(session.Id);
+    queueMayHaveEntries = entries.Count != 0;
+    return new PromptQueueView(session.Id, entries, IsQueueHeld);
   }, cancellation);
 
   internal Task<PromptQueueReceipt?> ReadPromptQueueReceiptAsync(Guid submissionId, CancellationToken cancellation) =>
@@ -32,12 +55,16 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
         ? Array.AsReadOnly(ids.ToArray()) : null };
     using var held = await sessionLock.AcquireAsync();
     session.ThrowIfClosed();
-    PromptQueueReceipt receipt = session.WriteToStore(() => session.DecideInputAdmission(open => {
+    var (receipt, inserted) = session.WriteToStore(() => session.DecideInputAdmission(open => {
       if (!open)
         throw new InvalidOperationException("The session manager is shutting down.");
       return store.PromptQueue.Enqueue(session.Id, submission,
           session.IsInterrupted || session.CurrentExecution is { IsDrainingInterrupt: true });
     }));
+    if (inserted) {
+      queueMayHaveEntries = true;
+      PromptQueueVersion++;
+    }
     QueueInterruptId = store.UserMessages.Operations.ReadQueueHold(session.Id);
     if (receipt.Status == PromptQueueStatus.Queued) {
       hasWaitingPrompts = true;
@@ -51,6 +78,9 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     session.ThrowIfClosed();
     if (session.WriteToStore(() => store.PromptQueue.Clear(session.Id, submissionId)) == 0)
       return;
+    PromptQueueVersion++;
+    if (submissionId is null)
+      queueMayHaveEntries = false;
     hasWaitingPrompts = store.PromptQueue.HasWaiting(session.Id);
     if (session.CurrentExecution is { IsStopping: false } current)
       current.Wake();
@@ -186,6 +216,7 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
 
     bool removed = session.WriteToStore(() => store.Executions.RemovePendingInput(current.Identity, executionId, submissionId));
     if (removed) {
+      InvalidatePromptQueueEntries();
       current.Wake();
       session.PublishChange();
     }

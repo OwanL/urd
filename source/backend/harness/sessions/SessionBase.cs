@@ -159,6 +159,7 @@ public abstract partial class SessionBase {
   // Caller holds the session lock.
   internal void ReplaceHistoryRevision(long revision) {
     HistoryRevision = revision;
+    InvalidatePromptQueueEntries();
     manualCompaction.Invalidate("Queued compaction skipped because history changed.");
     status.Replaced(revision);
   }
@@ -254,7 +255,9 @@ public abstract partial class SessionBase {
     string? compactionReason = CompactionUnavailableReason(snapshot);
     InterruptControl? interrupt = IsInterrupted && snapshot.UnsettledExecutionId is { } executionId
         ? store.Pauses.ReadInterrupt(new(Id, executionId, snapshot.HistoryRevision)) : null;
+    inputs.ObservePromptQueueHold();
     return snapshot with {
+      PromptQueueVersion = IsPrimary ? inputs.PromptQueueVersion : null,
       StopAction = ReadStopAction(snapshot, interrupt),
       InterruptId = interrupt?.Id,
       PromptQueueInterruptId = inputs.QueueInterruptId,
@@ -418,6 +421,8 @@ public abstract partial class SessionBase {
   internal (SessionExecutionResult Saved, QueuedInputStart? Next) SaveSettlement(Guid executionId,
       ExecutionOutcome outcome, WorkingTimeCheckpoint? checkpoint) {
     var (saved, next) = store.Executions.TryFinish(Id, executionId, outcome, canStartQueuedInput: CanStartWork, checkpoint);
+    if (saved is { Outcome: not ExecutionOutcome.Completed })
+      InvalidatePromptQueueEntries();
     return (saved ?? throw new InvalidOperationException("The current execution could not be settled."), next);
   }
 
@@ -549,11 +554,18 @@ public abstract partial class SessionBase {
   }
 
   // Caller holds the session lock.
-  internal void PublishSnapshotHint() => notifications.PublishSnapshotHint();
+  internal void InvalidatePromptQueueEntries() => inputs.InvalidatePromptQueueEntries();
+
+  // Caller holds the session lock.
+  internal void PublishSnapshotHint() {
+    inputs.ObservePromptQueueHold();
+    notifications.PublishSnapshotHint();
+  }
 
   // Caller holds the session lock.
   internal void PublishChange(string? publishedTitle = null, bool questionsChanged = false,
       TranscriptTailExtent? tailExtent = null, bool transcriptRemoved = false) {
+    inputs.ObservePromptQueueHold();
     notifications.Publish(status.ReadCurrent(IsAcceptingWork, needsAttention, CurrentExecution, pauses), publishedTitle,
         HasPendingUserQuestion, questionsChanged, tailExtent, transcriptRemoved, pauses);
     // Durable prompt dispatch reacts to state changes, not to browser reads.

@@ -597,9 +597,11 @@ windows. A receipt is not a provider delivery receipt. The queue preserves arriv
 waits for execution capacity; a live run still accepts up to eight nonterminal input deliveries.
 Tool results precede steering at the next safe request boundary. Manual compaction delays dispatch
 and an explicit Interrupt holds it until Resume. On failed settlement, provably unclaimed queued
-steering survives for a later run; claimed inputs are not automatically resent. The direct
-`message-submissions` route keeps
-its existing admission receipts for clients using immediate admission.
+steering survives for a later run; claimed inputs are not automatically resent. The active chat
+uses `promptQueueVersion` in session snapshots to invalidate the queue read when entries or the
+held state may have changed. It is a session-lifetime hint, not an operation receipt; a new
+event connection reads the queue again. The direct `message-submissions` route keeps its existing
+admission receipts for clients using immediate admission.
 History entries include tool names and execution status. Inspect arguments/results on demand
 at `/api/sessions/{sessionId}/tool-calls/{requestId}/{callId}` with explicit `returned` and
 `full` flags. With `full=false`, reads retain at most 65,536 UTF-16 code units per field

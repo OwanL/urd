@@ -24,12 +24,12 @@ internal sealed class PromptQueueStorage(Database database, UserMessageStorage m
       CREATE INDEX prompt_queue_order ON prompt_queue(session_id, ordinal) WHERE admission = 0;
       """;
 
-  internal PromptQueueReceipt Enqueue(Guid sessionId, UserMessageSubmission submission, bool executionInterrupted = false) =>
-      database.Write(transaction => {
+  internal (PromptQueueReceipt Receipt, bool Inserted) Enqueue(Guid sessionId, UserMessageSubmission submission,
+      bool executionInterrupted = false) => database.Write(transaction => {
     PromptQueueReceipt? existing = ReadReceipt(transaction, sessionId, submission.SubmissionId);
     if (existing is not null) {
       UserMessageStorage.EnsureSameSubmission(existing.Submission, submission);
-      return existing;
+      return (existing, false);
     }
     if (messages.HasReceipt(transaction, sessionId, submission.SubmissionId))
       throw new UserMessageConflictException(submission.SubmissionId);
@@ -51,7 +51,7 @@ internal sealed class PromptQueueStorage(Database database, UserMessageStorage m
     if (interrupted?.Status == OperationInterruptStatus.Requested && !executionInterrupted
         && messages.Operations.ReadQueueHold(transaction, sessionId) is null)
       messages.Operations.HoldQueue(transaction, sessionId);
-    return new(sessionId, submission, PromptQueueStatus.Queued);
+    return (new PromptQueueReceipt(sessionId, submission, PromptQueueStatus.Queued), true);
   });
 
   internal PromptQueueReceipt? ReadReceipt(Guid sessionId, Guid submissionId) =>

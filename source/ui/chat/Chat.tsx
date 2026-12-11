@@ -194,7 +194,7 @@ export function Chat({
   const queue = usePromptQueue(
     client,
     sessionId,
-    active ? (observed?.snapshotNotice ?? null) : null,
+    active ? (observed?.promptQueueNotice ?? observed?.snapshotNotice ?? null) : null,
   );
   const [checkingPrompt, setCheckingPrompt] = useState(false);
   useLayoutEffect(() => {

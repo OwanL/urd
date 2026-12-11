@@ -46,6 +46,7 @@ export interface TranscriptPublication {
   readonly placedInputIds: readonly string[];
   readonly questionsNotice: string | null;
   readonly snapshotNotice: string;
+  readonly promptQueueNotice: string | null;
   readonly target: TranscriptTarget;
   readonly placement?: TranscriptPosition;
   readonly bytes: number;
@@ -698,6 +699,7 @@ export class TranscriptSync {
     if (window && nextWindow && !confirmed) reusedByWindow.set(nextWindow, reusedBlocks);
     if (!confirmed) this.admit(watch, bytes, window ? nextWindow : null);
     watch.watermark = watermark;
+    const snapshot = frame.snapshot ?? prior?.snapshot ?? null;
     watch.received = {
       cursor: {
         epoch: frame.epoch,
@@ -706,7 +708,7 @@ export class TranscriptSync {
       },
       window: nextWindow,
       ...(rowStamp ? { rowStamp } : {}),
-      snapshot: frame.snapshot ?? prior?.snapshot ?? null,
+      snapshot,
       snapshotOrder: frame.snapshot ? nextSnapshotOrder() : (prior?.snapshotOrder ?? 0),
       drafts: frame.drafts ?? prior?.drafts ?? [],
       metrics: frame.metrics === undefined ? (prior?.metrics ?? null) : frame.metrics,
@@ -722,6 +724,10 @@ export class TranscriptSync {
           : !frame.snapshot && prior
             ? prior.snapshotNotice
             : `${frame.epoch}:${frame.sequence}`,
+      promptQueueNotice:
+        snapshot?.promptQueueVersion === undefined
+          ? null
+          : `${this.stream}:${frame.historyRevision}:${snapshot.promptQueueVersion}`,
       target: watch.coverage?.repair?.target ?? target,
       ...(watch.coverage?.repair && watch.explicit && !view.current
         ? { placement: watch.coverage.repair.placement }

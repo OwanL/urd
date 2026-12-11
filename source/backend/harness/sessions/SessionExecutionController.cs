@@ -159,8 +159,10 @@ internal sealed partial class SessionExecutionController(SessionBase session, Ur
 
   private StopReceipt SaveRunningStop(Guid executionId) {
     StopReceipt receipt = session.WriteToStore(() => store.Executions.RequestStop(session.Id, executionId, ownsExecution: true));
-    if (receipt.Status == StopStatus.Requested)
+    if (receipt.Status == StopStatus.Requested) {
+      session.InvalidatePromptQueueEntries();
       session.PublishChange();
+    }
     return receipt;
   }
 

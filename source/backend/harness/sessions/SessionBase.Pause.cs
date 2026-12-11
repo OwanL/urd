@@ -148,6 +148,7 @@ public abstract partial class SessionBase {
 
   // Caller holds the session lock; no execution owner exists to publish this settlement.
   internal void PublishColdStop(Guid executionId) {
+    InvalidatePromptQueueEntries();
     manualCompaction.Invalidate("Queued compaction skipped because the paused execution ended.");
     status.Settled(new(executionId, ExecutionOutcome.Cancelled));
     inputs.SetQueueHold(store.UserMessages.Operations.ReadQueueHold(Id));

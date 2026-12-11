@@ -1,13 +1,19 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.Playwright;
-using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
 using Xunit;
 
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
-public sealed class BrowserLoginWatchTests {
+[Collection(BrowserLoginFormCases.Name)]
+public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IAsyncLifetime {
+  private IBrowserContext context = null!;
+
+  async Task IAsyncLifetime.InitializeAsync() => context = await browser.NewContextAsync();
+  Task IAsyncLifetime.DisposeAsync() => context?.CloseAsync() ?? Task.CompletedTask;
+
   private const string Origin = "https://login.example.test";
 
   [Theory]
@@ -16,12 +22,9 @@ public sealed class BrowserLoginWatchTests {
   [InlineData(false, false)]
   [InlineData(false, true)]
   public async Task ObservesFocusAndTrustedSubmissionWithoutSubmittingTheForm(bool preventNavigation, bool submitWithEnter) {
-    using var profile = new TemporaryDatabase("urd-browser-login-watch");
-    await using var host = new BrowserHost(Path.GetDirectoryName(profile.Path)!, _ => Task.FromResult(false),
-        browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), secretProtector: TestProfileSecrets.Protector);
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
-    IPage page = (await host.OpenAsync(Guid.NewGuid(), cancellation)).Page;
+    IPage page = await context.NewPageAsync().WaitAsync(cancellation);
     var focus = new TaskCompletionSource<BrowserLoginEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
     var submit = new TaskCompletionSource<BrowserLoginEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
     await BrowserLoginForm.WatchAsync(page, observed => {
@@ -61,7 +64,7 @@ public sealed class BrowserLoginWatchTests {
     Assert.DoesNotContain("alice", submitted.ToString(), StringComparison.Ordinal);
     Assert.DoesNotContain("secret", submitted.ToString(), StringComparison.Ordinal);
     if (!preventNavigation)
-      await page.WaitForURLAsync("**/done**").WaitAsync(cancellation);
+      await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/done").WaitAsync(cancellation);
     else
       Assert.Equal(Origin + "/", page.Url);
   }
@@ -72,12 +75,9 @@ public sealed class BrowserLoginWatchTests {
   [InlineData("<form onsubmit='event.preventDefault()'><input name=user><input name=other><input name=password type=password><button>Sign in</button></form>")]
   [InlineData("<form onsubmit='event.preventDefault()'><input name=user><input name=password type=password><button formaction='https://other.example.test/'>Sign in</button></form>")]
   public async Task DoesNotObserveUnsafeForms(string html) {
-    using var profile = new TemporaryDatabase("urd-browser-login-watch-guard");
-    await using var host = new BrowserHost(Path.GetDirectoryName(profile.Path)!, _ => Task.FromResult(false),
-        browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), secretProtector: TestProfileSecrets.Protector);
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
-    IPage page = (await host.OpenAsync(Guid.NewGuid(), cancellation)).Page;
+    IPage page = await context.NewPageAsync().WaitAsync(cancellation);
     var observed = new ConcurrentQueue<BrowserLoginEvent>();
     await BrowserLoginForm.WatchAsync(page, observed.Enqueue);
     await page.RouteAsync("**/*", route => route.FulfillAsync(new() {
@@ -88,8 +88,11 @@ public sealed class BrowserLoginWatchTests {
     await page.Locator("[name=user]").FillAsync("alice").WaitAsync(cancellation);
     await page.Locator("[name=password]").FillAsync("secret").WaitAsync(cancellation);
     await page.Locator("button").ClickAsync().WaitAsync(cancellation);
-    // Give an exposed binding time to report an unexpected event.
-    await Task.Delay(300, cancellation);
+    // Wait for a later binding on the same frame so any earlier event has been delivered.
+    await page.ExposeBindingAsync("flushObserved", (BindingSource _, JsonElement _) => {
+      return Task.CompletedTask;
+    }).WaitAsync(cancellation);
+    await page.EvaluateAsync("() => window.flushObserved(true)").WaitAsync(cancellation);
     Assert.Empty(observed);
   }
 }

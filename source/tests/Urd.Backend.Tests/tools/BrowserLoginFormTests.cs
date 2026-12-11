@@ -1,20 +1,22 @@
 using Microsoft.Playwright;
-using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
 using Xunit;
 
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
-public sealed class BrowserLoginFormTests {
+[Collection(BrowserLoginFormCases.Name)]
+public sealed class BrowserLoginFormTests(BrowserLoginFormFixture browser) : IAsyncLifetime {
+  private IBrowserContext context = null!;
+
+  async Task IAsyncLifetime.InitializeAsync() => context = await browser.NewContextAsync();
+  Task IAsyncLifetime.DisposeAsync() => context?.CloseAsync() ?? Task.CompletedTask;
+
   [Fact]
   public async Task ReadsAndFillsOnlyAnUnambiguousSameOriginLogin() {
-    using var profile = new TemporaryDatabase("urd-browser-login");
-    await using var host = new BrowserHost(Path.GetDirectoryName(profile.Path)!, _ => Task.FromResult(false),
-        browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), secretProtector: TestProfileSecrets.Protector);
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
-    IPage page = (await host.OpenAsync(Guid.NewGuid(), cancellation)).Page;
+    IPage page = await context.NewPageAsync().WaitAsync(cancellation);
     string html = "";
     await page.RouteAsync("**/*", route => route.FulfillAsync(new() {
       Status = 200, ContentType = "text/html", Body = html

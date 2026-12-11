@@ -2,6 +2,7 @@ import type { RefObject } from "preact";
 import { useCallback, useLayoutEffect, useRef } from "preact/hooks";
 import { springEasing } from "../../controls/SpringEasing.ts";
 import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
+import { readVisibleTab } from "./TabVisibility.ts";
 
 interface TabPosition {
   element: HTMLElement;
@@ -42,15 +43,6 @@ function tabCenter(tab: HTMLElement) {
   return bounds.left + bounds.width / 2;
 }
 
-function visibleBounds(strip: HTMLElement | null, tab: HTMLElement | undefined) {
-  if (!strip || !tab?.isConnected) return null;
-  const bounds = tab.getBoundingClientRect();
-  const viewport = strip.getBoundingClientRect();
-  return bounds.width && bounds.left >= viewport.left && bounds.right <= viewport.right
-    ? bounds
-    : null;
-}
-
 export function useTabMotion({
   strip,
   slot,
@@ -73,7 +65,7 @@ export function useTabMotion({
     enabled: boolean;
   } | null>(null);
   const animations = useRef(new Map<HTMLElement, Animation>());
-  const previews = useRef(new Map<string, HTMLElement>());
+  const previews = useRef(new Map<string, { tab: HTMLElement; root: HTMLElement }>());
   const landing = useRef<Animation | null>(null);
   const pendingReorder = useRef<{
     id: string;
@@ -108,10 +100,9 @@ export function useTabMotion({
   // Read from the committed DOM before Preact moves tabs between containers.
   const attaching = moving && attached && committed.attached !== attached;
   const swapping = !!attaching && committed.attached !== null;
-  const dockFrom =
-    attaching && !swapping
-      ? visibleBounds(strip.current, committed.positions.get(attached)?.element)?.left
-      : undefined;
+  const docking =
+    attaching && !swapping ? readVisibleTab(committed.positions.get(attached)?.element) : null;
+  const dockFrom = docking && !docking.clip ? docking.bounds.left : undefined;
   const launchFrom =
     attaching && !swapping && previousWorking.has(attached)
       ? launcher?.current?.getBoundingClientRect()
@@ -122,13 +113,19 @@ export function useTabMotion({
   const removed = remaining
     ? [...committed!.positions].filter(([id]) => !remaining.has(id) && id !== attached)
     : [];
-  const departures = removed.map(([id, { element }]) => ({
-    id,
-    element,
-    bounds: visibleBounds(strip.current, element),
-  }));
-  if (detached && oldAttached && !swapping && !stripIds.includes(detached))
-    departures.push({ id: detached, element: oldAttached, bounds: returnFrom ?? null });
+  const departures = removed.map(([id, { element }]) => {
+    const visible = readVisibleTab(element);
+    return { id, element, visible: visible?.clip && !closingIds?.has(id) ? null : visible };
+  });
+  if (detached && oldAttached && returnFrom && !swapping && !stripIds.includes(detached)) {
+    departures.push({
+      id: detached,
+      element: oldAttached,
+      visible: closingIds?.has(detached)
+        ? readVisibleTab(oldAttached)
+        : { bounds: returnFrom, clip: null },
+    });
+  }
   const isOrdinary = (id: string) => !workingIds.has(id) && !closingIds?.has(id);
   const wasOverflowing = !!strip.current && strip.current.scrollWidth > strip.current.clientWidth;
   const oldLefts = new Map<string, number>();
@@ -147,7 +144,7 @@ export function useTabMotion({
     pendingReorder.current = null;
     for (const animation of animations.current.values()) animation.cancel();
     animations.current.clear();
-    for (const preview of previews.current.values()) preview.remove();
+    for (const { root } of previews.current.values()) root.remove();
     previews.current.clear();
     slot.current?.classList.remove("is-docking");
   }, [slot]);
@@ -190,12 +187,15 @@ export function useTabMotion({
     const overflowing = element.scrollWidth > element.clientWidth;
     previous.current = { layout, working, attached, activeId, positions, enabled };
     if (before?.attached !== attached) destination.classList.remove("is-docking");
-    for (const [id, preview] of previews.current) {
-      if (id === attached || positions.has(id)) {
-        animations.current.get(preview)?.cancel();
-        previews.current.delete(id);
-        preview.remove();
-      }
+    function removePreview(id: string) {
+      const preview = previews.current.get(id);
+      if (!preview) return;
+      previews.current.delete(id);
+      animations.current.get(preview.tab)?.cancel();
+      preview.root.remove();
+    }
+    for (const id of previews.current.keys()) {
+      if (id === attached || positions.has(id)) removePreview(id);
     }
     if (!dragging && pendingReorder.current === reorder) pendingReorder.current = null;
     if (!moving || !before?.enabled) return;
@@ -237,9 +237,7 @@ export function useTabMotion({
       });
     const arranged = !!local || !!moved || !!regrouped.size;
     const added = positions.size - newOrder.length;
-    const gapDelay = departures.some(({ id, bounds }) => bounds?.width && closingIds?.has(id))
-      ? 45
-      : 0;
+    const gapDelay = departures.some(({ id, visible }) => visible && closingIds?.has(id)) ? 45 : 0;
 
     function land(tab: HTMLElement) {
       if (animations.current.has(tab)) return; // Travel already supplies the accent.
@@ -387,10 +385,11 @@ export function useTabMotion({
     const target = launcher?.current?.getBoundingClientRect();
     // A remote bulk removal should not replay an entire row of exits.
     const bulk = departures.filter(({ id }) => isOrdinary(id)).length > 1;
-    for (const { id, element: source, bounds } of departures) {
-      if (!bounds?.width || (bulk && isOrdinary(id))) continue;
-      const previousPreview = previews.current.get(id);
-      if (previousPreview) animations.current.get(previousPreview)?.cancel();
+    for (const { id, element: source, visible } of departures) {
+      if (!visible?.bounds.width || (bulk && isOrdinary(id))) continue;
+      const { bounds, clip } = visible;
+      const optimistic = closingIds?.has(id);
+      removePreview(id);
       const preview = source.cloneNode(true) as HTMLElement;
       preview.classList.add("chat-tab-departure");
       preview.setAttribute("aria-hidden", "true");
@@ -403,10 +402,19 @@ export function useTabMotion({
         width: `${bounds.width}px`,
         height: `${bounds.height}px`,
       });
+      let root = preview;
+      if (clip) {
+        // Crop at the original strip edge without scaling the crop with the departing tab.
+        root = document.createElement("div");
+        root.className = "chat-tab-departure-clip";
+        root.style.clipPath = `inset(0 ${origin.right - clip.right}px 0 ${clip.left - origin.left}px)`;
+        root.append(preview);
+      }
+      // In a scrolling strip the next tab can snap into place and cover the exit.
+      if (optimistic && (wasOverflowing || clip)) root.classList.add("chat-tab-departure-front");
       // Keep the copy out of the tablist: it must not take part in focus restoration.
-      bar.prepend(preview);
-      previews.current.set(id, preview);
-      const optimistic = closingIds?.has(id);
+      bar.prepend(root);
+      previews.current.set(id, { tab: preview, root });
       const flight =
         workingIds.has(id) && target?.width
           ? target.left + target.width / 2 - (bounds.left + bounds.width / 2)
@@ -431,8 +439,8 @@ export function useTabMotion({
             ? tabExit
             : { duration: 120, easing: "ease-out" };
       animate(preview, frames, { ...timing, fill: "forwards" }, () => {
-        if (previews.current.get(id) === preview) previews.current.delete(id);
-        preview.remove();
+        if (previews.current.get(id)?.tab === preview) previews.current.delete(id);
+        root.remove();
       });
     }
   });

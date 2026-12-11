@@ -62,10 +62,19 @@
   color: var(--text-secondary);
 }
 
-/* The real strip paints over this inert copy as its tabs close the gap. */
-.chat-tab-departure {
+/* Normally the moving strip tabs paint over the inert departure copy. */
+.chat-tab-departure,
+.chat-tab-departure-clip {
   position: absolute;
   pointer-events: none;
+}
+
+.chat-tab-departure-clip {
+  inset: 0;
+}
+
+.chat-tab-departure-front {
+  z-index: 1;
 }
 
 .chat-tab:hover {

@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { springEasing } from "../../controls/SpringEasing.ts";
 import { prefersReducedMotion } from "../../preferences/MotionPreference.ts";
 import type { CloseTally } from "../../sessions/SessionClient.ts";
+import { readVisibleTab } from "./TabVisibility.ts";
 import "./tab-close-tally.css";
 
 type CloseOrigin = { x: number; y: number; anchorLeft: number; anchorTop: number };
@@ -31,15 +32,14 @@ export function useTabCloseTally(anchor: RefObject<HTMLButtonElement | null>) {
   }
 
   function captureOrigin(control: Element | null): CloseOrigin | null {
-    const tab = control?.closest(".chat-tab");
-    const clip = tab?.closest(".chat-tabs, .working-tab-slot")?.getBoundingClientRect();
+    if (prefersReducedMotion()) return null;
+    const tab = readVisibleTab(control?.closest(".chat-tab"));
     const button = anchor.current?.getBoundingClientRect();
-    if (!tab || !clip || !button || prefersReducedMotion()) return null;
-    const bounds = tab.getBoundingClientRect();
-    if (!bounds.width || bounds.left < clip.left || bounds.right > clip.right) return null;
+    if (!tab || !button) return null;
+    const { left, right } = tab.clip ?? tab.bounds;
     return {
-      x: bounds.left + bounds.width / 2,
-      y: bounds.top + bounds.height / 2,
+      x: (left + right) / 2,
+      y: tab.bounds.top + tab.bounds.height / 2,
       anchorLeft: button.left,
       anchorTop: button.top,
     };
@@ -59,11 +59,10 @@ export function useTabCloseTally(anchor: RefObject<HTMLButtonElement | null>) {
     current.current?.();
     const reduced = prefersReducedMotion();
     const elapsed = performance.now() - started;
-    // A slow reply or a moved header no longer has a trustworthy launch point.
+    // Keep the gesture's launch point across slow receipts, unless the header moved.
     const fly =
       !reduced &&
       origin &&
-      elapsed < 450 &&
       Math.abs(anchorBounds.left - origin.anchorLeft) < 2 &&
       Math.abs(anchorBounds.top - origin.anchorTop) < 2;
     const delay = fly ? Math.max(0, 110 - elapsed) : 0;

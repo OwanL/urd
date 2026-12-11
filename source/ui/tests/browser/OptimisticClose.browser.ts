@@ -160,6 +160,88 @@ void test("closing a chat hides its tab and moves focus before the server respon
   assert.equal(await tally.evaluate((node) => node.getAnimations({ subtree: true }).length), 0);
 });
 
+void test("a partially scrolled tab still squashes and launches the close dot", async (t) => {
+  const { browser, url } = await launchFixture(t);
+  const page = await browser.newPage();
+  await page.goto(url);
+  const first = page.getByRole("tab", { name: "First chat" });
+  await first.evaluate((button) => {
+    const strip = button.closest<HTMLElement>(".chat-tabs")!;
+    strip.style.width = `${button.closest(".chat-tab")!.getBoundingClientRect().width + 10}px`;
+  });
+  await first.click();
+  const close = page.getByRole("button", { name: "Close First chat" });
+  const { left, right, tabLeft, tabRight } = await close.evaluate((button) => {
+    const strip = button.closest(".chat-tabs")!;
+    const tab = button.closest(".chat-tab")!;
+    strip.scrollLeft = 40;
+    const { left, right } = strip.getBoundingClientRect();
+    const { left: tabLeft, right: tabRight } = tab.getBoundingClientRect();
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      const animation = animate.call(this, frames, options);
+      if (this.matches(".chat-tab-departure, .tally-dot")) animation.pause();
+      return animation;
+    };
+    // Clicking through Playwright can scroll the tab before dispatching the click.
+    (button as HTMLButtonElement).click();
+    return { left, right, tabLeft, tabRight };
+  });
+  assert.ok(tabLeft < left && tabRight > left && tabRight <= right, "the left edge is clipped");
+  await first.waitFor({ state: "detached" });
+  await page.waitForFunction(() => window.optimisticClose.closePending === 1);
+  const departure = page.locator(".chat-tab-departure");
+  assert.equal(await departure.count(), 1, "the visible part squashes instead of vanishing");
+  const hitTests = await departure.evaluate(
+    (element, { left, tabRight }) => {
+      const tab = element as HTMLElement;
+      const { top, height } = tab.getBoundingClientRect();
+      const y = top + height / 2;
+      // Temporarily opt into hit-testing to inspect the inert preview's paint order and crop.
+      tab.inert = false;
+      tab.style.pointerEvents = "auto";
+      const visible = tab.contains(document.elementFromPoint((left + tabRight) / 2, y));
+      const clipped = !tab.contains(document.elementFromPoint(left - 1, y));
+      tab.style.removeProperty("pointer-events");
+      tab.inert = true;
+      return { visible, clipped };
+    },
+    { left, tabRight },
+  );
+  assert.deepEqual(
+    hitTests,
+    { visible: true, clipped: true },
+    "the squash paints above the next tab without leaking past the strip edge",
+  );
+  assert.equal(await page.locator(".tally-dot").count(), 0, "no dot before confirmation");
+  await page.evaluate(() => window.optimisticClose.settleClose(204, 6));
+  const dot = page.locator(".tally-dot");
+  await dot.waitFor();
+  assert.ok(
+    Math.abs(
+      (await dot.evaluate((el) => parseFloat(getComputedStyle(el).left))) - (left + tabRight) / 2,
+    ) < 1,
+    "the dot starts in the center of the visible part of the tab",
+  );
+});
+
+void test("a slow close receipt still launches the dot, but only on confirmation", async (t) => {
+  const { browser, url } = await launchFixture(t);
+  const page = await browser.newPage();
+  await page.clock.install();
+  await page.goto(url);
+  const first = page.getByRole("tab", { name: "First chat" });
+  await first.click();
+  await first.press("Delete");
+  await page.waitForFunction(() => window.optimisticClose.closePending === 1);
+  await page.clock.fastForward(600);
+  const tally = page.locator(".tab-close-tally");
+  assert.equal(await tally.count(), 0);
+  await page.evaluate(() => window.optimisticClose.settleClose(204, 6));
+  await tally.waitFor();
+  assert.equal(await tally.locator(".tally-dot").count(), 1);
+});
+
 void test("an out-of-order close receipt does not roll the tally back", async (t) => {
   const { browser, url } = await launchFixture(t);
   const page = await browser.newPage();

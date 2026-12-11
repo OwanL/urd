@@ -1,11 +1,33 @@
 # Sessions
 
+## Session core
+
+**Decided design, not yet implemented.** Four session types derive directly from `SessionBase`:
+
+```text
+SessionBase
+├── PrimarySession
+├── SubagentSession
+├── TitleSession
+└── PruningSession<T>
+```
+
+Prepass describes when a session runs, not a separate inheritance layer. Use named factories
+`PruningSession.ForTools`, `PruningSession.ForSkills` and `PruningSession.ForInstructions` to
+configure the same generic selection algorithm. `StartingContextBuilder` discovers resources
+and excludes protected items. It passes typed candidates to the pruning session, which selects
+what to retain. Preserve the [category-specific pruning rules](context.md#pruning).
+
+This decision concerns shared behaviour, not independent lifetimes. It does not grant title or
+pruning work separate registration, persistence or resume semantics. How the base and its
+collaborators divide the work is still open.
+
 ## Ownership and retention
 
 `PrimarySession` is an ongoing user chat; `SubagentSession` is one bounded invocation with its own
 model context. They share admission, history and [execution](execution.md) mechanics through
-`SessionBase`, not separate engines. Title, pruning and compaction are owned operations, not new
-session kinds. Independent agent-created chats, durable assignments, and creator-cleanup rules are
+`SessionBase`, not separate engines. In the current implementation, title generation, pruning
+and compaction are owned operations, not separate session classes. Independent agent-created chats, durable assignments, and creator-cleanup rules are
 not selected.
 
 - **Durable facts:** stable IDs, settings, ordered history and revisions, input decisions and

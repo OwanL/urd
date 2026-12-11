@@ -57,13 +57,11 @@ flowchart TD
 
 **Logging gap.** `DispatchPromptsAsync` passes the raw exception to `Trace.TraceError` rather than a structured diagnostic. Audit the configured listeners before drawing conclusions about what reaches disk. A failure here is different from a rejected enqueue or a later provider failure.
 
-### Session design direction for owner review
+### Session core — decided
 
-Start with the session model before deciding the request classes below. The owner's preferred shape is a common `SessionBase` with `PrimarySession`, `SubagentSession` and `PrepassSession` as peers. Title generation and instruction, skill and tool selection are prepass purposes. No choice yet about how to represent those variations.
+The [session core decision](../architecture/sessions.md#session-core) supersedes the intermediate `PrepassSession` proposal. Composition is next: identify the common conversation behaviour without giving every session an input queue, independent resume or background work.
 
-This would change today's [session model](../architecture/sessions.md#ownership-and-retention), not just rename it. Today `ConversationRunner` shares stream and tool handling with primary and subagent execution but the parent owns its lifetime. Explore a narrower base for the common conversation loop and automatic safeguards. Check whether each kind can use that base without inheriting irrelevant operations or disabling them with flags. Sharing behaviour need not give prepasses independent registration, resume or background work. Determine what each kind owns before changing lifetime or persistence.
-
-**Pruning (proposal).** [StartingResourcePruner](../../source/backend/harness/context/pruning/StartingResourcePruner.cs) already runs one generic selection loop with `PruningCategory<T>` describing tools, skills or instructions. Explore a single `PruningSession<T>` directly under `SessionBase`, with named factories such as `PruningSession.ForTools(toolCandidates)`. Keep discovery and protected-item filtering in [StartingContextBuilder](../../source/backend/harness/context/runtime/StartingContextBuilder.cs); pass typed candidates rather than rediscovering them in a `GetPrunables()` override. Preserve parallel selection, instruction-only overflow retries and the different fallbacks: keep all tools, but only protected skills and instructions, on selection failure.
+Evidence: `ConversationRunner` already shares stream and tool handling with primary and subagent execution. [StartingResourcePruner](../../source/backend/harness/context/pruning/StartingResourcePruner.cs) runs one generic algorithm with `PruningCategory<T>` describing the variations. [StartingContextBuilder](../../source/backend/harness/context/runtime/StartingContextBuilder.cs) filters candidates before starting independent pruning operations in parallel. Preserve parallelism, instruction-only overflow retries and distinct fallback rules.
 
 ### First design questions, not confirmed bugs
 

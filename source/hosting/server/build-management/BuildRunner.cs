@@ -42,10 +42,8 @@ internal sealed class BuildRunner(string buildsRoot, string sourceRoot) : IAsync
       }
 
       Directory.CreateDirectory(buildsRoot);
-      FileStream lease;
-      try {
-        lease = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-      } catch (IOException) {
+      FileStream? lease = TryAcquireLease();
+      if (lease is null) {
         snapshot = SnapshotLocked();
         return false;
       }
@@ -54,6 +52,14 @@ internal sealed class BuildRunner(string buildsRoot, string sourceRoot) : IAsync
       snapshot = job = new("running", DateTimeOffset.UtcNow, null, null, null, null, "");
       work = Task.Run(() => RunAsync(lease, output), CancellationToken.None);
       return true;
+    }
+  }
+
+  internal FileStream? TryAcquireLease() {
+    try {
+      return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    } catch (IOException) {
+      return null;
     }
   }
 

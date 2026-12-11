@@ -15,6 +15,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
   private readonly string? buildId;
   private readonly string? attemptId;
   private readonly string? supervisorBuildId;
+  private readonly string? statePath;
   private readonly BuildHostStateStore? stateStore;
   private readonly BuildRunner? runner;
   private BuildTrialState? pending;
@@ -37,6 +38,7 @@ internal sealed class BuildManagement : IAsyncDisposable {
     this.buildId = buildId;
     this.attemptId = attemptId;
     this.supervisorBuildId = supervisorBuildId;
+    this.statePath = statePath;
     if (!string.IsNullOrEmpty(statePath) && !string.IsNullOrEmpty(buildsRoot) && !string.IsNullOrEmpty(buildId))
       stateStore = new BuildHostStateStore(statePath);
     if (stateStore is not null)
@@ -45,16 +47,20 @@ internal sealed class BuildManagement : IAsyncDisposable {
 
   internal async Task<BuildsStatus> StatusAsync() {
     int sessions = await activeSessions();
-    lock (gate) {
-      BuildHostState state = stateStore?.Read() ?? new BuildHostState();
-      // The running child is the current build for clients, even before it is kept.
-      string? current = stateStore is null ? null : buildId;
-      string? previous = state.ActiveTrial?.PreviousBuildId ?? state.PreviousBuildId;
-      return new BuildsStatus(stateStore is not null, current, DatabaseSchema.CurrentVersion,
-          stateStore is null ? null : buildsRoot, stateStore is null ? null : sourceRoot, sessions,
-          BuildTrial.FromState(state.ActiveTrial), state.LastOutcome, runner?.Snapshot() ?? BuildJobSnapshot.Idle,
-          stateStore is null ? [] : BuildCatalog.ListBuilds(buildsRoot!, current, previous, supervisorBuildId));
-    }
+    lock (gate)
+      return StatusLocked(sessions, stateStore?.Read() ?? new BuildHostState());
+  }
+
+  private BuildsStatus StatusLocked(int sessions, BuildHostState state) {
+    bool supervised = stateStore is not null;
+    // The running child is the current build for clients, even before it is kept.
+    string? current = supervised ? buildId : null;
+    string? previous = state.ActiveTrial?.PreviousBuildId ?? state.PreviousBuildId;
+    BuildEntry[] entries = !supervised ? [] : BuildCatalog.ListBuilds(buildsRoot!, current, previous, supervisorBuildId)
+        .Select(entry => entry with { CanDelete = CanDeleteBuild(entry.BuildId, state) }).ToArray();
+    return new BuildsStatus(supervised, current, DatabaseSchema.CurrentVersion,
+        supervised ? buildsRoot : null, supervised ? sourceRoot : null, sessions,
+        BuildTrial.FromState(state.ActiveTrial), state.LastOutcome, runner?.Snapshot() ?? BuildJobSnapshot.Idle, entries);
   }
 
   internal IResult StartBuild() {
@@ -96,6 +102,48 @@ internal sealed class BuildManagement : IAsyncDisposable {
       requestShutdown();
       return Results.Json(new { status = "switching", targetBuildId = target, attemptId = id }, statusCode: 202);
     }
+  }
+
+  internal async Task<IResult> DeleteAsync(string target) {
+    if (stateStore is null || runner is null)
+      return Error(400, "This server is not supervised.");
+    int sessions = await activeSessions();
+    lock (gate) {
+      BuildHostState state = stateStore.Read();
+      if (stopping || state.ActiveTrial is not null || state.CurrentBuildId != buildId)
+        return Error(409, "A build switch is in progress.");
+      try {
+        // Share the build-job lock even when another profile starts the build.
+        using FileStream? lease = runner.TryAcquireLease();
+        if (lease is null)
+          return Error(409, "The builds folder is busy.");
+        if (BuildCatalog.ResolveBuildDirectory(buildsRoot!, target) is not { } directory ||
+            !Directory.EnumerateDirectories(buildsRoot!).Select(Path.GetFileName).Contains(target, StringComparer.Ordinal))
+          return Error(404, "The selected build was not found.");
+        if (!CanDeleteBuild(target, state))
+          return Error(409, "The selected build is in use and cannot be deleted.");
+        Directory.Delete(directory, recursive: true);
+      } catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) {
+        return Error(500, "Could not delete the selected build.");
+      }
+      return Results.Ok(StatusLocked(sessions, state));
+    }
+  }
+
+  private bool CanDeleteBuild(string id, BuildHostState state) {
+    if (string.Equals(id, buildId, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(id, state.CurrentBuildId, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(id, supervisorBuildId, StringComparison.OrdinalIgnoreCase))
+      return false;
+    string directory = Path.Combine(buildsRoot!, id);
+    return !ContainsPath(directory, dataRoot) && !ContainsPath(directory, sourceRoot) && !ContainsPath(directory, statePath);
+  }
+
+  private static bool ContainsPath(string directory, string? path) {
+    if (string.IsNullOrEmpty(path))
+      return false;
+    string relative = Path.GetRelativePath(directory, path);
+    return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
   }
 
   internal async Task<IResult> ConfirmAsync() {

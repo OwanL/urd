@@ -1,4 +1,5 @@
-import { useId } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { IconButton } from "../controls/IconButton.tsx";
 import { WarningRow } from "../controls/WarningRow.tsx";
 import { BuildSwitchButton, buildSchemaWarning } from "./BuildBanner.tsx";
 import type { BuildEntry, BuildJob, BuildsStatus } from "./BuildsClient.ts";
@@ -138,12 +139,15 @@ function SourceBuild({ builds, status, headingId }: BuildSectionProps) {
 }
 
 function AvailableBuilds({ builds, status, headingId }: BuildSectionProps) {
+  const heading = useRef<HTMLHeadingElement>(null);
   const sorted = status.builds.toSorted((a, b) => buildTime(b) - buildTime(a));
   const latest = sorted.find((build) => build.isLatest && !isCurrent(build, status));
   return (
     <section class="build-settings-group" aria-labelledby={headingId}>
       <header class="build-heading">
-        <h3 id={headingId}>Available builds</h3>
+        <h3 id={headingId} ref={heading} tabIndex={-1}>
+          Available builds
+        </h3>
         <div class="build-actions">
           <BuildRefresh builds={builds} />
           {latest && status.supervised && (
@@ -161,31 +165,126 @@ function AvailableBuilds({ builds, status, headingId }: BuildSectionProps) {
         <p class="build-meta">No builds found.</p>
       ) : (
         <ul class="build-list">
-          {sorted.map((build) => {
-            const current = isCurrent(build, status);
-            const schemaWarning = buildSchemaWarning(build, status.currentSchemaVersion);
-            return (
-              <li key={build.buildId}>
-                <div class="build-heading">
-                  <strong>{build.buildId}</strong>
-                  <div class="build-badges">
-                    {current && <span class="build-badge">Current</span>}
-                    {build.isPrevious && <span class="build-badge">Previous</span>}
-                    {build.isLatest && <span class="build-badge">Latest</span>}
-                    {build.isHost && <span class="build-badge">Host</span>}
-                  </div>
-                </div>
-                <BuildMetadata build={build} schemaVersion={build.schemaVersion} />
-                {schemaWarning && <p class="build-warning">{schemaWarning}</p>}
-                {status.supervised && !current && (
-                  <BuildSwitch build={build} builds={builds} status={status} />
-                )}
-              </li>
-            );
-          })}
+          {sorted.map((build) => (
+            <BuildListItem
+              key={build.buildId}
+              build={build}
+              builds={builds}
+              status={status}
+              focusHeading={() => heading.current?.focus({ preventScroll: true })}
+            />
+          ))}
         </ul>
       )}
     </section>
+  );
+}
+
+function BuildListItem({
+  build,
+  builds,
+  status,
+  focusHeading,
+}: {
+  build: BuildEntry;
+  builds: BuildsState;
+  status: BuildsStatus;
+  focusHeading: () => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const current = isCurrent(build, status);
+  const canDelete = build.canDelete && !current && !build.isHost;
+  const disabled =
+    builds.busyAction !== null ||
+    builds.reconnecting !== null ||
+    status.trial !== null ||
+    status.buildJob.state === "running";
+  const schemaWarning = buildSchemaWarning(build, status.currentSchemaVersion);
+  useLayoutEffect(() => {
+    if (confirming) cancelButton.current?.focus();
+  }, [confirming]);
+
+  const cancel = () => {
+    setConfirming(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  const remove = async () => {
+    if (disabled || deleting) return;
+    setDeleting(true);
+    // On success the list will remove this row. Keep keyboard focus near it.
+    const focused = document.activeElement;
+    if (focused && row.current?.contains(focused)) {
+      const adjacent =
+        row.current.nextElementSibling?.querySelector<HTMLButtonElement>(".build-delete") ??
+        row.current.previousElementSibling?.querySelector<HTMLButtonElement>(".build-delete");
+      if (adjacent) adjacent.focus({ preventScroll: true });
+      else focusHeading();
+    }
+    await builds.deleteBuild(build.buildId);
+    setConfirming(false);
+    setDeleting(false);
+  };
+  return (
+    <li ref={row}>
+      <div class="build-heading">
+        <strong>{build.buildId}</strong>
+        <div class="build-badges">
+          {current && <span class="build-badge">Current</span>}
+          {build.isPrevious && <span class="build-badge">Previous</span>}
+          {build.isLatest && <span class="build-badge">Latest</span>}
+          {build.isHost && <span class="build-badge">Host</span>}
+          {canDelete && (
+            <IconButton
+              class="build-delete"
+              icon="close"
+              label={`Delete build ${build.buildId}`}
+              buttonRef={trigger}
+              aria-disabled={disabled}
+              aria-expanded={confirming}
+              aria-controls={confirming ? id : undefined}
+              onClick={() => {
+                if (disabled) return;
+                if (confirming) cancel();
+                else setConfirming(true);
+              }}
+            />
+          )}
+        </div>
+      </div>
+      <BuildMetadata build={build} schemaVersion={build.schemaVersion} />
+      {schemaWarning && <p class="build-warning">{schemaWarning}</p>}
+      {status.supervised && !current && (
+        <BuildSwitch build={build} builds={builds} status={status} />
+      )}
+      {canDelete && confirming && (
+        <div class="build-confirmation" id={id} role="group" aria-label="Confirm build deletion">
+          <p>
+            Permanently delete build {build.buildId}? It will be removed for all profiles using this
+            builds folder.
+          </p>
+          <div class="build-actions">
+            <button type="button" aria-disabled={disabled} onClick={() => void remove()}>
+              {deleting ? <span role="status">Deleting…</span> : "Delete build"}
+            </button>
+            <button
+              ref={cancelButton}
+              type="button"
+              aria-disabled={deleting}
+              onClick={() => {
+                if (!deleting) cancel();
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
   );
 }
 

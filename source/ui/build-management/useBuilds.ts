@@ -3,7 +3,7 @@ import { requestErrorDescription } from "../http/ErrorMessages.ts";
 import { RequestError } from "../http/RequestError.ts";
 import type { BuildsClient, BuildsStatus } from "./BuildsClient.ts";
 
-export type BuildAction = "building" | "switching" | "confirming" | "rolling-back";
+export type BuildAction = "building" | "deleting" | "switching" | "confirming" | "rolling-back";
 
 type RestartAction = Extract<BuildAction, "switching" | "rolling-back">;
 
@@ -26,6 +26,7 @@ export interface BuildsState extends BuildsSnapshot {
   refresh(): Promise<void>;
   startBuild(): Promise<void>;
   switchBuild(id: string): Promise<void>;
+  deleteBuild(id: string): Promise<void>;
   confirmTrial(): Promise<void>;
   rollbackTrial(): Promise<void>;
   dismissReadyBuild(id: string): void;
@@ -33,7 +34,7 @@ export interface BuildsState extends BuildsSnapshot {
 
 type BuildsTransport = Pick<
   BuildsClient,
-  "getStatus" | "startBuild" | "switchBuild" | "confirmTrial" | "rollbackTrial"
+  "getStatus" | "startBuild" | "deleteBuild" | "switchBuild" | "confirmTrial" | "rollbackTrial"
 >;
 
 const buildPollDelay = 1_500;
@@ -53,6 +54,7 @@ export function useBuilds(client: BuildsTransport, reload = reloadPage): BuildsS
     refresh: tracker.refresh,
     startBuild: tracker.startBuild,
     switchBuild: tracker.switchBuild,
+    deleteBuild: tracker.deleteBuild,
     confirmTrial: tracker.confirmTrial,
     rollbackTrial: tracker.rollbackTrial,
     dismissReadyBuild: tracker.dismissReadyBuild,
@@ -122,6 +124,14 @@ class BuildsTracker {
         const status = this.snapshot.status;
         if (status) this.publishStatus({ ...status, buildJob });
       },
+    );
+
+  deleteBuild = (id: string): Promise<void> =>
+    this.command(
+      "deleting",
+      "Could not confirm that the build was deleted.",
+      () => this.client.deleteBuild(id),
+      (status) => this.publishStatus(status),
     );
 
   switchBuild = (id: string): Promise<void> =>

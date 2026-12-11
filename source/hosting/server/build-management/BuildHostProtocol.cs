@@ -44,7 +44,7 @@ internal sealed record BuildManifest(int Version, string BuildId, string? Rid, D
 
 internal sealed record BuildEntry(string BuildId, DateTimeOffset BuiltAtUtc, string? Rid, int? SchemaVersion,
     string? GitCommit, string? GitBranch, bool? GitDirty, bool IsCurrent, bool IsPrevious, bool IsLatest, bool IsHost,
-    bool SchemaCompatible);
+    bool SchemaCompatible, bool CanDelete = false);
 
 internal sealed record BuildJobSnapshot(string State, DateTimeOffset? StartedAtUtc, DateTimeOffset? CompletedAtUtc,
     string? ProducedBuildId, int? ExitCode, string? Error, string Log) {

@@ -3,10 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Storage;
 using Urd.Server;
@@ -44,15 +41,8 @@ public sealed class BuildRoutesTests {
     using var fixture = new Fixture();
     fixture.Store.Update(_ => new("old", null, fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1))));
     await using var management = fixture.Management();
-    WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
-    builder.WebHost.UseUrls("http://127.0.0.1:0");
-    await using WebApplication app = builder.Build();
-    Uri? origin = null;
-    app.Use(next => new LocalBrowserGate(next, () => origin).InvokeAsync);
-    app.MapBuildRoutes(management);
-    await app.StartAsync();
-    origin = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
-    using var client = new HttpClient { BaseAddress = origin };
+    await using WebApplication app = await StartAsync(management);
+    using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
     using HttpResponseMessage invalid = await RequestAsync(client, HttpMethod.Post, "/api/builds/confirm", JsonBody("{\"extra\":1}"));
     Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
     using HttpResponseMessage confirmed = await RequestAsync(client, HttpMethod.Post, "/api/builds/confirm", JsonBody("{}"));
@@ -193,17 +183,103 @@ public sealed class BuildRoutesTests {
       Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(trial.CookieBackup.BackupPath));
   }
 
+  [Fact]
+  public async Task DeleteRequiresBrowserMarkerAndReturnsUpdatedCatalog() {
+    using var fixture = new Fixture();
+    fixture.Store.Update(_ => new("new", "old"));
+    fixture.AddBuild("new");
+    fixture.AddBuild("old");
+    fixture.AddBuild("host");
+    if (!OperatingSystem.IsWindows())
+      Directory.CreateSymbolicLink(System.IO.Path.Combine(fixture.BuildDirectory("old"), "linked-build"), fixture.BuildDirectory("new"));
+    Directory.SetLastWriteTimeUtc(fixture.BuildDirectory("old"), DateTime.UtcNow.AddHours(1));
+    Directory.SetLastWriteTimeUtc(fixture.BuildDirectory("host"), DateTime.UnixEpoch);
+    await using var management = fixture.Management();
+    await using WebApplication app = await StartAsync(management);
+    using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+    using HttpResponseMessage denied = await RequestAsync(client, HttpMethod.Post, "/api/builds/delete",
+        JsonBody("{\"buildId\":\"old\"}"), marker: false);
+    Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    using HttpResponseMessage invalid = await RequestAsync(client, HttpMethod.Post, "/api/builds/delete", JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    BuildsStatus before = await management.StatusAsync();
+    Assert.Equal("old", Assert.Single(before.Builds, build => build.CanDelete).BuildId);
+    Assert.Equal("old", Assert.Single(before.Builds, build => build.IsLatest).BuildId);
+
+    using HttpResponseMessage deleted = await RequestAsync(client, HttpMethod.Post, "/api/builds/delete", JsonBody("{\"buildId\":\"old\"}"));
+    Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
+    AssertPrivateResponse(deleted);
+    BuildEntry[] entries = (await deleted.Content.ReadFromJsonAsync<BuildsStatus>())!.Builds.ToArray();
+    Assert.Equal(new[] { "new", "host" }, entries.Select(entry => entry.BuildId));
+    Assert.True(entries[0].IsLatest);
+    Assert.False(Directory.Exists(fixture.BuildDirectory("old")));
+  }
+
+  [Fact]
+  public async Task DeleteProtectsCurrentHostAndRejectsNonCatalogPaths() {
+    using var fixture = new Fixture();
+    fixture.Store.Update(_ => new("new"));
+    fixture.AddBuild("new");
+    fixture.AddBuild("host");
+    fixture.AddBuild("candidate");
+    fixture.AddBuild("with-data");
+    string profile = Directory.CreateDirectory(System.IO.Path.Combine(fixture.BuildDirectory("with-data"), "profile")).FullName;
+    Directory.CreateDirectory(fixture.BuildDirectory("unrelated"));
+    if (!OperatingSystem.IsWindows())
+      Directory.CreateSymbolicLink(fixture.BuildDirectory("link"), fixture.BuildDirectory("candidate"));
+    await using var management = fixture.Management(profile);
+
+    Assert.Equal(409, StatusCode(await management.DeleteAsync("new")));
+    Assert.Equal(409, StatusCode(await management.DeleteAsync("host")));
+    Assert.Equal(409, StatusCode(await management.DeleteAsync("with-data")));
+    Assert.Equal(404, StatusCode(await management.DeleteAsync("../candidate")));
+    Assert.Equal(404, StatusCode(await management.DeleteAsync("unrelated")));
+    Assert.Equal(404, StatusCode(await management.DeleteAsync("link")));
+    foreach (string id in new[] { "new", "host", "with-data", "candidate", "unrelated" })
+      Assert.True(Directory.Exists(fixture.BuildDirectory(id)));
+  }
+
+  [Fact]
+  public async Task DeleteDoesNotRaceBuildsOrTrials() {
+    using var fixture = new Fixture();
+    fixture.Store.Update(_ => new("new"));
+    fixture.AddBuild("old");
+    await using var management = fixture.Management();
+    await using var otherRunner = new BuildRunner(fixture.Root, "");
+    using (FileStream? lease = otherRunner.TryAcquireLease()) {
+      Assert.NotNull(lease);
+      Assert.Equal(409, StatusCode(await management.DeleteAsync("old")));
+    }
+    fixture.Store.Update(_ => new("old", null, fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1))));
+    Assert.Equal(409, StatusCode(await management.DeleteAsync("old")));
+    Assert.True(Directory.Exists(fixture.BuildDirectory("old")));
+  }
+
+  private static async Task<WebApplication> StartAsync(BuildManagement management) {
+    WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    WebApplication app = builder.Build();
+    Uri? origin = null;
+    app.Use(next => new LocalBrowserGate(next, () => origin).InvokeAsync);
+    app.MapBuildRoutes(management);
+    await app.StartAsync();
+    origin = new Uri(app.Urls.Single());
+    return app;
+  }
+
   private static int? StatusCode(IResult result) => ((IStatusCodeHttpResult)result).StatusCode;
 
   private sealed class Fixture : IDisposable {
     private readonly string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "urd-build-routes-" + Guid.NewGuid().ToString("N"));
+    internal string Root => root;
+    internal string BuildDirectory(string id) => System.IO.Path.Combine(root, id);
     internal bool ShutdownRequested { get; private set; }
     internal BuildHostStateStore Store { get; }
     internal string DatabasePath => System.IO.Path.Combine(root, "urd.sqlite");
     internal string CookiePath => System.IO.Path.Combine(root, BuildHostRestore.CookieFileName);
 
     internal void AddBuild(string id) {
-      string app = System.IO.Path.Combine(root, id, "app");
+      string app = System.IO.Path.Combine(BuildDirectory(id), "app");
       Directory.CreateDirectory(System.IO.Path.Combine(app, "wwwroot"));
       File.WriteAllText(System.IO.Path.Combine(app, "wwwroot", "index.html"), "");
       string server = System.IO.Path.Combine(app, OperatingSystem.IsWindows() ? "Urd.Server.exe" : "Urd.Server");
@@ -221,7 +297,7 @@ public sealed class BuildRoutesTests {
         DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, deadline, BuildHostProtocol.AwaitingConfirmation,
         System.IO.Path.Combine(root, "backup.sqlite"));
 
-    internal BuildManagement Management() => new(root, () => Task.FromResult(0), () => ShutdownRequested = true,
+    internal BuildManagement Management(string? dataRoot = null) => new(dataRoot ?? root, () => Task.FromResult(0), () => ShutdownRequested = true,
         System.IO.Path.Combine(root, "state.json"), root, null, "new", "attempt", "host");
 
     public void Dispose() => Directory.Delete(root, recursive: true);

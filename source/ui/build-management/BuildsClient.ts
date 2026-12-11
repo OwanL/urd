@@ -13,6 +13,7 @@ export interface BuildEntry {
   readonly isLatest: boolean;
   readonly isHost: boolean;
   readonly schemaCompatible: boolean;
+  readonly canDelete?: boolean;
 }
 
 export interface BuildTrial {
@@ -83,6 +84,10 @@ export class BuildsClient {
 
   startBuild(): Promise<BuildJob> {
     return requestJson(this.url("/build"), "POST", {});
+  }
+
+  deleteBuild(buildId: string): Promise<BuildsStatus> {
+    return requestJson(this.url("/delete"), "POST", { buildId });
   }
 
   switchBuild(buildId: string): Promise<BuildSwitchReceipt> {

@@ -67,6 +67,13 @@ void test(
       ],
       [
         "POST",
+        "/api/builds/delete",
+        JSON.stringify({ buildId: candidate.buildId }),
+        (client: BuildsClient) => client.deleteBuild(candidate.buildId),
+        status,
+      ],
+      [
+        "POST",
         "/api/builds/switch",
         JSON.stringify({ buildId: candidate.buildId }),
         (client: BuildsClient) => client.switchBuild(candidate.buildId),
@@ -129,6 +136,90 @@ void test("BuildsClient preserves rejected command details", { timeout: 5_000 },
 void test("build management UI", { timeout: 10_000 }, async (t) => {
   const { BuildsSettings, BuildBanner, useBuilds } = await loadBuildUi(t);
   installBrowserGlobals(t);
+
+  await t.test("delete requires eligibility and confirmation", async (t) => {
+    const { root, view, click, buttons } = mount(t);
+    const deleteBuild = t.mock.fn(async (_id: string) => {});
+    const entries = [
+      { ...current, canDelete: true },
+      { ...candidate, canDelete: true },
+      build("host", { isHost: true, canDelete: true }),
+      build("old-backend", {}),
+      build("protected", { canDelete: false }),
+    ];
+    const builds = state({ ...ready, builds: entries }, { deleteBuild });
+    await view(h(BuildsSettings, { builds }));
+    const deleteButtons = () =>
+      buttons().filter((b) => b.attributes.get("aria-label")?.startsWith("Delete build "));
+    assert.deepEqual(
+      deleteButtons().map((b) => b.attributes.get("aria-label")),
+      ["Delete build candidate"],
+    );
+    await click(/^delete build candidate$/i);
+    assert.match(root.textContent, /permanently delete build candidate/i);
+    assert.match(root.textContent, /all profiles using this builds folder/i);
+    await click(/^cancel$/i);
+    assert.equal(deleteBuild.mock.callCount(), 0);
+    await click(/^delete build candidate$/i);
+    await click(/^delete build$/i);
+    assert.deepEqual(
+      deleteBuild.mock.calls.map((call) => call.arguments),
+      [["candidate"]],
+    );
+    await view(
+      h(BuildsSettings, { builds: state({ ...ready, builds: entries, buildJob: runningJob }) }),
+    );
+    assert.equal(deleteButtons()[0]?.attributes.get("aria-disabled"), "true");
+  });
+
+  await t.test(
+    "delete command applies returned status and reports failures without retrying",
+    async (t) => {
+      const { view } = mount(t);
+      let resolveDelete!: (value: BuildsStatus) => void;
+      const deleteBuild = t.mock.fn(
+        (_id: string) =>
+          new Promise<BuildsStatus>((resolve) => {
+            resolveDelete = resolve;
+          }),
+      );
+      const client = {
+        getStatus: async () => ready,
+        startBuild: async () => runningJob,
+        deleteBuild,
+        switchBuild: async () => switchReceipt,
+        confirmTrial: async () => status,
+        rollbackTrial: async () => ({
+          status: "rolling-back" as const,
+          targetBuildId: current.buildId,
+        }),
+      };
+      let builds: BuildsState | undefined;
+      function Probe() {
+        builds = useBuilds(client);
+        return null;
+      }
+      await view(h(Probe, {}));
+      await act(() => builds!.refresh());
+      let pending!: Promise<void>;
+      await act(() => {
+        pending = builds!.deleteBuild(candidate.buildId);
+      });
+      assert.equal(builds!.busyAction, "deleting");
+      await act(async () => {
+        resolveDelete(status);
+        await pending;
+      });
+      assert.deepEqual(builds!.status, status);
+      assert.equal(builds!.busyAction, null);
+      deleteBuild.mock.mockImplementationOnce(async () => {
+        throw new Error("Disconnected");
+      });
+      await act(() => builds!.deleteBuild(candidate.buildId));
+      assert.match(builds!.error!, /could not confirm that the build was deleted/i);
+      assert.equal(deleteBuild.mock.callCount(), 2);
+    },
+  );
 
   await t.test("an unsupervised server has no build controls or ready banner", async (t) => {
     const { root, view, buttons } = mount(t);
@@ -299,6 +390,7 @@ void test("build management UI", { timeout: 10_000 }, async (t) => {
       const client = {
         getStatus,
         startBuild: async () => runningJob,
+        deleteBuild: async () => status,
         switchBuild: t.mock.fn(async () => switchReceipt),
         confirmTrial: async () => status,
         rollbackTrial: async () => ({
@@ -356,6 +448,7 @@ void test("build management UI", { timeout: 10_000 }, async (t) => {
       const client = {
         getStatus,
         startBuild: async () => runningJob,
+        deleteBuild: async () => status,
         switchBuild: t.mock.fn(async () => switchReceipt),
         confirmTrial: async () => status,
         rollbackTrial: async () => ({
@@ -398,6 +491,7 @@ function state(status: BuildsStatus, overrides: Partial<BuildsState> = {}): Buil
     dismissedReadyBuildId: null,
     refresh: noCommand,
     startBuild: noCommand,
+    deleteBuild: noCommand,
     switchBuild: noCommand,
     confirmTrial: noCommand,
     rollbackTrial: noCommand,

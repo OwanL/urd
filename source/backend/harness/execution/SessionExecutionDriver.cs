@@ -134,6 +134,7 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
         }
         session.MarkNeedsAttention();
         stopCallbacks = StopAsync();
+        session.Questions.FailUndeliveredNonWaking();
       }
       if (faultedPrimary is { } primary && primary.SessionId != session.Id) {
         try {

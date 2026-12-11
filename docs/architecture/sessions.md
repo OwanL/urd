@@ -228,9 +228,10 @@ blocker; it cannot solicit or relay approval for another agent's protected actio
   reject ambiguity/placeholders. First-message-only
   [title preparation](context.md#first-message-title) publishes the final address.
 - `wake: true` can start an idle or waiting recipient like new input and blocks the caller unless
-  backgrounded. `wake: false` always runs in the background: its answer is opportunistic and may
-  never arrive. The eventual answer is the ask tool's result, using normal background delivery when
-  applicable.
+  backgrounded. `wake: false` always runs in the background and requires a live recipient execution;
+  it does not start or resume the recipient. Either way, the ask stays pending until answered,
+  failed or cancelled. Background execution lets the sender keep working, not finish with the ask
+  outstanding.
 - A background child can wake its parked parent to ask a question. Delivery stays FIFO; an
   already-presented unanswered head cannot trigger another turn on its own. A foreground child
   or descendant cannot ask an ancestor blocked on that delegation, even via a background ask.
@@ -239,8 +240,9 @@ blocker; it cannot solicit or relay approval for another agent's protected actio
 - Each recipient has one current question; queue others in arrival order. `answer_agent(answer)`
   answers that question once and lets the recipient continue. An unanswered presented question fails
   if its run ends. If the run fails before presenting a waking question, report it undelivered
-  rather than starting another run. A primary's unpresented non-waking questions can remain queued;
-  Stop on the primary leaves unpresented questions queued. A finishing child fails everything that
+  rather than starting another run. An unpresented non-waking question fails if the recipient's
+  work ends without a follow-on run. It never appears in the recipient's transcript. Stop on a
+  primary can leave unpresented waking questions queued. A finishing child fails everything that
   remains.
 
 Queues and routing are live only. Persist the presented exchange and normal tool evidence, not a

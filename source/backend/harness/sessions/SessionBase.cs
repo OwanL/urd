@@ -450,6 +450,8 @@ public abstract partial class SessionBase {
         ? Questions.StartPendingQuestionRun() : null;
     // Stop cancels the current execution, not an independently accepted queued compaction.
     TaskCompletionSource? nextStart = inputStart ?? wakeStart ?? manualCompaction.StartQueued();
+    if (nextStart is null)
+      Questions.FailUndeliveredNonWaking();
     if (saved.Outcome != ExecutionOutcome.Completed)
       completionPending = false;
     else if (!execution.IsManualCompaction)

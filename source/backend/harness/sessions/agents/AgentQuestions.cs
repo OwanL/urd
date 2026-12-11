@@ -8,6 +8,7 @@ namespace Urd.Core.Sessions;
 internal sealed class AgentQuestions {
   internal const string RecipientFinished = "The agent has finished.";
   private const string RecipientFailedBeforeDelivery = "Your question was not delivered because the recipient's run failed before it saw it. You can ask again if the recipient is still available.";
+  private const string RecipientEndedBeforeDelivery = "The recipient's run ended without seeing your question.";
 
   private readonly object stateLock = new();
   private readonly Dictionary<Guid, Mailbox> mailboxes = [];
@@ -257,16 +258,22 @@ internal sealed class AgentQuestions {
     Settle(head, new(null, RecipientFinished));
   }
 
-  // An unsuccessful run will not wake itself to deliver these asks. Leave opportunistic
-  // questions queued in FIFO order and release every affected waiter outside the lock.
-  internal void FailUndeliveredWaking(Guid recipientId) {
+  // An unsuccessful run will not wake itself to deliver these asks.
+  internal void FailUndeliveredWaking(Guid recipientId) =>
+      FailUndelivered(recipientId, wake: true, RecipientFailedBeforeDelivery);
+
+  // A non-waking ask cannot outlive the recipient's work and wait for a future run.
+  internal void FailUndeliveredNonWaking(Guid recipientId) =>
+      FailUndelivered(recipientId, wake: false, RecipientEndedBeforeDelivery);
+
+  private void FailUndelivered(Guid recipientId, bool wake, string error) {
     List<Question> failed = [];
     lock (stateLock) {
       if (!mailboxes.TryGetValue(recipientId, out Mailbox? mailbox))
         return;
 
       mailbox.Questions.RemoveAll(question => {
-        if (!question.Wake || question.PresentedRequests is not null)
+        if (question.Wake != wake || question.PresentedRequests is not null)
           return false;
         question.Settled = true;
         failed.Add(question);
@@ -275,7 +282,7 @@ internal sealed class AgentQuestions {
     }
 
     foreach (Question question in failed)
-      Settle(question, new(null, RecipientFailedBeforeDelivery));
+      Settle(question, new(null, error));
   }
 
   // Fails one waiting record with a stated reason; absent or settled records stay untouched.

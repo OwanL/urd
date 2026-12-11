@@ -195,6 +195,8 @@ public sealed class AgentRecipientsTests {
 
   [Fact]
   public async Task ParentAliasResolvesTheCallerParent() {
+    var entered = Signal();
+    var release = Signal();
     var client = new ScriptedChatClient(Route);
     await using var fixture = await AgentFixture.OpenAsync(client);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync().WaitAsync(TestTimeout);
@@ -203,8 +205,8 @@ public sealed class AgentRecipientsTests {
         new UserMessageSubmission(Guid.NewGuid(), revision, PrimaryTask, TestLlmSelection.Default));
     Guid executionId = Assert.IsType<Guid>(receipt.ExecutionId);
     try {
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await parent.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
+      await entered.Task.WaitAsync(TestTimeout);
+      await fixture.WaitForFinalTitleAsync(parent.Id).WaitAsync(TestTimeout);
       SessionRecord child = fixture.Store.Sessions.CreateSubagent(Guid.NewGuid(), parent.Id, "spawn");
 
       IAgentQuestions questions = fixture.Manager;
@@ -219,7 +221,11 @@ public sealed class AgentRecipientsTests {
       await cancellation.CancelAsync().WaitAsync(TestTimeout);
       await Assert.ThrowsAsync<TaskCanceledException>(() => ask);
       Assert.Empty(fixture.Manager.Questions.Queued(parent.Id));
+      release.TrySetResult();
+      Assert.Equal(ExecutionOutcome.Completed,
+          (await parent.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout)).Outcome);
     } finally {
+      release.TrySetResult();
       await parent.StopAcceptingUserMessagesAsync();
       await parent.StopExecutionAsync().WaitAsync(TestTimeout);
     }
@@ -229,7 +235,7 @@ public sealed class AgentRecipientsTests {
         case "title":
           return TextUpdates(["titled parent"], token);
         case "conversation":
-          return TextUpdates(["done"], token);
+          return Paused(entered, release, token);
         case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
           return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
         default:

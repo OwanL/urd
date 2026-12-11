@@ -30,10 +30,13 @@ public sealed class AgentWaitCycleTests {
     var alphaEntered = Signal();
     var releaseAlpha = Signal();
     var alphaParked = Signal();
+    var betaEntered = Signal();
+    var releaseBeta = Signal();
     bool foreground = scenario == "foreground";
     bool parkFirst = scenario == "ask closes cycle";
     bool wakeBeforeAsk = scenario == "woken background";
     const string steer = "resume alpha";
+    const string betaHoldingTask = "hold beta before its reciprocal ask";
     await using var fixture = new WaitFixture(Route);
     PrimarySession alpha = await fixture.BootAsync(Alpha);
     PrimarySession beta = await fixture.BootAsync(Beta);
@@ -42,8 +45,13 @@ public sealed class AgentWaitCycleTests {
       if (change.Status == "waiting")
         alphaParked.TrySetResult();
     }, watched: true);
-    Guid alphaRun = await StartAsync(alpha, AlphaTask);
     try {
+      Guid? betaHoldingRun = null;
+      if (!foreground) {
+        betaHoldingRun = await StartAsync(beta, betaHoldingTask);
+        await betaEntered.Task.WaitAsync(TestTimeout);
+      }
+      Guid alphaRun = await StartAsync(alpha, AlphaTask);
       if (!foreground)
         await WaitUntilAsync(() => fixture.Manager.Questions.Queued(beta.Id).Any(q => q.CallId == "alpha-ask"));
       if (parkFirst || wakeBeforeAsk)
@@ -55,6 +63,10 @@ public sealed class AgentWaitCycleTests {
       Guid betaRun = foreground
           ? await WaitForRunAsync(beta, betaBootRun) // Woken by Alpha's foreground ask.
           : await StartAsync(beta, BetaTask);
+      if (betaHoldingRun is { } holdingRun) {
+        Assert.Equal(holdingRun, betaRun);
+        releaseBeta.TrySetResult();
+      }
       if (!parkFirst && !foreground) {
         // Beta's wait must really exist before Alpha either answers it or attempts to park.
         await WaitUntilAsync(() => fixture.Manager.Questions.Queued(alpha.Id).Any(q => q.CallId == "beta-ask"));
@@ -76,6 +88,7 @@ public sealed class AgentWaitCycleTests {
       Assert.Empty(fixture.Manager.Questions.Queued(beta.Id));
     } finally {
       releaseAlpha.TrySetResult();
+      releaseBeta.TrySetResult();
     }
 
     IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
@@ -95,6 +108,8 @@ public sealed class AgentWaitCycleTests {
           return ToolBatch(token, Ask("beta-ask", Alpha, BetaQuestion));
         if (!HasResult(request, "beta-answer") && HasText(request, AlphaQuestion))
           return ToolBatch(token, Answer("beta-answer"));
+      } else if (HasText(request, betaHoldingTask)) {
+        return Paused(betaEntered, releaseBeta, token);
       }
       return Complete(token);
     }

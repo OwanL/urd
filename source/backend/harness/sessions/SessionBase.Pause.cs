@@ -118,6 +118,8 @@ public abstract partial class SessionBase {
       start = DecideInputAdmission(open => open ? ApplyPendingInterruptResume(execution.Identity) : null);
     if (start is not null)
       pauses = []; // Applying Resume removed the durable pause for the tree.
+    else
+      Questions.FailUndeliveredNonWaking();
     try {
       status.Update(store.Snapshots.ReadPersisted(Id), CurrentExecution);
       if (start is null)

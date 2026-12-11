@@ -22,10 +22,12 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
         return new(null, "The recipient agent is not accepting work.");
 
       SessionExecutionDriver? active = session.CurrentExecution;
-      if (wake && active is { IsStopping: true })
+      if (active is { IsStopping: true })
         return new(null, "The recipient agent is stopping; try again after it stops.");
-      if (wake && session.IsInterrupted)
+      if (session.IsInterrupted)
         return new(null, "The recipient agent is paused.");
+      if (!wake && active is null)
+        return new(null, "The recipient is idle. No question was sent. Retry with wake: true if you need an answer.");
 
       AgentQuestions broker = agentQuestions!;
       var source = new AgentWaitSource(caller.SessionId, caller.ExecutionId, caller.Background || !wake);
@@ -117,6 +119,9 @@ internal sealed class QuestionDelivery(SessionBase session, UrdStore store, Asyn
 
   // Caller holds the session lock. Abort releases question waiters before joining owned work.
   internal void FailPresentedQuestion() => agentQuestions?.FailPresented(session.Id);
+
+  // Caller holds the session lock and no live request will pick up these asks.
+  internal void FailUndeliveredNonWaking() => agentQuestions?.FailUndeliveredNonWaking(session.Id);
 
   // Caller holds the session lock. A settlement that ends without presenting the queue head, such
   // as a manual compaction, must not leave the recipient idle with an authorized waking ask

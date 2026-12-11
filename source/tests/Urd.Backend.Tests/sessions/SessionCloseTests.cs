@@ -137,9 +137,11 @@ public sealed class SessionCloseTests {
 
   [Fact]
   public async Task CanCloseAfterFinalSaveFailsAndOwnedWorkHasDrained() {
+    var entered = Signal();
+    var release = Signal();
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
-    using var client = new ScriptedChatClient(Complete);
+    using var client = new ScriptedChatClient(token => Paused(entered, release, token));
     await using var manager = new SessionManager(store, _ => client);
     PrimarySession session = await manager.CreatePrimaryAsync();
     Guid other = (await manager.CreatePrimaryAsync()).Id;
@@ -153,7 +155,13 @@ public sealed class SessionCloseTests {
     UserMessageReceipt receipt = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "hello", TestLlmSelection.Default));
     Guid executionId = Assert.IsType<Guid>(receipt.ExecutionId);
     try {
+      await entered.Task.WaitAsync(TestTimeout);
+      Task<AgentQuestionResult> question = manager.Questions.Enqueue(session.Id, other, Guid.NewGuid(),
+          "ask", "Question before the run ends", wake: false, CancellationToken.None);
+      release.TrySetResult();
       await Assert.ThrowsAsync<SqliteException>(() => session.WaitForExecutionFinishAsync(executionId).WaitAsync(TestTimeout));
+      Assert.Contains("without seeing your question", (await question.WaitAsync(TestTimeout)).Error, StringComparison.Ordinal);
+      Assert.Empty(manager.Questions.Queued(session.Id));
       Assert.True((await session.ReadSnapshotAsync()).CanCloseAfterFailure);
       Assert.Equal("faulted-can-close", statuses.Last());
       Assert.Equal(SessionCloseStatus.Closed, await manager.ClosePrimaryAsync(session.Id));
@@ -161,6 +169,7 @@ public sealed class SessionCloseTests {
       Assert.NotNull(store.Sessions.Read(other));
       Assert.Empty(StoredExecutions.Read(database));
     } finally {
+      release.TrySetResult();
       // Avoid masking a failed assertion with the deliberately faulted driver's shutdown.
       if (!session.IsClosed)
         await Assert.ThrowsAsync<AggregateException>(() => manager.ShutdownSessionsAsync());

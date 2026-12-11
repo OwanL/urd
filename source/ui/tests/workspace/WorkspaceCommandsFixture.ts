@@ -133,6 +133,9 @@ export function commands(
     | "removePendingInput"
     | "getSnapshot"
     | "stopExecution"
+    | "interruptStart"
+    | "resumePromptQueue"
+    | "getPromptQueueResumeReceipt"
   >,
   onState: (state: WorkspaceCommandState) => void = () => {},
 ): WorkspaceCommands {
@@ -199,6 +202,9 @@ export function emptyClient(
   | "removePendingInput"
   | "getSnapshot"
   | "stopExecution"
+  | "interruptStart"
+  | "resumePromptQueue"
+  | "getPromptQueueResumeReceipt"
 > {
   return {
     closeSession: async () => {
@@ -223,6 +229,13 @@ export function emptyClient(
     removePendingInput: async () => true,
     getSnapshot: async () => snapshot(),
     stopExecution,
+    interruptStart: async () => {
+      throw new Error("Unexpected start interrupt");
+    },
+    resumePromptQueue: async () => {
+      throw new Error("Unexpected queue resume");
+    },
+    getPromptQueueResumeReceipt: async () => null,
   };
 }
 

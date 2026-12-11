@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { RequestError } from "../../http/RequestError.ts";
 import { nextSnapshotOrder } from "../../sessions/SessionSnapshot.ts";
+import type { StartInterruptReceipt } from "../../sessions/inputs/StartOperation.ts";
 import type { StopReceipt } from "../../sessions/inputs/Stop.ts";
 import type { ContinuationReceipt } from "../../sessions/inputs/Continuation.ts";
 import {
@@ -14,6 +15,31 @@ import {
   emptyClient,
   deferred,
 } from "./WorkspaceCommandsFixture.ts";
+
+void test("a lost or mismatched start Interrupt acknowledgement remains uncertain and retryable", async () => {
+  const workspace = fixture();
+  let calls = 0;
+  const coordinator = commands(workspace.access, {
+    ...emptyClient(),
+    interruptStart: async (_id, start) => {
+      calls++;
+      if (calls === 1) throw new Error("connection lost");
+      return {
+        operationId: calls === 2 ? nextExecutionId : start.operationId,
+        status: "prevented",
+      };
+    },
+  });
+  const start = { kind: "message", operationId: firstExecutionId } as const;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    assert.equal(await coordinator.interruptStart(sessionId, start), null);
+    assert.match(coordinator.status.startInterrupts[sessionId]?.error ?? "", /uncertain/i);
+    assert.equal(coordinator.canInterruptStart(sessionId, start), true);
+  }
+  assert.equal((await coordinator.interruptStart(sessionId, start))?.status, "prevented");
+  assert.equal(coordinator.canInterruptStart(sessionId, start), false);
+  assert.equal(calls, 3);
+});
 
 void test("a late Stop failure for an earlier execution cannot replace or block Stop for its successor", async () => {
   const workspace = fixture();
@@ -141,38 +167,29 @@ void test("a stale Stop reports the state change and does not keep the composer 
   assert.deepEqual(actions, ["interrupt", "interrupt", "endPaused"]);
 });
 
-void test("Resume waits for the exact interrupt receipt; re-interrupt waits for Resume admission", async () => {
+void test("a Resume waiting for its exact checkpoint can be interrupted locally", async () => {
   const workspace = fixture();
   const interrupt = deferred<StopReceipt>();
-  const continuation = deferred<ContinuationReceipt>();
-  const stopTargets: Array<string | undefined> = [];
-  let resumedId = "";
+  const resumedIds: string[] = [];
   const coordinator = commands(workspace.access, {
-    ...emptyClient(),
-    stopExecution: async (_id, executionId, action, resumeId) => {
-      stopTargets.push(resumeId);
-      if (stopTargets.length === 1) return interrupt.promise;
-      return {
-        executionId,
-        status: "requested",
-        outcome: null,
-        action,
-        interruptId: nextExecutionId,
-      };
-    },
+    ...emptyClient(undefined, () => interrupt.promise),
     continueSession: async (_id, submission) => {
       assert.equal(submission.expectedInterruptId, nextExecutionId);
-      resumedId = submission.operationId;
-      return continuation.promise;
+      resumedIds.push(submission.operationId);
+      return { sessionId, operationId: submission.operationId, executionId: firstExecutionId };
     },
   });
   const running = snapshot({ unsettledExecutionId: firstExecutionId });
-  const first = coordinator.stop(sessionId, running, undefined);
-  const resume = coordinator.continueSession(sessionId, running, true);
+  const stop = coordinator.stop(sessionId, running, undefined);
+  const cancelled = coordinator.continueSession(sessionId, running, true);
+  const cancelledId = coordinator.status.resuming[sessionId]!.operationId;
+  await coordinator.interruptStart(sessionId, { kind: "continuation", operationId: cancelledId });
+  assert.equal(coordinator.status.resuming[sessionId], undefined);
+  assert.equal(coordinator.status.startInterrupts[sessionId], undefined);
+  const resumed = coordinator.continueSession(sessionId, running, true);
   const operationId = coordinator.status.resuming[sessionId]!.operationId;
-  const second = coordinator.stop(sessionId, running, undefined);
-  assert.deepEqual(stopTargets, [undefined]);
-  assert.equal(resumedId, "");
+  assert.notEqual(operationId, cancelledId);
+  assert.deepEqual(resumedIds, []);
   interrupt.resolve({
     executionId: firstExecutionId,
     status: "requested",
@@ -180,32 +197,18 @@ void test("Resume waits for the exact interrupt receipt; re-interrupt waits for 
     action: "interrupt",
     interruptId: nextExecutionId,
   });
-  await first;
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(resumedId, operationId);
-  assert.deepEqual(stopTargets, [undefined]);
-  continuation.resolve({ sessionId, operationId, executionId: firstExecutionId });
-  await Promise.all([resume, second]);
-  assert.deepEqual(stopTargets, [undefined, operationId]);
+  await Promise.all([stop, cancelled, resumed]);
+  assert.deepEqual(resumedIds, [operationId]);
   assert.equal(workspace.read().chats[sessionId]?.draft, "submitted text");
 });
 
 void test("an old same-execution checkpoint cannot clear a newer interrupt", async () => {
   const workspace = fixture();
-  const second = deferred<StopReceipt>();
-  let count = 0;
+  const second = deferred<StartInterruptReceipt>();
   const coordinator = commands(workspace.access, {
     ...emptyClient(),
-    stopExecution: async (_id, executionId, action) => {
-      if (++count === 2) return second.promise;
-      return {
-        executionId,
-        status: "requested",
-        outcome: null,
-        action,
-        interruptId: nextExecutionId,
-      };
-    },
+    interruptStart: async () => second.promise,
+    getSnapshot: async () => snapshot({ unsettledExecutionId: firstExecutionId }),
     continueSession: async (_id, submission) => ({
       sessionId,
       operationId: submission.operationId,
@@ -215,19 +218,19 @@ void test("an old same-execution checkpoint cannot clear a newer interrupt", asy
   const running = snapshot({ unsettledExecutionId: firstExecutionId });
   await coordinator.stop(sessionId, running, undefined);
   await coordinator.continueSession(sessionId, running, true);
-  const stop = coordinator.stop(sessionId, running, undefined);
+  const operationId = coordinator.status.resuming[sessionId]!.operationId;
+  const stop = coordinator.interruptStart(sessionId, { kind: "continuation", operationId });
   const checkpoint = snapshot({
     unsettledExecutionId: firstExecutionId,
     interruptId: nextExecutionId,
     pauses: [{ reason: "interrupted", providerId: null, providerName: null, agentCount: 1 }],
   });
   coordinator.observeSnapshot(checkpoint, null, nextSnapshotOrder());
-  assert.equal(coordinator.status.stopping[sessionId]?.pending, true);
+  assert.equal(coordinator.status.startInterrupts[sessionId]?.pending, true);
   second.resolve({
+    operationId,
     executionId: firstExecutionId,
     status: "requested",
-    outcome: null,
-    action: "interrupt",
     interruptId: "20000000-0000-0000-0000-000000000004",
   });
   await stop;
@@ -238,38 +241,45 @@ void test("an old same-execution checkpoint cannot clear a newer interrupt", asy
   );
 });
 
-void test("re-interrupt uses the exact Resume identity even when its acknowledgement is lost", async () => {
+void test("interrupting a Resume does not wait for its lost acknowledgement or block a second Resume", async () => {
   const workspace = fixture();
   const admission = deferred<ContinuationReceipt>();
-  const targets: Array<string | undefined> = [];
+  const newerAdmission = deferred<ContinuationReceipt>();
+  const posted: string[] = [];
+  const interrupted: string[] = [];
   const coordinator = commands(workspace.access, {
     ...emptyClient(),
-    stopExecution: async (_id, executionId, action, target) => {
-      targets.push(target);
-      return {
-        executionId,
-        status: "requested",
-        outcome: null,
-        action,
-        interruptId: nextExecutionId,
-      };
+    continueSession: async (_id, original) => {
+      posted.push(original.operationId);
+      return posted.length === 1 ? admission.promise : newerAdmission.promise;
     },
-    continueSession: async () => admission.promise,
+    interruptStart: async (_id, start) => {
+      assert.equal(start.kind, "continuation");
+      interrupted.push(start.operationId);
+      return { operationId: start.operationId, status: "prevented" };
+    },
   });
   const running = snapshot({ unsettledExecutionId: firstExecutionId });
   await coordinator.stop(sessionId, running, undefined);
-  const resume = coordinator.continueSession(sessionId, running, true);
+  const first = coordinator.continueSession(sessionId, running, true);
   const operationId = coordinator.status.resuming[sessionId]!.operationId;
-  const stop = coordinator.stop(sessionId, running, undefined);
+  await coordinator.interruptStart(sessionId, { kind: "continuation", operationId });
+  assert.deepEqual(interrupted, [operationId]);
+  assert.equal(workspace.read().chats[sessionId]?.pendingContinuation, null);
+  const second = coordinator.continueSession(sessionId, running, true);
+  const newerId = coordinator.status.resuming[sessionId]!.operationId;
+  assert.notEqual(newerId, operationId);
+  assert.deepEqual(posted, [operationId, newerId]);
   admission.reject(new Error("acknowledgement lost"));
-  await Promise.all([resume, stop]);
-  assert.deepEqual(targets, [undefined, operationId]);
-  assert.equal(workspace.read().chats[sessionId]?.pendingContinuation?.status, "uncertain");
-  workspace.reload();
+  await first;
   assert.equal(
     workspace.read().chats[sessionId]?.pendingContinuation?.original.operationId,
-    operationId,
+    newerId,
   );
+  assert.equal(coordinator.status.checkingContinuations[sessionId], true);
+  newerAdmission.resolve({ sessionId, operationId: newerId, executionId: firstExecutionId });
+  await second;
+  assert.equal(workspace.read().chats[sessionId]?.pendingContinuation, null);
 });
 
 void test("same-run replacement is verified by an authoritative read, not an event alone", async () => {

@@ -2,13 +2,17 @@ import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { ModelOptionsState } from "../providers/models/useModelOptions.ts";
 import type { PreferencesState } from "../preferences/usePreferences.ts";
 import { submissionTextError } from "../sessions/inputs/UserMessageSubmission.ts";
+import type { StartInterruptReceipt } from "../sessions/inputs/StartOperation.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
 import type { useNewChatDraft } from "./useNewChatDraft.ts";
 import { NewChat } from "./NewChat.tsx";
 
 interface WorkspaceNewChatProps {
   local: ReturnType<typeof useNewChatDraft>;
-  accepted: boolean;
+  accepted: { id: string; operationId: string } | null;
+  interruptError: string | null;
+  interruptFirstSend(id: string, operationId: string): Promise<StartInterruptReceipt | null>;
+  canInterruptFirstSend(id: string, operationId: string): boolean;
   suspended: boolean;
   access: WorkspaceCommandAccess;
   defaultSelection: LlmSelection | null;
@@ -23,6 +27,9 @@ interface WorkspaceNewChatProps {
 export function WorkspaceNewChat({
   local: { draft, view, images, input },
   accepted,
+  interruptError,
+  interruptFirstSend,
+  canInterruptFirstSend,
   suspended,
   access,
   defaultSelection,
@@ -51,6 +58,10 @@ export function WorkspaceNewChat({
   const canContact = connected && access.canPersist() && !storageIssue;
   const canEdit = draft.editable && !accepted && !suspended;
   const canResolve = canContact && !accepted && !suspended;
+  const stopOperationId = accepted?.operationId ?? draft.stopOperationId;
+  const canStop = accepted
+    ? canInterruptFirstSend(accepted.id, accepted.operationId)
+    : !!stopOperationId && draft.canStop(stopOperationId);
   const textError = submissionTextError(state.text);
   const canSend =
     canContact &&
@@ -88,6 +99,12 @@ export function WorkspaceNewChat({
         )
           void draft.send(selection, { workingDirectory, connectionIds });
       }}
+      stopOperationId={stopOperationId}
+      canStop={canStop}
+      onStop={() => {
+        if (accepted && canStop) void interruptFirstSend(accepted.id, accepted.operationId);
+        else if (stopOperationId) void draft.stop(stopOperationId, interruptFirstSend);
+      }}
       configurationPending={configurationPending}
       hasImages={state.imageIds.length > 0}
       images={images.previews}
@@ -104,7 +121,8 @@ export function WorkspaceNewChat({
       providerSelection={connectionIds}
       onProviderChange={(ids) => draft.selectProviders(ids)}
       status={status}
-      accepted={accepted}
+      interruptError={interruptError}
+      accepted={accepted !== null}
       textError={textError}
       canCheck={canResolve}
       canRetry={canResolve && !configurationPending}

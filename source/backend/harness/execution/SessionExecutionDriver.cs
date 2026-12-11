@@ -17,7 +17,8 @@ internal sealed class SessionExecutionDriver(SessionBase session, AsyncLock sess
   internal SessionExecutionRecorder Recorder => execution.Recorder;
   internal SessionWorkingTimer? WorkingTime => execution.WorkingTime;
   internal Guid ExecutionId => Identity.ExecutionId;
-  internal Guid? ResumeOperationId { get; init; }
+  // A live provider pause can resume without replacing the driver. Change its generation under the session lock.
+  internal Guid? ResumeOperationId { get; set; }
   internal bool IsDrainingInterrupt => HasInterruptIntent && !InterruptDrainFailed;
   internal bool HasInterruptIntent => Recorder.IsInterrupted();
   internal bool InterruptDrainFailed { get; private set; }

@@ -17,6 +17,21 @@ void test("readiness handles authentication, credential health and disconnects",
   assert.equal(providerReady(connection, { ...connected, requiresSignIn: true }), false);
   assert.equal(providerReady(connection, { ...connected, planAccessGranted: false }), false);
   assert.equal(providerReady(connection, { ...connected, isDisconnecting: true }), false);
+  assert.equal(providerReady(connection, { ...connected, credentialsUnavailable: true }), false);
+  assert.equal(
+    credentialState(connection, {
+      ...credential,
+      credentialsUnavailable: true,
+      requiresSignIn: true,
+      planAccessGranted: false,
+    }),
+    "credentialsUnavailable",
+  );
+  assert.equal(
+    providerSetupState(connection, { ...connected, credentialsUnavailable: true }),
+    "complete",
+  );
+  assert.equal(providerReady(anonymous, { ...credential, credentialsUnavailable: true }), true);
   assert.equal(providerReady(connection, connected), true);
   assert.equal(providerReady(anonymous, undefined), true);
   assert.equal(providerReady(anonymous, credential), true);

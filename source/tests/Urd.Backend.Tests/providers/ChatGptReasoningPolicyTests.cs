@@ -22,7 +22,7 @@ public sealed class ChatGptReasoningPolicyTests {
           {"slug":"missing","visibility":"list"}]}
         """;
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     using var handler = new ControlledProviderHandler((request, _) => Task.FromResult(new HttpResponseMessage {
       RequestMessage = request,
       Content = request.Method == HttpMethod.Get ? new StringContent(catalog, null, "application/json")

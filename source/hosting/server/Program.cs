@@ -12,6 +12,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Console;
 using Urd.Core.Providers;
 using Urd.Core.Preferences;
+using Urd.Core.Security;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.Tools;
@@ -82,7 +83,9 @@ internal static class Program {
   // the run disposes it only after successful drain, never through a session.
   internal static async Task<int> RunServerAsync(ServerOptions options, Action<Uri, LanHosting> onReady, Func<IChatClient>? createClient,
       CancellationToken stopping, Func<UrdStore, Func<Uri>, ProviderManager>? createProviders = null,
-      bool warmInstructions = false, IDataProtector? mcpCredentialProtector = null) {
+      bool warmInstructions = false, IDataProtector? mcpCredentialProtector = null,
+      IProfileKeyVault? keyVault = null, IProfileSecretProtector? testProfileProtector = null,
+      Func<string, Func<Task<int>>, Action, BuildManagement>? createBuildManagement = null) {
     ArgumentNullException.ThrowIfNull(options);
     ArgumentNullException.ThrowIfNull(onReady);
     Directory.CreateDirectory(options.DataRoot);
@@ -90,6 +93,10 @@ internal static class Program {
     var directoryLock = new FileStream(Path.Combine(options.DataRoot, "urd.lock"),
         FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     var errorLog = new ServerErrorLog(options.DataRoot);
+    var profileSecrets = testProfileProtector is not null ? new ProfileSecrets(testProfileProtector)
+        : new ProfileSecrets(keyVault ?? new NativeProfileKeyVault(), options.DataRoot);
+    using var profileQueueCancellation = new CancellationTokenSource();
+    Task profileQueueWake = Task.CompletedTask;
     UrdStore? store = null;
     IChatClient? client = null;
     SessionManager? manager = null;
@@ -107,7 +114,7 @@ internal static class Program {
     ExceptionDispatchInfo? runFailure = null;
     try {
       string databasePath = Path.Combine(options.DataRoot, "urd.sqlite");
-      store = UrdStore.Open(databasePath);
+      store = UrdStore.Open(databasePath, profileSecrets);
       store.RecoverInterruptedExecutions();
       if (createClient is not null)
         client = createClient() ?? throw new InvalidOperationException("The client factory returned no client.");
@@ -130,11 +137,11 @@ internal static class Program {
           : null;
       mcp = new McpConnections(store, () => new Uri(Volatile.Read(ref servedOrigin)
           ?? throw new InvalidOperationException("The server is not ready."), "/mcp/auth/callback"), options.DataRoot,
-          mcpCredentialProtector);
+          mcpCredentialProtector, profileSecrets);
       manager = new SessionManager(store, client is { } supplied ? (_, _) => supplied : providers.CreateChatClient,
           tools, preferences, new ModelSelector(providers), mcp);
       IBrowserLoginStore? logins = OperatingSystem.IsWindows() ? new WindowsBrowserLoginStore(options.DataRoot) : null;
-      manager.ConfigureBrowser(options.DataRoot, logins is null ? null : new BrowserLoginFill(logins));
+      manager.ConfigureBrowser(options.DataRoot, logins is null ? null : new BrowserLoginFill(logins), profileSecrets);
       sessionMetrics = new SessionMetricsPublisher(store.Snapshots.ReadMetricsBatch, store.Usage.ReadLifetimeTotals,
           (session, cancellation) => session.ReadMetricsAsync(cancellation), id => store.ReadUsage(id, detail: false),
           (id, failure) => errorLog.Write("session-metrics-read", new { session = id, error = failure.GetType().Name }));
@@ -143,12 +150,15 @@ internal static class Program {
           (id, failure) => errorLog.Write("transcript-sync-read", new { session = id, error = failure.GetType().Name }));
       eventHub = new SessionEventHub(manager, sessionMetrics, transcriptSync);
       var lanAccess = new LanAccess();
-      buildManagement = new BuildManagement(options.DataRoot, manager.CountActiveSessionsAsync,
-          () => app?.Lifetime.StopApplication());
+      Action requestShutdown = () => app?.Lifetime.StopApplication();
+      buildManagement = createBuildManagement is null
+          ? new BuildManagement(options.DataRoot, manager.CountActiveSessionsAsync, requestShutdown)
+          : createBuildManagement(options.DataRoot, manager.CountActiveSessionsAsync, requestShutdown);
       app = CreateApplication([IPAddress.Loopback], options.Port, manager, providers, eventHub, preferences, store,
           () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, buildManagement, lan: false, logins);
       app.MapMcpConnections(mcp);
       app.MapLanHosting(() => lanHosting, () => Volatile.Read(ref servedOrigin));
+      app.MapProfileSecrets(profileSecrets);
       var shutdownRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
       using var lifetimeStop = app.Lifetime.ApplicationStopping.Register(() => shutdownRequested.TrySetResult());
       using var callerStop = stopping.Register(app.Lifetime.StopApplication);
@@ -179,6 +189,10 @@ internal static class Program {
         await lanHosting.RestoreAsync();
       Volatile.Write(ref servedOrigin, origin);
       await manager.OpenPromptQueuesAsync(stopping);
+      if (testProfileProtector is null) {
+        profileSecrets.Start(store.ProfileSecrets);
+        profileQueueWake = WakeProfilePromptQueuesAsync(profileSecrets, manager, errorLog, profileQueueCancellation.Token);
+      }
       if (options.LauncherPipe is not null)
         launcherPipe = new LauncherPipe(options.LauncherPipe, origin);
       onReady(origin, lanHosting);
@@ -195,6 +209,8 @@ internal static class Program {
       runFailure = ExceptionDispatchInfo.Capture(failure);
     }
 
+    await profileQueueCancellation.CancelAsync();
+    profileSecrets.StopInitialization();
     if (lanHosting is not null) {
       try {
         await lanHosting.DisposeAsync();
@@ -207,7 +223,8 @@ internal static class Program {
     eventHub?.Dispose();
     if (sessionMetrics is not null && store is not null)
       store.Usage.Changed -= sessionMetrics.InvalidateUsage;
-    Task drained = Task.WhenAll(manager?.ShutdownSessionsAsync(CancellationToken.None) ?? Task.CompletedTask,
+    Task drained = Task.WhenAll(profileQueueWake,
+        manager?.ShutdownSessionsAsync(CancellationToken.None) ?? Task.CompletedTask,
         sessionMetrics?.DisposeAsync().AsTask() ?? Task.CompletedTask,
         transcriptSync?.DisposeAsync().AsTask() ?? Task.CompletedTask,
         providers?.ShutdownAsync() ?? Task.CompletedTask,
@@ -228,6 +245,7 @@ internal static class Program {
       await app.DisposeAsync();
     providers?.Dispose();
     client?.Dispose();
+    profileSecrets.Dispose();
     try {
       if (buildManagement is not null)
         await buildManagement.DisposeAsync();
@@ -239,6 +257,18 @@ internal static class Program {
       } finally {
         await directoryLock.DisposeAsync();
       }
+    }
+  }
+
+  private static async Task WakeProfilePromptQueuesAsync(ProfileSecrets secrets, SessionManager manager,
+      ServerErrorLog errorLog, CancellationToken stopping) {
+    try {
+      await secrets.WhenAvailable.WaitAsync(stopping);
+      await manager.OpenPromptQueuesAsync(stopping);
+    } catch (OperationCanceledException) when (stopping.IsCancellationRequested) {
+      // Shutdown does not wait for native key access.
+    } catch (Exception failure) {
+      errorLog.Write("profile-secrets-prompt-queues", new { error = failure.GetType().Name });
     }
   }
 

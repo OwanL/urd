@@ -46,6 +46,24 @@ void test("provider attention distinguishes healthy credentials, unknown status 
   );
 });
 
+void test("unavailable storage takes precedence over sign-in and is a definite rejection", () => {
+  const unavailable = { ...credentials, credentialsUnavailable: true, requiresSignIn: true };
+  assert.equal(
+    connectionAttention({ ...state, credentials: { provider: unavailable } }, connection),
+    "Credential storage unavailable",
+  );
+  const notice = commandFailureNotice(
+    "disconnect",
+    new RequestError(503, { error: "credentialsUnavailable" }),
+  );
+  assert.equal(notice.outcome, "rejected");
+  assert.equal(
+    noticeText(notice),
+    "Credential storage is unavailable. Unlock the OS vault and retry in Settings.",
+  );
+  assert.equal(commandFailureNotice("disconnect", new RequestError(503, {})).outcome, "uncertain");
+});
+
 void test("missing Copilot OAuth configuration rejects sign-in with installation guidance", () => {
   const notice = commandFailureNotice(
     "beginSignIn",

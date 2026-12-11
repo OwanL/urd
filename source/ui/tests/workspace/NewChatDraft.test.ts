@@ -10,7 +10,7 @@ import type {
   SessionPreparationReceipt,
 } from "../../sessions/SessionPreparation.ts";
 import { NewChatDraft } from "../../workspace/NewChatDraft.ts";
-import { selection, snapshot } from "./WorkspaceCommandsFixture.ts";
+import { deferred, selection, snapshot } from "./WorkspaceCommandsFixture.ts";
 
 const settings = { workingDirectory: "/chosen", connectionIds: [] };
 const model = { ...selection, reasoningEffort: "low", supportsImages: true };
@@ -30,6 +30,7 @@ function fixture() {
   const submitted: { id: string; body: UserMessageSubmission }[] = [];
   const accepted: UserMessageReceipt[] = [];
   const uploads: string[] = [];
+  const closed: string[] = [];
   const image = new Blob(["draft image"], { type: "image/png" });
   let preparation: SessionPreparationReceipt | null = null;
   let receipt: UserMessageReceipt | null = null;
@@ -41,6 +42,9 @@ function fixture() {
       prepared.push({ id, body });
       preparation = { sessionId: id, status: "prepared" };
       return preparation;
+    },
+    async closeSession(id: string) {
+      closed.push(id);
     },
     async getSessionPreparation() {
       return preparation;
@@ -96,6 +100,8 @@ function fixture() {
     submitted,
     accepted,
     uploads,
+    closed,
+    images: access.images,
     draft: () => new NewChatDraft(client, access),
     setReceipt: (value: UserMessageReceipt | null) => {
       receipt = value;
@@ -146,6 +152,67 @@ void test("a lost first acknowledgement checks on reload and only repeats the ex
   assert.equal(env.accepted.length, 1);
   assert.equal(restored.view.state.text, "");
   assert.deepEqual(restored.view.state.imageIds, []);
+});
+
+void test("an unconfirmed first-Send Interrupt preserves the journal and permits the same Stop retry", async () => {
+  const env = fixture();
+  const posted = deferred<{ id: string; submission: UserMessageSubmission }>();
+  const response = deferred<UserMessageReceipt>();
+  env.client.submitMessage = async (id, submission) => {
+    posted.resolve({ id, submission });
+    return response.promise;
+  };
+  const draft = env.draft();
+  draft.editText("First message");
+  const send = draft.send(model, settings);
+  const { id, submission } = await posted.promise;
+  try {
+    await draft.stop(submission.submissionId, async () => null);
+    assert.equal(draft.view.status.kind, "unknown");
+    assert.match(draft.view.status.message ?? "", /Interrupt.*confirm/i);
+    assert.deepEqual(draft.view.state.attempt?.original, submission);
+    assert.equal(draft.canStop(submission.submissionId), true);
+    await draft.stop(submission.submissionId, async (_id, operationId) => ({
+      operationId,
+      status: "prevented",
+    }));
+    assert.equal(draft.view.status.kind, "refused");
+    assert.equal(draft.view.state.text, "First message");
+    assert.equal(draft.view.state.attempt, null);
+  } finally {
+    response.resolve(accept(id, submission));
+    await send;
+  }
+  assert.equal(env.accepted.length, 0);
+});
+
+void test("a stale first-Send Interrupt reconciles the exact receipt without waiting for the original POST", async () => {
+  const env = fixture();
+  const posted = deferred<{ id: string; submission: UserMessageSubmission }>();
+  const response = deferred<UserMessageReceipt>();
+  env.client.submitMessage = async (id, submission) => {
+    posted.resolve({ id, submission });
+    return response.promise;
+  };
+  const draft = env.draft();
+  draft.editText("First message");
+  const send = draft.send(model, settings);
+  const { id, submission } = await posted.promise;
+  try {
+    const durableReceipt = accept(id, submission);
+    env.setReceipt(durableReceipt);
+    await draft.stop(submission.submissionId, async (target, operationId) => {
+      assert.equal(target, id);
+      assert.equal(operationId, submission.submissionId);
+      return { operationId, status: "stale" };
+    });
+    assert.deepEqual(env.accepted, [durableReceipt]);
+    assert.equal(draft.view.state.attempt, null);
+  } finally {
+    response.resolve(accept(id, submission));
+    await send;
+  }
+  assert.equal(env.accepted.length, 1);
 });
 
 void test("a lost preparation acknowledgement does not dispatch a message until explicit Retry", async () => {
@@ -212,6 +279,81 @@ void test("a saved refusal unlocks the draft and the corrected Send reuses the p
   assert.notEqual(env.submitted[0]?.body.submissionId, env.submitted[1]?.body.submissionId);
   assert.equal(env.accepted[0]?.submission.text, "corrected version");
   assert.deepEqual(env.accepted[0]?.submission.llmSelection, changedModel);
+});
+
+void test("interrupting a held upload preserves the draft and never submits the abandoned Send", async () => {
+  const env = fixture();
+  const draft = env.draft();
+  draft.editText("keep draft");
+  draft.addImage("image");
+  const uploading = deferred<AbortSignal>();
+  const finish = deferred<void>();
+  const upload = env.images.upload;
+  env.images.upload = async (id, image, blob, signal?: AbortSignal) => {
+    uploading.resolve(signal!);
+    await finish.promise;
+    return upload(id, image, blob);
+  };
+  const send = draft.send(model, settings);
+  const stopped = draft.stopOperationId!;
+  try {
+    const signal = await uploading.promise;
+    draft.stopPreparation(stopped);
+    assert.equal(signal.aborted, true);
+    assert.equal(draft.editable, true);
+    assert.equal(draft.view.state.text, "keep draft");
+    assert.deepEqual(draft.view.state.imageIds, ["image"]);
+    draft.editText("next draft");
+    env.images.upload = upload;
+    await draft.send(model, settings);
+    assert.equal(env.submitted[0]?.body.text, "next draft");
+    assert.notEqual(env.submitted[0]?.body.submissionId, stopped);
+  } finally {
+    finish.resolve();
+    await send;
+  }
+  assert.equal(env.submitted.length, 1);
+});
+
+void test("interrupting a pending settings write fences it from the next Send", async () => {
+  const env = fixture();
+  const draft = env.draft();
+  draft.editText("draft");
+  env.client.submitMessage = async (id, body) => ({
+    ...accept(id, body),
+    acceptance: "refused",
+    refusalReason: "capacity",
+    executionId: null,
+  });
+  await draft.send(model, settings);
+  const oldSession = draft.view.state.preparation!.sessionId;
+  const setting = deferred<string>();
+  const settingStarted = deferred<void>();
+  env.client.setWorkingDirectory = async () => {
+    settingStarted.resolve();
+    return setting.promise;
+  };
+  const nextSettings = { ...settings, workingDirectory: "/other" };
+  const send = draft.send(model, nextSettings);
+  try {
+    await settingStarted.promise;
+    const stopped = draft.stopOperationId!;
+    draft.stopPreparation(stopped);
+    assert.equal(draft.editable, true);
+    assert.equal(env.closed.length, 0);
+    draft.editText("corrected");
+    const next = draft.send(model, nextSettings);
+    const nextSession = draft.view.state.preparation!.sessionId;
+    assert.notEqual(nextSession, oldSession);
+    draft.stopPreparation(stopped);
+    await next;
+    assert.equal(draft.view.state.preparation?.sessionId, nextSession);
+    assert.equal(draft.view.state.text, "corrected");
+  } finally {
+    setting.resolve("/other");
+    await send;
+  }
+  assert.deepEqual(env.closed, [oldSession]);
 });
 
 void test("an unwritable journal dispatches nothing and closed preparation keeps the draft", async () => {

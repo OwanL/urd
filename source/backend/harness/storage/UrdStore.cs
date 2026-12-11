@@ -4,6 +4,7 @@ using Urd.Core.Context;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
+using Urd.Core.Security;
 
 namespace Urd.Core.Storage;
 
@@ -16,7 +17,8 @@ public sealed partial class UrdStore : IDisposable {
   private readonly InstructionResourceCatalog instructionCatalog;
   private int disposed;
 
-  private UrdStore(SqliteConnection connection, string databasePath, Action<ToolImageReference>? beforeUserImageRead) {
+  private UrdStore(SqliteConnection connection, string databasePath, IProfileSecretProtector protector,
+      Action<ToolImageReference>? beforeUserImageRead) {
     DatabasePath = databasePath;
     database = new(connection);
     instructionCatalog = new(databasePath + ".instructions.sqlite", new FdResourceScanner());
@@ -34,7 +36,8 @@ public sealed partial class UrdStore : IDisposable {
     Prepass = new(database);
     Compactions = new(database, toolResults, UserImages);
     UserMessages = new(database, Sessions);
-    PromptQueue = new(database, UserMessages);
+    Providers = new(database, protector);
+    PromptQueue = new(database, UserMessages, protector, Providers);
     Continuations = new(database, toolResults, Compactions);
     MessageEdits = new(database, UserMessages, PublishHistoryRetraction);
     LlmResponses = new(database, PublishHistoryRetraction);
@@ -52,7 +55,7 @@ public sealed partial class UrdStore : IDisposable {
     Positions = new(database, History);
     transcriptSources = new(database, History, Positions, Content);
     NotSentInputs = new(database);
-    Providers = new(database);
+    ProfileSecrets = new(database);
     McpServers = new(database);
     ModelSettings = new(database);
     Preferences = new(database);
@@ -62,6 +65,7 @@ public sealed partial class UrdStore : IDisposable {
   internal InstructionResourceDiscovery InstructionDiscovery { get; }
   internal UsageStorage Usage { get; }
   internal ProviderStorage Providers { get; }
+  public ProfileSecretStorage ProfileSecrets { get; }
   public McpServerStorage McpServers { get; }
   internal ModelSettingsStorage ModelSettings { get; }
   internal PreferencesStorage Preferences { get; }
@@ -109,10 +113,17 @@ public sealed partial class UrdStore : IDisposable {
 
   private void PublishMarkdownImageStored(Guid sessionId) => MarkdownImageStored?.Invoke(sessionId);
 
-  public static UrdStore Open(string databasePath) => Open(databasePath, beforeUserImageRead: null);
+  public static UrdStore Open(string databasePath) => Open(databasePath, UnavailableProfileSecretProtector.Instance);
 
-  internal static UrdStore Open(string databasePath, Action<ToolImageReference>? beforeUserImageRead) {
+  public static UrdStore Open(string databasePath, IProfileSecretProtector protector) => Open(databasePath, protector, null);
+
+  internal static UrdStore Open(string databasePath, Action<ToolImageReference>? beforeUserImageRead) =>
+      Open(databasePath, UnavailableProfileSecretProtector.Instance, beforeUserImageRead);
+
+  private static UrdStore Open(string databasePath, IProfileSecretProtector protector,
+      Action<ToolImageReference>? beforeUserImageRead) {
     ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+    ArgumentNullException.ThrowIfNull(protector);
     databasePath = Path.GetFullPath(databasePath);
     var connection = new SqliteConnection(new SqliteConnectionStringBuilder {
       DataSource = databasePath,
@@ -123,7 +134,7 @@ public sealed partial class UrdStore : IDisposable {
     try {
       connection.Open();
       DatabaseSchema.Initialize(connection);
-      return new UrdStore(connection, databasePath, beforeUserImageRead);
+      return new UrdStore(connection, databasePath, protector, beforeUserImageRead);
     } catch {
       connection.Dispose();
       throw;

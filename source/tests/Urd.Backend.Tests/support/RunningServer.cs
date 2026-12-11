@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.AI;
 using Urd.Core.Preferences;
 using Urd.Core.Providers;
+using Urd.Core.Security;
 using Urd.Core.Storage;
 using Urd.Server;
 using static Urd.Backend.Tests.Support.TestAsync;
@@ -17,16 +18,22 @@ internal sealed class RunningServer : IAsyncDisposable {
 
   internal RunningServer(ServerOptions options, Action<Uri>? onReady = null,
       Func<IChatClient>? createClient = null, Func<UrdStore, Func<Uri>, ProviderManager>? createProviders = null,
-      IDataProtector? mcpCredentialProtector = null, CancellationToken cancellationToken = default) {
+      IDataProtector? mcpCredentialProtector = null, IProfileSecretProtector? testProfileProtector = null,
+      IProfileKeyVault? keyVault = null, CancellationToken cancellationToken = default) {
     stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     Client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TestTimeout };
     Func<IChatClient>? clientFactory = createProviders is not null && createClient is null ? null :
         () => PrepassTolerantChatClient.WrapIfNeeded(createClient?.Invoke() ?? new FakeChatClient());
+    IProfileSecretProtector? protector = keyVault is null ? testProfileProtector ?? TestProfileSecrets.Protector : null;
     run = Program.RunServerAsync(options, (origin, lanHosting) => {
       LanHosting = lanHosting;
       onReady?.Invoke(origin);
       ready.TrySetResult(origin);
-    }, clientFactory, stopping.Token, createProviders, mcpCredentialProtector: mcpCredentialProtector);
+    }, clientFactory, stopping.Token, createProviders, mcpCredentialProtector: mcpCredentialProtector,
+        keyVault: keyVault, testProfileProtector: protector,
+        createBuildManagement: (dataRoot, activeSessions, requestShutdown) => new BuildManagement(
+            dataRoot, activeSessions, requestShutdown, statePath: null, buildsRoot: null, sourceRoot: null,
+            buildId: null, attemptId: null, supervisorBuildId: null));
   }
 
   internal static ServerOptions OptionsFor(TemporaryDatabase database) => new(Path.GetDirectoryName(database.Path)!, 0);

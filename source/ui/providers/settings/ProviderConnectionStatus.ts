@@ -23,6 +23,7 @@ export function credentialState(
   if (!status) return "unknown";
   if (status.isDisconnecting) return "disconnecting";
   if (connection.authentication === "none") return "noAuthentication";
+  if (status.credentialsUnavailable) return "credentialsUnavailable";
   if (!status.hasCredentials) return "noCredentials";
   if (status.requiresSignIn) return "signInRequired";
   if (status.planAccessGranted === false) return "planAccessMissing";

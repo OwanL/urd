@@ -29,6 +29,11 @@ import type {
 } from "./SessionSnapshot.ts";
 import type { UserQuestion } from "./inputs/UserQuestion.ts";
 import type { StopAction, StopReceipt, StopRequest } from "./inputs/Stop.ts";
+import type {
+  QueueResumeReceipt,
+  StartInterruptReceipt,
+  StartOperation,
+} from "./inputs/StartOperation.ts";
 import type { PromptQueue, PromptQueueReceipt } from "./inputs/PromptQueue.ts";
 import type { UserMessageReceipt, UserMessageSubmission } from "./inputs/UserMessageSubmission.ts";
 import type { PendingUserMessagePresentation } from "./transcript/TranscriptProtocol.ts";
@@ -292,7 +297,37 @@ export class SessionClient {
       this.url(`/${encodeURIComponent(sessionId)}/continuations`),
       "POST",
       submission,
+      AbortSignal.timeout(sendRequestTimeout),
     );
+  }
+
+  interruptStart(sessionId: string, start: StartOperation): Promise<StartInterruptReceipt> {
+    const endpoint = {
+      message: "message-submissions",
+      continuation: "continuations",
+      queue: "prompt-queue",
+      queueResume: "prompt-queue/resumptions",
+    }[start.kind];
+    const path = `/${encodeURIComponent(sessionId)}/${endpoint}/${encodeURIComponent(start.operationId)}/interrupt`;
+    return requestJson(this.url(path), "POST", {}, AbortSignal.timeout(sendRequestTimeout));
+  }
+
+  resumePromptQueue(
+    sessionId: string,
+    interruptId: string,
+    operationId: string,
+  ): Promise<QueueResumeReceipt> {
+    const path = `/${encodeURIComponent(sessionId)}/prompt-queue/interrupts/${encodeURIComponent(interruptId)}/resume/${encodeURIComponent(operationId)}`;
+    return requestJson(this.url(path), "POST", {}, AbortSignal.timeout(sendRequestTimeout));
+  }
+
+  getPromptQueueResumeReceipt(
+    sessionId: string,
+    operationId: string,
+    signal?: AbortSignal,
+  ): Promise<QueueResumeReceipt | null> {
+    const path = `/${encodeURIComponent(sessionId)}/prompt-queue/resumptions/${encodeURIComponent(operationId)}`;
+    return requestJson(this.url(path), "GET", undefined, signal);
   }
 
   getContinuationReceipt(
@@ -453,13 +488,15 @@ export class SessionClient {
     executionId: string,
     expectedAction: StopAction,
     expectedResumeOperationId?: string,
+    expectedInterruptId?: string,
   ): Promise<StopReceipt> {
     const path = `/${encodeURIComponent(sessionId)}/executions/${encodeURIComponent(executionId)}/stop`;
     const request: StopRequest = {
       expectedAction,
       ...(expectedResumeOperationId === undefined ? {} : { expectedResumeOperationId }),
+      ...(expectedInterruptId === undefined ? {} : { expectedInterruptId }),
     };
-    return requestJson(this.url(path), "POST", request);
+    return requestJson(this.url(path), "POST", request, AbortSignal.timeout(sendRequestTimeout));
   }
 
   startCompaction(

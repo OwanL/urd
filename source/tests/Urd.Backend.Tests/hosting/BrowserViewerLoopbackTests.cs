@@ -38,7 +38,7 @@ public sealed class BrowserViewerLoopbackTests {
     // Each phase starts a new manager, host, browser and loopback server against the same profile.
     for (int phase = 0; phase < 3; phase++) {
       await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("Must not run."));
-      manager.ConfigureBrowser(root);
+      manager.ConfigureBrowser(root, TestProfileSecrets.Protector);
       BrowserHost host = manager.BrowserHost!;
       Uri? origin = null;
       var builder = WebApplication.CreateBuilder();
@@ -129,7 +129,7 @@ public sealed class BrowserViewerLoopbackTests {
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid foreign = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("Must not run."));
-    manager.ConfigureBrowser(Path.GetDirectoryName(database.Path)!);
+    manager.ConfigureBrowser(Path.GetDirectoryName(database.Path)!, TestProfileSecrets.Protector);
     BrowserHost host = manager.BrowserHost!;
 
     Uri? origin = null;

@@ -19,8 +19,10 @@ export function commandFailureNotice(
 ): Exclude<ProviderSettingsNotice, { outcome: "succeeded" }> {
   const httpStatus = error instanceof RequestError ? error.status : undefined;
   const body = error instanceof RequestError ? error.responseBody : undefined;
+  const code = body && typeof body === "object" && "error" in body ? body.error : undefined;
+  if (httpStatus === 503 && code === "credentialsUnavailable")
+    return { operation, outcome: "rejected", httpStatus, errorCode: code };
   if (httpStatus !== undefined && [400, 404, 409, 415, 422].includes(httpStatus)) {
-    const code = body && typeof body === "object" && "error" in body ? body.error : undefined;
     const errorCode =
       operation === "beginSignIn" && code === "copilotNotConfigured" ? code : undefined;
     return { operation, outcome: "rejected", httpStatus, ...(errorCode ? { errorCode } : {}) };

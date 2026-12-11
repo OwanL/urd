@@ -22,7 +22,23 @@ import {
   compactionSummary,
 } from "./SessionClientFixtures.ts";
 
+const queueRelease = { operationId, interruptId: executionId, status: "released" };
 const mappings: MappingCase[] = [
+  {
+    name: "queue Resume preserves its exact checkpoint and operation ID",
+    call: (client) => client.resumePromptQueue(sessionId, executionId, operationId),
+    method: "POST",
+    path: `/api/sessions/${sessionId}/prompt-queue/interrupts/${executionId}/resume/${operationId}`,
+    body: {},
+    response: queueRelease,
+  },
+  {
+    name: "a lost queue Resume acknowledgement can be checked without replaying release",
+    call: (client) => client.getPromptQueueResumeReceipt(sessionId, operationId),
+    method: "GET",
+    path: `/api/sessions/${sessionId}/prompt-queue/resumptions/${operationId}`,
+    response: queueRelease,
+  },
   {
     name: "manual Continue preserves its exact revision, prior execution and selection",
     call: (client) => client.continueSession(sessionId, continuationSubmission),
@@ -72,10 +88,19 @@ const mappings: MappingCase[] = [
   },
   {
     name: "Stop can fence a pending resume operation",
-    call: (client) => client.stopExecution(sessionId, executionId, "endPaused", operationId),
+    call: (client) => client.stopExecution(sessionId, executionId, "interrupt", operationId),
     method: "POST",
     path: `/api/sessions/${sessionId}/executions/${executionId}/stop`,
-    body: { expectedAction: "endPaused", expectedResumeOperationId: operationId },
+    body: { expectedAction: "interrupt", expectedResumeOperationId: operationId },
+    response: stopReceipt,
+  },
+  {
+    name: "ending a paused execution can fence the exact interrupt checkpoint",
+    call: (client) =>
+      client.stopExecution(sessionId, executionId, "endPaused", undefined, operationId),
+    method: "POST",
+    path: `/api/sessions/${sessionId}/executions/${executionId}/stop`,
+    body: { expectedAction: "endPaused", expectedInterruptId: operationId },
     response: stopReceipt,
   },
   {
@@ -102,6 +127,22 @@ const mappings: MappingCase[] = [
     response: compactionSummary,
   },
 ];
+
+for (const [kind, segment] of [
+  ["message", "message-submissions"],
+  ["continuation", "continuations"],
+  ["queue", "prompt-queue"],
+  ["queueResume", "prompt-queue/resumptions"],
+] as const) {
+  mappings.push({
+    name: `interrupt targets the exact ${kind} operation`,
+    call: (client) => client.interruptStart(sessionId, { kind, operationId }),
+    method: "POST",
+    path: `/api/sessions/${sessionId}/${segment}/${operationId}/interrupt`,
+    body: {},
+    response: { operationId, status: "prevented" },
+  });
+}
 
 testSessionMappings(mappings);
 

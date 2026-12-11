@@ -95,7 +95,11 @@ export function ProviderChooser({
                   <button
                     type="button"
                     class="provider-settings-remove-setup provider-settings-danger"
-                    disabled={!canEdit}
+                    disabled={
+                      !canEdit ||
+                      (item.authentication !== "none" &&
+                        !!state.credentials[item.id]?.credentialsUnavailable)
+                    }
                     aria-label={`Remove saved setup for ${providerLabel(item)}`}
                     onClick={() => onRemoveConnection(item)}
                   >

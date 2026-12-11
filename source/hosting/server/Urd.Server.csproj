@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="../../backend/Urd.Core.csproj" />
     <PackageReference Include="H.NotifyIcon" Version="2.4.1" />
+    <PackageReference Include="Latchkey" Version="0.1.0" />
     <InternalsVisibleTo Include="Urd.Backend.Tests" />
     <EmbeddedResource Include="urd.ico" LogicalName="Urd.Server.urd.ico" />
     <Content Include="../../ui/dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)"

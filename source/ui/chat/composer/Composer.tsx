@@ -44,6 +44,7 @@ interface ComposerProps {
   queueDraft?: boolean;
   stopping: boolean;
   canStop: boolean;
+  startInterruptKey?: string | undefined;
   executionId?: string | null;
   resumeCheckpoint?: boolean;
   pendingResumeOperationId?: string | null;
@@ -94,6 +95,7 @@ export function Composer({
   queueDraft = manualCompaction,
   stopping,
   canStop,
+  startInterruptKey,
   executionId = null,
   resumeCheckpoint = false,
   pendingResumeOperationId = null,
@@ -128,34 +130,38 @@ export function Composer({
   const submissionLabel =
     queueDraft && submission.label === "Send" ? "Queue message" : submission.label;
   let actionState: ComposerActionState = "idle";
-  if (pendingResumeOperationId) actionState = "working";
+  if (startInterruptKey) actionState = !canStop ? "stopping" : working ? "working" : "starting";
+  else if (pendingResumeOperationId) actionState = "working";
   else if (resumeCheckpoint) actionState = "idle";
   else if (stopping) actionState = "stopping";
   else if (working) actionState = backgroundWork ? "background" : "working";
   else if (starting) actionState = "starting";
-  const action = pendingResumeOperationId
-    ? canStop
-      ? "stop"
-      : null
-    : resumeCheckpoint
-      ? canContinue
-        ? "continue"
+  const action =
+    startInterruptKey || pendingResumeOperationId
+      ? canStop
+        ? "stop"
         : null
-      : actionState === "idle"
-        ? submission.action
-        : working && canStop && !stopping && !starting
-          ? "stop"
-          : null;
+      : resumeCheckpoint
+        ? canContinue
+          ? "continue"
+          : null
+        : actionState === "idle"
+          ? submission.action
+          : working && canStop && !stopping && !starting
+            ? "stop"
+            : null;
   const actionLabel =
-    resumeCheckpoint && !pendingResumeOperationId
-      ? "Resume"
-      : {
-          idle: submissionLabel,
-          starting: "Starting…",
-          working: "Stop",
-          background: "Stop",
-          stopping: "Stopping…",
-        }[actionState];
+    action === "stop"
+      ? "Stop"
+      : resumeCheckpoint && !pendingResumeOperationId && !startInterruptKey
+        ? "Resume"
+        : {
+            idle: submissionLabel,
+            starting: "Starting…",
+            working: "Stop",
+            background: "Stop",
+            stopping: "Stopping…",
+          }[actionState];
   function submit() {
     if (submission.action === "send") onSend();
     else if (submission.action === "continue") onContinue();
@@ -262,6 +268,7 @@ export function Composer({
               state={actionState}
               action={action}
               executionId={executionId}
+              startInterruptKey={startInterruptKey}
               interruptId={interruptId}
               pendingResumeOperationId={pendingResumeOperationId}
               activeResumeOperationId={activeResumeOperationId}

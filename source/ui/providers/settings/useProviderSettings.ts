@@ -49,6 +49,7 @@ export function useProviderSettings(
     ...controller.snapshot,
     active,
     discovery: client.catalogDiscovery,
+    profileSecrets: client.profileSecrets,
     actions: controller,
   };
 }

@@ -348,3 +348,44 @@ void test("binding edits, disconnect and removal require confirmation", async ()
   assert.equal(removes, 0);
   state.setActivity(false, false);
 });
+
+void test("unavailable credentials block destructive and authentication commands", async () => {
+  let calls = 0;
+  const unavailable = { ...credential, hasCredentials: true, credentialsUnavailable: true };
+  let current = credential;
+  const { state } = setup({
+    getCredentials: async () => current,
+    disconnect: async () => {
+      calls++;
+      throw new Error("unexpected disconnect");
+    },
+    remove: async () => {
+      calls++;
+    },
+    setApiKey: async () => {
+      calls++;
+      return credential;
+    },
+    beginSignIn: async () => {
+      calls++;
+      return pending;
+    },
+  });
+  state.setActivity(true, true);
+  await flush();
+  state.requestConfirmation("remove", connection);
+  assert.equal(state.snapshot.confirmation?.kind, "remove");
+  current = unavailable;
+  await state.read();
+  await state.confirm();
+  assert.equal(calls, 0);
+  state.dismissConfirmation();
+  state.requestConfirmation("remove", connection);
+  assert.equal(state.snapshot.confirmation, null);
+  state.requestConfirmation("disconnect", connection);
+  assert.equal(state.snapshot.confirmation, null);
+  await state.replaceApiKey(connection);
+  await state.beginSignIn(connection);
+  assert.equal(calls, 0);
+  state.dispose();
+});

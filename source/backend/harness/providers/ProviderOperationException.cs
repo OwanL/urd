@@ -301,7 +301,8 @@ public enum ProviderFailure {
   ImageInputUnsupported,
   RateLimited,
   CopilotNotConfigured,
-  CatalogRefreshInProgress
+  CatalogRefreshInProgress,
+  CredentialsUnavailable
 }
 
 internal enum ProviderFailureKind { Permanent, Transient, Quota }

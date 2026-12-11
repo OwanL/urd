@@ -26,10 +26,14 @@ export function copilotSignInError(error: string | null): string | null {
   }
 }
 
+export const credentialsUnavailableMessage =
+  "Credential storage is unavailable. Unlock the OS vault and retry in Settings.";
+
 const credentialStateLabels: Record<ProviderCredentialState, string> = {
   unknown: "Checking…",
   disconnecting: "Disconnect incomplete · requests blocked",
   noAuthentication: "No sign-in needed",
+  credentialsUnavailable: "Credential storage unavailable",
   noCredentials: "Not connected",
   signInRequired: "Sign-in required",
   planAccessMissing: "Plan access missing",
@@ -43,6 +47,8 @@ export function connectionStatus(
   connection: ProviderConnection,
 ): string {
   const signIn = state.signIns[connection.id];
+  if (credentialState(connection, state.credentials[connection.id]) === "credentialsUnavailable")
+    return credentialStateLabels.credentialsUnavailable;
   if (signIn && signInPending(signIn))
     return signIn.status === "completing" ? "Completing sign-in…" : "Signing in…";
   if (state.errors[`credentials:${connection.id}`]) return "Status unavailable";
@@ -92,6 +98,7 @@ export function noticeText(notice: ProviderSettingsNotice): string | null {
   }
 
   if (notice.outcome === "rejected") {
+    if (notice.errorCode === "credentialsUnavailable") return credentialsUnavailableMessage;
     if (notice.errorCode === "copilotNotConfigured") return copilotConfigurationMessage;
   }
 

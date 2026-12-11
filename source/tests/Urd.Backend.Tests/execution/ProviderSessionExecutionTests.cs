@@ -302,7 +302,7 @@ public sealed class ProviderSessionExecutionTests {
     using var done = new ScriptedOpenAIHandler(ProviderModelStreams.Responses(
         [ProviderModelStreams.Message.Replace("hello", "done").Replace("msg_fixture", "msg_done")], text: "done"));
     using var transport = new ChatGptLoopTransport(identity, first, done);
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestProfileSecrets.Open(database.Path);
     using var manager = new ProviderManager(store, () => FakeOpenAIIdentity.Callback, transport, FakeOpenAIIdentity.Issuer);
     PrimarySession? session = null;
     SubagentSession? child = null;
@@ -451,7 +451,7 @@ public sealed class ProviderSessionExecutionTests {
             "application/json", System.Net.HttpStatusCode.BadRequest)
         : new ScriptedOpenAIHandler(httpsStream) { HoldAtEnd = httpsCancelled };
     using var transport = new ChatGptLoopTransport(identity, https, https);
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestProfileSecrets.Open(database.Path);
     var sockets = new List<LoopSocket>();
     List<ProviderDiagnostic> diagnostics = [];
     var handshakes = new List<(string Token, Guid Session)>();
@@ -612,7 +612,7 @@ public sealed class ProviderSessionExecutionTests {
   public async Task ChatGptBackgroundCompletionWakesWithoutReusingTheIdleSocket(bool handshakeFails) {
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestProfileSecrets.Open(database.Path);
     string call = ProviderModelStreams.Call.Replace("\"name\":\"lookup\"", "\"namespace\":\"urd\",\"name\":\"lookup\"")
         .Replace("\\\"abc\\\"}", "\\\"abc\\\",\\\"background\\\":true}");
     string initialStream = ProviderModelStreams.Responses([call], text: "");
@@ -694,7 +694,7 @@ public sealed class ProviderSessionExecutionTests {
   public async Task ChatGptCompactionRetiresTheOldSocketBeforeSendingCompactedHistory(bool handshakeFails) {
     using var database = new TemporaryDatabase();
     using var identity = new FakeOpenAIIdentity();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestProfileSecrets.Open(database.Path);
     var preferences = new PreferenceManager(store);
     const string summary = "Earlier history summary";
     string call = ProviderModelStreams.Call.Replace("\"name\":\"lookup\"", "\"namespace\":\"urd\",\"name\":\"lookup\"");
@@ -1432,7 +1432,7 @@ public sealed class ProviderSessionExecutionTests {
     private LlmApi? modelApi;
 
     internal ManagedSession(TemporaryDatabase database, HttpMessageHandler handler) {
-      store = UrdStore.Open(database.Path);
+      store = TestProfileSecrets.Open(database.Path);
       workingDirectory = Path.GetDirectoryName(database.Path)!;
       manager = new(store, () => new Uri("http://127.0.0.1:1234/auth/callback"), handler, copilotClientId: "fixture-client");
     }

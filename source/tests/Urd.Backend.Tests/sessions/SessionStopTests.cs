@@ -202,12 +202,19 @@ public sealed class SessionStopTests {
       await joining.Task.WaitAsync(TestTimeout);
       var resume = new ContinuationSubmission(Guid.NewGuid(), 0, run, TestLlmSelection.Default,
           ResumePaused: true, ExpectedInterruptId: first.InterruptId);
+      var tooEarly = new SessionOperation(SessionOperationKind.Continuation, Guid.NewGuid());
+      Assert.Equal(OperationInterruptStatus.Prevented, (await session.InterruptOperationAsync(tooEarly)).Status);
+      Assert.Null(await session.ContinueAsync(resume with { OperationId = tooEarly.Id }));
+      Assert.Equal(first.InterruptId, (await session.ReadSnapshotAsync()).InterruptId);
       ContinuationReceipt accepted = Assert.IsType<ContinuationReceipt>(await session.ContinueAsync(resume));
 
       // Delayed Stop for the initial owner cannot undo the accepted Resume.
       Assert.Equal(StopStatus.Stale, (await session.RequestStopAsync(run, StopAction.Interrupt)).Status);
-      StopReceipt second = await session.RequestStopAsync(run, StopAction.Interrupt, resume.OperationId);
-      Assert.Equal(StopStatus.Requested, second.Status);
+      var operation = new SessionOperation(SessionOperationKind.Continuation, resume.OperationId);
+      OperationInterruptReceipt second = await session.InterruptOperationAsync(operation);
+      Assert.Equal(OperationInterruptStatus.Requested, second.Status);
+      Assert.Equal(run, second.ExecutionId);
+      Assert.Equal(second, await session.InterruptOperationAsync(operation));
       Assert.NotNull(second.InterruptId);
       Assert.NotEqual(first.InterruptId, second.InterruptId);
       Assert.Equal(accepted, await session.ContinueAsync(resume));

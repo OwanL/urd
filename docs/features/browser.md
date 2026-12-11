@@ -217,12 +217,16 @@ sign-in with 2FA, persistence across restart and third-party sign-in on one fres
 it does not guarantee current acceptance or other accounts and devices.
 
 Persistent cookies and site storage live in the shared profile. On normal browser exit,
-session cookies are saved in a separate file and restored on launch. Urd limits that file and
-its temporary replacement to the OS user running Urd. This is filesystem protection, not
-encryption: it does not protect against other processes running as that user or against an
-administrator. It does not cover the rest of the Chromium profile or its backups. A crash can
-lose cookies since the last save. Sites can end sessions server-side. `web_read` uses a separate
-browser.
+session cookies are saved in a separate encrypted sidecar and restored on launch when the
+profile secret is available. Urd limits the sidecar and its temporary replacement to the OS
+user running Urd. Startup migrates valid plaintext sidecars and records a one-way format
+cutover before enabling credential-dependent features; later browser launches reject plaintext.
+See [profile secret protection](profile-secrets.md) for vault requirements and recovery limits.
+If protected data cannot be read, restoration fails, or the key is unavailable, Urd does not
+silently replace it with an empty session. Encryption of the sidecar does not
+protect against processes running as the same user or an administrator, and does not cover the
+rest of the Chromium profile or its backups. A crash can lose cookies since the last save.
+Sites can end sessions server-side. `web_read` uses a separate browser.
 
 ## Startup failures
 

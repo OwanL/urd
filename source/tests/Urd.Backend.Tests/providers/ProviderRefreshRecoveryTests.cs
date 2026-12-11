@@ -14,7 +14,7 @@ public sealed class ProviderRefreshRecoveryTests {
   public async Task LostTokenAcknowledgementPersistsSignInFenceAcrossReopenAndRetainsDisconnectToken() {
     using var database = new TemporaryDatabase();
     Guid id;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestProfileSecrets.Open(database.Path)) {
       var identity = new FakeOpenAIIdentity();
       var catalog = Catalog();
       var responses = new ScriptedOpenAIHandler(ResponseStream());
@@ -36,7 +36,7 @@ public sealed class ProviderRefreshRecoveryTests {
       }
     }
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = TestProfileSecrets.Open(database.Path);
     var reopenedIdentity = new FakeOpenAIIdentity();
     var reopenedCatalog = Catalog();
     var reopenedResponses = new ScriptedOpenAIHandler(ResponseStream());
@@ -66,7 +66,7 @@ public sealed class ProviderRefreshRecoveryTests {
   [InlineData("omitted-scope", true)]
   public async Task RefreshResetsHealthOnlyWhenScopesChange(string fault, bool preservesHealth) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var identity = new FakeOpenAIIdentity();
     var manager = Manager(store, identity, Catalog(), new ScriptedOpenAIHandler(ProviderModelStreams.Responses()));
     try {
@@ -90,7 +90,7 @@ public sealed class ProviderRefreshRecoveryTests {
   [Fact]
   public async Task InferenceRefreshingChangedScopesRecordsProgressOnNewHealth() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var identity = new FakeOpenAIIdentity { RefreshScopes = FakeOpenAIIdentity.GrantedScopes + " extra" };
     var responses = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
     var manager = Manager(store, identity, Catalog(), responses);

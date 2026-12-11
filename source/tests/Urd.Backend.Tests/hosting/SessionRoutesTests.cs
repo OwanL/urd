@@ -6,6 +6,7 @@ using SkiaSharp;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
+using Urd.Core.Security;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Xunit;
@@ -52,6 +53,83 @@ public sealed class SessionRoutesTests {
     Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     using HttpResponseMessage rejected = await RequestAsync(server.Client, HttpMethod.Get, PathFor(refused));
     Assert.Equal(HttpStatusCode.NotFound, rejected.StatusCode);
+  }
+
+  [Fact]
+  public async Task OperationInterruptDoesNotNeedAnExecutionIdAndQueueHoldHasAnAddressedRelease() {
+    using var database = new TemporaryDatabase();
+    Guid sessionId = Guid.NewGuid();
+    using (UrdStore store = UrdStore.Open(database.Path))
+      store.Sessions.CreatePrimary(sessionId);
+    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database),
+        testProfileProtector: UnavailableProfileSecretProtector.Instance);
+    await server.WaitForReadyAsync();
+    string path = $"/api/sessions/{sessionId}";
+    var message = new UserMessageSubmission(Guid.NewGuid(), 0, "interrupted", TestLlmSelection.Default);
+    using HttpResponseMessage stop = await RequestAsync(server.Client, HttpMethod.Post,
+        $"{path}/message-submissions/{message.SubmissionId}/interrupt", JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.OK, stop.StatusCode);
+    Assert.Equal(new OperationInterruptReceipt(message.SubmissionId, OperationInterruptStatus.Prevented),
+        await stop.Content.ReadFromJsonAsync<OperationInterruptReceipt>(json));
+    using HttpResponseMessage late = await RequestAsync(server.Client, HttpMethod.Post, $"{path}/message-submissions",
+        JsonContent.Create(message, options: json));
+    Assert.Equal(HttpStatusCode.OK, late.StatusCode);
+    UserMessageReceipt refused = Assert.IsType<UserMessageReceipt>(await late.Content.ReadFromJsonAsync<UserMessageReceipt>(json));
+    Assert.Equal(MessageRefusalReason.Stopping, refused.RefusalReason);
+    Assert.Equal(message, refused.Submission);
+
+    Guid continuation = Guid.NewGuid();
+    using HttpResponseMessage interruptedContinuation = await RequestAsync(server.Client, HttpMethod.Post,
+        $"{path}/continuations/{continuation}/interrupt", JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.OK, interruptedContinuation.StatusCode);
+    Assert.Equal(new OperationInterruptReceipt(continuation, OperationInterruptStatus.Prevented),
+        await interruptedContinuation.Content.ReadFromJsonAsync<OperationInterruptReceipt>(json));
+
+    Guid prompt = Guid.NewGuid(), resume = Guid.NewGuid();
+    using HttpResponseMessage hold = await RequestAsync(server.Client, HttpMethod.Post, $"{path}/prompt-queue/{prompt}/interrupt", JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.OK, hold.StatusCode);
+    OperationInterruptReceipt holding = Assert.IsType<OperationInterruptReceipt>(
+        await hold.Content.ReadFromJsonAsync<OperationInterruptReceipt>(json));
+    Assert.Equal(OperationInterruptStatus.Requested, holding.Status);
+    Assert.Null(holding.ExecutionId);
+    Guid checkpoint = Assert.IsType<Guid>(holding.InterruptId);
+    using HttpResponseMessage snapshot = await RequestAsync(server.Client, HttpMethod.Get, $"{path}/snapshot");
+    Assert.Equal(HttpStatusCode.OK, snapshot.StatusCode);
+    SessionSnapshot paused = Assert.IsType<SessionSnapshot>(await snapshot.Content.ReadFromJsonAsync<SessionSnapshot>(json));
+    Assert.Equal(checkpoint, paused.PromptQueueInterruptId);
+
+    var queued = new UserMessageSubmission(prompt, 0, "wait for credentials", TestLlmSelection.Create(
+        TestLlmSelection.Default.Connection with { Authentication = AuthenticationMethod.ApiKey }));
+    using HttpResponseMessage enqueue = await RequestAsync(server.Client, HttpMethod.Post, $"{path}/prompt-queue",
+        JsonContent.Create(queued, options: json));
+    Assert.Equal(HttpStatusCode.OK, enqueue.StatusCode);
+    string resumePath = $"{path}/prompt-queue/resumptions/{resume}";
+    using HttpResponseMessage missing = await RequestAsync(server.Client, HttpMethod.Get, resumePath);
+    Assert.Equal(HttpStatusCode.OK, missing.StatusCode);
+    Assert.Equal("application/json", missing.Content.Headers.ContentType?.MediaType);
+    Assert.Equal("null", await missing.Content.ReadAsStringAsync());
+    using HttpResponseMessage release = await RequestAsync(server.Client, HttpMethod.Post,
+        $"{path}/prompt-queue/interrupts/{checkpoint}/resume/{resume}", JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.OK, release.StatusCode);
+    var expected = new PromptQueueResumeReceipt(resume, checkpoint, PromptQueueResumeStatus.Released);
+    Assert.Equal(expected, await release.Content.ReadFromJsonAsync<PromptQueueResumeReceipt>(json));
+    using HttpResponseMessage waiting = await RequestAsync(server.Client, HttpMethod.Get, $"{path}/snapshot");
+    Assert.Equal(HttpStatusCode.OK, waiting.StatusCode);
+    using JsonDocument waitingBody = JsonDocument.Parse(await waiting.Content.ReadAsStringAsync());
+    Assert.Equal(resume, waitingBody.RootElement.GetProperty("promptQueueResumeOperationId").GetGuid());
+
+    using HttpResponseMessage stopRelease = await RequestAsync(server.Client, HttpMethod.Post, $"{resumePath}/interrupt", JsonBody("{}"));
+    Assert.Equal(HttpStatusCode.OK, stopRelease.StatusCode);
+    OperationInterruptReceipt stopped = Assert.IsType<OperationInterruptReceipt>(
+        await stopRelease.Content.ReadFromJsonAsync<OperationInterruptReceipt>(json));
+    Assert.Equal(OperationInterruptStatus.Requested, stopped.Status);
+    using HttpResponseMessage retained = await RequestAsync(server.Client, HttpMethod.Get, resumePath);
+    Assert.Equal(HttpStatusCode.OK, retained.StatusCode);
+    Assert.Equal(expected, await retained.Content.ReadFromJsonAsync<PromptQueueResumeReceipt>(json));
+    using HttpResponseMessage reheld = await RequestAsync(server.Client, HttpMethod.Get, $"{path}/snapshot");
+    SessionSnapshot heldAgain = Assert.IsType<SessionSnapshot>(await reheld.Content.ReadFromJsonAsync<SessionSnapshot>(json));
+    Assert.Equal(stopped.InterruptId, heldAgain.PromptQueueInterruptId);
+    Assert.Null(heldAgain.PromptQueueResumeOperationId);
   }
 
   [Fact]

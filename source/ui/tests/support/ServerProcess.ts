@@ -1,14 +1,17 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const assembly =
   process.env.URD_TEST_SERVER_ASSEMBLY ??
   fileURLToPath(
-    new URL("../../../hosting/server/bin/Release/net10.0/Urd.Server.dll", import.meta.url),
+    new URL(
+      "../../../tests/Urd.Backend.Tests/bin/Release/net10.0/Urd.Backend.Tests.dll",
+      import.meta.url,
+    ),
   );
 
 export class ServerProcessNotStoppedError extends Error {
@@ -43,10 +46,17 @@ export class ServerProcess {
   }
 
   static async start(options: { dataRoot?: string } = {}): Promise<ServerProcess> {
+    if (basename(assembly) !== "Urd.Backend.Tests.dll")
+      throw new Error(
+        "URD_TEST_SERVER_ASSEMBLY must point to Urd.Backend.Tests.dll, not the production server",
+      );
     await access(assembly);
     const ownsDataRoot = options.dataRoot === undefined;
     const dataRoot = options.dataRoot ?? (await mkdtemp(join(tmpdir(), "urd-ui-integration-")));
     let child: ChildProcessWithoutNullStreams;
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("URD_HOST_")),
+    );
     try {
       child = spawn(
         process.env.DOTNET_HOST_PATH ?? "dotnet",
@@ -56,7 +66,7 @@ export class ServerProcess {
           windowsHide: true,
           // Keep the fixture provider reachable without contacting the public pricing feed.
           env: {
-            ...process.env,
+            ...environment,
             https_proxy: "http://127.0.0.1:0",
             HTTPS_PROXY: "http://127.0.0.1:0",
             no_proxy: "127.0.0.1,localhost",

@@ -353,6 +353,12 @@ export class ProviderSettingsController {
     }
   }
 
+  refreshAfterSecrets(): void {
+    this.stopReads();
+    this.changed();
+    if (this.canRead) void this.read();
+  }
+
   private schedulePoll(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -426,17 +432,28 @@ export class ProviderSettingsController {
     });
   }
 
+  private credentialsUnavailable(connection: ProviderConnection): boolean {
+    return (
+      connection.authentication !== "none" &&
+      !!this.snapshot.credentials[connection.id]?.credentialsUnavailable
+    );
+  }
+
   save(connection: ProviderConnection): Promise<void> {
-    return this.canMutate ? this.connectionCommands.save(connection) : Promise.resolve();
+    return this.canMutate && !this.credentialsUnavailable(connection)
+      ? this.connectionCommands.save(connection)
+      : Promise.resolve();
   }
 
   requestConfirmation(kind: "disconnect" | "remove", connection: ProviderConnection): void {
-    if (this.canMutate) this.patch({ confirmation: { kind, connection } });
+    if (this.canMutate && !this.credentialsUnavailable(connection))
+      this.patch({ confirmation: { kind, connection } });
   }
 
   async confirm(): Promise<void> {
     const confirmation = this.snapshot.confirmation;
-    if (!confirmation || !this.canMutate) return;
+    if (!confirmation || !this.canMutate || this.credentialsUnavailable(confirmation.connection))
+      return;
     if (this.bucketRequest?.connection.id === confirmation.connection.id)
       this.skipBucketSuggestions();
     await this.connectionCommands.confirm(confirmation);
@@ -455,6 +472,7 @@ export class ProviderSettingsController {
   }
 
   replaceApiKey(connection: ProviderConnection, setup = false): Promise<void> {
+    if (this.credentialsUnavailable(connection)) return Promise.resolve();
     const view = this.setupView;
     return this.credentialCommands.replaceApiKey(
       connection,
@@ -464,10 +482,13 @@ export class ProviderSettingsController {
   }
 
   beginSignIn(connection: ProviderConnection, setup = false): Promise<void> {
+    if (this.credentialsUnavailable(connection)) return Promise.resolve();
     return this.signInTabs.beginSignIn(connection, setup);
   }
 
   cancelSignIn(signIn: ProviderSignIn): Promise<void> {
+    const connection = this.snapshot.connections.find((item) => item.id === signIn.connectionId);
+    if (connection && this.credentialsUnavailable(connection)) return Promise.resolve();
     if (this.newConnectionId === signIn.connectionId) this.newConnectionId = null;
     return this.signInTabs.cancelSignIn(signIn);
   }

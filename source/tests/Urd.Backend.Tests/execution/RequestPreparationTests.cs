@@ -77,7 +77,8 @@ public sealed class RequestPreparationTests {
       Assert.Equal(requestId, ReadDelivery(database, original).RequestId);
       Assert.Equal(1L, ReadAttempt(database, requestId));
       if (!resume) {
-        Assert.Equal(StopStatus.Requested, (await recovered.RequestStopAsync(runId, StopAction.EndPaused)).Status);
+        Assert.Equal(StopStatus.Requested, (await recovered.RequestStopAsync(runId, StopAction.EndPaused,
+            expectedInterruptId: paused.InterruptId)).Status);
         Assert.Equal(ExecutionOutcome.Cancelled, (await recovered.WaitForExecutionFinishAsync(runId)).Outcome);
         Assert.Equal(0, restartedClient.Calls);
         Assert.Equal(1L, ReadAttempt(database, requestId));

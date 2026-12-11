@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Playwright;
+using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
 using Xunit;
 
@@ -1374,7 +1375,8 @@ public sealed class BrowserToolLoopbackTests {
         </body></html>
         """);
       sandbox.host = new BrowserHost(sandbox.profileRoot, _ => Task.FromResult(false),
-          browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), savedLoginFill: savedLoginFill);
+          browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), savedLoginFill: savedLoginFill,
+          secretProtector: TestProfileSecrets.Protector);
       sandbox.Tool = new BrowserTool(sandbox.host);
       // Provisioning surfaces here, before any assertion, on the machine's first run.
       Guid warmingOwner = Guid.NewGuid();

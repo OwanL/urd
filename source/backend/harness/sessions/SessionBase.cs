@@ -257,6 +257,8 @@ public abstract partial class SessionBase {
     return snapshot with {
       StopAction = ReadStopAction(snapshot, interrupt),
       InterruptId = interrupt?.Id,
+      PromptQueueInterruptId = inputs.QueueInterruptId,
+      PromptQueueResumeOperationId = IsPrimary ? executionController.ReadInterruptibleQueueResume(AllowsInterruption) : null,
       PendingResumeOperationId = interrupt?.PendingResumeOperationId,
       ActiveResumeOperationId = CurrentExecution?.ResumeOperationId,
       RequiresRecovery = needsAttention,
@@ -353,21 +355,24 @@ public abstract partial class SessionBase {
   }
 
   public Task<StopReceipt> RequestStopAsync(Guid executionId, StopAction? expectedAction = null,
-      Guid? expectedResumeOperationId = null) {
+      Guid? expectedResumeOperationId = null, Guid? expectedInterruptId = null) {
     if (executionId == Guid.Empty)
       throw new ArgumentException("An execution ID is required.", nameof(executionId));
     if (expectedAction is { } action && !Enum.IsDefined(action))
       throw new ArgumentOutOfRangeException(nameof(expectedAction));
     if (expectedResumeOperationId == Guid.Empty || (expectedResumeOperationId is not null && expectedAction != StopAction.Interrupt))
       throw new ArgumentOutOfRangeException(nameof(expectedResumeOperationId));
+    if (expectedInterruptId == Guid.Empty || (expectedInterruptId is not null && expectedAction != StopAction.EndPaused))
+      throw new ArgumentOutOfRangeException(nameof(expectedInterruptId));
     return IsPrimary && manager is not null
-        ? manager.StopTreeAsync(this, executionId, expectedAction, expectedResumeOperationId)
-        : StopLocalAsync(executionId, expectedAction, expectedResumeOperationId);
+        ? manager.StopTreeAsync(this, executionId, expectedAction, expectedResumeOperationId, expectedInterruptId)
+        : StopLocalAsync(executionId, expectedAction, expectedResumeOperationId, expectedInterruptId);
   }
 
-  private async Task<StopReceipt> StopLocalAsync(Guid executionId, StopAction? expectedAction, Guid? expectedResumeOperationId) {
+  private async Task<StopReceipt> StopLocalAsync(Guid executionId, StopAction? expectedAction, Guid? expectedResumeOperationId,
+      Guid? expectedInterruptId) {
     using var _ = await sessionLock.AcquireAsync();
-    return StopTree(executionId, [this], expectedAction, expectedResumeOperationId);
+    return StopTree(executionId, [this], expectedAction, expectedResumeOperationId, expectedInterruptId);
   }
   internal Task<SessionExecutionResult> WaitForExecutionFinishAsync(Guid executionId, CancellationToken cancellation = default) =>
       executionController.WaitForFinishAsync(executionId, cancellation);

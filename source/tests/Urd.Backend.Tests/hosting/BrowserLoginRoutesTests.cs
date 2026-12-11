@@ -30,7 +30,7 @@ public sealed class BrowserLoginRoutesTests {
     string root = Path.GetDirectoryName(database.Path)!;
     var logins = new WindowsBrowserLoginStore(root);
     await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("Must not run."));
-    sessions.ConfigureBrowser(root);
+    sessions.ConfigureBrowser(root, TestProfileSecrets.Protector);
     Guid owner = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
 

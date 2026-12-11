@@ -6,6 +6,18 @@ Core is an ASP.NET-free .NET library. The [server](server.md) composes it with S
 
 `UrdStore` owns the shared SQLite database. `DatabaseSchema` defines the current schema; schema 36 is the durable-data baseline, including development builds. Fresh/version-0 databases create current tables and indexes transactionally and start setup incomplete. Schema 36 profiles upgrade with setup complete. Every later durable schema change must bump the version and register a migration from the previous supported version. `DatabaseMigrations` applies required steps and the version change together in one startup transaction before using data. Steps must not manage transactions, change the version themselves or modify sidecar files. Failed upgrades must leave prior data recoverable; unsupported or newer versions are refused, never reset or downgraded. Verify upgrades and failure recovery with owned test profiles, not live data.
 
+Schema 72 adds retained operation-addressed Interrupt decisions, immutable input-to-execution
+and resume-generation mappings, and queue-only interrupt checkpoints and release receipts.
+Admission and queue dispatch share these durable fences; both background dispatch and pre-claim
+steering honor the hold. Direct Send and queued-start publication failures fault the registered
+start gate instead of leaving a driver parked or releasing it to send after failed handoff.
+
+Schema 71 adds encrypted provider credentials and the profile's OS-vault key binding, including
+its one-way browser-cookie format marker. The SQL upgrade preserves legacy credentials;
+secret migration runs only after the vault key has been verified and durably bound. Vault
+failures leave credentials intact and do not reset sign-ins. See
+[profile secret protection](../features/profile-secrets.md).
+
 Schema 70 adds checkpoint-bound Resume receipts and a pending Resume reference on interrupted
 pauses. Accepting Resume during cancellation does not clear the pause or release queued prompts;
 the root applies it only after owned cleanup drains. Startup revokes pending intents and changes
@@ -131,8 +143,12 @@ If a running development server owns the normal Release files, preserve it and a
 `-p:BaseOutputPath=bin/Verification/` to build/test commands. This stages isolated per-project
 outputs without changing restore paths. Also add `-p:DefaultItemExcludesInProjectFolder=bin/**`
 to exclude every sibling output directory from SDK content globs; otherwise isolated Web SDK
-builds can recursively copy previous `bin/` outputs. Browser integration can target that server assembly
-with `URD_TEST_SERVER_ASSEMBLY`; never point its temporary test data at a personal profile.
+builds can recursively copy previous `bin/` outputs. Cross-process backend and browser integration
+fixtures run the test assembly's server entrypoint with a synthetic profile-secret protector, not
+production `Main`; they do not validate native vault integration or production CLI composition.
+Build the backend tests in Release before browser integration. To select isolated output, set
+`URD_TEST_SERVER_ASSEMBLY` to its `Urd.Backend.Tests.dll` (not `Urd.Server.dll`). Never point
+test data at a personal profile.
 
 Dependency versions are owned by project references and lockfiles; the shared analyzer is a build-time dependency.
 

@@ -239,7 +239,7 @@ public sealed class PromptQueueTests {
   }
 
   [Fact]
-  public async Task EndingAnInterruptReleasesAnAlreadyAdmittedButUnclaimedPrompt() {
+  public async Task EndingAnInterruptKeepsAnAlreadyAdmittedButUnclaimedPromptHeld() {
     var firstEntered = Signal();
     var releaseFirst = Signal();
     var nextEntered = Signal();
@@ -261,12 +261,16 @@ public sealed class PromptQueueTests {
       Assert.Null(pending.RequestId);
 
       Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run, StopAction.Interrupt)).Status);
-      await WaitForPauseAsync(session, run);
+      SessionSnapshot paused = await WaitForPauseAsync(session, run);
       await AssertQueueAsync(session, held: true, [queued]);
       Assert.Equal(1, client.Calls);
-      Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run, StopAction.EndPaused)).Status);
+      Assert.Equal(StopStatus.Requested, (await session.RequestStopAsync(run, StopAction.EndPaused,
+          expectedInterruptId: paused.InterruptId)).Status);
       Assert.Equal(ExecutionOutcome.Cancelled,
           (await session.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
+      await AssertQueueAsync(session, held: true, [queued]);
+      Guid queueInterrupt = Assert.IsType<Guid>((await session.ReadSnapshotAsync()).PromptQueueInterruptId);
+      Assert.Equal(PromptQueueResumeStatus.Released, (await session.ResumePromptQueueAsync(queueInterrupt, Guid.NewGuid())).Status);
 
       await nextEntered.Task.WaitAsync(TestTimeout);
       nextRun = Assert.IsType<Guid>((await session.ReadSnapshotAsync()).UnsettledExecutionId);
@@ -338,9 +342,13 @@ public sealed class PromptQueueTests {
       ContinuationReceipt receipt = Assert.IsType<ContinuationReceipt>(await recovered.ContinueAsync(continuation));
       Assert.Equal(interruptedRun, receipt.ExecutionId);
     } else {
-      Assert.Equal(StopStatus.Requested, (await recovered.RequestStopAsync(interruptedRun, StopAction.EndPaused)).Status);
+      Assert.Equal(StopStatus.Requested, (await recovered.RequestStopAsync(interruptedRun, StopAction.EndPaused,
+          expectedInterruptId: paused.InterruptId)).Status);
       Assert.Equal(ExecutionOutcome.Cancelled,
           (await recovered.WaitForExecutionFinishAsync(interruptedRun).WaitAsync(TestTimeout)).Outcome);
+      await AssertQueueAsync(recovered, held: true, prompts);
+      Guid queueInterrupt = Assert.IsType<Guid>((await recovered.ReadSnapshotAsync()).PromptQueueInterruptId);
+      Assert.Equal(PromptQueueResumeStatus.Released, (await recovered.ResumePromptQueueAsync(queueInterrupt, Guid.NewGuid())).Status);
     }
 
     await lastPromptSent.Task.WaitAsync(TestTimeout);

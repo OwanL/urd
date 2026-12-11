@@ -116,6 +116,7 @@ internal static class ProviderRoutes {
           ProviderFailure.CopilotNotConfigured or ProviderFailure.CatalogRefreshInProgress => StatusCodes.Status409Conflict,
       ProviderFailure.SignInRejected => StatusCodes.Status400BadRequest,
       ProviderFailure.DiscoveryUnsupported => StatusCodes.Status422UnprocessableEntity,
+      ProviderFailure.CredentialsUnavailable => StatusCodes.Status503ServiceUnavailable,
       _ => StatusCodes.Status502BadGateway
     };
     return Results.Json(new { error = failure.Failure }, statusCode: status);
@@ -135,6 +136,8 @@ internal static class ProviderRoutes {
           <!doctype html><html lang="en"><meta charset="utf-8"><title>Urd sign-in</title>
           <p>Sign-in completed. You can close this page.</p><script>window.close()</script></html>
           """, "text/html; charset=utf-8");
+    } catch (ProviderOperationException failure) when (failure.Failure == ProviderFailure.CredentialsUnavailable) {
+      return MapProviderFailure(failure);
     } catch (ProviderOperationException) {
       return Results.BadRequest();
     } catch (InvalidOperationException) when (IsApplicationStopping(http)) {

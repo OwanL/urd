@@ -211,9 +211,15 @@ provider calls.
 | DELETE `/api/sessions/{sessionId}/prompt-queue[/{submissionId}]` | 204; removes all or one unclaimed prompt, without changing already claimed requests |
 | POST `/api/sessions/{sessionId}/message-edits` | `MessageEditSubmission` → 200 `MessageEditReceipt` after Stop/settlement and committed replacement |
 | GET `/api/sessions/{sessionId}/message-edits/{operationId}` | 200 committed edit receipt or literal JSON `null` |
-| POST `/api/sessions/{sessionId}/executions/{executionId}/stop` | `{expectedAction: "interrupt", expectedResumeOperationId?}` or legacy `{expectedAction: "endPaused"}` → 200 `StopReceipt` for Requested or Settled; 404 NotFound; 409 Unavailable or Stale |
+| POST `/api/sessions/{sessionId}/executions/{executionId}/stop` | `{expectedAction: "interrupt", expectedResumeOperationId?}` or legacy `{expectedAction: "endPaused", expectedInterruptId?}` → 200 `StopReceipt` for Requested or Settled; 404 NotFound; 409 Unavailable or Stale |
 | POST `/api/sessions/{sessionId}/continuations` | `ContinuationSubmission` → 200 `{sessionId, operationId, executionId}`; 409 when stale or unavailable |
 | GET `/api/sessions/{sessionId}/continuations/{operationId}` | 200 retained receipt or literal JSON `null` |
+| POST `/api/sessions/{sessionId}/message-submissions/{operationId}/interrupt` | Empty JSON object `{}` → 200 `OperationInterruptReceipt` targeting the exact direct Send |
+| POST `/api/sessions/{sessionId}/continuations/{operationId}/interrupt` | Empty JSON object `{}` → 200 `OperationInterruptReceipt` targeting the exact Continue or Resume |
+| POST `/api/sessions/{sessionId}/prompt-queue/{operationId}/interrupt` | Empty JSON object `{}` → 200 `OperationInterruptReceipt`; holds an undispatched prompt's queue or interrupts its exact admitted generation |
+| POST `/api/sessions/{sessionId}/prompt-queue/interrupts/{interruptId}/resume/{operationId}` | Empty JSON object `{}` → 200 `{operationId, interruptId, status: "released" \| "stale"}`; compare-clears the exact queue-only hold |
+| GET `/api/sessions/{sessionId}/prompt-queue/resumptions/{operationId}` | 200 retained queue Resume receipt or literal JSON `null`; read-only, never replays release |
+| POST `/api/sessions/{sessionId}/prompt-queue/resumptions/{operationId}/interrupt` | Empty JSON object `{}` → 200 `OperationInterruptReceipt` targeting the exact queue Resume |
 | POST `/api/sessions/{sessionId}/executions/{executionId}/pending-inputs/{submissionId}/remove` | Empty JSON object `{}` → 200 boolean; false if already claimed, retired or unavailable |
 | POST `/api/sessions/{sessionId}/compactions` | `ManualCompactionRequest` → 200 `CompactionReceipt`; 409 when admission is unavailable |
 | GET `/api/sessions/{sessionId}/compactions/operations/{operationId}` | 200 receipt or literal JSON `null` |
@@ -259,12 +265,37 @@ original PUT under the same ID. Never fall back to legacy create to retry an unc
 ### Session commands and reads
 
 Stop requires the action observed by the caller: `interrupt` for owned work, or the legacy
-`endPaused` action for a drained saved run. The UI uses Interrupt/Resume only. The legacy terminal
-action is run-scoped, not checkpoint-fenced: it can end a later pause of the same run and release
-its queue. It must not be used as an ordinary Interrupt retry. A stale action/state pairing
-returns 409 and does not perform the other action. Requested interrupt receipts include
+`endPaused` action for a drained saved run. The UI uses Interrupt/Resume only. Ending a cold,
+explicitly interrupted run also requires `expectedInterruptId`; a delayed command cannot end a
+later checkpoint of the same run. This terminal action preserves a queue-only hold, even if the
+queue is empty. Quota/outage-only terminal stops do not require an interrupt checkpoint. A settled
+terminal retry is a no-op. A stale action/state pairing returns 409 and does not perform the other action. Requested interrupt receipts include
 an `interruptId`, persisted on the primary interrupted pause and exposed in its snapshot.
 Stop acknowledgement means the interrupt intent was saved, not that cleanup has drained.
+
+Operation-addressed Interrupt does not wait for the initiating Send or Resume response. Its
+receipt is `{operationId, status: "prevented" | "requested" | "stale", executionId?, interruptId?}`.
+`prevented` retains a pre-admission veto: a delayed direct Send is refused with `stopping`, and a
+delayed Continue/Resume is rejected without starting work. `requested` acknowledges a committed
+execution interrupt or queue-only hold, not completed cleanup. A queue-only receipt has an
+`interruptId` but no execution ID; the current checkpoint is exposed as `promptQueueInterruptId`
+in snapshots and `held` in the queue view. Queued inputs remain queued, including a delayed enqueue
+that arrives after its Interrupt. `stale` cannot affect a newer execution or control generation.
+Unavailable/storage failures are not reported as stale. Exact retries return retained decisions;
+they never repeat provider or tool effects. Redispatch does not rewrite an input's original
+execution-generation mapping. Inputs admitted before schema 72 have no safely inferable mapping;
+operation Interrupt may therefore return stale for those inputs. Clients may refresh authoritative
+state to expose a separately addressed action, but must not retarget the stale command.
+
+Queue-only Resume has a client-generated operation ID and requires its exact hold ID. Reusing
+that operation with a different hold conflicts. Interrupt can veto an unadmitted release, re-hold
+its still-waiting queue, or interrupt the exact generation reached by its first eligible dispatch.
+An empty release finishes immediately and cannot bind to a future unrelated Send. Snapshots expose
+`promptQueueResumeOperationId` only while that exact release remains interruptible; it is omitted
+once the release is empty, settled, superseded or revoked by restart. Clearing a queue does not clear
+its hold; the user can Resume an empty held queue. Held checkpoints survive restart. Restart
+re-holds surviving captured prompts even after a release partially dispatched, without allowing
+that old release to target a later execution generation.
 
 Continue requires `resumePaused`. When `true`, `expectedLastExecutionId` names the paused execution
 and `expectedInterruptId` targets its explicit interrupt checkpoint. The receipt returns the same

@@ -47,7 +47,11 @@ public sealed class ProviderRoutesTests {
     Assert.True(credentials.HasCredentials);
     Assert.Equal(connection,
         Assert.Single(await GetAsync<ProviderConnection[]>(server.Client, "/api/providers/available")));
-    Assert.Contains(Secret, Assert.Single(StoredProviders.Read(database)).Credentials!);
+    StoredProviderRow stored = Assert.Single(StoredProviders.Read(database));
+    Assert.Null(stored.Credentials);
+    Assert.NotNull(stored.CredentialsProtected);
+    Assert.NotEmpty(stored.CredentialsProtected);
+    Assert.Equal(-1, stored.CredentialsProtected.AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes(Secret)));
 
     ProviderModelCatalog empty = await GetAsync<ProviderModelCatalog>(server.Client, PathFor(connection, "/models"));
     Assert.Null(empty.RefreshedAt);

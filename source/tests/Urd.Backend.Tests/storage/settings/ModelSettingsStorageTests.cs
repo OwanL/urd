@@ -15,7 +15,7 @@ public sealed class ModelSettingsStorageTests {
     var original = new ModelSettings(first, "manual-model", ModelFamily.Anthropic, true, 128_000);
     var updated = original with { Family = ModelFamily.Google, SupportsImages = false, ContextWindow = 196_608 };
     var isolated = original with { ConnectionId = second };
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestProfileSecrets.Open(database.Path)) {
       store.Providers.Add(Connection(first));
       store.Providers.Add(Connection(second));
       Assert.Empty(store.ModelSettings.List(first));

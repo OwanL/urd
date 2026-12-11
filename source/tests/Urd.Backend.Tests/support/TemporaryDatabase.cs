@@ -4,7 +4,7 @@ namespace Urd.Backend.Tests.Support;
 
 // Isolated SQLite file in a temp directory, with raw SQL helpers for test setup and checks.
 internal sealed class TemporaryDatabase : IDisposable {
-  internal const long CurrentSchemaVersion = 70;
+  internal const long CurrentSchemaVersion = 72;
   private readonly string directory;
 
   internal TemporaryDatabase(string directoryPrefix = "urd-identity-tests") {
@@ -63,12 +63,27 @@ internal sealed class TemporaryDatabase : IDisposable {
   }
 
   internal void RemoveInterruptResumeSchema() {
+    RemoveProfileSecretSchema();
     Execute("DROP INDEX IF EXISTS execution_pauses_resume_operation;");
     if (Scalar("SELECT 1 FROM pragma_table_info('execution_pauses') WHERE name = 'resume_operation_id';") is not null)
       Execute("ALTER TABLE execution_pauses DROP COLUMN resume_operation_id;");
     if (Scalar("SELECT 1 FROM pragma_table_info('execution_resume_receipts') WHERE name = 'expected_interrupt_id';") is not null)
       Execute("ALTER TABLE execution_resume_receipts DROP COLUMN expected_interrupt_id;");
   }
+
+  internal void RemoveProfileSecretSchema() {
+    RemoveOperationInterruptSchema();
+    Execute("DROP TABLE IF EXISTS profile_key_binding;");
+    if (Scalar("SELECT 1 FROM pragma_table_info('provider_connections') WHERE name = 'credentials_protected';") is not null)
+      Execute("ALTER TABLE provider_connections DROP COLUMN credentials_protected;");
+  }
+
+  internal void RemoveOperationInterruptSchema() => Execute("""
+      DROP TABLE IF EXISTS prompt_queue_control;
+      DROP TABLE IF EXISTS prompt_queue_resumes;
+      DROP TABLE IF EXISTS session_input_generations;
+      DROP TABLE IF EXISTS session_operation_interrupts;
+      """);
 
   // Removes dimensions before reconstructing a schema 64 or earlier fixture.
   internal void RemoveMarkdownImageDimensions() {

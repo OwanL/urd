@@ -10,7 +10,7 @@ import { useNewChatImages } from "./useNewChatImages.ts";
 export function useNewChatDraft(
   client: SessionClient,
   workspace: WorkspaceCommandAccess,
-  onForegroundPromotion: (id: string) => void,
+  onForegroundPromotion: (id: string, operationId: string) => void,
 ) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [, changed] = useState(0);
@@ -41,7 +41,7 @@ export function useNewChatDraft(
               [id]: { ...newChat(selection), knownExecutionId: receipt.executionId },
             },
           });
-          if (saved && foreground) onForegroundPromotion(id);
+          if (saved && foreground) onForegroundPromotion(id, receipt.submission.submissionId);
           return saved;
         },
       }),

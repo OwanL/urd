@@ -283,7 +283,7 @@ for (const queueMessages of [false, true]) {
       assert.equal(queued.length, 0);
       await draft.fill("Draft to preserve");
     }
-    const button = page.getByRole("button", { name: "Continue", exact: true });
+    const button = page.getByRole("button", { name: "Resume", exact: true });
     await button.waitFor({ state: "visible" });
     const continued = page.waitForResponse(
       (response) => new URL(response.url()).pathname === `/api/sessions/${sessionId}/continuations`,
@@ -303,7 +303,7 @@ for (const queueMessages of [false, true]) {
   });
 }
 
-void test("rapid interrupt, resume, and interrupt waits for matching receipts", async (t) => {
+void test("rapid interrupt and Resume can be interrupted before Continue acknowledges", async (t) => {
   const server = await createServer({ server: { port: 0 }, appType: "custom" });
   t.after(() => server.close());
   server.middlewares.use((request, response, next) => {
@@ -337,6 +337,7 @@ void test("rapid interrupt, resume, and interrupt waits for matching receipts", 
   // The accepted execution is known locally before its first active snapshot arrives.
   let current = snapshot({ queuedInputExecutionId: firstExecutionId });
   const stops: Array<{ expectedAction: string; expectedResumeOperationId?: string | null }> = [];
+  const interrupts: string[] = [];
   const continuations: ContinuationSubmission[] = [];
   let releaseStop!: () => void;
   let releaseContinue!: () => void;
@@ -362,6 +363,28 @@ void test("rapid interrupt, resume, and interrupt waits for matching receipts", 
   const continuePath = `/api/sessions/${sessionId}/continuations`;
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    const resumeInterrupt = /^(.+\/continuations)\/([^/]+)\/interrupt$/.exec(path);
+    if (resumeInterrupt?.[1] === continuePath) {
+      assert.deepEqual(route.request().postDataJSON(), {});
+      const operationId = resumeInterrupt[2]!;
+      interrupts.push(operationId);
+      current = snapshot({
+        unsettledExecutionId: firstExecutionId,
+        canContinue: true,
+        stopAction: "endPaused",
+        interruptId: "20000000-0000-0000-0000-000000000004",
+        pauses: [{ reason: "interrupted", providerId: null, providerName: null, agentCount: 1 }],
+      });
+      secondStopReceived();
+      return route.fulfill({
+        json: {
+          operationId,
+          status: "requested",
+          executionId: firstExecutionId,
+          interruptId: current.interruptId,
+        },
+      });
+    }
     switch (path) {
       case "/api/workspace/tabs":
         return route.fulfill({ json: { revision: 0, tabs: [sessionId], pinnedCount: 0 } });
@@ -400,8 +423,7 @@ void test("rapid interrupt, resume, and interrupt waits for matching receipts", 
         return route.fulfill({ json: [] });
       case stopPath: {
         stops.push(route.request().postDataJSON());
-        if (stops.length === 1) await stopReceipt;
-        else secondStopReceived();
+        await stopReceipt;
         return route.fulfill({
           json: {
             executionId: firstExecutionId,
@@ -441,7 +463,6 @@ void test("rapid interrupt, resume, and interrupt waits for matching receipts", 
   await page.waitForFunction(() => document.querySelector('[aria-label="Resume"]'));
   await resume.click();
   await page.waitForFunction(() => document.querySelector('[aria-label="Stop"]'));
-  await page.waitForTimeout(250);
   assert.equal(stops.length, 1);
   assert.equal(stops[0]?.expectedAction, "interrupt");
   assert.equal(continuations.length, 0, "Continue must wait for the interrupt receipt");
@@ -469,18 +490,15 @@ void test("rapid interrupt, resume, and interrupt waits for matching receipts", 
   current = snapshot({ ...running, pendingResumeOperationId: resumeOperationId });
   await page.evaluate((id) => window.pausedRunFixture.notify(id, "running"), sessionId);
   await stop.click();
-  await page.waitForFunction(() => document.querySelector('[aria-label="Resume"]'));
-  await page.waitForTimeout(250);
-  assert.equal(stops.length, 1, "second Stop must wait for the Continue receipt");
-  await assertPreserved();
-  const secondStopRequest = page.waitForRequest(
-    (request) => new URL(request.url()).pathname === stopPath,
-  );
-  releaseContinue();
-  await secondStopRequest;
   await secondStopPosted;
-  assert.equal(stops.length, 2);
-  assert.equal(stops[1]?.expectedAction, "interrupt");
-  assert.equal(stops[1]?.expectedResumeOperationId, resumeOperationId);
+  await resume.waitFor();
+  assert.equal(
+    await resume.isEnabled(),
+    true,
+    "Resume is usable while the previous Continue acknowledgement is held",
+  );
+  assert.deepEqual(interrupts, [resumeOperationId]);
+  assert.equal(stops.length, 1, "never fall back to stopping the current generation");
   await assertPreserved();
+  releaseContinue();
 });

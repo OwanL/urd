@@ -5,6 +5,7 @@ import type {
 import type { LlmSelection } from "../providers/LlmSelection.ts";
 import type { ContinuationReceipt } from "../sessions/inputs/Continuation.ts";
 import type { StopAction } from "../sessions/inputs/Stop.ts";
+import type { StartInterruptReceipt, StartOperation } from "../sessions/inputs/StartOperation.ts";
 import type { PromptQueueReceipt } from "../sessions/inputs/PromptQueue.ts";
 import type { UserMessageReceipt } from "../sessions/inputs/UserMessageSubmission.ts";
 import type { SessionSnapshot } from "../sessions/SessionSnapshot.ts";
@@ -25,6 +26,13 @@ export interface ChatResumeState {
   readonly operationId: string;
   readonly interruptId?: string;
   readonly phase: "waiting-for-interrupt" | "admitting" | "accepted";
+}
+
+export interface StartInterruptState {
+  readonly start: StartOperation;
+  readonly pending: boolean;
+  readonly confirmed: boolean;
+  readonly error?: string;
 }
 
 // Status of a pending-input removal shown by the chat.
@@ -93,6 +101,8 @@ export interface ChatCommands {
     readonly subagentProviderError: { readonly sessionId: string; readonly message: string } | null;
     readonly compactions: Readonly<Record<string, ChatCompactionState>>;
     readonly pendingInputRemovals: Readonly<Record<string, PendingInputRemovalState>>;
+    readonly queueHolds: Readonly<Record<string, { interruptId: string; observeAfter: number }>>;
+    readonly startInterrupts: Readonly<Record<string, StartInterruptState>>;
   };
   observeSnapshot(
     snapshot: SessionSnapshot,
@@ -147,6 +157,9 @@ export interface ChatCommands {
     defaultSelection: LlmSelection | null,
   ): Promise<void>;
   stop(id: string, snapshot: SessionSnapshot, stopId: string | undefined): Promise<void>;
+  canInterruptStart(id: string, start: StartOperation): boolean;
+  interruptStart(id: string, start: StartOperation): Promise<StartInterruptReceipt | null>;
+  resumePromptQueue(id: string, interruptId: string): Promise<void>;
   checkReceipt(id: string): Promise<UserMessageReceipt | null>;
   retryOriginalSubmission(id: string): Promise<UserMessageReceipt | null>;
   checkContinuationReceipt(id: string): Promise<ContinuationReceipt | null>;

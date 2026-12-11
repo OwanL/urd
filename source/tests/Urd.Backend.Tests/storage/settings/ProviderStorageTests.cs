@@ -10,7 +10,7 @@ public sealed class ProviderStorageTests {
   [Fact]
   public void CredentialMutationRollsBackOnCommitFailure() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var connection = new ProviderConnection(Guid.NewGuid(), "Synthetic", ProviderRoute.ChatGpt,
         LlmApi.OpenAIResponses, new Uri("https://provider.example.invalid/"), AuthenticationMethod.OAuth);
     var registration = new ProviderRegistration("synthetic-client", "synthetic-subject", "test@example.invalid");
@@ -19,6 +19,10 @@ public sealed class ProviderStorageTests {
     ProviderState state = store.Providers.Add(connection);
     state = store.Providers.SetCredentials(connection.Id, state.Generation, registration, originalCredentials);
     StoredProviderRow original = Assert.Single(StoredProviders.Read(database));
+    Assert.Null(original.Credentials);
+    Assert.NotNull(original.CredentialsProtected);
+    Assert.NotEmpty(original.CredentialsProtected);
+    Assert.Equal(-1, original.CredentialsProtected.AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes("old-access")));
     ProviderCredentials replacement = originalCredentials with { AccessToken = "new-access" };
     database.Execute("""
       CREATE TABLE test_parent (id INTEGER PRIMARY KEY);
@@ -29,12 +33,17 @@ public sealed class ProviderStorageTests {
 
     Assert.Throws<SqliteException>(() => store.Providers.SetCredentials(
         connection.Id, state.Generation, registration, replacement));
-    Assert.Equal(original, Assert.Single(StoredProviders.Read(database)));
+    StoredProviderRow rolledBack = Assert.Single(StoredProviders.Read(database));
+    Assert.Equal(original with { CredentialsProtected = null }, rolledBack with { CredentialsProtected = null });
+    Assert.Equal(original.CredentialsProtected, rolledBack.CredentialsProtected);
 
     database.Execute("DROP TRIGGER fail_provider;");
     ProviderState saved = store.Providers.SetCredentials(
         connection.Id, state.Generation, registration, replacement);
     Assert.Equal("new-access", saved.Credentials!.AccessToken);
-    Assert.NotEqual(original, Assert.Single(StoredProviders.Read(database)));
+    StoredProviderRow updated = Assert.Single(StoredProviders.Read(database));
+    Assert.Null(updated.Credentials);
+    Assert.NotNull(updated.CredentialsProtected);
+    Assert.False(original.CredentialsProtected.SequenceEqual(updated.CredentialsProtected));
   }
 }

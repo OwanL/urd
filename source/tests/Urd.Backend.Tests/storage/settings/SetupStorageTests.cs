@@ -13,7 +13,7 @@ public sealed class SetupStorageTests {
   [InlineData(LlmApi.AnthropicMessages, true)]
   public void CopilotAssignmentCountsTowardSetupOnlyWithAValidProtocol(LlmApi? api, bool eligible) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var connection = new ProviderConnection(Guid.NewGuid(), "Copilot", ProviderRoute.GitHubCopilot,
         LlmApi.OpenAIResponses, new Uri("https://api.individual.githubcopilot.com/"), AuthenticationMethod.OAuth);
     store.Providers.Add(connection);

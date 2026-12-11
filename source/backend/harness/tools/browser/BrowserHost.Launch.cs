@@ -25,7 +25,7 @@ internal sealed partial class BrowserHost {
   private async Task<PersistentContext> RunLaunchAsync(Task predecessor) {
     await Task.Yield();
     await predecessor;
-    return await PersistentContext.StartAsync(profilePath, cookiePath, browserCache, shutdown.Token);
+    return await PersistentContext.StartAsync(profilePath, cookiePath, browserCache, shutdown.Token, secretProtector);
   }
 
   private static async Task ExitBrowserAsync(Task<PersistentContext> pending) {
@@ -39,7 +39,8 @@ internal sealed partial class BrowserHost {
     try {
       await browser.ExitAsync();
     } catch (Exception) {
-      // Exiting is best effort; the next launch restores the last staged cookies.
+      // Never include a Playwright or filesystem exception: it may contain cookie values.
+      System.Diagnostics.Trace.TraceWarning("Browser session cookies could not be saved. The previous saved cookies were kept.");
     }
   }
 

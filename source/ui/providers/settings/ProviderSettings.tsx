@@ -1,5 +1,6 @@
 import "./provider-settings.css";
 import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { ProfileSecretsStatus } from "../../profile-secrets/ProfileSecretsStatus.tsx";
 import { Icon } from "../../controls/Icon.tsx";
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { providerLabel } from "../ProviderLabel.ts";
@@ -149,6 +150,12 @@ export function ProviderSettings({
       aria-label="Providers"
       aria-busy={state.reading}
     >
+      {state.profileSecrets && (
+        <ProfileSecretsStatus
+          client={state.profileSecrets}
+          onAvailable={actions.refreshAfterSecrets.bind(actions)}
+        />
+      )}
       {screen !== "overview" && (screen !== "chooser" || state.connections.length > 0) && (
         <button
           type="button"

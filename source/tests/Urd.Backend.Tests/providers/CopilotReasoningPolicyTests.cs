@@ -10,7 +10,7 @@ public sealed class CopilotReasoningPolicyTests {
   [Fact]
   public async Task BucketSelectionsResolveEffortAgainstTheCurrentCatalog() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     using var handler = new ControlledProviderHandler((_, _) => throw new InvalidOperationException("Offline selection made a request."));
     using var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
         copilotClientId: "fixture");

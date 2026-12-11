@@ -9,6 +9,7 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.AI;
 using Urd.Core.Sessions;
+using Urd.Core.Security;
 using Urd.Core.Storage;
 using Urd.Server;
 using Microsoft.AspNetCore.WebUtilities;
@@ -21,7 +22,7 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class McpRoutesTests {
   private const string Secret = "synthetic-mcp-secret-never-persist-plaintext";
-  private const string UnsupportedCredentialsMessage = "Authenticated MCP connections are only supported on Windows.";
+  private const string UnsupportedCredentialsMessage = "MCP credential protection is unavailable.";
 
   [Fact]
   public async Task PublicConnectionsWorkWhenCredentialStorageIsUnsupported() {
@@ -31,7 +32,8 @@ public sealed class McpRoutesTests {
     using var database = new TemporaryDatabase("urd-mcp-unsupported-credentials");
     await using var publicPeer = new McpPeer();
     await using var oauthPeer = new McpPeer(oauth: true);
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await using var server = new RunningServer(RunningServer.OptionsFor(database),
+        testProfileProtector: UnavailableProfileSecretProtector.Instance);
     await server.WaitForReadyAsync();
 
     foreach (string authentication in new[] { "bearerToken", "customHeader" }) {
@@ -72,17 +74,18 @@ public sealed class McpRoutesTests {
     string encrypted = CreateTestProtector()!.Protect(Secret);
     var saved = new SavedMcpServer(Guid.NewGuid(), "Test MCP server", peer.Endpoint.AbsoluteUri,
         oauth ? "automatic" : "bearerToken", ["lookup"], null, oauth ? null : encrypted, oauth ? encrypted : null);
-    using (var store = UrdStore.Open(database.Path))
+    using (var store = TestProfileSecrets.Open(database.Path))
       Assert.True(store.McpServers.Save(saved, false));
 
-    await using (var server = new RunningServer(RunningServer.OptionsFor(database))) {
+    await using (var server = new RunningServer(RunningServer.OptionsFor(database),
+        testProfileProtector: UnavailableProfileSecretProtector.Instance)) {
       await server.WaitForReadyAsync();
       JsonElement reconnect = await SendAsync(server.Client, HttpMethod.Post, $"/api/mcp-servers/{saved.Id}/reconnect", new { });
       JsonElement failed = await WaitForOutcomeAsync(server.Client, reconnect.GetProperty("id").GetGuid(), "failed");
       Assert.Equal(UnsupportedCredentialsMessage, failed.GetProperty("message").GetString());
     }
     Assert.Empty(peer.Paths);
-    using var reopened = UrdStore.Open(database.Path);
+    using var reopened = TestProfileSecrets.Open(database.Path);
     var retained = Assert.IsType<SavedMcpServer>(reopened.McpServers.Find(saved.Id));
     Assert.Equal(saved.Credential, retained.Credential);
     Assert.Equal(saved.OAuthTokens, retained.OAuthTokens);
@@ -314,6 +317,161 @@ public sealed class McpRoutesTests {
     Assert.Equal("lookup", call.Parameters.GetProperty("name").GetString());
     Assert.Equal("northern lights", call.Parameters.GetProperty("arguments").GetProperty("query").GetString());
     Assert.True(call.Parameters.GetProperty("arguments").GetProperty("background").GetBoolean());
+  }
+
+  [Fact]
+  public void SharedSecretsAreBoundToServerAndField() {
+    using var profile = NewProfileProtector();
+    var legacy = new RecordingLegacyProtector();
+    var protection = new McpSecretProtection(Path.GetTempPath(), legacy, profile);
+    Guid id = Guid.NewGuid();
+    string value = protection.Protect(id, "credential", Secret);
+
+    Assert.Equal(Secret, protection.Unprotect(id, "credential", value));
+    Assert.Throws<McpCredentialsUnavailableException>(() => protection.Unprotect(Guid.NewGuid(), "credential", value));
+    Assert.Throws<McpCredentialsUnavailableException>(() => protection.Unprotect(id, "oauth-tokens", value));
+    Assert.Equal(0, legacy.UnprotectCalls);
+  }
+
+  [Fact]
+  public void CorruptSharedSecretNeverFallsBackToLegacyProtector() {
+    using var profile = NewProfileProtector();
+    var legacy = new RecordingLegacyProtector();
+    var protection = new McpSecretProtection(Path.GetTempPath(), legacy, profile);
+
+    Assert.Throws<McpCredentialsUnavailableException>(() =>
+        protection.Unprotect(Guid.NewGuid(), "credential", "urd-secret-v1:not-base64!"));
+    Assert.Equal(0, legacy.UnprotectCalls);
+  }
+
+  private sealed class RecordingLegacyProtector : IDataProtector {
+    public int UnprotectCalls { get; private set; }
+    public IDataProtector CreateProtector(string purpose) => this;
+    public byte[] Protect(byte[] plaintext) => plaintext;
+    public byte[] Unprotect(byte[] protectedData) {
+      UnprotectCalls++;
+      return protectedData;
+    }
+  }
+
+  [Fact]
+  public void LegacyProtectorAloneDoesNotEnableCredentialStorageOnNonWindows() {
+    if (OperatingSystem.IsWindows()) return;
+    using var database = new TemporaryDatabase("urd-mcp-legacy-only");
+    using var store = TestProfileSecrets.Open(database.Path);
+    IDataProtector legacy = new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests));
+    var connections = new McpConnections(store, () => new Uri("http://127.0.0.1:4444/mcp/auth/callback"),
+        Path.GetDirectoryName(database.Path)!, legacy);
+    Assert.Throws<McpCredentialsUnavailableException>(() =>
+        connections.Start(new("http://127.0.0.1:12345/", "bearerToken", null, Secret)));
+    Assert.Empty(store.McpServers.List());
+  }
+
+  [Fact]
+  public void SharedProtectorAloneDoesNotEnableCredentialsOnNonWindows() {
+    if (OperatingSystem.IsWindows()) return;
+    using var database = new TemporaryDatabase("urd-mcp-platform-restriction");
+    using var store = TestProfileSecrets.Open(database.Path);
+    using var profile = NewProfileProtector();
+    var connections = new McpConnections(store, () => new Uri("http://127.0.0.1:4444/mcp/auth/callback"),
+        Path.GetDirectoryName(database.Path)!, profileSecrets: profile);
+    Assert.Throws<McpCredentialsUnavailableException>(() =>
+        connections.Start(new("http://127.0.0.1:12345/", "bearerToken", null, Secret)));
+    Assert.Empty(store.McpServers.List());
+  }
+
+  [Fact]
+  public async Task ProfileSecretsProtectNewCredentialsAndSurviveReconnect() {
+    using var database = new TemporaryDatabase("urd-mcp-profile-secret");
+    using var store = TestProfileSecrets.Open(database.Path);
+    await using var peer = new McpPeer();
+    using var profile = NewProfileProtector();
+    var connections = NewConnections(store, database.Path, profile);
+    try {
+      Guid operation = connections.Start(new(peer.Endpoint.AbsoluteUri, "bearerToken", null, Secret));
+      await WaitForDirectOutcomeAsync(connections, operation, "connected");
+      var saved = Assert.Single(store.McpServers.List());
+      Assert.Equal(Secret, ReadProfileValue(profile, saved.Credential!, $"mcp:{saved.Id:D}:credential"));
+      Assert.DoesNotContain(Secret, Encoding.Latin1.GetString(await File.ReadAllBytesAsync(database.Path)), StringComparison.Ordinal);
+
+      await connections.ShutdownAsync();
+      connections = NewConnections(store, database.Path, profile);
+      await WaitForDirectOutcomeAsync(connections, connections.Reconnect(saved.Id), "connected");
+      Assert.All(peer.Requests.Where(request => request.Method is "initialize" or "tools/list"),
+          request => Assert.Equal($"Bearer {Secret}", request.Authorization));
+      Assert.True(peer.Requests.Count(request => request.Method == "initialize") >= 2);
+    } finally {
+      await connections.ShutdownAsync();
+    }
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task LegacySecretsAreRewrappedTogetherOrNotAtAll(bool failSecondField) {
+    using var database = new TemporaryDatabase("urd-mcp-profile-migration");
+    using var store = TestProfileSecrets.Open(database.Path);
+    await using var peer = new McpPeer();
+    using var profile = NewProfileProtector();
+    IDataProtector legacy = new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests));
+    Guid id = Guid.NewGuid();
+    string tokens = JsonSerializer.Serialize(new ModelContextProtocol.Authentication.TokenContainer {
+      AccessToken = Secret, TokenType = "Bearer", ObtainedAt = DateTimeOffset.UtcNow
+    });
+    var saved = new SavedMcpServer(id, "Test MCP server", peer.Endpoint.AbsoluteUri, "bearerToken", ["lookup"],
+        null, legacy.Protect(Secret), legacy.Protect(tokens));
+    Assert.True(store.McpServers.Save(saved, false));
+    IProfileSecretProtector protector = failSecondField ? new FailingOAuthProtector(profile) : profile;
+    var connections = NewConnections(store, database.Path, protector, legacy);
+    try {
+      await WaitForDirectOutcomeAsync(connections, connections.Reconnect(id), failSecondField ? "failed" : "connected");
+      var after = Assert.IsType<SavedMcpServer>(store.McpServers.Find(id));
+      if (failSecondField) {
+        Assert.Equal(saved.Credential, after.Credential);
+        Assert.Equal(saved.OAuthTokens, after.OAuthTokens);
+        Assert.Empty(peer.Paths);
+      } else {
+        Assert.Equal(Secret, ReadProfileValue(profile, after.Credential!, $"mcp:{id:D}:credential"));
+        Assert.NotNull(after.OAuthTokens);
+        Assert.NotEmpty(ReadProfileValue(profile, after.OAuthTokens, $"mcp:{id:D}:oauth-tokens"));
+        Assert.Contains(peer.Requests, request => request.Method == "initialize" && request.Authorization == $"Bearer {Secret}");
+      }
+    } finally {
+      await connections.ShutdownAsync();
+    }
+  }
+
+  private static ProfileSecretProtector NewProfileProtector() =>
+      new(Guid.Parse("c2539083-735f-4e89-b28f-84f012bc886d"), Enumerable.Range(0, 32).Select(i => (byte)i).ToArray());
+
+  private static McpConnections NewConnections(UrdStore store, string path, IProfileSecretProtector profile, IDataProtector? legacy = null) =>
+      new(store, () => new Uri("http://127.0.0.1:4444/mcp/auth/callback"), Path.GetDirectoryName(path)!, legacy ?? new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests)), profile);
+
+  private static string ReadProfileValue(ProfileSecretProtector profile, string value, string purpose) {
+    const string prefix = "urd-secret-v1:";
+    Assert.StartsWith(prefix, value);
+    return Encoding.UTF8.GetString(profile.Unprotect(Convert.FromBase64String(value[prefix.Length..]), purpose));
+  }
+
+  private static async Task WaitForDirectOutcomeAsync(McpConnections connections, Guid operationId, string expected) {
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    while (true) {
+      JsonElement operation = JsonSerializer.SerializeToElement(connections.Get(operationId));
+      string? state = operation.GetProperty("State").GetString();
+      if (state is "connected" or "failed") {
+        Assert.Equal(expected, state);
+        return;
+      }
+      Assert.NotEqual("signIn", state);
+      await Task.Delay(25, deadline.Token);
+    }
+  }
+
+  private sealed class FailingOAuthProtector(IProfileSecretProtector inner) : IProfileSecretProtector {
+    public bool IsAvailable => inner.IsAvailable;
+    public byte[] Protect(byte[] plaintext, string purpose) => purpose.EndsWith(":oauth-tokens", StringComparison.Ordinal)
+        ? throw new CryptographicException("Synthetic failure") : inner.Protect(plaintext, purpose);
+    public byte[] Unprotect(byte[] ciphertext, string purpose) => inner.Unprotect(ciphertext, purpose);
   }
 
   [Fact]
@@ -559,9 +717,8 @@ public sealed class McpRoutesTests {
     }
 
     public async ValueTask DisposeAsync() {
-      // Stop can abort a pending accept before IsListening changes.
+      // Close aborts a pending accept and removes the listener prefix in one operation.
       stopping = true;
-      listener.Stop();
       listener.Close();
       await serving;
     }

@@ -4,6 +4,7 @@
     <RootNamespace>Urd.Backend.Tests</RootNamespace>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <GenerateProgramFile>false</GenerateProgramFile>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="storage/fixtures/schema-36.sql" LogicalName="Urd.Backend.Tests.Schema36.sql" />

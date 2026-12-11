@@ -195,9 +195,13 @@ accepted call stop shows **Stopping…** until that call leaves the live list. T
 still interrupts the whole execution tree. Control clicks acknowledge intent immediately without
 waiting for cancellation cleanup. Resume admission is serialized behind its targeted Interrupt
 acknowledgement, not behind the drain; a pending Resume remains interruptible. The old owner stays
-fenced until it has drained, so a responsive control never starts overlapping work. An initial
-Send without a known execution target still shows Starting until it can be addressed safely.
-Fenced or disconnected active work retains its square but cannot be stopped until available.
+fenced until it has drained, so a responsive control never starts overlapping work. Send,
+Continue and Resume expose Interrupt from initiation, before an execution ID or the initiating
+request's acknowledgement. Local preparation/upload can be cancelled while preserving the draft;
+submitted commands use their exact operation identity. An exact operation remains interruptible
+while the event stream reconnects, but an unconfirmed request does not establish remote cleanup.
+Without an operation identity, execution-only Stop still requires confirmed, available session
+state; recovery-fenced work is not silently retargeted.
 The play/stop control has a muted tile, a 32px desktop target and a 10px stop symbol. Its
 right and bottom insets are equal, with a tighter corner radius than the surrounding composer.
 Brief play/stop shape transitions respect reduced motion; activity does not animate continuously.
@@ -334,7 +338,11 @@ retries only the check, not the close.
 The workspace keeps open chats' local state in this browser tab's `sessionStorage`.
 Ordinary draft edits write only that chat's draft record. A full workspace save folds in and then removes stale draft records; a
 newer draft overlay is retained. Command journals synchronously save the complete
-workspace before dispatch. Failed reads/writes block commands and offer an explicit
+workspace before dispatch. Queued Send retains its exact start target after enqueue acknowledgement;
+queue-only Resume journals its release identity before dispatch. Both survive reload until bounded,
+read-only receipt reconciliation and authoritative session observation establish their outcome.
+A missing receipt does not authorize replay or prove that admission was prevented.
+Failed reads/writes block commands and offer an explicit
 retry. If cleanup alone fails after a successful save, the saved state remains usable
 and cleanup can be retried. Storage access failures stay fail-closed until retry succeeds.
 New chat keeps its own versioned `sessionStorage` record. Pasted images have local previews;
@@ -500,8 +508,13 @@ npm run build
 | `npm test` | Node unit tests discovered from `tests/**/*.test.ts`; no Chromium launch. For one file, use `node --test path/to/file.test.ts`. |
 | `npm run test:browser` | Chromium checks for browser viewer input/layout and selected live UI behavior; requires Playwright Chromium (`npx playwright install chromium`). |
 | `npm run build` / `npm run build:watch` | Bundle once / watch into `source/ui/dist`; neither runs a server. |
-| `npm run test:integration` | Real Server and SDK-to-loopback-provider test; requires built UI assets and the Release backend build. |
-| `npm run dev:browser:host` | Explicit temporary browser fixture host; real Urd plus a credential-free loopback model fixture, never saved accounts. |
+| `npm run test:integration` | Test-server and SDK-to-loopback-provider test; requires built UI assets and the Release backend test assembly. |
+| `npm run dev:browser:host` | Explicit temporary test-server fixture host plus a credential-free loopback model fixture, never saved accounts. |
+
+Cross-process fixtures use the synthetic-secret test entrypoint, not production `Main` or the
+native vault. Build `tests/Urd.Backend.Tests/Urd.Backend.Tests.csproj` in Release after building
+UI assets; `URD_TEST_SERVER_ASSEMBLY` may select an isolated `Urd.Backend.Tests.dll` output.
+Never use a personal profile as test data.
 
 Formatting pins width 100, double quotes, trailing commas and two-space indentation.
 Import/package sorting is disabled; generated `package-lock.json` is ignored by the

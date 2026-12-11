@@ -113,6 +113,8 @@ export interface SessionSnapshot {
   readonly stopRequested: boolean;
   readonly stopAction?: StopAction | null;
   readonly interruptId?: string | null;
+  readonly promptQueueInterruptId?: string | null;
+  readonly promptQueueResumeOperationId?: string | null;
   readonly lastSettlement: SessionExecutionResult | null;
   readonly latestLlmSelection: LlmSelection | null;
   readonly firstUserPreview: string | null;

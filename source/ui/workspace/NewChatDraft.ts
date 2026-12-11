@@ -10,6 +10,7 @@ import {
   submissionTextError,
   type UserMessageReceipt,
 } from "../sessions/inputs/UserMessageSubmission.ts";
+import type { StartInterruptReceipt } from "../sessions/inputs/StartOperation.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
 import { newUuid } from "../Uuid.ts";
 import {
@@ -33,6 +34,7 @@ export interface NewChatDraftView {
 type FirstSendClient = Pick<
   SessionClient,
   | "prepareSession"
+  | "closeSession"
   | "getSessionPreparation"
   | "getSnapshot"
   | "setWorkingDirectory"
@@ -57,13 +59,24 @@ interface NewChatAccess {
 
 const storageKey = "urd.new-chat.v1";
 
+interface FirstSendRun {
+  readonly controller: AbortController;
+  readonly action: "send" | "check" | "retry";
+  settingsWrite?: Promise<unknown>;
+}
+
+function readDeadline(run: FirstSendRun, ms: number): AbortSignal {
+  return AbortSignal.any([run.controller.signal, AbortSignal.timeout(ms)]);
+}
+
 // Owns the untabbed draft and the exact first-Send journal across navigation and reloads.
 export class NewChatDraft {
   private state = emptyNewChat();
   private status: NewChatSendStatus = { kind: "idle" };
   private storageIssue: string | null = null;
   private storageReadFailed = false;
-  private running = false;
+  private running: FirstSendRun | null = null;
+  private interrupting: string | null = null;
   private readonly client: FirstSendClient;
   private readonly access: NewChatAccess;
 
@@ -79,6 +92,93 @@ export class NewChatDraft {
 
   get editable(): boolean {
     return !this.running && !this.state.attempt && !this.storageReadFailed;
+  }
+
+  get stopOperationId(): string | undefined {
+    const { attempt } = this.state;
+    if (attempt?.phase === "submitting" || (this.running && this.running.action !== "check"))
+      return attempt?.original.submissionId;
+    return undefined;
+  }
+
+  canStop = (operationId: string): boolean => this.interrupting !== operationId;
+
+  async stop(
+    operationId: string,
+    interrupt: (sessionId: string, operationId: string) => Promise<StartInterruptReceipt | null>,
+  ): Promise<void> {
+    const { attempt, preparation } = this.state;
+    if (
+      !attempt ||
+      !preparation ||
+      this.stopOperationId !== operationId ||
+      !this.canStop(operationId)
+    )
+      return;
+    if (attempt.phase === "preparing") {
+      this.stopPreparation(operationId);
+      return;
+    }
+    const { sessionId } = preparation;
+    this.interrupting = operationId;
+    this.publish();
+    try {
+      const result = await interrupt(sessionId, operationId);
+      if (this.stopOperationId !== operationId) return;
+      if (!result) {
+        this.setStatus({ kind: "unknown", message: "Interrupt could not be confirmed." });
+        return;
+      }
+      if (result.status === "prevented") {
+        this.running?.controller.abort();
+        this.running = null;
+        this.reject("Start interrupted.", true);
+        return;
+      }
+      if (result?.status === "requested" || result?.status === "stale") {
+        const receipt = await this.client.getMessageReceipt(
+          sessionId,
+          operationId,
+          AbortSignal.timeout(10_000),
+        );
+        if (receipt && this.stopOperationId === operationId) {
+          this.running?.controller.abort();
+          this.running = null;
+          this.resolve(sessionId, attempt, receipt);
+        }
+      }
+    } catch (cause) {
+      if (this.stopOperationId === operationId)
+        this.setStatus({
+          kind: "unknown",
+          message: `Interrupt could not be confirmed: ${errorMessage(cause)}`,
+        });
+    } finally {
+      if (this.interrupting === operationId) this.interrupting = null;
+      this.publish();
+    }
+  }
+
+  stopPreparation(operationId: string): void {
+    const run = this.running;
+    const { attempt, preparation } = this.state;
+    if (
+      !run ||
+      !preparation ||
+      attempt?.phase !== "preparing" ||
+      this.stopOperationId !== operationId
+    )
+      return;
+    run.controller.abort();
+    this.running = null;
+    this.status = { kind: "idle" };
+    // A delayed settings write must never overwrite the next Send's settings.
+    const retiring = run.settingsWrite ? preparation.sessionId : null;
+    this.save({ ...this.state, attempt: null, preparation: retiring ? null : preparation }, true);
+    if (retiring && run.settingsWrite) {
+      const retire = () => this.client.closeSession(retiring);
+      void run.settingsWrite.then(retire, retire).catch(() => {});
+    }
   }
 
   hidesSession = (id: string): boolean => this.state.preparation?.sessionId === id;
@@ -178,7 +278,8 @@ export class NewChatDraft {
     )
       return;
     const { sessionId } = preparation;
-    this.running = true;
+    const run = { controller: new AbortController(), action };
+    this.running = run;
     this.setStatus({
       kind: "pending",
       message: action === "check" ? "Checking first Send…" : "Starting chat…",
@@ -186,14 +287,16 @@ export class NewChatDraft {
     try {
       const observed =
         action !== "send" || preparation.confirmed
-          ? await this.client.getSessionPreparation(sessionId, AbortSignal.timeout(10_000))
+          ? await this.client.getSessionPreparation(sessionId, readDeadline(run, 10_000))
           : null;
+      if (this.running !== run) return;
       if (observed && (attempt.phase === "submitting" || observed.status === "visible")) {
         const receipt = await this.client.getMessageReceipt(
           sessionId,
           attempt.original.submissionId,
-          AbortSignal.timeout(10_000),
+          readDeadline(run, 10_000),
         );
+        if (this.running !== run) return;
         if (receipt !== null) {
           this.resolve(sessionId, attempt, receipt);
           return;
@@ -211,11 +314,12 @@ export class NewChatDraft {
         return;
       }
       if (attempt.phase === "submitting") {
-        await this.submit(sessionId, attempt, false);
+        await this.submit(sessionId, attempt, run, false);
         return;
       }
-      await this.prepareAndSubmit(attempt, preparation, observed !== null);
+      await this.prepareAndSubmit(attempt, preparation, observed !== null, run);
     } catch (cause) {
+      if (this.running !== run) return;
       if (cause instanceof RequestError && cause.status === 410) {
         this.setStatus({
           kind: "closed",
@@ -231,8 +335,10 @@ export class NewChatDraft {
         });
       }
     } finally {
-      this.running = false;
-      this.publish();
+      if (this.running === run) {
+        this.running = null;
+        this.publish();
+      }
     }
   }
 
@@ -240,6 +346,7 @@ export class NewChatDraft {
     attempt: FirstSendAttempt,
     preparation: NonNullable<NewChatState["preparation"]>,
     alreadyPrepared: boolean,
+    run: FirstSendRun,
   ): Promise<void> {
     const { sessionId } = preparation;
     try {
@@ -249,6 +356,7 @@ export class NewChatDraft {
           return { id, blob };
         }),
       );
+      if (this.running !== run) return;
       if (images.some(({ blob }) => !blob)) {
         this.reject(
           "An attachment is missing. Remove it and paste the image again.",
@@ -259,9 +367,11 @@ export class NewChatDraft {
       if (!alreadyPrepared || !preparation.confirmed) {
         try {
           const receipt = await this.client.prepareSession(sessionId, preparation.original);
+          if (this.running !== run) return;
           if (receipt.status === "visible")
             throw new Error("The prepared chat is already visible.");
         } catch (cause) {
+          if (this.running !== run) return;
           if (!(cause instanceof RequestError) || cause.status !== 409) throw cause;
           this.reject("The chat preparation identity was rejected. The draft was kept.", false);
           return;
@@ -274,10 +384,14 @@ export class NewChatDraft {
         preparation.original.workingDirectory !== attempt.settings.workingDirectory ||
         !sameProviders(preparation.original.connectionIds, attempt.settings.connectionIds)
       )
-        await this.applySettings(sessionId, attempt.settings);
-      for (const { id, blob } of images)
-        await this.access.images.upload(sessionId, id, blob!, AbortSignal.timeout(30_000));
+        await this.applySettings(sessionId, attempt.settings, run);
+      if (this.running !== run) return;
+      for (const { id, blob } of images) {
+        await this.access.images.upload(sessionId, id, blob!, readDeadline(run, 30_000));
+        if (this.running !== run) return;
+      }
     } catch (cause) {
+      if (this.running !== run) return;
       if (cause instanceof RequestError && [400, 413, 415, 422].includes(cause.status)) {
         this.reject(
           `First Send was rejected: ${requestErrorDescription(cause)}`,
@@ -290,15 +404,20 @@ export class NewChatDraft {
     const submitting = { ...attempt, phase: "submitting" as const };
     if (!this.save({ ...this.state, attempt: submitting }))
       throw new Error("The Send journal could not be saved. No Send was dispatched.");
-    await this.submit(sessionId, submitting, true);
+    await this.submit(sessionId, submitting, run, true);
   }
 
-  private async applySettings(sessionId: string, settings: SessionPreparation): Promise<void> {
-    const signal = AbortSignal.timeout(10_000);
+  private async applySettings(
+    sessionId: string,
+    settings: SessionPreparation,
+    run: FirstSendRun,
+  ): Promise<void> {
+    const signal = readDeadline(run, 10_000);
     const [snapshot, providers] = await Promise.all([
       this.client.getSnapshot(sessionId, signal),
       this.client.getSubagentProviders(sessionId, signal),
     ]);
+    if (this.running !== run) return;
     if (
       snapshot.sessionId !== sessionId ||
       snapshot.historyRevision !== 0 ||
@@ -307,12 +426,20 @@ export class NewChatDraft {
       throw new Error("The prepared conversation is no longer empty.");
     const { workingDirectory, connectionIds } = settings;
     if (workingDirectory !== null && workingDirectory !== snapshot.workingDirectory) {
-      const saved = await this.client.setWorkingDirectory(sessionId, workingDirectory);
+      const saving = this.client.setWorkingDirectory(sessionId, workingDirectory);
+      run.settingsWrite = saving;
+      const saved = await saving;
+      if (this.running !== run) return;
+      delete run.settingsWrite;
       if (saved !== workingDirectory)
         throw new Error("The expected working directory was not confirmed.");
     }
     if (!sameProviders(providers.connectionIds, connectionIds)) {
-      const saved = await this.client.setSubagentProviders(sessionId, connectionIds);
+      const saving = this.client.setSubagentProviders(sessionId, connectionIds);
+      run.settingsWrite = saving;
+      const saved = await saving;
+      if (this.running !== run) return;
+      delete run.settingsWrite;
       if (!sameProviders(saved.connectionIds, connectionIds))
         throw new Error("The expected subagent providers were not confirmed.");
     }
@@ -321,25 +448,32 @@ export class NewChatDraft {
   private async submit(
     sessionId: string,
     attempt: FirstSendAttempt,
+    run: FirstSendRun,
     firstDispatch: boolean,
   ): Promise<void> {
     let receipt: UserMessageReceipt;
     try {
       receipt = await this.client.submitMessage(sessionId, attempt.original);
     } catch (cause) {
+      if (this.running !== run) return;
       if (firstDispatch && cause instanceof RequestError && cause.status === 400) {
         this.reject(`First Send was rejected: ${requestErrorDescription(cause)}`, true);
         return;
       }
       throw cause;
     }
-    this.resolve(sessionId, attempt, receipt);
+    if (this.running === run) this.resolve(sessionId, attempt, receipt);
   }
 
   private resolve(sessionId: string, attempt: FirstSendAttempt, acknowledgement: unknown): void {
     const receipt = matchMessageReceipt(sessionId, attempt.original, acknowledgement);
     if (receipt.acceptance === "refused") {
-      this.reject(messageRefusalError(receipt) ?? "First Send was refused.", true);
+      this.reject(
+        receipt.refusalReason === "stopping" && this.interrupting === attempt.original.submissionId
+          ? "Start interrupted."
+          : (messageRefusalError(receipt) ?? "First Send was refused."),
+        true,
+      );
       return;
     }
     if (!this.access.promote(receipt, attempt.original.llmSelection!))

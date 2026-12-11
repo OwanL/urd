@@ -73,10 +73,11 @@ public abstract partial class SessionBase {
   }
 
   // The root and all live descendants are guarded for the decision and cancellation signals.
-  internal StopReceipt StopTree(Guid executionId, SessionBase[] tree, StopAction? expectedAction, Guid? expectedResumeOperationId) {
+  internal StopReceipt StopTree(Guid executionId, SessionBase[] tree, StopAction? expectedAction, Guid? expectedResumeOperationId,
+      Guid? expectedInterruptId) {
     ThrowIfClosed();
     return executionController.StopTree(executionId, tree, expectedAction, expectedResumeOperationId,
-        allowsInterruption: IsPrimary && AllowsInterruption);
+        allowsInterruption: IsPrimary && AllowsInterruption, expectedInterruptId: expectedInterruptId);
   }
 
   // Caller holds the session lock.
@@ -149,6 +150,7 @@ public abstract partial class SessionBase {
   internal void PublishColdStop(Guid executionId) {
     manualCompaction.Invalidate("Queued compaction skipped because the paused execution ended.");
     status.Settled(new(executionId, ExecutionOutcome.Cancelled));
+    inputs.SetQueueHold(store.UserMessages.Operations.ReadQueueHold(Id));
     inputs.RefreshWaitingPrompts();
     RefreshPauses();
   }

@@ -86,8 +86,14 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
   const models = useModelOptions(providers, setupComplete);
   const preferences = usePreferences(preferencesClient);
   useMotionPreference(preferences.ui.alwaysAnimate);
-  const [promotedChat, setPromotedChat] = useState<{ id: string; failed?: boolean } | null>(null);
-  const newChat = useNewChatDraft(sessions, workspace.access, (id) => setPromotedChat({ id }));
+  const [promotedChat, setPromotedChat] = useState<{
+    id: string;
+    operationId: string;
+    failed?: boolean;
+  } | null>(null);
+  const newChat = useNewChatDraft(sessions, workspace.access, (id, operationId) =>
+    setPromotedChat({ id, operationId }),
+  );
   const [commandState, setCommandState] = useState<WorkspaceCommandState>(
     emptyWorkspaceCommandState,
   );
@@ -138,16 +144,6 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     if (next !== state) access.save(next);
   }, [access, isClosed, navigation.ready, snoozed.chats, workspace.state]);
 
-  // Receipt reconciliation and reading positions belong to the workspace, not a mounted chat.
-  useEffect(() => {
-    if (!navigation.ready) return;
-    const stopEditWatch = messageEditing.watchPendingReceipts();
-    const stopCommandWatch = commands.watchPendingReceipts();
-    return () => {
-      stopEditWatch();
-      stopCommandWatch();
-    };
-  }, [commands, messageEditing, navigation.ready]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
   const builds = useBuilds(buildsClient);
@@ -347,6 +343,16 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     stagingPrimary && !retained.includes(stagingPrimary) ? [...retained, stagingPrimary] : retained;
   const canPersist = workspace.access.canPersist();
   const connected = tabsReady && events.connected;
+  // Reconcile workspace journals on reconnect, including commands from views no longer mounted.
+  useEffect(() => {
+    if (!connected) return;
+    const stopEditWatch = messageEditing.watchPendingReceipts();
+    const stopCommandWatch = commands.watchPendingReceipts();
+    return () => {
+      stopEditWatch();
+      stopCommandWatch();
+    };
+  }, [commands, connected, messageEditing]);
   const canCheckFirstSend = connected && canPersist && newChat.view.storageIssue === null;
   const localDraft = newChat.draft;
   useEffect(() => {
@@ -586,7 +592,22 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           {showingNewChat && (
             <WorkspaceNewChat
               local={newChat}
-              accepted={showingAcceptedDraft}
+              accepted={showingAcceptedDraft ? promotedChat : null}
+              interruptError={
+                showingAcceptedDraft &&
+                promotedChat &&
+                commandState.startInterrupts[promotedChat.id]?.start.kind === "message" &&
+                commandState.startInterrupts[promotedChat.id]?.start.operationId ===
+                  promotedChat.operationId
+                  ? (commandState.startInterrupts[promotedChat.id]?.error ?? null)
+                  : null
+              }
+              interruptFirstSend={(id, operationId) =>
+                commands.interruptStart(id, { kind: "message", operationId })
+              }
+              canInterruptFirstSend={(id, operationId) =>
+                commands.canInterruptStart(id, { kind: "message", operationId })
+              }
               suspended={retainingNewChat && !showingAcceptedDraft}
               access={access}
               defaultSelection={defaultSelection}

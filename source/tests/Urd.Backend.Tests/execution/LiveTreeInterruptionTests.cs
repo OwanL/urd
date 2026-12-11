@@ -149,7 +149,7 @@ public sealed class LiveTreeInterruptionTests {
       Assert.False(await manager.IsSubagentLiveAsync(nestedId));
 
       Assert.Equal(StopStatus.Stale, (await root.RequestStopAsync(run, StopAction.Interrupt)).Status);
-      StopReceipt end = await root.RequestStopAsync(run, StopAction.EndPaused);
+      StopReceipt end = await root.RequestStopAsync(run, StopAction.EndPaused, expectedInterruptId: paused.InterruptId);
       Assert.Equal(new StopReceipt(run, StopStatus.Requested, Action: StopAction.EndPaused), end);
       Assert.Equal(ExecutionOutcome.Cancelled, (await root.WaitForExecutionFinishAsync(run).WaitAsync(TestTimeout)).Outcome);
       Assert.Null((await root.ReadSnapshotAsync()).Pauses);

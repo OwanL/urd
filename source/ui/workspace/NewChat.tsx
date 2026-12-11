@@ -26,6 +26,9 @@ interface NewChatProps {
   onSelectionChange(selection: LlmSelection): void;
   canSend: boolean;
   onSend(): void;
+  stopOperationId: string | undefined;
+  canStop: boolean;
+  onStop(): void;
   configurationPending: boolean;
   hasImages: boolean;
   images: readonly { id: string; url: string; error?: string }[];
@@ -42,6 +45,7 @@ interface NewChatProps {
   providerSelection: SubagentProviderConnectionIds;
   onProviderChange(ids: SubagentProviderConnectionIds): void;
   status: NewChatSendStatus;
+  interruptError: string | null;
   accepted: boolean;
   textError: string | null;
   canCheck: boolean;
@@ -109,6 +113,7 @@ export function NewChat(props: NewChatProps) {
       </div>
       <div class="chat-status" aria-live="polite">
         {props.textError && <span class="inline-error">{props.textError} </span>}
+        {props.interruptError && <span class="inline-error">{props.interruptError} </span>}
         {status.message && status.kind !== "pending" && (
           <span class="inline-error">{status.message} </span>
         )}
@@ -178,11 +183,12 @@ export function NewChat(props: NewChatProps) {
         continuationAvailable={false}
         working={false}
         stopping={false}
-        canStop={false}
+        canStop={props.canStop}
+        startInterruptKey={props.stopOperationId}
         starting={props.accepted || status.kind === "pending"}
         onSend={props.onSend}
         onContinue={() => {}}
-        onStop={() => {}}
+        onStop={props.onStop}
         subagentProviders={
           <LocalSubagentProviderControl
             connections={props.connections}

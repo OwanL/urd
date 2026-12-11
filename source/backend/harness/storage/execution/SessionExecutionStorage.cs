@@ -172,7 +172,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     });
   }
 
-  internal StopReceipt RequestStop(Guid sessionId, Guid executionId, bool ownsExecution, bool allowUnownedCancellation = true) {
+  internal StopReceipt RequestStop(Guid sessionId, Guid executionId, bool ownsExecution, bool allowUnownedCancellation = true,
+      bool verifyCheckpoint = false, Guid? expectedInterruptId = null) {
     return database.Write(transaction => {
       StopReceipt? receipt = database.QuerySingleOrDefault(transaction,
           "SELECT outcome FROM execution_runs WHERE session_id = $session AND run_id = $run;",
@@ -193,7 +194,15 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         ExecutionIdentity[] tree = ReadOwnedTree(transaction, sessionId, executionId, requirePause: true);
         if (tree.Length == 0)
           return new StopReceipt(executionId, StopStatus.Unavailable);
+        Guid? interruptId = database.QuerySingleOrDefault<Guid?>(transaction, """
+          SELECT pause_id FROM execution_pauses WHERE primary_session_id = $session AND run_id = $run AND reason = $reason;
+          """, row => row.Guid("pause_id"), ("$session", sessionId), ("$run", executionId), ("$reason", (int)PauseReason.Interrupted));
+        if (verifyCheckpoint && expectedInterruptId != interruptId)
+          return new StopReceipt(executionId, StopStatus.Stale);
         CancelSavedTree(transaction, tree, checkpointed: true);
+        // End settles the run, not the explicit interruption of queue dispatch.
+        if (interruptId is not null)
+          userMessages.Operations.HoldQueue(transaction, sessionId);
         return receipt;
       }
 
@@ -353,7 +362,8 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
 
   // Called with the live tree guarded. Replace any provider pauses with the full tree's
   // interrupt intent, which survives a crash before callbacks drain.
-  internal HashSet<Guid> RequestInterrupt(ExecutionIdentity primary, Guid? interruptId = null) => database.Write(transaction => {
+  internal HashSet<Guid> RequestInterrupt(ExecutionIdentity primary, Guid? interruptId = null,
+      SessionOperation? operation = null) => database.Write(transaction => {
     ExecutionIdentity[] tree = ReadOwnedTree(transaction, primary.SessionId, primary.ExecutionId, excludeStopping: true);
     if (tree.Length == 0 || tree[0] != primary)
       throw new InvalidOperationException("The execution no longer owns the tree to interrupt.");
@@ -366,6 +376,10 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         """, ("$pause", run == primary ? interruptId ?? Guid.NewGuid() : Guid.NewGuid()),
         ("$primary", primary.SessionId), ("$run", run.ExecutionId),
         ("$reason", (int)PauseReason.Interrupted));
+    userMessages.Operations.ClearQueueControl(transaction, primary.SessionId);
+    if (operation is { } addressed)
+      userMessages.Operations.SaveInterrupt(transaction, primary.SessionId, addressed, OperationInterruptStatus.Requested,
+          primary.ExecutionId, interruptId);
     return tree.Select(run => run.ExecutionId).ToHashSet();
   });
 
@@ -496,6 +510,7 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
         QueueMissingCompletions(transaction, run.ExecutionId);
         PublishCompletions(transaction, run.SessionId, run.HistoryRevision);
       }
+      SessionOperationStorage.RevokeReleasedQueues(database, transaction);
       return true;
     });
   }

@@ -10,7 +10,7 @@ using Urd.Core.Tools;
 namespace Urd.Core.Sessions;
 
 // Starts, stops and tracks a session's runs. The driver owns the work inside a run.
-internal sealed class SessionExecutionController(SessionBase session, UrdStore store, AsyncLock sessionLock,
+internal sealed partial class SessionExecutionController(SessionBase session, UrdStore store, AsyncLock sessionLock,
     Func<ProviderConnection, LlmApi?, IChatClient> createChatClient, ToolCatalog tools, PendingToolCalls pending,
     ISubagentRunner? subagents) {
   private readonly StartingContextBuilder startingContextBuilder = new(tools, instructionDiscovery: store.InstructionDiscovery);
@@ -53,20 +53,21 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
 
   // The caller holds the root and live descendant session locks.
   internal StopReceipt StopTree(Guid executionId, SessionBase[] tree, StopAction? expectedAction,
-      Guid? expectedResumeOperationId, bool allowsInterruption) {
+      Guid? expectedResumeOperationId, bool allowsInterruption, SessionOperation? operation = null, Guid? expectedInterruptId = null) {
     if (Current is not { } current || current.ExecutionId != executionId)
-      return expectedResumeOperationId is null ? StopSavedExecution(executionId, expectedAction) : new(executionId, StopStatus.Stale);
+      return expectedResumeOperationId is null
+          ? StopSavedExecution(executionId, expectedAction, expectedInterruptId) : new(executionId, StopStatus.Stale);
 
     // A provider pause parks requests, not the execution owner. Ending a saved pause
     // must never cancel an owned run, even if that run is paused or still draining.
     if (expectedAction == StopAction.EndPaused)
       return new(executionId, StopStatus.Stale);
     if (current.HasInterruptIntent)
-      return AcknowledgeInterrupt(current, tree, expectedAction == StopAction.Interrupt, expectedResumeOperationId);
+      return AcknowledgeInterrupt(current, tree, expectedAction == StopAction.Interrupt, expectedResumeOperationId, operation);
     if (expectedAction == StopAction.Interrupt && current.ResumeOperationId != expectedResumeOperationId)
       return new(executionId, StopStatus.Stale);
     if (allowsInterruption && !current.IsStopping) {
-      Guid interruptId = InterruptTree(current, tree);
+      Guid interruptId = InterruptTree(current, tree, operation);
       return new(executionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: interruptId);
     }
     if (expectedAction is not null)
@@ -83,7 +84,7 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
   }
 
   private StopReceipt AcknowledgeInterrupt(SessionExecutionDriver current, SessionBase[] tree,
-      bool addressed, Guid? expectedResumeOperationId) {
+      bool addressed, Guid? expectedResumeOperationId, SessionOperation? operation) {
     if (store.Pauses.ReadInterrupt(current.Identity) is not { } interrupt
         || tree.Any(member => member.CurrentExecution?.InterruptDrainFailed == true)) {
       session.PublishInterruptRecovery();
@@ -92,20 +93,25 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
     Guid? pendingResume = interrupt.PendingResumeOperationId;
     if (addressed && expectedResumeOperationId != (pendingResume ?? current.ResumeOperationId))
       return new(current.ExecutionId, StopStatus.Stale);
-    if (!addressed || pendingResume is null)
+    if (!addressed || pendingResume is null) {
+      if (operation is { } target)
+        session.WriteToStore(() => store.UserMessages.Operations.SaveInterrupt(session.Id, target,
+            OperationInterruptStatus.Requested, current.ExecutionId, interrupt.Id));
       return new(current.ExecutionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: interrupt.Id);
+    }
 
     // Stop targets a single accepted Resume, even when the old driver still owns cleanup.
     Guid replacement = Guid.NewGuid();
-    if (!session.WriteToStore(() => store.Pauses.SupersedeResume(interrupt, replacement)))
+    if (!session.WriteToStore(() => store.Pauses.SupersedeResume(current.Identity, interrupt, replacement, operation)))
       return new(current.ExecutionId, StopStatus.Stale);
     session.RefreshPauses();
     return new(current.ExecutionId, StopStatus.Requested, Action: StopAction.Interrupt, InterruptId: replacement);
   }
 
-  private StopReceipt StopSavedExecution(Guid executionId, StopAction? expectedAction) {
+  private StopReceipt StopSavedExecution(Guid executionId, StopAction? expectedAction, Guid? expectedInterruptId) {
     StopReceipt receipt = session.WriteToStore(() => store.Executions.RequestStop(session.Id, executionId,
-        ownsExecution: false, allowUnownedCancellation: expectedAction != StopAction.Interrupt));
+        ownsExecution: false, allowUnownedCancellation: expectedAction != StopAction.Interrupt,
+        verifyCheckpoint: expectedAction == StopAction.EndPaused, expectedInterruptId: expectedInterruptId));
     if (receipt.Status != StopStatus.Requested)
       return receipt;
     session.PublishColdStop(executionId);
@@ -118,16 +124,18 @@ internal sealed class SessionExecutionController(SessionBase session, UrdStore s
       InterruptTree(current, tree);
   }
 
-  private Guid InterruptTree(SessionExecutionDriver current, SessionBase[] tree) {
+  private Guid InterruptTree(SessionExecutionDriver current, SessionBase[] tree, SessionOperation? operation = null) {
     var interruptId = Guid.NewGuid();
     HashSet<Guid> preserved;
     try {
-      preserved = session.WriteToStore(() => store.Executions.RequestInterrupt(current.Identity, interruptId));
+      preserved = session.WriteToStore(() => store.Executions.RequestInterrupt(current.Identity, interruptId, operation));
     } catch {
       // A failed intent write must not prevent local cancellation.
       SignalTreeStop(tree);
       throw;
     }
+
+    session.ClearPromptQueueHold();
 
     // One owner's cancellation can wake another owner's tool. Close result selection
     // across the tree before signalling any of its callbacks.

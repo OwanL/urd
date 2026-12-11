@@ -71,7 +71,7 @@ public sealed class ChatGptCompactionTests {
     private PrimarySession? session;
 
     internal ChatGptFixture() {
-      store = UrdStore.Open(database.Path);
+      store = TestProfileSecrets.Open(database.Path);
       ScriptedOpenAIHandler catalog = new("Unexpected catalog request");
       Inference = new(SummaryWire());
       transport = new(identity, catalog, Inference);

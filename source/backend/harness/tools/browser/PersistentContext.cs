@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Text.Json;
+using Urd.Core.Security;
 using Microsoft.Playwright;
 
 namespace Urd.Core.Tools;
@@ -9,10 +9,10 @@ namespace Urd.Core.Tools;
 // logins survive. Session cookies (no expiry) are restored on launch and staged beside the
 // profile on every exit, including an empty file after the user signed out.
 internal sealed class PersistentContext : IAsyncDisposable {
-  private static readonly JsonSerializerOptions CookieJson = new(JsonSerializerDefaults.Web);
   private const int LaunchTimeoutMilliseconds = 12_000;
   private const int CloseTimeoutMilliseconds = 5_000;
 
+  private readonly IProfileSecretProtector secretProtector;
   private readonly string profilePath;
   private readonly string cookiePath;
   private readonly string userAgentPath;
@@ -21,40 +21,51 @@ internal sealed class PersistentContext : IAsyncDisposable {
   private bool ready;
   private bool closed;
 
-  private PersistentContext(string profilePath, string cookiePath) {
+  private PersistentContext(string profilePath, string cookiePath, IProfileSecretProtector secretProtector) {
+    this.secretProtector = secretProtector;
     this.profilePath = profilePath;
     this.cookiePath = cookiePath;
     userAgentPath = profilePath + ".user-agent";
   }
 
-  internal IBrowserContext Context => context ?? throw new InvalidOperationException("The browser is not running.");
+  internal IBrowserContext Context => ready && context is not null ? context : throw new InvalidOperationException("The browser is not running.");
 
   // True once the context closed or its browser disconnected; the host relaunches.
   internal bool IsClosed => closed || context?.IsClosed != false;
 
   internal static async Task<PersistentContext> StartAsync(string profilePath, string cookiePath, string browserCache,
-      CancellationToken cancellation) {
+      CancellationToken cancellation, IProfileSecretProtector? secretProtector = null) {
+    secretProtector ??= UnavailableProfileSecretProtector.Instance;
+    if (!secretProtector.IsAvailable)
+      throw new ProfileSecretException(ProfileSecretFailure.Unavailable);
+    var (cookies, _, _) = SessionCookieFile.Read(cookiePath, secretProtector, allowLegacy: false);
+    cancellation.ThrowIfCancellationRequested();
     if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PLAYWRIGHT_DRIVER_SEARCH_PATH")))
       throw new InvalidOperationException("The agent browser requires Urd's password-redacting Playwright driver. Remove PLAYWRIGHT_DRIVER_SEARCH_PATH.");
     string executable = await WebBrowserInstall.EnsureAsync(browserCache, null, cancellation);
     cancellation.ThrowIfCancellationRequested();
-    var browser = new PersistentContext(profilePath, cookiePath);
+    var browser = new PersistentContext(profilePath, cookiePath, secretProtector);
     try {
-      await browser.LaunchAsync(executable, cancellation);
+      await browser.LaunchAsync(executable, cookies, cancellation);
       return browser;
     } catch {
-      await browser.DisposeAsync();
+      try {
+        await browser.DisposeAsync();
+      } catch (Exception) {
+        // Preserve the launch failure; this context was never exposed or ready to save.
+      }
       throw;
     }
   }
 
-  private async Task LaunchAsync(string executable, CancellationToken cancellation) {
+  private async Task LaunchAsync(string executable, SessionCookie[]? cookies, CancellationToken cancellation) {
     IPlaywright started = await Playwright.CreateAsync();
     driver = started;
     cancellation.ThrowIfCancellationRequested();
     string? browserVersion = FileVersionInfo.GetVersionInfo(executable).ProductVersion;
     string? userAgent = await ReadUserAgentAsync(browserVersion, cancellation);
     IBrowserContext launched = await LaunchAsync(started, executable, userAgent);
+    context = launched;
     if (userAgent is null) {
       IPage probe = launched.Pages.Count > 0 ? launched.Pages[0] : await launched.NewPageAsync();
       userAgent = (await probe.EvaluateAsync<string>("navigator.userAgent"))
@@ -63,11 +74,12 @@ internal sealed class PersistentContext : IAsyncDisposable {
       await launched.CloseAsync();
       await SaveUserAgentAsync(browserVersion, userAgent, cancellation);
       launched = await LaunchAsync(started, executable, userAgent);
+      context = launched;
     }
     launched.Close += (_, _) => this.closed = true;
     context = launched;
     cancellation.ThrowIfCancellationRequested();
-    await RestoreSessionCookiesAsync(launched, cancellation);
+    await RestoreSessionCookiesAsync(launched, cookies, cancellation);
     ready = true;
   }
 
@@ -84,6 +96,19 @@ internal sealed class PersistentContext : IAsyncDisposable {
         AcceptDownloads = true,
         Timeout = LaunchTimeoutMilliseconds
       }));
+  }
+
+  internal static async Task RestoreSessionCookiesAsync(IBrowserContext launched,
+      SessionCookie[]? cookies, CancellationToken cancellation) {
+    if (cookies is { Length: > 0 }) {
+      try {
+        await launched.AddCookiesAsync(cookies.Select(ToCookie).ToArray());
+      } catch (PlaywrightException) {
+        // Playwright diagnostics may contain cookie values.
+        throw new ProfileSecretException(ProfileSecretFailure.InvalidData);
+      }
+    }
+    cancellation.ThrowIfCancellationRequested();
   }
 
   private async Task<string?> ReadUserAgentAsync(string? browserVersion, CancellationToken cancellation) {
@@ -112,48 +137,32 @@ internal sealed class PersistentContext : IAsyncDisposable {
   // overwrite it.
   internal async Task ExitAsync() {
     IBrowserContext? live = Interlocked.Exchange(ref context, (IBrowserContext?)null);
-    List<SessionCookie>? saved = null;
-    if (live is not null && ready && !live.IsClosed) {
+    try {
+      List<SessionCookie>? saved = null;
+      if (live is not null && ready && !live.IsClosed) {
+        try {
+          saved = SessionCookies(await live.CookiesAsync());
+        } catch (PlaywrightException) {
+          // The browser may have died; the previous cookie file stays authoritative.
+        }
+      }
+      if (saved is not null)
+        SessionCookieFile.WriteProtected(cookiePath, saved, secretProtector);
+    } finally {
       try {
-        saved = SessionCookies(await live.CookiesAsync());
-      } catch (PlaywrightException) {
-        // The browser may have died; the previous cookie file stays authoritative.
+        if (live is not null)
+          await live.CloseAsync().WaitAsync(TimeSpan.FromMilliseconds(CloseTimeoutMilliseconds));
+      } catch (Exception error) when (error is PlaywrightException or TimeoutException) {
+        // The browser may already be gone.
+      } finally {
+        closed = true;
+        driver?.Dispose();
+        driver = null;
       }
     }
-    if (saved is not null)
-      StageCookies(saved);
-    try {
-      if (live is not null)
-        await live.CloseAsync().WaitAsync(TimeSpan.FromMilliseconds(CloseTimeoutMilliseconds));
-    } catch (Exception error) when (error is PlaywrightException or TimeoutException) {
-      // The browser may already be gone.
-    }
-    closed = true;
-    driver?.Dispose();
-    driver = null;
   }
 
   public ValueTask DisposeAsync() => new(ExitAsync());
-
-  private async Task RestoreSessionCookiesAsync(IBrowserContext launched, CancellationToken cancellation) {
-    try {
-      await using FileStream stream = SessionCookieFile.OpenRead(cookiePath);
-      SessionCookie[]? saved = await JsonSerializer.DeserializeAsync<SessionCookie[]>(stream, CookieJson, cancellation);
-      if (saved is not null && saved.Length > 0)
-        await launched.AddCookiesAsync(saved.Select(ToCookie).ToArray());
-    } catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException or NotSupportedException) {
-      // An unreadable or unprotectable file starts the browser without restored session cookies.
-    }
-  }
-
-  // Writes the file in one step: a staged file next to the target, then an atomic rename.
-  private void StageCookies(List<SessionCookie> cookies) {
-    try {
-      SessionCookieFile.Write(cookiePath, JsonSerializer.Serialize(cookies, CookieJson));
-    } catch (Exception) {
-      // Best effort; the next exit saves again.
-    }
-  }
 
   // A cookie with no expiry holds the -1 sentinel and dies with the browser.
   private static List<SessionCookie> SessionCookies(IReadOnlyList<BrowserContextCookiesResult> cookies) => cookies
@@ -173,9 +182,5 @@ internal sealed class PersistentContext : IAsyncDisposable {
     Secure = cookie.Secure,
     SameSite = Enum.TryParse<SameSiteAttribute>(cookie.SameSite, out SameSiteAttribute sameSite) ? sameSite : SameSiteAttribute.Lax,
     PartitionKey = cookie.PartitionKey
-  };
-  // One saved session cookie: without expiry it dies with the browser and is re-added on launch.
-  private sealed record SessionCookie(string Name, string Value, string? Domain, string? Path, float Expires,
-      bool HttpOnly, bool Secure, string SameSite, string? PartitionKey) {
   };
 }

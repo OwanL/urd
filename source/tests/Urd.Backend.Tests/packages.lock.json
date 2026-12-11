@@ -46,6 +46,11 @@
         "resolved": "1.10.4",
         "contentHash": "pv8cLA19oRc8UwczC1ogMeq5mTBWn8V1N12CVMfrAjykf8imNDHt82yzompriVN/Z7ededDP0Fg5ZWAtG5DB+Q=="
       },
+      "CliWrap": {
+        "type": "Transitive",
+        "resolved": "3.10.2",
+        "contentHash": "oW63Lh5Tr2dVRnGSn5UyV2ITAYTdyaGB8r4pGMcz7CwfzketV7ANyn2LvNJtOjXjL/tJbG0qDH8Xwgt3jgGMNg=="
+      },
       "Duende.IdentityModel": {
         "type": "Transitive",
         "resolved": "8.1.0",
@@ -74,6 +79,14 @@
         "contentHash": "nNPgNzo5UHcWYpVLO3AsRlH8fKE9shBA7/WLpZrFZUFbzpKGcLnz15Kmg0pQ851aboAfm3YuHjYFsYQges/pyw==",
         "dependencies": {
           "H.GeneratedIcons.System.Drawing": "2.4.1"
+        }
+      },
+      "Latchkey": {
+        "type": "Transitive",
+        "resolved": "0.1.0",
+        "contentHash": "rn/eji+dYBBpKcFZp8qrGJIZdPzVBtY/VdlD5vqa/i4OUBqYOqLbft4+21gDOzXYS+y8rDJyyx3CrTE7avFnCg==",
+        "dependencies": {
+          "CliWrap": "3.10.2"
         }
       },
       "Markdig": {
@@ -428,6 +441,7 @@
         "type": "Project",
         "dependencies": {
           "H.NotifyIcon": "[2.4.1, )",
+          "Latchkey": "[0.1.0, )",
           "Urd.Core": "[1.0.0, )"
         }
       }

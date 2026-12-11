@@ -105,8 +105,14 @@ external-effect guarantee.
 
 ## Stop, recovery and shutdown
 
-Stop addresses one execution. A request acknowledgement is saved intent, not completed cleanup.
-Wrong or stale IDs cannot stop later work. On a live primary, Stop saves an interrupt checkpoint
+Interrupt addresses the initiating operation before an execution is visible, or an exact execution
+generation after admission. A request acknowledgement is saved intent, not completed cleanup.
+Wrong or stale IDs cannot stop later work. An operation-addressed Interrupt received before a direct
+Send or Continue durably prevents that exact admission. After admission, its immutable mapping
+selects the actual execution and resume generation, including steering into an existing run.
+Receipt retries never retarget a successor. Before first-Send dispatch, the browser can cancel its
+local preparation/upload workflow without losing the draft; cancellation of observation alone
+never establishes that a submitted command was rejected. On a live primary, Stop saves an interrupt checkpoint
 and cancels and joins the whole work tree: provider calls, tools, title/pruning and bounded
 descendants. Provider pauses in that tree do not turn Stop into End. New prompts can be queued
 while interruption drains, but dispatch waits for an explicit Resume. Resume uses the Continue
@@ -115,7 +121,23 @@ checkpoint; the old owner and queue hold remain until the whole tree drains safe
 run then receives held prompts through ordinary queue admission. Interrupting a pending Resume
 cancels that exact intent and leaves the queue held. Stale commands and receipt retries cannot
 resume or interrupt a later transition. The UI has no separate End paused run step; the legacy
-terminal `endPaused` API remains available to existing callers.
+terminal `endPaused` API remains available to existing callers, but ending an explicitly interrupted
+saved run requires its exact interrupt checkpoint and retains a queue-only hold. It cannot release
+held prompts or end a later checkpoint of the same run.
+
+A queued Send can be interrupted before it has an execution. This creates a durable, addressed
+queue-only checkpoint: appending or clearing prompts does not release it, and restart preserves it.
+Resume compare-clears that exact checkpoint, including when the queue is empty, then ordinary
+dispatch proceeds. Queue Resume has its own operation identity so it can be interrupted without
+waiting for its acknowledgement. Its first eligible dispatch is bound atomically to the release;
+an empty release cannot capture a future unrelated Send. Neither a queue hold nor an old input's
+interrupt may stop an unrelated execution. Queue receipt identities and FIFO order are preserved.
+The browser journals queue-start and release identities across reload, including the gap after an
+enqueue acknowledgement and before execution observation. Reconciliation reads exact receipts and
+fresh session state; it does not replay uncertain commands. Redispatch retains the input's original
+generation association, and pre-schema-72 admissions have no inferred association. A stale
+operation receipt never authorizes stopping whichever execution is now current.
+
 Interruption fences new tool starts. A running `ask_user` cannot publish a question after that
 fence, even if cancellation has not reached the call yet. Other unowned unresolved work is
 unavailable, not fictitiously settled. Child registration and assignment start are fenced against

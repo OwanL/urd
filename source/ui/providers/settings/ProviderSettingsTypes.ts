@@ -62,7 +62,7 @@ export type ProviderSettingsNotice =
       readonly operation: ProviderSettingsOperation;
       readonly outcome: "rejected";
       readonly httpStatus?: number;
-      readonly errorCode?: "copilotNotConfigured";
+      readonly errorCode?: "copilotNotConfigured" | "credentialsUnavailable";
     }
   | {
       readonly operation: ProviderSettingsOperation;
@@ -74,6 +74,7 @@ export type ProviderCredentialState =
   | "unknown"
   | "disconnecting"
   | "noAuthentication"
+  | "credentialsUnavailable"
   | "noCredentials"
   | "signInRequired"
   | "planAccessMissing"

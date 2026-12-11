@@ -11,11 +11,16 @@ namespace Urd.Core.Sessions;
 internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLock sessionLock) {
   private bool hasWaitingPrompts = session.Kind == SessionKind.Primary && store.PromptQueue.HasWaiting(session.Id);
   private bool promptDispatchScheduled;
+  internal Guid? QueueInterruptId { get; private set; } = session.Kind == SessionKind.Primary
+      ? store.UserMessages.Operations.ReadQueueHold(session.Id) : null;
+
+  // Caller holds the session lock; the queue-control write has committed.
+  internal void SetQueueHold(Guid? interruptId) => QueueInterruptId = interruptId;
 
   internal Task<PromptQueueView> ReadPromptQueueAsync(CancellationToken cancellation) => session.ReadUnderLockAsync(() => {
     session.ThrowIfClosed();
     return new PromptQueueView(session.Id, store.PromptQueue.ReadEntries(session.Id),
-        session.IsInterrupted || session.CurrentExecution is { IsDrainingInterrupt: true });
+        QueueInterruptId is not null || session.IsInterrupted || session.CurrentExecution is { IsDrainingInterrupt: true });
   }, cancellation);
 
   internal Task<PromptQueueReceipt?> ReadPromptQueueReceiptAsync(Guid submissionId, CancellationToken cancellation) =>
@@ -30,8 +35,10 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     PromptQueueReceipt receipt = session.WriteToStore(() => session.DecideInputAdmission(open => {
       if (!open)
         throw new InvalidOperationException("The session manager is shutting down.");
-      return store.PromptQueue.Enqueue(session.Id, submission);
+      return store.PromptQueue.Enqueue(session.Id, submission,
+          session.IsInterrupted || session.CurrentExecution is { IsDrainingInterrupt: true });
     }));
+    QueueInterruptId = store.UserMessages.Operations.ReadQueueHold(session.Id);
     if (receipt.Status == PromptQueueStatus.Queued) {
       hasWaitingPrompts = true;
       session.PublishChange();
@@ -75,16 +82,17 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     if (!hasWaitingPrompts || !CanDispatchPrompts || session.CurrentExecution is not { } current)
       return;
     var result = session.WriteToStore(() => session.DecideInputAdmission(open => open
-        ? store.PromptQueue.Admit(session.Id, session.HistoryRevision, current.ExecutionId)
+        ? store.PromptQueue.Admit(session.Id, session.HistoryRevision, current.ExecutionId, current.ResumeOperationId)
         : (null, false, true)));
     hasWaitingPrompts = result.More;
   }
 
-  private bool CanDispatchPrompts => session.CanStartWork && !session.IsInterrupted
+  private bool CanDispatchPrompts => session.CanStartWork && QueueInterruptId is null && !session.IsInterrupted
       && session.CurrentExecution is not ({ IsStopping: true } or { IsManualCompaction: true });
 
   private async Task DispatchPromptsAsync() {
     TaskCompletionSource? start = null;
+    Exception? startFailure = null;
     bool promoted = false;
     try {
       using (await sessionLock.AcquireAsync()) {
@@ -92,10 +100,13 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
           if (!hasWaitingPrompts || !CanDispatchPrompts)
             return;
           SessionExecutionDriver? current = session.CurrentExecution;
+          Guid? generation = current?.ResumeOperationId;
           var (admission, _, resumed, recovery) = session.WriteToStore(() => session.DecideInputAdmission(open =>
-            store.Pauses.Admit(session.Id, current is not null, (transaction, cold, _) => {
+            store.Pauses.Admit(session.Id, current is not null, (transaction, cold, paused) => {
+              if (paused)
+                generation = Guid.NewGuid();
               var result = open ? store.PromptQueue.Admit(transaction, session.Id, session.HistoryRevision,
-                  current?.ExecutionId ?? cold?.Id) : (null, false, true);
+                  current?.ExecutionId ?? cold?.Id, generation) : (null, false, true);
               return (result, result.First is not null);
             })));
           hasWaitingPrompts = admission.More;
@@ -104,11 +115,14 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
           promoted = admission.Promoted;
           session.MarkAcceptedInput();
           if (recovery is not null)
-            start = session.RestoreExecutionAfterUnlock(recovery);
+            start = session.RestoreExecutionAfterUnlock(recovery, generation);
           else if (current is null)
             start = session.StartExecutionAfterUnlock(first.ExecutionId!.Value, first.Submission.LlmSelection!);
-          else
+          else {
+            if (resumed)
+              current.ResumeOperationId = generation;
             current.Wake();
+          }
           if (resumed)
             session.RefreshPauses();
           else
@@ -116,14 +130,20 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
         } catch (Exception failure) {
           // Do not guess whether an admission committed if storage or driver registration fails.
           Trace.TraceError("Queued prompt dispatch failed for session {0}: {1}", session.Id, failure);
-          session.MarkNeedsAttention();
+          if (start is null)
+            session.MarkNeedsAttention();
+          else
+            startFailure = failure;
         } finally {
           promptDispatchScheduled = false;
         }
       }
     } finally {
-      // A registered driver owns this run even if publishing the change failed.
-      start?.TrySetResult();
+      // The driver must release (or fence) the run even if publication failed after registration.
+      if (startFailure is null)
+        start?.SetResult();
+      else
+        start!.SetException(startFailure);
     }
     if (promoted)
       session.NotifyDiscovery();
@@ -186,8 +206,10 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
               Guid? resumable = paused && (current?.IsStopping != true || draining) ? current?.ExecutionId ?? cold?.Id : null;
               InterruptControl? interrupt = resumable is { } run && session.IsInterrupted
                   ? store.Pauses.ReadInterrupt(transaction, new(session.Id, run, session.HistoryRevision)) : null;
+              bool prevented = store.UserMessages.Operations.IsPrevented(transaction, session.Id,
+                  new(SessionOperationKind.Continuation, submission.OperationId));
               var decision = store.Continuations.Start(transaction, session.Id, session.HistoryRevision, submission,
-                  open && session.CanStartWork && (current is null || resumable is not null), resumable, new(interrupt, draining));
+                  open && !prevented && session.CanStartWork && (current is null || resumable is not null), resumable, new(interrupt, draining));
               return (decision, decision?.New == true && !draining);
             })));
         if (admission is null)
@@ -199,6 +221,8 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
             executionStart = session.RestoreExecutionAfterUnlock(recovery, receipt.OperationId);
           else if (!resumed && !draining)
             executionStart = session.StartExecutionAfterUnlock(receipt.ExecutionId, submission.LlmSelection!);
+          else if (resumed && current is not null)
+            current.ResumeOperationId = receipt.OperationId;
           if (resumed)
             session.RefreshPauses();
           else
@@ -223,33 +247,54 @@ internal sealed class SessionInputs(SessionBase session, UrdStore store, AsyncLo
     TaskCompletionSource? executionStart = null;
     UserMessageReceipt receipt;
     bool promoted;
-    using (await sessionLock.AcquireAsync()) {
-      session.ThrowIfClosed();
-      ((receipt, promoted), bool newlyAccepted, bool resumed, var recovery) = session.WriteToStore(() =>
-          session.DecideInputAdmission(open => store.Pauses.Admit(session.Id,
-              session.CurrentExecution is not null, (transaction, cold, _) => {
-                var decision = store.UserMessages.Submit(transaction, session.Id, session.HistoryRevision, submission,
-                    open && session.IsAcceptingWork && !session.IsInterrupted
-                        && session.CurrentExecution?.IsDrainingInterrupt != true,
-                    Guid.NewGuid(), session.CurrentExecution?.ExecutionId ?? cold?.Id);
-                return ((decision.Receipt, decision.Promoted), decision.NewlyAccepted);
-              })));
-      if (receipt.Acceptance == MessageAcceptance.Accepted)
-        session.MarkAcceptedInput();
+    try {
+      using (await sessionLock.AcquireAsync()) {
+        session.ThrowIfClosed();
+        SessionExecutionDriver? current = session.CurrentExecution;
+        Guid? generation = null;
+        ((receipt, promoted), bool newlyAccepted, bool resumed, var recovery) = session.WriteToStore(() =>
+            session.DecideInputAdmission(open => store.Pauses.Admit(session.Id,
+                current is not null, (transaction, cold, paused) => {
+                  var operation = new SessionOperation(SessionOperationKind.Message, submission.SubmissionId);
+                  SessionOperationStorage operations = store.UserMessages.Operations;
+                  bool prevented = operations.IsPrevented(transaction, session.Id, operation);
+                  var decision = store.UserMessages.Submit(transaction, session.Id, session.HistoryRevision, submission,
+                      open && !prevented && session.IsAcceptingWork && !session.IsInterrupted
+                          && current?.IsDrainingInterrupt != true,
+                      Guid.NewGuid(), current?.ExecutionId ?? cold?.Id);
+                  if (decision.NewlyAccepted && session.Kind == SessionKind.Primary) {
+                    Guid run = decision.Receipt.ExecutionId!.Value;
+                    if (paused && (cold?.Id == run || current?.ExecutionId == run))
+                      generation = Guid.NewGuid();
+                    else if (current?.ExecutionId == run)
+                      generation = current.ResumeOperationId;
+                    operations.RecordInput(transaction, session.Id, operation, run, generation);
+                  }
+                  return ((decision.Receipt, decision.Promoted), decision.NewlyAccepted);
+                })));
+        if (receipt.Acceptance == MessageAcceptance.Accepted)
+          session.MarkAcceptedInput();
 
-      // Steering wakes the owned execution; a prompt queued behind compaction waits for settlement.
-      if (newlyAccepted) {
-        if (recovery is not null)
-          executionStart = session.RestoreExecutionAfterUnlock(recovery);
-        else if (session.CurrentExecution is null)
-          executionStart = session.StartExecutionAfterUnlock(receipt.ExecutionId!.Value, receipt.Submission.LlmSelection!);
-        else if (session.CurrentExecution.ExecutionId == receipt.ExecutionId)
-          session.CurrentExecution.Wake();
-        if (resumed)
-          session.RefreshPauses();
-        else
-          session.PublishChange();
+        // Steering wakes the owned execution; a prompt queued behind compaction waits for settlement.
+        if (newlyAccepted) {
+          if (recovery is not null)
+            executionStart = session.RestoreExecutionAfterUnlock(recovery, generation);
+          else if (current is null)
+            executionStart = session.StartExecutionAfterUnlock(receipt.ExecutionId!.Value, receipt.Submission.LlmSelection!);
+          else if (current.ExecutionId == receipt.ExecutionId) {
+            if (resumed)
+              current.ResumeOperationId = generation;
+            current.Wake();
+          }
+          if (resumed)
+            session.RefreshPauses();
+          else
+            session.PublishChange();
+        }
       }
+    } catch (Exception failure) when (executionStart is not null) {
+      executionStart.SetException(failure);
+      throw;
     }
 
     executionStart?.SetResult();

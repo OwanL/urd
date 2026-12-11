@@ -24,6 +24,16 @@ internal sealed class Database : IDisposable {
   internal T Write<T>(Func<SqliteTransaction, T> operation) =>
       RunWithWriterLock(() => RunInTransaction(writer, operation, deferred: false));
 
+  // Ensure the binding survives power loss before treating its vault slot as committed.
+  internal T WriteDurably<T>(Func<SqliteTransaction, T> operation) => RunWithWriterLock(() => {
+    Execute(null, "PRAGMA synchronous = FULL;");
+    try {
+      return RunInTransaction(writer, operation, deferred: false);
+    } finally {
+      Execute(null, "PRAGMA synchronous = NORMAL;");
+    }
+  });
+
   internal T Read<T>(Func<SqliteTransaction, T> operation) =>
       readers.Use(connection => RunInTransaction(connection, operation, deferred: true));
 

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Urd.Core.Storage;
+using Urd.Core.Security;
 using Urd.Core.Context;
 using Urd.Core.Execution;
 using Urd.Core.Harness.Mcp;
@@ -31,13 +32,14 @@ public sealed partial class SessionManager : IAsyncDisposable, ISubagentRunner, 
   internal BrowserHost? BrowserHost { get; private set; }
 
   // Configure before publishing session routes or creating sessions.
-  public void ConfigureBrowser(string dataRoot) => ConfigureBrowser(dataRoot, savedLoginFill: null);
+  public void ConfigureBrowser(string dataRoot, IProfileSecretProtector? secretProtector = null) =>
+      ConfigureBrowser(dataRoot, savedLoginFill: null, secretProtector);
 
-  internal void ConfigureBrowser(string dataRoot, IBrowserLoginFill? savedLoginFill) {
+  internal void ConfigureBrowser(string dataRoot, IBrowserLoginFill? savedLoginFill, IProfileSecretProtector? secretProtector = null) {
     if (BrowserHost is not null)
       throw new InvalidOperationException("Browser is already configured.");
     BrowserHost = new BrowserHost(dataRoot, sessionId => HasPendingUserQuestionAsync(sessionId),
-        savedLoginFill: savedLoginFill);
+        savedLoginFill: savedLoginFill, secretProtector: secretProtector);
     BrowserHost.Changed += OnBrowserChanged;
   }
 

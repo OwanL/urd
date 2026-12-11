@@ -98,7 +98,7 @@ void test("streamed prose grows and reveals between arrivals without withholding
   assert.equal(await prose.textContent(), text);
 });
 
-void test("tool draft previews grow and hand off smoothly to a durable row", async (t) => {
+void test("Bash draft previews stream inline and hand off to a durable row", async (t) => {
   const host = await startTranscriptHost(t);
   const id = await host.create();
   const browser = await chromium.launch({ channel: "chromium" });
@@ -113,12 +113,8 @@ void test("tool draft previews grow and hand off smoothly to a durable row", asy
     let sawPreview = false;
     let sawPartialText = false;
     let sawFullText = false;
-    let grew = false;
-    let settled = false;
-    let shrank = false;
-    let previewHeight = 0;
+    let inline = false;
     let advanced = false;
-    let firstLength: number | undefined;
     let draftKey = "";
     let durableKey = "";
     let sawDrafting = false;
@@ -126,16 +122,20 @@ void test("tool draft previews grow and hand off smoothly to a durable row", asy
     while (performance.now() < deadline) {
       await new Promise<number>((resolve) => requestAnimationFrame(resolve));
       const surface = document.querySelector(".transcript-surface:not(.transcript-stage)");
-      const preview = surface?.querySelector(".tool-row-draft-preview-content");
+      const preview = surface?.querySelector(".tool-row-bash-preview");
       const text = preview?.textContent ?? "";
       const motion = surface?.querySelector(".tool-call-motion");
-      const height = motion?.getBoundingClientRect().height ?? 0;
-      const natural = motion?.firstElementChild?.getBoundingClientRect().height ?? 0;
-      if (motion && firstLength === undefined) firstLength = text.length;
-      if (height > 0.5 && natural - height > 1 && text.length > (firstLength ?? 0)) grew = true;
-      if (text === expected) {
-        previewHeight = natural;
-        if (Math.abs(natural - height) < 1) settled = true;
+      const icon = preview?.closest(".tool-row")?.querySelector(".tool-row-icon");
+      if (preview && icon) {
+        const bounds = preview.getBoundingClientRect();
+        const iconBounds = icon.getBoundingClientRect();
+        if (
+          bounds.height > 0 &&
+          bounds.height <= 24 &&
+          bounds.x >= iconBounds.right &&
+          Math.abs(bounds.y + bounds.height / 2 - (iconBounds.y + iconBounds.height / 2)) <= 2
+        )
+          inline = true;
       }
       draftKey ||= motion?.getAttribute("data-streaming-draft") ?? "";
       const durable = surface?.querySelector(
@@ -145,12 +145,6 @@ void test("tool draft previews grow and hand off smoothly to a durable row", asy
         durableKey =
           durable.closest("[data-transcript-row]")?.getAttribute("data-transcript-row") ?? "";
         durableStatus = durable.getAttribute("data-tool-status") ?? "";
-      }
-      if (!preview && previewHeight) {
-        const row = durable?.closest(".transcript-block") ?? motion;
-        const current = row?.getBoundingClientRect().height ?? 0;
-        const target = row?.firstElementChild?.getBoundingClientRect().height ?? 0;
-        if (current > target + 1 && current < previewHeight - 1) shrank = true;
       }
       if (motion?.querySelector('[data-tool-row-kind="draft"]')?.textContent?.includes("Drafting"))
         sawDrafting = true;
@@ -171,7 +165,7 @@ void test("tool draft previews grow and hand off smoothly to a durable row", asy
         start > previousStart
       )
         advanced = true;
-      if (durableKey && advanced && settled && shrank) break;
+      if (durableKey && advanced && inline) break;
       previousText = text;
       previousStart = start;
     }
@@ -180,9 +174,7 @@ void test("tool draft previews grow and hand off smoothly to a durable row", asy
       sawPartialText,
       sawFullText,
       advanced,
-      grew,
-      settled,
-      shrank,
+      inline,
       draftKey,
       durableKey,
       sawDrafting,
@@ -219,11 +211,6 @@ void test("tool draft previews grow and hand off smoothly to a durable row", asy
     ["pending", "running", "completed"].includes(result.durableStatus),
     `durable tool status: ${JSON.stringify(result)}`,
   );
-  assert.ok(result.grew, `tool outer grew with the argument preview: ${JSON.stringify(result)}`);
-  assert.ok(result.settled, `tool outer settled at its natural height: ${JSON.stringify(result)}`);
-  assert.ok(
-    result.shrank,
-    `tool outer shrank through intermediate heights: ${JSON.stringify(result)}`,
-  );
+  assert.ok(result.inline, `Bash preview shared the icon line: ${JSON.stringify(result)}`);
   await waitForRun(host.client, id, execution);
 });

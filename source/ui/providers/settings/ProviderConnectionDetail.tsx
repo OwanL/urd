@@ -3,7 +3,10 @@ import { useState } from "preact/hooks";
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { providerReady, signInPending } from "./ProviderConnectionStatus.ts";
 import { authorizationLink } from "./ProviderSignInTab.ts";
-import { copilotSignInError } from "./ProviderSettingsPresentation.ts";
+import {
+  copilotSignInError,
+  credentialsUnavailableMessage,
+} from "./ProviderSettingsPresentation.ts";
 import { ProviderApiKeyForm } from "./ProviderApiKeyForm.tsx";
 import { ProviderModelCatalog } from "./ProviderModelCatalog.tsx";
 import { ConnectionForm } from "./ConnectionForm.tsx";
@@ -25,9 +28,11 @@ export function ProviderConnectionDetail({
   const credential = state.credentials[connection.id];
   const signIn = state.signIns[connection.id];
   const pendingSignIn = !!signIn && signInPending(signIn);
+  const unavailable = connection.authentication !== "none" && !!credential?.credentialsUnavailable;
   const hasCredentials = !!credential?.hasCredentials;
   const missingPlanAccess = credential?.planAccessGranted === false;
-  const connected = hasCredentials && !credential?.requiresSignIn && !missingPlanAccess;
+  const connected =
+    !unavailable && hasCredentials && !credential?.requiresSignIn && !missingPlanAccess;
   const showDisconnect = hasCredentials || !!credential?.isDisconnecting;
   const copilot = connection.route === "gitHubCopilot";
   const oauth = copilot || connection.route === "chatGpt";
@@ -38,7 +43,7 @@ export function ProviderConnectionDetail({
   const disconnect = (
     <button
       type="button"
-      disabled={disabled}
+      disabled={disabled || unavailable}
       onClick={() => actions.requestConfirmation("disconnect", connection)}
     >
       Disconnect
@@ -50,7 +55,9 @@ export function ProviderConnectionDetail({
       {state.errors[`credentials:${connection.id}`] && (
         <p class="provider-settings-error">{state.errors[`credentials:${connection.id}`]}</p>
       )}
-      {connection.authentication === "apiKey" &&
+      {unavailable && <p class="provider-settings-error">{credentialsUnavailableMessage}</p>}
+      {!unavailable &&
+        connection.authentication === "apiKey" &&
         credential &&
         (hasCredentials ? (
           <div class="provider-settings-auth">
@@ -68,7 +75,7 @@ export function ProviderConnectionDetail({
             inSetup={inSetup}
           />
         ))}
-      {oauth && credential && (
+      {!unavailable && oauth && credential && (
         <div class="provider-settings-auth">
           {signInError && <p class="provider-settings-error">{signInError}</p>}
           {signIn &&
@@ -150,8 +157,17 @@ export function ProviderConnectionDetail({
           {showDisconnect && disconnect}
         </div>
       )}
-      {connection.authentication !== "apiKey" && !oauth && showDisconnect && disconnect}
-      {connection.authentication === "apiKey" && !hasCredentials && showDisconnect && disconnect}
+      {unavailable && showDisconnect && disconnect}
+      {!unavailable &&
+        connection.authentication !== "apiKey" &&
+        !oauth &&
+        showDisconnect &&
+        disconnect}
+      {!unavailable &&
+        connection.authentication === "apiKey" &&
+        !hasCredentials &&
+        showDisconnect &&
+        disconnect}
       {discovery?.phase === "refreshing" && (
         <p role="status" class="provider-settings-secondary">
           Refreshing models…
@@ -191,7 +207,11 @@ export function ProviderConnectionDetail({
             {connection.route === "custom" && (
               <details class="provider-settings-details">
                 <summary>Edit connection</summary>
-                <ConnectionForm state={state} connection={connection} disabled={disabled} />
+                <ConnectionForm
+                  state={state}
+                  connection={connection}
+                  disabled={disabled || unavailable}
+                />
               </details>
             )}
             <ProviderModelCatalog state={state} connection={connection} disabled={disabled} />
@@ -209,7 +229,7 @@ export function ProviderConnectionDetail({
               <button
                 type="button"
                 class="provider-settings-danger"
-                disabled={disabled}
+                disabled={disabled || unavailable}
                 onClick={() => actions.requestConfirmation("remove", connection)}
               >
                 Remove provider

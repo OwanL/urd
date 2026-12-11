@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
 using ModelContextProtocol.Authentication;
 using Urd.Core.Harness.Mcp;
+using Urd.Core.Security;
 using Urd.Core.Storage;
 
 namespace Urd.Server;
@@ -10,21 +11,18 @@ namespace Urd.Server;
 internal sealed partial class McpConnections : IRemoteMcpTools {
   private readonly UrdStore store;
   private readonly Func<Uri> callbackUri;
-  private readonly Lazy<IDataProtector>? secretProtection;
-  private IDataProtector Secrets => secretProtection?.Value ?? throw new McpCredentialsUnavailableException();
+  private readonly McpSecretProtection secrets;
   private readonly object gate = new();
   private readonly Dictionary<Guid, Operation> operations = [];
   private const int MaxOperations = 16;
   private bool stopping;
   private readonly HashSet<Operation> running = [];
 
-  internal McpConnections(UrdStore store, Func<Uri> callbackUri, string dataRoot, IDataProtector? credentialProtector = null) {
+  internal McpConnections(UrdStore store, Func<Uri> callbackUri, string dataRoot, IDataProtector? credentialProtector = null,
+      IProfileSecretProtector? profileSecrets = null) {
     this.store = store;
     this.callbackUri = callbackUri;
-    if (credentialProtector is not null)
-      secretProtection = new(() => credentialProtector);
-    else if (OperatingSystem.IsWindows())
-      secretProtection = new(() => McpSecretProtection.Create(dataRoot));
+    secrets = new(dataRoot, credentialProtector, profileSecrets);
   }
 
   internal object List() => store.McpServers.List().Select(server => new {
@@ -40,9 +38,10 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
       throw new ArgumentException("Invalid credential.");
     if (auth == RemoteMcpAuthentication.CustomHeader && string.IsNullOrWhiteSpace(request.HeaderName))
       throw new ArgumentException("Header required.");
-    return Begin(new(Guid.NewGuid(), endpoint.Host, endpoint.AbsoluteUri, request.Authentication, [],
+    Guid id = Guid.NewGuid();
+    return Begin(new(id, endpoint.Host, endpoint.AbsoluteUri, request.Authentication, [],
       auth == RemoteMcpAuthentication.CustomHeader ? request.HeaderName : null,
-      auth == RemoteMcpAuthentication.Automatic ? null : Secrets.Protect(request.Credential!), null), false);
+      auth == RemoteMcpAuthentication.Automatic ? null : secrets.Protect(id, "credential", request.Credential!), null), false);
   }
 
   internal Guid Reconnect(Guid id) {
@@ -118,12 +117,14 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
     try {
       await mutex.WaitAsync(deadline.Token);
       entered = true;
-      if (existing)
+      if (existing) {
         server = store.McpServers.Find(server.Id) ?? throw new KeyNotFoundException();
-      var saved = server.OAuthTokens is null ? null : JsonSerializer.Deserialize<TokenContainer>(Secrets.Unprotect(server.OAuthTokens));
+        server = RewrapSecrets(server);
+      }
+      var saved = server.OAuthTokens is null ? null : JsonSerializer.Deserialize<TokenContainer>(secrets.Unprotect(server.Id, "oauth-tokens", server.OAuthTokens));
       var cache = new TokenCache(saved, existing ? PersistRefreshedTokens : null);
       void PersistRefreshedTokens(TokenContainer refreshed) {
-        string protectedTokens = Secrets.Protect(JsonSerializer.Serialize(refreshed));
+        string protectedTokens = secrets.Protect(server.Id, "oauth-tokens", JsonSerializer.Serialize(refreshed));
         lock (gate) {
           // Updating only this field prevents a refresh from restoring a removed server.
           store.McpServers.SaveOAuthTokens(server.Id, protectedTokens);
@@ -138,7 +139,7 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
             var completion = new TaskCompletionSource<AuthorizationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (gate) {
               ct.ThrowIfCancellationRequested();
-              if (secretProtection is null) {
+              if (!secrets.IsAvailable) {
                 // The probe hides SDK callback errors. Retain this known reason for its caller.
                 authorizationFailure = McpCredentialsUnavailableException.Description;
                 throw new McpCredentialsUnavailableException();
@@ -157,7 +158,7 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
       }), deadline.Token);
       string? tokens = null;
       var token = await cache.GetTokensAsync(deadline.Token);
-      if (token is not null) tokens = Secrets.Protect(JsonSerializer.Serialize(token));
+      if (token is not null) tokens = secrets.Protect(server.Id, "oauth-tokens", JsonSerializer.Serialize(token));
       lock (gate) {
         deadline.Token.ThrowIfCancellationRequested();
         if (!result.Success || authorizationFailure is not null) { Fail(op, authorizationFailure); return; }
@@ -180,6 +181,17 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
     }
   }
 
+  private SavedMcpServer RewrapSecrets(SavedMcpServer server) {
+    var updated = secrets.Rewrap(server);
+    if (updated.Credential == server.Credential && updated.OAuthTokens == server.OAuthTokens)
+      return server;
+    lock (gate) {
+      if (!store.McpServers.ReplaceIfUnchanged(server, updated))
+        throw new McpCredentialsUnavailableException();
+    }
+    return updated;
+  }
+
   private static void Fail(Operation op, string? message = null) {
     op.State = "failed"; op.AuthorizationUrl = null; op.ExpectedState = null; op.Callback = null;
     op.Message = message ?? "Unable to connect to the MCP server."; op.FinishedAt = DateTimeOffset.UtcNow;
@@ -196,7 +208,7 @@ internal sealed partial class McpConnections : IRemoteMcpTools {
 
   private RemoteMcpProbeOptions CreateOptions(SavedMcpServer server, ClientOAuthOptions oauth) => new() {
     Endpoint = new Uri(server.Url), Authentication = ParseAuthentication(server.Authentication),
-    Secret = server.Credential is null ? null : Secrets.Unprotect(server.Credential), HeaderName = server.HeaderName,
+    Secret = server.Credential is null ? null : secrets.Unprotect(server.Id, "credential", server.Credential), HeaderName = server.HeaderName,
     OAuth = oauth
   };
 

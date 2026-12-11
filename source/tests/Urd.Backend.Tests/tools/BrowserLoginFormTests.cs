@@ -11,7 +11,7 @@ public sealed class BrowserLoginFormTests {
   public async Task ReadsAndFillsOnlyAnUnambiguousSameOriginLogin() {
     using var profile = new TemporaryDatabase("urd-browser-login");
     await using var host = new BrowserHost(Path.GetDirectoryName(profile.Path)!, _ => Task.FromResult(false),
-        browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
+        browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), secretProtector: TestProfileSecrets.Protector);
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
     IPage page = (await host.OpenAsync(Guid.NewGuid(), cancellation)).Page;

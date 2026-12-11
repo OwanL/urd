@@ -7,6 +7,16 @@ import { FixtureTranscript, fetchFixtureSnapshot } from "./FixtureTranscript.ts"
 const encoder = new TextEncoder();
 let stream: ReadableStreamDefaultController<Uint8Array>;
 let revision = 0;
+let streamAvailable = true;
+declare global {
+  interface Window {
+    setIdleFixtureStreamAvailable: (available: boolean) => void;
+  }
+}
+window.setIdleFixtureStreamAvailable = (available) => {
+  if (!available && streamAvailable) stream.close();
+  streamAvailable = available;
+};
 function send(event: string, data: object) {
   stream.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
 }
@@ -17,6 +27,7 @@ const transcript = new FixtureTranscript(send, (session) =>
 window.fetch = async (input, init) => {
   const path = new URL(String(input), location.href).pathname;
   if (path === "/api/events") {
+    if (!streamAvailable) return new Response(null, { status: 503 });
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         stream = controller;

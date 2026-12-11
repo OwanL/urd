@@ -1,3 +1,5 @@
+using Urd.Core.Security;
+
 namespace Urd.Core.Providers;
 
 // A secret-free view of one saved provider connection.
@@ -17,6 +19,12 @@ public sealed record CustomProviderSettings(
 internal sealed record ProviderState(
     ProviderConnection Connection, long Generation, long CredentialVersion,
     ProviderRegistration? Registration, ProviderCredentials? Credentials,
-    bool Disconnecting, ProviderModelCatalog? Catalog) {
+    bool Disconnecting, ProviderModelCatalog? Catalog,
+    bool HasSavedCredentials = false, ProfileSecretFailure? CredentialsFailure = null) {
+  internal void RequireCredentialsAvailable() {
+    if (CredentialsFailure is not null)
+      throw new ProviderOperationException(ProviderFailure.CredentialsUnavailable);
+  }
+
   public override string ToString() => $"Provider connection {Connection.Id}";
 }

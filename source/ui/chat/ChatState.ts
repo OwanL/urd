@@ -3,6 +3,7 @@ import type { MessageEditDraft } from "../sessions/inputs/MessageEdit.ts";
 import { pausedExecutionId, type SessionSnapshot } from "../sessions/SessionSnapshot.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
 import type { PromptQueueReceipt } from "../sessions/inputs/PromptQueue.ts";
+import type { QueueStartJournal } from "../sessions/inputs/StartOperation.ts";
 import type {
   ContinuationReceipt,
   ContinuationSubmission,
@@ -22,6 +23,7 @@ export interface ChatState {
   selection: LlmSelection | null;
   pending: PendingSubmission | null;
   pendingPrompt?: PendingSubmission | undefined;
+  queueStart?: QueueStartJournal | undefined;
   promptQueueError?: string | undefined;
   pendingContinuation: PendingContinuation | null;
   messageEdit?: MessageEditDraft | undefined;
@@ -580,9 +582,22 @@ export function isChat(value: unknown): value is ChatState {
     (value.titleProvenance === "placeholder" || value.titleProvenance === "generated") &&
     isNullableString(value.error) &&
     (value.promptQueueError === undefined || typeof value.promptQueueError === "string") &&
+    isQueueStart(value.queueStart) &&
     (value.pendingPrompt === undefined ||
       isPendingSubmission(value.pendingPrompt, value.draftVersion, value.draftImagesVersion)) &&
     (pending === null || isPendingSubmission(pending, value.draftVersion, value.draftImagesVersion))
+  );
+}
+
+function isQueueStart(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isRecord(value) &&
+      isId(value.operationId) &&
+      (value.kind === "queue" ||
+        (value.kind === "queueResume" &&
+          isId(value.interruptId) &&
+          (value.releaseConfirmed === undefined || typeof value.releaseConfirmed === "boolean"))))
   );
 }
 

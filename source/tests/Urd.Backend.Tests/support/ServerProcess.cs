@@ -1,12 +1,11 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Urd.Server;
 using static Urd.Backend.Tests.Support.TestAsync;
 
 namespace Urd.Backend.Tests.Support;
 
-// Runs the actual CLI in an isolated environment; termination targets only this fixture's child process.
+// Runs the test server composition, not production Main; termination targets only this fixture's child.
 internal sealed class ServerProcess : IAsyncDisposable {
   private readonly Process process;
   private readonly Task<string> errors;
@@ -21,10 +20,13 @@ internal sealed class ServerProcess : IAsyncDisposable {
       RedirectStandardError = true,
       WorkingDirectory = AppContext.BaseDirectory
     };
-    start.ArgumentList.Add(typeof(Program).Assembly.Location);
+    start.ArgumentList.Add(typeof(ServerProcess).Assembly.Location);
     start.ArgumentList.Add("--no-tray");
     foreach (string argument in arguments)
       start.ArgumentList.Add(argument);
+    foreach (string name in start.Environment.Keys.Where(name =>
+        name.StartsWith("URD_HOST_", StringComparison.OrdinalIgnoreCase)).ToArray())
+      start.Environment.Remove(name);
     if (environment is not null)
       foreach ((string key, string value) in environment)
         start.Environment[key] = value;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { chromium, type Page } from "playwright";
 import { emptyWorkspace, encodeWorkspace } from "../../workspace/WorkspaceState.ts";
-import type { FixtureReply } from "../support/LocalModelServer.ts";
+import type { FixtureReply, ModelRequest } from "../support/LocalModelServer.ts";
 import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { startTranscriptHost } from "./TranscriptHost.ts";
 
@@ -10,7 +10,7 @@ export async function firstSendFixture(
   t: Pick<TestContext, "after">,
   prompt: string,
   reply: FixtureReply,
-  options: { viewport?: { width: number; height: number } } = {},
+  options: { viewport?: { width: number; height: number }; holdReply?: boolean } = {},
 ) {
   const host = await startTranscriptHost(t);
   const existing = await host.create();
@@ -26,15 +26,15 @@ export async function firstSendFixture(
     );
   });
   // Match the actual user turn, not preparation/title calls, which may precede it.
-  host.model.enqueue(
-    reply,
-    (request) =>
-      request.tools?.some((tool) => tool.function?.name === "write") === true &&
-      JSON.stringify(request.messages).includes(prompt),
-  );
+  const matches = (request: ModelRequest) =>
+    request.tools?.some((tool) => tool.function?.name === "write") === true &&
+    JSON.stringify(request.messages).includes(prompt);
+  const heldReply = options.holdReply ? host.model.enqueueHeld(reply, matches) : undefined;
+  if (heldReply) t.after(heldReply.release);
+  else host.model.enqueue(reply, matches);
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByRole("textbox", { name: "Message" }).fill(prompt);
-  return { host, existing, page };
+  return { host, existing, page, heldReply };
 }
 
 // Delay the watch, not a frame on its SSE stream; a missing frame would trigger recovery.

@@ -183,13 +183,19 @@ public sealed class SessionHttpLifetimeTests {
       using HttpResponseMessage stale = await restarted.Client.PostAsJsonAsync(stopPath, new { expectedAction = "interrupt" });
       Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
       Assert.Equal(StopStatus.Stale, (await stale.Content.ReadFromJsonAsync<StopReceipt>(json))!.Status);
-      using HttpResponseMessage ended = await restarted.Client.PostAsJsonAsync(stopPath, new { expectedAction = "endPaused" });
+      using HttpResponseMessage unaddressedEnd = await restarted.Client.PostAsJsonAsync(stopPath, new { expectedAction = "endPaused" });
+      Assert.Equal(HttpStatusCode.Conflict, unaddressedEnd.StatusCode);
+      Assert.Equal(StopStatus.Stale, (await unaddressedEnd.Content.ReadFromJsonAsync<StopReceipt>(json))!.Status);
+      using HttpResponseMessage ended = await restarted.Client.PostAsJsonAsync(stopPath,
+          new { expectedAction = "endPaused", expectedInterruptId = snapshot.GetProperty("interruptId").GetGuid() });
       Assert.Equal(HttpStatusCode.OK, ended.StatusCode);
       Assert.Equal(StopAction.EndPaused, (await ended.Content.ReadFromJsonAsync<StopReceipt>(json))!.Action);
       JsonElement cleared = await ReadEventAsync(reader, "status");
       Assert.Equal(sessionId, cleared.GetProperty("session").GetGuid());
       Assert.Equal("idle", cleared.GetProperty("status").GetString());
       Assert.Equal(JsonValueKind.Null, cleared.GetProperty("pauses").ValueKind);
+      JsonElement idle = await restarted.Client.GetFromJsonAsync<JsonElement>($"/api/sessions/{sessionId}/snapshot");
+      Assert.NotEqual(Guid.Empty, idle.GetProperty("promptQueueInterruptId").GetGuid());
     } finally {
       releaseCleanup.TrySetResult();
       await server.DisposeAsync();

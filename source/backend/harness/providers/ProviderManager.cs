@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using Microsoft.Extensions.AI;
 using Urd.Core.Concurrency;
 using Urd.Core.Preferences;
+using Urd.Core.Security;
 using Urd.Core.Storage;
 using Urd.Core.Usage;
 
@@ -95,7 +96,7 @@ public sealed class ProviderManager : IDisposable {
   public async Task<ProviderConnection> GetAsync(Guid connectionId, CancellationToken cancellationToken = default) {
     using var held = await gate.AcquireAsync(cancellationToken);
     ObjectDisposedException.ThrowIf(disposed, this);
-    return storage.Get(connectionId).Connection;
+    return storage.GetMetadata(connectionId).Connection;
   }
 
   public Task<ProviderConnection> AddOpenAIAsync(string name) => AddAsync(new(Guid.NewGuid(), ValidateName(name),
@@ -126,7 +127,7 @@ public sealed class ProviderManager : IDisposable {
     Task cancelled;
     using (await gate.AcquireAsync()) {
       ThrowIfStopping();
-      ProviderState previous = storage.Get(connectionId);
+      ProviderState previous = storage.GetMetadata(connectionId);
       if (previous.Disconnecting)
         throw new ProviderOperationException(ProviderFailure.Disconnecting);
       updated = storage.UpdateCustom(connectionId, settings);
@@ -167,6 +168,7 @@ public sealed class ProviderManager : IDisposable {
         throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
       if (state.Connection.Authentication != AuthenticationMethod.ApiKey)
         throw new ArgumentException("This connection does not use an API key.", nameof(connection));
+      state.RequireCredentialsAvailable();
       ProviderState updated = storage.SetCredentials(connection.Id, state.Generation, null,
           new(apiKey, null, null, null, null, []));
       signInRequired.Remove(connection.Id);
@@ -217,7 +219,7 @@ public sealed class ProviderManager : IDisposable {
       Guid connectionId, CancellationToken cancellationToken = default) {
     using var held = await gate.AcquireAsync(cancellationToken);
     ObjectDisposedException.ThrowIf(disposed, this);
-    ProviderState state = storage.Get(connectionId);
+    ProviderState state = storage.GetMetadata(connectionId);
     return EnrichCatalog(state.Connection, state.Catalog ?? new(connectionId, null, []));
   }
 
@@ -328,7 +330,7 @@ public sealed class ProviderManager : IDisposable {
       long generation;
       using (await gate.AcquireAsync(cancellationToken)) {
         ThrowIfStopping();
-        generation = storage.Get(connectionId).Generation;
+        generation = storage.GetMetadata(connectionId).Generation;
         if (catalogRefreshes.TryGetValue(connectionId, out var active)) {
           if (mode == CatalogRefreshMode.RejectActive)
             throw new ProviderOperationException(ProviderFailure.CatalogRefreshInProgress);
@@ -521,9 +523,9 @@ public sealed class ProviderManager : IDisposable {
     } catch (Exception failure) {
       // A lost refresh acknowledgement may have rotated the remote token; require explicit recovery.
       using var held = await gate.AcquireAsync();
-      bool requireSignIn = state.Connection.Route == ProviderRoute.GitHubCopilot
+      bool requireSignIn = failure is not ProfileSecretException && (state.Connection.Route == ProviderRoute.GitHubCopilot
           ? signInRejected || failure is ProviderOperationException { Failure: ProviderFailure.AuthenticationRequired }
-          : failure is not ProviderOperationException { Failure: ProviderFailure.ProviderUnavailable or ProviderFailure.ConnectionChanged };
+          : failure is not ProviderOperationException { Failure: ProviderFailure.ProviderUnavailable or ProviderFailure.ConnectionChanged });
       if (requireSignIn) {
         signInRequired[id] = state.Generation;
         try {
@@ -595,7 +597,7 @@ public sealed class ProviderManager : IDisposable {
       return false;
     if (state.Connection.Authentication == AuthenticationMethod.None)
       return true;
-    if (state.Credentials is not { RequiresSignIn: false } credentials)
+    if (state.CredentialsFailure is not null || state.Credentials is not { RequiresSignIn: false } credentials)
       return false;
 
     return state.Connection.Authentication switch {
@@ -610,6 +612,8 @@ public sealed class ProviderManager : IDisposable {
   private void EnsureAvailable(ProviderState state) {
     if (state.Disconnecting)
       throw new ProviderOperationException(ProviderFailure.Disconnecting);
+    if (state.Connection.Authentication != AuthenticationMethod.None)
+      state.RequireCredentialsAvailable();
     if (RequiresSignIn(state))
       throw new ProviderOperationException(ProviderFailure.AuthenticationRequired);
   }
@@ -632,13 +636,14 @@ public sealed class ProviderManager : IDisposable {
       throw new ProviderOperationException(ProviderFailure.ConnectionChanged);
   }
 
-  private ProviderCredentialStatus CredentialStatus(ProviderState state) => new(state.Connection.Id,
-      state.Credentials is not null,
-      state.Credentials?.RequiresSignIn == true || RequiresSignIn(state) ||
-          (state.Connection.Authentication == AuthenticationMethod.OAuth && state.Credentials is null),
-      state.Registration?.Email, state.Credentials?.ExpiresAt,
-      state.Connection.Authentication == AuthenticationMethod.OAuth ? HasPlanAccess(state) : null,
-      state.Disconnecting);
+  private ProviderCredentialStatus CredentialStatus(ProviderState state) {
+    bool unavailable = state.CredentialsFailure is not null;
+    bool oauth = state.Connection.Authentication == AuthenticationMethod.OAuth;
+    return new(state.Connection.Id, state.HasSavedCredentials,
+        !unavailable && (state.Credentials?.RequiresSignIn == true || RequiresSignIn(state) || (oauth && state.Credentials is null)),
+        state.Registration?.Email, state.Credentials?.ExpiresAt, oauth && !unavailable ? HasPlanAccess(state) : null,
+        state.Disconnecting, unavailable);
+  }
 
   private bool RequiresSignIn(ProviderState state) =>
       signInRequired.TryGetValue(state.Connection.Id, out long generation) && generation == state.Generation ||

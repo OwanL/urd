@@ -1,4 +1,5 @@
 using Urd.Core.Concurrency;
+using Urd.Core.Security;
 using Urd.Core.Storage;
 
 namespace Urd.Core.Providers;
@@ -21,6 +22,7 @@ internal sealed class ProviderSignIns(
         throw new ArgumentException("This connection does not use subscription sign-in.", nameof(connectionId));
       if (state.Disconnecting)
         throw new ProviderOperationException(ProviderFailure.Disconnecting);
+      state.RequireCredentialsAvailable();
 
       if (!attempts.TryGetValue(connectionId, out attempt!) || attempt.Finished.Task.IsCompleted) {
         attempt = new(state);
@@ -124,8 +126,11 @@ internal sealed class ProviderSignIns(
         attempt.CatalogRefreshFailed = !token.IsCancellationRequested;
       } else {
         attempt.Status = ProviderSignInStatus.Failed;
-        attempt.Error = failure is ProviderOperationException providerFailure
-            ? providerFailure.Failure.ToString() : "SignInFailed";
+        attempt.Error = failure switch {
+          ProviderOperationException providerFailure => providerFailure.Failure.ToString(),
+          ProfileSecretException => nameof(ProviderFailure.CredentialsUnavailable),
+          _ => "SignInFailed"
+        };
       }
     } finally {
       await FinishAsync(attempt);

@@ -36,11 +36,15 @@ type SubmissionCoordinator = {
   isStopping(id: string): boolean;
   hasPendingInputRemoval(id: string): boolean;
   isChecking(id: string): boolean;
-  isCheckingContinuation(id: string): boolean;
+  isCheckingContinuation(id: string, operationId: string): boolean;
   beginReceiptRead(id: string, controller: AbortController | null): void;
   endReceiptRead(id: string): void;
-  beginContinuationReceiptRead(id: string, controller: AbortController | null): void;
-  endContinuationReceiptRead(id: string): void;
+  beginContinuationReceiptRead(
+    id: string,
+    operationId: string,
+    controller: AbortController | null,
+  ): void;
+  endContinuationReceiptRead(id: string, operationId: string): void;
   refreshSnapshot(): void;
 };
 
@@ -256,14 +260,14 @@ export class SubmissionCommands {
     const original = this.access.read().chats[id]?.pendingContinuation?.original;
     if (
       !original ||
-      this.coordinator.isCheckingContinuation(id) ||
+      this.coordinator.isCheckingContinuation(id, original.operationId) ||
       (retry && (!this.access.canPersist() || this.coordinator.executionSettingsSaving(id))) ||
       (!retry && document.hidden)
     )
       return null;
 
     const controller = retry ? null : new AbortController();
-    this.coordinator.beginContinuationReceiptRead(id, controller);
+    this.coordinator.beginContinuationReceiptRead(id, original.operationId, controller);
     try {
       if (
         retry &&
@@ -285,13 +289,18 @@ export class SubmissionCommands {
       this.resolveContinuation(id, original, receipt);
       return receipt;
     } catch (cause) {
-      if (controller?.signal.aborted) return null;
+      if (
+        controller?.signal.aborted ||
+        this.access.read().chats[id]?.pendingContinuation?.original.operationId !==
+          original.operationId
+      )
+        return null;
       if (retry && cause instanceof RequestError && cause.status === 409)
         return await this.resolveContinuationConflict(id, original, cause);
       this.markContinuationUncertain(id, original, errorMessage(cause));
       return null;
     } finally {
-      this.coordinator.endContinuationReceiptRead(id);
+      this.coordinator.endContinuationReceiptRead(id, original.operationId);
       this.coordinator.refreshSnapshot();
     }
   }
@@ -354,6 +363,14 @@ export class SubmissionCommands {
     );
   }
 
+  private applyMessageReceipt(id: string, submissionId: string, receipt: UserMessageReceipt): void {
+    this.access.updateChat(id, (previous) =>
+      previous.pending?.original.submissionId === submissionId
+        ? applyReceipt(previous, id, receipt)
+        : previous,
+    );
+  }
+
   private async reconcile(
     id: string,
     retry: boolean,
@@ -384,7 +401,7 @@ export class SubmissionCommands {
         ? await this.client.submitMessage(id, original)
         : await this.client.getMessageReceipt(id, original.submissionId, controller?.signal);
       if (receipt === null) throw new Error("No receipt found. Send remains uncertain.");
-      this.access.updateChat(id, (previous) => applyReceipt(previous, id, receipt));
+      this.applyMessageReceipt(id, original.submissionId, receipt);
       return receipt;
     } catch (cause) {
       if (controller?.signal.aborted) return null;
@@ -404,7 +421,7 @@ export class SubmissionCommands {
         try {
           const receipt = await this.client.getMessageReceipt(id, original.submissionId);
           if (receipt) {
-            this.access.updateChat(id, (previous) => applyReceipt(previous, id, receipt));
+            this.applyMessageReceipt(id, original.submissionId, receipt);
             return receipt;
           }
         } catch {

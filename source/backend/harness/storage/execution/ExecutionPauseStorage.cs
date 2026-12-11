@@ -124,11 +124,18 @@ internal sealed class ExecutionPauseStorage(Database database) {
     return (operationId, recovery);
   }
 
-  internal bool SupersedeResume(InterruptControl expected, Guid newInterruptId) => database.Write(transaction =>
-      database.Execute(transaction, """
+  internal bool SupersedeResume(ExecutionIdentity run, InterruptControl expected, Guid newInterruptId,
+      SessionOperation? operation = null) => database.Write(transaction => {
+    if (database.Execute(transaction, """
         UPDATE execution_pauses SET pause_id = $next, resume_operation_id = NULL
         WHERE pause_id = $interrupt AND resume_operation_id = $resume;
-        """, ("$next", newInterruptId), ("$interrupt", expected.Id), ("$resume", expected.PendingResumeOperationId)) == 1);
+        """, ("$next", newInterruptId), ("$interrupt", expected.Id), ("$resume", expected.PendingResumeOperationId)) != 1)
+      return false;
+    if (operation is { } addressed)
+      new SessionOperationStorage(database).SaveInterrupt(transaction, run.SessionId, addressed,
+          OperationInterruptStatus.Requested, run.ExecutionId, newInterruptId);
+    return true;
+  });
 
   // A saved receipt remains readable after restart, but pending intent cannot start a driver
   // across a host boundary. A fresh Resume must address the new checkpoint identity.

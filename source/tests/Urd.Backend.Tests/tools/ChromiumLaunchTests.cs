@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Playwright;
+using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
 using Xunit;
 
@@ -111,7 +112,7 @@ public sealed class ChromiumLaunchTests {
         """);
       File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
-      await using var host = new BrowserHost(cache.FullName, _ => Task.FromResult(false), browserCache: cache.FullName);
+      await using var host = new BrowserHost(cache.FullName, _ => Task.FromResult(false), browserCache: cache.FullName, secretProtector: TestProfileSecrets.Protector);
       await using var web = new WebBrowser(cache.FullName);
       var browser = new BrowserTool(host);
       var read = new WebReadTool(web);

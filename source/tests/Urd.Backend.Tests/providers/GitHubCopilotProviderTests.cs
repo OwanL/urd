@@ -33,7 +33,7 @@ public sealed class GitHubCopilotProviderTests {
   [InlineData("fixture-messages", LlmApi.AnthropicMessages, "/v1/messages")]
   public async Task DiscoversSelectableModelsAndStreamsUsingTheirFrozenApi(string model, LlmApi api, string path) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     int inferenceRequests = 0;
     var handler = new ControlledProviderHandler((request, _) => {
       Assert.Equal("api.individual.githubcopilot.com", request.RequestUri!.Host);
@@ -149,7 +149,7 @@ public sealed class GitHubCopilotProviderTests {
           "capabilities":{"supports":{"reasoning_effort":{{advertised}},"adaptive_thinking":{{JsonSerializer.Serialize(adaptiveThinking)}} } } }] }
         """;
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     using var handler = new ControlledProviderHandler((request, _) => Task.FromResult(request.Method == HttpMethod.Get
         ? Reply(catalog, "application/json", request)
         : Reply(api switch {
@@ -204,7 +204,7 @@ public sealed class GitHubCopilotProviderTests {
   [InlineData(true)]
   public async Task ExplicitRefreshIsRejectedWhileSignInRefreshIsActive(bool fail) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     TaskCompletionSource refreshing = Signal(), release = Signal();
     int catalogRequests = 0;
     long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
@@ -272,7 +272,7 @@ public sealed class GitHubCopilotProviderTests {
         "\"input_tokens\":14,\"output_tokens\":1,\"cache_read_input_tokens\":750,\"cache_creation_input_tokens\":100," +
         $"\"cache_creation\":{{\"ephemeral_5m_input_tokens\":{writes5m},\"ephemeral_1h_input_tokens\":0}}", StringComparison.Ordinal);
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     using var handler = new ControlledProviderHandler((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch {
       "/models" => Reply(catalog, "application/json", request),
@@ -309,7 +309,7 @@ public sealed class GitHubCopilotProviderTests {
     const string refreshedToken = "tid=fixture;proxy-ep=proxy.business.githubcopilot.com;example";
     long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     Guid connectionId = Guid.Empty;
     var handler = new ControlledProviderHandler((request, _) => {
       if (request.RequestUri == new Uri("https://api.github.com/copilot_internal/v2/token")) {
@@ -353,7 +353,7 @@ public sealed class GitHubCopilotProviderTests {
     const string refreshedToken = "tid=fixture;proxy-ep=proxy.business.githubcopilot.com;example";
     long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var handler = new ControlledProviderHandler((request, _) => {
       if (request.RequestUri!.Host == "api.github.com")
         return Task.FromResult(Reply($$"""{"token":"{{refreshedToken}}","expires_at":{{expiresAt}}}""", "application/json"));
@@ -389,7 +389,7 @@ public sealed class GitHubCopilotProviderTests {
     long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
     int inferenceCalls = 0;
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var handler = new ControlledProviderHandler((request, _) => {
       if (request.RequestUri!.Host == "api.github.com")
         return Task.FromResult(Reply($$"""{"token":"{{refreshedToken}}","expires_at":{{expiresAt}}}""", "application/json"));
@@ -441,7 +441,7 @@ public sealed class GitHubCopilotProviderTests {
   [Fact]
   public async Task DirectGrantCredentialsFromTheOldRouteRequireSignInWithoutRequests() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var handler = new ControlledProviderHandler((_, _) => throw new InvalidOperationException("Unexpected outbound request"));
     var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
         copilotClientId: ClientId);

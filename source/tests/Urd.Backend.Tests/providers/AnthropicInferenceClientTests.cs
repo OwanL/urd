@@ -702,7 +702,7 @@ public sealed class AnthropicInferenceClientTests {
     string start = messageStart + Event("content_block_start", """{"index":0,"content_block":{"type":"tool_use","id":"call","name":"lookup","input":{}}}""");
     using var stream = new GatedArgumentStream(start, ToolDelta(0, "{}"), BlockStop(0) + End("tool_use"));
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestProfileSecrets.Open(database.Path);
     int sends = 0;
     using var handler = new ControlledProviderHandler((_, _) => Task.FromResult(Interlocked.Increment(ref sends) == 1
         ? new HttpResponseMessage(HttpStatusCode.OK) {

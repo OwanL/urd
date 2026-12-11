@@ -125,7 +125,7 @@ public sealed class ModelSelectorTests {
   [Fact]
   public async Task CopilotSelectionsFreezeCatalogProtocolForAuxiliaryAndSubagentRuns() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), copilotClientId: "fixture");
     try {
       ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
@@ -166,7 +166,7 @@ public sealed class ModelSelectorTests {
     Guid availableId;
     Guid disconnectedId;
     Guid removedId;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestProfileSecrets.Open(database.Path)) {
       var manager = CreateManager(store, "assigned", "other");
       try {
         ProviderConnection available = await AddConnectionAsync(manager, "available");
@@ -207,7 +207,7 @@ public sealed class ModelSelectorTests {
       }
     }
 
-    using (UrdStore reopened = UrdStore.Open(database.Path)) {
+    using (UrdStore reopened = TestProfileSecrets.Open(database.Path)) {
       var manager = CreateManager(reopened, "assigned", "other");
       try {
         var preferences = new PreferenceManager(reopened);

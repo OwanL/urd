@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.AspNetCore.DataProtection;
 using ModelContextProtocol.Authentication;
 using Urd.Core.Harness.Mcp;
 using Urd.Core.Storage;
@@ -67,6 +66,7 @@ internal sealed partial class McpConnections {
           activeAgentOperations++;
         }
         try {
+          server = RewrapSecrets(server);
           return await run(server, CreateAgentOptions(server), deadline);
         } finally {
           lock (gate)
@@ -82,9 +82,9 @@ internal sealed partial class McpConnections {
   }
 
   private RemoteMcpProbeOptions CreateAgentOptions(SavedMcpServer server) {
-    var tokens = server.OAuthTokens is null ? null : JsonSerializer.Deserialize<TokenContainer>(Secrets.Unprotect(server.OAuthTokens));
+    var tokens = server.OAuthTokens is null ? null : JsonSerializer.Deserialize<TokenContainer>(secrets.Unprotect(server.Id, "oauth-tokens", server.OAuthTokens));
     var cache = new TokenCache(tokens, refreshed => {
-      var protectedTokens = Secrets.Protect(JsonSerializer.Serialize(refreshed));
+      var protectedTokens = secrets.Protect(server.Id, "oauth-tokens", JsonSerializer.Serialize(refreshed));
       lock (gate)
         store.McpServers.SaveOAuthTokens(server.Id, protectedTokens);
     });

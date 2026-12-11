@@ -2,6 +2,7 @@
 export interface ProviderCredentialStatus {
   readonly connectionId: string;
   readonly hasCredentials: boolean;
+  readonly credentialsUnavailable?: boolean;
   readonly requiresSignIn: boolean;
   readonly accountLabel: string | null;
   readonly expiresAt: string | null;

@@ -53,9 +53,12 @@ reset or attempt to downgrade a newer database.
 sign-ins and refresh/revocation work before disposal. The host joins this drain with
 its existing HTTP/session shutdown barrier.
 
-Credentials are **plaintext in SQLite**, including its journal/WAL files and backups.
-Keep the data directory out of Git and do not share database copies. HTTP reads expose
-configuration and credential status, never keys, tokens, refresh credentials or PKCE
+Provider credentials are encrypted in SQLite using the profile key held in the OS vault;
+see [profile secret protection](profile-secrets.md) for migration, availability and recovery limits.
+Older records remain untouched until the vault is usable and migration succeeds. Old backups
+and plaintext remnants are not retroactively protected. Keep the data directory out of Git
+and do not share database copies. HTTP reads expose configuration and credential status,
+including credential-storage unavailability, never keys, tokens, refresh credentials or PKCE
 verifiers. Browser sign-in URLs necessarily contain ephemeral public OAuth parameters.
 Only send keys to endpoints you trust. Custom HTTP endpoints are permitted; they do
 not provide HTTPS transport protection.

@@ -11,6 +11,10 @@ export function ProviderConnectionConfirmation({
 }) {
   const confirmation = state.confirmation;
   if (!confirmation) return null;
+  const { connection } = confirmation;
+  const unavailable =
+    connection.authentication !== "none" &&
+    !!state.credentials[connection.id]?.credentialsUnavailable;
   return (
     <div class="provider-settings-confirmation" role="group" aria-label="Confirm connection change">
       <p>
@@ -22,6 +26,7 @@ export function ProviderConnectionConfirmation({
         <button
           type="button"
           class="provider-settings-danger"
+          disabled={unavailable}
           onClick={() => {
             void state.actions.confirm();
           }}

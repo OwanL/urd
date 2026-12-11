@@ -1,4 +1,5 @@
 using Microsoft.Playwright;
+using Urd.Core.Security;
 
 namespace Urd.Core.Tools;
 
@@ -17,6 +18,7 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
   private readonly Func<Guid, Task<bool>> hasPendingQuestion;
   private readonly BrowserPages<IPage> pages = new();
   private readonly Dictionary<Guid, OwnerEntry> owners = [];
+  private readonly IProfileSecretProtector secretProtector;
   private readonly string profilePath;
   private readonly string cookiePath;
   private readonly string browserCache;
@@ -31,12 +33,13 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
   private bool disposed;
 
   internal BrowserHost(string dataRoot, Func<Guid, Task<bool>> hasPendingQuestion, string? browserCache = null,
-      IBrowserLoginFill? savedLoginFill = null) {
+      IBrowserLoginFill? savedLoginFill = null, IProfileSecretProtector? secretProtector = null) {
     ArgumentNullException.ThrowIfNull(hasPendingQuestion);
     string root = Path.GetFullPath(dataRoot);
     this.browserCache = Path.GetFullPath(browserCache ?? WebBrowserInstall.DefaultCache);
     profilePath = Path.Combine(root, "playwright-profile");
-    cookiePath = Path.Combine(root, "playwright-profile.cookies.json");
+    cookiePath = SessionCookieFile.PathFor(root);
+    this.secretProtector = secretProtector ?? UnavailableProfileSecretProtector.Instance;
     downloadRoot = Path.Combine(Path.GetTempPath(), "urd-browser-downloads");
     this.hasPendingQuestion = hasPendingQuestion;
     SavedLoginFill = savedLoginFill;

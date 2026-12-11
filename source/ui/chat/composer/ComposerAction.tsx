@@ -12,6 +12,7 @@ interface ComposerActionProps {
   state: ComposerActionState;
   action: "send" | "continue" | "stop" | null;
   executionId: string | null;
+  startInterruptKey?: string | undefined;
   interruptId: string | null;
   pendingResumeOperationId: string | null;
   activeResumeOperationId: string | null;
@@ -28,6 +29,7 @@ export function ComposerAction({
   state,
   action,
   executionId,
+  startInterruptKey,
   interruptId,
   pendingResumeOperationId,
   activeResumeOperationId,
@@ -39,14 +41,18 @@ export function ComposerAction({
   backgroundTools,
   onActivate,
 }: ComposerActionProps) {
-  const actionIdentity = JSON.stringify([
-    action,
-    activitySessionId,
-    executionId,
-    interruptId,
-    pendingResumeOperationId,
-    activeResumeOperationId,
-  ]);
+  const actionIdentity = JSON.stringify(
+    startInterruptKey
+      ? [action, activitySessionId, startInterruptKey]
+      : [
+          action,
+          activitySessionId,
+          executionId,
+          interruptId,
+          pendingResumeOperationId,
+          activeResumeOperationId,
+        ],
+  );
   const pressedAction = useRef<string | null | undefined>(undefined);
   const anchor = useRef<HTMLButtonElement>(null);
   const activityAnchor = useRef<HTMLButtonElement>(null);

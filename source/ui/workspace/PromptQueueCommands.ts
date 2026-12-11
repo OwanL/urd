@@ -40,6 +40,7 @@ export class PromptQueueCommands {
     selection: LlmSelection,
     onJournaled?: (submissionId: string) => void,
     captured?: PromptDraft,
+    startsWork = false,
   ) {
     const chat = this.access.read().chats[id];
     if (snapshot.sessionId !== id || !this.access.canPersist() || !chat)
@@ -61,13 +62,22 @@ export class PromptQueueCommands {
     if (
       !this.access.updateChat(
         id,
-        (previous) => beginPromptEnqueue(previous, original, draft),
+        (previous) => {
+          const next = beginPromptEnqueue(previous, original, draft);
+          return startsWork && !previous.queueStart
+            ? { ...next, queueStart: { kind: "queue", operationId: original.submissionId } }
+            : next;
+        },
         rememberSelection ? selection : undefined,
       )
     ) {
       this.access.updateChat(id, (previous) => ({
         ...previous,
         pendingPrompt: undefined,
+        queueStart:
+          previous.queueStart?.operationId === original.submissionId
+            ? undefined
+            : previous.queueStart,
         promptQueueError: "The queue journal could not be saved. The message was not sent.",
       }));
       return Promise.resolve(null);

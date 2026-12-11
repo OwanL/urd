@@ -43,12 +43,18 @@ for (const scenario of [
         JSON.stringify(request.messages).includes("keptIds"),
       );
       t.after(preparation.release);
+      // Title generation runs independently of prompt admission; hold it so preparation
+      // cannot auto-collapse while the transcript anchor changes.
+      const title = host.auxiliary.enqueueHeld({ text: "Synthetic title" }, (request) =>
+        JSON.stringify(request.messages).includes("Name this session from its first user message"),
+      );
+      t.after(title.release);
       for (let i = 0; i < 3; i++)
         host.auxiliary.enqueue({ text: '{"keptIds":[]}' }, (request) =>
           JSON.stringify(request.messages).includes("keptIds"),
         );
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      await preparation.requested;
+      await Promise.all([preparation.requested, title.requested]);
       const toggle = page.locator(".response-status-toggle");
       await toggle.waitFor();
       assert.equal(await toggle.getAttribute("aria-expanded"), "true");
@@ -110,11 +116,19 @@ for (const scenario of [
           Math.abs(before[dimension] - after[dimension]) <= 1,
           `${dimension} shifted from ${before[dimension]} to ${after[dimension]}`,
         );
+      assert.match(await toggle.innerText(), /In progress/);
       assert.equal(
         await toggle.getAttribute("aria-expanded"),
         scenario.disclosure === "closed" ? "false" : "true",
       );
       assert.equal(preparing, 0, "claimed input must not have a separate Preparing state");
+      title.release();
+      await toggle.getByText("Complete", { exact: true }).waitFor();
+      assert.equal(
+        await toggle.getAttribute("aria-expanded"),
+        "false",
+        "settled preparation collapses",
+      );
     },
   );
 }
@@ -125,11 +139,17 @@ void test(
   async (t) => {
     const prompt = "First send handoff unique prompt";
     const answer = "W4 synthetic first response " + "streaming ".repeat(100);
-    const { host, page } = await firstSendFixture(t, prompt, {
-      text: answer,
-      delayMs: 40,
-      chunkSize: 5,
-    });
+    const { host, page, heldReply } = await firstSendFixture(
+      t,
+      prompt,
+      {
+        text: answer,
+        delayMs: 40,
+        chunkSize: 5,
+      },
+      { holdReply: true },
+    );
+    assert.ok(heldReply);
     const acceptance = await holdAcceptanceReceipt(t, page);
     await page.getByRole("button", { name: "Send", exact: true }).click();
     const { sessionId: session, executionId: execution } = await acceptance.receipt;
@@ -184,6 +204,7 @@ void test(
       "false",
       "running pane exposes a real Stop",
     );
+    await heldReply.requested;
     await page.waitForTimeout(150);
     const frames = await page.evaluate(() => {
       const state = (
@@ -206,6 +227,7 @@ void test(
       host.model.calls.some(({ request }) => JSON.stringify(request.messages).includes(prompt)),
       "first-turn reply was consumed by the intended request",
     );
+    heldReply.release();
     await waitForRun(host.client, session, execution);
     await page.getByText("W4 synthetic first response", { exact: false }).waitFor();
     await page.waitForFunction(() =>
@@ -217,7 +239,7 @@ void test(
     );
     assert.deepEqual(
       heldSource,
-      { state: "starting", label: "Starting…" },
+      { state: "starting", label: "Stop" },
       "source stays busy while destination transcript is held",
     );
     assert.ok(frames.length > 2);

@@ -19,7 +19,7 @@ internal sealed record ProviderAuthentication(
 // Credential presence and account metadata, not proof of successful inference.
 public sealed record ProviderCredentialStatus(
     Guid ConnectionId, bool HasCredentials, bool RequiresSignIn, string? AccountLabel,
-    DateTimeOffset? ExpiresAt, bool? PlanAccessGranted, bool IsDisconnecting);
+    DateTimeOffset? ExpiresAt, bool? PlanAccessGranted, bool IsDisconnecting, bool CredentialsUnavailable = false);
 
 // Local deletion and remote revocation are distinct outcomes.
 public sealed record ProviderDisconnectResult(

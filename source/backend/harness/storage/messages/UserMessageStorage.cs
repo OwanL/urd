@@ -12,6 +12,7 @@ internal enum InputProvenance { Human, AgentQuestion, InheritedContext, AgentAss
 internal sealed class UserMessageStorage(Database database, SessionStorage sessions) {
   private const int MaxImagesPerMessage = 8;
   internal const int DeliveryCapacity = 8;
+  internal SessionOperationStorage Operations { get; } = new(database);
   internal (UserMessageReceipt Receipt, bool NewlyAccepted, bool Promoted) Submit(
       Guid sessionId, long historyRevision, UserMessageSubmission submission, bool accepting, Guid proposedExecutionId,
       Guid? activeExecutionId = null, InputProvenance provenance = InputProvenance.Human, Guid? senderSessionId = null) {
@@ -230,6 +231,9 @@ internal sealed class UserMessageStorage(Database database, SessionStorage sessi
         ("$images", UserImageIds.Write(receipt.Submission.ImageIds))) == 0)
       throw new KeyNotFoundException($"Session {receipt.SessionId} does not exist.");
   }
+
+  internal bool HasReceipt(Guid sessionId, Guid submissionId) =>
+      database.Read(transaction => HasReceipt(transaction, sessionId, submissionId));
 
   internal bool HasReceipt(SqliteTransaction transaction, Guid sessionId, Guid submissionId) =>
       database.Scalar<bool>(transaction, """

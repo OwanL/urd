@@ -1,3 +1,4 @@
+import { ProfileSecretsClient } from "../profile-secrets/ProfileSecretsClient.ts";
 import { requestEmpty, requestJson } from "../http/Requests.ts";
 import type { CustomProviderSettings, ProviderConnection } from "./ProviderConnection.ts";
 import type { ProviderCredentialStatus, ProviderDisconnectResult } from "./ProviderCredentials.ts";
@@ -16,12 +17,14 @@ export interface BucketSuggestions {
 // Offline reads never trigger discovery; the catalog coordinator owns discovery POSTs.
 export class ProviderClient {
   private readonly origin: string;
+  readonly profileSecrets: ProfileSecretsClient;
   readonly catalogDiscovery = new ProviderCatalogDiscovery((id) =>
     this.refreshModels(id, { waitForActive: true }),
   );
 
   constructor(origin: URL) {
     this.origin = origin.origin;
+    this.profileSecrets = new ProfileSecretsClient(origin);
   }
 
   list(signal?: AbortSignal): Promise<readonly ProviderConnection[]> {

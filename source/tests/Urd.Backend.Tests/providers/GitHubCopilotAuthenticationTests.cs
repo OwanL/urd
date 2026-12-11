@@ -275,7 +275,7 @@ public sealed class GitHubCopilotAuthenticationTests {
   [InlineData(true)]
   public async Task CatalogRefreshIsJoinedAndDoesNotUndoSignIn(bool cancel) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var gate = new AsyncLock();
     var clock = new DeviceClock();
     using var client = Client((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch {

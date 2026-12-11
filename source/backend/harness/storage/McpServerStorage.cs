@@ -36,6 +36,21 @@ public sealed class McpServerStorage {
         """, Parameters(server)) != 0;
   });
 
+  public bool ReplaceIfUnchanged(SavedMcpServer original, SavedMcpServer updated) {
+    if (original.Id != updated.Id)
+      throw new ArgumentException("Server IDs must match.");
+    return database.Write(transaction => {
+      var current = Read(transaction, original.Id);
+      if (current is null || (current with { Tools = original.Tools }) != original || !current.Tools.SequenceEqual(original.Tools))
+        return false;
+      return database.Execute(transaction, """
+          UPDATE mcp_servers SET name = $name, url = $url, authentication = $authentication,
+              header_name = $headerName, credential = $credential, oauth_tokens = $oauthTokens, tools_json = $tools
+          WHERE server_id = $id;
+          """, Parameters(updated)) != 0;
+    });
+  }
+
   public bool SaveOAuthTokens(Guid id, string tokens) => database.Write(transaction => database.Execute(transaction,
       "UPDATE mcp_servers SET oauth_tokens = $tokens WHERE server_id = $id;", ("$tokens", tokens), ("$id", id)) != 0);
 

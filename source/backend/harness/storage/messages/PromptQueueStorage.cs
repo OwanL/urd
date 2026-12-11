@@ -1,12 +1,14 @@
 using Microsoft.Data.Sqlite;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
+using Urd.Core.Security;
 using Urd.Core.Sessions;
 
 namespace Urd.Core.Storage;
 
 // The queue has its own saved receipt: accepting a prompt here does not admit it to a run.
-internal sealed class PromptQueueStorage(Database database, UserMessageStorage messages) {
+internal sealed class PromptQueueStorage(Database database, UserMessageStorage messages,
+    IProfileSecretProtector secrets, ProviderStorage providers) {
   internal const string Schema = """
       CREATE TABLE prompt_queue (
           ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -22,7 +24,8 @@ internal sealed class PromptQueueStorage(Database database, UserMessageStorage m
       CREATE INDEX prompt_queue_order ON prompt_queue(session_id, ordinal) WHERE admission = 0;
       """;
 
-  internal PromptQueueReceipt Enqueue(Guid sessionId, UserMessageSubmission submission) => database.Write(transaction => {
+  internal PromptQueueReceipt Enqueue(Guid sessionId, UserMessageSubmission submission, bool executionInterrupted = false) =>
+      database.Write(transaction => {
     PromptQueueReceipt? existing = ReadReceipt(transaction, sessionId, submission.SubmissionId);
     if (existing is not null) {
       UserMessageStorage.EnsureSameSubmission(existing.Submission, submission);
@@ -41,6 +44,13 @@ internal sealed class PromptQueueStorage(Database database, UserMessageStorage m
       """, ("$session", sessionId), ("$input", submission.SubmissionId), ("$revision", submission.ExpectedHistoryRevision),
         ("$text", StorageText.StrictUtf8.GetBytes(submission.Text)), ("$selection", LlmSelectionJson.Write(submission.LlmSelection)),
         ("$images", UserImageIds.Write(submission.ImageIds)));
+    // An unseen prompt can arrive after the checkpoint that originally protected it was
+    // resumed. Rehold only on its first enqueue, atomically with the queue insertion.
+    var operation = new SessionOperation(SessionOperationKind.Prompt, submission.SubmissionId);
+    var interrupted = messages.Operations.ReadInterrupt(transaction, sessionId, operation);
+    if (interrupted?.Status == OperationInterruptStatus.Requested && !executionInterrupted
+        && messages.Operations.ReadQueueHold(transaction, sessionId) is null)
+      messages.Operations.HoldQueue(transaction, sessionId);
     return new(sessionId, submission, PromptQueueStatus.Queued);
   });
 
@@ -96,13 +106,15 @@ internal sealed class PromptQueueStorage(Database database, UserMessageStorage m
     return removed;
   });
 
-  internal (UserMessageReceipt? First, bool Promoted, bool More) Admit(Guid sessionId, long revision, Guid activeRun) =>
-      database.Write(transaction => Admit(transaction, sessionId, revision, activeRun));
+  internal (UserMessageReceipt? First, bool Promoted, bool More) Admit(Guid sessionId, long revision, Guid? activeRun,
+      Guid? generation = null) => database.Write(transaction => Admit(transaction, sessionId, revision, activeRun, generation));
 
   // Called within the same transaction as pause-resume. The retained admission and queue update
   // either both commit or both roll back, so reopening never sends the same prompt as new work.
   internal (UserMessageReceipt? First, bool Promoted, bool More) Admit(SqliteTransaction transaction, Guid sessionId,
-      long revision, Guid? activeRun) {
+      long revision, Guid? activeRun, Guid? generation = null) {
+    if (messages.Operations.ReadQueueHold(transaction, sessionId) is not null)
+      return (null, false, true);
     UserMessageReceipt? first = null;
     bool promoted = false;
     // Use the existing per-run steering safety limit. The undispatched queue is separate.
@@ -113,9 +125,16 @@ internal sealed class PromptQueueStorage(Database database, UserMessageStorage m
         """, ReadSubmission, ("$session", sessionId));
       if (queued is null)
         return (first, promoted, false);
+      // A locked vault is temporary unavailability, not an attempted prompt or a lost sign-in.
+      ProviderConnection connection = queued.LlmSelection!.Connection;
+      if (connection.Authentication != AuthenticationMethod.None &&
+          (!secrets.IsAvailable || providers.CredentialsUnavailable(transaction, connection.Id)))
+        return (first, promoted, true);
       UserMessageSubmission submission = queued with { ExpectedHistoryRevision = revision };
       if (messages.TryAdmitQueued(transaction, sessionId, revision, submission, activeRun) is not { } result)
         return (first, promoted, true);
+      messages.Operations.RecordPromptDispatch(transaction, sessionId, submission.SubmissionId,
+          result.Receipt.ExecutionId!.Value, generation);
       first ??= result.Receipt;
       promoted |= result.Promoted;
       database.Execute(transaction, """

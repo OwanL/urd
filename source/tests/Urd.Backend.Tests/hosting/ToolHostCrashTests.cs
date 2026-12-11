@@ -119,7 +119,8 @@ public sealed class ToolHostCrashTests {
         while (await client.GetFromJsonAsync<SessionSnapshot>(snapshotPath, json, timeout.Token) is not
             { StopRequested: false, InterruptId: { } observed } || observed != receiptBody.InterruptId)
           await Task.Delay(10, timeout.Token);
-        using HttpResponseMessage end = await client.PostAsJsonAsync(stopPath, new { expectedAction = "endPaused" }, json);
+        using HttpResponseMessage end = await client.PostAsJsonAsync(stopPath,
+            new { expectedAction = "endPaused", expectedInterruptId = receiptBody.InterruptId }, json);
         end.EnsureSuccessStatusCode();
         Assert.Equal(StopAction.EndPaused, (await end.Content.ReadFromJsonAsync<StopReceipt>(json))!.Action);
       }

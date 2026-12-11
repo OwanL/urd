@@ -17,7 +17,7 @@ public sealed class ProviderManagerTests {
   [InlineData(AuthenticationMethod.ApiKey)]
   public async Task CustomCatalogUsesOnlyItsConfiguredAuthentication(AuthenticationMethod authentication) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     using var handler = new ScriptedOpenAIHandler(CatalogBody());
     var manager = Manager(store, handler);
     try {
@@ -48,7 +48,7 @@ public sealed class ProviderManagerTests {
   [Fact]
   public async Task CatalogReadsEnrichReferencePricesWithoutSavingThem() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     using var handler = new ScriptedOpenAIHandler("""
         {"object":"list","data":[{"id":"gpt-5.4","object":"model","created":1700000000,"owned_by":"openai"},
         {"id":"unknown-fixture","object":"model","created":1700000000,"owned_by":"openai"}]}
@@ -87,7 +87,7 @@ public sealed class ProviderManagerTests {
     const string remote = "fixture-chat:397b";
     string reported = reportsTarget ? remote : alias;
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     using var handler = new ControlledProviderHandler((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch {
       "/prefix/v1/models" => CatalogResponse(alias),
       "/prefix/api/tags" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""
@@ -136,7 +136,7 @@ public sealed class ProviderManagerTests {
   [Fact]
   public async Task CredentialChangeJoinsCatalogCleanupAndLateResponseCannotRepopulateIt() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var entered = Signal();
     var cancelled = Signal();
     var release = Signal();
@@ -313,7 +313,7 @@ public sealed class ProviderManagerTests {
   [Fact]
   public async Task CancelledCatalogRefreshAllowsAnotherAttempt() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestProfileSecrets.Open(database.Path);
     var entered = Signal();
     int calls = 0;
     var handler = new ControlledProviderHandler(async (_, token) => {

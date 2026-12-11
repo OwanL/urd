@@ -18,7 +18,7 @@ public sealed class BrowserLoginWatchTests {
   public async Task ObservesFocusAndTrustedSubmissionWithoutSubmittingTheForm(bool preventNavigation, bool submitWithEnter) {
     using var profile = new TemporaryDatabase("urd-browser-login-watch");
     await using var host = new BrowserHost(Path.GetDirectoryName(profile.Path)!, _ => Task.FromResult(false),
-        browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
+        browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), secretProtector: TestProfileSecrets.Protector);
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
     IPage page = (await host.OpenAsync(Guid.NewGuid(), cancellation)).Page;
@@ -74,7 +74,7 @@ public sealed class BrowserLoginWatchTests {
   public async Task DoesNotObserveUnsafeForms(string html) {
     using var profile = new TemporaryDatabase("urd-browser-login-watch-guard");
     await using var host = new BrowserHost(Path.GetDirectoryName(profile.Path)!, _ => Task.FromResult(false),
-        browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
+        browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), secretProtector: TestProfileSecrets.Protector);
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;
     IPage page = (await host.OpenAsync(Guid.NewGuid(), cancellation)).Page;

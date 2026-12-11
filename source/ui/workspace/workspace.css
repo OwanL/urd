@@ -52,23 +52,32 @@
   }
 }
 
-.connection-feedback {
+/* Stack workspace notices without changing the conversation's available height. */
+.workspace-notices {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 8px;
+  inset-inline: 8px;
   display: flex;
-  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.workspace-notices > .transcript-notice {
+  position: static;
+  max-width: 100%;
+}
+
+.connection-feedback:not([hidden]) {
+  display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 8px 20px;
-  border-block: 1px solid var(--border-subtle);
-  background: var(--surface-input);
-  color: var(--text-secondary);
-  font-size: 12px;
+  gap: 4px 8px;
   overflow-wrap: anywhere;
 }
-.connection-feedback[hidden] {
-  display: none;
-}
-.connection-feedback.is-disconnected {
+
+.workspace-notices > .connection-feedback.is-disconnected {
   color: var(--danger);
 }
 
@@ -88,8 +97,7 @@
     gap: 3px;
   }
 
-  .workspace-error,
-  .connection-feedback {
+  .workspace-error {
     padding-inline: 12px;
   }
 }

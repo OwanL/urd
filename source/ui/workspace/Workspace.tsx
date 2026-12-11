@@ -521,28 +521,6 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
         onChanged={models.providersChanged}
         onProviderReady={models.providerReady}
       />
-      <div
-        class={`connection-feedback ${disconnected ? "is-disconnected" : ""}`}
-        role="status"
-        hidden={
-          connected || events.connectionState === "paused" || (!setupComplete && !disconnected)
-        }
-      >
-        <span>
-          {connectionLabel} {window.location.origin}.
-          {disconnected && navigation.ready ? " Reconnecting…" : ""}
-        </span>
-        {!navigation.ready && navigation.error && (
-          <button type="button" onClick={navigation.membership.refresh}>
-            Retry loading chats
-          </button>
-        )}
-        {!snoozed.ready && snoozed.error && (
-          <button type="button" onClick={() => void snoozed.refresh()}>
-            Retry loading snoozed chats
-          </button>
-        )}
-      </div>
       {error && (
         <div class="workspace-error" role="alert">
           {error}
@@ -588,7 +566,37 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
         }}
       >
         <div class="transcript-chat-stack" ref={transcriptStack}>
-          <TranscriptHandoffStatus sync={sync} staging={stagingSession} visible={visibleSession} />
+          <div class="workspace-notices">
+            <div
+              class={`transcript-notice connection-feedback ${disconnected ? "is-disconnected" : ""}`}
+              role="status"
+              hidden={
+                connected ||
+                events.connectionState === "paused" ||
+                (!setupComplete && !disconnected)
+              }
+            >
+              <span>
+                {connectionLabel} {window.location.origin}.
+                {disconnected && navigation.ready ? " Reconnecting…" : ""}
+              </span>
+              {!navigation.ready && navigation.error && (
+                <button type="button" onClick={navigation.membership.refresh}>
+                  Retry loading chats
+                </button>
+              )}
+              {!snoozed.ready && snoozed.error && (
+                <button type="button" onClick={() => void snoozed.refresh()}>
+                  Retry loading snoozed chats
+                </button>
+              )}
+            </div>
+            <TranscriptHandoffStatus
+              sync={sync}
+              staging={stagingSession}
+              visible={visibleSession}
+            />
+          </div>
           {showingNewChat && (
             <WorkspaceNewChat
               local={newChat}

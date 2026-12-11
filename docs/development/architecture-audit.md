@@ -65,13 +65,15 @@ flowchart TD
 - **Participation in the conversation.** [SessionExecution.SendLlmRequestAsync](../../source/backend/harness/execution/SessionExecution.cs#L478) separately sets `OpenAIInferenceClient.SessionIdProperty`. [AnthropicRequest](../../source/backend/harness/providers/anthropic/AnthropicRequest.cs#L28) checks that OpenAI key to enable conversation caching without sending the ID to Copilot. [ChatGptSocketRun](../../source/backend/harness/providers/openai/ChatGptSocketRun.cs#L30) uses a session ID for the socket header and reuse scope. [ConversationRunner](../../source/backend/harness/execution/ConversationRunner.cs#L133) attributes auxiliary work to the parent without setting the conversation key.
 
 A seemingly tidy substitution of the accounting ID for the conversation key could change caching or disclose an ID on the wrong path. Review a provider-neutral way to express conversation participation explicitly, not by inferring it from local ownership. A small change would move the option behind a named conversation operation and leave the rest alone. A larger change would also move wait/resume callbacks out of usage accounting into the provider request contract. Compare the two against normal chat, auxiliary calls, compaction and standalone model tests. Preserve existing wire behaviour; never forward diagnostic metadata.
-#### Class comparison for owner review (proposal only)
+#### Class comparison for owner review
+
+**Agreed name:** `UsageAttribution` describes which session, execution and purpose incurred model usage. Reserve “context” for model context where possible. The other names and class boundaries below remain provisional.
 
 The initial sketch used `ProviderRequest.ForTitle`. [ProviderRequest](../../source/backend/harness/providers/ProviderRequest.cs) already owns cancellation and cleanup. Leave it alone. Titles are one of several purposes of the auxiliary runner; the provider should not need a new factory for each one.
 
 | Today | Suggested shape |
 | --- | --- |
-| `UsageContext` contains attribution plus resume, wait reporting and prompt-cache monitoring. | `UsageContext` keeps session ID, execution ID and purpose. `UsageObservation` still records usage per attempt, not per logical request. |
+| `UsageContext` contains attribution plus resume, wait reporting and prompt-cache monitoring. | `UsageAttribution` keeps session ID, execution ID and purpose. `UsageObservation` still records usage per attempt, not per logical request. |
 | `SessionExecution`, `ConversationRunner` and `HistoryCompactor` populate internal options separately. | One internal `InferenceContext` carries the usage attribution, logical request ID when available, explicit conversation participation and existing optional callbacks/cache observation. Attach and remove it at the `IChatClient` boundary. No storage, retries or logger on this type. |
 | `ProviderRequests` reads resume behaviour from usage accounting. `UsageStream.PrepareOptions` extracts the context. | `ProviderRequests` reads the call context and hands accounting only the attribution. Keep the current options copy and strip internal metadata before transport. Check public `UsageContext` callers before changing compatibility. |
 | `AnthropicRequest` checks an OpenAI option. `OpenAIInferenceClient` reads the same key for diagnostics and conversation behaviour. | Pass Anthropic an explicit cache choice. Give ChatGPT its conversation session ID only for a conversation. Allow diagnostics to use local identity without changing the wire request. |

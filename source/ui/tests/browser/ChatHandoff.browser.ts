@@ -52,7 +52,7 @@ void test("a slow chat switch keeps the tab label and New chat stable", async (t
   assert.equal(await local.count(), 0);
 });
 
-void test("a ready root switch fades only the incoming transcript", async (t) => {
+void test("a ready root switch reveals the transcript at full opacity", async (t) => {
   const host = await startTranscriptHost(t);
   const first = await host.create();
   const second = await host.create();
@@ -63,12 +63,16 @@ void test("a ready root switch fades only the incoming transcript", async (t) =>
   );
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    reducedMotion: "no-preference",
+  });
   const page = await host.browserPage(context, first, async (page) => {
     await page.addInitScript(() => {
       document.addEventListener("DOMContentLoaded", () => {
+        // Hold any incoming fade on its first frame rather than racing its duration.
         const style = document.createElement("style");
-        style.textContent = ".transcript-tab-enter { animation-play-state: paused !important; }";
+        style.textContent = ".transcript-viewport { animation-play-state: paused !important; }";
         document.head.append(style);
       });
     });
@@ -93,104 +97,24 @@ void test("a ready root switch fades only the incoming transcript", async (t) =>
   await target.click();
   await watched;
   assert.equal(await page.locator(`#tab-${first}`).getAttribute("aria-selected"), "true");
-  assert.equal(await target.getAttribute("aria-busy"), "true");
+  assert.equal(await target.getAttribute("aria-selected"), "false");
   assert.equal(await page.getByRole("textbox", { name: "Message" }).isVisible(), true);
-  assert.equal(
-    await page.evaluate(() =>
-      document
-        .getAnimations()
-        .some(
-          (animation) =>
-            animation instanceof CSSAnimation && animation.animationName === "transcript-tab-fade",
-        ),
-    ),
-    false,
-  );
 
   release();
-  await page.waitForFunction(() =>
-    document
-      .getAnimations()
-      .some(
-        (animation) =>
-          animation instanceof CSSAnimation && animation.animationName === "transcript-tab-fade",
-      ),
+  const pane = page.locator(`#chat-view[data-chat-session="${second}"]`);
+  await pane.getByText("Second answer", { exact: true }).waitFor();
+  assert.equal(
+    await pane.locator(".transcript-viewport").evaluate((node) => getComputedStyle(node).opacity),
+    "1",
   );
-  const animation = await page.evaluate(() => {
-    const animations = document
-      .getAnimations()
-      .filter(
-        (item) => item instanceof CSSAnimation && item.animationName === "transcript-tab-fade",
-      );
-    const animation = animations[0]!;
-    const effect = animation.effect as KeyframeEffect;
-    return {
-      count: animations.length,
-      state: animation.playState,
-      duration: effect.getTiming().duration,
-      pseudo: effect.pseudoElement,
-      targetIsViewport:
-        effect.target ===
-        document.querySelector("#chat-view[data-chat-session] .transcript-viewport"),
-      targetHasEnterClass: (effect.target as Element | null)?.classList.contains(
-        "transcript-tab-enter",
-      ),
-      frames: effect.getKeyframes().map((frame) => frame.opacity),
-      selected: (effect.target as Element | null)
-        ?.closest("#chat-view")
-        ?.getAttribute("data-chat-session"),
-    };
-  });
-  assert.equal(animation.count, 1);
-  assert.equal(animation.state, "paused");
-  assert.equal(animation.duration, 120);
-  assert.equal(animation.pseudo, null);
-  assert.equal(animation.targetIsViewport, true);
-  assert.equal(animation.targetHasEnterClass, true);
-  assert.deepEqual(animation.frames, ["0.45", "1"]);
-  assert.equal(animation.selected, second);
   assert.equal(await target.getAttribute("aria-selected"), "true");
-  assert.equal(await page.getByText("Second answer", { exact: true }).isVisible(), true);
-  const composer = page.getByRole("textbox", { name: "Message" });
+  const composer = pane.getByRole("textbox", { name: "Message" });
   assert.equal(await composer.isEditable(), true);
   await composer.fill("Already interactive");
-  assert.equal(await composer.inputValue(), "Already interactive");
-  // The first fade stays paused. A return switch must cancel it and fade the next transcript.
   await page.locator(`#tab-${first}`).click();
-  await page.waitForFunction(
-    (id) =>
-      document.getElementById(`tab-${id}`)?.getAttribute("aria-selected") === "true" &&
-      document
-        .getAnimations()
-        .filter(
-          (item) => item instanceof CSSAnimation && item.animationName === "transcript-tab-fade",
-        ).length === 1 &&
-      (
-        document
-          .getAnimations()
-          .find(
-            (item) => item instanceof CSSAnimation && item.animationName === "transcript-tab-fade",
-          )?.effect as KeyframeEffect | null
-      )?.target === document.querySelector("#chat-view[data-chat-session] .transcript-viewport"),
-    first,
-  );
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.locator(`#chat-view[data-chat-session="${first}"]`).waitFor();
   await target.click();
-  await page.waitForFunction(
-    (id) => document.getElementById(`tab-${id}`)?.getAttribute("aria-selected") === "true",
-    second,
-  );
-  assert.equal(
-    await page.evaluate(() =>
-      document
-        .getAnimations()
-        .some(
-          (animation) =>
-            animation instanceof CSSAnimation && animation.animationName === "transcript-tab-fade",
-        ),
-    ),
-    false,
-  );
+  await composer.waitFor();
   assert.equal(await composer.inputValue(), "Already interactive");
 });
 

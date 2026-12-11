@@ -39,7 +39,6 @@ import { WorkspaceTabSync, type WorkspaceTabView } from "./WorkspaceTabSync.ts";
 import { useSessionEvents } from "./useSessionEvents.ts";
 import { useAttentionSounds } from "./useAttentionSounds.ts";
 import { conversationId, useTranscriptHandoff, type Conversation } from "./useTranscriptHandoff.ts";
-import { useTranscriptFade } from "./useTranscriptFade.ts";
 import { TranscriptHandoffStatus } from "./TranscriptHandoffStatus.tsx";
 import { useBreadcrumbFocus } from "./useBreadcrumbFocus.ts";
 import { followLatest } from "../sessions/transcript/TranscriptPosition.ts";
@@ -235,7 +234,6 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     [activeId, inspection],
   );
   const transcriptPaused = events.connectionState === "paused";
-  const transcriptStack = useRef<HTMLDivElement>(null);
   const handoff = useTranscriptHandoff(
     sync,
     destination,
@@ -245,11 +243,6 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     events.registered,
   );
   const shownActiveId = handoff.visible?.rootId ?? null;
-  useTranscriptFade(
-    transcriptStack,
-    !transcriptPaused ? conversationId(handoff.visible) : null,
-    conversationId(destination),
-  );
   const promotedId = promotedChat?.id === activeId ? promotedChat.id : null;
   const showingAcceptedDraft = promotedId !== null && shownActiveId !== promotedId;
   useLayoutEffect(() => {
@@ -565,7 +558,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           if (child.parentId === shownActiveId) inspect(shownActiveId, [child]);
         }}
       >
-        <div class="transcript-chat-stack" ref={transcriptStack}>
+        <div class="transcript-chat-stack">
           <div class="workspace-notices">
             <div
               class={`transcript-notice connection-feedback ${disconnected ? "is-disconnected" : ""}`}

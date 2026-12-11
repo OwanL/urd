@@ -41,11 +41,9 @@ without stretching the scroll range. Closing presses the departing tab down as n
 the gap. Only a confirmed permanent close plays into the **closed today** tally. The host counts
 primary closes for its local day across windows and reloads, without retaining session identities in
 the tally. Tab-strip motion never holds up selection, close, reorder, or focus.
-When switching between sessions, the incoming transcript fades in over 120 ms once it is ready at
-its saved reading position, including when opening or leaving a subagent view. The tab strip and
-composer are not part of the transcript fade. The transcript is interactive throughout, and another
-selection cancels the fade instead of queuing it.
-Reduced motion skips the fade and shows the confirmed tally without animation.
+The incoming transcript appears without animation once it is ready at its saved reading position,
+including when opening or leaving a subagent view.
+Reduced motion shows the confirmed tally without animation.
 **New chat** opens a single local composer page without a tab. A fresh workspace opens this page,
 and returning to it retains the draft, attachments and explicit choices. It remains navigable and
 editable while disconnected. Existing chats, including legacy empty chats, still use tabs.

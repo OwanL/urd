@@ -38,20 +38,6 @@
   pointer-events: none;
 }
 
-:root:not([data-reduced-motion]) .transcript-tab-enter {
-  animation: transcript-tab-fade 120ms ease-out;
-}
-
-@keyframes transcript-tab-fade {
-  from {
-    opacity: 0.45;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
-
 /* Stack workspace notices without changing the conversation's available height. */
 .workspace-notices {
   position: absolute;

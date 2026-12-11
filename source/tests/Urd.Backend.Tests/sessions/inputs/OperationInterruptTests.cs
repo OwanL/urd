@@ -59,7 +59,7 @@ public sealed class OperationInterruptTests {
   [Fact]
   public async Task QueueHoldAndOperationReceiptRollBackTogether() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     var record = store.Sessions.CreatePrimary(Guid.NewGuid());
     var session = new PrimarySession(record, store, _ => client);
@@ -274,7 +274,7 @@ public sealed class OperationInterruptTests {
   [Fact]
   public async Task DelayedEnqueueAndReholdRollBackTogether() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => client);
     var prompt = Message("transactional late enqueue");
@@ -519,7 +519,7 @@ public sealed class OperationInterruptTests {
   [Fact]
   public async Task QueueReleaseCannotClaimEarlierPromptRequeuedByAnUnrelatedRun() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     var record = store.Sessions.CreatePrimary(Guid.NewGuid());
     Guid run = Guid.NewGuid();
@@ -550,7 +550,7 @@ public sealed class OperationInterruptTests {
   [Fact]
   public async Task RedispatchedPromptKeepsItsFirstGenerationForOperationInterrupt() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var record = store.Sessions.CreatePrimary(Guid.NewGuid());
     Guid earlier = Guid.NewGuid();
     store.UserMessages.Submit(record.Id, 0, Message("the old initiator"), accepting: true, earlier);
@@ -658,7 +658,7 @@ public sealed class OperationInterruptTests {
   [InlineData(true)]
   public async Task InitialInputPublicationFaultFencesRegisteredDriverWithoutSending(bool queued) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     var session = new HandoffPublicationFaultSession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, client);
     var submission = Message("preserve the accepted input");

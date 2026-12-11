@@ -22,7 +22,7 @@ public sealed class UserQuestionTests {
   [InlineData(true)]
   public async Task DirectQuestionFreezesWorkingTimeUntilAnswered(bool background) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var followUp = Signal();
     var finish = Signal();
     int requests = 0;
@@ -142,7 +142,7 @@ public sealed class UserQuestionTests {
   [Fact]
   public async Task PrimaryHasPendingQuestionsUntilEachSettles() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
     PrimarySession primary = await manager.CreatePrimaryAsync();
     var tabChanges = new ConcurrentQueue<SessionChange>();
@@ -199,7 +199,7 @@ public sealed class UserQuestionTests {
   [Fact]
   public async Task CancelledBeforePublicationDoesNotCreateAPendingQuestion() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
     PrimarySession primary = await manager.CreatePrimaryAsync();
     using var cancellation = new CancellationTokenSource();
@@ -214,7 +214,7 @@ public sealed class UserQuestionTests {
   [Fact]
   public async Task ManagerNotifiesForEachCommittedQuestionDespiteObserverFailure() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(token => Paused(Signal(), Signal(), token));
     await using var manager = new SessionManager(store, _ => client);
     PrimarySession primary = await manager.CreatePrimaryAsync();
@@ -251,7 +251,7 @@ public sealed class UserQuestionTests {
   [Fact]
   public async Task ManagerChecksOnlyTheExactOpenAskingSession() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(token => Paused(Signal(), Signal(), token));
     await using var manager = new SessionManager(store, _ => client);
     PrimarySession primary = await manager.CreatePrimaryAsync();
@@ -305,7 +305,7 @@ public sealed class UserQuestionTests {
   [Fact]
   public async Task SubagentCannotSeeOrInvokeAskUser() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     ScriptedRequest? childRequest = null;
     using var client = new ScriptedChatClient(Route);
     using var providers = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"),

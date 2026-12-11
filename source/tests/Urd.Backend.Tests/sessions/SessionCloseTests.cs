@@ -78,7 +78,7 @@ public sealed class SessionCloseTests {
   [Fact]
   public async Task ActiveRunAndEditDrainAreBusyWithoutImplicitStop() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var runRelease = Signal();
     var cleanupEntered = Signal();
@@ -140,7 +140,7 @@ public sealed class SessionCloseTests {
     var entered = Signal();
     var release = Signal();
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(token => Paused(entered, release, token));
     await using var manager = new SessionManager(store, _ => client);
     PrimarySession session = await manager.CreatePrimaryAsync();
@@ -179,7 +179,7 @@ public sealed class SessionCloseTests {
   [Fact]
   public async Task FailedDeletionLeavesCanonicalHandleAndObserversIntactForRetry() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
     PrimarySession session = await manager.CreatePrimaryAsync();
     var statuses = new List<string?>();
@@ -203,7 +203,7 @@ public sealed class SessionCloseTests {
     if (!OperatingSystem.IsWindows())
       return;
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     string directory = Path.GetDirectoryName(database.Path)!;
     var preferences = new PreferenceManager(store);
     preferences.SetWorkingDirectory(directory);
@@ -230,7 +230,7 @@ public sealed class SessionCloseTests {
   [Fact]
   public async Task AdmittedCloseSurvivesCancellationAndShutdownCannotOvertakeIt() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("No model request."));
     PrimarySession closing = await manager.CreatePrimaryAsync();
     var closedNotice = Signal();

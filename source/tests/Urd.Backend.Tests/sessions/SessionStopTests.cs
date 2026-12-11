@@ -560,7 +560,7 @@ public sealed class SessionStopTests {
   [Fact]
   public async Task StopAcknowledgesAnIndependentChatWhileAnotherStopWaitsForItsGuard() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var firstEntered = Signal();
     var secondEntered = Signal();
     var releaseProvider = Signal();
@@ -614,7 +614,7 @@ public sealed class SessionStopTests {
   [Fact]
   public async Task StaleWrongSessionAndMissingStopsLeaveReplacementAndIndependentSessionUntouched() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var independentEntered = Signal();
     var independentRelease = Signal();
     var replacementEntered = Signal();

@@ -18,7 +18,7 @@ public sealed class LlmSelectionTests {
   [InlineData(true)]
   public async Task ChangedSelectionCannotRetryOrSteer(bool copilot) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     var manager = new SessionManager(store, _ => client);
     PrimarySession session = await manager.CreatePrimaryAsync();
@@ -85,7 +85,7 @@ public sealed class LlmSelectionTests {
   public async Task LazyBorrowedFactoryCanReenterAndAllToolRequestsKeepTheInitiatingOptions(
       string? reasoningEffort, ReasoningEffort expectedEffort, bool copilot) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     int round = 0, factories = 0;
     using var client = new ScriptedChatClient(token => ++round == 1
         ? ToolBatch(token, new FunctionCallContent("call", "step", new Dictionary<string, object?> { ["number"] = 1 }))
@@ -122,7 +122,7 @@ public sealed class LlmSelectionTests {
   [Fact]
   public async Task SavedBindingCannotFollowAnEndpointChangeAndReceiptsSurviveProviderRemoval() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var transport = new ScriptedOpenAIHandler(ProviderModelStreams.Responses([ProviderModelStreams.Message]));
     using var providers = new ProviderManager(store, () => new Uri("http://127.0.0.1:1234/auth/callback"), transport);
     int factories = 0;

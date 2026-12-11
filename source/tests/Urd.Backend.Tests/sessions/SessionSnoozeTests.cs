@@ -53,7 +53,7 @@ public sealed class SessionSnoozeTests {
   [Fact]
   public async Task RunningOrQueuedWorkPreventsSnoozing() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     using var client = new ScriptedChatClient(token => Paused(entered, release, token));
@@ -85,7 +85,7 @@ public sealed class SessionSnoozeTests {
   [Fact]
   public async Task SnoozeAndSendCannotBothWinAdmission() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var ready = Signal();
     var entered = Signal();
     var release = Signal();
@@ -120,7 +120,7 @@ public sealed class SessionSnoozeTests {
   [Fact]
   public async Task RestoreWaitsForSnoozeCleanup() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     await using var manager = new SessionManager(store, _ => client);
     PrimarySession session = await manager.CreatePrimaryAsync();
@@ -148,7 +148,7 @@ public sealed class SessionSnoozeTests {
   [Fact]
   public async Task FailedSnoozeCleanupRollsBackAndCanBeRetried() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     await using var manager = new SessionManager(store, _ => client);
     PrimarySession session = await manager.CreatePrimaryAsync();
@@ -168,7 +168,7 @@ public sealed class SessionSnoozeTests {
   [Fact]
   public async Task ShutdownWaitsForSnoozeCleanup() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     await using var manager = new SessionManager(store, _ => client);
     PrimarySession session = await manager.CreatePrimaryAsync();

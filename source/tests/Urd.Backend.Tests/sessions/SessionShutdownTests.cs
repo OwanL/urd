@@ -129,7 +129,7 @@ public sealed class SessionShutdownTests {
     var reserved = Signal();
     var publish = Signal();
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var client = new ScriptedChatClient(token => Paused(providerEntered, releaseProvider, token));
     var manager = new SessionManager(store, _ => client);
     PrimarySession primary = await manager.CreatePrimaryAsync();
@@ -183,7 +183,7 @@ public sealed class SessionShutdownTests {
     var pending = Signal();
     int calls = 0;
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var client = new ScriptedChatClient(token => Paused(
         Interlocked.Increment(ref calls) == 1 ? first : second, pending, token));
     await using var manager = new SessionManager(store, _ => client);

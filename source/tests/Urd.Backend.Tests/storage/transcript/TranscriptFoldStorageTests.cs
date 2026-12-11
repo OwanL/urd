@@ -47,7 +47,7 @@ public sealed class TranscriptFoldStorageTests {
   [InlineData("fake", true)]
   public void ConversationBoundariesKeepAllWorkInOneFold(string firstTool, bool steering) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var history = Begin(store, session);
     ToolReply(store, history.Identity, history.Request, firstTool);
@@ -66,7 +66,7 @@ public sealed class TranscriptFoldStorageTests {
   [Fact]
   public void SteeringCanLeaveFoldableCommentaryWithoutTools() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var history = Begin(store, session);
     Answer(store, history.Identity, history.Request, "Earlier reply");
@@ -88,7 +88,7 @@ public sealed class TranscriptFoldStorageTests {
   [InlineData(true)]
   public void CompactionOrForeignRunCompletionRemainsVisibleWithoutSplittingWork(bool compaction) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var preceding = CompleteFold(store, session);
     var history = Begin(store, session);
@@ -109,7 +109,7 @@ public sealed class TranscriptFoldStorageTests {
   [InlineData("answer", true)]
   public void InvisibleAnswersAndFailedOrActiveRunsHaveNoFold(string? answerText, bool fail) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var history = Begin(store, session);
     ToolReply(store, history.Identity, history.Request, "fake");
@@ -125,7 +125,7 @@ public sealed class TranscriptFoldStorageTests {
   [Fact]
   public void EditRemovesRewoundFoldAndClosureCascadesOnlyOwnedFolds() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var first = CompleteFold(store, session);

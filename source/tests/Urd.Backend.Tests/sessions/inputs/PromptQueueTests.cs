@@ -302,7 +302,7 @@ public sealed class PromptQueueTests {
     var initial = new UserMessageSubmission(Guid.NewGuid(), 0, "Interrupt this run", TestLlmSelection.Default);
     UserMessageSubmission[] prompts = MakePrompts();
     Guid sessionId, interruptedRun;
-    using (var store = UrdStore.Open(database.Path)) {
+    using (var store = TestStore.Open(database)) {
       using var client = new ScriptedChatClient(token => Paused(entered, releaseProvider, token));
       await using var manager = new SessionManager(store, _ => new PrepassTolerantChatClient(client, disposeInner: false));
       PrimarySession session = await manager.CreatePrimaryAsync();
@@ -398,7 +398,7 @@ public sealed class PromptQueueTests {
     ContinuationSubmission resume;
     ContinuationReceipt receipt;
     Guid sessionId, run;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       using var client = new ScriptedChatClient(token => Paused(entered, releaseProvider, token, joining, releaseCleanup));
       await using var manager = new SessionManager(store, _ => new PrepassTolerantChatClient(client, disposeInner: false));
       PrimarySession session = await manager.CreatePrimaryAsync();
@@ -455,7 +455,7 @@ public sealed class PromptQueueTests {
     using var database = new TemporaryDatabase();
     UserMessageSubmission[] prompts = MakePrompts(count: 2);
     Guid sessionId = Guid.NewGuid();
-    using (var store = UrdStore.Open(database.Path)) {
+    using (var store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(sessionId);
       foreach (UserMessageSubmission prompt in prompts)
         store.PromptQueue.Enqueue(sessionId, prompt);

@@ -11,7 +11,7 @@ public sealed class TranscriptPositionQueryTests {
   [Fact]
   public void PositionsUseDenseRanksAndWeightsScopedToSessionAndRevision() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = Guid.NewGuid(), otherSession = Guid.NewGuid();
     store.Sessions.CreatePrimary(session);
     store.Sessions.CreatePrimary(otherSession);
@@ -43,7 +43,7 @@ public sealed class TranscriptPositionQueryTests {
   [Fact]
   public void LocateMatchesWeightedSeekOracleAtBoundariesAndClampsToTheTail() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = Guid.NewGuid(), emptySession = Guid.NewGuid();
     store.Sessions.CreatePrimary(session);
     store.Sessions.CreatePrimary(emptySession);
@@ -84,7 +84,7 @@ public sealed class TranscriptPositionQueryTests {
   [Fact]
   public void WindowsStayBoundedAroundWeightedTargets() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = Guid.NewGuid();
     store.Sessions.CreatePrimary(session);
     TranscriptEntryRef[] entries = SeedUsers(database, session, 0, Enumerable.Repeat(1, 137).ToArray());
@@ -108,7 +108,7 @@ public sealed class TranscriptPositionQueryTests {
   [InlineData(ExecutionOutcome.Cancelled)]
   public void ExactEntryPositioningSupportsEveryKindAndFencesInvalidIdentity(ExecutionOutcome outcome) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = Guid.NewGuid(), otherSession = Guid.NewGuid();
     store.Sessions.CreatePrimary(session);
     store.Sessions.CreatePrimary(otherSession);
@@ -169,7 +169,7 @@ public sealed class TranscriptPositionQueryTests {
   [Fact]
   public void PositionQueriesUseIndexedPlansWithoutScansOffsetsOrBodyReads() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptEntryRef entry = Assert.Single(SeedUsers(database, session, 0, 1));
     var queries = new[] {

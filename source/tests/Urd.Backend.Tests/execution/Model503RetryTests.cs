@@ -27,7 +27,7 @@ public sealed class Model503RetryTests {
   public async Task Title503RetriesOnceWithinRetryAfterBudget(string retryAfter, bool alwaysFail,
       int expectedAttempts, string expectedState, string expectedTitle) {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var clock = new RetryClock();
     int titleAttempts = 0;
     var handler = new ControlledProviderHandler(async (request, cancellation) => {
@@ -107,7 +107,7 @@ public sealed class Model503RetryTests {
   [Fact]
   public async Task OrdinaryRequestRetriesPreStreamHttp503WithSameWireRequest() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var clock = new RetryClock();
     int attempts = 0;
     var handler = new ControlledProviderHandler((request, _) => Task.FromResult(
@@ -131,7 +131,7 @@ public sealed class Model503RetryTests {
   [Fact]
   public async Task BufferedResponseDiscardsPartialAttemptBeforeRetry() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var clock = new RetryClock();
     int attempts = 0;
     var handler = new ControlledProviderHandler((request, _) => {
@@ -156,7 +156,7 @@ public sealed class Model503RetryTests {
   [Fact]
   public async Task StreamingConsumerWithoutRetractionDoesNotReplayPartialOutput() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var clock = new RetryClock();
     var handler = new ControlledProviderHandler((request, _) => Task.FromResult(StreamingResponse(request,
         ProviderModelStreams.Responses(terminal: "response.failed", itemDone: false, text: "partial"))));
@@ -183,7 +183,7 @@ public sealed class Model503RetryTests {
   [InlineData("3")]
   public async Task OrdinaryRequestRetries503ThenStopsOnPermanentFailure(string retryAfter) {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var clock = new RetryClock();
     int attempts = 0;
     var handler = new ControlledProviderHandler((request, _) => Task.FromResult(
@@ -209,7 +209,7 @@ public sealed class Model503RetryTests {
   [Fact]
   public async Task CatalogRejectionsDoNotRetry() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var clock = new RetryClock();
     var handler = new ControlledProviderHandler((request, _) => Task.FromResult(Unavailable(request, "1")));
     using var providers = CreateProviderManager(store, handler, clock);

@@ -34,7 +34,7 @@ public sealed class SessionSubscriptionTests {
   [Fact]
   public async Task DisposalIsIdempotentAndUnobservedChangesAdvanceVersion() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(_ => throw new InvalidOperationException("No request expected."));
     var manager = new SessionManager(store, _ => client);
     PrimarySession session = await manager.CreatePrimaryAsync();
@@ -54,7 +54,7 @@ public sealed class SessionSubscriptionTests {
   [Fact]
   public async Task RegistrationDeliversStatusAndWatchedChangeAtOneVersion() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(_ => throw new InvalidOperationException("No request expected."));
     var manager = new SessionManager(store, _ => client);
     PrimarySession session = await manager.CreatePrimaryAsync();
@@ -77,7 +77,7 @@ public sealed class SessionSubscriptionTests {
   [Fact]
   public async Task UnwatchedObserverReceivesOnlyInitialAndChangedStatuses() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(_ => throw new InvalidOperationException("No request expected."));
     var manager = new SessionManager(store, _ => client);
     PrimarySession session = await manager.CreatePrimaryAsync();
@@ -95,7 +95,7 @@ public sealed class SessionSubscriptionTests {
   [Fact]
   public async Task AcceptedOutputAndSettlementEachAdvanceTheWatchedVersion() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(ScriptedResponses.Complete);
     var manager = new SessionManager(store, _ => client);
     PrimarySession session = await manager.CreatePrimaryAsync();
@@ -305,7 +305,7 @@ public sealed class SessionSubscriptionTests {
   [Fact]
   public async Task FailedSettlementWriteAfterSubscriptionPublishesNeedsAttention() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => client);
     var changes = new ConcurrentQueue<SessionChange>();
@@ -340,7 +340,7 @@ public sealed class SessionSubscriptionTests {
   [Fact]
   public async Task UnexpectedExecutionFailurePublishesNeedsAttention() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(ScriptedResponses.Complete);
     database.Execute("""
       CREATE TRIGGER reject_output BEFORE INSERT ON execution_output

@@ -16,14 +16,22 @@ fi
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 URD_TEST_LIVE_WEB=1
 unset DOTNET_HOST_PATH
 output=bin/LocalTests/
-export URD_TEST_SERVER_ASSEMBLY="$root/source/tests/Urd.Backend.Tests/${output}Release/net10.0/Urd.Backend.Tests.dll"
+test_output="$root/source/tests/Urd.Backend.Tests/${output}Release/net10.0"
+export URD_TEST_SERVER_ASSEMBLY="$test_output/Urd.Backend.Tests.dll"
+mkdir -p -- "$test_output"
+exec 9>"$test_output/.runner.lock"
+if ! flock -n 9; then
+  printf 'A local test run already owns %s\n' "$test_output" >&2
+  exit 1
+fi
 logs=$(mktemp -d "${TMPDIR:-/tmp}/urd-tests.XXXXXXXX")
 printf 'Test logs: %s\n' "$logs"
 
 run() {
   local name=$1 began=$SECONDS result=0
   shift
-  "$@" >"$logs/$name.log" 2>&1 || result=$?
+  # Build-server daemons must not inherit the runner lock.
+  "$@" 9>&- >"$logs/$name.log" 2>&1 || result=$?
   if (( result == 0 )); then
     printf 'PASS %-17s %3ss\n' "$name" "$((SECONDS - began))"
   else
@@ -44,20 +52,32 @@ start vscode-unit npm --prefix source/vscode test
 start host-fixtures node --test scripts/host-bootstrap.test.cjs scripts/windows-*.test.mjs
 start release-fixtures bash scripts/test-release-fixtures.sh --no-restore
 
-backend() (
+build_backend() (
   cd source || exit
-  dotnet "$1" Urd.slnx --configuration Release --nologo -p:BaseOutputPath="$output" \
-    '-p:DefaultItemExcludesInProjectFolder=bin/**' "${@:2}"
+  dotnet build Urd.slnx --configuration Release --nologo --no-restore -p:BaseOutputPath="$output" \
+    -p:IntermediateOutputPath=obj/LocalTests/compiled/ \
+    '-p:DefaultItemExcludesInProjectFolder="bin/**;obj/**"' -p:UrdCopyUiAssets=false
 )
 
+stage_ui() {
+  rm -rf -- "$test_output/wwwroot" && cp -R -- "$logs/ui-dist" "$test_output/wwwroot"
+}
+
+# Build independently without touching the development bundle. The fixture
+# server gets exactly this run's assets, after MSBuild finishes writing its output.
+run ui-build npm --prefix source/ui run build -- --outDir "$logs/ui-dist" --emptyOutDir &
+ui_build=$!
+run backend-build build_backend &
+backend_build=$!
 status=0
-# The built backend stages the same UI bundle used by the real-server fixtures.
-if run ui-build npm --prefix source/ui run build && run backend-build backend build --no-restore; then
-  start backend-tests backend test --no-build
+wait "$ui_build" || status=1
+wait "$backend_build" || status=1
+if (( status == 0 )) && run stage-ui stage_ui; then
+  start backend-tests dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo
   start ui-chromium npm --prefix source/ui run test:browser
   start ui-integration npm --prefix source/ui run test:integration
 else
-  printf 'SKIP backend, Chromium and integration tests: build failed\n' >&2
+  printf 'SKIP backend, Chromium and integration tests: build or staging failed\n' >&2
   status=1
 fi
 

@@ -142,9 +142,10 @@ the fixture and preparation guards only; it does not launch Urd or Chromium.
 
 On Linux x64, run `bash scripts/test.sh` for local end-to-end verification. It checks
 and builds the UI, builds the Release backend, and runs the backend, Chromium,
-UI/server integration, VS Code and release fixture suites. Independent suites
-overlap; the real-server suites wait for the build that stages the UI assets.
-The runner reports each stage's time, total wall time, and a directory with all logs.
+UI/server integration, VS Code and release fixture suites. The backend and UI
+builds overlap. The real-server suites use this run's UI bundle without replacing
+`source/ui/dist`. The runner reports each stage's time, total wall time, and a
+directory with all logs.
 Windows-only fixtures skip on Linux. Actual release packaging and native desktop acceptance
 are still separate.
 
@@ -160,8 +161,9 @@ dotnet restore tools/release-repository/ReleaseRepository.csproj --locked-mode
 ```
 
 Warm the pinned backend Chromium cache with a focused `Category=BrowserToolLoopback` run
-before timing this command. Backend outputs go to `bin/LocalTests/` so the runner does not
-replace a running development server's build. For focused checks,
+before timing this command. The runner uses `bin/LocalTests/` and `obj/LocalTests/`
+for backend builds and reuses the locked restore in `obj/`. It does not replace a
+running development server's build. For focused checks,
 use the commands in [backend development](backend.md#prerequisite-and-commands) and
 [browser development](ui.md#toolchain-and-checks).
 

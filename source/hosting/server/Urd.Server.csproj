@@ -11,6 +11,7 @@
     <EmbeddedResource Include="urd.ico" LogicalName="Urd.Server.urd.ico" />
     <EmbeddedResource Include="security/SystemdProfileSetup.sh" LogicalName="Urd.Server.SystemdProfileSetup.sh" />
     <Content Include="../../ui/dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)"
-             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+             Condition="'$(UrdCopyUiAssets)' != 'false'" />
   </ItemGroup>
 </Project>

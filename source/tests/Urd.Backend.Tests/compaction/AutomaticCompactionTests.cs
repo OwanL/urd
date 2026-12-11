@@ -387,6 +387,10 @@ public sealed class AutomaticCompactionTests {
 
   [Fact]
   public async Task ChangingTriggerDuringExecutionAffectsNextCompactionCheck() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = TestStore.Open(database);
+    var preferences = new PreferenceManager(store);
+    preferences.SetCompactionTriggerTokenCount(int.MaxValue);
     var entered = Signal();
     var release = Signal();
     int toolRuns = 0;
@@ -397,7 +401,7 @@ public sealed class AutomaticCompactionTests {
       return new ToolOutput("safe tool result", []);
     });
     int summaryCalls = 0;
-    var client = CreateClient((call, token) => call switch {
+    using var client = CreateClient((call, token) => call switch {
       1 => ToolBatch(token, new FunctionCallContent("lookup-call", "lookup", new Dictionary<string, object?>())),
       2 or 3 => Complete(token),
       _ => throw new InvalidOperationException("Unexpected model request.")
@@ -405,11 +409,9 @@ public sealed class AutomaticCompactionTests {
       Interlocked.Increment(ref summaryCalls);
       return Task.FromResult(SummaryResponse());
     });
-    await using var fixture = new ExecutionFixture(client, [tool]);
-    PrimarySession session = fixture.Session;
-    var preferences = new PreferenceManager(fixture.Store);
-    preferences.SetCompactionTriggerTokenCount(int.MaxValue);
+    var manager = new SessionManager(store, _ => client, [tool], Path.GetDirectoryName(database.Path)!);
     try {
+      PrimarySession session = await manager.CreatePrimaryAsync();
       UserMessageReceipt receipt = await AcceptAsync(session, new string('o', 100_000), TestLlmSelection.Default);
       await entered.Task.WaitAsync(TestTimeout);
       Assert.Equal(0, summaryCalls);
@@ -441,6 +443,7 @@ public sealed class AutomaticCompactionTests {
           message.Contents.OfType<TextContent>().Any(content => content.Text.Contains(new string('n', 128))));
     } finally {
       release.TrySetResult();
+      await manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
     }
   }
 

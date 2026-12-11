@@ -19,8 +19,6 @@ public sealed class AutomaticCompactionTests {
 
   [Fact]
   public async Task ThresholdCompactsBeforeRequestAndKeepsSafeToolTurnAfterOneOlderCut() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
     int toolRuns = 0;
     var tool = new TestAgentTool("lookup", (_, _, _) => {
       Interlocked.Increment(ref toolRuns);
@@ -29,7 +27,7 @@ public sealed class AutomaticCompactionTests {
     int summaryCalls = 0;
     var summaryEntered = Signal();
     var summaryRelease = Signal();
-    using var client = CreateClient((call, token) => call switch {
+    var client = CreateClient((call, token) => call switch {
       1 => Complete(token),
       2 => ToolBatch(token, new FunctionCallContent("lookup-call", "lookup", new Dictionary<string, object?>())),
       3 or 4 or 5 => Complete(token),
@@ -40,8 +38,8 @@ public sealed class AutomaticCompactionTests {
       await summaryRelease.Task.WaitAsync(cancellation);
       return SummaryResponse();
     });
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)), store, _ => client,
-        new ToolCatalog([tool]));
+    await using var fixture = new ExecutionFixture(client, [tool]);
+    PrimarySession session = fixture.Session;
     await SubmitAsync(session, new string('o', 100_000), TestLlmSelection.Default);
     await SubmitAsync(session, "tool turn", TestLlmSelection.Default);
     Assert.Equal(0, summaryCalls); // Still below the default trigger.
@@ -85,7 +83,7 @@ public sealed class AutomaticCompactionTests {
         message.Contents.OfType<FunctionResultContent>().Any(result => Equals(result.Result, "safe tool result")));
 
     long revision = (await session.ReadSnapshotAsync()).HistoryRevision;
-    ModelHistory context = store.Compactions.ReadContext(session.Id, revision);
+    ModelHistory context = fixture.Store.Compactions.ReadContext(session.Id, revision);
     Assert.Equal(CompactionReason.Threshold, (await session.ReadCompactionAsync(context.PreviousCompaction!.Id, revision))?.Reason);
     Assert.DoesNotContain(context.Messages, entry => entry.Message.Contents.OfType<TextContent>()
         .Any(content => content.Text.Contains(new string('o', 128))));
@@ -201,10 +199,9 @@ public sealed class AutomaticCompactionTests {
   [InlineData(null, 610_000)]
   public async Task DefaultThresholdCompactsOlderHistoryWhenCurrentTurnExceedsTheRetentionTarget(
       int? contextWindow, int currentTurnCharacters) {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
-    using var client = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => client);
+    var client = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitAsync(session, new string('o', 3_000), TestLlmSelection.Default);
     string current = new('n', currentTurnCharacters);
     await SubmitAsync(session, current, TestLlmSelection.Default with { ContextWindow = contextWindow });
@@ -213,7 +210,7 @@ public sealed class AutomaticCompactionTests {
     Assert.Contains(Summary, RequestText(client.Requests[^1]));
     Assert.Contains(client.Requests[^1], message => message.Role == ChatRole.User && message.Text == current);
     Assert.DoesNotContain(new string('o', 128), RequestText(client.Requests[^1]), StringComparison.Ordinal);
-    Assert.NotNull(store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
+    Assert.NotNull(fixture.Store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
   }
 
   [Theory]
@@ -221,13 +218,12 @@ public sealed class AutomaticCompactionTests {
   [InlineData(false, false, "The summarization request exceeded the model's context window")]
   [InlineData(true, false, "The summarization request exceeded the model's context window")]
   public async Task SummaryFailureReportsItsCauseWithoutSavingOrRetrying(bool afterOverflow, bool outputLimit, string expectedDetail) {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
-    using var client = CreateClient((call, token) => call == 1 ? Complete(token)
+    var client = CreateClient((call, token) => call == 1 ? Complete(token)
         : Fail(ProviderFailure.ContextWindowExceeded, false, token), _ => outputLimit
         ? Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, Summary)) { FinishReason = ChatFinishReason.Length })
         : Task.FromException<ChatResponse>(new ProviderOperationException(ProviderFailure.ContextWindowExceeded)));
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => client);
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitAsync(session, new string('o', 5_000), TestLlmSelection.Default);
     LlmSelection selection = TestLlmSelection.Default with { ContextWindow = afterOverflow ? null : 1_000 };
     UserMessageReceipt receipt = await AcceptAsync(session, "current turn", selection);
@@ -238,17 +234,16 @@ public sealed class AutomaticCompactionTests {
     Assert.StartsWith("History compaction failed:", error);
     Assert.Contains(expectedDetail, error, StringComparison.Ordinal);
     Assert.Equal(afterOverflow ? 3 : 2, client.Requests.Count);
-    Assert.Null(store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
+    Assert.Null(fixture.Store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
     Assert.DoesNotContain((await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0))).Entries,
         entry => entry.Entry.Kind == TranscriptEntryKind.Compaction);
   }
 
   [Fact]
   public async Task OverflowWithNoSafeCutExplainsWhyItWasNotRetried() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
-    using var client = new ScriptedChatClient(token => Fail(ProviderFailure.ContextWindowExceeded, false, token));
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => client);
+    var client = new ScriptedChatClient(token => Fail(ProviderFailure.ContextWindowExceeded, false, token));
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     UserMessageReceipt receipt = await AcceptAsync(session, "only turn", TestLlmSelection.Default);
     Assert.Equal(ExecutionOutcome.Failed,
         (await session.WaitForExecutionFinishAsync(Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(TestTimeout)).Outcome);
@@ -392,10 +387,6 @@ public sealed class AutomaticCompactionTests {
 
   [Fact]
   public async Task ChangingTriggerDuringExecutionAffectsNextCompactionCheck() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
-    var preferences = new PreferenceManager(store);
-    preferences.SetCompactionTriggerTokenCount(int.MaxValue);
     var entered = Signal();
     var release = Signal();
     int toolRuns = 0;
@@ -406,7 +397,7 @@ public sealed class AutomaticCompactionTests {
       return new ToolOutput("safe tool result", []);
     });
     int summaryCalls = 0;
-    using var client = CreateClient((call, token) => call switch {
+    var client = CreateClient((call, token) => call switch {
       1 => ToolBatch(token, new FunctionCallContent("lookup-call", "lookup", new Dictionary<string, object?>())),
       2 or 3 => Complete(token),
       _ => throw new InvalidOperationException("Unexpected model request.")
@@ -414,9 +405,11 @@ public sealed class AutomaticCompactionTests {
       Interlocked.Increment(ref summaryCalls);
       return Task.FromResult(SummaryResponse());
     });
-    var manager = new SessionManager(store, _ => client, [tool], Path.GetDirectoryName(database.Path)!);
+    await using var fixture = new ExecutionFixture(client, [tool]);
+    PrimarySession session = fixture.Session;
+    var preferences = new PreferenceManager(fixture.Store);
+    preferences.SetCompactionTriggerTokenCount(int.MaxValue);
     try {
-      PrimarySession session = await manager.CreatePrimaryAsync();
       UserMessageReceipt receipt = await AcceptAsync(session, new string('o', 100_000), TestLlmSelection.Default);
       await entered.Task.WaitAsync(TestTimeout);
       Assert.Equal(0, summaryCalls);
@@ -448,14 +441,11 @@ public sealed class AutomaticCompactionTests {
           message.Contents.OfType<TextContent>().Any(content => content.Text.Contains(new string('n', 128))));
     } finally {
       release.TrySetResult();
-      await manager.ShutdownSessionsAsync().WaitAsync(TestTimeout);
     }
   }
 
   [Fact]
   public async Task EditingSteeringInvalidatesAnEarlierMarkerThatSummarizedThatSameRequest() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     var tool = new TestAgentTool("lookup", async (_, _, cancellation) => {
@@ -463,11 +453,11 @@ public sealed class AutomaticCompactionTests {
       await release.Task.WaitAsync(cancellation);
       return new ToolOutput("kept result", []);
     });
-    using var client = CreateClient((call, token) => call == 1
+    var client = CreateClient((call, token) => call == 1
         ? ToolBatch(token, new FunctionCallContent("lookup", "lookup", new Dictionary<string, object?>())) : Complete(token),
         _ => Task.FromResult(SummaryResponse()));
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)), store, _ => client,
-        new ToolCatalog([tool]));
+    await using var fixture = new ExecutionFixture(client, [tool]);
+    PrimarySession session = fixture.Session;
     var selection = TestLlmSelection.Default with { ContextWindow = 8_192 };
     try {
       var initial = await AcceptAsync(session, "start", selection);
@@ -477,7 +467,7 @@ public sealed class AutomaticCompactionTests {
       await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "last steering input", selection));
       release.TrySetResult();
       await session.WaitForExecutionFinishAsync(initial.ExecutionId!.Value).WaitAsync(TestTimeout);
-      var context = store.Compactions.ReadContext(session.Id, 0);
+      var context = fixture.Store.Compactions.ReadContext(session.Id, 0);
       Assert.Equal(1, context.PreviousCompaction!.FirstRetainedMessageLocation.RequestIndexInExecution);
       Assert.Equal(1, context.PreviousCompaction.FirstRetainedMessageLocation.MessageIndexInRequest); // The first steering input was summarized.
       var history = await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
@@ -487,7 +477,7 @@ public sealed class AutomaticCompactionTests {
 
       var edited = await session.EditUserMessageAsync(new(Guid.NewGuid(), target, "new steering", TestLlmSelection.Default));
       await session.WaitForExecutionFinishAsync(edited.ExecutionId).WaitAsync(TestTimeout);
-      Assert.Null(store.Compactions.ReadContext(session.Id, edited.HistoryRevision).PreviousCompaction);
+      Assert.Null(fixture.Store.Compactions.ReadContext(session.Id, edited.HistoryRevision).PreviousCompaction);
       Assert.DoesNotContain(client.Requests[^1], message => message.Text?.Contains(Summary, StringComparison.Ordinal) == true);
       Assert.Equal(new[] { "start", "new steering" }, client.Requests[^1]
           .Where(message => message.Role == ChatRole.User).Select(message => message.Text));
@@ -502,15 +492,13 @@ public sealed class AutomaticCompactionTests {
 
   [Fact]
   public async Task ContextWindowOverflowSummarizesAndRetriesWithoutRepeatingUserOrTool() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
     int toolRuns = 0;
     var tool = new TestAgentTool("lookup", (_, _, _) => {
       Interlocked.Increment(ref toolRuns);
       return Task.FromResult(new ToolOutput("overflow result", []));
     });
     int summaryCalls = 0;
-    using var client = CreateClient((call, token) => call switch {
+    var client = CreateClient((call, token) => call switch {
       1 => ToolBatch(token, new FunctionCallContent("overflow-call", "lookup", new Dictionary<string, object?>())),
       2 => Fail(ProviderFailure.ContextWindowExceeded, false, token),
       3 => Complete(token),
@@ -519,8 +507,8 @@ public sealed class AutomaticCompactionTests {
       Interlocked.Increment(ref summaryCalls);
       return Task.FromResult(SummaryResponse());
     });
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), Path.GetDirectoryName(database.Path)), store, _ => client,
-        new ToolCatalog([tool]));
+    await using var fixture = new ExecutionFixture(client, [tool]);
+    PrimarySession session = fixture.Session;
     UserMessageReceipt receipt = await AcceptAsync(session, new string('u', 100_000),
         TestLlmSelection.Default with { ModelId = "gpt-6.2-sol" });
 
@@ -529,11 +517,11 @@ public sealed class AutomaticCompactionTests {
     Assert.Equal(4, client.Requests.Count);
     Assert.Equal(1, summaryCalls);
     Assert.Equal(1, toolRuns);
-    Assert.Single(StoredTools.Read(database));
+    Assert.Single(StoredTools.Read(fixture.Database));
     long revision = (await session.ReadSnapshotAsync()).HistoryRevision;
-    Guid compactionId = store.Compactions.ReadContext(session.Id, revision).PreviousCompaction!.Id;
+    Guid compactionId = fixture.Store.Compactions.ReadContext(session.Id, revision).PreviousCompaction!.Id;
     Assert.Equal(CompactionReason.Overflow, (await session.ReadCompactionAsync(compactionId, revision))?.Reason);
-    Assert.Equal(2, StoredExecutions.ReadRequests(database).Count);
+    Assert.Equal(2, StoredExecutions.ReadRequests(fixture.Database).Count);
     // Overflow retries the stored request without carrying its live estimate forward.
     object? BeforeOrAfterRetry(int index) => client.Options[index]!.AdditionalProperties![RequestContextEstimate.PropertyName];
     Assert.NotSame(Assert.IsType<RequestContextEstimate>(BeforeOrAfterRetry(1)),
@@ -550,10 +538,8 @@ public sealed class AutomaticCompactionTests {
   [InlineData(false)]
   [InlineData(true)]
   public async Task NonOverflowAndPartialOutputOverflowAreNeverRetried(bool partialOutput) {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
     int summaryCalls = 0;
-    using var client = CreateClient((call, token) => call switch {
+    var client = CreateClient((call, token) => call switch {
       1 => Complete(token),
       2 => Fail(partialOutput ? ProviderFailure.ContextWindowExceeded : ProviderFailure.ProviderUnavailable,
           partialOutput, token),
@@ -562,7 +548,8 @@ public sealed class AutomaticCompactionTests {
       Interlocked.Increment(ref summaryCalls);
       return Task.FromResult(SummaryResponse());
     });
-    var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => client);
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitAsync(session, new string('o', 100_000), TestLlmSelection.Default);
     UserMessageReceipt receipt = await AcceptAsync(session, "current", TestLlmSelection.Default);
 
@@ -570,7 +557,7 @@ public sealed class AutomaticCompactionTests {
         (await session.WaitForExecutionFinishAsync(Assert.IsType<Guid>(receipt.ExecutionId)).WaitAsync(TestTimeout)).Outcome);
     Assert.Equal(2, client.Requests.Count);
     Assert.Equal(0, summaryCalls);
-    Assert.Equal(2, StoredExecutions.ReadRequests(database).Count);
+    Assert.Equal(2, StoredExecutions.ReadRequests(fixture.Database).Count);
     if (partialOutput) {
       TranscriptHistoryPage history = await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
       TranscriptEntryDescriptor partial = Assert.Single(history.Entries,

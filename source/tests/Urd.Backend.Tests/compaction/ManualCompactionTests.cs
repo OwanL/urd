@@ -139,7 +139,6 @@ public sealed class ManualCompactionTests {
   [InlineData(false)]
   [InlineData(true)]
   public async Task QueuedPromptWaitsForManualCompactionToSettle(bool summaryFails) {
-    using var database = new TemporaryDatabase();
     LlmSelection selection = Selection with { ContextWindow = 200_000, ModelId = "compaction-model", ReasoningEffort = "low" };
     LlmSelection nextSelection = selection with { ModelId = "next-model", ReasoningEffort = "high" };
     var entered = Signal();
@@ -149,7 +148,7 @@ public sealed class ManualCompactionTests {
     var summaryEntered = Signal();
     var summaryRelease = Signal();
     int calls = 0;
-    using var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 3
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 3
         ? Paused(entered, release, token, cleanupEntered, cleanupRelease) : Complete(token), async cancellation => {
       summaryEntered.TrySetResult();
       await summaryRelease.Task.WaitAsync(cancellation);
@@ -157,8 +156,8 @@ public sealed class ManualCompactionTests {
         throw new ProviderOperationException(ProviderFailure.ProviderUnavailable);
       return SummaryResponse();
     });
-    using UrdStore store = TestStore.Open(database);
-    PrimarySession session = CreateSession(store, client);
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitTurnAsync(session, "ancient-turn: " + new string('x', 100_000));
     await SubmitTurnAsync(session, "latest-turn");
     UserMessageReceipt busy = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "working", TestLlmSelection.Default));
@@ -176,7 +175,7 @@ public sealed class ManualCompactionTests {
       Assert.Null(await session.CompactAsync(request with { OperationId = Guid.NewGuid() }));
       await Assert.ThrowsAsync<UserMessageConflictException>(() => session.CompactAsync(request with { Focus = "different" }));
       Assert.Equal(request.OperationId, (await session.ReadSnapshotAsync()).QueuedCompactionId);
-      Assert.Single(StoredExecutions.Read(database), run => run.Outcome is null);
+      Assert.Single(StoredExecutions.Read(fixture.Database), run => run.Outcome is null);
       release.TrySetResult();
       await cleanupEntered.Task.WaitAsync(TestTimeout);
       Assert.False(summaryEntered.Task.IsCompleted);
@@ -241,14 +240,13 @@ public sealed class ManualCompactionTests {
 
   [Fact]
   public async Task QueuedCompactionReservesItsIdBeforeContinueCanResumeAnInterruptedRun() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     int calls = 0;
-    using var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 3
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 3
         ? Paused(entered, release, token) : Complete(token), _ => Task.FromResult(SummaryResponse()));
-    PrimarySession session = CreateSession(store, client);
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitTurnAsync(session, "old turn: " + new string('x', 100_000));
     await SubmitTurnAsync(session, "most recent complete turn");
     Guid run = Assert.IsType<Guid>((await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "busy", Selection))).ExecutionId);
@@ -276,7 +274,6 @@ public sealed class ManualCompactionTests {
           await session.ReadCompactionReceiptAsync(compaction.OperationId));
     } finally {
       release.TrySetResult();
-      await session.StopExecutionAsync().WaitAsync(TestTimeout);
     }
   }
 
@@ -307,18 +304,17 @@ public sealed class ManualCompactionTests {
 
   [Fact]
   public async Task CancelQueuedCompactionIsIdempotentAndDoesNotRunAfterBusyExecution() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     int calls = 0;
     int summaries = 0;
-    using var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 2
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 2
         ? Paused(entered, release, token) : Complete(token), _ => {
       Interlocked.Increment(ref summaries);
       return Task.FromResult(SummaryResponse());
     });
-    PrimarySession session = CreateSession(store, client);
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitTurnAsync(session, new string('x', 100_000));
     UserMessageReceipt busy = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "busy turn", TestLlmSelection.Default));
     try {
@@ -351,8 +347,8 @@ public sealed class ManualCompactionTests {
       Assert.Equal(ExecutionOutcome.Completed,
           (await session.WaitForExecutionFinishAsync(Assert.IsType<Guid>(busy.ExecutionId)).WaitAsync(TestTimeout)).Outcome);
       Assert.Equal(0, summaries);
-      Assert.DoesNotContain(StoredExecutions.Read(database), run => run.ExecutionId == request.OperationId);
-      Assert.Null(store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
+      Assert.DoesNotContain(StoredExecutions.Read(fixture.Database), run => run.ExecutionId == request.OperationId);
+      Assert.Null(fixture.Store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
     } finally {
       release.TrySetResult();
     }
@@ -360,20 +356,19 @@ public sealed class ManualCompactionTests {
 
   [Fact]
   public async Task CancelQueuedCompactionDoesNotCancelStartedWork() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
     var busyEntered = Signal();
     var busyRelease = Signal();
     var entered = Signal();
     var release = Signal();
     int calls = 0;
-    using var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 3
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 3
         ? Paused(busyEntered, busyRelease, token) : Complete(token), async cancellation => {
       entered.TrySetResult();
       await release.Task.WaitAsync(cancellation);
       return SummaryResponse();
     });
-    PrimarySession session = CreateSession(store, client);
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitTurnAsync(session, new string('x', 100_000));
     await SubmitTurnAsync(session, "latest turn");
     UserMessageReceipt busy = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "busy turn", TestLlmSelection.Default));
@@ -392,7 +387,7 @@ public sealed class ManualCompactionTests {
           (await session.WaitForExecutionFinishAsync(accepted.ExecutionId).WaitAsync(TestTimeout)).Outcome);
       Assert.Equal(ExecutionOutcome.Completed,
           Assert.IsType<CompactionReceipt>(await session.ReadCompactionReceiptAsync(request.OperationId)).Outcome);
-      Assert.NotNull(store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
+      Assert.NotNull(fixture.Store.Compactions.ReadContext(session.Id, 0).PreviousCompaction);
     } finally {
       busyRelease.TrySetResult();
       release.TrySetResult();
@@ -401,14 +396,13 @@ public sealed class ManualCompactionTests {
 
   [Fact]
   public async Task HistoryEditCancelsQueuedCompactionWithAReadableReceipt() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     int calls = 0;
-    using var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 2
+    var client = new ScriptedChatClient(token => Interlocked.Increment(ref calls) == 2
         ? Paused(entered, release, token) : Complete(token), _ => Task.FromResult(SummaryResponse()));
-    PrimarySession session = CreateSession(store, client);
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitTurnAsync(session, new string('x', 8_000));
     TranscriptHistoryPage page = await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, 0));
     MessageRef original = page.Entries.First(entry => entry.Entry.Kind == TranscriptEntryKind.User).Text!.From.Message;
@@ -425,7 +419,7 @@ public sealed class ManualCompactionTests {
       Assert.Equal(ExecutionOutcome.Cancelled, discarded.Outcome);
       Assert.Contains("history changed", discarded.Error);
       Assert.Equal(discarded, await session.CompactAsync(request));
-      Assert.DoesNotContain(StoredExecutions.Read(database), run => run.ExecutionId == request.OperationId);
+      Assert.DoesNotContain(StoredExecutions.Read(fixture.Database), run => run.ExecutionId == request.OperationId);
     } finally {
       release.TrySetResult();
     }
@@ -433,10 +427,9 @@ public sealed class ManualCompactionTests {
 
   [Fact]
   public async Task EmptyHistoryCannotBeCompacted() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
-    using var client = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
-    PrimarySession session = CreateSession(store, client);
+    var client = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     SessionSnapshot snapshot = await session.ReadSnapshotAsync();
     Assert.False(snapshot.CanCompact);
     Assert.False(string.IsNullOrWhiteSpace(snapshot.CompactionUnavailableReason));
@@ -446,10 +439,9 @@ public sealed class ManualCompactionTests {
 
   [Fact]
   public async Task MeasuredLowUsageCannotBeCompacted() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
-    using var client = new ScriptedChatClient(LowUsage, _ => Task.FromResult(SummaryResponse()));
-    PrimarySession session = CreateSession(store, client);
+    var client = new ScriptedChatClient(LowUsage, _ => Task.FromResult(SummaryResponse()));
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitTurnAsync(session, "short turn");
     SessionSnapshot snapshot = await session.ReadSnapshotAsync();
     Assert.Equal(SessionContextUsageSource.Measured, snapshot.ContextUsage?.Source);
@@ -460,16 +452,15 @@ public sealed class ManualCompactionTests {
 
   [Fact]
   public async Task QueuedCompactionSkipsWhenSettledUsageIsLow() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     int summaries = 0;
-    using var client = new ScriptedChatClient(PausedLowUsage, _ => {
+    var client = new ScriptedChatClient(PausedLowUsage, _ => {
       Interlocked.Increment(ref summaries);
       return Task.FromResult(SummaryResponse());
     });
-    PrimarySession session = CreateSession(store, client);
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     UserMessageReceipt busy = await session.SubmitUserMessageAsync(new(Guid.NewGuid(), 0, "short turn", TestLlmSelection.Default));
     try {
       await entered.Task.WaitAsync(TestTimeout);
@@ -512,11 +503,10 @@ public sealed class ManualCompactionTests {
 
   [Fact]
   public async Task StopDuringBlockedSummaryLeavesNoBoundaryAndJoinsSummaryCleanup() {
-    using var database = new TemporaryDatabase();
     var entered = Signal();
     var cleanupEntered = Signal();
     var cleanupRelease = Signal();
-    using var client = new ScriptedChatClient(Complete, async cancellation => {
+    var client = new ScriptedChatClient(Complete, async cancellation => {
       entered.TrySetResult();
       try {
         await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
@@ -526,8 +516,8 @@ public sealed class ManualCompactionTests {
         await cleanupRelease.Task;
       }
     });
-    using UrdStore store = TestStore.Open(database);
-    PrimarySession session = CreateSession(store, client);
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitTurnAsync(session, "ancient-turn: " + new string('x', 100_000));
     await SubmitTurnAsync(session, "latest-turn");
     long revision = (await session.ReadSnapshotAsync()).HistoryRevision;
@@ -545,7 +535,7 @@ public sealed class ManualCompactionTests {
       Assert.Equal(submission.SubmissionId, Assert.Single((await session.ReadSnapshotAsync()).PendingInputs).SubmissionId);
       Assert.Empty((await session.ReadNotSentInputsAsync()).Inputs);
       Assert.False(settlement.IsCompleted);
-      Assert.Null(store.Compactions.ReadContext(session.Id, revision).PreviousCompaction);
+      Assert.Null(fixture.Store.Compactions.ReadContext(session.Id, revision).PreviousCompaction);
       Assert.DoesNotContain((await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, revision))).Entries,
           entry => entry.Entry.Kind == TranscriptEntryKind.Compaction);
     } catch {
@@ -566,18 +556,17 @@ public sealed class ManualCompactionTests {
     Assert.Null(stopped.UnsettledExecutionId);
     Assert.Null(stopped.QueuedInputExecutionId);
     Assert.DoesNotContain(client.Requests.SelectMany(messages => messages), message => message.Text == submission.Text);
-    Assert.Null(store.Compactions.ReadContext(session.Id, revision).PreviousCompaction);
+    Assert.Null(fixture.Store.Compactions.ReadContext(session.Id, revision).PreviousCompaction);
   }
 
   [Fact]
   public async Task SummaryFailurePreservesPreviousContextAndDoesNotAddMarker() {
-    using var database = new TemporaryDatabase();
     int summaryCalls = 0;
-    using var client = new ScriptedChatClient(Complete, _ => Interlocked.Increment(ref summaryCalls) == 2
+    var client = new ScriptedChatClient(Complete, _ => Interlocked.Increment(ref summaryCalls) == 2
         ? Task.FromException<ChatResponse>(new ProviderOperationException(ProviderFailure.ProviderUnavailable, "summary service timed out"))
         : Task.FromResult(SummaryResponse()));
-    using UrdStore store = TestStore.Open(database);
-    PrimarySession session = CreateSession(store, client);
+    await using var fixture = new ExecutionFixture(client);
+    PrimarySession session = fixture.Session;
     await SubmitTurnAsync(session, "ancient-turn: " + new string('x', 100_000));
     await SubmitTurnAsync(session, "first-latest-turn");
     long revision = (await session.ReadSnapshotAsync()).HistoryRevision;
@@ -587,7 +576,7 @@ public sealed class ManualCompactionTests {
         (await session.WaitForExecutionFinishAsync(first.ExecutionId).WaitAsync(TestTimeout)).Outcome);
     await SubmitTurnAsync(session, "new-large-turn: " + new string('y', 100_000));
     await SubmitTurnAsync(session, "second-latest-turn");
-    ModelHistory before = store.Compactions.ReadContext(session.Id, revision);
+    ModelHistory before = fixture.Store.Compactions.ReadContext(session.Id, revision);
     CompactionReceipt failed = Assert.IsType<CompactionReceipt>(await session.CompactAsync(
         new(Guid.NewGuid(), revision, Selection)));
     Assert.Equal(ExecutionOutcome.Failed,
@@ -595,7 +584,7 @@ public sealed class ManualCompactionTests {
 
     CompactionReceipt final = Assert.IsType<CompactionReceipt>(await session.ReadCompactionReceiptAsync(failed.ExecutionId));
     Assert.Contains("summary service timed out", final.Error, StringComparison.Ordinal);
-    ModelHistory after = store.Compactions.ReadContext(session.Id, revision);
+    ModelHistory after = fixture.Store.Compactions.ReadContext(session.Id, revision);
     Assert.Equal(before.PreviousCompaction!.Id, after.PreviousCompaction!.Id);
     Assert.Equal(before.Messages.Select(Position), after.Messages.Select(Position));
     Assert.Single((await session.Transcript.ReadHistoryAsync(new(TranscriptHistoryMode.Latest, revision))).Entries,

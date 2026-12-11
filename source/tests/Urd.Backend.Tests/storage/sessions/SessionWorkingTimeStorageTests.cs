@@ -13,7 +13,7 @@ public sealed class SessionWorkingTimeStorageTests {
     using var database = new TemporaryDatabase();
     Guid session;
     long completed;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       var first = new UserMessageSubmission(Guid.NewGuid(), 0, "first", TestLlmSelection.Default);
       Guid firstRun = store.UserMessages.Submit(session, 0, first, true, Guid.NewGuid()).Receipt.ExecutionId!.Value;
@@ -53,7 +53,7 @@ public sealed class SessionWorkingTimeStorageTests {
   [Fact]
   public void ManualCompactionAdmissionStartsWorkingTimeAndExactRetryKeepsIt() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var submission = new ManualCompactionRequest(Guid.NewGuid(), 0, TestLlmSelection.Default);
 
@@ -75,7 +75,7 @@ public sealed class SessionWorkingTimeStorageTests {
     using var database = new TemporaryDatabase();
     Guid session;
     var committed = new WorkingTimeCheckpoint(80, [new(SessionWorkingTimeCategory.Model, "generation", null, 80)]);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       Guid firstRun = store.UserMessages.Submit(session, 0,
           new(Guid.NewGuid(), 0, "completed", TestLlmSelection.Default), true, Guid.NewGuid()).Receipt.ExecutionId!.Value;

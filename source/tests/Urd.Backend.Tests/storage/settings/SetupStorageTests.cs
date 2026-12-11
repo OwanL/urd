@@ -34,7 +34,7 @@ public sealed class SetupStorageTests {
   [Fact]
   public async Task CompletionDoesNotBlockStorageDuringProbeAndRetriesAfterDirectoryChanges() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     string existing = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(database.Path)!, "existing")).FullName;
     string missing = Path.Combine(existing, "missing");
     var connection = new ProviderConnection(Guid.NewGuid(), "Synthetic", ProviderRoute.Custom,

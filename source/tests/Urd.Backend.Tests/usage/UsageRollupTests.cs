@@ -13,7 +13,7 @@ public sealed class UsageRollupTests {
   [Fact]
   public void LifetimeTotalsMatchLedgerThroughReducedCheckpointsRetryRecoveryAndHistoryEdit() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid helper = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "helper").Id;
     Guid nested = store.Sessions.CreateSubagent(Guid.NewGuid(), helper, "nested").Id;
@@ -60,7 +60,7 @@ public sealed class UsageRollupTests {
   [Fact]
   public void BatchLifetimeTotalsMatchIndividualReadsForOpenClosedMissingAndOrphanSessions() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid helper = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "helper").Id;
     Guid nested = store.Sessions.CreateSubagent(Guid.NewGuid(), helper, "nested").Id;
@@ -91,7 +91,7 @@ public sealed class UsageRollupTests {
   [Fact]
   public void BatchLifetimeTotalsEnforcesMaximumInputSizeAndSupportsEmptyInput() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Assert.Empty(store.Usage.ReadLifetimeTotals(Array.Empty<Guid>()));
     Assert.Throws<ArgumentOutOfRangeException>(() => store.Usage.ReadLifetimeTotals(
         Enumerable.Range(0, 129).Select(_ => Guid.NewGuid()).ToArray()));
@@ -102,7 +102,7 @@ public sealed class UsageRollupTests {
   [Fact]
   public void ChangesNotifyOnlyCommittedAffectedSummaries() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid helper = Guid.NewGuid();
     UsageRequest request = NewRequest(helper);

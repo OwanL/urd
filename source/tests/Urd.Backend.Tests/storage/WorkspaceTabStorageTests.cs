@@ -10,7 +10,7 @@ public sealed class WorkspaceTabStorageTests {
   public void LayoutPersistsAndRejectsStaleOrMissingReferences() {
     using var database = new TemporaryDatabase();
     Guid a = Guid.NewGuid(), b = Guid.NewGuid(), c = Guid.NewGuid(), d = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(a);
       store.Sessions.CreatePrimary(b);
       store.Sessions.CreatePrimary(c);
@@ -37,7 +37,7 @@ public sealed class WorkspaceTabStorageTests {
   [Fact]
   public void AFinishedTabAppendsPastNewTabsWithoutMovingPinnedOrSnoozedTabs() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid pinned = Guid.NewGuid(), finished = Guid.NewGuid(), snoozed = Guid.NewGuid();
     Guid newer = Guid.NewGuid(), newest = Guid.NewGuid();
     foreach (Guid session in new[] { pinned, finished, snoozed })
@@ -59,7 +59,7 @@ public sealed class WorkspaceTabStorageTests {
   [Fact]
   public void FailedWriteRollsBackLayoutAndRevision() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid a = Guid.NewGuid(), b = Guid.NewGuid();
     store.Sessions.CreatePrimary(a);
     store.Sessions.CreatePrimary(b);

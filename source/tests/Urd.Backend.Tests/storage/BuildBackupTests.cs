@@ -9,7 +9,7 @@ public sealed class BuildBackupTests {
   [Fact]
   public void BackupIncludesCommittedWalAndRemainsIndependent() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var writer = new SqliteConnection(new SqliteConnectionStringBuilder {
       DataSource = database.Path, Mode = SqliteOpenMode.ReadWrite, Pooling = false
     }.ToString());
@@ -54,7 +54,7 @@ public sealed class BuildBackupTests {
   [Fact]
   public void FailedReplacementRemovesTemporaryFile() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     string destination = database.Path + ".backup";
     Directory.CreateDirectory(destination);
     Assert.ThrowsAny<IOException>(() => store.BackupTo(destination));
@@ -65,7 +65,7 @@ public sealed class BuildBackupTests {
   [Fact]
   public void BackupReplacesExistingSnapshot() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     string snapshot = database.Path + ".backup";
     File.WriteAllText(snapshot, "legacy backup");
     store.BackupTo(snapshot);

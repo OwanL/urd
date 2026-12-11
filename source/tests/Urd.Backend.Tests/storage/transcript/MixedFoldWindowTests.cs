@@ -9,7 +9,7 @@ public sealed class MixedFoldWindowTests {
   [Fact]
   public void SparseAndDenseChoicesMatchTheVisibleSequenceAcrossMultipleFolds() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     int[] toolCounts = [1, 0, 7, 23, 2, 0, 18, 11];
     var turns = toolCounts.Select(count => {

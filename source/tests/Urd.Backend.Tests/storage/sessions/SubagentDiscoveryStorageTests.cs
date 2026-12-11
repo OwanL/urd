@@ -9,7 +9,7 @@ public sealed class SubagentDiscoveryStorageTests {
   [Fact]
   public void LegacyCallFindsOnlyItsUniqueStartedChildAndStopsAfterParentEdit() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid parent = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     const string callId = "legacy-call";
     Guid request = SeedStartedSubagentCall(database, parent, callId);
@@ -25,7 +25,7 @@ public sealed class SubagentDiscoveryStorageTests {
   [Fact]
   public void LegacyDiscoveryRejectsRepeatedStartedCallsAndAmbiguousChildren() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
 
     Guid repeatedCallParent = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     const string repeatedCallId = "repeated-call";
@@ -45,7 +45,7 @@ public sealed class SubagentDiscoveryStorageTests {
   [Fact]
   public void ExactRequestLinksWinForDuplicateCallIdsAndSurviveParentEdits() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid parent = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     const string callId = "shared-call";
     Guid firstRequest = SeedStartedSubagentCall(database, parent, callId);
@@ -66,7 +66,7 @@ public sealed class SubagentDiscoveryStorageTests {
   [Fact]
   public void LiveDiscoverySamplesOwnDurationAndCostWithoutIncludingDescendants() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid parent = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid child = store.Sessions.CreateSubagent(Guid.NewGuid(), parent, "child").Id;
     Guid nested = store.Sessions.CreateSubagent(Guid.NewGuid(), child, "nested").Id;

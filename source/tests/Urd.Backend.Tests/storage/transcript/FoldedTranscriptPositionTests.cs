@@ -14,7 +14,7 @@ public sealed class FoldedTranscriptPositionTests {
     TranscriptWorkFixture turn;
     TranscriptEntryRef hidden;
     TranscriptPositionWindow collapsed;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       turn = TranscriptWorkFixture.Append(store, session, toolCount: 2);
       TranscriptPositionWindow live = store.Positions.LocateFraction(session, 0, 0, closed);
@@ -60,7 +60,7 @@ public sealed class FoldedTranscriptPositionTests {
   [Fact]
   public void SparseExpansionSeeksAcrossLongFoldsAndKeepsTheActiveTailRaw() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptWorkFixture first = TranscriptWorkFixture.Append(store, session, toolCount: 82);
     first.Settle(store);
@@ -127,7 +127,7 @@ public sealed class FoldedTranscriptPositionTests {
   [Fact]
   public void ProjectionSeeksTheClosedIndexAndOnlyReadsSelectedRawRanges() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
 
     Check(TranscriptFoldIndex.AtClosedRanksSql,

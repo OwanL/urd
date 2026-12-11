@@ -43,7 +43,7 @@ public sealed class ModelSettingsStorageTests {
   [Fact]
   public void InvalidSettingsAndUnknownConnectionsDoNotCreateRecords() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid id = Guid.NewGuid();
     store.Providers.Add(Connection(id));
     var valid = new ModelSettings(id, "model", ModelFamily.Other, false);
@@ -68,7 +68,7 @@ public sealed class ModelSettingsStorageTests {
     Guid sessionId = Guid.Empty, connectionId = Guid.NewGuid(), submissionId = Guid.NewGuid();
     var connection = Connection(connectionId);
     var selection = new LlmSelection(connection, "manual-model", null, ModelFamily.OpenAI, false, 128_000);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Providers.Add(connection);
       sessionId = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       var submission = new UserMessageSubmission(submissionId, 0, "request", selection);
@@ -87,7 +87,7 @@ public sealed class ModelSettingsStorageTests {
   [Fact]
   public async Task ManagerMetadataIsOfflineAndUsesReadWriteLifecycleGuards() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var handler = new ControlledProviderHandler((_, _) => throw new InvalidOperationException("Unexpected network access"));
     var manager = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"), handler);
     try {

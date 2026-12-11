@@ -12,7 +12,7 @@ internal sealed class TranscriptWatchFixture : IAsyncDisposable {
 
   internal TranscriptWatchFixture(TimeSpan? reconciliationInterval = null) {
     temporaryDatabase = new TemporaryDatabase();
-    Store = UrdStore.Open(temporaryDatabase.Path);
+    Store = TestStore.Open(temporaryDatabase);
     Sessions = new SessionManager(Store, _ => throw new InvalidOperationException("No provider request."));
     Publisher = new TranscriptSyncPublisher(Store, Sessions, (_, error) => throw error, reconciliationInterval ?? TimeSpan.FromHours(1));
     Page = new SessionEventPage(Sessions.BootId, _ => { }, transcriptPublisher: Publisher);

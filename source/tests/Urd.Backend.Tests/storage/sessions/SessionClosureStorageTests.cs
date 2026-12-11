@@ -21,7 +21,7 @@ public sealed class SessionClosureStorageTests {
     var shared = new DataContent(new byte[] { 1, 2, 3 }, "image/png");
     var unique = new DataContent(new byte[] { 4, 5, 6 }, "image/png");
     Guid unrelatedRequest;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(primary);
       store.Sessions.CreateSubagent(child, primary, "spawn");
       store.Sessions.CreateSubagent(nested, child, "nest");
@@ -90,7 +90,7 @@ public sealed class SessionClosureStorageTests {
   [Fact]
   public void ClosedSessionRangeTotalsReadUnavailableWhenOnlyPartOfTheLifetimeIsSelected() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var first = new DateTimeOffset(2026, 11, 20, 9, 0, 0, TimeSpan.Zero);
     DateTimeOffset last = first.AddDays(2);
@@ -113,7 +113,7 @@ public sealed class SessionClosureStorageTests {
   [Fact]
   public void PrimarySessionCostIncludesItsTreeWithoutDoubleCountingRollingTotals() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid child = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "spawn").Id;
     Guid grandchild = store.Sessions.CreateSubagent(Guid.NewGuid(), child, "nest").Id;
@@ -146,7 +146,7 @@ public sealed class SessionClosureStorageTests {
   [Fact]
   public void UnsettledChildAndFailedCommitCannotEraseHistoryOrAccounting() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid child = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "spawn").Id;
     string images = database.Path + ".tool-images";

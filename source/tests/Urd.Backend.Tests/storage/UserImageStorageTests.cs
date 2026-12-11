@@ -12,7 +12,7 @@ public sealed class UserImageStorageTests {
   [InlineData(SKEncodedImageFormat.Webp, "image/webp")]
   public async Task RasterFormatsRoundTripWithAccurateMetadata(SKEncodedImageFormat format, string mediaType) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     using var bitmap = new SKBitmap(16, 12);
     bitmap.Erase(SKColors.White);
@@ -29,7 +29,7 @@ public sealed class UserImageStorageTests {
   [Fact]
   public async Task RejectsOversizeAndNonRasterInputs() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     await Assert.ThrowsAsync<ArgumentException>(() => store.UserImages.SaveAsync(session, Guid.NewGuid(),
         new byte[10 * 1024 * 1024 + 1], default));
@@ -45,7 +45,7 @@ public sealed class UserImageStorageTests {
   [Fact]
   public async Task ImagesAreImmutableSessionOwnedAndCleanedUp() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid first = Guid.NewGuid(), second = Guid.NewGuid(), id = Guid.NewGuid();
     store.Sessions.CreatePrimary(first);
     store.Sessions.CreatePrimary(second);

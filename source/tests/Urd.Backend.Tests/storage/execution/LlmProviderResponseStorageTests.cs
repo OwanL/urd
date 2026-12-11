@@ -16,7 +16,7 @@ public sealed class LlmProviderResponseStorageTests {
     LlmProviderResponse response = Response();
     ExecutionIdentity identity;
     Guid request;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       (identity, request) = Begin(store);
       FinalText(store, identity, request);
       Assert.True(store.LlmResponses.CompleteRequest(identity,
@@ -48,7 +48,7 @@ public sealed class LlmProviderResponseStorageTests {
   [InlineData("execution_tools", "NEW.call_index = 1")]
   public void CompletionCommitFailureRollsBackNativeContextAndToolAuthorization(string table, string condition) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var (identity, request) = Begin(store);
     FinalText(store, identity, request);
     var completion = new LlmRequestResult(request, ExecutionOutcome.Completed,

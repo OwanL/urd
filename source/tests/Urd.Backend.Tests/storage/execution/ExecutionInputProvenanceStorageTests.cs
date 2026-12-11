@@ -11,7 +11,7 @@ public sealed class ExecutionInputProvenanceStorageTests {
     using var database = new TemporaryDatabase();
     Guid session = Guid.NewGuid(), sender = Guid.NewGuid(), run = Guid.NewGuid();
     Guid human = Guid.NewGuid(), question = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(session);
       store.Sessions.CreateSubagent(sender, session, "spawn");
       Assert.True(store.UserMessages.Submit(session, 0,

@@ -16,7 +16,7 @@ public sealed class ToolStorageTests {
     Guid session, execution, request;
     ExecutionIdentity identity;
     int effects = 0;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       (session, execution, request) = Begin(store);
       identity = new ExecutionIdentity(session, execution, 0);
       var call = new LlmToolCall("effect", "fake", JsonSerializer.SerializeToElement(new { }));

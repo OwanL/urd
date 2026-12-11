@@ -81,7 +81,7 @@ public sealed class SubagentContextTests {
     private readonly Guid boundary = Guid.NewGuid();
 
     internal ParentHistory() {
-      UrdStore.Open(storage.Path).Dispose();
+      TestStore.Open(storage).Dispose();
       storage.Execute($"""
         INSERT INTO sessions (session_id, history_revision) VALUES ('{parent.SessionId}', 0), ('{Sender}', 0);
         {Decision(initial, "old human")}

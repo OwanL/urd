@@ -11,7 +11,7 @@ public sealed class MessageContentTests {
   [Fact]
   public void PagesPreserveUnicodeAndNeverSplitAScalarAtTheByteLimit() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     string submission = string.Concat(Enumerable.Repeat("🙂\0é", 2000));
     TestExecution execution = StartExecution(store, submission);
     string firstSegment = new('a', 16382);
@@ -40,7 +40,7 @@ public sealed class MessageContentTests {
   [Fact]
   public void EmptyTailWaitsForAppendThenAdvancesAcrossAnEmptyFinalSegment() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     TestExecution execution = StartExecution(store);
     Append(store, execution, 0, "partial\0🙂");
 

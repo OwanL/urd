@@ -11,7 +11,7 @@ public sealed class TranscriptFoldPositionWriteTests {
   public void SettlementAppendsPredecessorReductionsAndSurvivesReopen() {
     using var database = new TemporaryDatabase();
     Guid session;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       TranscriptWorkFixture first = TranscriptWorkFixture.Append(store, session, 2);
       Assert.Empty(ReadPositions(database, session));
@@ -31,7 +31,7 @@ public sealed class TranscriptFoldPositionWriteTests {
   [Fact]
   public void LateSettlementRebuildsSuccessorCoordinates() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptWorkFixture first = TranscriptWorkFixture.Append(store, session, 2);
@@ -65,7 +65,7 @@ public sealed class TranscriptFoldPositionWriteTests {
   [Fact]
   public void EditRebuildsRetainedPositionsForNewRevisionWithoutTouchingOtherSessions() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptWorkFixture first = TranscriptWorkFixture.Append(store, session, 2);
@@ -90,7 +90,7 @@ public sealed class TranscriptFoldPositionWriteTests {
   [Fact]
   public void RawSuffixRebuildSkipsUnaffectedFoldBaseline() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptWorkFixture work = TranscriptWorkFixture.Append(store, session, 2);
     work.Settle(store);

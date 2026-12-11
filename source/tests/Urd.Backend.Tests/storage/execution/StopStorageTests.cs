@@ -13,7 +13,7 @@ public sealed class StopStorageTests {
   [InlineData(true)]
   public void StopFlagAndPendingRetirementRollbackTogether(bool failAtCommit) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, execution = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, execution, 0);
     store.UserMessages.Submit(session, 0,

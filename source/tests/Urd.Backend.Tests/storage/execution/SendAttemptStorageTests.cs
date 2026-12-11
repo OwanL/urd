@@ -12,7 +12,7 @@ public sealed class SendAttemptStorageTests {
   [Fact]
   public void ClaimsStayPendingAndPromotionIsOrderedAtomicIdempotentAndStopFenced() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
     UserMessageSubmission first = Input("first"), second = Input("second"), third = Input("third");
@@ -49,7 +49,7 @@ public sealed class SendAttemptStorageTests {
   [Fact]
   public void MarkerAndEveryAssignedEntryRollBackTogether() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
     Admit(store, session, run, Input("one"));
@@ -72,7 +72,7 @@ public sealed class SendAttemptStorageTests {
   [Fact]
   public void ContextExcludesUnsentInputsAndRetainsFailedAssistantOutput() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Finish("never sent", startRequest: false, partial: null);
     Finish("attempted failed", startRequest: true, partial: "committed partial");
@@ -105,7 +105,7 @@ public sealed class SendAttemptStorageTests {
     Guid session, other;
     var expected = new List<Guid>();
     string text = new('x', 40000);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       for (int index = 0; index < 65; index++) {

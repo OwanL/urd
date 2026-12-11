@@ -15,7 +15,7 @@ public sealed class TranscriptFoldStorageTests {
     using var database = new TemporaryDatabase();
     Guid session, run;
     StoredTranscriptFold fold;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       var history = Begin(store, session);
       run = history.Identity.ExecutionId;

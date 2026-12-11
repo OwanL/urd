@@ -14,6 +14,59 @@ For each area, try both reading a familiar operation and adding a plausible vari
 - Are apparent duplicates actually the same rule? Would sharing them clarify the flow or hide a distinction? Look for unnecessary indirection as well as missing abstractions.
 - Which parts should stay as they are? Keep simple local logic and deliberate exceptions when they have a clear owner. File size, age and author are not findings.
 
+## First map: who owns a Send?
+
+Source reading at `24306e0f`, not a runtime test or a verdict on the whole system. This traces the composer in an established chat. First Send in a new chat uses a different admission path. Restart is not covered. The unit of work matters: one session can host many executions, one execution can make several model requests, and one request can have multiple provider attempts. A tool call is not a provider attempt.
+
+```mermaid
+flowchart TD
+  UI[Browser or VS Code sidebar] -->|Send| HTTP[SessionRoutes.QueuePromptAsync]
+  HTTP -->|enqueue| Input["PrimarySession → SessionInputs"]
+  Input -->|queue and receipt| DB[(UrdStore / SQLite)]
+  Input -->|when eligible| Dispatch[SessionInputs.DispatchPromptsAsync]
+  Dispatch -->|admission| DB
+  Dispatch -->|start or wake| Run[SessionExecutionDriver]
+  Run -->|one request| Request[SessionExecution]
+  Request -->|stream| Stream[LlmResponseRunner]
+  Stream -->|via ProviderChatClient| Provider["ProviderRequests → transport"]
+  Request -->|save request outcome| Recorder[SessionExecutionRecorder]
+  Request -->|only after accepted completion| Tools["SessionToolExecution → ToolInvoker"]
+  Tools -->|claim and save results| Recorder
+  Recorder --> DB
+  Recorder -->|publish change| Updates[Server events and transcript sync]
+  Updates -->|observe| UI
+```
+
+**Host lifetime.** `Start.sh` or the Windows launcher starts the server; under build management `BuildHost` supervises the selected server child. The server owns the profile lock and opens `UrdStore`. Server `Program` connects `PreferenceManager`, `ProviderManager`, `McpConnections`, `SessionManager` and HTTP/event delivery. The VS Code sidebar attaches to the backend. Disconnecting a view does not stop an execution. Core has no project dependency on the host.
+
+**Before execution.** [Chat.postPrompt](../../source/ui/chat/Chat.tsx#L531) → `WorkspaceCommands.enqueuePrompt` → [PromptQueueCommands](../../source/ui/workspace/PromptQueueCommands.ts) → `SessionClient.enqueuePrompt` → [SessionRoutes.QueuePromptAsync](../../source/hosting/server/SessionRoutes.cs#L182). A queued receipt means the prompt was saved, not that it has been sent to a model. On a lost acknowledgement the client retains the original submission, can check its receipt and can retry that same submission without requeueing it. [NewChatDraft](../../source/ui/workspace/NewChatDraft.ts#L456) instead uses `submitMessage` for first Send after preparation. Do not collapse these different promises into one success flag.
+
+**Inside Core.** Paths below are under `source/backend/harness/`.
+
+| Lifetime | Where to read | Decision or guarantee |
+| --- | --- | --- |
+| Session and input | [SessionInputs.QueuePromptAsync](../../source/backend/harness/sessions/inputs/SessionInputs.cs#L52) and [DispatchPromptsAsync](../../source/backend/harness/sessions/inputs/SessionInputs.cs#L123) | `PromptQueueStorage.Enqueue` saves the queue decision. Dispatch uses `PromptQueueStorage.Admit` and `UserMessageStorage.TryAdmitQueued` to attach input to a run. A newly admitted input may start, restore or wake work. Registration happens under the session lock; new work starts after unlock. |
+| Current run | [SessionExecutionController.Register](../../source/backend/harness/sessions/SessionExecutionController.cs#L24) | Creates the execution identity (session, execution, history revision), recorder, work and driver. The controller manages current ownership and stopping the tree. |
+| Run loop | [SessionExecutionDriver.RunAsync](../../source/backend/harness/execution/SessionExecutionDriver.cs#L84) and `AdvanceAsync` | Claim a request, run it, then claim more, wait for background work or finish. Join owned tasks and Stop callbacks outside the session lock. |
+| Model request | [SessionExecution.RunRequestAsync](../../source/backend/harness/execution/SessionExecution.cs#L132) | Prepares input, handles context overflow, records the outcome and only then dispatches an accepted response's tools. The same class also coordinates titles, compaction and one tool-free replacement for oversized output. |
+| Stream and transport | [LlmResponseRunner](../../source/backend/harness/execution/LlmResponseRunner.cs) and [ProviderRequests](../../source/backend/harness/providers/ProviderRequests.cs#L51) | The runner consumes and closes a stream; the provider handles connection health, attempts and transport fallback. A stream can retract provisional output before yielding a replacement. |
+| Tool call | [SessionToolExecution.RunBatchAsync](../../source/backend/harness/execution/SessionToolExecution.cs#L64) and [ToolInvoker](../../source/backend/harness/execution/ToolInvoker.cs) | Claim before invocation. Foreground calls join the batch; background calls remain owned. Auxiliary conversations reuse the invoker and response runner without owning a separate session. |
+| Execution writes | [SessionExecutionRecorder.RecordChangeAsync](../../source/backend/harness/execution/SessionExecutionRecorder.cs#L271) | Check authority under the lock, save, then publish the change. A stale execution may not update its replacement. This is durable application state, not the diagnostic log. |
+
+**Back to the reader.** [RecordOutputAsync](../../source/backend/harness/execution/SessionExecutionRecorder.cs#L114) appends a segment before `PublishChange`. [TranscriptSyncPublisher](../../source/hosting/server/transcript-sync/TranscriptSyncPublisher.cs#L111) schedules projection separately from the writer. `TranscriptProjectionReader` reads a bounded window; snapshot or delta frames reach the client via server-sent events. [TranscriptSync](../../source/ui/sessions/transcript/TranscriptSync.ts#L549) stages them for the viewport. Keep the separation: a slow view must not hold up execution writes.
+
+**Logging gap.** `DispatchPromptsAsync` passes the raw exception to `Trace.TraceError` rather than a structured diagnostic. Audit the configured listeners before drawing conclusions about what reaches disk. A failure here is different from a rejected enqueue or a later provider failure.
+
+### First design questions, not confirmed bugs
+
+**1. What does the provider need to know about its caller?** There are two distinct concepts hiding behind session IDs:
+
+- **Local ownership.** [UsageContext](../../source/backend/harness/usage/UsageContext.cs) carries session and execution IDs and purpose, but also the pause/resume callback, wait reporting and prompt-cache state. `ProviderRequests.GetStreamingResponseAsync` reads it to decide whether it can wait for resume. `SessionExecution` knows the model request ID; `UsageContext` does not.
+- **Participation in the conversation.** [SessionExecution.SendLlmRequestAsync](../../source/backend/harness/execution/SessionExecution.cs#L478) separately sets `OpenAIInferenceClient.SessionIdProperty`. [AnthropicRequest](../../source/backend/harness/providers/anthropic/AnthropicRequest.cs#L28) checks that OpenAI key to enable conversation caching without sending the ID to Copilot. [ChatGptSocketRun](../../source/backend/harness/providers/openai/ChatGptSocketRun.cs#L30) uses a session ID for the socket header and reuse scope. [ConversationRunner](../../source/backend/harness/execution/ConversationRunner.cs#L133) attributes auxiliary work to the parent without setting the conversation key.
+
+A seemingly tidy substitution of the accounting ID for the conversation key could change caching or disclose an ID on the wrong path. Review a provider-neutral way to express conversation participation explicitly, not by inferring it from local ownership. A small change would move the option behind a named conversation operation and leave the rest alone. A larger change would also move wait/resume callbacks out of usage accounting into the provider request contract. Compare the two against normal chat, auxiliary calls, compaction and standalone model tests. Preserve existing wire behaviour; never forward diagnostic metadata.
+**2. Who discards an unsuccessful reply?** A transport retry uses `LlmResponseRunner` and `LlmResponseAccumulator.RetractAsync` while the stream is live. Oversized output takes a different path in `SessionExecution.SendLlmRequestAsync` after the runner returns. Both already call `SessionExecutionRecorder.RetractResponseAsync`; both also handle activity and output estimates. Compare what must be reset together with what is unique to a live stream. Do not merge different retry policies just because cleanup overlaps. Existing checks: `InterruptedAttemptRetractsBeforeRetryAndNeverDispatchesItsTools` and `OversizedResponseDuringBackgroundWorkGetsOneReplacement`.
+
 ## Review passes
 
 First agree the [diagnostic requirements and example usage](error-handling-plan.md) with the owner. Then run the wider scan with those examples in mind. Identify which classes can supply the facts, where common behaviour belongs and where it would be duplicated. Do not impose a logging framework before the scan.

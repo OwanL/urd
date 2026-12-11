@@ -1,5 +1,4 @@
 import { memo } from "preact/compat";
-import type { ToolDraft } from "../../sessions/SessionEvents.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import type {
@@ -22,7 +21,7 @@ import {
 } from "./tool-calls/AgentExchange.tsx";
 import { ToolRow } from "./tool-calls/ToolRow.tsx";
 import type { SubagentRowPresentation } from "./tool-calls/SubagentPresentation.ts";
-import { toolRowStatus } from "./tool-calls/ToolRowPresentation.ts";
+import { toolRowStatus, type ToolRowLabel } from "./tool-calls/ToolRowPresentation.ts";
 import { TranscriptImage } from "./TranscriptImage.tsx";
 import { TranscriptUserImages } from "./TranscriptUserImages.tsx";
 import { MarkdownContent } from "./TranscriptMarkdown.tsx";
@@ -38,7 +37,7 @@ export const BlockContent = memo(function BlockContent({
   editable,
   subagent,
   batchContinues = false,
-  bashDraft,
+  draftLabel,
   client,
   sessionId,
   viewport,
@@ -54,7 +53,7 @@ export const BlockContent = memo(function BlockContent({
   editable: boolean;
   subagent?: SubagentRowPresentation | undefined;
   batchContinues?: boolean;
-  bashDraft?: ToolDraft | undefined;
+  draftLabel?: ToolRowLabel | undefined;
   client: SessionClient;
   sessionId: string;
   viewport: ViewportActivity;
@@ -211,7 +210,7 @@ export const BlockContent = memo(function BlockContent({
         sessionId={sessionId}
         viewport={viewport}
         batchContinues={batchContinues}
-        bashDraft={bashDraft}
+        draftLabel={draftLabel}
       />
     );
   }
@@ -230,14 +229,14 @@ function TranscriptToolRow({
   sessionId,
   viewport,
   batchContinues,
-  bashDraft,
+  draftLabel,
 }: {
   row: TranscriptRow;
   client: SessionClient;
   sessionId: string;
   viewport: ViewportActivity;
   batchContinues: boolean;
-  bashDraft?: ToolDraft | undefined;
+  draftLabel?: ToolRowLabel | undefined;
 }) {
   const { entry: descriptor, toolLabel } = row;
   const { tool, entry } = descriptor;
@@ -260,12 +259,11 @@ function TranscriptToolRow({
   ) : (
     <ToolRow
       tool={tool}
-      label={toolLabel}
+      label={draftLabel?.title ? draftLabel : toolLabel}
       completion={completion}
       root={root}
       paused={!root}
       batchContinues={batchContinues}
-      bashDraft={completion ? undefined : bashDraft}
     />
   );
 }

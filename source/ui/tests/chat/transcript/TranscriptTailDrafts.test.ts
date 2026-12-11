@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { tailDrafts } from "../../../chat/transcript/TranscriptTailDrafts.ts";
+import { samePendingDrafts, tailDrafts } from "../../../chat/transcript/TranscriptTailDrafts.ts";
 import type { ToolDraft } from "../../../sessions/SessionEvents.ts";
 import type { TranscriptEntryDescriptor } from "../../../sessions/transcript/Messages.ts";
 
@@ -48,12 +48,19 @@ void test("tail drafts keep promoted calls until durable and order batches by ex
       endedAt: null,
     },
   };
+  const first = draft("first", "one", "request", 1, "drafting");
+  const promotion = draft("durable", "one", "request", 0, "promoted");
+  const rows = [{ entry: durable }];
+  assert.equal(samePendingDrafts([first, promotion], [first], rows), true);
+  assert.equal(samePendingDrafts([first], [{ ...first, state: "drafted" }], rows), false);
+  assert.equal(samePendingDrafts([first], [first, promotion], []), false);
+
   const { pending, continuesFrom } = tailDrafts(
     [
       draft("second", "one", "request", 2, "promoted"),
       draft("other", "two", "request", 0),
-      draft("first", "one", "request", 1, "drafting"),
-      draft("durable", "one", "request", 0, "promoted"),
+      first,
+      promotion,
       draft("discarded", "one", "request", 3, "discarded"),
     ],
     [durable],

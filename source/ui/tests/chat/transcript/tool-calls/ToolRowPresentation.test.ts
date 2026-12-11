@@ -5,6 +5,7 @@ import type {
   TranscriptToolFacts,
 } from "../../../../sessions/transcript/Messages.ts";
 import {
+  commandArguments,
   formatElapsedTime,
   isToolCallFailed,
   toolCallLabel,
@@ -87,6 +88,14 @@ void test("elapsed time follows lifecycle and freezes at the end timestamp", () 
   assert.equal(toolElapsedMilliseconds({ ...tool, isClosed: true }, 10_000, false), null);
   assert.equal(toolElapsedMilliseconds(ended, 10_000, true), 6_000);
   assert.equal(toolElapsedMilliseconds(tool, 10_000, true), null);
+});
+
+void test("mutes the suffix of a simple command without rewriting the label", () => {
+  assert.equal(commandArguments("git diff --stat…"), " diff --stat…");
+  assert.equal(commandArguments("./script.sh 'an argument'"), " 'an argument'");
+  assert.equal(commandArguments("pwd"), "");
+  assert.equal(commandArguments("'./my script' --flag"), "");
+  assert.equal(commandArguments("GIT_PAGER=cat git status"), "");
 });
 
 void test("looks up call labels by request and call id", () => {

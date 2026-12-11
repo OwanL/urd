@@ -29,19 +29,13 @@ export const TranscriptTail = memo(function TranscriptTail({
   const tail = (
     <>
       {pendingDrafts?.map(({ draft, batchedWithPrevious, batchedWithNext }) => {
-        const presentation = presentToolDraft(
-          draft.name === "bash" && draft.state !== "drafting"
-            ? { ...draft, state: "drafting" }
-            : draft,
-        );
+        const presentation = presentToolDraft(draft);
         return (
           <ToolDraftRow
             key={draft.entryId}
             draftEntryId={draft.entryId}
             preview={
-              draft.name !== "subagent" && draft.name !== "bash" && draft.state === "drafting"
-                ? presentation.preview
-                : null
+              draft.name !== "subagent" && draft.state === "drafting" ? presentation.preview : null
             }
             continueBatch={batchedWithNext}
             immediateHeader={draft.name !== "subagent"}

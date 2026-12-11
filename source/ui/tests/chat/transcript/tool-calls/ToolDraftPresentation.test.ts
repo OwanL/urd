@@ -139,7 +139,7 @@ void test("formats edit text and counts lines", () => {
   });
 });
 
-void test("does not repeat command or prose in the header as arguments stream", () => {
+void test("exposes a provisional Bash excerpt alongside the streaming preview", () => {
   for (const [name, field, text] of [
     ["bash", "command", "echo hello"],
     ["shell", "command", "pwd"],
@@ -149,6 +149,8 @@ void test("does not repeat command or prose in the header as arguments stream", 
     for (let length = 1; length <= text.length; length++) {
       const result = presentToolDraft(draft(name, `{"${field}":"${text.slice(0, length)}`));
       assert.equal(result.detail, null, `${name} at ${length}`);
+      if (name === "bash" || name === "shell")
+        assert.equal(result.title, `${text.slice(0, length).trim()}…`, `${name} at ${length}`);
       assert.deepEqual(result.preview, {
         style: name === "bash" || name === "shell" ? "code" : "prose",
         text: text.slice(0, length),
@@ -174,7 +176,7 @@ void test("completed Bash draft labels are capped and do not absorb an omitted t
   assert.equal(presentToolDraft({ ...emojiEvent, state: "drafted" }).title, `${"x".repeat(54)}…`);
   assert.equal(
     presentToolDraft(draft("bash", '{"command":"echo start', 'omitted tail"}')).title,
-    "",
+    "echo start…",
   );
 });
 

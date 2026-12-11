@@ -1,20 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { TranscriptToolFacts, ToolCallLabel } from "../../../sessions/transcript/Messages.ts";
+import type { ToolCallLabel, TranscriptToolFacts } from "../../../sessions/transcript/Messages.ts";
 import type { ToolDraft } from "../../../sessions/SessionEvents.ts";
 import { Icon } from "../../../controls/Icon.tsx";
 import { prefersReducedMotion } from "../../../preferences/MotionPreference.ts";
 import { useToolRowInteractions } from "./ToolRowInteractions.tsx";
-import { presentToolDraft, type DraftPreview } from "./ToolDraftPresentation.ts";
+import type { presentToolDraft } from "./ToolDraftPresentation.ts";
 import {
-  bridgedDraftTitle,
-  clearDraftTitle,
-  rememberDraftTitle,
-} from "./ToolInspectionPresentation.ts";
-import {
+  commandArguments,
   formatElapsedTime,
   toolCallDisplay,
   toolElapsedMilliseconds,
   toolRowStatus,
+  type ToolRowLabel,
   type ToolRowStatus,
 } from "./ToolRowPresentation.ts";
 import { subscribeToToolRowClock } from "./ToolRowClock.ts";
@@ -44,7 +41,6 @@ export function ToolRow({
   tool,
   label,
   draftRow,
-  bashDraft,
   completion = false,
   batchContinues = false,
   root,
@@ -58,9 +54,8 @@ export function ToolRow({
   paused: boolean;
   completion?: boolean;
   batchContinues?: boolean;
-  bashDraft?: ToolDraft | undefined;
 } & (
-  | { tool: TranscriptToolFacts; label: ToolCallLabel | null; draftRow?: never }
+  | { tool: TranscriptToolFacts; label: ToolCallLabel | ToolRowLabel | null; draftRow?: never }
   | { draftRow: DraftToolRowProps; tool?: never; label?: never }
 )) {
   const row = useRef<HTMLDivElement>(null);
@@ -122,88 +117,14 @@ export function ToolRow({
     };
   }, [paused, root, running]);
 
-  const bridgeKey = tool?.callId ?? draftRow?.draft.entryId;
-  const isBash = (tool?.name ?? draftRow?.draft.name) === "bash";
-  const bridged = bridgeKey && !isBash ? bridgedDraftTitle(bridgeKey) : undefined;
-  const hasTool = Boolean(tool);
-  const toolClosed = tool?.isClosed ?? false;
-  useLayoutEffect(() => {
-    if (draftRow && !isBash) {
-      rememberDraftTitle(
-        draftRow.draft.entryId,
-        draftRow.presentation.title,
-        draftRow.presentation.detail,
-      );
-      if (draftRow.draft.callId !== draftRow.draft.entryId)
-        rememberDraftTitle(
-          draftRow.draft.callId,
-          draftRow.presentation.title,
-          draftRow.presentation.detail,
-        );
-    }
-    if (hasTool && bridgeKey && !isBash) {
-      if (label?.title || toolClosed) clearDraftTitle(bridgeKey);
-    }
-  }, [bridgeKey, draftRow, hasTool, isBash, label?.title, toolClosed]);
-  const effectiveLabel = label?.title
-    ? label
-    : tool && !tool.isClosed && bridged
-      ? { ...label, title: bridged.title, detail: bridged.detail }
-      : label;
-  const bashPreview =
-    draftRow && isBash
-      ? draftRow.presentation.preview
-      : bashDraft && !toolClosed
-        ? presentToolDraft({ ...bashDraft, state: "drafting" }).preview
-        : null;
-  const codeBashPreview = bashPreview?.style === "code" ? bashPreview : null;
-  const showingBashPreview = Boolean(codeBashPreview && !label?.title);
-  const bashIdentity = isBash
-    ? tool
-      ? `${tool.requestId}\u0000${tool.callId}`
-      : draftRow
-        ? `${draftRow.draft.executionId}\u0000${draftRow.draft.requestId}\u0000${draftRow.draft.callId}`
-        : ""
-    : "";
-  type VisiblePreview = { identity: string; preview: DraftPreview };
-  const previousBashPreview = useRef<VisiblePreview | null>(null);
-  const [fadingBashPreview, setFadingBashPreview] = useState<VisiblePreview | null>(null);
-  useLayoutEffect(() => {
-    const previous = previousBashPreview.current;
-    previousBashPreview.current =
-      showingBashPreview && codeBashPreview
-        ? { identity: bashIdentity, preview: codeBashPreview }
-        : null;
-    if (showingBashPreview || !label?.title || !isBash) setFadingBashPreview(null);
-    else if (previous?.identity === bashIdentity && !prefersReducedMotion())
-      setFadingBashPreview(previous);
-  }, [bashIdentity, codeBashPreview, isBash, label?.title, showingBashPreview]);
-  useEffect(() => {
-    if (!fadingBashPreview) return;
-    const stopForReducedMotion = () => {
-      if (prefersReducedMotion()) setFadingBashPreview(null);
-    };
-    const observer = new MutationObserver(stopForReducedMotion);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-reduced-motion"],
-    });
-    stopForReducedMotion();
-    const timer = window.setTimeout(() => setFadingBashPreview(null), 160);
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(timer);
-    };
-  }, [fadingBashPreview]);
-  const outgoingBashPreview =
-    label?.title && fadingBashPreview?.identity === bashIdentity ? fadingBashPreview.preview : null;
-  const shownBashPreview = showingBashPreview ? codeBashPreview : outgoingBashPreview;
-  const showBashPreview = Boolean(shownBashPreview);
-  const display = toolCallDisplay(tool?.name, draftRow?.presentation ?? effectiveLabel ?? null, {
+  const display = toolCallDisplay(tool?.name, draftRow?.presentation ?? label ?? null, {
     completion,
     kind: draftRow?.presentation.icon,
   });
-  const { iconName, iconLabel, title, detail } = display;
+  const { iconName, iconLabel, detail } = display;
+  const title = draftRow && display.kind === "terminal" ? iconLabel : display.title;
+  const args =
+    tool && display.kind === "terminal" && detail === null ? commandArguments(title) : "";
   const glyph = <Icon name={iconName} />;
   const mono = display.mono ? " tool-row-mono" : "";
   const titleClass = `tool-row-title${mono}`;
@@ -272,8 +193,6 @@ export function ToolRow({
     <div
       ref={row}
       class={rowClass}
-      data-bash-preview={showBashPreview || undefined}
-      data-bash-preview-fading={Boolean(outgoingBashPreview) || undefined}
       data-rail-draw={rail}
       data-tool-row-kind={draftRow ? "draft" : completion ? "completion" : "call"}
       data-tool-name={tool?.name ?? draftRow?.draft.name ?? ""}
@@ -329,28 +248,12 @@ export function ToolRow({
         </span>
       )}
       <div class="tool-row-content">
-        {isBash && (shownBashPreview || title) ? (
-          <span class="tool-row-bash-text">
-            {shownBashPreview && shownBashPreview.style === "code" && (
-              <span
-                class={`${titleClass} tool-row-bash-preview`}
-                data-streaming-field="preview"
-                aria-hidden={Boolean(outgoingBashPreview) || undefined}
-              >
-                {shownBashPreview.text}
-              </span>
-            )}
-            {title && (
-              <span class={titleClass} data-tool-title="" data-streaming-field="title">
-                {title}
-              </span>
-            )}
-          </span>
-        ) : title ? (
+        {title && (
           <span class={titleClass} data-tool-title="" data-streaming-field="title">
-            {title}
+            {args ? title.slice(0, -args.length) : title}
+            {args && <span class="tool-row-arguments">{args}</span>}
           </span>
-        ) : null}
+        )}
         {detail !== null && (
           <span class={`tool-row-detail${mono}`} title={detail} data-streaming-field="detail">
             {detail}

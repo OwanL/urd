@@ -54,7 +54,7 @@ import { MeasuredTranscript } from "./MeasuredTranscript.ts";
 import { TranscriptRows } from "./TranscriptRows.tsx";
 import { ViewportActivity } from "./ViewportActivity.ts";
 import { TranscriptTail } from "./TranscriptTail.tsx";
-import { tailDrafts } from "./TranscriptTailDrafts.ts";
+import { samePendingDrafts, tailDrafts } from "./TranscriptTailDrafts.ts";
 import { useLiveTranscriptMotion } from "./useLiveTranscriptMotion.ts";
 import { ToolHandoffBoundary } from "./ToolHandoffBoundary.tsx";
 import "./transcript.css";
@@ -104,22 +104,6 @@ export interface TranscriptViewportProps {
 interface Segment {
   readonly window: TranscriptWindow;
   readonly items: readonly TranscriptItem[];
-}
-
-function draftsOnDurableBashRows(drafts: readonly ToolDraft[], window: TranscriptWindow): boolean {
-  return drafts.every((draft) =>
-    window.rows.some(
-      (row) =>
-        draft.name === "bash" &&
-        row.entry.entry.kind === "tool" &&
-        row.entry.entry.entryId === draft.entryId &&
-        row.entry.entry.executionId === draft.executionId &&
-        row.entry.tool?.name === "bash" &&
-        row.entry.tool.requestId === draft.requestId &&
-        row.entry.tool.callId === draft.callId &&
-        window.blocks.some((block) => block.kind === "tool" && block.entryOrder === row.entryOrder),
-    ),
-  );
 }
 
 interface Surface {
@@ -234,21 +218,13 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     validateViewport(surface.segment.window) === false
       ? appliedSurface.current
       : surface;
-  // Drafts on durable Bash rows update those keyed rows rather than the appended tail.
-  // Everything else still requires staging the window and tail atomically.
+  // A promoted draft is no longer part of the appended tail in the new window.
+  // Keep the live host when possible so that keyed rows can animate the handoff.
   const tailDraftsChanged =
     stagedDrafts !== undefined &&
     stagedDrafts !== drafts &&
     Boolean(stagedDrafts.length || drafts?.length) &&
-    !(
-      committed &&
-      segment &&
-      [committed.segment.window, segment.window].every(
-        (window) =>
-          draftsOnDurableBashRows(drafts ?? [], window) &&
-          draftsOnDurableBashRows(stagedDrafts, window),
-      )
-    );
+    (!segment || !samePendingDrafts(drafts ?? [], stagedDrafts, segment.window.rows));
   const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const interactive = active && visible;
@@ -1263,11 +1239,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         >
           <ToolHandoffBoundary
             viewport={surface.viewport}
-            drafts={
-              tail?.pending
-                .filter(({ draft }) => draft.name !== "bash")
-                .map(({ draft }) => draft.entryId) ?? []
-            }
+            drafts={tail?.pending.map(({ draft }) => draft.entryId) ?? []}
             items={content.items}
           >
             <MessageEditingContext.Provider value={rowActive ? editing : pausedEditing}>

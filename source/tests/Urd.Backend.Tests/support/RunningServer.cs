@@ -41,7 +41,7 @@ internal sealed class RunningServer : IAsyncDisposable {
   internal static ServerOptions OptionsForIsolatedWorkspace(TemporaryDatabase database) {
     string workspace = Path.Combine(Path.GetDirectoryName(database.Path)!, "workspace");
     Directory.CreateDirectory(workspace);
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     new PreferenceManager(store).SetWorkingDirectory(workspace);
     return OptionsFor(database);
   }

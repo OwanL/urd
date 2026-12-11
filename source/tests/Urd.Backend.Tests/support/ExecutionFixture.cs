@@ -29,7 +29,7 @@ internal sealed class ExecutionFixture : IAsyncDisposable {
   private ExecutionFixture(ScriptedChatClient client, ToolCatalog tools, Func<UrdStore, ProviderManager?>? providers) {
     this.client = client;
     Database = new TemporaryDatabase();
-    store = UrdStore.Open(Database.Path);
+    store = TestStore.Open(Database);
     this.providers = providers?.Invoke(store);
     IChatClient executionClient = PrepassTolerantChatClient.WrapIfNeeded(client, disposeInner: false);
     Session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(),

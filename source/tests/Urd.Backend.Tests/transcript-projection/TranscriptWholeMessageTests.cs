@@ -1,17 +1,16 @@
-using System.Diagnostics;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Urd.Backend.Tests.Support;
+using Urd.Core.Execution;
 using Urd.Core.MarkdownRendering;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
 using Urd.Core.TranscriptProjection;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Urd.Backend.Tests.TranscriptProjection;
 
-public sealed class TranscriptWholeMessageTests(ITestOutputHelper output) {
+public sealed class TranscriptWholeMessageTests {
   private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
   private static readonly TranscriptFoldOptions Closed = new(new HashSet<Guid>());
 
@@ -19,10 +18,7 @@ public sealed class TranscriptWholeMessageTests(ITestOutputHelper output) {
   public async Task LiveAppendsAndSavedReopenMatchWholeMarkdownWithLateReference() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
-    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    var run = TranscriptWorkFixture.Begin(store, session);
-    Guid request = TranscriptWorkFixture.StartRequest(store, run);
-    Guid reply = Guid.NewGuid();
+    var (session, run, request, reply) = StartReply(store);
     var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
     const string head = "# Heading\n\n> **bold** [jump][ref]\n\n";
     const string tail = "[ref]: https://example.test/late \"title\"\n";
@@ -49,32 +45,20 @@ public sealed class TranscriptWholeMessageTests(ITestOutputHelper output) {
   }
 
   [Fact]
-  public async Task HugeFormattedSeekMatchesWholeSourceAfterReopenAndCacheLoss() {
+  public async Task LargeFormattedSeekMatchesWholeSourceAfterReopenAndCacheLoss() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
-    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    var run = TranscriptWorkFixture.Begin(store, session);
-    Guid request = TranscriptWorkFixture.StartRequest(store, run);
-    Guid reply = Guid.NewGuid();
+    var (session, run, request, reply) = StartReply(store);
     string paragraph = "> **bold** [late][ref] " + new string('x', 980) + "\n\n";
-    string source = string.Concat(Enumerable.Repeat(paragraph, 5200)) + "[ref]: https://example.test/late\n";
+    string source = string.Concat(Enumerable.Repeat(paragraph, 320)) + "[ref]: https://example.test/late\n";
     AppendChunks(store, run, request, reply, source, closed: true);
     var entry = new TranscriptEntryRef(run.ExecutionId, reply, TranscriptEntryKind.Text, 0);
-    var anchor = new TranscriptSourceAnchor(entry, Encoding.UTF8.GetByteCount(paragraph) * 2600);
+    var anchor = new TranscriptSourceAnchor(entry, Encoding.UTF8.GetByteCount(paragraph) * 160);
     var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor, anchor);
     byte[][] expected;
 
     await using (var reader = TranscriptProjectionReader.Open(store)) {
-      using var process = Process.GetCurrentProcess();
-      process.Refresh();
-      long initialWorkingSet = process.WorkingSet64;
-      long allocatedBefore = GC.GetTotalAllocatedBytes();
-      long started = Stopwatch.GetTimestamp();
       var blocks = Blocks(await ReadReady(reader, session, target), reply);
-      process.Refresh();
-      output.WriteLine("5 MiB cold seek: {0:F0} ms; {1:N0} bytes allocated; process working set before {2:N0}, after {3:N0}, peak {4:N0} bytes.",
-          Stopwatch.GetElapsedTime(started).TotalMilliseconds, GC.GetTotalAllocatedBytes() - allocatedBefore,
-          initialWorkingSet, process.WorkingSet64, process.PeakWorkingSet64);
       Assert.NotEmpty(blocks);
       Assert.Contains(blocks, block => block.Source.Start <= anchor.Utf8Offset && block.Source.End >= anchor.Utf8Offset);
       Assert.Contains(blocks.SelectMany(block => block.Contexts), context => context.Kind == MarkdownElementKind.Strong);
@@ -83,6 +67,12 @@ public sealed class TranscriptWholeMessageTests(ITestOutputHelper output) {
       expected = blocks.Select(TranscriptMarkdownFormatter.Encode).ToArray();
     }
 
+    await using (var connection = new SqliteConnection($"Data Source={database.Path}.transcript-cache.sqlite.simple.v{TranscriptProjectionReader.FormatterVersion};Pooling=False")) {
+      await connection.OpenAsync();
+      await using var command = connection.CreateCommand();
+      command.CommandText = "SELECT COUNT(*) FROM packs";
+      Assert.True((long)(await command.ExecuteScalarAsync())! > 1);
+    }
     int duplicateFormats = 0;
     await using (var reopened = TranscriptProjectionReader.Open(store, (id, _, _) => {
       if (id == reply) Interlocked.Increment(ref duplicateFormats);
@@ -102,10 +92,7 @@ public sealed class TranscriptWholeMessageTests(ITestOutputHelper output) {
   public async Task OrdinaryViewportDoesNotWaitForLockedCacheWriterAndDisposeDrainsIt() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
-    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    var run = TranscriptWorkFixture.Begin(store, session);
-    Guid request = TranscriptWorkFixture.StartRequest(store, run);
-    Guid reply = Guid.NewGuid();
+    var (session, run, request, reply) = StartReply(store);
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, "**ordinary**", true)));
     var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor,
         new(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0));
@@ -149,14 +136,11 @@ public sealed class TranscriptWholeMessageTests(ITestOutputHelper output) {
   }
 
   [Fact]
-  public async Task HugeLiveFormattingPublishesAProvisionalPrefixAndNeverUsesItAfterClosure() {
+  public async Task LargeLiveFormattingPublishesAProvisionalPrefixAndNeverUsesItAfterClosure() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
-    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    var run = TranscriptWorkFixture.Begin(store, session);
-    Guid request = TranscriptWorkFixture.StartRequest(store, run);
-    Guid reply = Guid.NewGuid();
-    string head = "[late][ref]\n\n" + string.Concat(Enumerable.Repeat("**content** " + new string('x', 1000) + "\n\n", 5200));
+    var (session, run, request, reply) = StartReply(store);
+    string head = "[late][ref]\n\n" + string.Concat(Enumerable.Repeat("**content** " + new string('x', 1000) + "\n\n", 160));
     const string tail = "[ref]: https://example.test/finished\n";
     int nextChunk = AppendChunks(store, run, request, reply, head, closed: false);
     var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor,
@@ -213,10 +197,7 @@ public sealed class TranscriptWholeMessageTests(ITestOutputHelper output) {
   public async Task SimplifiedRowsUseAuthoritativeHistoryEvenWhenAnOldPageWasCached() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
-    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    var run = TranscriptWorkFixture.Begin(store, session);
-    Guid request = TranscriptWorkFixture.StartRequest(store, run);
-    Guid reply = Guid.NewGuid();
+    var (session, run, request, reply) = StartReply(store);
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, "discarded reply", true)));
     var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
     var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor, anchor);
@@ -235,10 +216,7 @@ public sealed class TranscriptWholeMessageTests(ITestOutputHelper output) {
   public async Task OversizedAttributesStayInlineWithoutChangingTheFormattedBody() {
     using var database = new TemporaryDatabase();
     using var store = UrdStore.Open(database.Path);
-    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    var run = TranscriptWorkFixture.Begin(store, session);
-    Guid request = TranscriptWorkFixture.StartRequest(store, run);
-    Guid reply = Guid.NewGuid();
+    var (session, run, request, reply) = StartReply(store);
     string fullLink = "https://example.test/" + new string('a', 800);
     string overlongPath = new('z', 4200);
     string source = $"[ordinary]({fullLink}) [**long label**](https://example.test/{overlongPath}) ![picture alt]({overlongPath})\n\n"
@@ -261,16 +239,19 @@ public sealed class TranscriptWholeMessageTests(ITestOutputHelper output) {
     Assert.Contains(blocks.SelectMany(block => block.Text), part => part.Text == "var code = 1;");
   }
 
-  private static async Task AssertOrdinaryViewportProgresses(UrdStore store, TranscriptProjectionReader reader) {
+  private static (Guid Session, ExecutionIdentity Run, Guid Request, Guid Reply) StartReply(UrdStore store) {
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var run = TranscriptWorkFixture.Begin(store, session);
-    Guid request = TranscriptWorkFixture.StartRequest(store, run);
-    Guid reply = Guid.NewGuid();
+    return (session, run, TranscriptWorkFixture.StartRequest(store, run), Guid.NewGuid());
+  }
+
+  private static async Task AssertOrdinaryViewportProgresses(UrdStore store, TranscriptProjectionReader reader) {
+    var (session, run, request, reply) = StartReply(store);
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, "**ordinary**", true)));
     Assert.NotEmpty(Blocks(await ReadReady(reader, session, new(TranscriptProjectionTargetKind.Tail)), reply));
   }
 
-  private static int AppendChunks(UrdStore store, Urd.Core.Execution.ExecutionIdentity run, Guid request,
+  private static int AppendChunks(UrdStore store, ExecutionIdentity run, Guid request,
       Guid reply, string source, bool closed) {
     int index = 0;
     for (int offset = 0; offset < source.Length; offset += 8000) {

@@ -284,7 +284,8 @@ public sealed class BrowserViewerStreamsTests {
   public async Task RetirementHandlesAnInFlightRestart(string heldCommand, bool timeOut) {
     using var database = new TemporaryDatabase();
     await using var host = new BrowserHost(Path.GetDirectoryName(database.Path)!, _ => Task.FromResult(false));
-    var browser = new ViewerPage(host);
+    var clock = new ManualProviderClock();
+    var browser = new ViewerPage(host, clock: timeOut ? clock : null);
     var held = Signal();
     using var first = new ViewerSocket();
     using var second = new ViewerSocket();
@@ -304,7 +305,9 @@ public sealed class BrowserViewerStreamsTests {
       else
         browser.OpenDialog();
       if (timeOut) {
-        await first.ServerClosing.Task.WaitAsync(TimeSpan.FromSeconds(12));
+        Assert.Equal(TimeSpan.FromSeconds(10), await clock.NextDelayAsync());
+        clock.Advance(TimeSpan.FromSeconds(10));
+        await first.ServerClosing.Task.WaitAsync(TestTimeout);
         Assert.Equal(WebSocketCloseStatus.InternalServerError, first.CloseStatus);
         first.CloseFromClient();
         await firstWatch.WaitAsync(TestTimeout);
@@ -635,7 +638,7 @@ public sealed class BrowserViewerStreamsTests {
       await Task.WhenAll(watching).WaitAsync(TestTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
   private sealed class ViewerPage {
-    private readonly BrowserViewerStreams streams = new();
+    private readonly BrowserViewerStreams streams;
     private readonly BrowserHost host;
     private readonly BrowserPage<IPage> registered;
     private readonly Channel<string> commands = Channel.CreateUnbounded<string>();
@@ -644,7 +647,8 @@ public sealed class BrowserViewerStreamsTests {
     private int sessionCount;
     private readonly bool recordScreenshots;
 
-    public ViewerPage(BrowserHost host, bool recordScreenshots = false) {
+    public ViewerPage(BrowserHost host, bool recordScreenshots = false, TimeProvider? clock = null) {
+      streams = new BrowserViewerStreams(clock);
       this.host = host;
       this.recordScreenshots = recordScreenshots;
       ICDPSessionEvent frameEvent = Proxy<ICDPSessionEvent>((method, args) => {

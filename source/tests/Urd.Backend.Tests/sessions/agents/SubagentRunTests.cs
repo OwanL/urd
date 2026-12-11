@@ -31,7 +31,7 @@ public sealed class SubagentRunTests {
   [Fact]
   public async Task ReportsOnlyTheLastRequestTextAfterToolContinuations() {
     int conversations = 0;
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     var echo = new TestAgentTool("echo", (_, _, _) => Task.FromResult(new ToolOutput("echoed", [])));
     await using var fixture = await SubagentRunFixture.OpenAsync(client, [echo]);
     SubagentRunResult result = await RunTaskAsync(fixture, AssignmentTask).WaitAsync(TestTimeout);
@@ -41,19 +41,10 @@ public sealed class SubagentRunTests {
     Assert.Equal(2, conversations);
     await AssertOwnedChild(fixture, fixture.ParentSessionId, result.ChildSessionId, "spawn");
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          return Interlocked.Increment(ref conversations) == 1
-              ? ToolBatch(token, new FunctionCallContent("run", "echo"))
-              : TextUpdates(["final", " report"], token);
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      return Interlocked.Increment(ref conversations) == 1
+          ? ToolBatch(token, new FunctionCallContent("run", "echo"))
+          : TextUpdates(["final", " report"], token);
     }
   }
 
@@ -61,7 +52,7 @@ public sealed class SubagentRunTests {
   public async Task ReadsSubagentViewAndTranscriptWhileLiveAndAfterCleanup() {
     var childEntered = Signal();
     var childRelease = Signal();
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     PrimarySession parent = await fixture.Manager.GetPrimaryAsync(fixture.ParentSessionId);
     Task<SubagentRunResult> run = RunTaskAsync(fixture, AssignmentTask).WaitAsync(TestTimeout);
@@ -139,17 +130,8 @@ public sealed class SubagentRunTests {
       Assert.False(content.HasMore);
     }
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          return ChildResponse(token);
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      return ChildResponse(token);
     }
 
     async IAsyncEnumerable<ChatResponseUpdate> ChildResponse(
@@ -164,7 +146,7 @@ public sealed class SubagentRunTests {
 
   [Fact]
   public async Task FailedChildResponseReturnsAnErrorResult() {
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     SubagentRunResult result = await RunTaskAsync(fixture, AssignmentTask).WaitAsync(TestTimeout);
 
@@ -174,23 +156,14 @@ public sealed class SubagentRunTests {
         .LastSettlement!.Outcome);
     await AssertOwnedChild(fixture, fixture.ParentSessionId, result.ChildSessionId, "spawn");
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          throw new InvalidOperationException("child model failure");
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      throw new InvalidOperationException("child model failure");
     }
   }
 
   [Fact]
   public async Task CompletedChildWithoutOutputReturnsAReportError() {
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     SubagentRunResult result = await RunTaskAsync(fixture, AssignmentTask).WaitAsync(TestTimeout);
 
@@ -198,17 +171,8 @@ public sealed class SubagentRunTests {
     Assert.Equal("The subagent task produced no report.", result.Error);
     await AssertOwnedChild(fixture, fixture.ParentSessionId, result.ChildSessionId, "spawn");
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          return TextUpdates([], token);
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      return TextUpdates([], token);
     }
   }
 
@@ -222,7 +186,7 @@ public sealed class SubagentRunTests {
       await toolRelease.Task.WaitAsync(cancellation);
       return new ToolOutput("woke", []);
     });
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client, [sleeper]);
 
     ISubagentRunner runner = fixture.Manager;
@@ -243,20 +207,11 @@ public sealed class SubagentRunTests {
     Assert.True(background.Started);
     Assert.Equal(ExecutionOutcome.Completed, background.Outcome);
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          return Interlocked.Increment(ref conversations) == 1
-              ? ToolBatch(token, new FunctionCallContent("sleep", "sleeper",
-                  new Dictionary<string, object?> { ["background"] = true }))
-              : TextUpdates(["final report"], token);
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      return Interlocked.Increment(ref conversations) == 1
+          ? ToolBatch(token, new FunctionCallContent("sleep", "sleeper",
+              new Dictionary<string, object?> { ["background"] = true }))
+          : TextUpdates(["final report"], token);
     }
   }
 
@@ -266,7 +221,7 @@ public sealed class SubagentRunTests {
     var release = Signal();
     var cleanupEntered = Signal();
     var cleanupRelease = Signal();
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     using var cancellation = new CancellationTokenSource();
 
@@ -290,17 +245,8 @@ public sealed class SubagentRunTests {
     Assert.Equal(ExecutionOutcome.Cancelled, snapshot.LastSettlement!.Outcome);
     Assert.False(await fixture.Manager.IsSubagentLiveAsync(result.ChildSessionId).WaitAsync(TestTimeout));
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          return Paused(requestWaiting, release, token, cleanupEntered, cleanupRelease);
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      return Paused(requestWaiting, release, token, cleanupEntered, cleanupRelease);
     }
   }
 
@@ -310,7 +256,7 @@ public sealed class SubagentRunTests {
     var release = Signal();
     var cleanupEntered = Signal();
     var cleanupRelease = Signal();
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
 
     ISubagentRunner runner = fixture.Manager;
@@ -335,17 +281,8 @@ public sealed class SubagentRunTests {
     Assert.Equal(ExecutionOutcome.Cancelled, snapshot.LastSettlement!.Outcome);
     Assert.False(await fixture.Manager.IsSubagentLiveAsync(result.ChildSessionId).WaitAsync(TestTimeout));
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          return Paused(requestWaiting, release, token, cleanupEntered, cleanupRelease);
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      return Paused(requestWaiting, release, token, cleanupEntered, cleanupRelease);
     }
   }
 
@@ -570,7 +507,7 @@ public sealed class SubagentRunTests {
     var release = Signal();
     var deniedRequest = new TaskCompletionSource<ScriptedRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
     var childRequest = new TaskCompletionSource<ScriptedRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation, tolerateOtherPurposes: true);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
     Guid providerId = fixture.Store.Preferences.Read().ModelChoices.Small.Single().ConnectionId;
@@ -603,11 +540,7 @@ public sealed class SubagentRunTests {
       await parent.StopExecutionAsync().WaitAsync(TestTimeout);
     }
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      if (request.Purpose == "title")
-        return TextUpdates([ChildTitle], token);
-      if (request.Purpose != "conversation")
-        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
       if (request.LastUserText == AssignmentTask) {
         childRequest.TrySetResult(request);
         return TextUpdates([ChildReport], token);
@@ -634,7 +567,7 @@ public sealed class SubagentRunTests {
     var childEntered = Signal();
     var childRelease = Signal();
     var parentContinued = Signal();
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
     Guid execution = await StartParentAsync(parent);
@@ -661,26 +594,17 @@ public sealed class SubagentRunTests {
       await parent.StopExecutionAsync().WaitAsync(TestTimeout);
     }
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          if (HasUserText(request, AssignmentTask))
-            return ChildResponse(token);
-          if (HasResult(request, "background-child")) {
-            parentContinued.TrySetResult();
-            return Complete(token);
-          }
-          if (request.Messages.Any(message => message.Text.StartsWith(
-              "Results from background subagent call, ID: background-child\n", StringComparison.Ordinal)))
-            return Complete(token);
-          return ToolBatch(token, Delegate("background-child", AssignmentTask, background: true, includeUserInput: null));
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      if (HasUserText(request, AssignmentTask))
+        return ChildResponse(token);
+      if (HasResult(request, "background-child")) {
+        parentContinued.TrySetResult();
+        return Complete(token);
       }
+      if (request.Messages.Any(message => message.Text.StartsWith(
+          "Results from background subagent call, ID: background-child\n", StringComparison.Ordinal)))
+        return Complete(token);
+      return ToolBatch(token, Delegate("background-child", AssignmentTask, background: true, includeUserInput: null));
     }
 
     async IAsyncEnumerable<ChatResponseUpdate> ChildResponse(
@@ -700,7 +624,7 @@ public sealed class SubagentRunTests {
     var nestedEntered = Signal();
     var nestedRelease = Signal();
     ScriptedRequest? grandchildRequest = null;
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     var preferences = new PreferenceManager(fixture.Store);
     preferences.SetMaxSubagentDepth(2);
@@ -782,25 +706,16 @@ public sealed class SubagentRunTests {
     Assert.Contains(client.Requests.SelectMany(messages => messages).SelectMany(message => message.Contents)
         .OfType<FunctionResultContent>(), result => result.CallId == "outer" && Equals(result.Result, ChildReport));
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          if (HasUserText(request, nestedTask)) {
-            grandchildRequest = request;
-            return NestedResponse(request, token);
-          }
-          if (HasUserText(request, AssignmentTask))
-            return HasResult(request, "inner") ? TextUpdates([ChildReport], token)
-                : ToolBatch(token, Delegate("inner", nestedTask, bucket: "medium"));
-          return HasResult(request, "outer") ? Complete(token)
-              : ToolBatch(token, Delegate("outer", AssignmentTask));
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      if (HasUserText(request, nestedTask)) {
+        grandchildRequest = request;
+        return NestedResponse(request, token);
       }
+      if (HasUserText(request, AssignmentTask))
+        return HasResult(request, "inner") ? TextUpdates([ChildReport], token)
+            : ToolBatch(token, Delegate("inner", nestedTask, bucket: "medium"));
+      return HasResult(request, "outer") ? Complete(token)
+          : ToolBatch(token, Delegate("outer", AssignmentTask));
     }
 
     async Task<SubagentCall> ReadOwnedCallAsync(SessionRecord record, string callId) {
@@ -833,7 +748,7 @@ public sealed class SubagentRunTests {
   [InlineData(5, 5)]
   public async Task DelegationReachesTheDefaultOrConfiguredDepth(int? configuredLimit, int expectedDepth) {
     string[] tasks = Enumerable.Range(0, expectedDepth + 1).Select(depth => $"Explore level {depth}").ToArray();
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation, tolerateOtherPurposes: true);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     if (configuredLimit is int limit)
       new PreferenceManager(fixture.Store).SetMaxSubagentDepth(limit);
@@ -845,11 +760,7 @@ public sealed class SubagentRunTests {
     Assert.Equal(expectedDepth, calls.Length);
     Assert.All(calls, call => Assert.Equal(ExecutionOutcome.Completed, call.Outcome));
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      if (request.Purpose == "title")
-        return TextUpdates([ChildTitle], token);
-      if (request.Purpose != "conversation")
-        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
       int depth = Array.FindIndex(tasks, task => HasUserText(request, task));
       Assert.InRange(depth, 0, expectedDepth);
       if (depth == expectedDepth) {
@@ -877,7 +788,7 @@ public sealed class SubagentRunTests {
     const string nestedTask = "nested provenance mission";
     ScriptedRequest? childRequest = null;
     ScriptedRequest? nestedRequest = null;
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     var lookup = new TestAgentTool("lookup", (_, _, _) => Task.FromResult(new ToolOutput(parentToolResult, [])));
     await using var fixture = await SubagentRunFixture.OpenAsync(client, [lookup]);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
@@ -910,31 +821,22 @@ public sealed class SubagentRunTests {
     Assert.Equal(new[] { nestedTask }, nestedRequest.Messages.Where(message => message.Role == ChatRole.User
         && !message.Text.StartsWith("[PARENT CONTEXT:", StringComparison.Ordinal)).Select(message => message.Text));
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          if (HasUserText(request, nestedTask)) {
-            nestedRequest = request;
-            return TextUpdates(["nested report"], token);
-          }
-          if (HasUserText(request, AssignmentTask)) {
-            if (HasResult(request, "provenance-inner"))
-              return TextUpdates([ChildReport], token);
-            childRequest = request;
-            return ToolBatch(token, Delegate("provenance-inner", nestedTask, includeUserInput: nestedIncludesUserInput));
-          }
-          if (!HasUserText(request, secondHuman) || HasResult(request, "provenance-outer"))
-            return Complete(token);
-          return HasResult(request, "provenance-lookup")
-              ? ToolBatch(token, Delegate("provenance-outer", AssignmentTask, includeUserInput: childIncludesUserInput))
-              : Lookup(token);
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      if (HasUserText(request, nestedTask)) {
+        nestedRequest = request;
+        return TextUpdates(["nested report"], token);
       }
+      if (HasUserText(request, AssignmentTask)) {
+        if (HasResult(request, "provenance-inner"))
+          return TextUpdates([ChildReport], token);
+        childRequest = request;
+        return ToolBatch(token, Delegate("provenance-inner", nestedTask, includeUserInput: nestedIncludesUserInput));
+      }
+      if (!HasUserText(request, secondHuman) || HasResult(request, "provenance-outer"))
+        return Complete(token);
+      return HasResult(request, "provenance-lookup")
+          ? ToolBatch(token, Delegate("provenance-outer", AssignmentTask, includeUserInput: childIncludesUserInput))
+          : Lookup(token);
     }
 
     async IAsyncEnumerable<ChatResponseUpdate> Lookup(
@@ -957,7 +859,7 @@ public sealed class SubagentRunTests {
     const string grandchildTask = "inspect inherited attachments again";
     ScriptedRequest? childRequest = null;
     ScriptedRequest? grandchildRequest = null;
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation, tolerateOtherPurposes: true);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     await fixture.SetImageSupportAsync(ModelBucket.Small, childSupportsImages);
     await fixture.SetImageSupportAsync(ModelBucket.Medium, grandchildSupportsImages);
@@ -1016,11 +918,7 @@ public sealed class SubagentRunTests {
       });
     }
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      if (request.Purpose == "title")
-        return TextUpdates([ChildTitle], token);
-      if (request.Purpose != "conversation")
-        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
       if (HasUserText(request, grandchildTask)) {
         grandchildRequest = request;
         return TextUpdates([ChildReport], token);
@@ -1057,7 +955,7 @@ public sealed class SubagentRunTests {
     const string nestedTask = "nested question mission";
     ScriptedRequest? childRequest = null;
     ScriptedRequest? nestedRequest = null;
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation, tolerateOtherPurposes: true);
     var lookup = new TestAgentTool("lookup", (_, _, _) => Task.FromResult(new ToolOutput(unrelated, [])));
     await using var fixture = await SubagentRunFixture.OpenAsync(client, [lookup]);
     new PreferenceManager(fixture.Store).SetMaxSubagentDepth(2);
@@ -1093,11 +991,7 @@ public sealed class SubagentRunTests {
       await parent.StopExecutionAsync().WaitAsync(TestTimeout);
     }
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      if (request.Purpose == "title")
-        return TextUpdates([ChildTitle], token);
-      if (request.Purpose != "conversation")
-        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
       if (HasUserText(request, nestedTask)) {
         nestedRequest = request;
         return TextUpdates([ChildReport], token);
@@ -1129,7 +1023,7 @@ public sealed class SubagentRunTests {
     var childEntered = Signal();
     var releaseChild = Signal();
     ScriptedRequest? childRequest = null;
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation, tolerateOtherPurposes: true);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
     Guid execution = await StartParentAsync(parent);
@@ -1151,11 +1045,7 @@ public sealed class SubagentRunTests {
       await parent.StopExecutionAsync().WaitAsync(TestTimeout);
     }
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      if (request.Purpose == "title")
-        return TextUpdates([ChildTitle], token);
-      if (request.Purpose != "conversation")
-        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
       if (HasUserText(request, AssignmentTask)) {
         childRequest = request;
         return Paused(childEntered, releaseChild, token);
@@ -1193,7 +1083,7 @@ public sealed class SubagentRunTests {
     const string nestedTask = "nested list mission";
     var entered = Signal();
     var release = Signal();
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
     await fixture.Manager.CreatePrimaryAsync(); // an idle, untitled live primary
@@ -1230,24 +1120,15 @@ public sealed class SubagentRunTests {
     Assert.Equal(2, after.Count);
     Assert.All(after, agent => Assert.Null(agent.ParentTitle));
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          if (HasUserText(request, nestedTask))
-            return HasResult(request, "list-live") ? Paused(entered, release, token)
-                : ToolBatch(token, new FunctionCallContent("list-live", "list_agents"));
-          if (HasUserText(request, AssignmentTask))
-            return HasResult(request, "inner-list") ? TextUpdates([ChildReport], token)
-                : ToolBatch(token, Delegate("inner-list", nestedTask));
-          return HasResult(request, "outer-list") ? Complete(token)
-              : ToolBatch(token, Delegate("outer-list", AssignmentTask));
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      if (HasUserText(request, nestedTask))
+        return HasResult(request, "list-live") ? Paused(entered, release, token)
+            : ToolBatch(token, new FunctionCallContent("list-live", "list_agents"));
+      if (HasUserText(request, AssignmentTask))
+        return HasResult(request, "inner-list") ? TextUpdates([ChildReport], token)
+            : ToolBatch(token, Delegate("inner-list", nestedTask));
+      return HasResult(request, "outer-list") ? Complete(token)
+          : ToolBatch(token, Delegate("outer-list", AssignmentTask));
     }
   }
 
@@ -1303,7 +1184,7 @@ public sealed class SubagentRunTests {
       await release.Task.WaitAsync(cancellation);
       return new ToolOutput("woke", []);
     });
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client, [sleeper]);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
     using IDisposable subscription = await parent.SubscribeAsync(change => {
@@ -1322,19 +1203,10 @@ public sealed class SubagentRunTests {
     Assert.Equal(ExecutionOutcome.Completed,
         (await parent.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          return HasResult(request, "sleep") ? Complete(token)
-              : ToolBatch(token, new FunctionCallContent("sleep", "sleeper",
-                  new Dictionary<string, object?> { ["background"] = true }));
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      return HasResult(request, "sleep") ? Complete(token)
+          : ToolBatch(token, new FunctionCallContent("sleep", "sleeper",
+              new Dictionary<string, object?> { ["background"] = true }));
     }
   }
 
@@ -1350,7 +1222,7 @@ public sealed class SubagentRunTests {
       await toolRelease.Task.WaitAsync(token);
       return new ToolOutput("woke", []);
     });
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation, tolerateOtherPurposes: true);
     await using var fixture = await SubagentRunFixture.OpenAsync(client, [tool]);
     PrimarySession parent = await fixture.Manager.GetPrimaryAsync(fixture.ParentSessionId);
     Guid execution = await StartParentAsync(parent);
@@ -1393,11 +1265,7 @@ public sealed class SubagentRunTests {
     async Task<SubagentCall> ReadCallAsync(Guid requestId, CancellationToken token) => Assert.IsType<SubagentCall>(
         await fixture.Manager.FindSubagentByCallAsync(parent.Id, requestId, childCall, token));
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      if (request.Purpose == "title")
-        return TextUpdates([ChildTitle], token);
-      if (request.Purpose != "conversation")
-        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
       if (!HasUserText(request, AssignmentTask))
         return HasResult(request, childCall) ? Complete(token) : ToolBatch(token, Delegate(childCall, AssignmentTask));
       if (toolRelease.Task.IsCompleted)
@@ -1430,7 +1298,7 @@ public sealed class SubagentRunTests {
       await toolRelease.Task.WaitAsync(token);
       return new ToolOutput("done", []);
     });
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation, tolerateOtherPurposes: true);
     await using var fixture = await SubagentRunFixture.OpenAsync(client, [tool]);
     PrimarySession parent = await fixture.Manager.GetPrimaryAsync(fixture.ParentSessionId);
     Guid execution = await StartParentAsync(parent);
@@ -1464,11 +1332,7 @@ public sealed class SubagentRunTests {
     async Task<SubagentCall> ReadCallAsync(Guid requestId) => Assert.IsType<SubagentCall>(
         await fixture.Manager.FindSubagentByCallAsync(parent.Id, requestId, childCall).WaitAsync(TestTimeout));
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      if (request.Purpose == "title")
-        return TextUpdates([ChildTitle], token);
-      if (request.Purpose != "conversation")
-        return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
       if (!HasUserText(request, AssignmentTask))
         return HasResult(request, childCall) ? Complete(token) : ToolBatch(token, Delegate(childCall, AssignmentTask));
       if (HasResult(request, "tool"))
@@ -1495,7 +1359,7 @@ public sealed class SubagentRunTests {
     var never = Signal();
     var cleanupEntered = Signal();
     var cleanupRelease = Signal();
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
     Guid execution = await StartParentAsync(parent);
@@ -1524,27 +1388,18 @@ public sealed class SubagentRunTests {
       await parent.StopExecutionAsync().WaitAsync(TestTimeout);
     }
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          if (HasUserText(request, nestedTask))
-            return Paused(entered, never, token, cleanupEntered, cleanupRelease);
-          return HasUserText(request, AssignmentTask)
-              ? ToolBatch(token, Delegate("inner-stop", nestedTask))
-              : ToolBatch(token, Delegate("outer-stop", AssignmentTask));
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      if (HasUserText(request, nestedTask))
+        return Paused(entered, never, token, cleanupEntered, cleanupRelease);
+      return HasUserText(request, AssignmentTask)
+          ? ToolBatch(token, Delegate("inner-stop", nestedTask))
+          : ToolBatch(token, Delegate("outer-stop", AssignmentTask));
     }
   }
 
   [Fact]
   public async Task UnknownBucketReturnsToolErrorWithoutCreatingAChild() {
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
     Guid execution = await StartParentAsync(parent);
@@ -1559,18 +1414,9 @@ public sealed class SubagentRunTests {
         .OfType<FunctionResultContent>(), result => result.CallId == "unknown-bucket"
           && result.Result?.ToString()?.Contains("bucket", StringComparison.OrdinalIgnoreCase) == true);
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          return HasResult(request, "unknown-bucket") ? Complete(token)
-              : ToolBatch(token, Delegate("unknown-bucket", AssignmentTask, bucket: "unknown"));
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      return HasResult(request, "unknown-bucket") ? Complete(token)
+          : ToolBatch(token, Delegate("unknown-bucket", AssignmentTask, bucket: "unknown"));
     }
   }
 
@@ -1581,7 +1427,7 @@ public sealed class SubagentRunTests {
     var resumedEntered = Signal();
     var resumedRelease = Signal();
     int childRequests = 0;
-    var client = new ScriptedChatClient(Route);
+    var client = ConversationClient(Conversation);
     await using var fixture = await SubagentRunFixture.OpenAsync(client);
     PrimarySession parent = await fixture.Manager.CreatePrimaryAsync();
     Guid execution = await StartParentAsync(parent);
@@ -1638,23 +1484,14 @@ public sealed class SubagentRunTests {
       yield return new() { FinishReason = ChatFinishReason.Stop };
     }
 
-    IAsyncEnumerable<ChatResponseUpdate> Route(ScriptedRequest request, CancellationToken token) {
-      switch (request.Purpose) {
-        case "title":
-          return TextUpdates([ChildTitle], token);
-        case "conversation":
-          if (HasUserText(request, AssignmentTask))
-            return Interlocked.Increment(ref childRequests) == 1 ? Paused(entered, never, token)
-                : PausedReport(token);
-          if (request.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
-              .Any(result => result.CallId == "restart-child"))
-            return TextUpdates(["done"], token);
-          return ToolBatch(token, Delegate("restart-child", AssignmentTask));
-        case { } pruning when pruning.StartsWith("pruning.", StringComparison.Ordinal):
-          return TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token);
-        default:
-          throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.");
-      }
+    IAsyncEnumerable<ChatResponseUpdate> Conversation(ScriptedRequest request, CancellationToken token) {
+      if (HasUserText(request, AssignmentTask))
+        return Interlocked.Increment(ref childRequests) == 1 ? Paused(entered, never, token)
+            : PausedReport(token);
+      if (request.Messages.SelectMany(message => message.Contents).OfType<FunctionResultContent>()
+          .Any(result => result.CallId == "restart-child"))
+        return TextUpdates(["done"], token);
+      return ToolBatch(token, Delegate("restart-child", AssignmentTask));
     }
   }
 
@@ -1668,6 +1505,16 @@ public sealed class SubagentRunTests {
         new SubagentTool().RunAsync(arguments.RootElement, null!, CancellationToken.None));
     Assert.Equal("includeUserInput must be a boolean.", error.Message);
   }
+
+  private static ScriptedChatClient ConversationClient(
+      Func<ScriptedRequest, CancellationToken, IAsyncEnumerable<ChatResponseUpdate>> conversation,
+      bool tolerateOtherPurposes = false) => new((request, token) => request.Purpose switch {
+    "title" => TextUpdates([ChildTitle], token),
+    "conversation" => conversation(request, token),
+    _ when tolerateOtherPurposes || request.Purpose?.StartsWith("pruning.", StringComparison.Ordinal) == true =>
+        TextUpdates([PrepassTolerantChatClient.KeepAll(request.Messages)], token),
+    _ => throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.")
+  });
 
   private static async Task<Guid> StartParentAsync(PrimarySession parent, string text = "parent mission") {
     long revision = (await parent.ReadSnapshotAsync().WaitAsync(TestTimeout)).HistoryRevision;

@@ -13,24 +13,20 @@ namespace Urd.Backend.Tests.Hosting;
 public sealed class TranscriptWatchPublisherTests {
   [Fact]
   public async Task TallWatchReceivesMoreDenseRowsWithoutWideningOrdinaryWatch() {
-    using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
-    await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
-    await using var publisher = new TranscriptSyncPublisher(store, sessions, (_, error) => throw error, TimeSpan.FromHours(1));
-    using var ordinary = new SessionEventPage(sessions.BootId, _ => { }, transcriptPublisher: publisher);
-    using var tall = new SessionEventPage(sessions.BootId, _ => { }, transcriptPublisher: publisher);
-    using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
-    Guid session = (await sessions.CreatePrimaryAsync()).Id;
-    for (int index = 0; index < 28; index++)
-      TranscriptWorkFixture.Append(store, session, toolCount: 0).Settle(store);
-    await ordinary.UpdateAsync(sessions, [session], [session], deadline.Token);
-    await tall.UpdateAsync(sessions, [session], [session], deadline.Token);
+    await using var host = new TranscriptWatchFixture();
+    var ordinary = host.Page;
+    using var tall = new SessionEventPage(host.Sessions.BootId, _ => { }, transcriptPublisher: host.Publisher);
+    Guid session = (await host.Sessions.CreatePrimaryAsync()).Id;
+    for (int index = 0; index < 25; index++)
+      TranscriptWorkFixture.Append(host.Store, session, toolCount: 0).Settle(host.Store);
+    await ordinary.UpdateAsync(host.Sessions, [session], [session], host.Deadline.Token);
+    await tall.UpdateAsync(host.Sessions, [session], [session], host.Deadline.Token);
 
     var small = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session, Guid.NewGuid(),
         TranscriptWatchTarget.Tail, ViewportHeight: 800, Command: 1);
     var large = small with { RequestId = Guid.NewGuid(), ViewportHeight = 1600 };
-    Assert.Equal(204, await ordinary.SetTranscriptAsync(small, deadline.Token));
-    Assert.Equal(204, await tall.SetTranscriptAsync(large, deadline.Token));
+    Assert.Equal(204, await ordinary.SetTranscriptAsync(small, host.Deadline.Token));
+    Assert.Equal(204, await tall.SetTranscriptAsync(large, host.Deadline.Token));
 
     long[] ordinaryRows = await ReadRowsAsync(ordinary, small.RequestId);
     long[] tallRows = await ReadRowsAsync(tall, large.RequestId);
@@ -43,7 +39,7 @@ public sealed class TranscriptWatchPublisherTests {
       var rows = new List<long>();
       int parts = 0;
       do {
-        var next = await page.ReadNextAsync(deadline.Token);
+        var next = await page.ReadNextAsync(host.Deadline.Token);
         Assert.False(next.Closed);
         if (next.Transcript is not { } frame || frame.RequestId != request)
           continue;
@@ -74,10 +70,7 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.True(host.Store.LlmResponses.CompleteRequest(run,
         new(requestId, ExecutionOutcome.Completed, ToolCalls: [call])));
 
-    await host.Page.UpdateAsync(host.Sessions, [session.Id], [session.Id], host.Deadline.Token);
-    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session.Id, Guid.NewGuid(),
-        TranscriptWatchTarget.Tail, Command: 1);
-    Assert.Equal(204, await host.Page.SetTranscriptAsync(request, host.Deadline.Token));
+    var request = await WatchTailAsync(host, session.Id);
     JsonElement initial = await ReadFrameAsync(host.Page, "transcriptSnapshot", request.RequestId, host.Deadline.Token);
     string watermark = initial.GetProperty("watermark").GetString()!;
     string rowStamp = initial.GetProperty("rowStamp").GetString()!;
@@ -155,16 +148,13 @@ public sealed class TranscriptWatchPublisherTests {
 
   [Fact]
   public async Task ReconciliationWitnessesFinalUpdateAndRetractsOldSourceWithoutReplay() {
-    await using var host = new TranscriptWatchFixture(TimeSpan.FromSeconds(1));
+    await using var host = new TranscriptWatchFixture(TimeSpan.FromMilliseconds(200));
     var session = await host.Sessions.CreatePrimaryAsync();
     var run = TranscriptWorkFixture.Begin(host.Store, session.Id);
     Guid provider = TranscriptWorkFixture.StartRequest(host.Store, run), message = Guid.NewGuid();
     Assert.True(host.Store.LlmResponses.Append(run, new(provider, message, 0, "original", false)));
 
-    await host.Page.UpdateAsync(host.Sessions, [session.Id], [session.Id], host.Deadline.Token);
-    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session.Id, Guid.NewGuid(),
-        TranscriptWatchTarget.Tail, Command: 1);
-    Assert.Equal(204, await host.Page.SetTranscriptAsync(request, host.Deadline.Token));
+    var request = await WatchTailAsync(host, session.Id);
     JsonElement initial = await ReadAsync("transcriptSnapshot", request.RequestId);
     long applied = initial.GetProperty("sequence").GetInt64();
     string? watermark = initial.GetProperty("watermark").GetString();
@@ -216,10 +206,7 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.Equal(ExecutionOutcome.Completed, host.Store.Executions.TryFinish(session.Id, run.ExecutionId,
         ExecutionOutcome.Completed, canStartQueuedInput: false).Result!.Outcome);
 
-    await host.Page.UpdateAsync(host.Sessions, [session.Id], [session.Id], host.Deadline.Token);
-    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session.Id, Guid.NewGuid(),
-        TranscriptWatchTarget.Tail, Command: 1);
-    Assert.Equal(204, await host.Page.SetTranscriptAsync(request, host.Deadline.Token));
+    var request = await WatchTailAsync(host, session.Id);
     var initial = await ReadFrameAsync(host.Page, "transcriptSnapshot", request.RequestId, host.Deadline.Token);
     Assert.Empty(ManagedImages(initial));
 
@@ -280,9 +267,10 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.Contains("initial prefix", initial.GetRawText(), StringComparison.Ordinal);
 
     try {
+      // Exceed the 32 KiB formatting threshold without exceeding the 16 KiB chunk limit.
       for (int index = 1; index <= 3; index++)
         Assert.True(store.LlmResponses.Append(run, new(provider, message, index,
-            new string('x', 14_000) + (index == 3 ? " completion-marker" : ""), false)));
+            new string('x', 11_000) + (index == 3 ? " completion-marker" : ""), false)));
       publisher.Reconcile();
       Assert.True(started.Wait(TestAsync.TestTimeout));
       var prefix = await ReadFrameAsync(page, "transcriptDelta", request.RequestId, deadline.Token);
@@ -326,6 +314,14 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.Equal((true, true), host.Store.LlmResponses.DiscardProvisionalResponse(run, provider));
     var retract = await ReadFrameAsync(host.Page, "transcriptInvalidate", seek.RequestId, host.Deadline.Token);
     Assert.Equal(displayed, Assert.Single(retract.GetProperty("invalidatedSessions").EnumerateArray()).GetGuid());
+  }
+
+  private static async Task<TranscriptWatchRequest> WatchTailAsync(TranscriptWatchFixture host, Guid session) {
+    await host.Page.UpdateAsync(host.Sessions, [session], [session], host.Deadline.Token);
+    var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session, Guid.NewGuid(),
+        TranscriptWatchTarget.Tail, Command: 1);
+    Assert.Equal(204, await host.Page.SetTranscriptAsync(request, host.Deadline.Token));
+    return request;
   }
 
   private static Task<JsonElement> ReadFrameAsync(SessionEventPage page, string name, Guid id, CancellationToken cancellation) =>

@@ -72,8 +72,8 @@ internal sealed class ChatGptSocketRun(TimeProvider? timeProvider = null, ChatGp
         httpOnly = true;
         return null;
       }
-      using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-      timeout.CancelAfter(handshakeTimeout);
+      using var deadline = new CancellationTokenSource(handshakeTimeout, clock);
+      using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
       Task<WebSocket>? connecting = null;
       bool obtained = false;
       try {

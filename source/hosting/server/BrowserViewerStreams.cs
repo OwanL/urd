@@ -32,11 +32,16 @@ internal sealed class BrowserViewerStreams {
   private static readonly CloseReason PageClosed = new(WebSocketCloseStatus.NormalClosure, "The page closed.");
   private static readonly CloseReason BrowserTimedOut = new(WebSocketCloseStatus.InternalServerError, "The browser did not respond.");
 
+  private readonly TimeProvider clock;
   private readonly Lock gate = new();
   private readonly Dictionary<Guid, PageStream> streams = [];
   // An issued command keeps the input lane across screencast generations.
   private readonly ConditionalWeakTable<IPage, PageInput> pageInputs = new();
   private int viewerCount;
+
+  internal BrowserViewerStreams(TimeProvider? timeProvider = null) {
+    clock = timeProvider ?? TimeProvider.System;
+  }
 
   internal static BrowserViewerStreams Shared { get; } = new();
 
@@ -349,7 +354,7 @@ internal sealed class BrowserViewerStreams {
   private static bool IsInputBlocked(PageInput input) =>
       !input.Command.IsCompleted || input.Interaction.PendingDialog is not null;
 
-  private static async Task DetachOrParkAsync(PageInput input, ICDPSession devTools, bool stopped) {
+  private async Task DetachOrParkAsync(PageInput input, ICDPSession devTools, bool stopped) {
     // Chromium can stop and start during a modal, but detach can stall. Only reuse a
     // cleanly stopped session: a timed-out CDP command can still complete on the old one.
     if (stopped && IsInputBlocked(input))
@@ -742,11 +747,11 @@ internal sealed class BrowserViewerStreams {
     return await TryCdpAsync(() => StartScreencastAsync(devTools));
   }
 
-  private static async Task<bool> TryCdpAsync(Func<Task> issue) {
+  private async Task<bool> TryCdpAsync(Func<Task> issue) {
     try {
       Task command = issue();
       ObserveFailure(command);
-      await command.WaitAsync(PlaywrightTimeout);
+      await command.WaitAsync(PlaywrightTimeout, clock);
       return true;
     } catch (Exception error) when (error is TimeoutException || IsBrowserFailure(error)) {
       return false;

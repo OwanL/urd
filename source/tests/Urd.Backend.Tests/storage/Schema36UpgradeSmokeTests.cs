@@ -28,7 +28,8 @@ public sealed class Schema36UpgradeSmokeTests {
     using Stream schema = typeof(Schema36UpgradeSmokeTests).Assembly.GetManifestResourceStream("Urd.Backend.Tests.Schema36.sql")
         ?? throw new InvalidOperationException("The historical schema 36 fixture is missing.");
     using var reader = new StreamReader(schema);
-    database.Execute("PRAGMA foreign_keys = ON;\n" + reader.ReadToEnd() + "\n" + $$"""
+    // Build the historical fixture atomically; the production upgrade still runs separately.
+    database.Execute("PRAGMA foreign_keys = ON; BEGIN;\n" + reader.ReadToEnd() + "\n" + $$"""
       INSERT INTO preferences (singleton, compaction_trigger_token_count) VALUES (1, 4096);
       INSERT INTO provider_connections
           (connection_id, name, route, api, endpoint, authentication, generation, credential_version, disconnecting)
@@ -54,6 +55,7 @@ public sealed class Schema36UpgradeSmokeTests {
               256 + length(CAST('{{prompt}}' AS BLOB))),
              ('{{session:D}}', 0, '{{run:D}}', 1, '{{response:D}}', NULL, '{{request:D}}', 1, '{{timestamp}}',
               256 + length(CAST('{{answer}}' AS BLOB)));
+      COMMIT;
       """);
     Assert.Equal(36L, database.Scalar("PRAGMA user_version;")); // raw-sql: prove the source is still at the historical baseline
 

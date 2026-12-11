@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
 using Xunit;
 
@@ -14,14 +15,18 @@ public sealed class ChatGptSocketRunTests {
 
   [Fact]
   public async Task HandshakeTimeoutLatchesHttpAndDisposesLateSocket() {
-    using var run = new ChatGptSocketRun();
+    var clock = new ManualProviderClock();
+    using var run = new ChatGptSocketRun(clock);
     var pending = new TaskCompletionSource<WebSocket>(TaskCreationOptions.RunContinuationsAsynchronously);
     int attempts = 0;
     Task<WebSocket> Connect(string token, Guid id, CancellationToken cancellationToken) { attempts++; return pending.Task; }
     ProviderState state = CreateState();
     Guid session = Guid.NewGuid();
 
-    Assert.Null(await run.OpenTurnAsync(state, session, Connect, default).WaitAsync(TimeSpan.FromSeconds(15)));
+    Task<HttpClient?> opening = run.OpenTurnAsync(state, session, Connect, default);
+    Assert.Equal(TimeSpan.FromSeconds(10), await clock.NextDelayAsync());
+    clock.Advance(TimeSpan.FromSeconds(10));
+    Assert.Null(await opening.WaitAsync(TimeSpan.FromSeconds(2)));
     Assert.Null(await run.OpenTurnAsync(state, session, Connect, default));
     Assert.Equal(1, attempts);
     var late = new FakeSocket();
@@ -94,7 +99,7 @@ public sealed class ChatGptSocketRunTests {
   [InlineData(3_299_999, 0, false)]
   [InlineData(3_300_000, 0, true)]
   public async Task ReuseExpiresBeforeNextTurn(int replyAtMs, int idleMs, bool expired) {
-    var clock = new FakeClock();
+    var clock = new ManualProviderClock();
     using var run = new ChatGptSocketRun(clock);
     ProviderState state = CreateState();
     Guid session = Guid.NewGuid();
@@ -135,7 +140,7 @@ public sealed class ChatGptSocketRunTests {
 
   [Fact]
   public async Task ExpiredSocketHandshakeFailureLatchesHttpFallback() {
-    var clock = new FakeClock();
+    var clock = new ManualProviderClock();
     using var run = new ChatGptSocketRun(clock);
     ProviderState state = CreateState();
     Guid session = Guid.NewGuid();
@@ -224,13 +229,6 @@ public sealed class ChatGptSocketRunTests {
       new(Guid.NewGuid(), "ChatGPT", ProviderRoute.ChatGpt, LlmApi.OpenAIResponses,
           new Uri("https://api.openai.com/v1/"), AuthenticationMethod.OAuth),
       1, 1, null, new(null, "token", null, null, null, []), false, null);
-
-  private sealed class FakeClock : TimeProvider {
-    private long timestamp;
-    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-    public override long GetTimestamp() => timestamp;
-    public void Advance(TimeSpan duration) => timestamp += duration.Ticks;
-  }
 
   private sealed class FakeSocket(params string[] messages) : WebSocket {
     private WebSocketState state = WebSocketState.Open;

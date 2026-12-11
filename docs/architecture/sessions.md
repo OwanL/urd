@@ -221,8 +221,9 @@ interrupt an in-flight model request or tool. The runtime supplies sender identi
 not user consent. Only primaries can call `ask_user`. A child asks its parent or reports the
 blocker; it cannot solicit or relay approval for another agent's protected action.
 
-- `list_agents` lists live titles, idle/active/waiting state and parent title if present; disposed
-  chats are excluded. `ask_agent(recipient, prompt, wake)` takes an exact immutable title or the
+- `list_agents` lists live titles, idle/active/waiting state and parent title if present. It marks
+  the caller with `(you)`, which is not part of the title. Disposed chats are excluded.
+  `ask_agent(recipient, prompt, wake)` takes an exact immutable title or the
   relationship alias `parent`. Resolve once to the internal ID, retain the original arguments and
   reject ambiguity/placeholders. First-message-only
   [title preparation](context.md#first-message-title) publishes the final address.

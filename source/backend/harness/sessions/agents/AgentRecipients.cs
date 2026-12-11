@@ -34,7 +34,7 @@ internal sealed class AgentRecipients(UrdStore store, AgentQuestions questions, 
     observations.RemoveAll(agent => !liveIds.Contains(agent.Id));
     IReadOnlyDictionary<Guid, AgentTitle> titles = AgentTitles.ForListing(
         observations.Select(agent => (agent.Id, agent.Title, agent.Generating)).ToArray());
-    return observations.Select(agent => new LiveAgent(titles[agent.Id], agent.State,
+    return observations.Select(agent => new LiveAgent(agent.Id, titles[agent.Id], agent.State,
         agent.ParentId is { } parent && titles.TryGetValue(parent, out AgentTitle? parentTitle) ? parentTitle : null)).ToArray();
   }
 

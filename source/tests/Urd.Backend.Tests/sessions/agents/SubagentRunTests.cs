@@ -1217,7 +1217,8 @@ public sealed class SubagentRunTests {
       FunctionResultContent listed = Assert.Single(client.Requests.SelectMany(messages => messages)
           .SelectMany(message => message.Contents).OfType<FunctionResultContent>(), result => result.CallId == "list-live");
       string text = listed.Result!.ToString()!;
-      Assert.Contains($"title: {nestedTitle} | state: active | parent: {childTitle}", text, StringComparison.Ordinal);
+      Assert.Equal($"title: {nestedTitle} (you) | state: active | parent: {childTitle}",
+          Assert.Single(text.Split('\n'), line => line.Contains(" (you)", StringComparison.Ordinal)));
       Assert.Contains("title: new session [not addressable] | state: idle", text, StringComparison.Ordinal);
       Assert.DoesNotContain("canAsk", text, StringComparison.Ordinal);
     } finally {

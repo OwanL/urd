@@ -10,9 +10,9 @@ public sealed class ListAgentsToolTests {
   public async Task MarksPlaceholdersButNotFinalTitlesWithTheSameText() {
     var tool = new ListAgentsTool();
     var context = new HarnessToolContext(Guid.NewGuid(), Guid.NewGuid(), "list", new Listing([
-      new(new("new session", false), "idle", null),
-      new(new("new session (2)", true), "active", new("new session", false)),
-      new(new("generating title", true), "active", new("new session (2)", true))
+      new(Guid.NewGuid(), new("new session", false), "idle", null),
+      new(Guid.NewGuid(), new("new session (2)", true), "active", new("new session", false)),
+      new(Guid.NewGuid(), new("generating title", true), "active", new("new session (2)", true))
     ]));
 
     ToolOutput output = await tool.RunAsync(JsonSerializer.SerializeToElement(new { }), context, CancellationToken.None);
@@ -22,6 +22,21 @@ public sealed class ListAgentsToolTests {
     Assert.False(output.IsError);
     Assert.Empty(tool.ParametersSchema.GetProperty("properties").EnumerateObject());
     Assert.False(tool.ParametersSchema.GetProperty("additionalProperties").GetBoolean());
+  }
+
+  [Fact]
+  public async Task MarksOnlyTheCallingSessionRegardlessOfTitle() {
+    Guid caller = Guid.NewGuid();
+    var title = new AgentTitle("same title", false);
+    var context = new HarnessToolContext(caller, Guid.NewGuid(), "list", new Listing([
+      new(Guid.NewGuid(), title, "idle", null),
+      new(caller, title, "active", title)
+    ]));
+
+    ToolOutput output = await new ListAgentsTool().RunAsync(
+        JsonSerializer.SerializeToElement(new { }), context, CancellationToken.None);
+    Assert.Equal("title: same title | state: idle\n"
+        + "title: same title (you) | state: active | parent: same title", output.Text);
   }
 
   private sealed class Listing(IReadOnlyList<LiveAgent> agents) : IHarnessSessionServices {

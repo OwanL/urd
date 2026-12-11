@@ -50,7 +50,7 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
             '[data-fixture-stage="drafted"][data-fixture-applied-draft="drafted"]',
           ),
         );
-        assert.equal(await draft.locator(".tool-row-draft-preview").count(), 0);
+        await draft.locator(".tool-row-draft-preview").waitFor({ state: "detached" });
         assert.equal(await draft.locator("[data-tool-title]").innerText(), "Terminal");
 
         await page.evaluate(() => {
@@ -122,36 +122,162 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
     });
   }
 
-  await t.test(
-    "promotion directly from drafting fades the panel into the durable row",
-    async () => {
-      const page = await browser.newPage({ reducedMotion: "no-preference" });
-      try {
-        await page.goto(url);
-        await page.locator('[data-streaming-draft="entry"] .tool-row-draft-preview').waitFor();
-        await page.evaluate(() => {
-          const animate = Element.prototype.animate;
-          Element.prototype.animate = function (keyframes, options) {
-            const animation = animate.call(this, keyframes, options);
-            if (this.matches("[data-tool-handoff-outgoing], [data-tool-handoff-incoming]"))
-              animation.playbackRate = 0.1;
-            return animation;
-          };
-        });
-        await page.getByRole("button", { name: "Promote without label" }).click();
-        const outgoing = page.locator("[data-tool-handoff-outgoing]");
-        await outgoing.waitFor();
-        assert.equal(await outgoing.locator(".tool-row-draft-preview").count(), 1);
-        assert.equal(
-          await page.locator("[data-tool-handoff-incoming] .tool-row-draft-preview").count(),
-          0,
-        );
-        await outgoing.waitFor({ state: "detached" });
-      } finally {
-        await page.close();
-      }
-    },
-  );
+  for (const scenario of ["long", "write"] as const) {
+    for (const motion of ["no-preference", "reduce"] as const) {
+      await t.test(`${scenario} preview closes visually (${motion})`, async () => {
+        const page = await browser.newPage({ reducedMotion: motion });
+        try {
+          await page.goto(`${url}?${scenario}`);
+          await page.getByRole("button", { name: "Chunk 2" }).click();
+          const draft = page.locator('[data-streaming-draft="entry"]');
+          const preview = draft.locator('.tool-row-draft-preview [data-streaming-field="preview"]');
+          const expected = scenario === "write" ? "preview line 1" : "second line";
+          await page.waitForFunction(
+            (text) =>
+              document
+                .querySelector('[data-streaming-draft="entry"] .tool-row-draft-preview')
+                ?.textContent?.includes(text),
+            expected,
+          );
+          await page.waitForFunction(
+            () =>
+              !document
+                .querySelector('[data-streaming-draft="entry"]')
+                ?.getAnimations()
+                .some((animation) => animation.playState === "running"),
+          );
+          const before = (await draft.boundingBox())!.height;
+          assert.ok(await preview.isVisible());
+          await page.evaluate(() => {
+            const animate = Element.prototype.animate;
+            Element.prototype.animate = function (keyframes, options) {
+              const animation = animate.call(this, keyframes, options);
+              if (this.matches('[data-streaming-draft="entry"]')) animation.playbackRate = 0.05;
+              return animation;
+            };
+          });
+          await page.getByRole("button", { name: "Finish arguments" }).click();
+          await page.waitForFunction(() =>
+            document.querySelector(
+              '[data-fixture-stage="drafted"][data-fixture-applied-draft="drafted"]',
+            ),
+          );
+          assert.equal(await draft.locator(".tool-row-status").innerText(), "Drafted");
+          const outgoing = draft.locator("[data-live-height-outgoing]");
+          if (motion === "reduce") {
+            assert.equal(await outgoing.count(), 0);
+            assert.equal(await preview.count(), 0);
+          } else {
+            await outgoing.waitFor({ timeout: 1500 });
+            assert.equal(await outgoing.getAttribute("aria-hidden"), "true");
+            assert.equal(await outgoing.getAttribute("inert"), "");
+            assert.match((await outgoing.textContent()) ?? "", new RegExp(expected));
+            const geometry = await draft.evaluate((row) => {
+              const animation = row.getAnimations().find((item) => item.playState === "running")!;
+              const duration = Number(animation.effect!.getTiming().duration);
+              animation.currentTime = duration * 0.15;
+              const clone = row.querySelector("[data-live-height-outgoing]")!;
+              const text = clone.querySelector(".tool-row-draft-preview-content")!;
+              const box = row.getBoundingClientRect();
+              const natural = row.firstElementChild!.getBoundingClientRect().height;
+              const textBox = text.getBoundingClientRect();
+              const style = getComputedStyle(text);
+              return {
+                running: animation.playState,
+                height: box.height,
+                natural,
+                textTop: textBox.top,
+                textBottom: textBox.bottom,
+                rowTop: box.top,
+                rowBottom: box.bottom,
+                overflow: getComputedStyle(row).overflow,
+                visibility: style.visibility,
+                opacity: style.opacity,
+              };
+            });
+            assert.equal(geometry.running, "running");
+            assert.ok(
+              geometry.height < before && geometry.height > geometry.natural,
+              "row is shrinking",
+            );
+            assert.ok(
+              geometry.textTop < geometry.rowBottom && geometry.textBottom > geometry.rowTop,
+              "preview intersects the visible row",
+            );
+            assert.ok(
+              geometry.textBottom > geometry.rowBottom,
+              "preview is clipped by shrinking row",
+            );
+            assert.match(geometry.overflow, /clip|hidden/);
+            assert.equal(geometry.visibility, "visible");
+            assert.notEqual(geometry.opacity, "0");
+            await draft.evaluate((row) => row.getAnimations().forEach((item) => item.finish()));
+            await outgoing.waitFor({ state: "detached" });
+            assert.equal(await preview.count(), 0);
+          }
+        } finally {
+          await page.close();
+        }
+      });
+    }
+  }
+
+  for (const stage of ["drafting", "closing"] as const) {
+    await t.test(
+      `promotion from ${stage} fades the remaining preview into the durable row`,
+      async () => {
+        const page = await browser.newPage({ reducedMotion: "no-preference" });
+        try {
+          await page.goto(`${url}?long`);
+          await page.getByRole("button", { name: "Chunk 2" }).click();
+          const draft = page.locator('[data-streaming-draft="entry"]');
+          await draft.getByText("second line", { exact: false }).waitFor();
+          await page.waitForFunction(
+            () => !document.querySelector('[data-streaming-draft="entry"]')?.getAnimations().length,
+          );
+          const fullHeight = (await draft.boundingBox())!.height;
+          await page.evaluate(() => {
+            const animate = Element.prototype.animate;
+            Element.prototype.animate = function (keyframes, options) {
+              const animation = animate.call(this, keyframes, options);
+              if (this.matches("[data-tool-handoff-outgoing], [data-tool-handoff-incoming]"))
+                animation.playbackRate = 0.05;
+              if (this.matches('[data-streaming-draft="entry"]')) {
+                animation.currentTime = Number(animation.effect!.getTiming().duration) * 0.15;
+                animation.playbackRate = 0.05;
+              }
+              return animation;
+            };
+          });
+          if (stage === "closing") {
+            await page.getByRole("button", { name: "Finish arguments" }).click();
+            await draft.locator("[data-live-height-outgoing]").waitFor();
+          }
+          await page.getByRole("button", { name: "Promote without label" }).click();
+          const outgoing = page.locator("[data-tool-handoff-outgoing]");
+          await outgoing.waitFor();
+          const panel = outgoing.locator(".tool-row-draft-preview");
+          assert.match((await panel.textContent()) ?? "", /second line/);
+          assert.equal(
+            await page.locator("[data-tool-handoff-incoming] .tool-row-draft-preview").count(),
+            0,
+          );
+          if (stage === "closing") {
+            const height = (await outgoing.boundingBox())!.height;
+            assert.ok(height < fullHeight, "handoff does not reopen the partially closed preview");
+            assert.equal(
+              await outgoing.evaluate((node) => getComputedStyle(node).overflow),
+              "clip",
+            );
+          }
+          await outgoing.evaluate((node) => node.getAnimations().forEach((item) => item.finish()));
+          await outgoing.waitFor({ state: "detached" });
+        } finally {
+          await page.close();
+        }
+      },
+    );
+  }
 
   await t.test("multiline command stays in a separate panel while drafting", async () => {
     const page = await browser.newPage({ reducedMotion: "reduce" });

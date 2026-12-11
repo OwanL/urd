@@ -15,8 +15,16 @@ const target = { kind: "tail" } as const;
 const command = new URLSearchParams(location.search).has("long")
   ? `printf '${"abcdefghijklmnopqrstuvwxyz".repeat(10)}'\nprintf 'second line'`
   : "printf abcdefghijklmnopqrstuvwxyz";
-const firstChunk = '{"command":"printf abcdefgh';
-const fullArguments = JSON.stringify({ command });
+const write = new URLSearchParams(location.search).has("write");
+const writeContent = Array.from({ length: 8 }, (_, index) => `preview line ${index + 1}`).join(
+  "\n",
+);
+const firstChunk = write
+  ? '{"path":"file.txt","content":"preview line 1'
+  : '{"command":"printf abcdefgh';
+const fullArguments = JSON.stringify(
+  write ? { path: "file.txt", content: writeContent } : { command },
+);
 type Stage =
   | "chunk1"
   | "chunk2"
@@ -36,7 +44,7 @@ const draft: ToolDraft = {
   requestId: "request",
   callId: "call",
   entryId: "entry",
-  name: "bash",
+  name: write ? "write" : "bash",
   order: 0,
   state: "drafting",
   argumentBytes: fullArguments.length,

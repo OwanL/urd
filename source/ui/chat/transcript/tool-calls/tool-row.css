@@ -172,8 +172,15 @@
   mask-image: linear-gradient(to bottom, transparent, black 18px);
 }
 
+.tool-call-motion > [data-live-height-outgoing] {
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+}
+
 .tool-call-motion:has(
-    > [data-live-height-content] > .tool-row-draft-preview[data-continue-batch="true"]
+    > [data-live-height-content] > .tool-row-draft-preview[data-continue-batch="true"],
+    > [data-live-height-outgoing][data-continue-batch="true"]
   )::before {
   position: absolute;
   inset: 26px auto 0 1px;

@@ -4,6 +4,7 @@ export interface LiveHeightTarget {
   readonly content: HTMLElement;
   readonly enter: boolean;
   readonly entryFloor?: HTMLElement;
+  readonly preview?: HTMLElement;
 }
 
 interface HeightState {
@@ -11,6 +12,7 @@ interface HeightState {
   height: number;
   width: number;
   animation: Animation | null;
+  outgoing: HTMLElement | null;
   from: number;
   to: number;
   overflow: string;
@@ -24,6 +26,16 @@ const tolerance = 0.25;
 function measure(content: HTMLElement): { height: number; width: number } {
   const { height, width } = content.getBoundingClientRect();
   return { height, width };
+}
+
+function clonePreview(preview: HTMLElement): HTMLElement {
+  const outgoing = preview.cloneNode(true) as HTMLElement;
+  outgoing.removeAttribute("data-live-height-preview");
+  outgoing.setAttribute("data-live-height-outgoing", "");
+  outgoing.setAttribute("aria-hidden", "true");
+  outgoing.inert = true;
+  outgoing.querySelector("[data-streaming-field]")?.removeAttribute("data-streaming-field");
+  return outgoing;
 }
 
 export class LiveTranscriptHeight {
@@ -72,6 +84,7 @@ export class LiveTranscriptHeight {
         previous &&
         (previous.target.row !== target.row || previous.target.content !== target.content);
       const resumeAt = previous?.animation?.currentTime;
+      const preview = previous?.outgoing ?? previous?.target.preview;
       if (replaced) this.remove(previous);
       const state = replaced || !previous ? this.create(target, size) : previous;
       const contentWidthChanged = previous && Math.abs(previous.width - size.width) > tolerance;
@@ -89,10 +102,10 @@ export class LiveTranscriptHeight {
       ) {
         this.finish(state);
       } else if (changed) {
-        this.start(state, current, size.height);
+        this.start(state, current, size.height, preview);
       } else if (replaced && resumeAt != null) {
         // A new viewport with the same geometry must not restart the easing.
-        this.start(state, previous.from, previous.to, resumeAt);
+        this.start(state, previous.from, previous.to, preview, resumeAt);
       } else if (!previous && target.enter && size.height - entryHeight > tolerance) {
         this.start(state, entryHeight, size.height);
       }
@@ -174,6 +187,7 @@ export class LiveTranscriptHeight {
       target,
       ...size,
       animation: null,
+      outgoing: null,
       from: 0,
       to: 0,
       overflow: "",
@@ -197,10 +211,27 @@ export class LiveTranscriptHeight {
     return state.from + (state.to - state.from) * progress;
   }
 
-  private start(state: HeightState, from: number, to: number, resumeAt?: CSSNumberish): void {
+  private start(
+    state: HeightState,
+    from: number,
+    to: number,
+    preview = state.outgoing ?? undefined,
+    resumeAt?: CSSNumberish,
+  ): void {
     this.finish(state);
     if (Math.abs(from - to) <= tolerance) return;
-    const { row } = state.target;
+    const { row, entryFloor } = state.target;
+    if (from > to && entryFloor && !state.target.preview && preview) {
+      // Preview text has already left the layout. Keep a visual copy under the
+      // header so the same height animation clips the text, not empty space.
+      const outgoing = preview.hasAttribute("data-live-height-outgoing")
+        ? preview
+        : clonePreview(preview);
+      outgoing.style.insetBlockStart = `${entryFloor.getBoundingClientRect().bottom - row.getBoundingClientRect().top}px`;
+      row.appendChild(outgoing);
+      outgoing.scrollTop = outgoing.scrollHeight;
+      state.outgoing = outgoing;
+    }
     state.overflow = row.style.getPropertyValue("overflow");
     state.overflowPriority = row.style.getPropertyPriority("overflow");
     row.style.setProperty("overflow", "clip");
@@ -222,6 +253,8 @@ export class LiveTranscriptHeight {
     if (!state.animation) return;
     state.animation.cancel();
     state.animation = null;
+    state.outgoing?.remove();
+    state.outgoing = null;
     if (state.overflow)
       state.target.row.style.setProperty("overflow", state.overflow, state.overflowPriority);
     else state.target.row.style.removeProperty("overflow");

@@ -142,6 +142,8 @@ export class ToolHandoff {
       top: "0",
       left: "0",
       width: `${snapshot.rect.width}px`,
+      height: `${snapshot.rect.height}px`,
+      overflow: "clip",
       margin: "0",
       pointerEvents: "none",
       zIndex: "1",
@@ -149,6 +151,10 @@ export class ToolHandoff {
     const position = row.style.position;
     row.style.position = "relative";
     row.appendChild(clone);
+    const preview = clone.querySelector<HTMLElement>(
+      "[data-live-height-preview], [data-live-height-outgoing]",
+    );
+    if (preview) preview.scrollTop = preview.scrollHeight;
     content.setAttribute("data-tool-handoff-incoming", "");
     const outgoing = clone.animate([{ opacity: 1 }, { opacity: 0 }], {
       duration,

@@ -135,7 +135,17 @@ function heightTargets(
     const header = content.firstElementChild;
     const entryFloor =
       header instanceof HTMLElement && header.hasAttribute("data-live-height-floor");
-    targets.push({ key, row, content, enter, ...(entryFloor && { entryFloor: header }) });
+    const preview = entryFloor
+      ? content.querySelector<HTMLElement>(":scope > [data-live-height-preview]")
+      : null;
+    targets.push({
+      key,
+      row,
+      content,
+      enter,
+      ...(entryFloor && { entryFloor: header }),
+      ...(preview && { preview }),
+    });
   };
   const mounted = root.querySelectorAll<HTMLElement>("[data-transcript-index]");
   const previousTail = previous?.window.rows.at(-1);

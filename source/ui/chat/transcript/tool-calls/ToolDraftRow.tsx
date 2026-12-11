@@ -60,6 +60,7 @@ export function ToolDraftPreview({
     <div
       ref={panel}
       class={`tool-row-draft-preview ${className}`}
+      data-live-height-preview=""
       data-preview-style={preview.style}
       data-continue-batch={continueBatch}
       aria-hidden={hidden || undefined}

@@ -161,8 +161,16 @@ checks can detect some outside changes but cannot serialize external writers. Pa
 not a security boundary against an adversary who controls a directory.
 
 Bash calls have a 120-second wall-clock timeout by default, including when scheduled as background
-tools. An explicit `timeout` in seconds overrides it. On timeout, stop the call, retain its output,
-and report the timeout without backgrounding or retrying the command.
+tools. An explicit `timeout` in seconds overrides it. On timeout, retain output and report the
+timeout without retrying or converting the call into background work.
+
+On Linux, each call has a supervisor that owns its process tree. Timeout requests cleanup and waits
+up to 10 seconds for the supervisor to confirm the tree is empty. If cleanup is still unconfirmed,
+return the timeout with a warning that the command may still be running; do not hold the chat tool
+call open waiting for process exit. The supervisor retains ownership and retries cleanup. Explicit
+Stop/cancellation also requests cleanup and joins output handling, but cancellation is not proof the
+process stopped. Chat shutdown is strict: it must confirm supervisor exit before reporting cleanup
+success, and can fail if that confirmation misses its deadline.
 
 On Windows, launch Git Bash with Urd's supplied environment and `bash -c`, never a login shell.
 Missing prerequisites must be clear; a persistent warm shell is deferred. Bound tool output and

@@ -6,6 +6,10 @@ Core is an ASP.NET-free .NET library. The [server](server.md) composes it with S
 
 `UrdStore` owns the shared SQLite database. `DatabaseSchema` defines the current schema; schema 36 is the durable-data baseline, including development builds. Fresh/version-0 databases create current tables and indexes transactionally and start setup incomplete. Schema 36 profiles upgrade with setup complete. Every later durable schema change must bump the version and register a migration from the previous supported version. `DatabaseMigrations` applies required steps and the version change together in one startup transaction before using data. Steps must not manage transactions, change the version themselves or modify sidecar files. Failed upgrades must leave prior data recoverable; unsupported or newer versions are refused, never reset or downgraded. Verify upgrades and failure recovery with owned test profiles, not live data.
 
+Schema 73 records an immutable profile key backend; existing bindings remain native. New Linux
+system-service bindings are opt-in and use a provisioned systemd credential. The SQL migration
+reads or writes no OS credentials or sidecar files.
+
 Schema 72 adds retained operation-addressed Interrupt decisions, immutable input-to-execution
 and resume-generation mappings, and queue-only interrupt checkpoints and release receipts.
 Admission and queue dispatch share these durable fences; both background dispatch and pre-claim

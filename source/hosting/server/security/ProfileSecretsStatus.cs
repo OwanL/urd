@@ -8,4 +8,4 @@ internal enum ProfileSecretsState {
   InvalidData
 }
 
-internal sealed record ProfileSecretsStatus(ProfileSecretsState State, string? Message = null);
+internal sealed record ProfileSecretsStatus(ProfileSecretsState State, string? Message = null, string? SetupCommand = null);

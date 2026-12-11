@@ -1,118 +1,122 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import { RequestError } from "../http/RequestError.ts";
-import type {
-  ProfileSecretsClient,
-  ProfileSecretsStatus as Status,
-} from "./ProfileSecretsClient.ts";
-
-type View = Status | { readonly state: "checking" | "retrying" | "remote" | "error" };
+import type { RefObject } from "preact";
+import { useState } from "preact/hooks";
+import type { ProfileSecretsView } from "./useProfileSecrets.ts";
 
 export function ProfileSecretsStatus({
-  client,
-  onAvailable,
+  view,
+  noticeRef,
+  setup = false,
+  showAvailable = false,
+  onRetry,
+  onCopied,
 }: {
-  client: ProfileSecretsClient;
-  onAvailable: () => void;
+  view: ProfileSecretsView;
+  noticeRef: RefObject<HTMLDivElement | null>;
+  setup?: boolean;
+  showAvailable?: boolean;
+  onRetry: () => void;
+  onCopied: () => void;
 }) {
-  const [view, setView] = useState<View>({ state: "checking" });
-  const [retry, setRetry] = useState(0);
-  const available = useRef(onAvailable);
-  available.current = onAvailable;
-  const previous = useRef<View["state"]>("checking");
-  const retryPending = useRef(false);
-
-  useEffect(() => {
-    let disposed = false;
-    let abort: AbortController | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const publish = (next: View) => {
-      if (disposed) return;
-      const was = previous.current;
-      previous.current = next.state;
-      setView(next);
-      if (next.state === "available" && was !== "available" && was !== "checking")
-        available.current();
-    };
-    const fail = (error: unknown) => {
-      publish({
-        state:
-          error instanceof RequestError && (error.status === 403 || error.status === 404)
-            ? "remote"
-            : "error",
-      });
-    };
-    const read = async () => {
-      if (disposed || document.visibilityState !== "visible" || retryPending.current) return;
-      abort = new AbortController();
-      const current = abort;
-      try {
-        const status = await client.get(current.signal);
-        if (current.signal.aborted || disposed) return;
-        publish(status);
-        if (status.state === "initializing") timer = setTimeout(() => void read(), 2000);
-      } catch (error) {
-        if (!current.signal.aborted && !disposed) fail(error);
-      } finally {
-        if (abort === current) abort = null;
-      }
-    };
-    const visibility = () => {
-      clearTimeout(timer);
-      abort?.abort();
-      abort = null;
-      if (document.visibilityState === "visible") void read();
-    };
-    document.addEventListener("visibilitychange", visibility);
-    if (retry > 0) {
-      retryPending.current = true;
-      publish({ state: "retrying" });
-      void client.retry().then(
-        (status) => {
-          retryPending.current = false;
-          if (disposed) return;
-          publish(status);
-          if (status.state === "initializing" && document.visibilityState === "visible")
-            timer = setTimeout(() => void read(), 2000);
-        },
-        (error: unknown) => {
-          retryPending.current = false;
-          if (!disposed) fail(error);
-        },
-      );
-    } else void read();
-    return () => {
-      disposed = true;
-      document.removeEventListener("visibilitychange", visibility);
-      clearTimeout(timer);
-      abort?.abort();
-    };
-  }, [client, retry]);
-
-  if (view.state === "available") return null;
-  const pending =
-    view.state === "checking" || view.state === "retrying" || view.state === "initializing";
-  return (
-    <div class="provider-settings-warning" role="status">
-      <p>
-        {view.state === "remote"
-          ? "Manage credential storage on the Urd host. Unlock the OS vault locally."
-          : pending
-            ? view.state === "retrying"
-              ? "Retrying credential storage…"
-              : "Checking credential storage…"
-            : view.state === "invalidData"
-              ? "Saved credential data could not be read. Check the profile and its original vault key before retrying."
-              : view.state === "keyUnavailable"
-                ? "The original profile key is unavailable. Unlock the original OS vault and retry."
-                : "Credential storage is unavailable. Unlock the OS vault and retry in Settings."}
+  if (view.state === "available")
+    return showAvailable && view.message ? (
+      <p class="provider-settings-secondary" role="status">
+        {view.message}
       </p>
-      {!pending && view.state !== "remote" && (
+    ) : null;
+  if (view.state === "unavailable" && "setupCommand" in view && view.setupCommand)
+    return (
+      <SetupNotice
+        key={view.setupCommand}
+        command={view.setupCommand}
+        noticeRef={noticeRef}
+        setup={setup}
+        onCopied={onCopied}
+      />
+    );
+  if (view.state === "checking" || view.state === "initializing" || view.state === "retrying")
+    return (
+      <p class="provider-settings-secondary" role="status">
+        {view.state === "retrying"
+          ? "Retrying credential storage…"
+          : "Checking credential storage…"}
+      </p>
+    );
+  return (
+    <div ref={noticeRef} class="provider-settings-warning">
+      <p role="status">{failureMessage(view)}</p>
+      {view.state !== "remote" && view.state !== "unsupported" && (
         <div>
-          <button type="button" onClick={() => setRetry((value) => value + 1)}>
+          <button type="button" onClick={onRetry}>
             Retry
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+function failureMessage(view: ProfileSecretsView): string {
+  if ("message" in view && view.message) return view.message;
+  switch (view.state) {
+    case "remote":
+      return "Manage credential storage on the Urd host.";
+    case "unsupported":
+      return "This host cannot report credential storage readiness. Update Urd on the host.";
+    case "invalidData":
+      return "Saved credential data could not be read. Check the profile and its original vault key before retrying.";
+    case "keyUnavailable":
+      return "The original profile key is unavailable. Unlock the original OS vault and retry.";
+    case "error":
+      return "Could not check credential storage.";
+    default:
+      return "Credential storage is unavailable. Unlock the OS vault and retry in Settings.";
+  }
+}
+
+function SetupNotice({
+  command,
+  noticeRef,
+  setup,
+  onCopied,
+}: {
+  command: string;
+  noticeRef: RefObject<HTMLDivElement | null>;
+  setup: boolean;
+  onCopied: () => void;
+}) {
+  const [feedback, setFeedback] = useState("Copy");
+  const copying = feedback === "Copying…";
+  const copy = async () => {
+    if (copying) return;
+    setFeedback("Copying…");
+    try {
+      await navigator.clipboard.writeText(command);
+    } catch {
+      setFeedback("Copy failed");
+      return;
+    }
+    setFeedback("Copied");
+    onCopied();
+  };
+  return (
+    <div
+      ref={noticeRef}
+      class={setup ? "provider-settings-credential-command" : "provider-settings-warning"}
+    >
+      <p class="provider-settings-secondary">Run on the Urd host. Restarts Urd.</p>
+      <div class="provider-settings-command-row">
+        <pre tabIndex={0} aria-label="Setup command">
+          <code>{command}</code>
+        </pre>
+        <button
+          type="button"
+          aria-disabled={copying}
+          aria-live="polite"
+          onClick={() => void copy()}
+        >
+          {feedback}
+        </button>
+      </div>
     </div>
   );
 }

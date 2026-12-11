@@ -9,11 +9,15 @@ export function ConnectionForm({
   state,
   connection,
   disabled,
+  submitDisabled = false,
+  withoutCredentials = false,
   onCreate,
 }: {
   state: ProviderSettingsState;
   connection?: ProviderConnection;
   disabled: boolean;
+  submitDisabled?: boolean;
+  withoutCredentials?: boolean;
   onCreate?: () => void;
 }) {
   const id = useId();
@@ -27,13 +31,14 @@ export function ConnectionForm({
     <form
       onSubmit={(event) => {
         event.preventDefault();
+        if (disabled || submitDisabled) return;
         if (connection) void actions.save(connection);
         else onCreate?.();
       }}
     >
       <fieldset disabled={disabled}>
         {(!connection || connection.route === "custom") && (
-          <CustomFields id={id} draft={draft} edit={edit} />
+          <CustomFields id={id} draft={draft} edit={edit} withoutCredentials={withoutCredentials} />
         )}
         {connection && connection.route !== "custom" && (
           <p class="provider-settings-secondary">
@@ -43,7 +48,11 @@ export function ConnectionForm({
         )}
       </fieldset>
       <div class="provider-settings-actions">
-        <button type="submit" class="provider-settings-primary" disabled={disabled}>
+        <button
+          type="submit"
+          class="provider-settings-primary"
+          disabled={disabled || submitDisabled}
+        >
           {connection ? "Save changes" : "Add provider"}
         </button>
       </div>
@@ -55,10 +64,12 @@ function CustomFields({
   id,
   draft,
   edit,
+  withoutCredentials,
 }: {
   id: string;
   draft: ConnectionBindingDraft;
   edit: (update: Partial<ConnectionBindingDraft>) => void;
+  withoutCredentials: boolean;
 }) {
   return (
     <>
@@ -96,29 +107,37 @@ function CustomFields({
               </label>
             ))}
           </fieldset>
-          <fieldset class="provider-settings-choices">
-            <legend>Authentication</legend>
-            {(
-              [
-                ["apiKey", "API key"],
-                ["none", "None"],
-              ] as const
-            ).map(([value, label]) => (
-              <label key={value}>
-                <input
-                  type="radio"
-                  name={`${id}-auth`}
-                  checked={draft.authentication === value}
-                  onChange={() => edit({ authentication: value })}
-                />
-                {label}
-              </label>
-            ))}
-          </fieldset>
+          {withoutCredentials ? (
+            <p class="provider-settings-secondary">Authentication: None</p>
+          ) : (
+            <fieldset class="provider-settings-choices">
+              <legend>Authentication</legend>
+              {(
+                [
+                  ["apiKey", "API key"],
+                  ["none", "None"],
+                ] as const
+              ).map(([value, label]) => (
+                <label key={value}>
+                  <input
+                    type="radio"
+                    name={`${id}-auth`}
+                    checked={draft.authentication === value}
+                    onChange={() => edit({ authentication: value })}
+                  />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          )}
         </div>
       </details>
       {draft.endpoint.trim().toLowerCase().startsWith("http:") && (
-        <p class="provider-settings-warning">HTTP does not protect keys or requests in transit.</p>
+        <p class="provider-settings-warning">
+          {withoutCredentials
+            ? "HTTP does not protect requests in transit."
+            : "HTTP does not protect keys or requests in transit."}
+        </p>
       )}
     </>
   );

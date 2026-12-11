@@ -1,6 +1,8 @@
 import "./provider-settings.css";
+import type { ComponentChildren, RefObject } from "preact";
 import { useCallback, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ProfileSecretsStatus } from "../../profile-secrets/ProfileSecretsStatus.tsx";
+import { useProfileSecrets } from "../../profile-secrets/useProfileSecrets.ts";
 import { Icon } from "../../controls/Icon.tsx";
 import type { ProviderConnection } from "../ProviderConnection.ts";
 import { providerLabel } from "../ProviderLabel.ts";
@@ -22,6 +24,7 @@ interface Presentation {
   creating: ReadonlySet<string> | null;
   returnId: string | null;
   setup?: boolean;
+  withoutCredentials?: boolean;
 }
 
 // Settings unmounts its content when closed. Keep navigation with its command owner.
@@ -32,11 +35,28 @@ export function ProviderSettings({
   search,
   initialScreen = "overview",
   onboarding = false,
+  renderLayout,
 }: ProviderSettingsProps) {
   const { actions } = state;
   const heading = useRef<HTMLHeadingElement>(null);
   const surface = useRef<HTMLElement>(null);
   const overviewControl = useRef<HTMLButtonElement>(null);
+  const secretNotice = useRef<HTMLDivElement>(null);
+  const skipCredentialSetup = useRef<HTMLButtonElement>(null);
+  const restoreNoticeFocus = () => {
+    const focused = document.activeElement;
+    if (secretNotice.current?.contains(focused) || skipCredentialSetup.current?.contains(focused))
+      (heading.current ?? surface.current)?.focus();
+  };
+  const secrets = useProfileSecrets(state.active ? state.profileSecrets : undefined, () => {
+    restoreNoticeFocus();
+    actions.refreshAfterSecrets();
+  });
+  const credentialsReady = secrets.view.state === "available";
+  const checkingCredentials =
+    secrets.view.state === "checking" ||
+    secrets.view.state === "initializing" ||
+    secrets.view.state === "retrying";
   const focusRequested = useRef(false);
   const [presentation, setPresentation] = useState<Presentation>(
     () =>
@@ -47,7 +67,8 @@ export function ProviderSettings({
         returnId: null,
       },
   );
-  const { screen, connectionId, creating, returnId } = presentation;
+  const { screen, connectionId, creating, returnId, withoutCredentials = false } = presentation;
+  const credentialSetup = screen === "chooser" && !withoutCredentials && !credentialsReady;
   const show = useCallback(
     (next: Presentation) => {
       focusRequested.current = true;
@@ -113,9 +134,15 @@ export function ProviderSettings({
     actions.select(null);
     show({ screen: "overview", connectionId: null, creating: null, returnId: connectionId });
   };
-  const chooser = () => {
+  const chooser = (withoutCredentials = false) => {
     actions.select(null);
-    show({ screen: "chooser", connectionId: null, creating: null, returnId: null });
+    show({
+      screen: "chooser",
+      connectionId: null,
+      creating: null,
+      returnId: null,
+      withoutCredentials,
+    });
   };
   const open = (item: ProviderConnection, setup = false) => {
     actions.select(item.id);
@@ -128,45 +155,86 @@ export function ProviderSettings({
     });
   };
   const backToChooser = screen === "custom" || (screen === "detail" && setup !== "complete");
+  const waitingForCustomCredentials =
+    state.add.authentication !== "none" && (withoutCredentials || !credentialsReady);
   const create = (signIn = false) => {
-    if (!canEdit) return;
+    if (!canEdit || (screen === "custom" && waitingForCustomCredentials)) return;
     show({ ...presentation, creating: new Set(state.connections.map(({ id }) => id)) });
     actions.select(null);
     void (signIn ? actions.createAndSignIn() : actions.create());
   };
   const choose = (choice: ProviderChoice) => {
+    const custom = choice === "custom" || choice === "ollama";
+    if (!canEdit || credentialSetup || (withoutCredentials && !custom)) return;
     actions.chooseProvider(choice);
-    if (choice === "custom" || choice === "ollama") {
+    if (custom) {
+      if (withoutCredentials) actions.editAdd({ authentication: "none" });
       actions.select(null);
-      show({ screen: "custom", connectionId: null, creating: null, returnId: null });
+      show({
+        screen: "custom",
+        connectionId: null,
+        creating: null,
+        returnId: null,
+        withoutCredentials,
+      });
     } else create(choice === "chatGpt" || choice === "gitHubCopilot");
   };
 
-  return (
+  const showSecrets =
+    (screen === "overview" && secrets.view.state !== "checking") ||
+    credentialSetup ||
+    (screen === "custom" && !withoutCredentials && state.add.authentication !== "none") ||
+    (screen === "detail" && connection && connection.authentication !== "none");
+  const storageNotice = showSecrets && (
+    <ProfileSecretsStatus
+      view={secrets.view}
+      noticeRef={secretNotice}
+      setup={credentialSetup}
+      showAvailable={screen === "overview"}
+      onRetry={() => {
+        restoreNoticeFocus();
+        secrets.retry();
+      }}
+      onCopied={secrets.watchRepair}
+    />
+  );
+  const panelTitle =
+    screen === "chooser"
+      ? credentialSetup
+        ? "Set up credential storage"
+        : "How do you want to connect?"
+      : screen === "custom"
+        ? state.add.choice === "ollama"
+          ? "Ollama"
+          : "Custom provider"
+        : connection
+          ? providerLabel(connection)
+          : "Provider unavailable";
+  const credentialAlternative =
+    screen === "chooser" && (withoutCredentials || (credentialSetup && !checkingCredentials));
+
+  const content = (
     <section
       ref={surface}
       tabIndex={-1}
-      class="provider-settings"
+      class={`provider-settings${credentialSetup ? " provider-settings-credential-setup" : ""}`}
+      data-screen={screen}
       aria-label="Providers"
       aria-busy={state.reading}
     >
-      {state.profileSecrets && (
-        <ProfileSecretsStatus
-          client={state.profileSecrets}
-          onAvailable={actions.refreshAfterSecrets.bind(actions)}
-        />
-      )}
-      {screen !== "overview" && (screen !== "chooser" || state.connections.length > 0) && (
-        <button
-          type="button"
-          class="provider-settings-back"
-          disabled={!canNavigate}
-          onClick={backToChooser ? chooser : overview}
-        >
-          <Icon name="chevron" />
-          {backToChooser ? "Back to add provider" : "Back to providers"}
-        </button>
-      )}
+      {screen === "overview" && storageNotice}
+      {screen !== "overview" &&
+        (!onboarding || screen !== "chooser" || state.connections.length > 0) && (
+          <button
+            type="button"
+            class="provider-settings-back"
+            disabled={!canNavigate}
+            onClick={() => (backToChooser ? chooser(withoutCredentials) : overview())}
+          >
+            <Icon name="chevron" />
+            {backToChooser ? "Back to add provider" : "Back to providers"}
+          </button>
+        )}
 
       {screen === "overview" ? (
         <ProviderSettingsOverview
@@ -179,41 +247,41 @@ export function ProviderSettings({
           canNavigate={canNavigate}
           returnId={returnId}
           overviewControl={overviewControl}
-          onAddProvider={chooser}
+          onAddProvider={() => chooser()}
           onOpenConnection={open}
         />
       ) : (
         <>
           <header class="provider-settings-panel-heading">
             <h3 ref={heading} tabIndex={-1}>
-              {screen === "chooser"
-                ? "How do you want to connect?"
-                : screen === "custom"
-                  ? state.add.choice === "ollama"
-                    ? "Ollama"
-                    : "Custom provider"
-                  : connection
-                    ? providerLabel(connection)
-                    : "Provider unavailable"}
+              {panelTitle}
             </h3>
             {connection && (
               <p class="provider-settings-secondary">{connectionStatus(state, connection)}</p>
             )}
           </header>
-          {screen === "chooser" && (
+          {storageNotice}
+          {screen === "chooser" && !credentialSetup && (
             <ProviderChooser
               state={state}
               unfinished={unfinished}
               unknown={unknown}
               canEdit={canEdit}
               canNavigate={canNavigate}
+              withoutCredentials={withoutCredentials}
               onChoose={choose}
               onOpenConnection={open}
               onRemoveConnection={(item) => actions.requestConfirmation("remove", item)}
             />
           )}
           {screen === "custom" && (
-            <ConnectionForm state={state} disabled={!canEdit} onCreate={create} />
+            <ConnectionForm
+              state={state}
+              disabled={!canEdit}
+              submitDisabled={waitingForCustomCredentials}
+              withoutCredentials={withoutCredentials}
+              onCreate={create}
+            />
           )}
           {screen === "detail" && connection && (
             <>
@@ -242,6 +310,7 @@ export function ProviderSettings({
                   state={state}
                   connection={connection}
                   disabled={!canEdit}
+                  credentialsReady={credentialsReady}
                   inSetup={onboarding || !!presentation.setup}
                 />
               )}
@@ -269,8 +338,35 @@ export function ProviderSettings({
         />
       )}
       <ProviderSettingsFeedback state={state} />
+      {credentialAlternative && (!onboarding || !credentialSetup) && (
+        <div class="provider-settings-credential-alternative">
+          <button
+            ref={credentialSetup ? skipCredentialSetup : null}
+            type="button"
+            onClick={() => chooser(credentialSetup)}
+            disabled={!canNavigate}
+          >
+            {credentialSetup
+              ? "Continue without secure storage"
+              : credentialsReady
+                ? "Show all provider options"
+                : "Set up credential storage"}
+          </button>
+        </div>
+      )}
     </section>
   );
+  const footerAction =
+    credentialSetup && !checkingCredentials
+      ? { ref: skipCredentialSetup, disabled: !canNavigate, onClick: () => chooser(true) }
+      : null;
+  return renderLayout ? renderLayout(content, footerAction) : content;
+}
+
+export interface ProviderCredentialAction {
+  ref: RefObject<HTMLButtonElement | null>;
+  disabled: boolean;
+  onClick(): void;
 }
 
 interface ProviderSettingsProps {
@@ -278,4 +374,8 @@ interface ProviderSettingsProps {
   search?: ProviderSearch;
   initialScreen?: "overview" | "chooser";
   onboarding?: boolean;
+  renderLayout?: (
+    content: ComponentChildren,
+    action: ProviderCredentialAction | null,
+  ) => ComponentChildren;
 }

@@ -1,8 +1,10 @@
 # Profile secret protection
 
-Urd uses Latchkey's native OS vault backend to hold a random encryption key for each profile:
-Windows Credential Manager, macOS Keychain, or Linux Secret Service. There is no file-backend
-or plaintext fallback. The profile key protects provider credentials in SQLite, Urd's browser
+By default, Urd uses Latchkey's native OS vault backend to hold a random encryption key for each
+profile: Windows Credential Manager, macOS Keychain, or Linux Secret Service. An administrator
+can explicitly configure [a systemd service credential](#headless-linux-system-service) for an
+unbound Linux profile. There is no plaintext fallback. The profile key protects provider
+credentials in SQLite, Urd's browser
 session-cookie sidecar, and new MCP credential payloads. Authenticated MCP and saved browser
 password filling retain their existing Windows-only scope.
 
@@ -17,9 +19,12 @@ the OS vault afterward is not a live revocation mechanism for that host.
 
 The host holds the existing exclusive profile lease. Vault work runs outside SQLite transactions
 and off the startup thread. Urd opens even if the vault is locked, missing or unavailable.
-Settings → Providers reports credential-storage availability and offers Retry. Existing saved
-credential presence remains distinct from availability: a vault error is not a request to sign
-in again. No-auth providers remain usable. Authenticated queued prompts remain undispatched
+Provider setup checks credential storage before it offers provider choices. If storage needs
+attention, the same setup step shows what to do first. **Continue without secure storage**
+offers only providers that do not need credentials; it does not enable plaintext storage.
+Settings → Providers also reports availability and offers Retry
+when appropriate. A vault error is not a request to sign in again: saved credential presence
+remains distinct from availability. Authenticated queued prompts remain undispatched
 while the shared protector is unavailable and can resume once initialization succeeds.
 
 The agent browser cannot launch until its saved session-cookie file has been read and, when
@@ -33,10 +38,50 @@ components leave credential-dependent features unavailable; installing the manag
 alone does not provide a Linux keyring. macOS and desktop keyring operations may prompt for
 access or unlocking.
 
+## Headless Linux system service
+
+On a supported systemd system service with an unbound profile, provider setup shows the setup
+command and a **Copy** button if Secret Service is unavailable. Paste the command into a terminal
+on the Urd host. It requires `sudo`, creates an encrypted credential for that service, and
+restarts that service. Only copy it from a Urd build you trust to supply a root command, using
+loopback or an SSH tunnel to a verified host. LAN HTTP clients are not offered a root command.
+`sudo` authorizes the pasted command; it does not authenticate the build that supplied it. The
+browser never runs the command, receives the key or asks for the administrator's password.
+After the restart, check that Settings → Providers says **Credential storage: systemd service
+credential.** A successful restart alone does not verify the profile's binding. With that binding,
+no interactive login or unlock is needed after restarts or reboots. Providers that require no
+credentials do not require this setup.
+
+This option uses systemd 250 or newer with a regular, non-root system service in `system.slice`
+and a read-only systemd runtime credential mount. Use one profile per service. It does not
+change the backend of any already-bound profile, even if its original key is unavailable.
+The setup is conservative about existing service configuration; conflicts or partial state
+can require administrator review. It does not modify existing drop-ins, replace saved key
+material, or provision a keyring. If you are trying a new build, confirm it before running the
+command. A restart during a trial rolls back to the prior build and checkpoint. In that case,
+select the new build again to verify setup. If the prior build has already bound the profile to
+Secret Service, selecting the newer build will not change the binding.
+
+The command uses systemd's **host key**, not a TPM. It protects credentials in a copied profile
+when the original host key is not also obtained. It does not protect against root, a compromised
+service identity (including commands or builds running under that identity), or theft of a disk
+or backup containing both the key material and the profile. A distinct service account is needed
+if multiple services must be isolated from each other.
+
+For restoration, preserve the original service's encrypted credential
+(`/etc/urd/profile-credentials/<unit>.cred`), its systemd configuration, and the matching host
+key (`/var/lib/systemd/credential.secret`) as well as the profile checkpoint. A profile backup
+or an encrypted credential file alone cannot recover the key on another host. Keep the host
+key separate from profile backups: it can unlock other systemd credentials on that host too.
+If a bound service credential is missing or has changed, restore the original credential and
+restart; Retry cannot recreate it. There is no backend switching, key export or key rotation
+in this setup flow.
+
 ## Key initialization and crash ordering
 
 Schema 71 adds the profile-key binding and a separate encrypted provider-credential column.
-The schema migration is SQL-only; it does not contact the vault or change sidecar files.
+Schema 73 adds the binding's immutable backend identity; every existing binding stays native.
+The schema migrations are SQL-only; they do not contact the vault or change sidecar files.
 
 For a profile with no binding, initialization first verifies that no shared-format ciphertext
 already exists. Unknown or unreadable storage blocks initialization. The host creates a fresh
@@ -44,7 +89,14 @@ random vault slot and a random 256-bit key, writes the slot once, and verifies t
 Only then does it durably commit the profile ID, slot ID and key fingerprint in SQLite, using
 FULL synchronization in WAL mode. No ciphertext is published before that commit.
 
-A crash before binding can leave an unused vault entry. A later attempt uses another fresh
+For an explicitly provisioned systemd service, Urd instead derives a distinct profile key from
+the 32-byte credential with HKDF-SHA-256 using a fresh salt and a versioned profile-specific
+context. It commits the chosen backend, derivation inputs and fingerprint before writing any
+protected data. The same credential must reproduce that fingerprint after restart. An enrolled
+profile never falls back to the native vault, and a configured service with a missing credential
+will not enroll a new profile in the native vault.
+
+A crash before native binding can leave an unused vault entry. A later attempt uses another fresh
 slot; it does not overwrite or delete the abandoned entry. There is no saved pending-setup
 state or special first-setup recovery screen. Once bound, a null, failed or mismatched vault
 read never causes key replacement. This matters on Linux: a locked Secret Service item can
@@ -87,7 +139,9 @@ A build rollback or backup restore must keep `urd.sqlite` and
 Capture and restore that pair only after the old host drains and while holding the exclusive
 profile lease. Restoring SQLite alone across the initial cutover can discard the key binding
 while leaving encrypted cookies behind; initialization must refuse that mismatch, not replace
-the key or reset browser sign-ins.
+the key or reset browser sign-ins. Older builds must not open a newer schema directly. Build
+rollback restores the pre-trial checkpoint; it does not remove administrator-provisioned
+systemd credentials or protect against restoring an older valid credential snapshot.
 
 Copying the database or profile alone does not transfer its vault key to another OS account or
 machine. Restoring protected credentials requires the original key as well as the profile.

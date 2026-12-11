@@ -105,6 +105,10 @@
   padding-top: 16px;
 }
 
+.setup-dialog:has(> .setup-content-provider > .provider-settings-credential-setup) {
+  min-height: 0;
+}
+
 .setup-dialog > .folder-picker-inline {
   flex: 1 1 auto;
   width: auto;
@@ -133,13 +137,17 @@
 
 .setup-navigation {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 8px;
 }
 
 .setup-actions button {
   min-width: 72px;
+  max-width: 100%;
   padding: 5px 12px;
   background: var(--surface-hover);
   border: 1px solid var(--border-subtle);

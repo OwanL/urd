@@ -106,6 +106,8 @@ async function openSetup(failure?: "save" | "check" | "initial", configured = fa
         directories: entries.filter(({ name }) => name.includes(filter)),
         truncated: false,
       };
+    } else if (path === "/api/profile-secrets") {
+      body = { state: "available", message: null };
     } else if (path.startsWith("/api/providers")) {
       body = [];
     } else {

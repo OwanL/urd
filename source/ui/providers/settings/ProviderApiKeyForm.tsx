@@ -31,9 +31,6 @@ export function ProviderApiKeyForm({
             onInput={(event) => state.actions.setApiKey(event.currentTarget.value)}
           />
         </label>
-        <p class="provider-settings-secondary">
-          Stored on this device without encryption. Saved keys are never displayed.
-        </p>
         <button type="submit" disabled={!state.apiKey}>
           Save key
         </button>

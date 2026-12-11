@@ -93,8 +93,9 @@ internal static class Program {
     var directoryLock = new FileStream(Path.Combine(options.DataRoot, "urd.lock"),
         FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     var errorLog = new ServerErrorLog(options.DataRoot);
+    var systemdCredential = keyVault is null && testProfileProtector is null ? SystemdProfileCredential.Detect() : null;
     var profileSecrets = testProfileProtector is not null ? new ProfileSecrets(testProfileProtector)
-        : new ProfileSecrets(keyVault ?? new NativeProfileKeyVault(), options.DataRoot);
+        : new ProfileSecrets(keyVault ?? new NativeProfileKeyVault(), options.DataRoot, systemd: systemdCredential);
     using var profileQueueCancellation = new CancellationTokenSource();
     Task profileQueueWake = Task.CompletedTask;
     UrdStore? store = null;
@@ -133,6 +134,7 @@ internal static class Program {
       AgentToolSettings? tools = OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || options.GitBashPath is not null
           ? new AgentToolSettings(options.GitBashPath,
               Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                  .Where(entry => !environmentNames.Equals((string)entry.Key, SystemdProfileCredential.EnrollmentVariable))
                   .ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!, environmentNames))
           : null;
       mcp = new McpConnections(store, () => new Uri(Volatile.Read(ref servedOrigin)
@@ -173,6 +175,7 @@ internal static class Program {
           mcpPause = mcp.PauseAgentToolsForLan();
           lanApp = CreateApplication(available, origin.Port, manager, providers, eventHub,
               preferences, store, () => Volatile.Read(ref servedOrigin), lanAccess, errorLog, buildManagement, lan: true);
+          lanApp.MapProfileSecrets(profileSecrets, readOnly: true);
           await lanApp.StartAsync(stopping);
           return new LanListener(lanApp, mcpPause);
         } catch {

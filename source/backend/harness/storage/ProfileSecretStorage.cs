@@ -7,7 +7,10 @@ using Urd.Core.Security;
 
 namespace Urd.Core.Storage;
 
-public sealed record ProfileKeyBinding(Guid ProfileId, string SlotId, byte[] Fingerprint) {
+public enum ProfileKeyBackend { Native, SystemdCredentialV1 }
+
+public sealed record ProfileKeyBinding(Guid ProfileId, string SlotId, byte[] Fingerprint,
+    ProfileKeyBackend Backend = ProfileKeyBackend.Native) {
   public override string ToString() => "[profile key binding]";
 }
 
@@ -41,11 +44,16 @@ public sealed class ProfileSecretStorage {
         binding.Fingerprint is not { Length: FingerprintSize })
       throw new ArgumentException("Invalid profile key binding.", nameof(binding));
 
+    string backend = binding.Backend switch {
+      ProfileKeyBackend.Native => "native",
+      ProfileKeyBackend.SystemdCredentialV1 => "systemd-credential-v1",
+      _ => throw new ArgumentException("Invalid profile key backend.", nameof(binding))
+    };
     byte[] fingerprint = (byte[])binding.Fingerprint.Clone();
     database.WriteDurably(transaction => {
       if (ReadKeyBinding(transaction) is { } existing) {
         if (existing.ProfileId == binding.ProfileId && string.Equals(existing.SlotId, binding.SlotId, StringComparison.Ordinal)
-            && CryptographicOperations.FixedTimeEquals(existing.Fingerprint, fingerprint))
+            && existing.Backend == binding.Backend && CryptographicOperations.FixedTimeEquals(existing.Fingerprint, fingerprint))
           return false;
         throw new ProfileSecretException(ProfileSecretFailure.InvalidData);
       }
@@ -53,9 +61,10 @@ public sealed class ProfileSecretStorage {
         throw new ProfileSecretException(ProfileSecretFailure.MissingKey);
 
       if (database.Execute(transaction, """
-          INSERT INTO profile_key_binding (singleton, profile_id, slot_id, fingerprint)
-          VALUES (1, $profile, $slot, $fingerprint);
-          """, ("$profile", binding.ProfileId), ("$slot", binding.SlotId), ("$fingerprint", fingerprint)) != 1)
+          INSERT INTO profile_key_binding (singleton, profile_id, slot_id, fingerprint, backend)
+          VALUES (1, $profile, $slot, $fingerprint, $backend);
+          """, ("$profile", binding.ProfileId), ("$slot", binding.SlotId), ("$fingerprint", fingerprint),
+          ("$backend", backend)) != 1)
         throw new ProfileSecretException(ProfileSecretFailure.InvalidData);
       return true;
     });
@@ -97,11 +106,16 @@ public sealed class ProfileSecretStorage {
   }
 
   private ProfileKeyBinding? ReadKeyBinding(SqliteTransaction transaction) => database.QuerySingleOrDefault(transaction,
-      "SELECT profile_id, slot_id, fingerprint FROM profile_key_binding WHERE singleton = 1;", row => {
+      "SELECT profile_id, slot_id, fingerprint, backend FROM profile_key_binding WHERE singleton = 1;", row => {
         if (!Guid.TryParseExact(row.GetString(0), "D", out Guid id) || id == Guid.Empty ||
             string.IsNullOrWhiteSpace(row.GetString(1)) || row.GetValue(2) is not byte[] { Length: FingerprintSize } fingerprint)
           throw new ProfileSecretException(ProfileSecretFailure.InvalidData);
-        return new ProfileKeyBinding(id, row.GetString(1), fingerprint);
+        ProfileKeyBackend backend = row.GetValue(3) switch {
+          "native" => ProfileKeyBackend.Native,
+          "systemd-credential-v1" => ProfileKeyBackend.SystemdCredentialV1,
+          _ => throw new ProfileSecretException(ProfileSecretFailure.InvalidData)
+        };
+        return new ProfileKeyBinding(id, row.GetString(1), fingerprint, backend);
       });
 
   private bool HasProtectedSecrets(SqliteTransaction transaction) {

@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 public static class DatabaseSchema {
-  public const int CurrentVersion = 72;
+  public const int CurrentVersion = 73;
   private const int SchemaVersion = CurrentVersion;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
@@ -112,6 +112,11 @@ public static class DatabaseSchema {
           fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 32),
           cookies_protected INTEGER NOT NULL DEFAULT 0 CHECK (cookies_protected IN (0, 1))
       ) STRICT;
+      """;
+
+  private const string ProfileKeyBackendColumn = """
+      ALTER TABLE profile_key_binding ADD COLUMN backend TEXT NOT NULL DEFAULT 'native'
+          CHECK (backend IN ('native', 'systemd-credential-v1'));
       """;
 
   private const string McpServersTable = """
@@ -425,7 +430,8 @@ public static class DatabaseSchema {
     [68] = [ClosedSessionDailyCountsTable],
     [69] = [ResumeReceiptInterruptColumn, PauseResumeOperationColumn, PauseResumeOperationIndex],
     [70] = ["ALTER TABLE provider_connections ADD COLUMN credentials_protected BLOB;", ProfileKeyBindingTable],
-    [71] = [SessionOperationStorage.Schema]
+    [71] = [SessionOperationStorage.Schema],
+    [72] = [ProfileKeyBackendColumn]
   };
 
   internal static void Initialize(SqliteConnection connection) {
@@ -896,6 +902,7 @@ public static class DatabaseSchema {
           CHECK (route <> 2 OR authentication IN (0, 1))
       ) STRICT;
       {{ProfileKeyBindingTable}}
+      {{ProfileKeyBackendColumn}}
       CREATE TABLE model_settings (
           connection_id TEXT NOT NULL REFERENCES provider_connections(connection_id) ON DELETE CASCADE,
           model_id TEXT NOT NULL,

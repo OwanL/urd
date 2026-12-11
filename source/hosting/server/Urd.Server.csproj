@@ -9,6 +9,7 @@
     <PackageReference Include="Latchkey" Version="0.1.0" />
     <InternalsVisibleTo Include="Urd.Backend.Tests" />
     <EmbeddedResource Include="urd.ico" LogicalName="Urd.Server.urd.ico" />
+    <EmbeddedResource Include="security/SystemdProfileSetup.sh" LogicalName="Urd.Server.SystemdProfileSetup.sh" />
     <Content Include="../../ui/dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

@@ -1,11 +1,13 @@
 import { render } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import "../../base.css";
+import { ProfileSecretsClient } from "../../profile-secrets/ProfileSecretsClient.ts";
 import type { ProviderConnection } from "../../providers/ProviderConnection.ts";
 import { ProviderSettings } from "../../providers/settings/ProviderSettings.tsx";
 import type { Confirmation } from "../../providers/settings/ProviderSettingsTypes.ts";
 import type { ProviderSettingsState } from "../../providers/settings/useProviderSettings.ts";
 
+const profileSecrets = new ProfileSecretsClient(new URL(location.href));
 const unfinished: ProviderConnection = {
   id: "unfinished-openai",
   name: "api.openai.com",
@@ -69,6 +71,7 @@ function Fixture() {
     confirmation,
     bucketSetup: null,
     active: true,
+    profileSecrets,
     actions,
   } as unknown as ProviderSettingsState;
 

@@ -27,9 +27,14 @@
   background: var(--surface-hover);
 }
 
-.provider-settings :where(button, input, a, summary, h3):focus-visible {
+.provider-settings :where(button, input, a, summary):focus-visible {
   outline: var(--focus-outline);
   outline-offset: 2px;
+}
+
+.provider-settings:focus,
+.provider-settings .provider-settings-panel-heading h3:focus {
+  outline: none;
 }
 
 .provider-settings :where(button, input):disabled {
@@ -244,6 +249,61 @@
 
 .provider-settings .provider-settings-primary {
   border-color: var(--text-secondary);
+}
+
+.provider-settings .provider-settings-credential-command {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.provider-settings .provider-settings-command-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.provider-settings .provider-settings-command-row pre {
+  flex: 1;
+  min-width: 0;
+  max-height: 120px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-5);
+  background: var(--surface-input);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.provider-settings .provider-settings-command-row pre:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.provider-settings .provider-settings-command-row button[aria-disabled="true"] {
+  cursor: default;
+}
+
+.provider-settings .provider-settings-credential-alternative {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.provider-settings .provider-settings-credential-alternative button {
+  padding-inline: 0;
+  border-color: transparent;
+  color: var(--text-secondary);
+  text-align: left;
+}
+
+.provider-settings .provider-settings-credential-alternative button:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: transparent;
+  text-decoration: underline;
 }
 
 .provider-settings .provider-settings-danger,

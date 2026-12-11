@@ -20,7 +20,7 @@ public sealed class ProfileSecretsLifecycleTests {
   private const string CookiePrefix = "urd-secret-v1:";
 
   [Fact]
-  public async Task RestartReadsTheDurableBindingAndDecryptsWithoutWritingAnotherKey() {
+  public async Task RestartKeepsAnExistingNativeBindingEvenWithSystemdEnrollmentRequested() {
     using var database = new TemporaryDatabase();
     var vault = new FakeVault();
     ProfileKeyBinding binding;
@@ -45,11 +45,14 @@ public sealed class ProfileSecretsLifecycleTests {
       ciphertext = first.Protect(plaintext, Purpose);
     }
 
-    var reopened = new ProfileSecrets(vault, Root(database));
+    var systemd = new SystemdProfileCredential(true, "test.service", () => throw new NotSupportedException());
+    var reopened = new ProfileSecrets(vault, Root(database), systemd: systemd);
     using UrdStore restarted = UrdStore.Open(database.Path, reopened);
     using var ownedRestart = reopened;
     reopened.Start(restarted.ProfileSecrets);
     await reopened.WhenAvailable.WaitAsync(TestTimeout);
+    Assert.Contains("original system credential store", reopened.Status.Message, StringComparison.Ordinal);
+    Assert.Equal(reopened.Status, reopened.Retry());
     Assert.Equal(plaintext, reopened.Unprotect(ciphertext, Purpose));
     Assert.Equal("vault-migration-test", restarted.Providers.Get(provider.Id).Credentials!.ApiKey);
     Assert.Equal(binding.SlotId, Assert.Single(vault.Writes));
@@ -269,6 +272,65 @@ public sealed class ProfileSecretsLifecycleTests {
     } finally {
       release.TrySetResult();
     }
+  }
+
+  [Fact]
+  public async Task ExplicitSystemdEnrollmentRetriesAndRestartsWithoutEverUsingNativeVault() {
+    using var database = new TemporaryDatabase();
+    var vault = new FakeVault();
+    byte[]? master = null;
+    var requested = new SystemdProfileCredential(true, "test.service", () => master?.ToArray());
+    byte[] ciphertext;
+    using (var secrets = new ProfileSecrets(vault, Root(database), systemd: requested)) {
+      using UrdStore store = UrdStore.Open(database.Path, secrets);
+      secrets.Start(store.ProfileSecrets);
+      await WaitForStatusAsync(secrets, ProfileSecretsState.Unavailable);
+      Assert.Null(secrets.Status.SetupCommand);
+      Assert.Null(store.ProfileSecrets.ReadKeyBinding());
+      master = RandomNumberGenerator.GetBytes(32);
+      secrets.Retry();
+      await secrets.WhenAvailable.WaitAsync(TestTimeout);
+      Assert.Equal(ProfileKeyBackend.SystemdCredentialV1, store.ProfileSecrets.ReadKeyBinding()!.Backend);
+      Assert.Contains("systemd service credential", secrets.Status.Message, StringComparison.Ordinal);
+      ciphertext = secrets.Protect([42], Purpose);
+    }
+
+    byte[] original = master;
+    var received = new SystemdProfileCredential(false, "test.service", () => master?.ToArray());
+    using var restarted = new ProfileSecrets(vault, Root(database), systemd: received);
+    using UrdStore reopened = UrdStore.Open(database.Path, restarted);
+    master = RandomNumberGenerator.GetBytes(32);
+    restarted.Start(reopened.ProfileSecrets);
+    await WaitForStatusAsync(restarted, ProfileSecretsState.InvalidData);
+    Assert.Null(restarted.Status.SetupCommand);
+    master = original;
+    restarted.Retry();
+    await restarted.WhenAvailable.WaitAsync(TestTimeout);
+    master = null;
+    Assert.Equal(restarted.Status, restarted.Retry());
+    Assert.Equal(new byte[] { 42 }, restarted.Unprotect(ciphertext, Purpose));
+    Assert.Empty(vault.Writes);
+    Assert.Empty(vault.Reads);
+  }
+
+  [Fact]
+  public async Task SetupCommandIsOfferedOnlyWhenNativeEnrollmentFailsNotWhenTheOriginalKeyIsMissing() {
+    using var database = new TemporaryDatabase();
+    var vault = new FakeVault { FailSet = true };
+    var systemd = new SystemdProfileCredential(false, "test.service", () => throw new NotSupportedException());
+    using var secrets = new ProfileSecrets(vault, Root(database), systemd: systemd);
+    using UrdStore store = UrdStore.Open(database.Path, secrets);
+    secrets.Start(store.ProfileSecrets);
+    await WaitForStatusAsync(secrets, ProfileSecretsState.Unavailable);
+    string command = Assert.IsType<string>(secrets.Status.SetupCommand);
+    Assert.StartsWith("sudo /usr/bin/env -i /bin/bash --noprofile --norc -s -- test.service ", command, StringComparison.Ordinal);
+    Assert.Null(store.ProfileSecrets.ReadKeyBinding());
+
+    store.ProfileSecrets.BindKey(new ProfileKeyBinding(Guid.NewGuid(), "original-native-slot", new byte[32]));
+    secrets.Retry();
+    await WaitForStatusAsync(secrets, ProfileSecretsState.KeyUnavailable);
+    Assert.Null(secrets.Status.SetupCommand);
+    Assert.Equal("original-native-slot", Assert.Single(vault.Reads));
   }
 
   private static ProviderConnection AddProvider(UrdStore store) => store.Providers.Add(new(Guid.NewGuid(), "Synthetic",

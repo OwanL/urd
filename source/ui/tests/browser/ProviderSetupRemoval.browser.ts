@@ -19,6 +19,9 @@ before(async () => {
   await server.listen();
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage({ viewport: { width: 720, height: 700 } });
+  await page.route("**/api/profile-secrets", (route) =>
+    route.fulfill({ json: { state: "available", message: null } }),
+  );
 });
 
 after(async () => {
@@ -30,7 +33,7 @@ void test("removes an unfinished provider setup after confirmation", async () =>
   await page.goto(`${server.resolvedUrls!.local[0]}provider-setup-removal-test`);
 
   const remove = page.getByRole("button", { name: "Remove saved setup for OpenAI" });
-  assert.equal(await remove.isVisible(), true);
+  await remove.waitFor();
   await remove.click();
 
   const confirmation = page.getByRole("group", { name: "Confirm connection change" });

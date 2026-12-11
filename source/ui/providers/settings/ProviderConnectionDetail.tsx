@@ -16,11 +16,13 @@ export function ProviderConnectionDetail({
   state,
   connection,
   disabled,
+  credentialsReady,
   inSetup,
 }: {
   state: ProviderSettingsState;
   connection: ProviderConnection;
   disabled: boolean;
+  credentialsReady: boolean;
   inSetup: boolean;
 }) {
   const { actions } = state;
@@ -55,26 +57,30 @@ export function ProviderConnectionDetail({
       {state.errors[`credentials:${connection.id}`] && (
         <p class="provider-settings-error">{state.errors[`credentials:${connection.id}`]}</p>
       )}
-      {unavailable && <p class="provider-settings-error">{credentialsUnavailableMessage}</p>}
+      {credentialsReady && unavailable && (
+        <p class="provider-settings-error">{credentialsUnavailableMessage}</p>
+      )}
       {!unavailable &&
         connection.authentication === "apiKey" &&
         credential &&
         (hasCredentials ? (
           <div class="provider-settings-auth">
             {disconnect}
-            <details class="provider-settings-details">
-              <summary>Change API key</summary>
-              <ProviderApiKeyForm state={state} connection={connection} disabled={disabled} />
-            </details>
+            {credentialsReady && (
+              <details class="provider-settings-details">
+                <summary>Change API key</summary>
+                <ProviderApiKeyForm state={state} connection={connection} disabled={disabled} />
+              </details>
+            )}
           </div>
-        ) : (
+        ) : credentialsReady ? (
           <ProviderApiKeyForm
             state={state}
             connection={connection}
             disabled={disabled}
             inSetup={inSetup}
           />
-        ))}
+        ) : null)}
       {!unavailable && oauth && credential && (
         <div class="provider-settings-auth">
           {signInError && <p class="provider-settings-error">{signInError}</p>}
@@ -105,7 +111,7 @@ export function ProviderConnectionDetail({
           )}
           {pendingSignIn ? (
             <>
-              {copilot && signIn.status === "pending" && signIn.userCode && (
+              {credentialsReady && copilot && signIn.status === "pending" && signIn.userCode && (
                 <label class="provider-settings-field provider-settings-device-code">
                   Code to enter on GitHub
                   <input
@@ -118,7 +124,8 @@ export function ProviderConnectionDetail({
                 </label>
               )}
               <div class="provider-settings-actions">
-                {(copilot || state.blockedSignIns[connection.id]) &&
+                {credentialsReady &&
+                  (copilot || state.blockedSignIns[connection.id]) &&
                   signIn.status === "pending" &&
                   url && (
                     <a
@@ -142,6 +149,7 @@ export function ProviderConnectionDetail({
               </div>
             </>
           ) : (
+            credentialsReady &&
             !connected && (
               <button
                 type="button"

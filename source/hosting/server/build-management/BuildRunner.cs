@@ -108,6 +108,7 @@ internal sealed class BuildRunner(string buildsRoot, string sourceRoot) : IAsync
     start.Environment["URD_BUILD_OUTPUT_ROOT"] = buildsRoot;
     foreach (string key in start.Environment.Keys.Where(key => key.StartsWith("URD_HOST_", StringComparison.Ordinal)).ToArray())
       start.Environment.Remove(key);
+    start.Environment.Remove(SystemdProfileCredential.EnrollmentVariable);
     return start;
   }
 

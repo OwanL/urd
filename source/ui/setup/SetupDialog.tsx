@@ -14,7 +14,10 @@ import { PreferencesClient } from "../preferences/PreferencesClient.ts";
 import { PreferencesContext, usePreferences } from "../preferences/usePreferences.ts";
 import type { ProviderClient } from "../providers/ProviderClient.ts";
 import { useModelOptions } from "../providers/models/useModelOptions.ts";
-import { ProviderSettings } from "../providers/settings/ProviderSettings.tsx";
+import {
+  ProviderSettings,
+  type ProviderCredentialAction,
+} from "../providers/settings/ProviderSettings.tsx";
 import {
   credentialState,
   providerReady,
@@ -117,8 +120,9 @@ function SetupModal({ title, children }: { title: string; children: ComponentChi
     return () => window.removeEventListener("keydown", keepOpen);
   }, []);
   useLayoutEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
-    if (shownTitle.current === title) return;
+    const opening = !dialog.current?.open;
+    if (opening) dialog.current?.showModal();
+    if (shownTitle.current === title && !(opening && title === titles.provider)) return;
     shownTitle.current = title;
     const providerHeading =
       title === titles.provider
@@ -306,16 +310,13 @@ function Setup({
     models: buckets.every((bucket) => preferences.preferences?.modelChoices[bucket].length),
     sources: true,
   }[step];
-  return (
+  const layout = (
+    providerContent: ComponentChildren,
+    credentialAction: ProviderCredentialAction | null,
+  ) => (
     <SetupModal title={titles[step]}>
       <div class={`setup-content${step === "provider" ? " setup-content-provider" : ""}`}>
-        {step === "provider" && (
-          <ProviderSettings
-            state={providers}
-            initialScreen={validated.providerConfigured ? "overview" : "chooser"}
-            onboarding
-          />
-        )}
+        {providerContent}
         {awaitingModels && (models.loading || models.refreshing) && (
           <p role="status" class="provider-settings-secondary">
             {models.refreshing ? "Refreshing models…" : "Loading models…"}
@@ -378,20 +379,39 @@ function Setup({
           <button
             class="setup-primary"
             type="button"
+            ref={credentialAction?.ref ?? null}
             disabled={
-              !canContinue ||
-              busy ||
-              pickerBusy ||
-              suggestionsBusy ||
-              preferences.pending ||
-              providers.pending !== null
+              credentialAction
+                ? credentialAction.disabled
+                : !canContinue ||
+                  busy ||
+                  pickerBusy ||
+                  suggestionsBusy ||
+                  preferences.pending ||
+                  providers.pending !== null
             }
-            onClick={() => void next()}
+            onClick={credentialAction ? credentialAction.onClick : () => void next()}
           >
-            {busy ? "Checking…" : step === "sources" ? "Finish" : "Next"}
+            {credentialAction
+              ? "Continue without secure storage"
+              : busy
+                ? "Checking…"
+                : step === "sources"
+                  ? "Finish"
+                  : "Next"}
           </button>
         </div>
       </footer>
     </SetupModal>
+  );
+  return step === "provider" ? (
+    <ProviderSettings
+      state={providers}
+      initialScreen={validated.providerConfigured ? "overview" : "chooser"}
+      onboarding
+      renderLayout={layout}
+    />
+  ) : (
+    layout(null, null)
   );
 }

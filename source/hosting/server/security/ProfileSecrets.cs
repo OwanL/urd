@@ -11,18 +11,27 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
   private const int KeySize = 32;
   private static readonly ProfileSecretsStatus Initializing = new(ProfileSecretsState.Initializing);
   private static readonly ProfileSecretsStatus Available = new(ProfileSecretsState.Available);
+  private static readonly ProfileSecretsStatus SystemdAvailable = new(ProfileSecretsState.Available,
+      "Credential storage: systemd service credential.");
+  private static readonly ProfileSecretsStatus NativeWithSystemdConfigured = new(ProfileSecretsState.Available,
+      "This profile still uses its original system credential store, not the systemd service credential.");
   private static readonly ProfileSecretsStatus Unavailable = new(ProfileSecretsState.Unavailable,
       "The system credential store is unavailable. Unlock it if needed, then retry.");
   private static readonly ProfileSecretsStatus KeyUnavailable = new(ProfileSecretsState.KeyUnavailable,
       "Urd could not read this profile's key. Unlock the system credential store or restore the original key, then retry.");
   private static readonly ProfileSecretsStatus InvalidData = new(ProfileSecretsState.InvalidData,
       "The protected data or key does not match this profile. Urd did not replace it.");
+  private static readonly ProfileSecretsStatus SystemdUnavailable = new(ProfileSecretsState.Unavailable,
+      "Urd could not read the service credential. Ask the administrator to check the systemd setup, then retry.");
+  private static readonly ProfileSecretsStatus SystemdKeyUnavailable = new(ProfileSecretsState.KeyUnavailable,
+      "The original profile key is unavailable. Restore the original systemd credential, then retry.");
   private static readonly ProfileSecretsStatus StillWaiting = new(ProfileSecretsState.Unavailable,
       "The system credential store has not responded yet. Unlock it if prompted, then check again.");
   private readonly object stateGate = new();
   private readonly object storeGate = new();
   private readonly TaskCompletionSource available = new(TaskCreationOptions.RunContinuationsAsynchronously);
   private readonly IProfileKeyVault? vault;
+  private readonly SystemdProfileCredential? systemd;
   private readonly string? dataRoot;
   private readonly TimeSpan observationLimit;
   private IProfileSecretProtector? protector;
@@ -30,8 +39,10 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
   private ProfileSecretsStatus status = Initializing;
   private bool started, attemptPending, stopping;
 
-  internal ProfileSecrets(IProfileKeyVault vault, string dataRoot, TimeSpan? observationLimit = null) {
+  internal ProfileSecrets(IProfileKeyVault vault, string dataRoot, TimeSpan? observationLimit = null,
+      SystemdProfileCredential? systemd = null) {
     this.vault = vault;
+    this.systemd = systemd;
     this.dataRoot = dataRoot;
     this.observationLimit = observationLimit ?? TimeSpan.FromSeconds(5);
   }
@@ -67,7 +78,7 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
 
   internal ProfileSecretsStatus Retry() {
     lock (stateGate) {
-      if (started && !stopping && !attemptPending && status != Available)
+      if (started && !stopping && !attemptPending && status.State != ProfileSecretsState.Available)
         StartAttempt();
       return status;
     }
@@ -143,11 +154,18 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
 
   private Initialization Initialize() {
     ProfileSecretProtector? candidate = null;
+    bool bound = false, useSystemd = false;
     try {
       if (!AesGcm.IsSupported)
         return new(Unavailable);
       ProfileKeyBinding? binding = AccessStorage(secrets => secrets.ReadKeyBinding());
-      candidate = binding is null ? CreateKey() : LoadKey(binding);
+      bound = binding is not null;
+      ProfileKeyBackend backend = binding?.Backend ?? (systemd?.EnrollmentRequested == true
+          ? ProfileKeyBackend.SystemdCredentialV1 : ProfileKeyBackend.Native);
+      useSystemd = backend == ProfileKeyBackend.SystemdCredentialV1;
+      candidate = binding is null ? CreateKey(backend) : LoadKey(binding);
+      if (candidate is null)
+        return new(Unavailable with { SetupCommand = systemd?.SetupCommand });
       AccessStorage(secrets => {
         secrets.MigrateProviderCredentials(candidate);
         ThrowIfStopping();
@@ -157,14 +175,18 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
           secrets.MarkCookiesProtected();
         return true;
       });
-      Initialization outcome = new(Available, candidate);
+      ProfileSecretsStatus ready = useSystemd ? SystemdAvailable : Available;
+      if (!useSystemd && systemd?.EnrollmentRequested == true)
+        ready = NativeWithSystemdConfigured;
+      Initialization outcome = new(ready, candidate);
       candidate = null;
       return outcome;
     } catch (ProfileSecretException failure) {
       return new(failure.Failure switch {
+        ProfileSecretFailure.MissingKey when useSystemd => bound ? SystemdKeyUnavailable : SystemdUnavailable,
         ProfileSecretFailure.MissingKey => KeyUnavailable,
         ProfileSecretFailure.InvalidData => InvalidData,
-        _ => Unavailable
+        _ => useSystemd ? SystemdUnavailable : Unavailable
       });
     } catch (Exception) {
       // Do not emit vault or storage exception details (including inner exceptions).
@@ -174,47 +196,50 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
     }
   }
 
-  private ProfileSecretProtector CreateKey() {
+  private ProfileSecretProtector? CreateKey(ProfileKeyBackend backend) {
     if (AccessStorage(secrets => secrets.HasProtectedSecrets() || BrowserSessionSecrets.HasProtectedCookies(dataRoot!)))
       throw new ProfileSecretException(ProfileSecretFailure.MissingKey);
 
-    // Set is an upsert and a null native lookup can also mean locked. Never reclaim
-    // a slot, even after an uncertain or failed Set. A crash here leaves only an orphan.
+    ThrowIfStopping();
+    Guid profileId = Guid.NewGuid();
     string slotId = Guid.NewGuid().ToString("N");
-    byte[] key = RandomNumberGenerator.GetBytes(KeySize);
-    byte[]? readback = null;
+    byte[] key = backend == ProfileKeyBackend.SystemdCredentialV1
+        ? ReadServiceKey(profileId, slotId) : RandomNumberGenerator.GetBytes(KeySize);
     try {
-      ThrowIfStopping();
-      vault!.Set(slotId, key);
-      ThrowIfStopping();
-      readback = vault.GetBytes(slotId);
-      if (readback is null || !CryptographicOperations.FixedTimeEquals(key, readback))
-        throw new ProfileSecretException(ProfileSecretFailure.Unavailable);
-
-      Guid profileId = Guid.NewGuid();
-      var binding = new ProfileKeyBinding(profileId, slotId, SHA256.HashData(key));
+      if (backend == ProfileKeyBackend.Native && !TryStoreNativeKey(slotId, key))
+        return null;
+      var binding = new ProfileKeyBinding(profileId, slotId, SHA256.HashData(key), backend);
       AccessStorage(secrets => {
         secrets.BindKey(binding);
         return true;
       });
       return new ProfileSecretProtector(profileId, key);
     } finally {
+      CryptographicOperations.ZeroMemory(key);
+    }
+  }
+
+  private bool TryStoreNativeKey(string slotId, byte[] key) {
+    // Set is an upsert and a null native lookup can also mean locked. Never reclaim
+    // a slot, even after an uncertain or failed Set. A crash here leaves only an orphan.
+    byte[]? readback = null;
+    try {
+      vault!.Set(slotId, key);
+      ThrowIfStopping();
+      readback = vault.GetBytes(slotId);
+      return readback is not null && CryptographicOperations.FixedTimeEquals(key, readback);
+    } catch (Exception) {
+      return false;
+    } finally {
       if (readback is not null)
         CryptographicOperations.ZeroMemory(readback);
-      CryptographicOperations.ZeroMemory(key);
     }
   }
 
   private ProfileSecretProtector LoadKey(ProfileKeyBinding binding) {
     ThrowIfStopping();
-    byte[]? key;
-    try {
-      key = vault!.GetBytes(binding.SlotId);
-    } catch (Exception) {
-      throw new ProfileSecretException(ProfileSecretFailure.MissingKey);
-    }
-    if (key is null)
-      throw new ProfileSecretException(ProfileSecretFailure.MissingKey);
+    byte[] key = binding.Backend == ProfileKeyBackend.SystemdCredentialV1
+        ? ReadServiceKey(binding.ProfileId, binding.SlotId) : ReadNativeKey(binding.SlotId);
     try {
       if (key.Length != KeySize || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(key), binding.Fingerprint))
         throw new ProfileSecretException(ProfileSecretFailure.InvalidData);
@@ -223,6 +248,19 @@ internal sealed class ProfileSecrets : IProfileSecretProtector, IDisposable {
       CryptographicOperations.ZeroMemory(key);
     }
   }
+
+  private byte[] ReadNativeKey(string slotId) {
+    byte[]? key;
+    try {
+      key = vault!.GetBytes(slotId);
+    } catch (Exception) {
+      throw new ProfileSecretException(ProfileSecretFailure.MissingKey);
+    }
+    return key ?? throw new ProfileSecretException(ProfileSecretFailure.MissingKey);
+  }
+
+  private byte[] ReadServiceKey(Guid profileId, string slotId) => systemd?.DeriveKey(profileId, slotId)
+      ?? throw new ProfileSecretException(ProfileSecretFailure.MissingKey);
 
   private T AccessStorage<T>(Func<ProfileSecretStorage, T> operation) {
     lock (storeGate) {

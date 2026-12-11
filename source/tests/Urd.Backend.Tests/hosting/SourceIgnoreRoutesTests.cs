@@ -68,9 +68,8 @@ public sealed class SourceIgnoreRoutesTests {
     JsonElement rules = saved.GetProperty("sourceIgnores");
     Assert.Equal(child, Assert.Single(rules.GetProperty("instructionIncludes").EnumerateArray()).GetString());
     Assert.Equal(child, Assert.Single(rules.GetProperty("skillIncludes").EnumerateArray()).GetString());
-    using HttpResponseMessage invalid = await RequestAsync(server.Client, HttpMethod.Post, "/api/preferences/source-ignores",
+    await AssertStatusAsync(server.Client, HttpMethod.Post, "/api/preferences/source-ignores", HttpStatusCode.BadRequest,
         JsonBody("""{"category":"skills","paths":[],"includes":["relative"],"filenames":[]}"""));
-    Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
   }
 
   [Fact]
@@ -89,18 +88,15 @@ public sealed class SourceIgnoreRoutesTests {
       new { category = "instructions", paths = Array.Empty<string>(), filenames = new[] { "notes/AGENTS.md" } },
       new { category = "instructions", paths = (string[]?)null, filenames = Array.Empty<string>() }
     }) {
-      using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Post,
-          "/api/preferences/source-ignores", JsonBody(JsonSerializer.Serialize(invalid)));
-      Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+      await AssertStatusAsync(server.Client, HttpMethod.Post, "/api/preferences/source-ignores", HttpStatusCode.BadRequest,
+          JsonBody(JsonSerializer.Serialize(invalid)));
       await AssertSavedAsync(server.Client, file);
     }
 
-    using HttpResponseMessage preview = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/source-preview", JsonBody("""{"category":"tools","rules":{"paths":[],"filenames":[]}}"""));
-    Assert.Equal(HttpStatusCode.BadRequest, preview.StatusCode);
-    using HttpResponseMessage missing = await RequestAsync(server.Client, HttpMethod.Post,
-        "/api/preferences/source-preview", JsonBody("""{"category":"instructions","rules":{"paths":[]}}"""));
-    Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+    await AssertStatusAsync(server.Client, HttpMethod.Post, "/api/preferences/source-preview", HttpStatusCode.BadRequest,
+        JsonBody("""{"category":"tools","rules":{"paths":[],"filenames":[]}}"""));
+    await AssertStatusAsync(server.Client, HttpMethod.Post, "/api/preferences/source-preview", HttpStatusCode.BadRequest,
+        JsonBody("""{"category":"instructions","rules":{"paths":[]}}"""));
   }
 
   [Fact]
@@ -117,9 +113,8 @@ public sealed class SourceIgnoreRoutesTests {
     await PostAsync(server.Client, "/api/preferences/source-ignores", new {
       category = "skills", paths = new[] { skill }, filenames = Array.Empty<string>()
     });
-    using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, "/api/preferences");
-    using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-    JsonElement rules = document.RootElement.GetProperty("sourceIgnores");
+    JsonElement preferences = await GetJsonAsync(server.Client, "/api/preferences");
+    JsonElement rules = preferences.GetProperty("sourceIgnores");
     Assert.Equal(instruction, Assert.Single(rules.GetProperty("instructions").EnumerateArray()).GetString());
     Assert.Equal(skill, Assert.Single(rules.GetProperty("skills").EnumerateArray()).GetString());
     Assert.Equal("CLAUDE.md", Assert.Single(rules.GetProperty("filenames").EnumerateArray()).GetString());
@@ -139,7 +134,7 @@ public sealed class SourceIgnoreRoutesTests {
     await server.WaitForReadyAsync();
     await PostAsync(server.Client, "/api/preferences/source-selection", new { path = packaged, kind = "skills", included = false });
     JsonElement saved = await PostAsync(server.Client, "/api/preferences/source-selection", new { path = folder, kind = "directory", included = false });
-    JsonElement empty = await ReadAsync(server.Client, "/api/preferences/sources");
+    JsonElement empty = await GetJsonAsync(server.Client, "/api/preferences/sources");
     Assert.Equal(root, empty.GetProperty("workingDirectory").GetString());
     Assert.True(JsonElement.DeepEquals(saved.GetProperty("sourceIgnores"), empty.GetProperty("rules")));
     Assert.Equal(folder, Assert.Single(empty.GetProperty("rules").GetProperty("instructions").EnumerateArray()).GetString());
@@ -152,10 +147,10 @@ public sealed class SourceIgnoreRoutesTests {
     await File.WriteAllTextAsync(guidance, "Project instructions.");
     await File.WriteAllTextAsync(skill, "---\nname: future\ndescription: A future skill.\n---\n");
     using var deadline = new CancellationTokenSource(TestAsync.TestTimeout);
-    JsonElement discovered = await ReadAsync(server.Client, "/api/preferences/sources");
+    JsonElement discovered = await GetJsonAsync(server.Client, "/api/preferences/sources");
     while (!PreviewContains(discovered, "instructions", guidance) || !PreviewContains(discovered, "skills", skill)) {
       await Task.Delay(20, deadline.Token);
-      discovered = await ReadAsync(server.Client, "/api/preferences/sources");
+      discovered = await GetJsonAsync(server.Client, "/api/preferences/sources");
     }
     foreach (string kind in new[] { "instructions", "skills" }) {
       JsonElement category = discovered.GetProperty(kind);
@@ -167,11 +162,11 @@ public sealed class SourceIgnoreRoutesTests {
 
     await PostAsync(server.Client, "/api/preferences/source-filename", new { filename = "agents.md", ignored = true });
     await PostAsync(server.Client, "/api/preferences/source-selection", new { path = folder, kind = "directory", included = true });
-    JsonElement included = await ReadAsync(server.Client, "/api/preferences/sources");
+    JsonElement included = await GetJsonAsync(server.Client, "/api/preferences/sources");
     Assert.Equal(0, included.GetProperty("instructions").GetProperty("eligibleCount").GetInt32());
     Assert.Equal(1, included.GetProperty("skills").GetProperty("eligibleCount").GetInt32());
     await PostAsync(server.Client, "/api/preferences/source-filename", new { filename = "AGENTS.md", ignored = false });
-    JsonElement enabled = await ReadAsync(server.Client, "/api/preferences/sources");
+    JsonElement enabled = await GetJsonAsync(server.Client, "/api/preferences/sources");
     Assert.Equal(1, enabled.GetProperty("instructions").GetProperty("eligibleCount").GetInt32());
     Assert.True(enabled.GetProperty("instructions").GetProperty("estimatedTokens").GetInt32() > 0);
 
@@ -201,37 +196,22 @@ public sealed class SourceIgnoreRoutesTests {
       ("source-path-rule/remove", """{"path":PATH,"kind":"instructions","rule":"Exclude"}"""),
       ("source-path-rule/remove", """{"path":"relative","kind":"instructions","rule":"exclude"}""")
     }) {
-      using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Post,
-          $"/api/preferences/{route}", JsonBody(body.Replace("PATH", JsonSerializer.Serialize(path), StringComparison.Ordinal)));
-      Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+      string payload = body.Replace("PATH", JsonSerializer.Serialize(path), StringComparison.Ordinal);
+      await AssertStatusAsync(server.Client, HttpMethod.Post, $"/api/preferences/{route}", HttpStatusCode.BadRequest, JsonBody(payload));
     }
-    Assert.True(JsonElement.DeepEquals(saved, await ReadAsync(server.Client, "/api/preferences")));
+    Assert.True(JsonElement.DeepEquals(saved, await GetJsonAsync(server.Client, "/api/preferences")));
   }
 
   private static bool PreviewContains(JsonElement preview, string kind, string path) =>
       preview.GetProperty(kind).GetProperty("paths").EnumerateArray().Any(entry => entry.GetString() == path);
 
-  private static async Task<JsonElement> ReadAsync(HttpClient client, string path) {
-    using HttpResponseMessage response = await RequestAsync(client, HttpMethod.Get, path);
-    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-    return document.RootElement.Clone();
-  }
-
   private static async Task AssertSavedAsync(HttpClient client, string file) {
-    using HttpResponseMessage response = await RequestAsync(client, HttpMethod.Get, "/api/preferences");
-    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-    JsonElement rules = document.RootElement.GetProperty("sourceIgnores");
+    JsonElement preferences = await GetJsonAsync(client, "/api/preferences");
+    JsonElement rules = preferences.GetProperty("sourceIgnores");
     Assert.Equal(file, Assert.Single(rules.GetProperty("instructions").EnumerateArray()).GetString());
     Assert.Empty(rules.GetProperty("filenames").EnumerateArray());
   }
 
-  private static async Task<JsonElement> PostAsync(HttpClient client, string path, object body) {
-    using HttpResponseMessage response = await RequestAsync(client, HttpMethod.Post, path,
-        JsonBody(JsonSerializer.Serialize(body)));
-    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-    return document.RootElement.Clone();
-  }
+  private static Task<JsonElement> PostAsync(HttpClient client, string path, object body) =>
+      ReadJsonAsync<JsonElement>(client, HttpMethod.Post, path, JsonBody(JsonSerializer.Serialize(body)));
 }

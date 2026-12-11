@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
@@ -16,10 +15,6 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Hosting;
 
 public sealed class UsagePricingFlowTests {
-  private static readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web) {
-    Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-  };
-
   [Theory]
   [InlineData(200_000, 600_678)]
   [InlineData(200_001, 1_201_062)]
@@ -191,13 +186,10 @@ public sealed class UsagePricingFlowTests {
     return ReadAsync<UsageSummary>(server, $"/api/usage?from={from}&to={to}");
   }
 
-  private static async Task<T> ReadAsync<T>(RunningServer server, string path, object? body = null,
-      HttpStatusCode status = HttpStatusCode.OK) {
-    using HttpResponseMessage response = await RequestAsync(server.Client, body is null ? HttpMethod.Get : HttpMethod.Post,
-        path, body is null ? null : JsonContent.Create(body, options: json));
-    Assert.Equal(status, response.StatusCode);
-    return Assert.IsType<T>(await response.Content.ReadFromJsonAsync<T>(json));
-  }
+  private static Task<T> ReadAsync<T>(RunningServer server, string path, object? body = null,
+      HttpStatusCode status = HttpStatusCode.OK) => ReadJsonAsync<T>(server.Client,
+          body is null ? HttpMethod.Get : HttpMethod.Post, path,
+          body is null ? null : JsonContent.Create(body, options: JsonOptions), status);
 
   private sealed class ProviderWire(string responses, string? chat) : HttpMessageHandler {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {

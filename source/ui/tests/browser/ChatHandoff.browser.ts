@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { chromium } from "playwright";
 import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { installHeldTranscriptSnapshot } from "./HeldTranscriptSnapshot.ts";
+import { visibleTranscriptText } from "./TranscriptFrames.ts";
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 
 void test("a slow chat switch keeps the tab label and New chat stable", async (t) => {
@@ -192,6 +194,55 @@ void test("a ready root switch fades only the incoming transcript", async (t) =>
   assert.equal(await composer.inputValue(), "Already interactive");
 });
 
+void test("formatting an incoming chat does not move the displayed conversation", async (t) => {
+  const host = await startTranscriptHost(t);
+  const first = await host.create();
+  const second = await host.create();
+  await waitForRun(
+    host.client,
+    first,
+    await host.run(first, "First transcript", { text: "Keep this answer still" }),
+  );
+  const lines = Array.from({ length: 3000 }, (_, index) => `history-line-${index}`);
+  await waitForRun(
+    host.client,
+    second,
+    await host.run(second, "Second transcript", {
+      text: `\`\`\`text\n${lines.join("\n")}\n\`\`\``,
+    }),
+  );
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await host.browserPage(
+    await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" }),
+    first,
+    installHeldTranscriptSnapshot,
+  );
+  const answer = page.getByText("Keep this answer still", { exact: true });
+  await visibleTranscriptText(page, "Keep this answer still");
+  const conversation = page.getByRole("region", { name: "Conversation" });
+  const before = await conversation.boundingBox();
+  const textBefore = await answer.boundingBox();
+  assert.ok(before && textBefore);
+  await page.evaluate(() => window.transcriptSnapshotGate.arm("tail"));
+  await page.locator(`#tab-${second}`).click();
+  try {
+    await page.getByRole("status").filter({ hasText: "Showing the previous chat." }).waitFor();
+    await page.waitForFunction(() => window.transcriptSnapshotGate.received > 0);
+    const during = await conversation.boundingBox();
+    const textDuring = await answer.boundingBox();
+    assert.ok(during && textDuring);
+    assert.ok(Math.abs(during.y - before.y) <= 1, `viewport shifted by ${during.y - before.y}px`);
+    assert.ok(
+      Math.abs(textDuring.y - textBefore.y) <= 1,
+      `previous answer shifted by ${textDuring.y - textBefore.y}px`,
+    );
+  } finally {
+    await page.evaluate(() => window.transcriptSnapshotGate.release());
+  }
+  await visibleTranscriptText(page, lines.at(-1)!);
+});
+
 void test("superseding a held switch restores the New chat draft", async (t) => {
   const host = await startTranscriptHost(t);
   const first = await host.create();
@@ -246,6 +297,8 @@ void test("a failed switch keeps the draft stable and can be retried", async (t)
   const local = page.getByRole("region", { name: "New chat" });
   const draft = local.getByRole("textbox", { name: "Message" });
   await draft.fill("Keep through failure");
+  const before = await local.boundingBox();
+  assert.ok(before);
   let fail = true;
   await page.route("**/api/events/*/transcript", async (route) => {
     const watch = route.request().postDataJSON() as TranscriptWatch;
@@ -260,6 +313,9 @@ void test("a failed switch keeps the draft stable and can be retried", async (t)
     .getByRole("alert")
     .filter({ has: page.getByRole("button", { name: "Retry", exact: true }) });
   await error.waitFor();
+  const during = await local.boundingBox();
+  assert.ok(during);
+  assert.ok(Math.abs(during.y - before.y) <= 1, "a failed switch must not move New chat");
   assert.equal(await target.getAttribute("aria-busy"), "false");
   assert.match((await target.getAttribute("aria-label"))!, /Could not open/);
   assert.equal(await draft.inputValue(), "Keep through failure");

@@ -40,6 +40,7 @@ import {
   reasoningEffortOptions,
 } from "../providers/models/ReasoningEfforts.ts";
 import type { UserImage } from "../sessions/transcript/Messages.ts";
+import { TranscriptNotice } from "../sessions/transcript/TranscriptNotice.tsx";
 import { DraftImagePreviews } from "./user-images/DraftImagePreviews.tsx";
 import {
   imageLimitError,
@@ -792,25 +793,15 @@ export function Chat({
             renderPrepass={renderPrepass}
             bottomDock={questionTray}
             notice={
-              active && (
-                <>
-                  {live.error && (
-                    <div class="chat-status" role="alert">
-                      {live.error}{" "}
-                      {(!live.projection || live.projection.retryable) && (
-                        <button type="button" onClick={() => sync.retry(sessionId)}>
-                          Retry
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {live.projection && live.ready?.window && (
-                    <div class="chat-status" role="status">
-                      Showing last known transcript.
-                    </div>
-                  )}
-                </>
-              )
+              <TranscriptNotice
+                error={live.error}
+                status={
+                  live.projection && live.ready?.window ? "Showing last known transcript." : null
+                }
+                onRetry={
+                  live.projection?.retryable !== false ? () => sync.retry(sessionId) : undefined
+                }
+              />
             }
           >
             {renderPendingStatus()}

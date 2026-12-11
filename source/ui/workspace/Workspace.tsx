@@ -548,7 +548,6 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
           {error}
         </div>
       )}
-      <TranscriptHandoffStatus sync={sync} staging={stagingSession} visible={visibleSession} />
       {tabView?.error && (
         <div class="workspace-error" role="alert">
           {tabView.error}{" "}
@@ -589,6 +588,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
         }}
       >
         <div class="transcript-chat-stack" ref={transcriptStack}>
+          <TranscriptHandoffStatus sync={sync} staging={stagingSession} visible={visibleSession} />
           {showingNewChat && (
             <WorkspaceNewChat
               local={newChat}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { RequestError } from "../../http/RequestError.ts";
+import { TranscriptNotice } from "../../sessions/transcript/TranscriptNotice.tsx";
 import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
 import { TranscriptViewport } from "../transcript/TranscriptViewport.tsx";
 import { useTranscriptPane } from "../transcript/useTranscriptPane.ts";
@@ -156,17 +157,12 @@ export function SubagentView({
                 beforeNavigate={onTranscriptNavigate}
                 bottomDock={questionTray}
                 notice={
-                  active &&
-                  transcript.error && (
-                    <div class="chat-status" role="alert">
-                      {transcript.error}{" "}
-                      {(!transcript.projection || transcript.projection.retryable) && (
-                        <button type="button" onClick={() => sync.retry(id)}>
-                          Retry
-                        </button>
-                      )}
-                    </div>
-                  )
+                  <TranscriptNotice
+                    error={transcript.error}
+                    onRetry={
+                      transcript.projection?.retryable !== false ? () => sync.retry(id) : undefined
+                    }
+                  />
                 }
               />
             )}

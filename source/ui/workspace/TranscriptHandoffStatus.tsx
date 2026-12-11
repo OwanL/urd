@@ -1,4 +1,4 @@
-import { ErrorRow } from "../controls/ErrorRow.tsx";
+import { TranscriptNotice } from "../sessions/transcript/TranscriptNotice.tsx";
 import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import { useTranscript } from "../sessions/transcript/useTranscript.ts";
 
@@ -13,26 +13,12 @@ export function TranscriptHandoffStatus({
   visible: string | null;
 }) {
   const destination = useTranscript(sync, staging);
-  const error = destination?.error ?? null;
-  const retryable = !destination?.projection || destination.projection.retryable;
-  const lastKnown = Boolean(visible && destination?.projection);
+  if (!staging || !destination) return null;
   return (
-    <>
-      {error && staging && (
-        <ErrorRow class="workspace-error">
-          {error}{" "}
-          {retryable && (
-            <button type="button" onClick={() => sync.retry(staging)}>
-              Retry
-            </button>
-          )}
-        </ErrorRow>
-      )}
-      {lastKnown && (
-        <div class="connection-feedback" role="status">
-          Showing the previous chat.
-        </div>
-      )}
-    </>
+    <TranscriptNotice
+      error={destination.error}
+      status={visible && destination.projection ? "Showing the previous chat." : null}
+      onRetry={destination.projection?.retryable !== false ? () => sync.retry(staging) : undefined}
+    />
   );
 }

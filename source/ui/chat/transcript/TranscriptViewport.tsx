@@ -1315,8 +1315,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 
   return (
     <>
-      {active && props.notice}
       <div class="transcript-area transcript-viewport" ref={area}>
+        {active && props.notice}
         <div
           class={`transcript transcript-scrollport${shown?.state.entryCount === 0 && !props.renderPrepass ? " transcript-empty" : ""}`}
           ref={setScroll}

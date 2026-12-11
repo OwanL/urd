@@ -63,6 +63,8 @@ Start with the session model before deciding the request classes below. The owne
 
 This would change today's [session model](../architecture/sessions.md#ownership-and-retention), not just rename it. Today `ConversationRunner` shares stream and tool handling with primary and subagent execution but the parent owns its lifetime. Explore a narrower base for the common conversation loop and automatic safeguards. Check whether each kind can use that base without inheriting irrelevant operations or disabling them with flags. Sharing behaviour need not give prepasses independent registration, resume or background work. Determine what each kind owns before changing lifetime or persistence.
 
+**Pruning (proposal).** [StartingResourcePruner](../../source/backend/harness/context/pruning/StartingResourcePruner.cs) already runs one generic selection loop with `PruningCategory<T>` describing tools, skills or instructions. Explore a single `PruningSession<T>` directly under `SessionBase`, with named factories such as `PruningSession.ForTools(toolCandidates)`. Keep discovery and protected-item filtering in [StartingContextBuilder](../../source/backend/harness/context/runtime/StartingContextBuilder.cs); pass typed candidates rather than rediscovering them in a `GetPrunables()` override. Preserve parallel selection, instruction-only overflow retries and the different fallbacks: keep all tools, but only protected skills and instructions, on selection failure.
+
 ### First design questions, not confirmed bugs
 
 **1. What does the provider need to know about its caller?** There are two distinct concepts hiding behind session IDs:

@@ -6,8 +6,12 @@ Design discussion, 2026-12-12. Decisions below guide the work; proposals are not
 
 - Diagnose Urd, not the agent's judgement. The session is the evidence for agent behaviour and guidance reviews while it is available. Do not build a second transcript to keep that evidence after a session closes.
 - Record unexpected faults, broken contracts at Urd's boundaries, and the decisions and outcomes of recovery. A failed tool result alone is **not** a logging policy.
+- Keep recording simple. Write individual events with existing safe identifiers where available. No outage tracking, cross-agent grouping or new incident lifecycle. Filter and count when reading. Avoid logging routine polls in the first place.
+- Return expected rejections as structured results (e.g. `return InvalidArgument(Offset, BelowMinimum);`). Throw for unexpected faults or when an operation must abort, such as a corrupt provider stream. Do not use exceptions for ordinary input validation. Apply the convention at relevant boundaries rather than rewriting every tool up front.
 - Keep logs local, rolling and bounded. Keep routine successful operations and stream chunks out of the default log. Logging must not change the outcome of the operation. Bound what an investigating agent reads separately from what Urd retains.
 - Record sizes, safe categories and item metadata, never private response content, chat, tool arguments or results, credentials or raw exception messages. Malformed input is not an exception to this rule.
+- Unexpected internal faults include build identity, stage, exception type and a short Urd-only stack by default: up to five method names nearest the throw site from Urd assemblies, where available. No source paths, raw stacks, argument values or third-party frames. Do not capture stacks for expected rejections. Prefer useful original names for async methods; missing frames are acceptable.
+- Combine named, structured diagnostics with automatic recording through shared operation behaviour. An implementation describes a rejection or fault once. The shared path supplies identity and records it without a logging call in every tool or provider. This does not require every operation to inherit from a logging base class.
 - Make the flow readable in one place, give each decision a clear owner, and make common safeguards automatic for new operations. Refactoring for all three is in scope. Prefer names that explain the domain over generic layers that just forward calls.
 - Teach agents how to inspect logs in the existing `customize-urd` skill. Prefer a simple existing command if adequate; use a small tested script if the alternative is maintaining a program in prose. No decision yet on the reader implementation.
 
@@ -30,19 +34,11 @@ Review the structure with the owner as part of the [wider architecture audit](ar
 - `ProviderRequests` combines tracking in-flight work with streaming retry policy. Review that separation alongside session recovery; preserve the rule that a rejected response cannot dispatch tools.
 - `ServerErrorLog` rotates `errors.jsonl` at 1 MiB and retains one previous file. The launcher's `server.log` stderr path appends independently. A cap or privacy rule in one does not protect the other. The host already uses .NET logging as well as structured diagnostics.
 
-## Logging design discussion
+## Example: rejected tool arguments
 
-Agree the information needed and compare the code a developer would write before the wider scan. Choose the final class boundaries during that review, before implementation. The following are illustrative options, not current APIs.
+A file tool can return `InvalidArgument(Offset, BelowMinimum)`. The shared invocation path has the call identity and can record `diagnostics.ToolRejected(identity, rejection.Reason)` while the caller gets useful feedback. These are example call sites, not approved APIs.
 
-Consider a valid tool name with an invalid `background` argument. Today `ToolInvoker.StripBackgroundOption` rejects a non-boolean. The caller should still get useful validation feedback; the diagnostic should not contain the supplied value.
-
-| Option | Example at the recording boundary | Consequence |
-| --- | --- | --- |
-| General logging | `logger.LogWarning("Rejected {Tool}: {Reason}", tool, reason);` | Familiar and flexible. The next caller can pass a raw argument or exception. Templates can drift across sites. |
-| Named diagnostics | `diagnostics.Record(new ToolRejected(call, ToolRejection.InvalidBackground));` | `call` here is a safe identity, **not** an invocation object. Limit accepted events and fields. Centralise filtering, names and output. |
-| Named diagnostics plus development probes | Same permanent record, plus e.g. `probe.Write("Reached argument validation");` during an isolated repro. | Adds another output path if built in. Compare with temporary instrumentation under the existing `diagnose` skill before adding it. |
-
-The choices are about what callers can express, not whether the host uses .NET logging internally. Named methods or source-generated .NET log methods can also express a constrained vocabulary. Do not require each tool to record its own failure. Classify once at validation, record at the owning boundary, and reuse that classification for appropriate feedback. A malformed provider response may never reach that boundary; avoid recording the same rejection twice.
+Classify once at validation. If the provider already rejected the call, do not record the same rejection at every layer. Recovery decisions and outcomes are separate facts. Never serialise the full outcome, exception or invocation context as the diagnostic.
 
 ## Acceptance cases for the design
 
@@ -54,6 +50,6 @@ The choices are about what callers can express, not whether the host uses .NET l
 ## Still to decide
 
 - Scope and order of the first end-to-end change; which refactors pay for themselves.
-- Diagnostic fields, correlation, privacy across outputs, storage budget, repetition and retention rules.
+- Safe fields, privacy across outputs and storage budget.
 - Expected cancellation versus failure, uncertain effects, safe recovery and what the user should see.
 - Reader and skill workflow, portability, verification and rollout.

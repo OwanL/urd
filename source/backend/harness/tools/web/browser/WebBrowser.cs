@@ -30,7 +30,7 @@ internal sealed class WebBrowser : IAsyncDisposable {
     Enter();
     try {
       using var use = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
-      if (!await slots.WaitAsync(TimeSpan.FromSeconds(10), use.Token))
+      if (!await slots.WaitAsync(TimeSpan.FromSeconds(120), use.Token))
         throw new TimeoutException("Timed out waiting for a browser slot.");
       try {
         WebBrowserInstance instance = await BeginUse().WaitAsync(use.Token);

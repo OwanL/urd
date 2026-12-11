@@ -15,6 +15,8 @@
 - [Server](development/server.md): hosting, data ownership, HTTP and event contracts.
 - [UI](development/ui.md): shared browser workspace, toolchain and interaction behavior.
 - [Testing](development/testing.md): local verification, coverage boundaries and code-shape rules.
+- [Architecture audit](development/architecture-audit.md): proposed design review and owner decisions.
+- [Error handling and diagnostics](development/error-handling-plan.md): working decisions, open questions and acceptance cases.
 
 ## Features
 

@@ -16,7 +16,7 @@ public sealed class ExecutionStorageTests {
     var checkpoint = new WorkingTimeCheckpoint(120, [
         new(SessionWorkingTimeCategory.Model, null, null, 70),
         new(SessionWorkingTimeCategory.Tools, null, true, 50)]);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(session);
       store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, run);
       database.Execute("""
@@ -46,7 +46,7 @@ public sealed class ExecutionStorageTests {
   [InlineData(true)]
   public void RunTimingAfterPauseCountsKnownIntervalsOnceAndDoesNotFillUnknownTime(bool interruptedBeforeCheckpoint) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
     store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "input", TestLlmSelection.Default), true, run);
@@ -78,7 +78,7 @@ public sealed class ExecutionStorageTests {
   [Fact]
   public void AdmissionRollsBackReceiptExecutionAndPreparationPromotionTogetherOnCommitFailure() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = Guid.NewGuid();
     Assert.Equal(SessionPreparationStatus.Prepared, store.Sessions.PreparePrimary(session, null, null, () => null));
     var submission = new UserMessageSubmission(Guid.NewGuid(), 0, "atomic input", TestLlmSelection.Default);
@@ -110,7 +110,7 @@ public sealed class ExecutionStorageTests {
   [Fact]
   public void RequestClaimsItsContextStamp() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid execution = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, execution, 0);
@@ -145,7 +145,7 @@ public sealed class ExecutionStorageTests {
   [Fact]
   public void ToolObservationRetriesRemainScopedAndCannotChangeFactsAfterStop() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid otherSession = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid execution = Guid.NewGuid();
@@ -171,7 +171,7 @@ public sealed class ExecutionStorageTests {
   [Fact]
   public void DiscardRemovesProvisionalResponseAndAllowsFreshOutputWithoutLosingInput() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid execution = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, execution, 0);
@@ -200,7 +200,7 @@ public sealed class ExecutionStorageTests {
     Guid session = Guid.NewGuid(), execution = Guid.NewGuid(), output = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, execution, 0);
     Guid requestId;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(session);
       store.UserMessages.Submit(session, 0,
           new(Guid.NewGuid(), 0, "first input", TestLlmSelection.Default), true, execution);

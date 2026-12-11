@@ -13,7 +13,7 @@ public sealed class BackgroundToolStorageTests {
   [Fact]
   public void OnlyBackgroundResultsCanArriveAfterANewerRequestAndStop() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var (session, execution, request) = Begin(store, "background", "foreground", "completed-foreground");
     var identity = new ExecutionIdentity(session, execution, 0);
     string rawArguments = StoredTools.Read(database)[0].ArgumentsJson;
@@ -49,7 +49,7 @@ public sealed class BackgroundToolStorageTests {
         new ToolOutput("saved", [new DataContent(new byte[] { 1, 2, 3 }, "image/png")],
             JsonSerializer.SerializeToElement(new { saved = true })));
     string completionId;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       (session, execution, request) = Begin(store, "background");
       identity = new ExecutionIdentity(session, execution, 0);
       Assert.True(store.Tools.TryStart(identity, request, result.CallId, background: true));
@@ -76,7 +76,7 @@ public sealed class BackgroundToolStorageTests {
   [Fact]
   public void BackgroundResultsKeepIdentityRevisionStartedOriginAndSettlementFences() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var (session, execution, request) = Begin(store, "background", "unstarted");
     var identity = new ExecutionIdentity(session, execution, 0);
     Assert.True(store.Tools.TryStart(identity, request, "background", background: true));
@@ -104,7 +104,7 @@ public sealed class BackgroundToolStorageTests {
   [Fact]
   public void FailedCompletionEventCommitRollsBackResultAndEventTogether() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var (session, execution, request) = Begin(store, "background");
     var identity = new ExecutionIdentity(session, execution, 0);
     Assert.True(store.Tools.TryStart(identity, request, "background", background: true));

@@ -17,7 +17,7 @@ public sealed class AuxiliaryConversationStorageTests {
     using var database = new TemporaryDatabase();
     Guid conversation = Guid.NewGuid(), committed = Guid.NewGuid(), partial = Guid.NewGuid();
     ExecutionIdentity run;
-    using (var store = UrdStore.Open(database.Path)) {
+    using (var store = TestStore.Open(database)) {
       run = BeginParent(store).Identity;
       Assert.True(store.Prepass.WritePruningProgress(run, Guid.Empty, new("tools", "running", 2, 2), null, null));
       var aux = store.AuxiliaryConversations;
@@ -49,7 +49,7 @@ public sealed class AuxiliaryConversationStorageTests {
   [Fact]
   public void DiscardResetsOnlyUnstartedResponseAndFencesStartedTools() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var parent = BeginParent(store);
     Guid conversation = Guid.NewGuid(), request = Guid.NewGuid();
     Assert.True(store.AuxiliaryConversations.Create(parent.Identity, conversation, "test", TestLlmSelection.Default, [], []));
@@ -78,7 +78,7 @@ public sealed class AuxiliaryConversationStorageTests {
     var initialInput = new[] { new ChatMessage(ChatRole.System, "Keep this prompt. 🌍"),
         new ChatMessage(new ChatRole("developer"), "Preserve this instruction."),
         new ChatMessage(ChatRole.User, "Inspect the request.") };
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var parent = BeginParent(store);
       session = parent.Session;
       run = parent.Run;
@@ -140,7 +140,7 @@ public sealed class AuxiliaryConversationStorageTests {
   [Fact]
   public void ParentSettlementWaitsForFinalObservedAuxiliaryCallsAndTheirResults() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     (Guid session, Guid run, ExecutionIdentity identity, Guid mainRequest) = BeginParent(store);
     FinishMainRequest(store, identity, mainRequest);
     Guid conversation = Guid.NewGuid(), request = Guid.NewGuid();
@@ -166,7 +166,7 @@ public sealed class AuxiliaryConversationStorageTests {
   [Fact]
   public void FailuresAndStaleParentsAreFencedAndStopRetainsOnlyActualRunningResults() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var parent = BeginParent(store);
     Guid session = parent.Session, run = parent.Run;
     ExecutionIdentity identity = parent.Identity;
@@ -217,7 +217,7 @@ public sealed class AuxiliaryConversationStorageTests {
     using var database = new TemporaryDatabase();
     Guid session, run, conversation, pendingConversation, request, pendingRequest;
     ExecutionIdentity identity;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       (session, run, identity, _) = BeginParent(store);
       conversation = Guid.NewGuid();
       request = Guid.NewGuid();

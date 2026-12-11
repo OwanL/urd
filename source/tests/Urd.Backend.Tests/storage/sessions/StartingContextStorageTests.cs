@@ -23,7 +23,7 @@ public sealed class StartingContextStorageTests {
         Tool("alpha_tool", "Second tool.", secondSchema)) with { InstructionPaths = [@"C:\project\AGENTS.md"] };
     expected.Instructions[0].Contents.Add(new TextContent("Another text block.\n"));
 
-    using (UrdStore store = UrdStore.Open(database.Path))
+    using (UrdStore store = TestStore.Open(database))
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Save(database.Path, session, expected);
 
@@ -46,7 +46,7 @@ public sealed class StartingContextStorageTests {
   public void LegacySubagentDeclarationRestoresUserInputAndBackgroundOptions() {
     using var database = new TemporaryDatabase();
     Guid session;
-    using (UrdStore store = UrdStore.Open(database.Path))
+    using (UrdStore store = TestStore.Open(database))
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
 
     StartingContext legacy = Context("system", "developer",
@@ -71,7 +71,7 @@ public sealed class StartingContextStorageTests {
     StartingContext later = Context("Changed system prompt.", "Changed developer prompt.",
         Tool("later_tool", "Changed declaration.", "{\"type\":\"array\"}"));
 
-    using (UrdStore store = UrdStore.Open(database.Path))
+    using (UrdStore store = TestStore.Open(database))
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Save(database.Path, session, first);
     Save(database.Path, session, later);
@@ -87,7 +87,7 @@ public sealed class StartingContextStorageTests {
   public void SnapshotsAreExactByBoundaryWhileCurrentReadUsesInitialBoundary() {
     using var database = new TemporaryDatabase();
     Guid session;
-    using (UrdStore store = UrdStore.Open(database.Path))
+    using (UrdStore store = TestStore.Open(database))
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
 
     StartingContext initial = Context("initial instructions", "initial developer");
@@ -105,7 +105,7 @@ public sealed class StartingContextStorageTests {
   [Fact]
   public void StartRequestRejectsContextFromAnObsoleteBoundaryWithoutPlacement() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid execution = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, execution, 0);
@@ -123,7 +123,7 @@ public sealed class StartingContextStorageTests {
   [Fact]
   public void SaveRejectsUnsupportedRolesAndNontextInstructions() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
 
     var unsupportedRole = new StartingContext(
@@ -144,7 +144,7 @@ public sealed class StartingContextStorageTests {
   [InlineData(true)]
   public void RejectedOrRolledBackRequestStartDoesNotSaveContext(bool failPlacement) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid execution = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, execution, 0);

@@ -12,7 +12,7 @@ public sealed class PrepassStorageTests {
   [Fact]
   public void TitleClaimIsOneShotAndPruningStatusRetiresByCategory() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid execution = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, execution, 0);
@@ -63,7 +63,7 @@ public sealed class PrepassStorageTests {
     Guid session;
     Guid execution = Guid.NewGuid();
     string longError = new('x', 1100);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       var identity = new ExecutionIdentity(session, execution, 0);
       store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "request", TestLlmSelection.Default),
@@ -110,7 +110,7 @@ public sealed class PrepassStorageTests {
     using var database = new TemporaryDatabase();
     Guid session;
     Guid execution = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       var identity = new ExecutionIdentity(session, execution, 0);
       store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "request", TestLlmSelection.Default),
@@ -144,7 +144,7 @@ public sealed class PrepassStorageTests {
   [Fact]
   public void DuplicateTitlesTakeTheLowestFreeSuffixShortenedWithinTheLimit() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     string longBase = new string('b', 25);
 
     Assert.Equal("Fix login bug", Published(store, "Fix login bug"));
@@ -166,7 +166,7 @@ public sealed class PrepassStorageTests {
     using var database = new TemporaryDatabase();
     var first = ClaimedTitle(database.Path);
     var second = ClaimedTitle(database.Path);
-    using UrdStore storeA = UrdStore.Open(database.Path);
+    using UrdStore storeA = TestStore.Open(database);
     using UrdStore storeB = UrdStore.Open(database.Path);
 
     string?[] published = await Task.WhenAll(

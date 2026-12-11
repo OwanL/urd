@@ -15,7 +15,7 @@ public sealed class BackgroundExecutionStorageTests {
   [Fact]
   public void CompletionPublicationWaitsForTheStreamingTailAndAnAuthorizedClaim() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var (session, execution, origin) = Start(store);
     var identity = new ExecutionIdentity(session, execution, 0);
     const string callId = "background\"\n]";
@@ -68,7 +68,7 @@ public sealed class BackgroundExecutionStorageTests {
   [Fact]
   public void CompletionBatchFollowsDeliveryBoundaryRatherThanOriginatingOrRecipientCalls() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var (session, execution, origin) = Start(store);
     var identity = new ExecutionIdentity(session, execution, 0);
     CompleteReply(store, identity, origin, "older-one", "older-two", "later");
@@ -107,7 +107,7 @@ public sealed class BackgroundExecutionStorageTests {
   [InlineData(true, true)]
   public void SettlementOrRecoveryReleasesOnlyNeverAttemptedCompletionRecipients(bool attempted, bool recovery) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var (session, execution, origin) = Start(store);
     var identity = new ExecutionIdentity(session, execution, 0);
     CompleteReply(store, identity, origin, "background");
@@ -142,7 +142,7 @@ public sealed class BackgroundExecutionStorageTests {
   [Fact]
   public void CompactionRetainsBackgroundInputsUntilTheirCompletionsLeaveRetainedHistory() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var (session, execution, origin) = Start(store);
     var identity = new ExecutionIdentity(session, execution, 0);
     CompleteReply(store, identity, origin, "running", "delivered", "awaiting", "foreground");
@@ -189,7 +189,7 @@ public sealed class BackgroundExecutionStorageTests {
   [Fact]
   public void SettlementMarksSyntheticToolResultsAsInterrupted() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var (session, execution, origin) = Start(store);
     var identity = new ExecutionIdentity(session, execution, 0);
     CompleteReply(store, identity, origin, "unstarted", "started");
@@ -212,7 +212,7 @@ public sealed class BackgroundExecutionStorageTests {
   [Fact]
   public void GenuineToolFailureIsNotMarkedInterrupted() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var (session, execution, origin) = Start(store);
     var identity = new ExecutionIdentity(session, execution, 0);
     CompleteReply(store, identity, origin, "failed");
@@ -235,7 +235,7 @@ public sealed class BackgroundExecutionStorageTests {
     Guid session, execution, origin, streamingSession, streamingExecution, streamingRequest, pendingInput = Guid.NewGuid();
     ExecutionIdentity identity, streamingIdentity;
     string savedJson;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       (session, execution, origin) = Start(store);
       identity = new ExecutionIdentity(session, execution, 0);
       CompleteReply(store, identity, origin, "unstarted", "foreground", "background", "saved");

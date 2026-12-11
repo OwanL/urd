@@ -51,7 +51,7 @@ internal sealed class ListPendingCallsTool(PendingToolCalls pending, TimeProvide
         int seconds => $"{seconds} seconds"
       };
       text += $"\n\nYou last checked {delay} ago, and the pending work hasn't changed. Do not keep polling. " +
-        "If you're only waiting for a tool result, end your turn with a short status message. Urd will resume you when a result arrives.";
+        "If you're only waiting for a tool result, end your turn. Urd will resume you when a result arrives.";
     }
     return Task.FromResult(new ToolOutput(text, [], calls));
   }

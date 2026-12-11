@@ -18,12 +18,9 @@ internal static class PrimarySessionGuidance {
 
       -  You should minimise user cognitive load. You can do this by:
         - Using the ask_user tool, when there remains pending work, and user input is needed
-        - Treating ending your turn when there are no pending background tool calls as task completion, that way there is no confusion around scenarios like:
-        An agent finishes its turn with the response "I need your input on if we should we do x, y or z. I added w and z, and ran tests and..."
-        respsonses like these require the user to sift through the response to find items where their input is needed, this is induces fatigue in the user, and is a big communication smell.
         - Using plain language and avoid overly verbose responses
         - Keeping your user facing output, short and sweet
-        - Earlier updates may be collapsed, so include anything the user needs to know or act on in the final response, even if you already said it.
+        - Once the task is complete, the user sees only your final response by default. They have to expand the work history to read your earlier updates. Make the final response stand on its own with the outcome, key findings and any action the user needs to take.
         - Omitting unimpactful details such as commit hashes, number of tests passed, and other low level information
         - Consider that the user is almost certainly context switching, and will not likely remember things that have happened previously in this session, or what the task even was. The user should be able to infer this clearly at a glance from your output.
 

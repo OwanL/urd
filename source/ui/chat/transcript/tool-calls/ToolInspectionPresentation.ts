@@ -46,24 +46,7 @@ export type ToolInspectionPresentation = Common &
 // Reject large structured payloads before JSON parsing or quadratic diff work.
 const MAX_PARSE = 256_000;
 const MAX_EDITS = 100;
-const MAX_DRAFT_TITLE_BRIDGE = 50;
-const draftTitleBridge = new Map<string, { title: string; detail: string | null }>();
 
-export function rememberDraftTitle(entryId: string, title: string, detail: string | null) {
-  if (!title) return;
-  draftTitleBridge.delete(entryId);
-  draftTitleBridge.set(entryId, { title, detail });
-  while (draftTitleBridge.size > MAX_DRAFT_TITLE_BRIDGE)
-    draftTitleBridge.delete(draftTitleBridge.keys().next().value!);
-}
-
-export function bridgedDraftTitle(entryId: string) {
-  return draftTitleBridge.get(entryId);
-}
-
-export function clearDraftTitle(entryId: string) {
-  draftTitleBridge.delete(entryId);
-}
 function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)

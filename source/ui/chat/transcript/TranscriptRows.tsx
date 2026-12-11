@@ -6,6 +6,7 @@ import type { TranscriptEntryRef } from "../../sessions/transcript/Messages.ts";
 import type { TranscriptWindow } from "../../sessions/transcript/TranscriptProtocol.ts";
 import type { ResponseStatusContext } from "../prepass/PrepassRows.tsx";
 import { subagentPresentation } from "./tool-calls/SubagentPresentation.ts";
+import { presentToolDraft } from "./tool-calls/ToolDraftPresentation.ts";
 import { BlockContent } from "./BlockContent.tsx";
 import { mountedEditorOrder, type BlockRange, type TranscriptItem } from "./TranscriptLayout.ts";
 import type { ViewportActivity } from "./ViewportActivity.ts";
@@ -60,6 +61,21 @@ export const TranscriptRows = memo(function TranscriptRows({
     const { block, row } = item;
     const editable = editors.get(row.entryOrder) === block.id;
     if (!editable && block.kind !== "workedFor" && row.entryOrder === editorOrder) return null;
+    const { entry, tool } = row.entry;
+    // A call can be projected before its final label. Use the matching draft from
+    // this frame, never a label cached from a different request or viewport.
+    const draft =
+      block.kind === "tool" && tool && !tool.isClosed && !row.toolLabel?.title
+        ? drafts?.find(
+            (draft) =>
+              draft.state !== "discarded" &&
+              draft.entryId === entry.entryId &&
+              draft.executionId === entry.executionId &&
+              draft.requestId === tool.requestId &&
+              draft.callId === tool.callId &&
+              draft.name === tool.name,
+          )
+        : undefined;
     return (
       <div
         class="transcript-block"
@@ -71,19 +87,7 @@ export const TranscriptRows = memo(function TranscriptRows({
       >
         <BlockContent
           {...item}
-          bashDraft={
-            row.entry.tool?.name === "bash" && !row.entry.tool.isClosed
-              ? drafts?.find(
-                  (draft) =>
-                    draft.name === "bash" &&
-                    draft.state !== "discarded" &&
-                    draft.entryId === row.entry.entry.entryId &&
-                    draft.executionId === row.entry.entry.executionId &&
-                    draft.requestId === row.entry.tool?.requestId &&
-                    draft.callId === row.entry.tool?.callId,
-                )
-              : undefined
-          }
+          draftLabel={draft ? presentToolDraft(draft) : undefined}
           editable={editable}
           subagent={subagents.get(row.entryOrder)}
           batchContinues={row.entry.entry.entryId === batchContinuesFrom}

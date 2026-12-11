@@ -1,13 +1,13 @@
 import type { TranscriptToolFacts, ToolCallLabel } from "../../../sessions/transcript/Messages.ts";
 import { toolCallIcons, toolCallKind, type ToolCallKind } from "../../ToolCallIcons.ts";
 
+export type ToolRowLabel = Pick<ToolCallLabel, "title" | "detail"> & {
+  readonly icon?: ToolCallKind;
+};
+
 export function toolCallDisplay(
   toolName: string | null | undefined,
-  label:
-    | (Pick<ToolCallLabel, "title" | "detail"> & {
-        readonly icon?: ToolCallLabel["icon"] | ToolCallKind;
-      })
-    | null,
+  label: ToolRowLabel | null,
   options?: { completion?: boolean; kind?: ToolCallKind | undefined },
 ) {
   const kind =
@@ -28,6 +28,11 @@ export function toolCallDisplay(
     detail: isAskUser ? null : (label?.detail ?? null),
     mono: !isAskUser && (kind === "terminal" || kind === "generic"),
   } as const;
+}
+
+// Style simple command labels without attempting to parse arbitrary shell syntax.
+export function commandArguments(title: string): string {
+  return title.match(/^[\w./~+-]+(\s+.*)$/)?.[1] ?? "";
 }
 
 export function toolCallLabelKey(tool: Pick<TranscriptToolFacts, "requestId" | "callId">): string {

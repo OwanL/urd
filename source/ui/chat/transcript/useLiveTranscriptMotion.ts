@@ -209,11 +209,7 @@ function addToolFields(
 ) {
   for (const element of row.querySelectorAll<HTMLElement>("[data-streaming-field]")) {
     // A live draft's identity is usable immediately; only its argument preview is paced.
-    if (
-      element.closest("[data-live-height-floor]") &&
-      !(element.dataset.streamingField === "preview" && element.closest('[data-tool-name="bash"]'))
-    )
-      continue;
+    if (element.closest("[data-live-height-floor]")) continue;
     targets.push({
       key: `${entryId}/${element.dataset.streamingField!}`,
       element,

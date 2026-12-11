@@ -98,7 +98,7 @@ void test("streamed prose grows and reveals between arrivals without withholding
   assert.equal(await prose.textContent(), text);
 });
 
-void test("Bash draft previews stream inline and hand off to a durable row", async (t) => {
+void test("Bash draft previews stream in the shared panel and hand off to a durable row", async (t) => {
   const host = await startTranscriptHost(t);
   const id = await host.create();
   const browser = await chromium.launch({ channel: "chromium" });
@@ -113,7 +113,7 @@ void test("Bash draft previews stream inline and hand off to a durable row", asy
     let sawPreview = false;
     let sawPartialText = false;
     let sawFullText = false;
-    let inline = false;
+    let sharedPanel = false;
     let advanced = false;
     let draftKey = "";
     let durableKey = "";
@@ -122,21 +122,11 @@ void test("Bash draft previews stream inline and hand off to a durable row", asy
     while (performance.now() < deadline) {
       await new Promise<number>((resolve) => requestAnimationFrame(resolve));
       const surface = document.querySelector(".transcript-surface:not(.transcript-stage)");
-      const preview = surface?.querySelector(".tool-row-bash-preview");
+      const preview = surface?.querySelector(".tool-row-draft-preview-content");
       const text = preview?.textContent ?? "";
       const motion = surface?.querySelector(".tool-call-motion");
-      const icon = preview?.closest(".tool-row")?.querySelector(".tool-row-icon");
-      if (preview && icon) {
-        const bounds = preview.getBoundingClientRect();
-        const iconBounds = icon.getBoundingClientRect();
-        if (
-          bounds.height > 0 &&
-          bounds.height <= 24 &&
-          bounds.x >= iconBounds.right &&
-          Math.abs(bounds.y + bounds.height / 2 - (iconBounds.y + iconBounds.height / 2)) <= 2
-        )
-          inline = true;
-      }
+      const panel = preview?.closest(".tool-row-draft-preview");
+      if (panel?.getAttribute("data-preview-style") === "code") sharedPanel = true;
       draftKey ||= motion?.getAttribute("data-streaming-draft") ?? "";
       const durable = surface?.querySelector(
         '[data-tool-row-kind="call"][data-tool-call-id="streamed-bash"]',
@@ -165,7 +155,7 @@ void test("Bash draft previews stream inline and hand off to a durable row", asy
         start > previousStart
       )
         advanced = true;
-      if (durableKey && advanced && inline) break;
+      if (durableKey && advanced && sharedPanel) break;
       previousText = text;
       previousStart = start;
     }
@@ -174,7 +164,7 @@ void test("Bash draft previews stream inline and hand off to a durable row", asy
       sawPartialText,
       sawFullText,
       advanced,
-      inline,
+      sharedPanel,
       draftKey,
       durableKey,
       sawDrafting,
@@ -211,6 +201,9 @@ void test("Bash draft previews stream inline and hand off to a durable row", asy
     ["pending", "running", "completed"].includes(result.durableStatus),
     `durable tool status: ${JSON.stringify(result)}`,
   );
-  assert.ok(result.inline, `Bash preview shared the icon line: ${JSON.stringify(result)}`);
+  assert.ok(
+    result.sharedPanel,
+    `Bash preview rendered in the shared draft panel: ${JSON.stringify(result)}`,
+  );
   await waitForRun(host.client, id, execution);
 });

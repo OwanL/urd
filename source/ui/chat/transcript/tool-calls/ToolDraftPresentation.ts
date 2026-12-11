@@ -282,7 +282,7 @@ function parseToolDraft(draft: ToolDraft): DraftPresentation {
   } else if (icon === "terminal") {
     const text = get("command");
     if (text && draft.state === "drafting") result.preview = { style: "code", text };
-    else if (commandText) result.title = bashExcerpt(commandText, !commandComplete);
+    if (commandText) result.title = bashExcerpt(commandText, !commandComplete);
   } else if (name === "subagent" || name === "ask_user") {
     const text = get(name === "subagent" ? "task" : "question");
     if (text) result.preview = { style: "prose", text };

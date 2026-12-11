@@ -1,6 +1,21 @@
 import type { ToolDraft } from "../../sessions/SessionEvents.ts";
 import type { TranscriptEntryDescriptor } from "../../sessions/transcript/Messages.ts";
 
+function isPending(draft: ToolDraft, durable: ReadonlySet<string>): boolean {
+  return draft.state !== "discarded" && !durable.has(draft.entryId);
+}
+
+export function samePendingDrafts(
+  before: readonly ToolDraft[],
+  after: readonly ToolDraft[],
+  rows: readonly { entry: TranscriptEntryDescriptor }[],
+): boolean {
+  const durable = new Set(rows.map(({ entry }) => entry.entry.entryId));
+  const pending = before.filter((draft) => isPending(draft, durable));
+  const next = after.filter((draft) => isPending(draft, durable));
+  return pending.length === next.length && pending.every((draft, index) => draft === next[index]);
+}
+
 export function tailDrafts(
   drafts: readonly ToolDraft[],
   rows: readonly TranscriptEntryDescriptor[],
@@ -8,7 +23,7 @@ export function tailDrafts(
   const durable = new Set(rows.map(({ entry }) => entry.entryId));
   const requests = new Map<string, ToolDraft[]>();
   for (const draft of drafts) {
-    if (draft.state === "discarded" || durable.has(draft.entryId)) continue;
+    if (!isPending(draft, durable)) continue;
     const key = JSON.stringify([draft.executionId, draft.requestId]);
     const request = requests.get(key) ?? [];
     request.push(draft);

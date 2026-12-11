@@ -1,5 +1,4 @@
 using System.Net.WebSockets;
-using System.Text;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
@@ -29,7 +28,7 @@ public sealed class ChatGptSocketRunTests {
     Assert.Null(await opening.WaitAsync(TimeSpan.FromSeconds(2)));
     Assert.Null(await run.OpenTurnAsync(state, session, Connect, default));
     Assert.Equal(1, attempts);
-    var late = new FakeSocket();
+    var late = new ScriptedWebSocket();
     pending.SetResult(late);
     await late.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
   }
@@ -47,10 +46,10 @@ public sealed class ChatGptSocketRunTests {
     await started.Task;
     await cancellation.CancelAsync();
     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => opening);
-    var late = new FakeSocket();
+    var late = new ScriptedWebSocket();
     pending.SetResult(late);
     await late.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(2));
-    var fresh = new FakeSocket();
+    var fresh = new ScriptedWebSocket();
     using HttpClient? turn = await run.OpenTurnAsync(state, session, (_, _, _) => Task.FromResult<WebSocket>(fresh), default);
     Assert.NotNull(turn);
     run.EndTurn(false);
@@ -66,8 +65,8 @@ public sealed class ChatGptSocketRunTests {
     using var run = new ChatGptSocketRun();
     ProviderState state = CreateState();
     Guid session = Guid.NewGuid();
-    var first = new FakeSocket(Created, Completion);
-    var second = new FakeSocket(Created, Completion);
+    var first = new ScriptedWebSocket(Created, Completion);
+    var second = new ScriptedWebSocket(Created, Completion);
     int attempts = 0;
     Task<WebSocket> Connect(string token, Guid id, CancellationToken cancellationToken) => Task.FromResult<WebSocket>(++attempts == 1 ? first : second);
     using (HttpClient turn = (await run.OpenTurnAsync(state, session, Connect, default))!) {
@@ -103,8 +102,8 @@ public sealed class ChatGptSocketRunTests {
     using var run = new ChatGptSocketRun(clock);
     ProviderState state = CreateState();
     Guid session = Guid.NewGuid();
-    var first = new FakeSocket(Created, Completion);
-    var second = new FakeSocket();
+    var first = new ScriptedWebSocket(Created, Completion);
+    var second = new ScriptedWebSocket();
     int attempts = 0;
     Task<WebSocket> Connect(string token, Guid id, CancellationToken cancellationToken) => Task.FromResult<WebSocket>(++attempts == 1 ? first : second);
     using (HttpClient turn = (await run.OpenTurnAsync(state, session, Connect, default))!) {
@@ -144,7 +143,7 @@ public sealed class ChatGptSocketRunTests {
     using var run = new ChatGptSocketRun(clock);
     ProviderState state = CreateState();
     Guid session = Guid.NewGuid();
-    var socket = new FakeSocket(Created, Completion);
+    var socket = new ScriptedWebSocket(Created, Completion);
     int attempts = 0;
     Task<WebSocket> Connect(string token, Guid id, CancellationToken ct) => ++attempts == 1 ?
         Task.FromResult<WebSocket>(socket) : Task.FromException<WebSocket>(new WebSocketException());
@@ -167,8 +166,8 @@ public sealed class ChatGptSocketRunTests {
   [InlineData("interrupted")]
   public async Task UncertainTurnFailsWithoutHttpRetryAndResets(string failure) {
     using var run = new ChatGptSocketRun();
-    var first = new FakeSocket { FailSend = failure == "send", FailReceive = failure == "receive" };
-    var second = new FakeSocket();
+    var first = new ScriptedWebSocket { RejectSend = failure == "send", FailReceive = failure == "receive" };
+    var second = new ScriptedWebSocket();
     int attempts = 0;
     Task<WebSocket> Connect(string token, Guid id, CancellationToken cancellationToken) => Task.FromResult<WebSocket>(++attempts == 1 ? first : second);
     ProviderState state = CreateState();
@@ -204,7 +203,7 @@ public sealed class ChatGptSocketRunTests {
     string[] messages = late == "completion-after-created" ?
         [Created, Completion, "{\"type\":\"response.created\",\"response\":{\"id\":\"resp_2\"}}", oldCompletion] :
         [Created, Completion, lateMessage];
-    var socket = new FakeSocket(messages);
+    var socket = new ScriptedWebSocket(messages);
     ProviderState state = CreateState();
     Guid session = Guid.NewGuid();
     Task<WebSocket> Connect(string token, Guid id, CancellationToken ct) => Task.FromResult<WebSocket>(socket);
@@ -230,32 +229,4 @@ public sealed class ChatGptSocketRunTests {
           new Uri("https://api.openai.com/v1/"), AuthenticationMethod.OAuth),
       1, 1, null, new(null, "token", null, null, null, []), false, null);
 
-  private sealed class FakeSocket(params string[] messages) : WebSocket {
-    private WebSocketState state = WebSocketState.Open;
-    private int messageIndex;
-    public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    public List<string> Frames { get; } = [];
-    public bool FailSend { get; init; }
-    public bool FailReceive { get; init; }
-    public override WebSocketCloseStatus? CloseStatus => null;
-    public override string? CloseStatusDescription => null;
-    public override WebSocketState State => state;
-    public override string? SubProtocol => null;
-    public void Close() => state = WebSocketState.Closed;
-    public override void Abort() => Close();
-    public override void Dispose() { Close(); Disposed.TrySetResult(); }
-    public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) {
-      if (FailSend) throw new WebSocketException();
-      Frames.Add(Encoding.UTF8.GetString(buffer.AsSpan()));
-      return Task.CompletedTask;
-    }
-    public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) {
-      if (FailReceive || messageIndex >= messages.Length) throw new WebSocketException();
-      byte[] bytes = Encoding.UTF8.GetBytes(messages[messageIndex++]);
-      bytes.CopyTo(buffer.AsSpan());
-      return Task.FromResult(new WebSocketReceiveResult(bytes.Length, WebSocketMessageType.Text, true));
-    }
-  }
 }

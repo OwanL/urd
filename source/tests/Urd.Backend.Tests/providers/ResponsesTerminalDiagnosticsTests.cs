@@ -1,6 +1,5 @@
 using System.Net.Sockets;
 using System.Net.WebSockets;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
@@ -21,7 +20,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
   [InlineData(Failed, ProviderStreamTerminalKind.ResponseFailed)]
   [InlineData(Error, ProviderStreamTerminalKind.StandaloneError)]
   public async Task WireFailureWithoutDetailsIsNotPeerDisconnect(string terminal, ProviderStreamTerminalKind kind) {
-    var (error, diagnostic, socket) = await SocketFailure(Created, terminal);
+    var (error, diagnostic, socket) = await SocketFailure([Created, terminal]);
 
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
     Assert.Equal("ProviderUnavailable", error.Message);
@@ -65,7 +64,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     }
 
     async Task<(ProviderOperationException, ProviderDiagnostic)> ReadSocketError() {
-      var (failure, report, _) = await SocketFailure(Created, terminal);
+      var (failure, report, _) = await SocketFailure([Created, terminal]);
       return (failure, report);
     }
   }
@@ -94,7 +93,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
   [Fact]
   public async Task CloseOnNextTurnIdentifiesReusedConnection() {
     const string completed = """{"type":"response.completed","sequence_number":1,"response":{"id":"sentinel-id","object":"response","created_at":1700000000,"model":"fixture-model","status":"completed","output":[]}}""";
-    var socket = new ScriptedSocket([Created, completed]);
+    var socket = Socket(Created, completed);
     using var run = new ChatGptSocketRun();
     using var handler = new ScriptedOpenAIHandler("unexpected");
     using var http = new HttpClient(handler);
@@ -113,7 +112,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     await Assert.ThrowsAsync<ProviderOperationException>(Drain);
 
     Assert.Equal(1, connections);
-    Assert.Equal(2, socket.Sends.Count);
+    Assert.Equal(2, socket.Frames.Count);
     Assert.Empty(handler.Requests);
     var diagnostic = Assert.Single(diagnostics);
     Assert.True(diagnostic.WebSocketReused);
@@ -128,7 +127,10 @@ public sealed class ResponsesTerminalDiagnosticsTests {
   [InlineData(false)]
   [InlineData(true)]
   public async Task FailedSendReportsUncertainOutcomeWithoutReplay(bool ioFailure) {
-    var socket = new ScriptedSocket([]) { SendFailure = ioFailure ? new IOException() : new SocketException((int)SocketError.ConnectionAborted) };
+    var socket = new ScriptedWebSocket {
+      CloseAfterMessages = true,
+      FailureAfterSend = ioFailure ? new IOException() : new SocketException((int)SocketError.ConnectionAborted)
+    };
     using var run = new ChatGptSocketRun();
     using var handler = new ScriptedOpenAIHandler("unexpected");
     using var http = new HttpClient(handler);
@@ -153,14 +155,14 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     Assert.Null(diagnostic.Recovery);
     if (ioFailure) Assert.Equal("ConnectionError", diagnostic.HttpRequestError);
     else Assert.Equal("ConnectionAborted", diagnostic.SocketError);
-    Assert.Single(socket.Sends);
+    Assert.Single(socket.Frames);
     Assert.Empty(handler.Requests);
   }
 
   [Fact]
   public async Task MismatchedTerminalIsRecordedButNotPassedToSdk() {
     string wrong = Failed.Replace("sentinel-id", "other-id", StringComparison.Ordinal);
-    var (error, diagnostic, _) = await SocketFailure(Created, wrong);
+    var (error, diagnostic, _) = await SocketFailure([Created, wrong]);
 
     Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
     Assert.Equal(ProviderStreamTerminalKind.ResponseFailed, diagnostic.WireTerminal?.Kind);
@@ -173,7 +175,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
   [Fact]
   public async Task DiagnosticDoesNotPersistTerminalDetails() {
     string terminal = Failed.Replace("\"status\":\"failed\"", "\"status\":\"failed\",\"error\":{\"code\":\"sentinel-code\",\"message\":\"sentinel-message\"}", StringComparison.Ordinal);
-    var (_, diagnostic, _) = await SocketFailure(Created, terminal);
+    var (_, diagnostic, _) = await SocketFailure([Created, terminal]);
 
     Assert.Equal(ProviderStreamTerminalKind.ResponseFailed, diagnostic.WireTerminal?.Kind);
     string persisted = JsonSerializer.Serialize(diagnostic);
@@ -184,60 +186,15 @@ public sealed class ResponsesTerminalDiagnosticsTests {
 
   [Fact]
   public async Task ChatGptSocketSendsBrowserWithOptionalArguments() {
-    var socket = new ScriptedSocket([Created, Failed]);
-    using var run = new ChatGptSocketRun();
-    using var handler = new ScriptedOpenAIHandler("unexpected");
-    using var http = new HttpClient(handler);
-    var inference = new OpenAIInferenceClient(http, connectSocket: (_, _, _) => Task.FromResult<WebSocket>(socket));
-    var options = Options();
-    options.Tools = [AgentToolDeclaration.Create(new BrowserTool(null!))];
-    options.AdditionalProperties = new() {
-      [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid(),
-      [ChatGptSocketRun.PropertyName] = run
-    };
-
-    await Assert.ThrowsAsync<ProviderOperationException>(async () => {
-      await foreach (var _ in inference.GetStreamingResponseAsync(CreateState(ProviderRoute.ChatGpt), History(), options, default)) { /* Drain to the terminal. */ }
-    });
-
-    Assert.Empty(handler.Requests);
-    using var request = JsonDocument.Parse(Assert.Single(socket.Sends));
-    JsonElement namespaceTool = Assert.Single(request.RootElement.GetProperty("tools").EnumerateArray());
-    Assert.Equal("namespace", namespaceTool.GetProperty("type").GetString());
-    JsonElement function = Assert.Single(namespaceTool.GetProperty("tools").EnumerateArray());
+    JsonElement function = await ReadSocketToolAsync(new BrowserTool(null!));
     Assert.Equal("browser", function.GetProperty("name").GetString());
-    Assert.True(function.TryGetProperty("strict", out JsonElement strict));
-    Assert.False(strict.GetBoolean());
     OpenAIInferenceClientTests.AssertBrowserSchema(function.GetProperty("parameters"));
   }
 
   [Fact]
   public async Task ChatGptSocketSendsAskUserWithItsEffectiveSchema() {
-    var socket = new ScriptedSocket([Created, Failed]);
-    using var run = new ChatGptSocketRun();
-    using var handler = new ScriptedOpenAIHandler("unexpected");
-    using var http = new HttpClient(handler);
-    var inference = new OpenAIInferenceClient(http, connectSocket: (_, _, _) => Task.FromResult<WebSocket>(socket));
-    var options = Options();
-    options.Tools = [AgentToolDeclaration.Create(new AskUserTool(null!))];
-    options.AdditionalProperties = new() {
-      [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid(),
-      [ChatGptSocketRun.PropertyName] = run
-    };
-
-    var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
-      await foreach (var _ in inference.GetStreamingResponseAsync(CreateState(ProviderRoute.ChatGpt), History(), options, default)) { /* Drain to the terminal. */ }
-    });
-
-    Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
-    Assert.Empty(handler.Requests);
-    using var request = JsonDocument.Parse(Assert.Single(socket.Sends));
-    JsonElement namespaceTool = Assert.Single(request.RootElement.GetProperty("tools").EnumerateArray());
-    Assert.Equal("namespace", namespaceTool.GetProperty("type").GetString());
-    Assert.Equal("urd", namespaceTool.GetProperty("name").GetString());
-    JsonElement function = Assert.Single(namespaceTool.GetProperty("tools").EnumerateArray());
+    JsonElement function = await ReadSocketToolAsync(new AskUserTool(null!));
     Assert.Equal("ask_user", function.GetProperty("name").GetString());
-    Assert.False(function.GetProperty("strict").GetBoolean());
     JsonElement schema = function.GetProperty("parameters");
     JsonElement properties = schema.GetProperty("properties");
     Assert.Equal(new[] { "background", "choices", "context", "question" },
@@ -283,14 +240,30 @@ public sealed class ResponsesTerminalDiagnosticsTests {
     return (error, Assert.Single(diagnostics));
   }
 
-  private static async Task<(ProviderOperationException, ProviderDiagnostic, ScriptedSocket)> SocketFailure(params string[] messages) {
-    var socket = new ScriptedSocket(messages);
+  private static async Task<JsonElement> ReadSocketToolAsync(AgentTool tool) {
+    var (error, _, socket) = await SocketFailure([Created, Failed], tool);
+    Assert.Equal(ProviderFailure.ProviderUnavailable, error.Failure);
+    using var request = JsonDocument.Parse(Assert.Single(socket.Frames));
+    JsonElement namespaceTool = Assert.Single(request.RootElement.GetProperty("tools").EnumerateArray());
+    Assert.Equal("namespace", namespaceTool.GetProperty("type").GetString());
+    Assert.Equal("urd", namespaceTool.GetProperty("name").GetString());
+    JsonElement function = Assert.Single(namespaceTool.GetProperty("tools").EnumerateArray());
+    Assert.True(function.TryGetProperty("strict", out JsonElement strict));
+    Assert.False(strict.GetBoolean());
+    return function.Clone();
+  }
+
+  private static async Task<(ProviderOperationException, ProviderDiagnostic, ScriptedWebSocket)> SocketFailure(
+      string[] messages, AgentTool? tool = null) {
+    var socket = Socket(messages);
     using var run = new ChatGptSocketRun();
     using var handler = new ScriptedOpenAIHandler("unexpected");
     using var http = new HttpClient(handler);
     List<ProviderDiagnostic> diagnostics = [];
     var inference = new OpenAIInferenceClient(http, connectSocket: (_, _, _) => Task.FromResult<WebSocket>(socket), diagnose: diagnostics.Add);
     var options = Options();
+    if (tool is not null)
+      options.Tools = [AgentToolDeclaration.Create(tool)];
     options.AdditionalProperties = new() {
       [OpenAIInferenceClient.SessionIdProperty] = Guid.NewGuid(),
       [ChatGptSocketRun.PropertyName] = run
@@ -311,33 +284,7 @@ public sealed class ResponsesTerminalDiagnosticsTests {
   private static ChatMessage[] History() => [new(ChatRole.User, "hello")];
   private static ChatOptions Options() => new() { ModelId = "fixture-model" };
 
-  private sealed class ScriptedSocket(string[] messages) : WebSocket {
-    private int index;
-    public int Receives { get; private set; }
-    public Exception? SendFailure { get; init; }
-    public List<string> Sends { get; } = [];
-    public override WebSocketCloseStatus? CloseStatus => Receives > messages.Length ? WebSocketCloseStatus.EndpointUnavailable : null;
-    public override string? CloseStatusDescription => CloseStatus is null ? null : "fixture close reason";
-    public override WebSocketState State => WebSocketState.Open;
-    public override string? SubProtocol => null;
-    public override void Abort() { }
-    public override void Dispose() { }
-    public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => throw new NotSupportedException();
-    public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken) {
-      Sends.Add(Encoding.UTF8.GetString(buffer.AsSpan()));
-      return SendFailure is null ? Task.CompletedTask : Task.FromException(SendFailure);
-    }
-    public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) {
-      cancellationToken.ThrowIfCancellationRequested();
-      Receives++;
-      if (index == messages.Length)
-        return Task.FromResult(new WebSocketReceiveResult(0, WebSocketMessageType.Close, true, CloseStatus, CloseStatusDescription));
-      byte[] bytes = Encoding.UTF8.GetBytes(messages[index++]);
-      bytes.CopyTo(buffer.AsSpan());
-      return Task.FromResult(new WebSocketReceiveResult(bytes.Length, WebSocketMessageType.Text, true));
-    }
-  }
+  private static ScriptedWebSocket Socket(params string[] messages) => new(messages) { CloseAfterMessages = true };
 }
 
 #pragma warning restore MEAI001

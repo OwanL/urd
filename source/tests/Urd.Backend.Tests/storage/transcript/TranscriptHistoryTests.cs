@@ -11,7 +11,7 @@ public sealed class TranscriptHistoryTests {
   [Fact]
   public void KeysetModesReturnOldestFirstPagesAndRefillAtHistoryBoundaries() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = Guid.NewGuid(), otherSession = Guid.NewGuid(), emptySession = Guid.NewGuid();
     store.Sessions.CreatePrimary(session);
     store.Sessions.CreatePrimary(otherSession);
@@ -80,7 +80,7 @@ public sealed class TranscriptHistoryTests {
   [Fact]
   public void MissingAnchorsAreNotFoundAndRevisionConflictPrecedesAnchorLookup() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = Guid.NewGuid(), otherSession = Guid.NewGuid();
     store.Sessions.CreatePrimary(session);
     store.Sessions.CreatePrimary(otherSession);
@@ -103,7 +103,7 @@ public sealed class TranscriptHistoryTests {
   [Fact]
   public void MixedEntriesStayScopedAndExposeMetadataWithoutDecodingBodies() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = Guid.NewGuid(), otherSession = Guid.NewGuid();
     store.Sessions.CreatePrimary(session);
     store.Sessions.CreatePrimary(otherSession);
@@ -180,7 +180,7 @@ public sealed class TranscriptHistoryTests {
   [Fact]
   public void BatchFactsIncludeLiveReservationsButExcludeSettledUnauthorizedRows() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptEntryRef[] entries = SeedBatchHistory(database, session);
 
@@ -230,7 +230,7 @@ public sealed class TranscriptHistoryTests {
   [Fact]
   public void HistoryQueriesUseIndexedKeysetPlansWithoutOffsetCountsOrEntryScans() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptEntryRef anchor = Assert.Single(SeedUsers(database, session, 0, 1));
     var queries = new[] {
@@ -274,7 +274,7 @@ public sealed class TranscriptHistoryTests {
   [Fact]
   public void PreparationSummariesAndResponseHeadersAreAnchoredToTheFirstUserEntry() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptEntryRef[] entries = SeedUsers(database, session, 0, 3);
     SeedPrepassDetail(database, session, entries[0].ExecutionId, Guid.Empty, "tools", "running",
@@ -301,7 +301,7 @@ public sealed class TranscriptHistoryTests {
   public void CompactionPreparationSummaryBelongsToItsMarkerAndSurvivesReopen() {
     using var database = new TemporaryDatabase();
     Guid session = Guid.NewGuid(), otherSession = Guid.NewGuid();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     store.Sessions.CreatePrimary(session);
     store.Sessions.CreatePrimary(otherSession);
     database.Execute($"UPDATE sessions SET history_revision = 3 WHERE session_id IN ('{session:D}', '{otherSession:D}');");
@@ -341,7 +341,7 @@ public sealed class TranscriptHistoryTests {
   [Fact]
   public void PrepassDetailsPageResourcesAndScopeEstimatedCostToItsExecutionPurposeAndInterval() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     TranscriptEntryRef entry = Assert.Single(SeedUsers(database, session, 0, 1));
     PrepassResource[] resources = Enumerable.Range(0, 65)

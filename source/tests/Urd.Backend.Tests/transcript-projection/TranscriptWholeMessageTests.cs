@@ -17,7 +17,7 @@ public sealed class TranscriptWholeMessageTests {
   [Fact]
   public async Task LiveAppendsAndSavedReopenMatchWholeMarkdownWithLateReference() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var (session, run, request, reply) = StartReply(store);
     var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
     const string head = "# Heading\n\n> **bold** [jump][ref]\n\n";
@@ -47,7 +47,7 @@ public sealed class TranscriptWholeMessageTests {
   [Fact]
   public async Task LargeFormattedSeekMatchesWholeSourceAfterReopenAndCacheLoss() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var (session, run, request, reply) = StartReply(store);
     string paragraph = "> **bold** [late][ref] " + new string('x', 980) + "\n\n";
     string source = string.Concat(Enumerable.Repeat(paragraph, 320)) + "[ref]: https://example.test/late\n";
@@ -91,7 +91,7 @@ public sealed class TranscriptWholeMessageTests {
   [Fact]
   public async Task OrdinaryViewportDoesNotWaitForLockedCacheWriterAndDisposeDrainsIt() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var (session, run, request, reply) = StartReply(store);
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, "**ordinary**", true)));
     var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor,
@@ -138,7 +138,7 @@ public sealed class TranscriptWholeMessageTests {
   [Fact]
   public async Task LargeLiveFormattingPublishesAProvisionalPrefixAndNeverUsesItAfterClosure() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var (session, run, request, reply) = StartReply(store);
     string head = "[late][ref]\n\n" + string.Concat(Enumerable.Repeat("**content** " + new string('x', 1000) + "\n\n", 160));
     const string tail = "[ref]: https://example.test/finished\n";
@@ -196,7 +196,7 @@ public sealed class TranscriptWholeMessageTests {
   [Fact]
   public async Task SimplifiedRowsUseAuthoritativeHistoryEvenWhenAnOldPageWasCached() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var (session, run, request, reply) = StartReply(store);
     Assert.True(store.LlmResponses.Append(run, new(request, reply, 0, "discarded reply", true)));
     var anchor = new TranscriptSourceAnchor(new(run.ExecutionId, reply, TranscriptEntryKind.Text, 0), 0);
@@ -215,7 +215,7 @@ public sealed class TranscriptWholeMessageTests {
   [Fact]
   public async Task OversizedAttributesStayInlineWithoutChangingTheFormattedBody() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     var (session, run, request, reply) = StartReply(store);
     string fullLink = "https://example.test/" + new string('a', 800);
     string overlongPath = new('z', 4200);

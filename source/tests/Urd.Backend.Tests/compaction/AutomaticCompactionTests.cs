@@ -20,7 +20,7 @@ public sealed class AutomaticCompactionTests {
   [Fact]
   public async Task ThresholdCompactsBeforeRequestAndKeepsSafeToolTurnAfterOneOlderCut() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     int toolRuns = 0;
     var tool = new TestAgentTool("lookup", (_, _, _) => {
       Interlocked.Increment(ref toolRuns);
@@ -106,7 +106,7 @@ public sealed class AutomaticCompactionTests {
   public async Task ThresholdCompactionRespectsProviderScopeWhenSmallModelIsUnavailable(
       bool? allowSmallProvider, bool denyFirstModel, bool assignAlternative) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     string[] modelIds = assignAlternative ? ["small-summary-model", "another-small-model"] : ["small-summary-model"];
     string catalog = JsonSerializer.Serialize(new {
       @object = "list",
@@ -166,7 +166,7 @@ public sealed class AutomaticCompactionTests {
   [InlineData(CompactionReason.Overflow)]
   public async Task CompactionDoesNotFallBackToAnExcludedChatProvider(CompactionReason reason) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = CreateClient((call, token) => reason == CompactionReason.Overflow && call == 2
         ? Fail(ProviderFailure.ContextWindowExceeded, false, token) : Complete(token), _ => Task.FromResult(SummaryResponse()));
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), subagentProviders: []), store, _ => client);
@@ -202,7 +202,7 @@ public sealed class AutomaticCompactionTests {
   public async Task DefaultThresholdCompactsOlderHistoryWhenCurrentTurnExceedsTheRetentionTarget(
       int? contextWindow, int currentTurnCharacters) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => client);
     await SubmitAsync(session, new string('o', 3_000), TestLlmSelection.Default);
@@ -222,7 +222,7 @@ public sealed class AutomaticCompactionTests {
   [InlineData(true, false, "The summarization request exceeded the model's context window")]
   public async Task SummaryFailureReportsItsCauseWithoutSavingOrRetrying(bool afterOverflow, bool outputLimit, string expectedDetail) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = CreateClient((call, token) => call == 1 ? Complete(token)
         : Fail(ProviderFailure.ContextWindowExceeded, false, token), _ => outputLimit
         ? Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, Summary)) { FinishReason = ChatFinishReason.Length })
@@ -246,7 +246,7 @@ public sealed class AutomaticCompactionTests {
   [Fact]
   public async Task OverflowWithNoSafeCutExplainsWhyItWasNotRetried() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(token => Fail(ProviderFailure.ContextWindowExceeded, false, token));
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => client);
     UserMessageReceipt receipt = await AcceptAsync(session, "only turn", TestLlmSelection.Default);
@@ -261,7 +261,7 @@ public sealed class AutomaticCompactionTests {
   [Fact]
   public async Task CompactionRetainsStoredBackgroundInputAcrossSnapshotsAndDeliversRacingCompletionOnce() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var preferences = new PreferenceManager(store);
     preferences.SetCompactionTriggerTokenCount(int.MaxValue);
     string payload = string.Concat(Enumerable.Repeat("雪🧭é", 8_500));
@@ -393,7 +393,7 @@ public sealed class AutomaticCompactionTests {
   [Fact]
   public async Task ChangingTriggerDuringExecutionAffectsNextCompactionCheck() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var preferences = new PreferenceManager(store);
     preferences.SetCompactionTriggerTokenCount(int.MaxValue);
     var entered = Signal();
@@ -455,7 +455,7 @@ public sealed class AutomaticCompactionTests {
   [Fact]
   public async Task EditingSteeringInvalidatesAnEarlierMarkerThatSummarizedThatSameRequest() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     var tool = new TestAgentTool("lookup", async (_, _, cancellation) => {
@@ -503,7 +503,7 @@ public sealed class AutomaticCompactionTests {
   [Fact]
   public async Task ContextWindowOverflowSummarizesAndRetriesWithoutRepeatingUserOrTool() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     int toolRuns = 0;
     var tool = new TestAgentTool("lookup", (_, _, _) => {
       Interlocked.Increment(ref toolRuns);
@@ -551,7 +551,7 @@ public sealed class AutomaticCompactionTests {
   [InlineData(true)]
   public async Task NonOverflowAndPartialOutputOverflowAreNeverRetried(bool partialOutput) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     int summaryCalls = 0;
     using var client = CreateClient((call, token) => call switch {
       1 => Complete(token),

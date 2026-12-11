@@ -13,7 +13,7 @@ public sealed class TranscriptPositionWriterTests {
   [Fact]
   public void PromotionStreamingAndToolHooksMaintainPositionsWithoutDuplicatingRetries() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
     UserMessageSubmission first = Input("🙂\0a"), second = Input("");
@@ -83,7 +83,7 @@ public sealed class TranscriptPositionWriterTests {
     using var database = new TemporaryDatabase();
     Guid session;
     TranscriptPositionState saved;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       Guid first = Write(["a🙂\n\0z"]), second = Write(["a", "🙂", "\n", "\0z"]);
       TranscriptPositionWindow whole = store.Positions.Locate(first, 0, long.MaxValue);
       TranscriptPositionWindow split = store.Positions.Locate(second, 0, long.MaxValue);
@@ -111,7 +111,7 @@ public sealed class TranscriptPositionWriterTests {
   [Fact]
   public void PositionFailureRollsBackPromotionAndOutputIncludingCommitFailure() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid(), output = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
     Admit(store, session, run, Input("one"));
@@ -148,7 +148,7 @@ public sealed class TranscriptPositionWriterTests {
   [Fact]
   public void HistoricalWeightWritesFailAtomicallyAndStaleWritersDoNotChangePositions() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
     Admit(store, session, run, Input("user"));
@@ -177,7 +177,7 @@ public sealed class TranscriptPositionWriterTests {
   [Fact]
   public async Task LocateEntryKeepsStateWeightsAndDescriptorsInOneSnapshotDuringStreaming() {
     using var database = new TemporaryDatabase();
-    using UrdStore writer = UrdStore.Open(database.Path);
+    using UrdStore writer = TestStore.Open(database);
     Guid session = writer.Sessions.CreatePrimary(Guid.NewGuid()).Id, run = Guid.NewGuid(), output = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, run, 0);
     UserMessageSubmission input = Input("u");

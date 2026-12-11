@@ -14,7 +14,7 @@ public sealed class SessionSnapshotStorageTests {
   [Fact]
   public void LargeHistoriesReadOnlyTheIndexedFirstUserPreview() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     SeedHistory(database, session, 0, 3000);
@@ -58,7 +58,7 @@ public sealed class SessionSnapshotStorageTests {
   [Fact]
   public void SnapshotContainsOnlyBoundedIdentityAndPreviewUntilAttemptStarts() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     string text = string.Concat(Enumerable.Repeat("pending 🙂", 4000));
     Guid input = Guid.NewGuid(), run = Guid.NewGuid();
@@ -88,7 +88,7 @@ public sealed class SessionSnapshotStorageTests {
     SessionExecutionResult failedRequestSettlement;
     SessionExecutionResult failedRunSettlement;
     string longError = new('x', 2048);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       Guid failedRequestExecution = Admit(store, session);
       var failedRequestIdentity = new ExecutionIdentity(session, failedRequestExecution, 0);
@@ -128,7 +128,7 @@ public sealed class SessionSnapshotStorageTests {
   [Fact]
   public void ContextUsageUsesReportedInputAndOutputCounts() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     RecordAttempt(store, session, new UsageDetails {
       InputTokenCount = 14, OutputTokenCount = 4, TotalTokenCount = 999
@@ -151,7 +151,7 @@ public sealed class SessionSnapshotStorageTests {
   [InlineData(true, true)]
   public void RunningAndStoppedRequestsKeepOnlyCompatibleMeasurements(bool copilot, bool changed) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     LlmSelection selection = TestLlmSelection.Default;
     if (copilot) {
@@ -182,7 +182,7 @@ public sealed class SessionSnapshotStorageTests {
   [InlineData(3, -1)]
   public void NegativeProviderUsageCountsRemainUnknown(int input, int output) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     RecordAttempt(store, session, new UsageDetails { InputTokenCount = input, OutputTokenCount = output });
 
@@ -192,7 +192,7 @@ public sealed class SessionSnapshotStorageTests {
   [Fact]
   public void ContextUsageFromPriorHistoryRevisionIsUnknown() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     (Guid execution, _) = RecordAttempt(store, session, new UsageDetails { InputTokenCount = 10, OutputTokenCount = 2 });
     Guid input = Guid.Parse((string)database.Scalar($"SELECT input_id FROM execution_runs WHERE run_id = '{execution:D}';")!);
@@ -205,7 +205,7 @@ public sealed class SessionSnapshotStorageTests {
   [Fact]
   public void NewCompactionProvidesEstimateUntilAMatchingRequestIsAttempted() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     (Guid execution, Guid request) = RecordAttempt(store, session,
         new UsageDetails { InputTokenCount = 100, OutputTokenCount = 20 });
@@ -225,7 +225,7 @@ public sealed class SessionSnapshotStorageTests {
   [Fact]
   public void MetricsBatchHandlesMultipleSessionsAndMissingIds() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid empty = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid measured = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     RecordAttempt(store, measured, new UsageDetails { InputTokenCount = 5, OutputTokenCount = 3 });

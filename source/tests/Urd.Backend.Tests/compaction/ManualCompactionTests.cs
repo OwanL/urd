@@ -23,7 +23,7 @@ public sealed class ManualCompactionTests {
     Guid sessionId;
     long revision;
     CompactionSummary saved;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       PrimarySession session = CreateSession(store, client);
       sessionId = session.Id;
       await SubmitTurnAsync(session, "ancient-turn: " + new string('x', 100_000));
@@ -83,7 +83,7 @@ public sealed class ManualCompactionTests {
   [Fact]
   public async Task OversizedLatestToolResultKeepsWholeTurnAndCompactsOlderHistory() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     // Below the model-facing output cap (ToolOutputLimits.MaxBytes) but far above the retained-history
     // token limit, so compaction still must keep the latest turn whole and cut older history.
     string toolResult = new('r', 48_000);
@@ -157,7 +157,7 @@ public sealed class ManualCompactionTests {
         throw new ProviderOperationException(ProviderFailure.ProviderUnavailable);
       return SummaryResponse();
     });
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     PrimarySession session = CreateSession(store, client);
     await SubmitTurnAsync(session, "ancient-turn: " + new string('x', 100_000));
     await SubmitTurnAsync(session, "latest-turn");
@@ -242,7 +242,7 @@ public sealed class ManualCompactionTests {
   [Fact]
   public async Task QueuedCompactionReservesItsIdBeforeContinueCanResumeAnInterruptedRun() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     int calls = 0;
@@ -308,7 +308,7 @@ public sealed class ManualCompactionTests {
   [Fact]
   public async Task CancelQueuedCompactionIsIdempotentAndDoesNotRunAfterBusyExecution() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     int calls = 0;
@@ -361,7 +361,7 @@ public sealed class ManualCompactionTests {
   [Fact]
   public async Task CancelQueuedCompactionDoesNotCancelStartedWork() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var busyEntered = Signal();
     var busyRelease = Signal();
     var entered = Signal();
@@ -402,7 +402,7 @@ public sealed class ManualCompactionTests {
   [Fact]
   public async Task HistoryEditCancelsQueuedCompactionWithAReadableReceipt() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     int calls = 0;
@@ -434,7 +434,7 @@ public sealed class ManualCompactionTests {
   [Fact]
   public async Task EmptyHistoryCannotBeCompacted() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete, _ => Task.FromResult(SummaryResponse()));
     PrimarySession session = CreateSession(store, client);
     SessionSnapshot snapshot = await session.ReadSnapshotAsync();
@@ -447,7 +447,7 @@ public sealed class ManualCompactionTests {
   [Fact]
   public async Task MeasuredLowUsageCannotBeCompacted() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(LowUsage, _ => Task.FromResult(SummaryResponse()));
     PrimarySession session = CreateSession(store, client);
     await SubmitTurnAsync(session, "short turn");
@@ -461,7 +461,7 @@ public sealed class ManualCompactionTests {
   [Fact]
   public async Task QueuedCompactionSkipsWhenSettledUsageIsLow() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var entered = Signal();
     var release = Signal();
     int summaries = 0;
@@ -526,7 +526,7 @@ public sealed class ManualCompactionTests {
         await cleanupRelease.Task;
       }
     });
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     PrimarySession session = CreateSession(store, client);
     await SubmitTurnAsync(session, "ancient-turn: " + new string('x', 100_000));
     await SubmitTurnAsync(session, "latest-turn");
@@ -576,7 +576,7 @@ public sealed class ManualCompactionTests {
     using var client = new ScriptedChatClient(Complete, _ => Interlocked.Increment(ref summaryCalls) == 2
         ? Task.FromException<ChatResponse>(new ProviderOperationException(ProviderFailure.ProviderUnavailable, "summary service timed out"))
         : Task.FromResult(SummaryResponse()));
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     PrimarySession session = CreateSession(store, client);
     await SubmitTurnAsync(session, "ancient-turn: " + new string('x', 100_000));
     await SubmitTurnAsync(session, "first-latest-turn");

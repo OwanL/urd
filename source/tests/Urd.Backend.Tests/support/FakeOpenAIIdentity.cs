@@ -16,8 +16,9 @@ internal sealed class FakeOpenAIIdentity : HttpMessageHandler {
   internal const string ClientId = "oaiapp_synthetic_urd";
   internal const string Subject = "synthetic-subject";
   internal const string GrantedScopes = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
-  private readonly RSA key = RSA.Create(2048);
-  private readonly RSA otherKey = RSA.Create(2048);
+  // Each handler serves the same synthetic issuer. Reuse its signing material, not its request state.
+  private static readonly Lazy<RSAParameters> signingKey = new(CreateSigningKey);
+  private static readonly Lazy<RSAParameters> wrongSigningKey = new(CreateSigningKey);
   private Dictionary<string, string> authorization = [];
 
   internal string Fault { get; set; } = "none";
@@ -65,7 +66,7 @@ internal sealed class FakeOpenAIIdentity : HttpMessageHandler {
     if (path == "/jwks") {
       Assert.Equal(HttpMethod.Get, request.Method);
       KeyGets++;
-      var publicKey = key.ExportParameters(false);
+      var publicKey = signingKey.Value;
       return Json(new { keys = new[] { new {
         kty = "RSA", kid = "ephemeral", use = "sig", alg = "RS256",
         n = Base64UrlEncoder.Encode(publicKey.Modulus!), e = Base64UrlEncoder.Encode(publicKey.Exponent!)
@@ -166,10 +167,11 @@ internal sealed class FakeOpenAIIdentity : HttpMessageHandler {
     if (Fault == "missing-subject") claims.Remove("sub");
     if (Fault == "missing-nonce" || (refresh && Fault != "refresh-id-nonce" && !Fault.EndsWith("wrong-nonce", StringComparison.Ordinal)))
       claims.Remove("nonce");
-    var signingKey = new RsaSecurityKey(Fault.EndsWith("wrong-key", StringComparison.Ordinal) ? otherKey : key) { KeyId = "ephemeral" };
+    var parameters = Fault.EndsWith("wrong-key", StringComparison.Ordinal) ? wrongSigningKey : signingKey;
+    var key = new RsaSecurityKey(parameters.Value) { KeyId = "ephemeral" };
     return new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(new SecurityTokenDescriptor {
       Claims = claims,
-      SigningCredentials = Fault == "unsigned" ? null : new SigningCredentials(signingKey, SecurityAlgorithms.RsaSha256)
+      SigningCredentials = Fault == "unsigned" ? null : new SigningCredentials(key, SecurityAlgorithms.RsaSha256)
     });
   }
 
@@ -180,12 +182,14 @@ internal sealed class FakeOpenAIIdentity : HttpMessageHandler {
     Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json")
   };
 
+  private static RSAParameters CreateSigningKey() {
+    using RSA key = RSA.Create(2048);
+    return key.ExportParameters(includePrivateParameters: true);
+  }
+
   protected override void Dispose(bool disposing) {
-    if (disposing) {
+    if (disposing)
       Disposed = true;
-      key.Dispose();
-      otherKey.Dispose();
-    }
     base.Dispose(disposing);
   }
 }

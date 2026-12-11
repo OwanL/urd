@@ -217,447 +217,454 @@ function assertToolResult(request: ModelRequest, name: string, callId: string, o
   assert.equal(text(results[0]!), output);
 }
 
-void test(
-  "a waking question delivers the sender's prompt and answer",
-  { timeout: 90_000 },
-  async (t) => {
-    const f = await setup(t);
-    const recipientTitle = "Fixture Recipient";
-    const askerTitle = "Fixture Asker";
-    const prompt = "What is the fixture answer for the broker scenario?";
-    const answer = "The fixture answer is 42 — café verified.";
+void test.describe("agent communication integration", { concurrency: 2 }, () => {
+  void test(
+    "a waking question delivers the sender's prompt and answer",
+    { timeout: 90_000 },
+    async (t) => {
+      const f = await setup(t);
+      const recipientTitle = "Fixture Recipient";
+      const askerTitle = "Fixture Asker";
+      const prompt = "What is the fixture answer for the broker scenario?";
+      const answer = "The fixture answer is 42 — café verified.";
 
-    f.titles.enqueue({ text: recipientTitle });
-    f.first.enqueue({ text: "Recipient standing by." });
-    const recipient = await f.create();
-    const recipientBoot = await f.submit(recipient, f.firstConnection, "Stand by for questions.");
-    await f.settle(recipient, recipientBoot);
-    await f.poll(
-      () => f.snapshot(recipient),
-      (value) => value.title === recipientTitle,
-    );
+      f.titles.enqueue({ text: recipientTitle });
+      f.first.enqueue({ text: "Recipient standing by." });
+      const recipient = await f.create();
+      const recipientBoot = await f.submit(recipient, f.firstConnection, "Stand by for questions.");
+      await f.settle(recipient, recipientBoot);
+      await f.poll(
+        () => f.snapshot(recipient),
+        (value) => value.title === recipientTitle,
+      );
 
-    f.titles.enqueue({ text: askerTitle });
-    f.second.enqueue({ text: "Asker standing by." });
-    const asker = await f.create();
-    const askerBoot = await f.submit(asker, f.secondConnection, "Stand by for questions.");
-    await f.settle(asker, askerBoot);
-    await f.poll(
-      () => f.snapshot(asker),
-      (value) => value.title === askerTitle,
-    );
+      f.titles.enqueue({ text: askerTitle });
+      f.second.enqueue({ text: "Asker standing by." });
+      const asker = await f.create();
+      const askerBoot = await f.submit(asker, f.secondConnection, "Stand by for questions.");
+      await f.settle(asker, askerBoot);
+      await f.poll(
+        () => f.snapshot(asker),
+        (value) => value.title === askerTitle,
+      );
 
-    f.first.enqueue({
-      text: "",
-      toolCall: {
-        id: "call-answer",
-        name: "answer_agent",
-        arguments: { answer },
-      },
-    });
-    f.first.enqueue({ text: "Answer delivered." });
-    const args = { recipient: recipientTitle, prompt, wake: true };
-    f.second.enqueue({
-      text: "",
-      toolCall: { id: "call-ask", name: "ask_agent", arguments: args },
-    });
-    f.second.enqueue({ text: "Answer relayed." });
-    const execution = await f.submit(
-      asker,
-      f.secondConnection,
-      "Ask the recipient for the answer.",
-    );
-    const woken = await f.poll(
-      () => f.snapshot(recipient),
-      (value) =>
-        value.unsettledExecutionId !== null ||
-        (value.lastSettlement !== null && value.lastSettlement.executionId !== recipientBoot),
-    );
-    const wakeId = woken.unsettledExecutionId ?? woken.lastSettlement?.executionId;
-    assert.ok(wakeId);
-    await f.settle(recipient, wakeId);
-    await f.settle(asker, execution);
+      f.first.enqueue({
+        text: "",
+        toolCall: {
+          id: "call-answer",
+          name: "answer_agent",
+          arguments: { answer },
+        },
+      });
+      f.first.enqueue({ text: "Answer delivered." });
+      const args = { recipient: recipientTitle, prompt, wake: true };
+      f.second.enqueue({
+        text: "",
+        toolCall: { id: "call-ask", name: "ask_agent", arguments: args },
+      });
+      f.second.enqueue({ text: "Answer relayed." });
+      const execution = await f.submit(
+        asker,
+        f.secondConnection,
+        "Ask the recipient for the answer.",
+      );
+      const woken = await f.poll(
+        () => f.snapshot(recipient),
+        (value) =>
+          value.unsettledExecutionId !== null ||
+          (value.lastSettlement !== null && value.lastSettlement.executionId !== recipientBoot),
+      );
+      const wakeId = woken.unsettledExecutionId ?? woken.lastSettlement?.executionId;
+      assert.ok(wakeId);
+      await f.settle(recipient, wakeId);
+      await f.settle(asker, execution);
 
-    assert.equal(f.first.calls.length, 3);
-    assert.equal(f.second.calls.length, 3);
-    const question = messages(f.first.calls[1]!.request).find((message) =>
-      text(message).includes(prompt),
-    );
-    assert.ok(question);
-    assert.ok(text(question).includes('[QUESTION FROM agent "Fixture Asker"'));
-    assert.ok(text(question).endsWith(prompt));
-    const window = await readTranscript(f.origin, recipient, f.signal);
-    const entries = window.rows.map((row) => row.entry);
-    const questionEntry = entries.find(
-      (entry) => entry.entry.executionId === wakeId && entry.entry.kind === "user",
-    );
-    assert.ok(questionEntry);
-    assert.equal(questionEntry.agentQuestion?.senderTitle, askerTitle);
-    assert.equal(
-      entries.find((entry) => entry.entry.executionId === recipientBoot)?.agentQuestion,
-      null,
-    );
-    assert.deepEqual(
-      entries
-        .filter((entry) => entry.entry.kind === "user" && entry.agentQuestion === null)
-        .map((entry) => entry.entry.executionId),
-      [recipientBoot],
-    );
-    assertToolResult(
-      f.first.calls[2]!.request,
-      "answer_agent",
-      "call-answer",
-      "The answer was delivered.",
-    );
-    assertToolResult(f.second.calls[2]!.request, "ask_agent", "call-ask", answer);
-    await f.transcript(asker, "call-ask", "ask_agent", args, answer);
-  },
-);
-
-void test("ask_user returns the verbatim custom answer", { timeout: 90_000 }, async (t) => {
-  const f = await setup(t);
-  const answer = '{\r\n  "answer": "Custom 東京 🧭"\r\n}';
-  const args = {
-    question: "Which option?",
-    context: "Context café",
-    choices: ["Choose café", "Other"],
-  };
-  f.first.enqueue({
-    text: "",
-    toolCall: { id: "call-user", name: "ask_user", arguments: args },
-  });
-  f.first.enqueue({ text: "Answered." });
-  const id = await f.create();
-  const execution = await f.submit(id, f.firstConnection, "Ask me.");
-  const question = await f.pending(id);
-  assertQuestion(question, {
-    id: question.id,
-    askingSessionId: id,
-    question: args.question,
-    context: args.context,
-    answers: args.choices,
-    sourceTitle: null,
-    background: false,
-  });
-  assert.ok(question.id);
-  let hasPendingUserQuestion: boolean | undefined;
-  const events = new SessionEvents(f.origin, {
-    connected() {},
-    change() {},
-    status(session, _status, _title, pending) {
-      if (session === id) hasPendingUserQuestion = pending;
+      assert.equal(f.first.calls.length, 3);
+      assert.equal(f.second.calls.length, 3);
+      const question = messages(f.first.calls[1]!.request).find((message) =>
+        text(message).includes(prompt),
+      );
+      assert.ok(question);
+      assert.ok(text(question).includes('[QUESTION FROM agent "Fixture Asker"'));
+      assert.ok(text(question).endsWith(prompt));
+      const window = await readTranscript(f.origin, recipient, f.signal);
+      const entries = window.rows.map((row) => row.entry);
+      const questionEntry = entries.find(
+        (entry) => entry.entry.executionId === wakeId && entry.entry.kind === "user",
+      );
+      assert.ok(questionEntry);
+      assert.equal(questionEntry.agentQuestion?.senderTitle, askerTitle);
+      assert.equal(
+        entries.find((entry) => entry.entry.executionId === recipientBoot)?.agentQuestion,
+        null,
+      );
+      assert.deepEqual(
+        entries
+          .filter((entry) => entry.entry.kind === "user" && entry.agentQuestion === null)
+          .map((entry) => entry.entry.executionId),
+        [recipientBoot],
+      );
+      assertToolResult(
+        f.first.calls[2]!.request,
+        "answer_agent",
+        "call-answer",
+        "The answer was delivered.",
+      );
+      assertToolResult(f.second.calls[2]!.request, "ask_agent", "call-ask", answer);
+      await f.transcript(asker, "call-ask", "ask_agent", args, answer);
     },
-    created() {},
-    disconnected() {},
-  });
-  t.after(() => events.stop());
-  events.update([id], []);
-  events.start();
-  await f.poll(
-    () => Promise.resolve(hasPendingUserQuestion),
-    (pending) => pending === true,
   );
-  await rejectsStatus(f.answer(id, question.id, "  \n "), 400);
-  await rejectsStatus(f.answer(id, question.id, 42), 400);
-  assert.equal((await f.questions(id)).length, 1);
-  assert.deepEqual(await f.answer(id, question.id, answer), { answer });
-  await f.poll(
-    () => Promise.resolve(hasPendingUserQuestion),
-    (pending) => pending === false,
-  );
-  events.stop();
-  await rejectsStatus(f.answer(id, question.id, answer), 409);
-  await f.settle(id, execution);
-  assert.deepEqual(await f.questions(id), []);
-  assertToolResult(f.first.calls[1]!.request, "ask_user", "call-user", answer);
-  await f.transcript(id, "call-user", "ask_user", args, answer);
-});
 
-void test(
-  "background ask_user permits steering before its answer",
-  { timeout: 90_000 },
-  async (t) => {
+  void test("ask_user returns the verbatim custom answer", { timeout: 90_000 }, async (t) => {
     const f = await setup(t);
-    const args = { question: "Background question?", choices: [], background: true };
+    const answer = '{\r\n  "answer": "Custom 東京 🧭"\r\n}';
+    const args = {
+      question: "Which option?",
+      context: "Context café",
+      choices: ["Choose café", "Other"],
+    };
     f.first.enqueue({
       text: "",
-      toolCall: { id: "call-background-user", name: "ask_user", arguments: args },
+      toolCall: { id: "call-user", name: "ask_user", arguments: args },
     });
-    f.first.enqueue({ text: "Waiting for the answer." });
-    f.first.enqueue({ text: "Steering received." });
-    f.first.enqueue({ text: "Answer received." });
+    f.first.enqueue({ text: "Answered." });
     const id = await f.create();
-    const execution = await f.submit(id, f.firstConnection, "Ask in the background.");
+    const execution = await f.submit(id, f.firstConnection, "Ask me.");
     const question = await f.pending(id);
     assertQuestion(question, {
       id: question.id,
       askingSessionId: id,
       question: args.question,
-      context: null,
-      answers: [],
+      context: args.context,
+      answers: args.choices,
       sourceTitle: null,
-      background: true,
+      background: false,
     });
-    const waiting = await f.poll(
-      () => f.snapshot(id),
-      (snapshot) => snapshot.isWaitingForBackgroundTools === true,
-    );
-    assert.deepEqual(waiting.backgroundTools, { names: ["ask_user"], additionalCount: 0 });
-    await f.submit(id, f.firstConnection, "Steering before the answer.");
+    assert.ok(question.id);
+    let hasPendingUserQuestion: boolean | undefined;
+    const events = new SessionEvents(f.origin, {
+      connected() {},
+      change() {},
+      status(session, _status, _title, pending) {
+        if (session === id) hasPendingUserQuestion = pending;
+      },
+      created() {},
+      disconnected() {},
+    });
+    t.after(() => events.stop());
+    events.update([id], []);
+    events.start();
     await f.poll(
-      async () => f.first.calls.length,
-      (count) => count >= 3,
+      () => Promise.resolve(hasPendingUserQuestion),
+      (pending) => pending === true,
     );
-    assert.ok(
-      messages(f.first.calls[2]!.request).some((message) =>
-        text(message).includes("Steering before the answer."),
-      ),
-    );
+    await rejectsStatus(f.answer(id, question.id, "  \n "), 400);
+    await rejectsStatus(f.answer(id, question.id, 42), 400);
     assert.equal((await f.questions(id)).length, 1);
-    const answer = "Background answer";
     assert.deepEqual(await f.answer(id, question.id, answer), { answer });
-    await f.settle(id, execution);
-    assert.equal((await f.snapshot(id)).backgroundTools, undefined);
-    assert.ok(
-      f.first.calls
-        .slice(3)
-        .some(({ request }) => messages(request).some((message) => text(message).includes(answer))),
-    );
-  },
-);
-
-void test(
-  "activity cancellation stops one background call and reports it to the model",
-  { timeout: 90_000 },
-  async (t) => {
-    const f = await setup(t);
-    f.first.enqueue({
-      text: "",
-      toolCall: {
-        id: "call-cancel-question",
-        name: "ask_user",
-        arguments: { question: "Stay pending until cancelled?", choices: [], background: true },
-      },
-    });
-    f.first.enqueue({ text: "Waiting for the answer." });
-    const id = await f.create();
-    const executionId = await f.submit(id, f.firstConnection, "Ask in the background.");
-    await f.pending(id);
-    const running = await f.poll(
-      () => f.client.getActivity(id, executionId, f.signal),
-      (activity) => activity?.calls.some((call) => call.callId === "call-cancel-question") === true,
-    );
-    assert.ok(running);
-    const call = running.calls.find((item) => item.callId === "call-cancel-question");
-    assert.ok(call);
-    assert.equal(call.name, "ask_user");
-    assert.equal(call.isBackground, true);
-    assert.ok(Number.isFinite(Date.parse(call.startedAt)));
-    assert.equal(call.stopping, false);
-    assert.equal(call.agent, null);
-
-    const target = {
-      rootExecutionId: executionId,
-      sessionId: id,
-      executionId,
-      requestId: call.requestId,
-      callId: call.callId,
-    };
-    await rejectsStatus(
-      f.client.cancelActivityCall(id, { ...target, executionId: randomUUID() }),
-      409,
-    );
-    assert.equal((await f.questions(id)).length, 1);
-    assert.deepEqual(await f.client.cancelActivityCall(id, target), { requested: true });
-    await f.settle(id, executionId);
-    assert.equal(await f.client.getActivity(id, executionId, f.signal), null);
-    assert.deepEqual(await f.questions(id), []);
-    const continuation = messages(f.first.calls.at(-1)!.request).map(text).join("\n");
-    assert.match(
-      continuation,
-      /Results from background ask_user call, ID: call-cancel-question \(cancelled\)\s+The user stopped this tool call after it ran for /,
-    );
-  },
-);
-
-void test(
-  "activity scopes nested tool cancellation to the owning primary run",
-  { timeout: 90_000 },
-  async (t) => {
-    const f = await setup(t);
-    const recipientTitle = "Separate Recipient";
-    f.titles.enqueue({ text: recipientTitle });
-    f.first.enqueue({
-      text: "",
-      toolCall: {
-        id: "call-hold-recipient",
-        name: "ask_user",
-        arguments: { question: "Continue?", choices: [] },
-      },
-    });
-    const recipient = await f.create();
-    const recipientExecution = await f.submit(recipient, f.firstConnection, "Wait for the user.");
-    const userQuestion = await f.pending(recipient);
     await f.poll(
-      () => f.snapshot(recipient),
-      (value) => value.title === recipientTitle,
+      () => Promise.resolve(hasPendingUserQuestion),
+      (pending) => pending === false,
     );
+    events.stop();
+    await rejectsStatus(f.answer(id, question.id, answer), 409);
+    await f.settle(id, execution);
+    assert.deepEqual(await f.questions(id), []);
+    assertToolResult(f.first.calls[1]!.request, "ask_user", "call-user", answer);
+    await f.transcript(id, "call-user", "ask_user", args, answer);
+  });
 
-    const task = "This delegation task must not be published in activity data.";
-    const prompt = "This question must not be published in activity data.";
-    f.first.enqueue({
-      text: "",
-      toolCall: {
-        id: "call-delegate",
-        name: "subagent",
-        arguments: { bucket: "small", includeUserInput: false, task },
-      },
-    });
-    const childConversation = (request: ModelRequest) =>
-      request.tools?.some((tool) => tool.function?.name === "ask_agent") === true;
-    f.second.enqueue(
-      {
+  void test(
+    "background ask_user permits steering before its answer",
+    { timeout: 90_000 },
+    async (t) => {
+      const f = await setup(t);
+      const args = { question: "Background question?", choices: [], background: true };
+      f.first.enqueue({
+        text: "",
+        toolCall: { id: "call-background-user", name: "ask_user", arguments: args },
+      });
+      f.first.enqueue({ text: "Waiting for the answer." });
+      f.first.enqueue({ text: "Steering received." });
+      f.first.enqueue({ text: "Answer received." });
+      const id = await f.create();
+      const execution = await f.submit(id, f.firstConnection, "Ask in the background.");
+      const question = await f.pending(id);
+      assertQuestion(question, {
+        id: question.id,
+        askingSessionId: id,
+        question: args.question,
+        context: null,
+        answers: [],
+        sourceTitle: null,
+        background: true,
+      });
+      const waiting = await f.poll(
+        () => f.snapshot(id),
+        (snapshot) => snapshot.isWaitingForBackgroundTools === true,
+      );
+      assert.deepEqual(waiting.backgroundTools, { names: ["ask_user"], additionalCount: 0 });
+      await f.submit(id, f.firstConnection, "Steering before the answer.");
+      await f.poll(
+        async () => f.first.calls.length,
+        (count) => count >= 3,
+      );
+      assert.ok(
+        messages(f.first.calls[2]!.request).some((message) =>
+          text(message).includes("Steering before the answer."),
+        ),
+      );
+      assert.equal((await f.questions(id)).length, 1);
+      const answer = "Background answer";
+      assert.deepEqual(await f.answer(id, question.id, answer), { answer });
+      await f.settle(id, execution);
+      assert.equal((await f.snapshot(id)).backgroundTools, undefined);
+      assert.ok(
+        f.first.calls
+          .slice(3)
+          .some(({ request }) =>
+            messages(request).some((message) => text(message).includes(answer)),
+          ),
+      );
+    },
+  );
+
+  void test(
+    "activity cancellation stops one background call and reports it to the model",
+    { timeout: 90_000 },
+    async (t) => {
+      const f = await setup(t);
+      f.first.enqueue({
         text: "",
         toolCall: {
-          id: "call-child-ask",
-          name: "ask_agent",
-          arguments: { recipient: recipientTitle, prompt, wake: true },
+          id: "call-cancel-question",
+          name: "ask_user",
+          arguments: { question: "Stay pending until cancelled?", choices: [], background: true },
         },
-      },
-      childConversation,
-    );
-    const root = await f.create();
-    const rootExecutionId = await f.submit(root, f.firstConnection, "Ask via a subagent.");
-    const activity = await f.poll(
-      () => f.client.getActivity(root, rootExecutionId, f.signal),
-      (node) =>
-        node?.calls.some(
-          (call) =>
-            call.callId === "call-delegate" &&
-            call.agent?.calls.some((leaf) => leaf.callId === "call-child-ask"),
-        ) === true,
-    );
-    assert.ok(activity);
-    assert.equal(activity.sessionId, root);
-    assert.equal(activity.executionId, rootExecutionId);
-    const child = activity.calls.find((call) => call.callId === "call-delegate")?.agent;
-    assert.ok(child);
-    const call = child.calls.find((call) => call.callId === "call-child-ask");
-    assert.ok(call);
-    assert.equal(call.name, "ask_agent");
-    assert.ok(!JSON.stringify(activity).includes(task));
-    assert.ok(!JSON.stringify(activity).includes(prompt));
+      });
+      f.first.enqueue({ text: "Waiting for the answer." });
+      const id = await f.create();
+      const executionId = await f.submit(id, f.firstConnection, "Ask in the background.");
+      await f.pending(id);
+      const running = await f.poll(
+        () => f.client.getActivity(id, executionId, f.signal),
+        (activity) =>
+          activity?.calls.some((call) => call.callId === "call-cancel-question") === true,
+      );
+      assert.ok(running);
+      const call = running.calls.find((item) => item.callId === "call-cancel-question");
+      assert.ok(call);
+      assert.equal(call.name, "ask_user");
+      assert.equal(call.isBackground, true);
+      assert.ok(Number.isFinite(Date.parse(call.startedAt)));
+      assert.equal(call.stopping, false);
+      assert.equal(call.agent, null);
 
-    const target = {
-      rootExecutionId,
-      sessionId: child.sessionId,
-      executionId: child.executionId,
-      requestId: call.requestId,
-      callId: call.callId,
-    };
-    assert.equal(await f.client.getActivity(recipient, rootExecutionId, f.signal), null);
-    assert.equal(await f.client.getActivity(child.sessionId, child.executionId, f.signal), null);
-    await rejectsStatus(
-      f.client.cancelActivityCall(recipient, { ...target, rootExecutionId: recipientExecution }),
-      409,
-    );
-    assert.deepEqual(await f.client.cancelActivityCall(root, target), { requested: true });
-    await f.settle(root, rootExecutionId);
-    const childResponse = f.second.calls.filter(({ request }) => childConversation(request)).at(-1);
-    assert.ok(childResponse);
-    const cancelled = messages(childResponse.request).find(
-      (message) => message.role === "tool" && message.tool_call_id === call.callId,
-    );
-    assert.ok(cancelled);
-    assert.match(text(cancelled), /^The user stopped this tool call after it ran for /);
-    assert.deepEqual(await f.questions(recipient), [userQuestion]);
-    await f.answer(recipient, userQuestion.id, "Proceed.");
-    await f.settle(recipient, recipientExecution);
-  },
-);
-
-void test("ask_user is offered only to the primary agent", { timeout: 90_000 }, async (t) => {
-  const f = await setup(t);
-  const args = { bucket: "small", includeUserInput: false, task: "Return a short report." };
-  const report = "Child report — café 東京.";
-  f.first.enqueue({
-    text: "",
-    toolCall: { id: "call-child", name: "subagent", arguments: args },
-  });
-  f.first.enqueue({ text: "Child finished." });
-  // Auxiliary requests expose only read/bash. Do not let a title or skill pass consume the report.
-  const isChildConversation = (request: ModelRequest) =>
-    request.tools?.some((tool) => tool.function?.name === "write") === true;
-  f.second.enqueue(
-    { text: report, usage: { inputTokens: 23, outputTokens: 7 } },
-    isChildConversation,
+      const target = {
+        rootExecutionId: executionId,
+        sessionId: id,
+        executionId,
+        requestId: call.requestId,
+        callId: call.callId,
+      };
+      await rejectsStatus(
+        f.client.cancelActivityCall(id, { ...target, executionId: randomUUID() }),
+        409,
+      );
+      assert.equal((await f.questions(id)).length, 1);
+      assert.deepEqual(await f.client.cancelActivityCall(id, target), { requested: true });
+      await f.settle(id, executionId);
+      assert.equal(await f.client.getActivity(id, executionId, f.signal), null);
+      assert.deepEqual(await f.questions(id), []);
+      const continuation = messages(f.first.calls.at(-1)!.request).map(text).join("\n");
+      assert.match(
+        continuation,
+        /Results from background ask_user call, ID: call-cancel-question \(cancelled\)\s+The user stopped this tool call after it ran for /,
+      );
+    },
   );
-  const id = await f.create();
-  const execution = await f.submit(id, f.firstConnection, "Delegate a task.");
-  await f.settle(id, execution);
 
-  const childCalls = f.second.calls.filter(({ request }) => isChildConversation(request));
-  assert.equal(childCalls.length, 1);
-  const childRequest = childCalls[0]!.request;
-  const childTools = (childRequest.tools ?? []).map((tool) => tool.function?.name);
-  assert.ok(childTools.includes("ask_agent"));
-  assert.ok(!childTools.includes("ask_user"));
-  assert.ok(f.first.calls[0]!.request.tools?.some((tool) => tool.function?.name === "ask_user"));
-  assertToolResult(f.first.calls[1]!.request, "subagent", "call-child", report);
-  await f.transcript(id, "call-child", "subagent", args, report);
-  const childUsers = messages(childRequest).filter((message) => message.role === "user");
-  assert.equal(childUsers.length, 1);
-  assert.equal(text(childUsers[0]!), args.task);
-  const window = await readTranscript(f.origin, id, f.signal);
-  const call = window.rows
-    .map((row) => row.entry)
-    .find((entry) => entry.tool?.callId === "call-child");
-  assert.ok(call?.tool);
-  const child = await f.client.getSubagentForCall(
-    id,
-    call.tool.requestId,
-    call.tool.callId,
-    f.signal,
+  void test(
+    "activity scopes nested tool cancellation to the owning primary run",
+    { timeout: 90_000 },
+    async (t) => {
+      const f = await setup(t);
+      const recipientTitle = "Separate Recipient";
+      f.titles.enqueue({ text: recipientTitle });
+      f.first.enqueue({
+        text: "",
+        toolCall: {
+          id: "call-hold-recipient",
+          name: "ask_user",
+          arguments: { question: "Continue?", choices: [] },
+        },
+      });
+      const recipient = await f.create();
+      const recipientExecution = await f.submit(recipient, f.firstConnection, "Wait for the user.");
+      const userQuestion = await f.pending(recipient);
+      await f.poll(
+        () => f.snapshot(recipient),
+        (value) => value.title === recipientTitle,
+      );
+
+      const task = "This delegation task must not be published in activity data.";
+      const prompt = "This question must not be published in activity data.";
+      f.first.enqueue({
+        text: "",
+        toolCall: {
+          id: "call-delegate",
+          name: "subagent",
+          arguments: { bucket: "small", includeUserInput: false, task },
+        },
+      });
+      const childConversation = (request: ModelRequest) =>
+        request.tools?.some((tool) => tool.function?.name === "ask_agent") === true;
+      f.second.enqueue(
+        {
+          text: "",
+          toolCall: {
+            id: "call-child-ask",
+            name: "ask_agent",
+            arguments: { recipient: recipientTitle, prompt, wake: true },
+          },
+        },
+        childConversation,
+      );
+      const root = await f.create();
+      const rootExecutionId = await f.submit(root, f.firstConnection, "Ask via a subagent.");
+      const activity = await f.poll(
+        () => f.client.getActivity(root, rootExecutionId, f.signal),
+        (node) =>
+          node?.calls.some(
+            (call) =>
+              call.callId === "call-delegate" &&
+              call.agent?.calls.some((leaf) => leaf.callId === "call-child-ask"),
+          ) === true,
+      );
+      assert.ok(activity);
+      assert.equal(activity.sessionId, root);
+      assert.equal(activity.executionId, rootExecutionId);
+      const child = activity.calls.find((call) => call.callId === "call-delegate")?.agent;
+      assert.ok(child);
+      const call = child.calls.find((call) => call.callId === "call-child-ask");
+      assert.ok(call);
+      assert.equal(call.name, "ask_agent");
+      assert.ok(!JSON.stringify(activity).includes(task));
+      assert.ok(!JSON.stringify(activity).includes(prompt));
+
+      const target = {
+        rootExecutionId,
+        sessionId: child.sessionId,
+        executionId: child.executionId,
+        requestId: call.requestId,
+        callId: call.callId,
+      };
+      assert.equal(await f.client.getActivity(recipient, rootExecutionId, f.signal), null);
+      assert.equal(await f.client.getActivity(child.sessionId, child.executionId, f.signal), null);
+      await rejectsStatus(
+        f.client.cancelActivityCall(recipient, { ...target, rootExecutionId: recipientExecution }),
+        409,
+      );
+      assert.deepEqual(await f.client.cancelActivityCall(root, target), { requested: true });
+      await f.settle(root, rootExecutionId);
+      const childResponse = f.second.calls
+        .filter(({ request }) => childConversation(request))
+        .at(-1);
+      assert.ok(childResponse);
+      const cancelled = messages(childResponse.request).find(
+        (message) => message.role === "tool" && message.tool_call_id === call.callId,
+      );
+      assert.ok(cancelled);
+      assert.match(text(cancelled), /^The user stopped this tool call after it ran for /);
+      assert.deepEqual(await f.questions(recipient), [userQuestion]);
+      await f.answer(recipient, userQuestion.id, "Proceed.");
+      await f.settle(recipient, recipientExecution);
+    },
   );
-  assert.ok(child);
-  assert.equal(child.parentId, id);
-  assert.ok(child.title);
-  const view = await f.client.getSubagentView(child.id, f.signal);
-  assert.equal(view.parentId, id);
-  assert.equal(view.title, child.title);
-  assert.equal(view.live, false);
-  assert.equal(view.modelId, "fixture-a");
-  assert.equal(view.reasoningEffort, "high");
-  assert.deepEqual(view.contextUsage, { usedTokens: 30, source: "measured" });
-  assert.equal(view.workingTime?.startedAt, null);
-  assert.equal(view.workingTime?.hasUnknownDuration, false);
-  const childWindow = await readTranscript(f.origin, child.id, f.signal, id);
-  assert.ok(childWindow.rows.length > 0);
-  assert.deepEqual(await f.client.getLiveSubagents(id, f.signal), []);
-  assert.deepEqual(await f.questions(id), []);
-});
 
-void test(
-  "Stop removes a pending user question and expires its answer",
-  { timeout: 90_000 },
-  async (t) => {
+  void test("ask_user is offered only to the primary agent", { timeout: 90_000 }, async (t) => {
     const f = await setup(t);
+    const args = { bucket: "small", includeUserInput: false, task: "Return a short report." };
+    const report = "Child report — café 東京.";
     f.first.enqueue({
       text: "",
-      toolCall: {
-        id: "call-stop-user",
-        name: "ask_user",
-        arguments: { question: "Stop?", choices: [] },
-      },
+      toolCall: { id: "call-child", name: "subagent", arguments: args },
     });
-    const id = await f.create();
-    const execution = await f.submit(id, f.firstConnection, "Ask and wait.");
-    const question = await f.pending(id);
-    await f.client.stopExecution(id, execution, "interrupt");
-    await f.poll(
-      () => f.questions(id),
-      (items) => items.length === 0,
+    f.first.enqueue({ text: "Child finished." });
+    // Auxiliary requests expose only read/bash. Do not let a title or skill pass consume the report.
+    const isChildConversation = (request: ModelRequest) =>
+      request.tools?.some((tool) => tool.function?.name === "write") === true;
+    f.second.enqueue(
+      { text: report, usage: { inputTokens: 23, outputTokens: 7 } },
+      isChildConversation,
     );
-    await rejectsStatus(f.answer(id, question.id, "Too late"), 409);
-  },
-);
+    const id = await f.create();
+    const execution = await f.submit(id, f.firstConnection, "Delegate a task.");
+    await f.settle(id, execution);
+
+    const childCalls = f.second.calls.filter(({ request }) => isChildConversation(request));
+    assert.equal(childCalls.length, 1);
+    const childRequest = childCalls[0]!.request;
+    const childTools = (childRequest.tools ?? []).map((tool) => tool.function?.name);
+    assert.ok(childTools.includes("ask_agent"));
+    assert.ok(!childTools.includes("ask_user"));
+    assert.ok(f.first.calls[0]!.request.tools?.some((tool) => tool.function?.name === "ask_user"));
+    assertToolResult(f.first.calls[1]!.request, "subagent", "call-child", report);
+    await f.transcript(id, "call-child", "subagent", args, report);
+    const childUsers = messages(childRequest).filter((message) => message.role === "user");
+    assert.equal(childUsers.length, 1);
+    assert.equal(text(childUsers[0]!), args.task);
+    const window = await readTranscript(f.origin, id, f.signal);
+    const call = window.rows
+      .map((row) => row.entry)
+      .find((entry) => entry.tool?.callId === "call-child");
+    assert.ok(call?.tool);
+    const child = await f.client.getSubagentForCall(
+      id,
+      call.tool.requestId,
+      call.tool.callId,
+      f.signal,
+    );
+    assert.ok(child);
+    assert.equal(child.parentId, id);
+    assert.ok(child.title);
+    const view = await f.client.getSubagentView(child.id, f.signal);
+    assert.equal(view.parentId, id);
+    assert.equal(view.title, child.title);
+    assert.equal(view.live, false);
+    assert.equal(view.modelId, "fixture-a");
+    assert.equal(view.reasoningEffort, "high");
+    assert.deepEqual(view.contextUsage, { usedTokens: 30, source: "measured" });
+    assert.equal(view.workingTime?.startedAt, null);
+    assert.equal(view.workingTime?.hasUnknownDuration, false);
+    const childWindow = await readTranscript(f.origin, child.id, f.signal, id);
+    assert.ok(childWindow.rows.length > 0);
+    assert.deepEqual(await f.client.getLiveSubagents(id, f.signal), []);
+    assert.deepEqual(await f.questions(id), []);
+  });
+
+  void test(
+    "Stop removes a pending user question and expires its answer",
+    { timeout: 90_000 },
+    async (t) => {
+      const f = await setup(t);
+      f.first.enqueue({
+        text: "",
+        toolCall: {
+          id: "call-stop-user",
+          name: "ask_user",
+          arguments: { question: "Stop?", choices: [] },
+        },
+      });
+      const id = await f.create();
+      const execution = await f.submit(id, f.firstConnection, "Ask and wait.");
+      const question = await f.pending(id);
+      await f.client.stopExecution(id, execution, "interrupt");
+      await f.poll(
+        () => f.questions(id),
+        (items) => items.length === 0,
+      );
+      await rejectsStatus(f.answer(id, question.id, "Too late"), 409);
+    },
+  );
+});

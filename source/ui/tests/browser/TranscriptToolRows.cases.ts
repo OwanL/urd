@@ -1,27 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("TranscriptToolRowsFixture");
 
 void test("transcript tool rows retain drafts and support icon inspection", async (t) => {
-  const server = await createServer({
-    configFile: false,
-    optimizeDeps: { noDiscovery: true },
-    server: { port: 0 },
-    appType: "custom",
-  });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/transcript-tool-rows") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/TranscriptToolRowsFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await fixture.newPage(t);
   const requests: URL[] = [];
   let releasePreview!: () => void;
   const preview = new Promise<void>((resolve) => (releasePreview = resolve));
@@ -42,7 +26,7 @@ void test("transcript tool rows retain drafts and support icon inspection", asyn
       },
     });
   });
-  await page.goto(`${server.resolvedUrls!.local[0]}transcript-tool-rows`);
+  await page.goto(await fixture.url());
   const drafts = page.locator('[data-tool-row-kind="draft"]');
   assert.equal(await drafts.count(), 3);
   assert.deepEqual(

@@ -1,26 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium, type Browser } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("CompactionSliderFixture");
 
 void test("a compaction drag previews values but commits only on release", async (t) => {
-  const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
-  let browser: Browser | undefined;
-  t.after(async () => {
-    await browser?.close();
-    await server.close();
-  });
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/compaction-slider-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/CompactionSliderFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 720, height: 500 } });
-  await page.goto(`${server.resolvedUrls!.local[0]}compaction-slider-test`);
+  const page = await fixture.newPage(t, { viewport: { width: 720, height: 500 } });
+  await page.goto(await fixture.url());
   const slider = page.getByRole("slider", { name: "Compaction trigger" });
   await slider.waitFor();
   const commits = page.getByRole("status", { name: "Committed values" });

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { chromium, type Browser, type Page } from "playwright";
-import { createServer } from "vite";
+import type { Page } from "playwright";
 import { deferred } from "../support/Deferred.ts";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const browser = viteBrowserFixture("TranscriptImageParityFixture");
 
 void test(
   "managed GIFs animate and pasted images decode on demand without shifting layout",
@@ -330,24 +332,9 @@ void test("visible images can swap the single oversized slot on demand", async (
 });
 
 async function imageFixture(t: TestContext, scenario?: string) {
-  const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
-  let browser: Browser | undefined;
-  t.after(async () => {
-    await browser?.close();
-    await server.close();
-  });
-  server.middlewares.use((request, response, next) => {
-    if (request.url?.split("?")[0] !== "/transcript-image-parity") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><div id="app"></div><script type="module" src="/tests/browser/TranscriptImageParityFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 900, height: 600 } });
+  const page = await browser.newPage(t, { viewport: { width: 900, height: 600 } });
   page.setDefaultTimeout(5_000);
-  const address = `${server.resolvedUrls!.local[0]}transcript-image-parity${scenario ? `?case=${scenario}` : ""}`;
+  const address = await browser.url(scenario ? `?case=${scenario}` : "");
   return { page, address };
 }
 

@@ -1,25 +1,10 @@
 import assert from "node:assert/strict";
-import test, { type TestContext } from "node:test";
-import { chromium, type BrowserContext } from "playwright";
-import { createServer } from "vite";
+import test from "node:test";
+import type { BrowserContext } from "playwright";
 import type { UiPreferencePatch, UiPreferences } from "../../preferences/PreferencesClient.ts";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
-async function startFixture(t: TestContext) {
-  const server = await createServer({ server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/attention-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/AttentionSoundsFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const url = new URL("attention-test", server.resolvedUrls!.local[0]!);
-  return { browser, url };
-}
+const fixture = viteBrowserFixture("AttentionSoundsFixture");
 
 async function mockPreferences(context: BrowserContext) {
   let ui: UiPreferences = { alwaysAnimate: null, attentionSounds: null };
@@ -41,11 +26,10 @@ async function mockPreferences(context: BrowserContext) {
 }
 
 void test("browser chimes work in the background without keeping chat subscriptions", async (t) => {
-  const { browser, url } = await startFixture(t);
-  const context = await browser.newContext();
+  const context = await fixture.newContext(t);
   await mockPreferences(context);
   const page = await context.newPage();
-  await page.goto(url.href);
+  await page.goto(await fixture.url());
   await page.waitForFunction(() => window.attentionFixture?.registrations.length === 1);
   const send = (kind: string) =>
     page.evaluate((kind) => window.attentionFixture.send("attention", { kind }), kind);
@@ -92,17 +76,16 @@ void test("browser chimes work in the background without keeping chat subscripti
 });
 
 void test("motion rolls back a failed save and syncs successful saves across tabs", async (t) => {
-  const { browser, url } = await startFixture(t);
-  const context = await browser.newContext({ reducedMotion: "reduce" });
+  const context = await fixture.newContext(t, { reducedMotion: "reduce" });
   const mock = await mockPreferences(context);
   const page = await context.newPage();
-  await page.goto(url.href);
+  await page.goto(await fixture.url());
   const motion = page.getByRole("checkbox", { name: "Always animate" });
   assert.equal(await motion.isChecked(), false);
   await page.locator("html[data-reduced-motion] > body").waitFor();
 
   const peer = await context.newPage();
-  await peer.goto(url.href);
+  await peer.goto(await fixture.url());
   await peer.locator("input:enabled").first().waitFor();
   let releaseFailure!: () => void;
   mock.nextFailure = new Promise<void>((resolve) => {

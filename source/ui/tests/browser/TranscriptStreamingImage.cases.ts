@@ -1,28 +1,13 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("TranscriptStreamingImageFixture");
 
 async function streamingImageFixture(t: TestContext) {
-  const server = await createServer({
-    configFile: false,
-    server: { port: 0, watch: null },
-    appType: "custom",
-  });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url?.split("?")[0] !== "/streaming-image") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/TranscriptStreamingImageFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await fixture.newPage(t);
   page.setDefaultTimeout(5_000);
-  const url = `${server.resolvedUrls!.local[0]}streaming-image`;
+  const url = await fixture.url();
   const surface = page.locator(".transcript-surface:not(.transcript-stage)");
   return { page, surface, url };
 }

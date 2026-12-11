@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { chromium, type Page, type Request } from "playwright";
+import type { Page, Request } from "playwright";
+import { chromiumFixture } from "../support/ChromiumFixture.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type {
   TranscriptTarget,
@@ -22,6 +23,8 @@ import {
   submitComposerPrompt,
   waitForRun,
 } from "./TranscriptHost.ts";
+
+const chromium = chromiumFixture();
 
 // Run explicitly with a Release Server containing the built production UI.
 const options = { timeout: 120_000 };
@@ -145,10 +148,8 @@ function workspaceReading() {
       );
     }
 
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const page = await host.browserPage(
-      await browser.newContext({
+      await chromium.newContext(t, {
         viewport: { width: 1_280, height: 800 },
         reducedMotion: "reduce",
       }),
@@ -191,7 +192,7 @@ function workspaceReading() {
     );
 
     await verifySustainedScrolling(page, "wheel");
-    const mobileContext = await browser.newContext({
+    const mobileContext = await chromium.newContext(t, {
       viewport: { width: 390, height: 700 },
       isMobile: true,
       hasTouch: true,
@@ -234,7 +235,10 @@ function workspaceReading() {
     await jump(page).waitFor();
 
     const observer = await host.browserPage(
-      await browser.newContext({ viewport: { width: 900, height: 680 }, reducedMotion: "reduce" }),
+      await chromium.newContext(t, {
+        viewport: { width: 900, height: 680 },
+        reducedMotion: "reduce",
+      }),
       id,
     );
     await visibleTranscriptText(observer, tailMarker);
@@ -452,10 +456,11 @@ void test("Transcript selection drag keeps paging into older history", options, 
     await host.run(session, "Selection drag archive", { text: history }),
   );
 
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
   const page = await host.browserPage(
-    await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" }),
+    await chromium.newContext(t, {
+      viewport: { width: 1280, height: 800 },
+      reducedMotion: "reduce",
+    }),
     session,
   );
   await visibleTranscriptText(page, marker);
@@ -739,10 +744,8 @@ function firstPaintedTitle() {
       neighbor,
       await host.run(neighbor, "Open another chat", { text: "Neighbor ready" }),
     );
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const page = await host.browserPage(
-      await browser.newContext({ reducedMotion: "reduce" }),
+      await chromium.newContext(t, { reducedMotion: "reduce" }),
       neighbor,
     );
     await visibleTranscriptText(page, "Neighbor ready");
@@ -784,10 +787,8 @@ void test("retained return waits for current control facts", options, async (t) 
     await host.run(other, "Other prompt", { text: "Other answer" }),
   );
 
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
   const page = await host.browserPage(
-    await browser.newContext({ reducedMotion: "reduce" }),
+    await chromium.newContext(t, { reducedMotion: "reduce" }),
     target,
     installHeldTranscriptSnapshot,
   );
@@ -839,11 +840,9 @@ void test(
       await host.run(session, "Work prompt", { text: latest }),
     );
 
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     for (const pending of ["none", "Jump to latest"] as const) {
       await t.test(pending, async () => {
-        const context = await browser.newContext({
+        const context = await chromium.newContext(t, {
           viewport: { width: 1000, height: 650 },
           reducedMotion: "reduce",
         });
@@ -912,10 +911,11 @@ void test("Jump to latest during handoff navigates the displayed chat", options,
     await host.run(destination, "Destination chat", { text: destinationText }),
   );
 
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
   const page = await host.browserPage(
-    await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" }),
+    await chromium.newContext(t, {
+      viewport: { width: 1280, height: 800 },
+      reducedMotion: "reduce",
+    }),
     displayed,
     installHeldTranscriptSnapshot,
   );
@@ -971,10 +971,11 @@ void test(
       await host.run(target, "Target chat", { text: targetText }),
     );
 
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const page = await host.browserPage(
-      await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" }),
+      await chromium.newContext(t, {
+        viewport: { width: 1280, height: 800 },
+        reducedMotion: "reduce",
+      }),
       displayed,
       installHeldTranscriptSnapshot,
     );

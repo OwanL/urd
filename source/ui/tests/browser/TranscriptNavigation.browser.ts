@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
+import { chromiumFixture } from "../support/ChromiumFixture.ts";
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 import { transcriptPort, visibleTranscriptText } from "./TranscriptFrames.ts";
+
+const chromium = chromiumFixture();
+const classicScrollbarChromium = chromiumFixture({
+  ignoreDefaultArgs: ["--hide-scrollbars"],
+  args: ["--disable-features=OverlayScrollbar"],
+});
 
 // Run explicitly with a Release Server containing the built production UI.
 const options = { timeout: 120_000 };
@@ -19,12 +25,7 @@ void test(
       (_, index) => `Navigation paragraph ${index}: ${"A sentence for scrolling. ".repeat(8)}`,
     ).join("\n\n");
     await waitForRun(host.client, session, await host.run(session, opening, { text: answer }));
-    const browser = await chromium.launch({
-      ignoreDefaultArgs: ["--hide-scrollbars"],
-      args: ["--disable-features=OverlayScrollbar"],
-    });
-    t.after(() => browser.close());
-    const context = await browser.newContext({
+    const context = await classicScrollbarChromium.newContext(t, {
       viewport: { width: 390, height: 700 },
       isMobile: true,
       hasTouch: true,
@@ -128,7 +129,10 @@ void test(
     await returnToLatest("touch");
 
     const desktop = await host.browserPage(
-      await browser.newContext({ viewport: { width: 2000, height: 750 }, reducedMotion: "reduce" }),
+      await classicScrollbarChromium.newContext(t, {
+        viewport: { width: 2000, height: 750 },
+        reducedMotion: "reduce",
+      }),
       session,
     );
     await visibleTranscriptText(desktop, "Navigation paragraph 159");
@@ -190,10 +194,11 @@ void test("expanded work keeps one keyboard-operable pinned disclosure", options
     });
   host.model.enqueue({ text: "Pinned work final answer" });
   await waitForRun(host.client, session, await host.run(session, "Build a long work history"));
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
   const page = await host.browserPage(
-    await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion: "reduce" }),
+    await chromium.newContext(t, {
+      viewport: { width: 900, height: 600 },
+      reducedMotion: "reduce",
+    }),
     session,
   );
   await visibleTranscriptText(page, "Pinned work final answer");

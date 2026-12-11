@@ -6,6 +6,7 @@ import {
   holdAcceptanceReceipt,
   holdTranscriptWatch,
 } from "./FirstSendFixture.ts";
+import { visibleTranscriptText } from "./TranscriptFrames.ts";
 import { waitForRun } from "./TranscriptHost.ts";
 
 for (const scenario of [
@@ -39,19 +40,31 @@ for (const scenario of [
         { text: "Synthetic response", delayMs: 40 },
         { viewport: scenario.viewport },
       );
-      const preparation = host.auxiliary.enqueueHeld({ text: '{"keptIds":[]}' }, (request) =>
-        JSON.stringify(request.messages).includes("keptIds"),
+      // Unconsumed replies must not match requests from a later case.
+      let active = true;
+      t.after(() => {
+        active = false;
+      });
+      const preparation = host.auxiliary.enqueueHeld(
+        { text: '{"keptIds":[]}' },
+        (request) => active && JSON.stringify(request.messages).includes("keptIds"),
       );
       t.after(preparation.release);
       // Title generation runs independently of prompt admission; hold it so preparation
       // cannot auto-collapse while the transcript anchor changes.
-      const title = host.auxiliary.enqueueHeld({ text: "Synthetic title" }, (request) =>
-        JSON.stringify(request.messages).includes("Name this session from its first user message"),
+      const title = host.auxiliary.enqueueHeld(
+        { text: "Synthetic title" },
+        (request) =>
+          active &&
+          JSON.stringify(request.messages).includes(
+            "Name this session from its first user message",
+          ),
       );
       t.after(title.release);
       for (let i = 0; i < 3; i++)
-        host.auxiliary.enqueue({ text: '{"keptIds":[]}' }, (request) =>
-          JSON.stringify(request.messages).includes("keptIds"),
+        host.auxiliary.enqueue(
+          { text: '{"keptIds":[]}' },
+          (request) => active && JSON.stringify(request.messages).includes("keptIds"),
         );
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await Promise.all([preparation.requested, title.requested]);
@@ -138,7 +151,7 @@ void test(
   { timeout: 60_000 },
   async (t) => {
     const prompt = "First send handoff unique prompt";
-    const answer = "W4 synthetic first response " + "streaming ".repeat(100);
+    const answer = "W4 synthetic first response " + "streaming ".repeat(8);
     const { host, page, heldReply } = await firstSendFixture(
       t,
       prompt,
@@ -205,7 +218,17 @@ void test(
       "running pane exposes a real Stop",
     );
     await heldReply.requested;
-    await page.waitForTimeout(150);
+    await page.waitForFunction(() => {
+      const state = (
+        window as unknown as {
+          actionFrames: { frames: { label: string | null; disabled: string | null }[] };
+        }
+      ).actionFrames;
+      return (
+        state.frames.length > 2 &&
+        state.frames.some((frame) => frame.label === "Stop" && frame.disabled === "false")
+      );
+    });
     const frames = await page.evaluate(() => {
       const state = (
         window as unknown as {
@@ -229,7 +252,7 @@ void test(
     );
     heldReply.release();
     await waitForRun(host.client, session, execution);
-    await page.getByText("W4 synthetic first response", { exact: false }).waitFor();
+    await visibleTranscriptText(page, answer.trimEnd());
     await page.waitForFunction(() =>
       Array.from(document.querySelectorAll<HTMLElement>(".composer-action")).some(
         (button) =>

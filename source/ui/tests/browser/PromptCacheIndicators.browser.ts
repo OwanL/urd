@@ -1,24 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const browser = viteBrowserFixture("PromptCacheIndicatorsFixture");
 
 async function fixture(t: TestContext, hasTouch = false) {
-  const server = await createServer({ server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/cache-indicators") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/PromptCacheIndicatorsFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ hasTouch });
-  return { page, url: `${server.resolvedUrls!.local[0]}cache-indicators` };
+  const page = await browser.newPage(t, { hasTouch });
+  return { page, url: await browser.url() };
 }
 
 void test("warning is separate from Compact and a failed refresh removes it", async (t) => {

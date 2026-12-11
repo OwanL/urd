@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium, type Page } from "playwright";
+import type { Page } from "playwright";
+import { chromiumFixture } from "../support/ChromiumFixture.ts";
 import { startTranscriptHost, submitComposerPrompt, waitForRun } from "./TranscriptHost.ts";
 import { afterPaint, visibleTranscriptText } from "./TranscriptFrames.ts";
+
+const chromium = chromiumFixture();
 
 void test(
   "a tall transcript measures past the reuse limit before revealing",
@@ -16,11 +19,9 @@ void test(
       });
       await waitForRun(host.client, session, execution);
     }
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const repairs: number[] = [];
     const page = await host.browserPage(
-      await browser.newContext({ viewport: { width: 1700, height: 8400 } }),
+      await chromium.newContext(t, { viewport: { width: 1700, height: 8400 } }),
       session,
       async (page) => {
         page.on("request", (request) => {
@@ -69,10 +70,8 @@ void test(
       session,
       await host.run(session, "Existing prompt", { text: reply("Existing answer ends here") }),
     );
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const page = await host.browserPage(
-      await browser.newContext({ viewport: { width: 1280, height: 800 } }),
+      await chromium.newContext(t, { viewport: { width: 1280, height: 800 } }),
       session,
     );
     await visibleTranscriptText(page, "Existing answer ends here");
@@ -197,11 +196,9 @@ void test("reaching the bottom by resize hides Jump to latest without following"
     session,
     await host.run(session, "Resize reading position", { text: paragraphs.join("\n\n") }),
   );
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
   const size = { width: 1000, height: 600 };
   const page = await host.browserPage(
-    await browser.newContext({ viewport: size, reducedMotion: "reduce" }),
+    await chromium.newContext(t, { viewport: size, reducedMotion: "reduce" }),
     session,
   );
   await visibleTranscriptText(page, paragraphs.at(-1)!);
@@ -252,10 +249,7 @@ void test(
       session,
       await host.run(session, "Following prompt", { text: "Following assistant reply" }),
     );
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
-    t.after(() => context.close());
+    const context = await chromium.newContext(t, { viewport: { width: 800, height: 600 } });
     const page = await host.browserPage(context, session);
     const answer = page
       .locator("[data-transcript-block]")
@@ -299,11 +293,9 @@ void test(
       session,
       await host.run(session, "Clamped tail", { text: paragraphs.join("\n\n") }),
     );
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const size = { width: 1000, height: 600 };
     const page = await host.browserPage(
-      await browser.newContext({ viewport: size, reducedMotion: "reduce" }),
+      await chromium.newContext(t, { viewport: size, reducedMotion: "reduce" }),
       session,
     );
     await visibleTranscriptText(page, paragraphs.at(-1)!);
@@ -368,11 +360,9 @@ void test(
       session,
       await host.run(session, "Nested scrolling", { text: paragraphs.join("\n\n") }),
     );
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const size = { width: 1000, height: 600 };
     const page = await host.browserPage(
-      await browser.newContext({ viewport: size, reducedMotion: "reduce" }),
+      await chromium.newContext(t, { viewport: size, reducedMotion: "reduce" }),
       session,
     );
     await visibleTranscriptText(page, paragraphs.at(-1)!);

@@ -1,18 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
 import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
 import { installHeldTranscriptSnapshot } from "./HeldTranscriptSnapshot.ts";
 import { visibleTranscriptText } from "./TranscriptFrames.ts";
-import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
+import { chromiumFixture } from "../support/ChromiumFixture.ts";
+import { transcriptHostFixture, waitForRun } from "./TranscriptHost.ts";
+
+const chromium = chromiumFixture();
+const getHost = transcriptHostFixture();
 
 void test("a slow chat switch keeps the tab label and New chat stable", async (t) => {
-  const host = await startTranscriptHost(t);
+  const host = await getHost();
   const first = await host.create();
   const second = await host.create();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await chromium.newContext(t, { viewport: { width: 1280, height: 800 } });
   const page = await host.browserPage(context, first);
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   const local = page.getByRole("region", { name: "New chat", exact: true });
@@ -53,7 +54,7 @@ void test("a slow chat switch keeps the tab label and New chat stable", async (t
 });
 
 void test("a ready root switch reveals the transcript at full opacity", async (t) => {
-  const host = await startTranscriptHost(t);
+  const host = await getHost();
   const first = await host.create();
   const second = await host.create();
   await waitForRun(
@@ -61,9 +62,7 @@ void test("a ready root switch reveals the transcript at full opacity", async (t
     second,
     await host.run(second, "Second transcript", { text: "Second answer" }),
   );
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const context = await browser.newContext({
+  const context = await chromium.newContext(t, {
     viewport: { width: 1280, height: 800 },
     reducedMotion: "no-preference",
   });
@@ -119,7 +118,7 @@ void test("a ready root switch reveals the transcript at full opacity", async (t
 });
 
 void test("formatting an incoming chat does not move the displayed conversation", async (t) => {
-  const host = await startTranscriptHost(t);
+  const host = await getHost();
   const first = await host.create();
   const second = await host.create();
   await waitForRun(
@@ -135,10 +134,11 @@ void test("formatting an incoming chat does not move the displayed conversation"
       text: `\`\`\`text\n${lines.join("\n")}\n\`\`\``,
     }),
   );
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
   const page = await host.browserPage(
-    await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" }),
+    await chromium.newContext(t, {
+      viewport: { width: 1280, height: 800 },
+      reducedMotion: "reduce",
+    }),
     first,
     installHeldTranscriptSnapshot,
   );
@@ -168,12 +168,10 @@ void test("formatting an incoming chat does not move the displayed conversation"
 });
 
 void test("superseding a held switch restores the New chat draft", async (t) => {
-  const host = await startTranscriptHost(t);
+  const host = await getHost();
   const first = await host.create();
   const second = await host.create();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const context = await browser.newContext();
+  const context = await chromium.newContext(t);
   const page = await host.browserPage(context, first);
   const newChat = page.getByRole("button", { name: "New chat", exact: true });
   await newChat.click();
@@ -210,12 +208,10 @@ void test("superseding a held switch restores the New chat draft", async (t) => 
 });
 
 void test("a failed switch keeps the draft stable and can be retried", async (t) => {
-  const host = await startTranscriptHost(t);
+  const host = await getHost();
   const first = await host.create();
   const second = await host.create();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const context = await browser.newContext();
+  const context = await chromium.newContext(t);
   const page = await host.browserPage(context, first);
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   const local = page.getByRole("region", { name: "New chat" });
@@ -254,12 +250,10 @@ void test("a failed switch keeps the draft stable and can be retried", async (t)
 });
 
 void test("sending in the visible chat supersedes a held switch", async (t) => {
-  const host = await startTranscriptHost(t);
+  const host = await getHost();
   const first = await host.create();
   const second = await host.create();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await host.browserPage(await browser.newContext(), first);
+  const page = await host.browserPage(await chromium.newContext(t), first);
   await page.locator(`#tab-${first}[aria-selected=true]`).waitFor();
   const draft = page.getByRole("textbox", { name: "Message" });
   await draft.fill("Send from the visible chat");

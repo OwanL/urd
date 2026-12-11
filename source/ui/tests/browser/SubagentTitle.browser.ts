@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
 import type { SubagentCall } from "../../sessions/SubagentCall.ts";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("SubagentTitleFixture");
 
 const subagentCall = (values: { title: string; titlePending: boolean; live: boolean }) => ({
   id: "child",
@@ -23,21 +24,9 @@ const subagentCall = (values: { title: string; titlePending: boolean; live: bool
 });
 
 async function setup(t: TestContext, width = 800) {
-  const server = await createServer({ server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url?.split("?", 1)[0] !== "/subagent-title-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/SubagentTitleFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width, height: 480 } });
+  const page = await fixture.newPage(t, { viewport: { width, height: 480 } });
   await page.clock.install();
-  return { page, url: `${server.resolvedUrls!.local[0]}subagent-title-test` };
+  return { page, url: await fixture.url() };
 }
 
 void test("pending title resolves in place without losing focus and live metadata stops polling", async (t) => {

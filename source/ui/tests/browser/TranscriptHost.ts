@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TestContext } from "node:test";
+import { after } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserContext, Page } from "playwright";
 import { requestJson } from "../../http/Requests.ts";
@@ -15,7 +15,7 @@ import { startLocalModelServer, type FixtureReply } from "../support/LocalModelS
 import { ServerProcess } from "../support/ServerProcess.ts";
 
 // Use the production bundle, SDK, SQLite and event publisher. Only the provider is scripted.
-export async function startTranscriptHost(t: Pick<TestContext, "after">) {
+export async function startTranscriptHost(t: { after(cleanup: () => void | Promise<void>): void }) {
   const directory = await mkdtemp(join(tmpdir(), "urd-transcript-workdir-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const model = await startLocalModelServer();
@@ -103,6 +103,17 @@ export async function startTranscriptHost(t: Pick<TestContext, "after">) {
       return page;
     },
   };
+}
+
+// Opt in only when the host's sessions and scripted model replies can be isolated per case.
+export function transcriptHostFixture() {
+  const resources = new AsyncDisposableStack();
+  let host: ReturnType<typeof startTranscriptHost> | undefined;
+  after(async () => {
+    await host?.catch(() => undefined);
+    await resources.disposeAsync();
+  });
+  return () => (host ??= startTranscriptHost({ after: (cleanup) => resources.defer(cleanup) }));
 }
 
 export function promptQueuePath(sessionId: string) {

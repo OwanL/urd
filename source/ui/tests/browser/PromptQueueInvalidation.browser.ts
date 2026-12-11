@@ -4,10 +4,14 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium, type Request, type Response } from "playwright";
+import type { Request, Response } from "playwright";
 import type { PromptQueue } from "../../sessions/inputs/PromptQueue.ts";
 import { deferred } from "../support/Deferred.ts";
-import { promptQueuePath, startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
+import { chromiumFixture } from "../support/ChromiumFixture.ts";
+import { promptQueuePath, transcriptHostFixture, waitForRun } from "./TranscriptHost.ts";
+
+const chromium = chromiumFixture();
+const getHost = transcriptHostFixture();
 
 function isQueueRead(request: Request, sessionId: string) {
   return (
@@ -21,13 +25,11 @@ async function readQueue(response: Response): Promise<PromptQueue> {
 }
 
 void test("working-directory changes do not refetch the queue; an empty hold and release do", async (t) => {
-  const host = await startTranscriptHost(t);
+  const host = await getHost();
   const id = await host.create();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
   let reads = 0;
   let initial!: Promise<Response>;
-  const page = await host.browserPage(await browser.newContext(), id, async (page) => {
+  const page = await host.browserPage(await chromium.newContext(t), id, async (page) => {
     page.on("request", (request) => {
       if (isQueueRead(request, id)) reads++;
     });
@@ -61,7 +63,7 @@ void test(
   "a queue claim refreshes the list even after the prompt was admitted",
   { timeout: 30_000 },
   async (t) => {
-    const host = await startTranscriptHost(t);
+    const host = await getHost();
     const id = await host.create();
     const first = host.model.enqueueHeld({ text: "First answer" });
     const second = host.model.enqueueHeld({ text: "Second answer" });
@@ -70,10 +72,8 @@ void test(
     const execution = await host.run(id, "First prompt");
     await first.requested;
 
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     let initial!: Promise<Response>;
-    const page = await host.browserPage(await browser.newContext(), id, async (page) => {
+    const page = await host.browserPage(await chromium.newContext(t), id, async (page) => {
       initial = page.waitForResponse((response) => isQueueRead(response.request(), id));
     });
     assert.deepEqual((await readQueue(await initial)).entries, []);
@@ -121,15 +121,13 @@ void test(
   "a hold during the initial queue read causes a follow-up read",
   { timeout: 30_000 },
   async (t) => {
-    const host = await startTranscriptHost(t);
+    const host = await getHost();
     const id = await host.create();
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const release = deferred<void>();
     t.after(() => release.resolve());
     const captured = deferred<PromptQueue>();
     let reads = 0;
-    const page = await host.browserPage(await browser.newContext(), id, async (page) => {
+    const page = await host.browserPage(await chromium.newContext(t), id, async (page) => {
       await page.route(`**${promptQueuePath(id)}`, async (route) => {
         if (!isQueueRead(route.request(), id) || ++reads !== 1) return route.fallback();
         const stale = await route.fetch();
@@ -149,12 +147,10 @@ void test(
 );
 
 void test("the queue is read again after reconnect even at the same queue version", async (t) => {
-  const host = await startTranscriptHost(t);
+  const host = await getHost();
   const id = await host.create();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
   let initial!: Promise<Response>;
-  const page = await host.browserPage(await browser.newContext(), id, async (page) => {
+  const page = await host.browserPage(await chromium.newContext(t), id, async (page) => {
     await page.addInitScript(() => {
       const original = window.fetch.bind(window);
       window.fetch = (input, options) => {

@@ -1,22 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("SubagentViewFixture");
 
 void test("a subagent view shows its own session details without allowing messages", async (t) => {
-  const server = await createServer({ server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/subagent-view-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/SubagentViewFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 660, height: 600 } });
+  const page = await fixture.newPage(t, { viewport: { width: 660, height: 600 } });
   const child = "00000000-0000-4000-8000-000000000002";
   let live = true;
   await page.route(`**/api/sessions/${child}/subagent-view`, (route) =>
@@ -72,7 +61,7 @@ void test("a subagent view shows its own session details without allowing messag
     if (request.method() !== "GET" && new URL(request.url()).pathname.startsWith("/api/")) writes++;
   });
 
-  await page.goto(`${server.resolvedUrls!.local[0]}subagent-view-test`);
+  await page.goto(await fixture.url());
   await page.getByRole("button", { name: "Open child" }).click();
   await page.getByRole("navigation", { name: "Conversation path" }).waitFor({ timeout: 5_000 });
   const input = page.getByRole("textbox", { name: "Message", exact: true });

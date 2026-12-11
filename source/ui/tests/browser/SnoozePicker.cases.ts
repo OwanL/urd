@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium, type Browser, type Locator } from "playwright";
-import { createServer } from "vite";
+import type { Locator } from "playwright";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("SnoozePickerFixture");
 
 async function value(wheel: Locator, expected: number) {
   await wheel
@@ -16,22 +18,7 @@ async function value(wheel: Locator, expected: number) {
 }
 
 void test("snooze wheels stop independently and confirm the displayed deadline once", async (t) => {
-  const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
-  let browser: Browser | undefined;
-  t.after(async () => {
-    await browser?.close();
-    await server.close();
-  });
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/snooze-picker-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/SnoozePickerFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  browser = await chromium.launch();
-  const context = await browser.newContext({
+  const context = await fixture.newContext(t, {
     viewport: { width: 720, height: 500 },
     timezoneId: "UTC",
     locale: "en-US",
@@ -41,7 +28,7 @@ void test("snooze wheels stop independently and confirm the displayed deadline o
   await context.clock.setFixedTime(new Date("2026-01-15T12:34:00.000Z"));
   const page = await context.newPage();
   page.setDefaultTimeout(5_000);
-  await page.goto(`${server.resolvedUrls!.local[0]}snooze-picker-test`);
+  await page.goto(await fixture.url());
   const picker = page.getByRole("dialog", { name: "Snooze Test chat" });
   const days = picker.getByRole("spinbutton", { name: "Days" });
   const hours = picker.getByRole("spinbutton", { name: "Hours" });

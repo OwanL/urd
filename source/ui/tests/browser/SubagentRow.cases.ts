@@ -1,22 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("SubagentRowFixture");
 
 void test("subagent row shows zero cost before live metadata and live duration after", async (t) => {
-  const server = await createServer({ server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/subagent-row-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/SubagentRowFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await fixture.newPage(t);
   const now = Date.parse("2026-01-01T00:00:12Z");
   await page.clock.setFixedTime(now);
   let releaseMetadata!: () => void;
@@ -48,7 +37,7 @@ void test("subagent row shows zero cost before live metadata and live duration a
   const surface = page.locator(".subagent-surface");
   const cost = surface.locator(".subagent-cost");
   try {
-    await page.goto(`${server.resolvedUrls!.local[0]}subagent-row-test`);
+    await page.goto(await fixture.url());
     await surface.getByRole("button", { name: "Projected title", exact: true }).waitFor();
     assert.equal(await cost.innerText(), "$0.00");
   } finally {

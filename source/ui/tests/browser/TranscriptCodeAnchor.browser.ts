@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
+import { chromiumFixture } from "../support/ChromiumFixture.ts";
 import { afterPaint, transcriptPort, visibleTranscriptText } from "./TranscriptFrames.ts";
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
+
+const chromium = chromiumFixture();
 
 // Run explicitly with a Release Server containing the built production UI.
 void test(
@@ -20,10 +22,11 @@ void test(
       }),
     );
 
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const page = await host.browserPage(
-      await browser.newContext({ viewport: { width: 800, height: 600 }, reducedMotion: "reduce" }),
+      await chromium.newContext(t, {
+        viewport: { width: 800, height: 600 },
+        reducedMotion: "reduce",
+      }),
       id,
     );
     await visibleTranscriptText(page, lines.at(-1)!);

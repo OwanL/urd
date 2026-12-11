@@ -1,22 +1,27 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { chromium, type Page } from "playwright";
+import type { Page } from "playwright";
 import { emptyWorkspace, encodeWorkspace } from "../../workspace/WorkspaceState.ts";
 import type { FixtureReply, ModelRequest } from "../support/LocalModelServer.ts";
 import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
-import { startTranscriptHost } from "./TranscriptHost.ts";
+import { chromiumFixture } from "../support/ChromiumFixture.ts";
+import { transcriptHostFixture } from "./TranscriptHost.ts";
+
+const getHost = transcriptHostFixture();
+const chromium = chromiumFixture();
 
 export async function firstSendFixture(
   t: Pick<TestContext, "after">,
   prompt: string,
   reply: FixtureReply,
-  options: { viewport?: { width: number; height: number }; holdReply?: boolean } = {},
+  options: {
+    viewport?: { width: number; height: number };
+    holdReply?: boolean;
+  } = {},
 ) {
-  const host = await startTranscriptHost(t);
+  const host = await getHost();
   const existing = await host.create();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const context = await browser.newContext(options.viewport ? { viewport: options.viewport } : {});
+  const context = await chromium.newContext(t, options.viewport && { viewport: options.viewport });
   const workspace = emptyWorkspace();
   workspace.lastSelection = host.llmSelection;
   const page = await host.browserPage(context, existing, async (page) => {

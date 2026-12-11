@@ -1,27 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("WorkingTimeFixture", { mobileViewport: true });
 
 void test("working time can be inspected by hover, keyboard or touch", async (t) => {
-  const server = await createServer({ server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url?.split("?")[0] !== "/working-time") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><script type="module" src="/tests/browser/WorkingTimeFixture.tsx"></script>`,
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const url = `${server.resolvedUrls!.local[0]}working-time`;
+  const url = await fixture.url();
 
   await t.test(
     "hover can cross the gap and pin, and keyboard dismisses one level at a time",
-    async () => {
-      const page = await browser.newPage();
+    async (t) => {
+      const page = await fixture.newPage(t);
       await page.clock.install();
       await page.goto(url);
       const time = page.getByRole("button", { name: /Agent working time/ });
@@ -59,14 +48,13 @@ void test("working time can be inspected by hover, keyboard or touch", async (t)
       await page.keyboard.press("Escape");
       await summary.waitFor({ state: "detached" });
       assert.equal(await time.evaluate((element) => document.activeElement === element), true);
-      await page.close();
     },
   );
 
   await t.test(
     "descendant time loads lazily, polls while active, and reports failures",
-    async () => {
-      const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+    async (t) => {
+      const page = await fixture.newPage(t, { viewport: { width: 1280, height: 1000 } });
       let reads = 0;
       let fail = false;
       let empty = false;
@@ -126,12 +114,11 @@ void test("working time can be inspected by hover, keyboard or touch", async (t)
       assert.equal(reads, stopped + 1);
       assert.equal(await summary.getByRole("heading", { name: "Agent time" }).count(), 0);
       assert.equal(await summary.getByText("Agent time unavailable.").count(), 0);
-      await page.close();
     },
   );
 
-  await t.test("touch drilldown replaces the summary and Back restores it", async () => {
-    const page = await browser.newPage({
+  await t.test("touch drilldown replaces the summary and Back restores it", async (t) => {
+    const page = await fixture.newPage(t, {
       viewport: { width: 390, height: 660 },
       hasTouch: true,
       isMobile: true,
@@ -147,11 +134,10 @@ void test("working time can be inspected by hover, keyboard or touch", async (t)
     await page.getByRole("button", { name: "Back to working time" }).tap();
     await summaryHeading.waitFor();
     assert.equal(await toolRow.evaluate((element) => document.activeElement === element), true);
-    await page.close();
   });
 
-  await t.test("open live details tick; fencing and older snapshots remain truthful", async () => {
-    const page = await browser.newPage();
+  await t.test("open live details tick; fencing and older snapshots remain truthful", async (t) => {
+    const page = await fixture.newPage(t);
     await page.clock.install();
     await page.goto(url);
     const time = page.getByRole("button", { name: /Agent working time/ });
@@ -184,6 +170,5 @@ void test("working time can be inspected by hover, keyboard or touch", async (t)
     await time.click();
     assert.equal(await time.innerText(), "≥0s");
     assert.equal(await summary.getByRole("listitem").count(), 0);
-    await page.close();
   });
 });

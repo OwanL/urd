@@ -12,7 +12,7 @@ void test(
   { timeout: 60_000 },
   async (t) => {
     const prompt = "Settled first send handoff unique prompt";
-    const answer = "Settled first send response " + "streaming ".repeat(30);
+    const answer = "Settled first send response " + "streaming ".repeat(8);
     const { host, page } = await firstSendFixture(t, prompt, {
       text: answer,
       delayMs: 40,
@@ -70,6 +70,7 @@ void test(
           button.dataset.state === "idle",
       ),
     );
+    // Observe beyond the reveal so a delayed fake Stop is captured too.
     await page.waitForTimeout(300);
     const frames = await page.evaluate(() => {
       const state = (

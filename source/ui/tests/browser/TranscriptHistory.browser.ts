@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
+import { chromiumFixture } from "../support/ChromiumFixture.ts";
 import { afterPaint, transcriptPort, visibleTranscriptText } from "./TranscriptFrames.ts";
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
+
+const chromium = chromiumFixture();
 
 void test(
   "adjacent reads preserve the reading anchor without blocking native scrolling",
@@ -18,10 +20,11 @@ void test(
         text: `\`\`\`text\n${lines.join("\n")}\n\`\`\``,
       }),
     );
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const page = await host.browserPage(
-      await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" }),
+      await chromium.newContext(t, {
+        viewport: { width: 1280, height: 800 },
+        reducedMotion: "reduce",
+      }),
       session,
     );
     const port = page.locator(transcriptPort);

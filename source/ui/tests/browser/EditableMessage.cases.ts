@@ -1,23 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("EditableMessageFixture");
 
 void test("the edit action follows the prompt, not the empty transcript row", async (t) => {
-  const server = await createServer({ server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/editable-message-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/EditableMessageFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const url = `${server.resolvedUrls!.local[0]}editable-message-test`;
-  const page = await browser.newPage({ viewport: { width: 1200, height: 400 } });
+  const url = await fixture.url();
+  const page = await fixture.newPage(t, { viewport: { width: 1200, height: 400 } });
   await page.goto(url);
   const prompt = page.locator(".message-user").filter({ hasText: "Example prompt" });
   await prompt.waitFor();
@@ -94,7 +83,7 @@ void test("the edit action follows the prompt, not the empty transcript row", as
     "cancel must not steal focus after a later blur",
   );
 
-  const touch = await browser.newPage({ viewport: { width: 400, height: 400 }, hasTouch: true });
+  const touch = await fixture.newPage(t, { viewport: { width: 400, height: 400 }, hasTouch: true });
   await touch.goto(url);
   const touchEdit = touch.getByRole("button", { name: "Edit message" });
   assert.equal(await touchEdit.evaluate((button) => getComputedStyle(button).opacity), "1");

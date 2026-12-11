@@ -1,28 +1,12 @@
 import assert from "node:assert/strict";
-import test, { type TestContext } from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import test from "node:test";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
-async function launchFixture(t: TestContext) {
-  const server = await createServer({ configFile: false, server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/optimistic-close-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/OptimisticCloseFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  return { browser, url: `${server.resolvedUrls!.local[0]}optimistic-close-test` };
-}
+const fixture = viteBrowserFixture("OptimisticCloseFixture");
 
 void test("Chats contains only tabs in the accessibility tree, even with a menu open", async (t) => {
-  const { browser, url } = await launchFixture(t);
-  const page = await browser.newPage();
-  await page.goto(url);
+  const page = await fixture.newPage(t);
+  await page.goto(await fixture.url());
 
   const bar = page.locator(".chat-tab-bar");
   const tablist = page.getByRole("tablist", { name: "Chats" });
@@ -52,9 +36,8 @@ void test("Chats contains only tabs in the accessibility tree, even with a menu 
 });
 
 void test("closing a chat hides its tab and moves focus before the server responds", async (t) => {
-  const { browser, url } = await launchFixture(t);
-  const page = await browser.newPage();
-  await page.goto(url);
+  const page = await fixture.newPage(t);
+  await page.goto(await fixture.url());
 
   const first = page.getByRole("tab", { name: "First chat" });
   const second = page.getByRole("tab", { name: "Second chat" });
@@ -161,9 +144,8 @@ void test("closing a chat hides its tab and moves focus before the server respon
 });
 
 void test("a partially scrolled tab still squashes and launches the close dot", async (t) => {
-  const { browser, url } = await launchFixture(t);
-  const page = await browser.newPage();
-  await page.goto(url);
+  const page = await fixture.newPage(t);
+  await page.goto(await fixture.url());
   const first = page.getByRole("tab", { name: "First chat" });
   await first.evaluate((button) => {
     const strip = button.closest<HTMLElement>(".chat-tabs")!;
@@ -226,10 +208,9 @@ void test("a partially scrolled tab still squashes and launches the close dot", 
 });
 
 void test("a slow close receipt still launches the dot, but only on confirmation", async (t) => {
-  const { browser, url } = await launchFixture(t);
-  const page = await browser.newPage();
+  const page = await fixture.newPage(t);
   await page.clock.install();
-  await page.goto(url);
+  await page.goto(await fixture.url());
   const first = page.getByRole("tab", { name: "First chat" });
   await first.click();
   await first.press("Delete");
@@ -243,9 +224,8 @@ void test("a slow close receipt still launches the dot, but only on confirmation
 });
 
 void test("an out-of-order close receipt does not roll the tally back", async (t) => {
-  const { browser, url } = await launchFixture(t);
-  const page = await browser.newPage();
-  await page.goto(url);
+  const page = await fixture.newPage(t);
+  await page.goto(await fixture.url());
   await page.evaluate(() => document.documentElement.setAttribute("data-reduced-motion", ""));
   const first = page.getByRole("tab", { name: "First chat" });
   const second = page.getByRole("tab", { name: "Second chat" });
@@ -272,9 +252,8 @@ void test("an out-of-order close receipt does not roll the tally back", async (t
 });
 
 void test("pinning keeps selection and restores compact ordered tabs on reload", async (t) => {
-  const { browser, url } = await launchFixture(t);
-  const page = await browser.newPage();
-  await page.goto(url);
+  const page = await fixture.newPage(t);
+  await page.goto(await fixture.url());
   const first = page.getByRole("tab", { name: "First chat" });
   const second = page.getByRole("tab", { name: "Second chat" });
   await first.click();
@@ -355,10 +334,10 @@ void test("pinning keeps selection and restores compact ordered tabs on reload",
 });
 
 void test("tab order and pins are shared without sharing selection or drafts", async (t) => {
-  const { browser, url } = await launchFixture(t);
-  const context = await browser.newContext();
+  const context = await fixture.newContext(t);
   const left = await context.newPage();
   const right = await context.newPage();
+  const url = await fixture.url();
   await Promise.all([left.goto(url), right.goto(url)]);
   const leftFirst = left.getByRole("tab", { name: "First chat" });
   const leftSecond = left.getByRole("tab", { name: "Second chat" });

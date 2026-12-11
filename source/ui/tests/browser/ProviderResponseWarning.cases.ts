@@ -1,25 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
 import { newChat } from "../../chat/ChatState.ts";
 import { emptyWorkspace, encodeWorkspace } from "../../workspace/WorkspaceState.ts";
 import { selection, sessionId, snapshot } from "../workspace/WorkspaceCommandsFixture.ts";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
+
+const fixture = viteBrowserFixture("PausedRunFixture");
 
 void test("provider response warning follows the session snapshot without blocking chat", async (t) => {
-  const server = await createServer({ server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/warning-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/PausedRunFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await fixture.newPage(t);
   page.setDefaultTimeout(8_000);
   const workspace = emptyWorkspace();
   workspace.tabs = [sessionId];
@@ -69,7 +58,7 @@ void test("provider response warning follows the session snapshot without blocki
       return route.fulfill({ json: { sessionId, entries: [], held: false } });
     return route.fulfill({ status: 404 });
   });
-  await page.goto(`${server.resolvedUrls!.local[0]}warning-test`);
+  await page.goto(await fixture.url());
   const warning = page.getByText(
     "Urd did not keep all provider response data. Parts of the response or follow-up context may be missing.",
   );

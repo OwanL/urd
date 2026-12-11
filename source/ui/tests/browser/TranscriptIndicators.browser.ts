@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
+import { chromiumFixture } from "../support/ChromiumFixture.ts";
 import { installHeldTranscriptSnapshot } from "./HeldTranscriptSnapshot.ts";
 import { startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
 import { afterPaint, visibleTranscriptText } from "./TranscriptFrames.ts";
+
+const chromium = chromiumFixture();
 
 void test(
   "paging an idle transcript preserves confirmed session indicators",
@@ -23,13 +25,14 @@ void test(
         usage: { inputTokens: 1400, outputTokens: 10 },
       }),
     );
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const metadataReads: string[] = [];
     const promptCache = "/api/usage/prompt-cache";
     const userQuestions = `/api/sessions/${id}/user-questions`;
     const page = await host.browserPage(
-      await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" }),
+      await chromium.newContext(t, {
+        viewport: { width: 1280, height: 800 },
+        reducedMotion: "reduce",
+      }),
       id,
       async (page) => {
         page.on("request", (request) => {
@@ -113,10 +116,8 @@ void test(
       (_, index) => `Paragraph ${index}: ${"Synthetic text. ".repeat(12)}`,
     ).join("\n\n");
     await waitForRun(host.client, id, await host.run(id, "Opening prompt", { text: history }));
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const page = await host.browserPage(
-      await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true }),
+      await chromium.newContext(t, { viewport: { width: 1280, height: 800 }, hasTouch: true }),
       id,
       installHeldTranscriptSnapshot,
     );

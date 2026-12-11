@@ -78,6 +78,13 @@ void test("Bash drafts use the shared preview and handoff", async (t) => {
           await outgoing.waitFor();
           await incoming.waitFor();
           assert.equal(await outgoing.getAttribute("aria-hidden"), "true");
+          // The animations are slowed to inspect the handoff; finish them rather than
+          // waiting for the artificially extended duration before checking cleanup.
+          await page
+            .locator("[data-tool-handoff-outgoing], [data-tool-handoff-incoming]")
+            .evaluateAll((nodes) =>
+              nodes.forEach((node) => node.getAnimations().forEach((item) => item.finish())),
+            );
           await outgoing.waitFor({ state: "detached" });
           assert.equal(await incoming.count(), 0);
         } else {

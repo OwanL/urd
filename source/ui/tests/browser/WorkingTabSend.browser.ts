@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chromium } from "playwright";
 import type { TranscriptWatch } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { chromiumFixture } from "../support/ChromiumFixture.ts";
 import { promptQueuePath, startTranscriptHost, waitForRun } from "./TranscriptHost.ts";
+
+const chromium = chromiumFixture();
 
 function assertElasticEasing(easing: string | undefined) {
   assert.match(easing ?? "", /^linear\(/);
@@ -29,9 +31,7 @@ for (const reduced of [false, true]) {
       await seedModelSelection(host); // The preceding tab gives the selected tab a distinct origin.
       const id = await host.create();
       const neighbour = await host.create();
-      const browser = await chromium.launch();
-      t.after(() => browser.close());
-      const context = await browser.newContext({
+      const context = await chromium.newContext(t, {
         viewport: { width: 1280, height: 800 },
         reducedMotion: reduced ? "reduce" : "no-preference",
       });
@@ -180,9 +180,7 @@ for (const lines of [1, 5]) {
     const host = await startTranscriptHost(t);
     await seedModelSelection(host);
     const existing = await host.create();
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const context = await chromium.newContext(t, { viewport: { width: 1280, height: 800 } });
     const page = await host.browserPage(context, existing);
     const work = host.model.enqueueHeld({ text: "Finished response" });
     t.after(work.release);

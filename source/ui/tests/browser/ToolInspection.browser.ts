@@ -1,39 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import test, { type TestContext } from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
+import test from "node:test";
 import { startTranscriptHost } from "./TranscriptHost.ts";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 
-async function inspectionFixture(t: TestContext) {
-  const cacheDir = await mkdtemp(join(tmpdir(), "urd-tool-inspection-"));
-  t.after(() => rm(cacheDir, { recursive: true, force: true }));
-  const server = await createServer({
-    cacheDir,
-    configFile: false,
-    optimizeDeps: { noDiscovery: true },
-    server: { port: 0 },
-    appType: "custom",
-  });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url?.split("?", 1)[0] !== "/tool-inspection-test") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><body><script type="module" src="/tests/browser/ToolInspectionFixture.tsx"></script></body>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  return { browser, url: `${server.resolvedUrls!.local[0]}tool-inspection-test` };
-}
+const fixture = viteBrowserFixture("ToolInspectionFixture");
 
 void test("tool inspection requests full text only on demand, retries, and aborts on close", async (t) => {
-  const { browser, url } = await inspectionFixture(t);
-  const page = await browser.newPage();
+  const page = await fixture.newPage(t);
   const endpoint = "**/api/sessions/session/tool-calls/tool-request/tool-call?**";
   const requests: URL[] = [];
   const full = {
@@ -53,7 +26,7 @@ void test("tool inspection requests full text only on demand, retries, and abort
     else if (requests.length === 2) await route.fulfill({ json: full });
     else await pending;
   });
-  await page.goto(url);
+  await page.goto(await fixture.url());
   const raw = page.getByRole("button", { name: "Raw" });
   await raw.waitFor();
   assert.equal(await raw.getAttribute("aria-expanded"), "false");
@@ -130,8 +103,7 @@ void test("tool inspection requests full text only on demand, retries, and abort
 });
 
 void test("inspection follows a hovered call through staged surface replacement", async (t) => {
-  const { browser, url } = await inspectionFixture(t);
-  const page = await browser.newPage({ viewport: { width: 1040, height: 740 } });
+  const page = await fixture.newPage(t, { viewport: { width: 1040, height: 740 } });
   page.setDefaultTimeout(5_000);
   const requests: URL[] = [];
   let completed = false;
@@ -152,7 +124,7 @@ void test("inspection follows a hovered call through staged surface replacement"
       });
     },
   );
-  await page.goto(`${url}?lifecycle`);
+  await page.goto(await fixture.url("?lifecycle"));
   const row = page.locator(".transcript-surface:not([inert]) .tool-row-icon");
   const card = page.locator(".tool-inspection-popover");
   const advance = (change: Parameters<typeof window.setInspectionLifecycle>[0]) =>
@@ -233,10 +205,8 @@ void test(
   async (t) => {
     const host = await startTranscriptHost(t);
     const session = await host.create();
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
     const page = await host.browserPage(
-      await browser.newContext({ viewport: { width: 1040, height: 740 } }),
+      await fixture.newContext(t, { viewport: { width: 1040, height: 740 } }),
       session,
     );
     await page.getByRole("region", { name: "Conversation" }).waitFor();

@@ -114,6 +114,7 @@ void test(
       pruning: null,
       pendingResponse: null,
       pendingInputs: [],
+      promptQueueVersion: 0,
       contextUsage: null,
       workingTime: { completedMilliseconds: 0, startedAt: null, hasUnknownDuration: false },
     });

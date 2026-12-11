@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chromium } from "playwright";
-import { createServer } from "vite";
 import { editDraft, newChat } from "../../chat/ChatState.ts";
 import type { ContinuationSubmission } from "../../sessions/inputs/Continuation.ts";
 import type { UserMessageSubmission } from "../../sessions/inputs/UserMessageSubmission.ts";
@@ -10,6 +8,7 @@ import {
   emptyWorkspace,
   encodeWorkspace,
 } from "../../workspace/WorkspaceState.ts";
+import { viteBrowserFixture } from "../support/ViteBrowserFixture.ts";
 import {
   firstExecutionId,
   nextExecutionId,
@@ -18,21 +17,11 @@ import {
   snapshot,
 } from "../workspace/WorkspaceCommandsFixture.ts";
 
+const fixture = viteBrowserFixture("PausedRunFixture");
+
 for (const queueMessages of [false, true]) {
   void test(`interrupted run continues after reload${queueMessages ? " with held messages" : ""}`, async (t) => {
-    const server = await createServer({ server: { port: 0 }, appType: "custom" });
-    t.after(() => server.close());
-    server.middlewares.use((request, response, next) => {
-      if (request.url !== "/paused-run") return next();
-      response.setHeader("Content-Type", "text/html");
-      response.end(
-        '<!doctype html><script type="module" src="/tests/browser/PausedRunFixture.tsx"></script>',
-      );
-    });
-    await server.listen();
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const page = await browser.newPage();
+    const page = await fixture.newPage(t);
     page.setDefaultTimeout(8_000);
     const workspace = emptyWorkspace();
     workspace.tabs = [sessionId];
@@ -194,7 +183,7 @@ for (const queueMessages of [false, true]) {
           return route.fulfill({ status: 404 });
       }
     });
-    await page.goto(`${server.resolvedUrls!.local[0]}paused-run`);
+    await page.goto(await fixture.url());
     const draft = page.getByRole("textbox", { name: "Message" });
     const notify = (status: string) =>
       page.evaluate(([id, status]) => window.pausedRunFixture.notify(id, status), [
@@ -304,19 +293,7 @@ for (const queueMessages of [false, true]) {
 }
 
 void test("rapid interrupt and Resume can be interrupted before Continue acknowledges", async (t) => {
-  const server = await createServer({ server: { port: 0 }, appType: "custom" });
-  t.after(() => server.close());
-  server.middlewares.use((request, response, next) => {
-    if (request.url !== "/paused-run") return next();
-    response.setHeader("Content-Type", "text/html");
-    response.end(
-      '<!doctype html><script type="module" src="/tests/browser/PausedRunFixture.tsx"></script>',
-    );
-  });
-  await server.listen();
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await fixture.newPage(t);
   page.setDefaultTimeout(8_000);
   const workspace = emptyWorkspace();
   workspace.tabs = [sessionId];
@@ -447,7 +424,7 @@ void test("rapid interrupt and Resume can be interrupted before Continue acknowl
         return route.fulfill({ status: 404 });
     }
   });
-  await page.goto(`${server.resolvedUrls!.local[0]}paused-run`);
+  await page.goto(await fixture.url());
   const draft = page.getByRole("textbox", { name: "Message" });
   const stop = page.getByRole("button", { name: "Stop", exact: true });
   const resume = page.getByRole("button", { name: "Resume", exact: true });

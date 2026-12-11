@@ -93,11 +93,11 @@ public sealed class StartingContextSessionTests {
     int responses = 0;
     int effects = 0;
     using var reopenedClient = new ScriptedChatClient(token => Interlocked.Increment(ref responses) == 1
-        ? ToolBatch(token, new FunctionCallContent("stale", "original", new Dictionary<string, object?>()))
+        ? ToolBatch(token, new FunctionCallContent("stale", "original"), new FunctionCallContent("unoffered", "added"))
         : Complete(token));
     var changedTool = CreateTool("original", "Changed meaning", () => Interlocked.Increment(ref effects));
-    var reopenedManager = new SessionManager(reopened, _ => reopenedClient,
-        [changedTool, CreateTool("added")], changedDirectory);
+    var addedTool = CreateTool("added", effect: () => Interlocked.Increment(ref effects));
+    var reopenedManager = new SessionManager(reopened, _ => reopenedClient, [changedTool, addedTool], changedDirectory);
     try {
       PrimarySession session = await reopenedManager.GetPrimaryAsync(sessionId);
       Assert.Equal(Path.GetFullPath(originalDirectory), session.WorkingDirectory);
@@ -112,8 +112,10 @@ public sealed class StartingContextSessionTests {
       Assert.Equal(1, request.Count(message => message.Role == ChatRole.User && message.Text == "before reopen"));
       Assert.Equal(1, request.Count(message => message.Role == ChatRole.User && message.Text == "after reopen"));
       Assert.Equal(0, effects);
-      ChatMessage result = Assert.Single(reopenedClient.LastRequest, message => message.Role == ChatRole.Tool);
-      Assert.Contains("no longer matches", Assert.Single(result.Contents.OfType<FunctionResultContent>()).Result!.ToString());
+      var results = reopenedClient.LastRequest.Where(message => message.Role == ChatRole.Tool)
+          .SelectMany(message => message.Contents.OfType<FunctionResultContent>()).ToDictionary(result => result.CallId);
+      Assert.Contains("compact the session to refresh its tool list", results["stale"].Result!.ToString());
+      Assert.Equal("Tool 'added' was not offered for this request.", results["unoffered"].Result);
       Assert.Equal(2, reopenedClient.Calls);
     } finally {
       await reopenedManager.ShutdownSessionsAsync().WaitAsync(TestTimeout);

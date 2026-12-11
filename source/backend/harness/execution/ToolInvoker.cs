@@ -28,8 +28,11 @@ internal static class ToolInvoker {
         throw new InvalidOperationException($"Unknown tool '{call.Name}'.");
       AIFunctionDeclaration? offered = offeredDefinitions.FirstOrDefault(declaration =>
           string.Equals(declaration.Name, call.Name, StringComparison.Ordinal));
-      if (offered is null || !AgentToolDeclaration.Matches(tool, offered))
-        throw new InvalidOperationException($"Tool '{call.Name}' no longer matches its offered definition.");
+      if (offered is null)
+        throw new InvalidOperationException($"Tool '{call.Name}' was not offered for this request.");
+      if (!AgentToolDeclaration.Matches(tool, offered))
+        throw new InvalidOperationException($"This session has an outdated definition of tool '{call.Name}'. Retrying won't help. " +
+            "If you still need this tool, ask the user to compact the session to refresh its tool list.");
       JsonElement arguments = tool.SupportsBackgroundOption ? StripBackgroundOption(call.Arguments) : call.Arguments;
       if (tool is HarnessTool harnessTool) {
         HarnessToolContext context = createHarnessContext?.Invoke(call.CallId, background)

@@ -37,10 +37,11 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
       string command = ToolArguments.RequireString(arguments, "command");
       double timeoutSeconds = TimeoutSeconds(arguments);
       cancellation.ThrowIfCancellationRequested();
-      (int? exitCode, bool timedOut) = await RunShellAsync(command, context.WorkingDirectory,
+      (int? exitCode, bool timedOut, bool stopConfirmed) = await RunShellAsync(command, context.WorkingDirectory,
           timeoutSeconds, output.Append, cancellation).ConfigureAwait(false);
       output.Finish();
-      return output.Result(elapsed.ElapsedMilliseconds, exitCode, timedOut, timeoutSeconds, processes.Executable);
+      return output.Result(elapsed.ElapsedMilliseconds, exitCode, timedOut, timeoutSeconds, processes.Executable,
+          processMayStillBeRunning: timedOut && !stopConfirmed);
     } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
       throw;
     } catch (Exception failure) when (failure is ArgumentException or InvalidOperationException or KeyNotFoundException
@@ -49,7 +50,7 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
     }
   }
 
-  private async Task<(int? ExitCode, bool TimedOut)> RunShellAsync(string command, string directory,
+  private async Task<(int? ExitCode, bool TimedOut, bool StopConfirmed)> RunShellAsync(string command, string directory,
       double timeoutSeconds, Action<ReadOnlyMemory<byte>> receiveOutput, CancellationToken cancellation) {
     IShellProcess shell;
     try {
@@ -58,7 +59,7 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
       throw new ToolCleanupException("Bash launch cleanup failed.", failure);
     }
     Exception? executionFailure = null;
-    (int? ExitCode, bool TimedOut) result = default;
+    (int? ExitCode, bool TimedOut, bool StopConfirmed) result = default;
     try {
       result = await WaitForShellAsync(shell, timeoutSeconds, cancellation).ConfigureAwait(false);
     } catch (Exception failure) {
@@ -78,7 +79,7 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
   private static ToolCleanupException CleanupFailure(string message, Exception? execution, Exception cleanup) =>
       new(message, execution is null ? cleanup : new AggregateException(execution, cleanup));
 
-  private async Task<(int? ExitCode, bool TimedOut)> WaitForShellAsync(IShellProcess shell,
+  private async Task<(int? ExitCode, bool TimedOut, bool StopConfirmed)> WaitForShellAsync(IShellProcess shell,
       double timeoutSeconds, CancellationToken cancellation) {
     Task<int?> exit = shell.WaitForExitAsync();
     int? exitCode;
@@ -86,12 +87,12 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
       exitCode = await exit.WaitAsync(TimeSpan.FromSeconds(timeoutSeconds), clock ?? TimeProvider.System, cancellation)
           .ConfigureAwait(false);
     } catch (TimeoutException) {
-      await shell.CancelAsync().ConfigureAwait(false);
-      return (await exit.ConfigureAwait(false), true);
+      bool stopConfirmed = await shell.CancelAsync().ConfigureAwait(false);
+      return (await exit.ConfigureAwait(false), true, stopConfirmed);
     }
     cancellation.ThrowIfCancellationRequested();
     shell.KeepBackgroundProcesses();
-    return (exitCode, false);
+    return (exitCode, false, true);
   }
 
   private static double TimeoutSeconds(JsonElement arguments) {

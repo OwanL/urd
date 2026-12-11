@@ -9,7 +9,7 @@ internal sealed class ShellProcess : IShellProcess {
   private readonly object stateLock = new();
   private readonly SafeFileHandle job;
   private readonly Task<int?> completion;
-  private Task? cancellation;
+  private Task<bool>? cancellation;
   private bool keepBackgroundProcesses;
   private bool reclaimed;
   private volatile bool jobDrained;
@@ -25,10 +25,10 @@ internal sealed class ShellProcess : IShellProcess {
 
   public Task<int?> WaitForExitAsync() => completion;
 
-  public Task CancelAsync() {
+  public Task<bool> CancelAsync() {
     lock (stateLock) {
       if (keepBackgroundProcesses)
-        return completion;
+        return Task.FromResult(true);
       return cancellation ??= CancelCoreAsync();
     }
   }
@@ -70,7 +70,7 @@ internal sealed class ShellProcess : IShellProcess {
     }
   }
 
-  private async Task CancelCoreAsync() {
+  private async Task<bool> CancelCoreAsync() {
     await Task.Yield(); // Publish the task before cleanup can finish or another operation can reclaim it.
     var failures = new List<Exception>();
     try {
@@ -106,6 +106,7 @@ internal sealed class ShellProcess : IShellProcess {
     }
     if (failures.Count != 0)
       throw new AggregateException("Shell cancellation or output cleanup failed.", failures);
+    return true;
   }
 
   internal static void DrainAvailableOutput(Stream stream, int available, byte[] buffer, Action<ReadOnlyMemory<byte>> receiveOutput) {

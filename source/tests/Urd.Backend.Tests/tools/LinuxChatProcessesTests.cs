@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text;
+using System.Text.Json;
 using Urd.Core.Tools;
 using Xunit;
 
@@ -170,6 +171,56 @@ public sealed class LinuxChatProcessesTests {
         backend.Kill();
         await backend.WaitForExitAsync().WaitAsync(Deadline);
       }
+    }
+  }
+
+  [Fact]
+  public async Task UnconfirmedStopReturnsToolErrorAndChatShutdownStillWaitsForOwner() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    string ownerPath = System.IO.Path.Combine(folder.Path, "owner.pid");
+    string releasePath = System.IO.Path.Combine(folder.Path, "release-owner");
+    ProcessStartInfo FakeSupervisor() {
+      var info = new ProcessStartInfo(Bash);
+      info.ArgumentList.Add("-c");
+      info.ArgumentList.Add("""
+          printf '%s\n' "$$" > "$1"
+          printf 'ready\n'
+          printf 'partial output\n' >&2
+          cat >/dev/null
+          while [ ! -e "$2" ]; do sleep 0.01; done
+          exit 0
+          """);
+      info.ArgumentList.Add("fake-supervisor");
+      info.ArgumentList.Add(ownerPath);
+      info.ArgumentList.Add(releasePath);
+      return info;
+    }
+    await using var chat = new LinuxChatProcesses(Bash, FakeSupervisor);
+    try {
+      var tool = new BashTool(chat, EnvironmentVariables());
+      var context = new ToolContext(folder.Path, Guid.NewGuid(), "unconfirmed-stop", false, _ => { });
+      ToolOutput result = await tool.RunAsync(JsonSerializer.SerializeToElement(new { command = "sleep 60", timeout = 0.2 }),
+          context, CancellationToken.None).WaitAsync(Deadline);
+      Assert.True(result.IsError);
+      Assert.Contains("partial output", result.Text, StringComparison.Ordinal);
+      Assert.Contains("cleanup could not be confirmed", result.Text, StringComparison.Ordinal);
+      Assert.Contains("The command may still be running.", result.Text, StringComparison.Ordinal);
+      Assert.True(result.Details!.Value.GetProperty("processMayStillBeRunning").GetBoolean());
+      Assert.Equal(JsonValueKind.Null, result.Details.Value.GetProperty("exitCode").ValueKind);
+      int owner = await folder.ReadPidAsync("owner.pid");
+      Assert.True(IsPresent(owner));
+
+      Task shutdown = chat.KillAllAsync();
+      await Task.Delay(50);
+      Assert.False(shutdown.IsCompleted);
+      await File.WriteAllTextAsync(releasePath, "release");
+      await shutdown.WaitAsync(Deadline);
+      Assert.False(IsPresent(owner));
+    } finally {
+      await File.WriteAllTextAsync(releasePath, "release");
+      await chat.KillAllAsync().WaitAsync(Deadline);
     }
   }
 

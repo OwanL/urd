@@ -52,7 +52,8 @@ internal sealed class BashOutput : IDisposable {
 
   public string Preview() => Snapshot().Text;
 
-  public ToolOutput Result(long durationMs, int? exitCode, bool timedOut, double timeoutSeconds, string executable) {
+  public ToolOutput Result(long durationMs, int? exitCode, bool timedOut, double timeoutSeconds, string executable,
+      bool processMayStillBeRunning = false) {
     SnapshotData snapshot = Snapshot();
     string text = snapshot.Text;
     if (text.Length == 0)
@@ -71,13 +72,15 @@ internal sealed class BashOutput : IDisposable {
       text += string.Create(CultureInfo.InvariantCulture, $"\n\nCommand timed out after {timeoutSeconds} seconds (elapsed {durationMs / 1000.0:F2}s).");
     else if (!timedOut && exitCode is not (0 or null))
       text += $"\n\nCommand exited with code {exitCode}.";
+    if (processMayStillBeRunning)
+      text += "\n\nStop was requested, but cleanup could not be confirmed. The command may still be running.";
     published = true;
     int? spillPreviewEnd = Truncated ? previewEnd : null;
     string spillSuffix = Truncated ? text[suffixStart..] : "";
     ToolOutputSpill? savedOutput = spillPath is null ? null
       : new ToolOutputSpill(spillPath, Tail: true, PreviewEnd: spillPreviewEnd, Suffix: spillSuffix);
     return new ToolOutput(text, [], JsonSerializer.SerializeToElement(new {
-      durationMs, exitCode, timedOut, fullOutputPath = spillPath, executable,
+      durationMs, exitCode, timedOut, processMayStillBeRunning, fullOutputPath = spillPath, executable,
       truncation = new {
         truncated = Truncated, truncatedBy = snapshot.Limit, totalLines = TotalLines, totalBytes = decodedBytes,
         outputLines = snapshot.Lines, outputBytes = snapshot.Bytes, lastLinePartial = snapshot.PartialLine,

@@ -14,7 +14,7 @@ internal sealed class LinuxShellProcess : IShellProcess {
   private readonly Stream lifetime;
   private readonly Task ownerExit;
   private readonly Task<int?> completion;
-  private Task? cancellation;
+  private Task<bool>? cancellation;
   private bool keepBackgroundProcesses;
   private int stopRequested;
   private volatile bool abandonOutput;
@@ -28,9 +28,9 @@ internal sealed class LinuxShellProcess : IShellProcess {
 
   public Task<int?> WaitForExitAsync() => completion;
 
-  public Task CancelAsync() {
+  public Task<bool> CancelAsync() {
     lock (stateLock)
-      return keepBackgroundProcesses ? completion : cancellation ??= CancelCoreAsync();
+      return keepBackgroundProcesses ? Task.FromResult(true) : cancellation ??= CancelCoreAsync();
   }
 
   public void KeepBackgroundProcesses() {
@@ -47,16 +47,23 @@ internal sealed class LinuxShellProcess : IShellProcess {
 
   internal Task CloseWithChatAsync() {
     lock (stateLock) {
+      keepBackgroundProcesses = false;
       if (cancellation is null || cancellation.IsFaulted)
         cancellation = CancelCoreAsync();
-      return cancellation;
+      return RequireConfirmedShutdownAsync(cancellation);
     }
   }
 
-  private async Task CancelCoreAsync() {
+  private async Task<bool> CancelCoreAsync() {
     try {
       RequestStop();
       await ownerExit.WaitAsync(ShutdownDeadline).ConfigureAwait(false);
+      return true;
+    } catch (TimeoutException) {
+      // The supervisor still owns any live child and retries cleanup. Stop forwarding output so
+      // the timed-out tool can finish after its current output callback has returned.
+      abandonOutput = true;
+      return false;
     } catch {
       abandonOutput = true;
       throw;
@@ -64,6 +71,12 @@ internal sealed class LinuxShellProcess : IShellProcess {
       // Even an unconfirmed stop must join the last callback before BashCommand disposes its output.
       await ObserveCompletionAsync().ConfigureAwait(false);
     }
+  }
+
+  private async Task RequireConfirmedShutdownAsync(Task<bool> cancellation) {
+    bool confirmed = await cancellation.ConfigureAwait(false);
+    if (!confirmed)
+      await ownerExit.WaitAsync(ShutdownDeadline).ConfigureAwait(false);
   }
 
   private void RequestStop() {

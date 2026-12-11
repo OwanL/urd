@@ -28,6 +28,7 @@ for (const reduced of [false, true]) {
       const host = await startTranscriptHost(t);
       await seedModelSelection(host); // The preceding tab gives the selected tab a distinct origin.
       const id = await host.create();
+      const neighbour = await host.create();
       const browser = await chromium.launch();
       t.after(() => browser.close());
       const context = await browser.newContext({
@@ -80,6 +81,8 @@ for (const reduced of [false, true]) {
         await route.continue();
       });
       const tab = page.locator(`#tab-${id}`);
+      const endTab = (id: string) => page.locator(`.chat-tabs .chat-tab:last-child #tab-${id}`);
+      await endTab(neighbour).waitFor();
       await tab.waitFor();
       const draft = page.getByRole("textbox", { name: "Message" });
       await draft.fill("A message to dock");
@@ -130,7 +133,8 @@ for (const reduced of [false, true]) {
       const dockedLeft = (await tab.boundingBox())!.x;
       await draft.focus();
       work.release();
-      await page.locator(`.chat-tabs #tab-${id}[aria-selected=true]`).waitFor();
+      await endTab(id).waitFor();
+      assert.equal(await tab.getAttribute("aria-selected"), "true");
       assert.equal(await draft.evaluate((input) => input === document.activeElement), true);
       const returning = (await animations()).find(
         (animation) =>
@@ -153,6 +157,19 @@ for (const reduced of [false, true]) {
           (id) => document.getElementById(id)?.closest(".chat-tab")?.getAnimations().length === 0,
           `tab-${id}`,
         );
+      }
+      if (reduced) {
+        await page.reload();
+        await endTab(id).and(page.locator('[aria-keyshortcuts*="Alt+Shift+ArrowLeft"]')).waitFor();
+        const moved = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === "/api/workspace/tabs" &&
+            response.request().method() === "POST" &&
+            response.ok(),
+        );
+        await tab.press("Alt+Shift+ArrowLeft");
+        await moved;
+        await endTab(neighbour).waitFor();
       }
     },
   );

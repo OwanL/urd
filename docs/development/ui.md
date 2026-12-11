@@ -291,15 +291,17 @@ the icon or joined title cycles through working chats in saved tab order, wrappi
 This dismisses the menu; hover the icon or press Arrow Down to pick a chat directly. The selected
 working chat joins the Working sessions button once its transcript is shown. A queued Send alone
 does not move a tab.
-When work finishes, the selected tab returns immediately to its saved strip position without
-switching chats. Pinned chats and chats waiting for an answer stay in the strip. Switching to another
+After a successful run, an unpinned tab returning from Working sessions goes to the far right
+without switching chats. Drag or use the reorder shortcut to move it from there. Pinned
+chats and chats waiting for an answer stay in their existing groups. Switching to another
 working chat reuses the joined slot: its new title slides in slightly from the right and fades in,
 whether selected by cycling or from the menu. The slot grows with the title and leaves room for
 regular tabs; a tooltip reveals truncated titles. Tabs animate into and out of the strip, respecting
 reduced motion. The menu button stays available while a tab is joined, even when no other chats
 are working.
-The layout of the saved strip does not change. The menu uses the same rows and keyboard navigation
-as the tab context menu, with the chat name, working time and API-equivalent cost on one line.
+Docking a working tab does not change the saved order; a finished tab's return does. The menu
+uses the same rows and keyboard navigation as the tab context menu, with the chat name, working
+time and API-equivalent cost on one line.
 The cost is not a billing total. Uncertain values have a dotted underline;
 the accessible label explains why.
 Opening the menu does not fetch snapshots or usage reports. A single local clock updates live time

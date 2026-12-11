@@ -429,7 +429,10 @@ Send, never for preparation alone. The host-wide `sessions-changed` event is a c
 including those not registered for that chat. Clients reconcile membership from a complete
 saved-ID read. The separate host-wide `workspace-tabs-changed` event also carries `{}` and
 invalidates shared order and pins after a committed arrangement, discovery addition or closure.
-An arrangement alone does not invalidate membership. Host-wide `attention` events carry only
+A host-wide `workspace-tab-returned` event carries `{sessionId, revision}` when a completed
+chat moves to the end of the regular tab order. It precedes that chat's idle status so the tab
+can return in the right place immediately. Clients reread the layout if a revision is missing.
+Tab arrangement does not invalidate membership. Host-wide `attention` events carry only
 `{kind: "question"}` when a primary question becomes pending or `{kind: "completion"}` when
 a primary conversation run completes successfully without more work starting immediately.
 They are live-only, not replayed on registration or reconnect, and pending events of the same kind

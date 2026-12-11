@@ -22,6 +22,7 @@ internal sealed class SessionEventHub : IDisposable {
     sessions.SessionCreated += OnSessionCreated;
     sessions.PrimarySessionClosed += OnPrimarySessionClosed;
     sessions.SessionSnoozeChanged += OnSessionSnoozeChanged;
+    sessions.WorkspaceTabReturned += OnWorkspaceTabReturned;
     sessions.BrowserProvisioningChanged += OnBrowserProvisioningChanged;
     sessions.BrowserChanged += OnBrowserChanged;
   }
@@ -81,6 +82,9 @@ internal sealed class SessionEventHub : IDisposable {
 
   internal void WorkspaceTabsChanged() => Broadcast(new SessionSseEvent("workspace-tabs-changed", null, new { }));
 
+  private void OnWorkspaceTabReturned(Guid sessionId, long revision) =>
+      Broadcast(new SessionSseEvent("workspace-tab-returned", sessionId, new { sessionId, revision }));
+
   // An invalidation, not a replayable state transition. One queued notice covers all chats.
   private void OnSessionSnoozeChanged(Guid _) => Broadcast(new SessionSseEvent("snooze-changed", null, new { }));
 
@@ -137,6 +141,7 @@ internal sealed class SessionEventHub : IDisposable {
     sessions.SessionCreated -= OnSessionCreated;
     sessions.PrimarySessionClosed -= OnPrimarySessionClosed;
     sessions.SessionSnoozeChanged -= OnSessionSnoozeChanged;
+    sessions.WorkspaceTabReturned -= OnWorkspaceTabReturned;
     sessions.BrowserProvisioningChanged -= OnBrowserProvisioningChanged;
     sessions.BrowserChanged -= OnBrowserChanged;
     foreach (SessionEventPage page in current)

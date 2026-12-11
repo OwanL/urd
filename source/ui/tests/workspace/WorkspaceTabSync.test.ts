@@ -18,6 +18,63 @@ void test("tab layout stays in pin groups and never adds or deletes local chats"
   assert.deepEqual(orderedWorkspaceTabs(["new", "a", "b"], unpinned), ["b", "a", "new"]);
 });
 
+void test("a streamed return advances the layout even if a stale read is in flight", async () => {
+  const started = deferred<void>();
+  const reply = deferred<typeof initial>();
+  const finished = deferred<void>();
+  let reads = 0;
+  const sync = new WorkspaceTabSync(
+    {
+      read: () => (++reads === 1 ? Promise.resolve(initial) : reply.promise),
+      change: () => Promise.reject(new Error("a return is not a client write")),
+    },
+    ({ layout }) => {
+      if (layout?.revision === 0) started.resolve();
+      if (layout?.revision === 1 && replySettled) finished.resolve();
+    },
+  );
+  let replySettled = false;
+  sync.refresh();
+  await started.promise;
+  sync.refresh();
+  sync.returnTab("a", 1);
+  const returned = { ...initial, revision: 1, tabs: ["b", "c", "a"] };
+  assert.deepEqual(sync.view.layout, returned);
+  assert.equal(sync.view.canArrange, true);
+  replySettled = true;
+  reply.resolve(initial);
+  await finished.promise;
+  assert.deepEqual(sync.view.layout, returned);
+  assert.equal(reads, 2);
+  sync.close();
+});
+
+void test("a return across a revision gap appends immediately then reconciles with the host", async () => {
+  const started = deferred<void>();
+  const recovered = deferred<void>();
+  const snapshot = { revision: 3, tabs: ["a", "b", "c"], pinnedCount: 1 };
+  let reads = 0;
+  const sync = new WorkspaceTabSync(
+    {
+      read: () => Promise.resolve(++reads === 1 ? initial : snapshot),
+      change: () => Promise.reject(new Error("a return is not a client write")),
+    },
+    ({ layout }) => {
+      if (layout?.revision === 0) started.resolve();
+      if (layout?.revision === snapshot.revision) recovered.resolve();
+    },
+  );
+  sync.refresh();
+  await started.promise;
+  sync.returnTab("a", 2);
+  assert.deepEqual(sync.view.layout?.tabs, ["b", "c", "a"]);
+  assert.equal(sync.view.canArrange, false);
+  await recovered.promise;
+  assert.deepEqual(sync.view.layout, snapshot, "a newer manual edit takes priority");
+  assert.equal(sync.view.canArrange, true);
+  sync.close();
+});
+
 void test("a stale write replaces the preview and discards queued edits without replay", async () => {
   const replied = deferred<{
     layout: typeof initial;

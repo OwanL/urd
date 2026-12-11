@@ -62,6 +62,7 @@ export interface SessionEventCallbacks {
   provisioning?(stage: BrowserProvisioningStage, detail: string | null): void;
   snoozeChanged?(): void;
   workspaceTabsChanged?(): void;
+  workspaceTabReturned?(sessionId: string, revision: number): void;
 }
 
 // Host-wide browser provisioning stages; detail carries the installer's report while downloading.
@@ -327,6 +328,19 @@ export class SessionEvents {
 
     if (message.event === "workspace-tabs-changed") {
       this.call(() => this.callbacks.workspaceTabsChanged?.());
+      return;
+    }
+
+    if (message.event === "workspace-tab-returned") {
+      const { sessionId, revision } = event;
+      if (
+        typeof sessionId === "string" &&
+        sessionId &&
+        typeof revision === "number" &&
+        Number.isSafeInteger(revision) &&
+        revision > 0
+      )
+        this.call(() => this.callbacks.workspaceTabReturned?.(sessionId, revision));
       return;
     }
 

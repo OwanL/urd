@@ -429,6 +429,8 @@ public abstract partial class SessionBase {
   // Caller holds the session lock. A completed run may admit a queued waking ask.
   internal TaskCompletionSource? FinishExecution(SessionExecutionDriver execution, SessionExecutionResult saved,
       QueuedInputStart? next, out bool notifyCompletion) {
+    bool returning = IsPrimary && saved.Outcome == ExecutionOutcome.Completed && !HasPendingUserQuestion
+        && status.ReadCurrent(IsAcceptingWork, needsAttention, CurrentExecution, pauses) is "running" or "waiting" or "compacting";
     Questions.FinishExecution(failedConversation: saved.Outcome == ExecutionOutcome.Failed && !execution.IsManualCompaction);
     executionController.ReleaseDriver(execution);
     notifications.ClearToolDrafts();
@@ -438,6 +440,9 @@ public abstract partial class SessionBase {
     if (pauses.Length != 0)
       pauses = store.Pauses.ReadNotices(Id);
     TaskCompletionSource? inputStart = next is null ? null : StartExecutionAfterUnlock(next.ExecutionId, next.Selection);
+    if (returning && !HasPendingUserQuestion
+        && status.ReadCurrent(IsAcceptingWork, needsAttention, CurrentExecution, pauses) == "idle")
+      manager?.ReturnWorkspaceTab(Id);
     PublishChange();
     if (saved.Outcome != ExecutionOutcome.Completed)
       PublishRowFactsDirty();

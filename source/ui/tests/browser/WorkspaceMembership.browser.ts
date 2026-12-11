@@ -652,7 +652,7 @@ void test(
       await page
         .locator(".chat-tab")
         .evaluateAll((tabs) => tabs.map((element) => element.getAttribute("data-tab-id"))),
-      [ids[4], ids[2], ids[0], ids[1], ids[3]],
+      [ids[4], ids[2], ids[3], ids[0], ids[1]],
     );
     const bounds = await tab(page, ids[4]!).evaluate((element) => {
       const tabBounds = element.getBoundingClientRect();
@@ -667,8 +667,53 @@ void test(
   },
 );
 
+void test("a finished background chat returns after the tabs already in the strip", async (t) => {
+  const finished = chatId(2);
+  const review = chatId(3);
+  const working = chatId(4);
+  const question = chatId(5);
+  const pinned = chatId(6);
+  const host = await startMembershipHost(t, [
+    readingId,
+    finished,
+    review,
+    working,
+    question,
+    pinned,
+  ]);
+  host.pin(pinned);
+  host.status(finished, "running");
+  host.status(working, "running");
+  host.status(question, "waiting", true);
+  const { page, url } = await host.view(readingId);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(url);
+  const workingButton = (count: number) =>
+    page.getByRole("button", { name: `Working sessions: ${count}`, exact: true });
+  await workingButton(2).waitFor();
+  await draft(page).focus();
+  await tab(page, review).hover();
+  const close = page.getByRole("button", { name: "Close Chat 3", exact: true });
+  await close.hover();
+  const before = await close.boundingBox();
+  assert.ok(before);
+
+  host.status(finished, "idle");
+  await workingButton(1).waitFor();
+  await tab(page, finished).waitFor();
+  assert.deepEqual(await close.boundingBox(), before, "completion moved the Close target");
+  assert.deepEqual(
+    await page
+      .locator(".chat-tabs .chat-tab")
+      .evaluateAll((tabs) => tabs.map((element) => element.getAttribute("data-tab-id"))),
+    [pinned, question, readingId, review, finished],
+  );
+  await assertSelection(page, readingId);
+  assert.equal(await draft(page).evaluate((element) => element === document.activeElement), true);
+});
+
 void test(
-  "menu-opened working chats share a stable slot and return to their order when finished",
+  "menu-opened working chats share a stable slot and return at the end when finished",
   { timeout: 20_000 },
   async (t) => {
     const first = chatId(2);
@@ -752,6 +797,7 @@ void test(
     for (const [index, entry] of after.entries())
       assert.ok(Math.abs(entry.left - before[index]!.left) <= 1, `${entry.id} moved horizontally`);
 
+    await page.setViewportSize({ width: 390, height: 800 });
     await tab(page, second).locator(".tab-activity-dot").waitFor();
     host.status(second, "idle");
     await tab(page, second).locator(".tab-activity-dot").waitFor({ state: "detached" });
@@ -760,8 +806,16 @@ void test(
     await assertSelection(page, second);
     assert.deepEqual(
       (await layout()).map((entry) => entry.id),
-      [readingId, ids[2], second, ids[4]],
+      [readingId, ids[2], ids[4], second],
     );
+    await page.waitForFunction((id) => {
+      const tab = document.getElementById(`tab-${id}`)?.closest(".chat-tab");
+      const strip = tab?.closest(".chat-tabs");
+      if (!tab || !strip) return false;
+      const bounds = tab.getBoundingClientRect();
+      const viewport = strip.getBoundingClientRect();
+      return bounds.left >= viewport.left - 1 && bounds.right <= viewport.right + 1;
+    }, second);
     await trigger.press("ArrowDown");
     await menu.getByRole("menuitem", { name: /^Chat 2\b/ }).waitFor();
     assert.equal(await menu.getByRole("menuitem", { name: /^Chat 4\b/ }).count(), 0);

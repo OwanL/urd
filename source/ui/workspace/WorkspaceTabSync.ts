@@ -18,6 +18,7 @@ const maxPendingChanges = 32;
 export class WorkspaceTabSync {
   private confirmed: WorkspaceTabLayout | null = null;
   private readonly pending: WorkspaceTabChange[] = [];
+  private readonly returns = new Map<string, number>();
   private reading: AbortController | null = null;
   private refreshPending = false;
   private writing = false;
@@ -38,13 +39,46 @@ export class WorkspaceTabSync {
   }
 
   get view(): WorkspaceTabView {
-    const layout = this.confirmed && this.pending.reduce(changeTabLayout, this.confirmed);
+    let layout = this.confirmed;
+    if (layout) {
+      for (const [id] of this.orderedReturns()) layout = returnRegularTab(layout, id);
+      layout = this.pending.reduce(changeTabLayout, layout);
+    }
     return {
       layout,
-      canArrange: layout !== null && !this.needsRead && this.pending.length < maxPendingChanges,
+      canArrange:
+        layout !== null &&
+        !this.needsRead &&
+        !this.returns.size &&
+        this.pending.length < maxPendingChanges,
       error: this.readFailed ? "Tab layout could not be loaded." : this.changeError,
       readFailed: this.readFailed,
     };
+  }
+
+  returnTab = (id: string, revision: number): void => {
+    if (this.closed || revision <= (this.returns.get(id) ?? this.confirmed?.revision ?? 0)) return;
+    this.returns.set(id, revision);
+    if (this.confirmed) this.acceptLayout(this.confirmed);
+    this.publish(this.view);
+    if (this.returns.size) this.refresh();
+  };
+
+  private orderedReturns() {
+    return [...this.returns].sort((a, b) => a[1] - b[1]);
+  }
+
+  private acceptLayout(layout: WorkspaceTabLayout) {
+    // A read or edit response may have been sent just before a newer streamed return.
+    if (this.confirmed && layout.revision < this.confirmed.revision) return;
+    for (const [id, revision] of this.orderedReturns()) {
+      if (revision > layout.revision) {
+        if (revision !== layout.revision + 1 || !layout.tabs.includes(id)) break;
+        layout = { ...returnRegularTab(layout, id), revision };
+      }
+      this.returns.delete(id);
+    }
+    this.confirmed = layout;
   }
 
   refresh = (): void => {
@@ -63,7 +97,7 @@ export class WorkspaceTabSync {
     try {
       const layout = await this.client.read(read.signal);
       if (read.signal.aborted) return;
-      this.confirmed = layout;
+      this.acceptLayout(layout);
       this.needsRead = false;
       this.readFailed = false;
     } catch {
@@ -102,7 +136,7 @@ export class WorkspaceTabSync {
       for (let change = this.pending[0]; change && !this.closed; change = this.pending[0]) {
         const { layout, conflict } = await this.client.change(this.confirmed!.revision, change);
         if (this.closed) return;
-        this.confirmed = layout;
+        this.acceptLayout(layout);
         if (conflict) {
           this.pending.length = 0;
           this.changeError = "Tab layout changed. Try again.";
@@ -128,4 +162,10 @@ export class WorkspaceTabSync {
     this.reading = null;
     this.pending.length = 0;
   }
+}
+
+function returnRegularTab(layout: WorkspaceTabLayout, sessionId: string) {
+  return layout.tabs.indexOf(sessionId) >= layout.pinnedCount
+    ? changeTabLayout(layout, { sessionId, beforeId: null })
+    : layout;
 }

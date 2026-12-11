@@ -10,6 +10,37 @@ public sealed class WorkspaceTabStorage {
 
   public WorkspaceTabSnapshot Read() => database.Read(Read);
 
+  // Do not disturb a pinned, snoozed, missing, or already last session.
+  internal long? ReturnToEnd(Guid sessionId) => database.Write<long?>(transaction => {
+    WorkspaceTabSnapshot current = Read(transaction);
+    var tabs = current.Tabs.ToList();
+    int index = tabs.IndexOf(sessionId);
+    if (index < 0 || index < current.PinnedCount || index == tabs.Count - 1)
+      return null;
+    long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    if (database.Scalar<long>(transaction, """
+        SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id = $session AND snoozed_until_ms > $now);
+        """, ("$session", sessionId), ("$now", now)) != 0)
+      return null;
+
+    // Materialize the implicit creation-order tail before appending past it. Leave all saved peers alone.
+    long last = database.Scalar<long>(transaction, "SELECT COALESCE(MAX(position), -1) FROM workspace_tabs;");
+    database.Execute(transaction, """
+        INSERT INTO workspace_tabs (session_id, position, pinned)
+        SELECT c.session_id, $last + ROW_NUMBER() OVER (ORDER BY c.ordinal), 0
+        FROM session_creation c JOIN sessions s ON s.session_id = c.session_id
+        LEFT JOIN workspace_tabs w ON w.session_id = c.session_id
+        WHERE s.kind = 0 AND c.session_id != $session AND w.session_id IS NULL;
+        """, ("$last", last), ("$session", sessionId));
+    database.Execute(transaction, """
+        INSERT INTO workspace_tabs (session_id, position, pinned)
+        VALUES ($session, (SELECT COALESCE(MAX(position), -1) + 1 FROM workspace_tabs), 0)
+        ON CONFLICT(session_id) DO UPDATE SET position = excluded.position;
+        """, ("$session", sessionId));
+    AdvanceRevision(transaction);
+    return current.Revision + 1;
+  });
+
   public WorkspaceTabResult Update(long revision, Guid sessionId, bool? pinned, Guid? beforeId) => database.Write<WorkspaceTabResult>(transaction => {
     WorkspaceTabSnapshot current = Read(transaction);
     var tabs = current.Tabs.ToList();
@@ -47,9 +78,12 @@ public sealed class WorkspaceTabStorage {
       insert.Parameters["$pinned"].Value = i < count ? 1 : 0;
       insert.ExecuteNonQuery();
     }
-    database.Execute(transaction, "UPDATE workspace_tab_revision SET revision = revision + 1 WHERE singleton = 1;");
+    AdvanceRevision(transaction);
     return new(new WorkspaceTabSnapshot(current.Revision + 1, tabs, count), false, true);
   });
+
+  private void AdvanceRevision(SqliteTransaction transaction) =>
+      database.Execute(transaction, "UPDATE workspace_tab_revision SET revision = revision + 1 WHERE singleton = 1;");
 
   private WorkspaceTabSnapshot Read(SqliteTransaction transaction) {
     long revision = database.Scalar<long>(transaction, "SELECT revision FROM workspace_tab_revision WHERE singleton = 1;");

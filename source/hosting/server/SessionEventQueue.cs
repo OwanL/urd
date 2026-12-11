@@ -54,6 +54,12 @@ internal sealed class SessionEventQueue {
       }
 
       byKey.Add(key, pending.AddLast(message));
+      // The idle status can replace an older queued status, but must not overtake the tab placement.
+      if (message.Name == "workspace-tab-returned" && message.Session is { } session
+          && byKey.TryGetValue(new EventKey("status", session, null), out LinkedListNode<SessionSseEvent>? status)) {
+        pending.Remove(status);
+        pending.AddLast(status);
+      }
       if (creation)
         pendingCreations++;
       if (draft)

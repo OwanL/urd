@@ -29,6 +29,21 @@ public sealed class SessionEventQueueTests {
   }
 
   [Fact]
+  public async Task TabReturnPrecedesCoalescedIdleStatus() {
+    var queue = new SessionEventQueue();
+    Guid session = Guid.NewGuid();
+    queue.Enqueue(Message("status", session, 1));
+    queue.Enqueue(new("workspace-tab-returned", session, new { sessionId = session, revision = 1 }));
+    queue.Enqueue(Message("status", session, 2));
+
+    SessionSseRead returned = await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
+    Assert.Equal("workspace-tab-returned", returned.Event?.Name);
+    SessionSseRead status = await queue.ReadNextAsync(TimeSpan.FromSeconds(1), CancellationToken.None);
+    Assert.Equal("status", status.Event?.Name);
+    Assert.Equal(2, ReadVersion(status.Event!.Data));
+  }
+
+  [Fact]
   public async Task StalledReaderKeepsOnlyTheLatestNoticePerSessionAndEventType() {
     const int sessionCount = 50;
     const int updateCount = 64;

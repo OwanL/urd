@@ -35,6 +35,28 @@ public sealed class WorkspaceTabStorageTests {
   }
 
   [Fact]
+  public void AFinishedTabAppendsPastNewTabsWithoutMovingPinnedOrSnoozedTabs() {
+    using var database = new TemporaryDatabase();
+    using UrdStore store = UrdStore.Open(database.Path);
+    Guid pinned = Guid.NewGuid(), finished = Guid.NewGuid(), snoozed = Guid.NewGuid();
+    Guid newer = Guid.NewGuid(), newest = Guid.NewGuid();
+    foreach (Guid session in new[] { pinned, finished, snoozed })
+      store.Sessions.CreatePrimary(session);
+    store.WorkspaceTabs.Update(0, pinned, true, null);
+    store.Sessions.CreatePrimary(newer);
+    store.Sessions.CreatePrimary(newest);
+    store.Sessions.SetSnoozedUntil(snoozed, DateTimeOffset.UtcNow.AddDays(1));
+
+    Assert.Null(store.WorkspaceTabs.ReturnToEnd(pinned));
+    Assert.Null(store.WorkspaceTabs.ReturnToEnd(snoozed));
+    Assert.Null(store.WorkspaceTabs.ReturnToEnd(newest));
+    Assert.Equal(2L, store.WorkspaceTabs.ReturnToEnd(finished));
+    WorkspaceTabSnapshot result = store.WorkspaceTabs.Read();
+    Assert.Equal(new[] { pinned, snoozed, newer, newest, finished }, result.Tabs);
+    Assert.Equal(1, result.PinnedCount);
+  }
+
+  [Fact]
   public void FailedWriteRollsBackLayoutAndRevision() {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
@@ -43,6 +65,7 @@ public sealed class WorkspaceTabStorageTests {
     store.Sessions.CreatePrimary(b);
     database.Execute("CREATE TRIGGER fail_layout BEFORE UPDATE ON workspace_tab_revision BEGIN SELECT RAISE(ABORT, 'test'); END;"); // raw-sql: inject a failure after layout writes
     Assert.Throws<SqliteException>(() => store.WorkspaceTabs.Update(0, b, true, null));
+    Assert.Throws<SqliteException>(() => store.WorkspaceTabs.ReturnToEnd(a));
     Assert.Equal(new[] { a, b }, store.WorkspaceTabs.Read().Tabs);
     Assert.Equal(0, store.WorkspaceTabs.Read().Revision);
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM workspace_tabs;")); // raw-sql: verify rollback

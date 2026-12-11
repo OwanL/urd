@@ -6,6 +6,7 @@ import {
 } from "../sessions/SessionEvents.ts";
 import { WorkingSessionMetricsStore } from "./WorkingSessionMetricsStore.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
+import type { WorkspaceTabSync } from "./WorkspaceTabSync.ts";
 import { applySessionTitle } from "./WorkspaceState.ts";
 import {
   emptySessionActivity,
@@ -31,7 +32,7 @@ export function useSessionEvents(
   refreshSnoozed: () => void,
   playAttention: (kind: AttentionKind) => void,
   onTranscript: NonNullable<SessionEventCallbacks["transcript"]>,
-  refreshWorkspaceTabs?: () => void,
+  tabs?: Pick<WorkspaceTabSync, "refresh" | "returnTab">,
   membership?: { refresh(): void; pause(): void },
   metricsCandidates: readonly string[] = noMetricsCandidates,
 ) {
@@ -72,7 +73,7 @@ export function useSessionEvents(
       setConnectionState("connected");
       setHasConnected(true);
       refreshSnoozed();
-      refreshWorkspaceTabs?.();
+      tabs?.refresh();
       setError(null);
       // Browser pages may have changed while the view wasn't registered.
       if (viewedBefore)
@@ -140,7 +141,10 @@ export function useSessionEvents(
         if (visible) refreshSnoozed();
       },
       workspaceTabsChanged() {
-        if (visible) refreshWorkspaceTabs?.();
+        if (visible) tabs?.refresh();
+      },
+      workspaceTabReturned(sessionId, revision) {
+        if (visible) tabs?.returnTab(sessionId, revision);
       },
       disconnected() {
         connectedStream = null;
@@ -237,7 +241,7 @@ export function useSessionEvents(
     refreshSnoozed,
     metricsStore,
     playAttention,
-    refreshWorkspaceTabs,
+    tabs,
     onTranscript,
   ]);
 

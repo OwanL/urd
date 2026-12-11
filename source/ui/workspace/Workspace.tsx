@@ -220,7 +220,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     requestSnoozeRefresh,
     playAttentionSound,
     onTranscript,
-    tabSync.refresh,
+    tabSync,
     navigation.membership,
     metricsCandidates,
   );

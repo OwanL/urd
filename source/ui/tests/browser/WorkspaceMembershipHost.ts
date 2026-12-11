@@ -3,6 +3,12 @@ import { json } from "node:stream/consumers";
 import type { TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { createServer } from "vite";
+import { isBusySessionStatus } from "../../sessions/SessionStatus.ts";
+import {
+  changeTabLayout,
+  orderedWorkspaceTabs,
+  type WorkspaceTabLayout,
+} from "../../workspace/WorkspaceTabs.ts";
 import type { TranscriptEntryDescriptor } from "../../sessions/transcript/Messages.ts";
 import type {
   TranscriptClear,
@@ -77,8 +83,14 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
   const title = (id: string) => titles.get(id) ?? `Chat ${Number(id.slice(-12))}`;
   const heldMetrics = new Set<string>();
   let version = 0;
-  let revision = 0;
-  let pinned: string | null = null;
+  let layout: WorkspaceTabLayout = { revision: 0, tabs: initialSessions, pinnedCount: 0 };
+  function currentLayout() {
+    return {
+      ...layout,
+      tabs: orderedWorkspaceTabs([...sessions], layout),
+      pinnedCount: layout.tabs.slice(0, layout.pinnedCount).filter((id) => sessions.has(id)).length,
+    };
+  }
   const server = await createServer({
     configFile: false,
     optimizeDeps: { noDiscovery: true },
@@ -222,15 +234,8 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       });
       return;
     }
-    if (path === "/api/workspace/tabs" && request.method === "GET") {
-      const tabs = [...sessions];
-      if (pinned && tabs.includes(pinned)) {
-        tabs.splice(tabs.indexOf(pinned), 1);
-        tabs.unshift(pinned);
-      }
-      sendJson(response, { revision, tabs, pinnedCount: pinned && tabs[0] === pinned ? 1 : 0 });
-      return;
-    }
+    if (path === "/api/workspace/tabs" && request.method === "GET")
+      return sendJson(response, currentLayout());
     if (path === "/api/sessions/snoozed")
       return sendJson(response, { now: new Date().toISOString(), sessions: [] });
     if (path === "/api/preferences") return sendJson(response, null);
@@ -260,7 +265,7 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       if (operation === "close" && request.method === "POST") {
         sessions.delete(id);
         closed.push(id);
-        revision++;
+        layout = { ...layout, revision: layout.revision + 1 };
         for (const other of views.values()) {
           if (other.open.includes(id))
             other.stream?.write(
@@ -354,6 +359,25 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
     sessions,
     closed,
     status(id: string, status: string, question = false) {
+      const previous = statuses.get(id);
+      if (
+        status === "idle" &&
+        !question &&
+        !previous?.question &&
+        isBusySessionStatus(previous?.status)
+      ) {
+        const current = currentLayout();
+        if (current.tabs.indexOf(id) >= current.pinnedCount) {
+          const next = changeTabLayout(current, { sessionId: id, beforeId: null });
+          if (next !== current) {
+            layout = { ...next, revision: current.revision + 1 };
+            for (const view of views.values())
+              view.stream?.write(
+                sse("workspace-tab-returned", { sessionId: id, revision: layout.revision }),
+              );
+          }
+        }
+      }
       statuses.set(id, { status, question });
       for (const view of views.values()) if (view.open.includes(id)) writeStatus(view, id);
     },
@@ -374,8 +398,14 @@ export async function startMembershipHost(t: TestContext, initialSessions: strin
       view.stream?.end();
     },
     pin(id: string | null) {
-      pinned = id;
-      revision++;
+      const current = currentLayout();
+      const tabs =
+        id && sessions.has(id) ? [id, ...current.tabs.filter((tab) => tab !== id)] : current.tabs;
+      layout = {
+        revision: current.revision + 1,
+        tabs,
+        pinnedCount: id && sessions.has(id) ? 1 : 0,
+      };
       for (const view of views.values()) emit(view, ["workspace-tabs-changed"]);
     },
     emit,

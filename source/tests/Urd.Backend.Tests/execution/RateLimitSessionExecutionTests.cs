@@ -260,7 +260,7 @@ public sealed class RateLimitSessionExecutionTests {
     const string childTask = "inspect the carmine branch";
     var clock = new ManualProviderClock();
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var success = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
     using var transport = new HttpMessageInvoker(success, false);
     var handler = new ControlledProviderHandler((request, token) => {
@@ -374,7 +374,7 @@ public sealed class RateLimitSessionExecutionTests {
     var successorStarted = Signal();
     var releaseSuccessor = Signal();
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var success = new ScriptedOpenAIHandler(ProviderModelStreams.Responses());
     using var successTransport = new HttpMessageInvoker(success, false);
     int healthyAttempts = 0;
@@ -503,7 +503,7 @@ public sealed class RateLimitSessionExecutionTests {
     string directory = Path.GetDirectoryName(database.Path)!;
     IChatClient? childClient = null;
     using var primaryClient = new ScriptedChatClient(Route);
-    using (var store = UrdStore.Open(database.Path)) {
+    using (var store = TestStore.Open(database)) {
       using var providers = OpenProviders(store);
       try {
         await using var sessions = OpenSessions(store, providers);
@@ -653,7 +653,7 @@ public sealed class RateLimitSessionExecutionTests {
 
     internal static async Task<Fixture> OpenAsync(HttpMessageHandler handler, Action effect, TimeProvider? retryClock = null) {
       var database = new TemporaryDatabase();
-      var store = UrdStore.Open(database.Path);
+      var store = TestStore.Open(database);
       var manager = new ProviderManager(store, () => new Uri("http://127.0.0.1:1234/auth/callback"), handler,
           retryClock: retryClock);
       ProviderConnection connection = await manager.AddCustomAsync(new("rate limit fixture", LlmApi.OpenAIResponses,

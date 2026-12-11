@@ -301,7 +301,7 @@ public sealed class AgentWaitCycleTests {
     internal SessionManager Manager { get; }
 
     internal WaitFixture(Func<ScriptedRequest, CancellationToken, IAsyncEnumerable<ChatResponseUpdate>> conversation) {
-      store = UrdStore.Open(database.Path);
+      store = TestStore.Open(database);
       client = new((request, token) => request.Purpose switch {
         "title" => TextUpdates([request.LastUserText], token),
         "conversation" => conversation(request, token),

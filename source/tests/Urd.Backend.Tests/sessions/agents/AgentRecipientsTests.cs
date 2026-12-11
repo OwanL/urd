@@ -289,7 +289,7 @@ public sealed class AgentRecipientsTests {
     internal string DatabaseDirectory { get; }
 
     private AgentFixture(ScriptedChatClient client, IReadOnlyList<AgentTool>? tools) {
-      store = UrdStore.Open(database.Path);
+      store = TestStore.Open(database);
       DatabaseDirectory = Path.GetDirectoryName(database.Path)!;
       providers = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"),
           new ScriptedOpenAIHandler(BucketCatalog, "application/json"));

@@ -624,7 +624,7 @@ public sealed class AgentQuestionExecutionTests {
     internal ScriptedRequest[] ConversationRequests => conversationRequests.ToArray();
 
     private QuestionFixture(Func<CancellationToken, Task<ChatResponse>>? summarize) {
-      store = UrdStore.Open(database.Path);
+      store = TestStore.Open(database);
       if (summarize is not null)
         providers = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"),
             new ScriptedOpenAIHandler("""

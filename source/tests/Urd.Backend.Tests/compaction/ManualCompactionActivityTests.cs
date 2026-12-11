@@ -3,7 +3,6 @@ using Urd.Backend.Tests.Support;
 using Urd.Core.Compaction;
 using Urd.Core.Execution;
 using Urd.Core.Sessions;
-using Urd.Core.Storage;
 using Xunit;
 using static Urd.Backend.Tests.Support.ScriptedResponses;
 using static Urd.Backend.Tests.Support.TestAsync;
@@ -16,7 +15,7 @@ public sealed class ManualCompactionActivityTests {
     var summaryEntered = Signal();
     var releaseSummary = Signal();
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete, async cancellation => {
       summaryEntered.TrySetResult();
       await releaseSummary.Task.WaitAsync(cancellation);

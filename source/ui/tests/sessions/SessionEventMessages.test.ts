@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SessionEvents } from "../../sessions/SessionEvents.ts";
-import { encoder, waitFor } from "./SessionEventFixtures.ts";
+import { encoder, sessionEventStream, waitFor } from "./SessionEventFixtures.ts";
 
 void test("parses chunked SSE events and sends the browser registration", async (t) => {
   let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -124,35 +124,16 @@ void test("parses chunked SSE events and sends the browser registration", async 
 });
 
 void test("delivers valid tool drafts only for watched sessions", async (t) => {
-  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   const drafts: unknown[] = [];
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-    assert.ok(input instanceof URL);
-    if (input.pathname !== "/api/events") return new Response(null, { status: 204 });
-    return new Response(
-      new ReadableStream<Uint8Array>({
-        start(stream) {
-          controller = stream;
-          stream.enqueue(encoder.encode('event: connected\ndata: {"stream":"a","boot":"b"}\n\n'));
-        },
-      }),
-      { headers: { "Content-Type": "text/event-stream" } },
-    );
-  });
-  const events = new SessionEvents(new URL("https://server.example"), {
-    connected() {},
-    change() {},
-    status() {},
-    created() {},
-    disconnected() {},
-    toolDraft(draft) {
-      drafts.push(draft);
+  let browserNotified = false;
+  const { events, emit } = sessionEventStream(t, {
+    toolDraft: (draft) => drafts.push(draft),
+    browser() {
+      browserNotified = true;
     },
   });
-  t.after(() => events.stop());
   events.update(["s1", "s2"], ["s1"]);
   events.start();
-  await waitFor(() => controller !== undefined);
   const draft = {
     session: "s1",
     boot: "b",
@@ -168,8 +149,7 @@ void test("delivers valid tool drafts only for watched sessions", async (t) => {
     head: "雪",
     tail: "",
   };
-  const send = (data: object) =>
-    controller!.enqueue(encoder.encode(`event: tool-draft\ndata: ${JSON.stringify(data)}\n\n`));
+  const send = (data: object) => emit("tool-draft", data);
   send({ ...draft, session: "s2" });
   send({ ...draft, state: "unknown" });
   send({ ...draft, order: -1 });
@@ -187,146 +167,43 @@ void test("delivers valid tool drafts only for watched sessions", async (t) => {
   ]);
   events.update(["s1", "s2"], ["s2"]);
   send({ ...draft, state: "discarded" });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // A later frame on the same stream proves the discarded draft has been processed.
+  emit("browser", { session: "s2" });
+  await waitFor(() => browserNotified);
   assert.equal(drafts.length, 4);
 });
 
-void test("delivers per-session browser metadata notices with a session", async (t) => {
-  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+void test("distinguishes per-session browser notices from host-wide provisioning", async (t) => {
   const browser: string[] = [];
-
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-    assert.ok(input instanceof URL);
-    if (input.pathname === "/api/events") {
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          streamController = controller;
-          controller.enqueue(
-            encoder.encode('event: connected\ndata: {"stream":"stream-b","boot":"boot-b"}\n\n'),
-          );
-        },
-      });
-      return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
-    }
-    return new Response(null, { status: 204 });
-  });
-
-  const events = new SessionEvents(new URL("https://server.example"), {
-    connected() {},
-    change() {},
-    status() {},
-    created() {},
-    disconnected() {},
-    browser(session) {
-      browser.push(session);
-    },
-  });
-  t.after(() => events.stop());
-  events.start();
-
-  streamController?.enqueue(
-    encoder.encode(
-      'event: browser\ndata: {"other":"s1"}\n\n' +
-        'event: browser\ndata: {"session":"s1"}\n\n' +
-        'event: browser\ndata: {"session":"session-雪"}\n\n',
-    ),
-  );
-  // Requests without a session identity are ignored.
-  await waitFor(() => browser.length === 2);
-  assert.deepEqual(browser, ["s1", "session-雪"]);
-
-  events.stop();
-});
-
-void test("delivers host-wide browser provisioning notices without a session", async (t) => {
-  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
   const provisioning: Array<[string, string | null]> = [];
-
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
-    assert.ok(input instanceof URL);
-    if (input.pathname === "/api/events") {
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          streamController = controller;
-          controller.enqueue(
-            encoder.encode('event: connected\ndata: {"stream":"stream-c","boot":"boot-c"}\n\n'),
-          );
-        },
-      });
-      return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
-    }
-    return new Response(null, { status: 204 });
+  const { events, emit } = sessionEventStream(t, {
+    browser: (session) => browser.push(session),
+    provisioning: (stage, detail) => provisioning.push([stage, detail]),
   });
-
-  const events = new SessionEvents(new URL("https://server.example"), {
-    connected() {},
-    change() {},
-    status() {},
-    created() {},
-    disconnected() {},
-    provisioning(stage, detail) {
-      provisioning.push([stage, detail]);
-    },
-  });
-  t.after(() => events.stop());
   events.start();
-
-  streamController?.enqueue(
-    encoder.encode(
-      'event: browser-provisioning\ndata: {"state":"unknown","detail":"Downloading Chromium."}\n\n' +
-        'event: browser-provisioning\ndata: {"state":"downloading","detail":"Downloading Chromium."}\n\n',
-    ),
-  );
-  // Unknown stages are ignored and the real download notice passes through with its detail.
-  await waitFor(() => provisioning.length === 1);
-  assert.deepEqual(provisioning, [["downloading", "Downloading Chromium."]]);
-
-  streamController?.enqueue(
-    encoder.encode('event: browser-provisioning\ndata: {"state":"ready","detail":null}\n\n'),
-  );
-  await waitFor(() => provisioning.length === 2);
+  emit("browser", { other: "s1" });
+  emit("browser", { session: "s1" });
+  emit("browser", { session: "session-雪" });
+  emit("browser-provisioning", { state: "unknown", detail: "Downloading Chromium." });
+  emit("browser-provisioning", { state: "downloading", detail: "Downloading Chromium." });
+  emit("browser-provisioning", { state: "ready", detail: null });
+  await waitFor(() => provisioning.some(([stage]) => stage === "ready"));
+  assert.deepEqual(browser, ["s1", "session-雪"]);
   assert.deepEqual(provisioning, [
     ["downloading", "Downloading Chromium."],
     ["ready", null],
   ]);
-
-  events.stop();
 });
 
 void test("keeps structural and question watermarks when text extents coalesce", async (t) => {
-  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   const seen: unknown[] = [];
-  t.mock.method(globalThis, "fetch", async (input: URL) => {
-    if (input.pathname !== "/api/events") return new Response(null, { status: 204 });
-    return new Response(
-      new ReadableStream<Uint8Array>({
-        start(stream) {
-          controller = stream;
-          stream.enqueue(encoder.encode('event: connected\ndata: {"stream":"a","boot":"b"}\n\n'));
-        },
-      }),
-      { headers: { "Content-Type": "text/event-stream" } },
-    );
+  const { events, emit } = sessionEventStream(t, {
+    change: (_session, _notice, details) => seen.push(details),
   });
-  const events = new SessionEvents(new URL("https://server.example"), {
-    connected() {},
-    change(_session, _notice, ...details) {
-      seen.push(details[0]);
-    },
-    status() {},
-    created() {},
-    disconnected() {},
-  });
-  t.after(() => events.stop());
   events.update(["s"], ["s"]);
   events.start();
-  await waitFor(() => controller !== undefined);
   function send(event: string, data: object) {
-    controller!.enqueue(
-      encoder.encode(
-        `event: ${event}\ndata: ${JSON.stringify({ session: "s", boot: "b", ...data })}\n\n`,
-      ),
-    );
+    emit(event, { session: "s", boot: "b", ...data });
   }
   const tail = {
     executionId: "run",

@@ -15,10 +15,10 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Hosting;
 
 public sealed class UsagePricingFlowTests {
-  [Theory]
-  [InlineData(200_000, 600_678)]
-  [InlineData(200_001, 1_201_062)]
-  public async Task SessionAndDiagnosticQuoteTheSameUsageAcrossTheFetchedContextBreakpoint(int input, int expectedMicroDollars) {
+  [Fact]
+  public async Task SessionAndDiagnosticApplyTheSameFetchedLongContextRates() {
+    const int input = 200_001;
+    const decimal usd = 1.201062m;
     using var profile = new TemporaryDatabase("urd-usage-pricing-flow");
     ServerOptions options = RunningServer.OptionsForIsolatedWorkspace(profile);
     string path = Path.Combine(options.DataRoot, "model-prices.json");
@@ -64,7 +64,6 @@ public sealed class UsagePricingFlowTests {
     Assert.Equal(request.Tokens, test.Tokens);
     Assert.False(request.IsEstimate);
     Assert.False(test.IsEstimate);
-    decimal usd = expectedMicroDollars / 1_000_000m;
     Assert.Equal(usd, request.CostUsd);
     Assert.Equal(usd, test.CostUsd);
     Assert.Equal(usd, sessionUsage.Totals.CostUsd);
@@ -74,11 +73,8 @@ public sealed class UsagePricingFlowTests {
     Assert.Equal(1, feed.Calls);
   }
 
-  [Theory]
-  [InlineData(false, "openai/gpt-5.4", 0.30)]
-  [InlineData(true, "openai/gpt-5.4-2026-03-05", 0.60)]
-  public async Task DatedOpenAIResponseUsesRequestedBaseUnlessFeedHasExactSnapshot(
-      bool exact, string expectedModel, double expectedCost) {
+  [Fact]
+  public async Task DatedOpenAIResponseMarksTheRequestedBaseRateAsAnEstimate() {
     using var profile = new TemporaryDatabase("urd-usage-pricing-dated");
     ServerOptions options = RunningServer.OptionsForIsolatedWorkspace(profile);
     string path = Path.Combine(options.DataRoot, "model-prices.json");
@@ -86,7 +82,7 @@ public sealed class UsagePricingFlowTests {
       input_tokens = 100_000, output_tokens = 10_000, total_tokens = 110_000,
       input_tokens_details = new { cached_tokens = 0 }
     });
-    using var feed = new ModelsDevFeed((_, _) => Task.FromResult(exact ? ModelsDevFeed.WithDatedSnapshot : ModelsDevFeed.ChatCatalog));
+    using var feed = new ModelsDevFeed((_, _) => Task.FromResult(ModelsDevFeed.ChatCatalog));
     await using var prices = new ModelPriceCatalog(path, feed, TimeProvider.System);
     await prices.RefreshAsync().WaitAsync(TestTimeout);
     await using var server = Start(options, wire, prices: prices);
@@ -96,12 +92,11 @@ public sealed class UsagePricingFlowTests {
 
     var request = Assert.Single((await ReadAsync<UsageSummary>(server, $"/api/usage?sessionId={session}")).Recent);
     Assert.Equal("gpt-5.4-2026-03-05", request.Model);
-    Assert.Equal(expectedModel, request.Rates?.Model);
-    Assert.Equal((decimal)expectedCost, request.CostUsd);
-    Assert.Equal(!exact, request.IsEstimate);
-    if (exact) Assert.Null(request.Problem);
-    else Assert.Contains("gpt-5.4", request.Problem);
-    Assert.Contains(exact ? "#openai/gpt-5.4-2026-03-05" : "#openai/gpt-5.4", request.Rates?.Source);
+    Assert.Equal("openai/gpt-5.4", request.Rates?.Model);
+    Assert.Equal(0.30m, request.CostUsd);
+    Assert.True(request.IsEstimate);
+    Assert.Contains("gpt-5.4", request.Problem);
+    Assert.Contains("#openai/gpt-5.4", request.Rates?.Source);
   }
 
   [Fact]

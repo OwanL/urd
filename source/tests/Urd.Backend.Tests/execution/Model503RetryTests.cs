@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -28,7 +27,7 @@ public sealed class Model503RetryTests {
       int expectedAttempts, string expectedState, string expectedTitle) {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
-    var clock = new RetryClock();
+    var clock = new ImmediateRetryClock();
     int titleAttempts = 0;
     var handler = new ControlledProviderHandler(async (request, cancellation) => {
       if (request.Method == HttpMethod.Get)
@@ -108,7 +107,7 @@ public sealed class Model503RetryTests {
   public async Task OrdinaryRequestRetriesPreStreamHttp503WithSameWireRequest() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
-    var clock = new RetryClock();
+    var clock = new ImmediateRetryClock();
     int attempts = 0;
     var handler = new ControlledProviderHandler((request, _) => Task.FromResult(
         Interlocked.Increment(ref attempts) == 1 ? Unavailable(request, "1") : StreamingResponse(request)));
@@ -132,7 +131,7 @@ public sealed class Model503RetryTests {
   public async Task BufferedResponseDiscardsPartialAttemptBeforeRetry() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
-    var clock = new RetryClock();
+    var clock = new ImmediateRetryClock();
     int attempts = 0;
     var handler = new ControlledProviderHandler((request, _) => {
       string stream = Interlocked.Increment(ref attempts) == 1
@@ -157,7 +156,7 @@ public sealed class Model503RetryTests {
   public async Task StreamingConsumerWithoutRetractionDoesNotReplayPartialOutput() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
-    var clock = new RetryClock();
+    var clock = new ImmediateRetryClock();
     var handler = new ControlledProviderHandler((request, _) => Task.FromResult(StreamingResponse(request,
         ProviderModelStreams.Responses(terminal: "response.failed", itemDone: false, text: "partial"))));
     using var providers = CreateProviderManager(store, handler, clock);
@@ -184,7 +183,7 @@ public sealed class Model503RetryTests {
   public async Task OrdinaryRequestRetries503ThenStopsOnPermanentFailure(string retryAfter) {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
-    var clock = new RetryClock();
+    var clock = new ImmediateRetryClock();
     int attempts = 0;
     var handler = new ControlledProviderHandler((request, _) => Task.FromResult(
         Interlocked.Increment(ref attempts) == 1 ? Unavailable(request, retryAfter)
@@ -210,7 +209,7 @@ public sealed class Model503RetryTests {
   public async Task CatalogRejectionsDoNotRetry() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
-    var clock = new RetryClock();
+    var clock = new ImmediateRetryClock();
     var handler = new ControlledProviderHandler((request, _) => Task.FromResult(Unavailable(request, "1")));
     using var providers = CreateProviderManager(store, handler, clock);
     ProviderConnection connection = await ConnectAsync(providers);
@@ -248,20 +247,5 @@ public sealed class Model503RetryTests {
     };
     response.Headers.TryAddWithoutValidation("Retry-After", retryAfter);
     return response;
-  }
-
-  private sealed class RetryClock : TimeProvider {
-    internal ConcurrentQueue<TimeSpan> Delays { get; } = new();
-    private long ticks;
-    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-    public override long GetTimestamp() => Interlocked.Read(ref ticks);
-
-    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
-      Delays.Enqueue(dueTime);
-      return base.CreateTimer(_ => {
-        Interlocked.Add(ref ticks, dueTime.Ticks);
-        callback(state);
-      }, null, TimeSpan.Zero, period);
-    }
   }
 }

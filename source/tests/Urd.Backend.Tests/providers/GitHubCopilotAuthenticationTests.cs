@@ -1,5 +1,4 @@
 using System.Net;
-using System.Threading.Channels;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Concurrency;
 using Urd.Core.Providers;
@@ -19,7 +18,7 @@ public sealed class GitHubCopilotAuthenticationTests {
 
   [Fact]
   public async Task DeviceLoginUsesItsOwnClientAndHonorsPollIntervalsBeforeBindingTheGitHubAccount() {
-    var clock = new DeviceClock();
+    var clock = new ManualProviderClock();
     int polls = 0;
     var steps = new List<string>();
     using var client = Client(async (request, token) => {
@@ -64,13 +63,10 @@ public sealed class GitHubCopilotAuthenticationTests {
 
     Task<ProviderAuthentication?> completion = authentication.CompleteAsync(flow, new(clientId, "43210", "old-login"),
         CancellationToken.None);
-    await clock.WaitForDelayAsync(2);
     Assert.Equal(["/login/device/code"], steps);
-    clock.Advance(2);
-    await clock.WaitForDelayAsync(2);
-    clock.Advance(2);
-    await clock.WaitForDelayAsync(9);
-    clock.Advance(9);
+    await AdvancePollAsync(clock, 2);
+    await AdvancePollAsync(clock, 2);
+    await AdvancePollAsync(clock, 9);
 
     ProviderAuthentication? result = await completion.WaitAsync(TestTimeout);
     Assert.NotNull(result);
@@ -84,7 +80,7 @@ public sealed class GitHubCopilotAuthenticationTests {
 
   [Fact]
   public async Task DifferentGitHubAccountIsRejectedWithoutExchangingItsToken() {
-    var clock = new DeviceClock();
+    var clock = new ManualProviderClock();
     int calls = 0;
     using var client = Client((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch {
       "/login/device/code" => Device(),
@@ -96,8 +92,7 @@ public sealed class GitHubCopilotAuthenticationTests {
     GitHubCopilotDeviceFlow flow = await authentication.BeginAsync(CancellationToken.None);
     Task<ProviderAuthentication?> completion = authentication.CompleteAsync(flow, new(clientId, "7", "new-login"),
         CancellationToken.None);
-    await clock.WaitForDelayAsync(2);
-    clock.Advance(2);
+    await AdvancePollAsync(clock, 2);
     ProviderOperationException error = await Assert.ThrowsAsync<ProviderOperationException>(() => completion.WaitAsync(TestTimeout));
     Assert.Equal(ProviderFailure.SignInRejected, error.Failure);
     Assert.Equal(1, calls);
@@ -112,7 +107,7 @@ public sealed class GitHubCopilotAuthenticationTests {
   [InlineData(false)]
   [InlineData(true)]
   public async Task CancelOrExpiryDuringAnInFlightPollPreventsProfileAndTokenExchange(bool expire) {
-    var clock = new DeviceClock();
+    var clock = new ManualProviderClock();
     TaskCompletionSource inFlight = Signal(), release = Signal();
     using var cancel = new CancellationTokenSource();
     using var client = Client(async (request, _) => {
@@ -126,11 +121,10 @@ public sealed class GitHubCopilotAuthenticationTests {
     var authentication = new GitHubCopilotAuthentication(client, clientId, clock);
     GitHubCopilotDeviceFlow flow = await authentication.BeginAsync(cancel.Token);
     Task<ProviderAuthentication?> completion = authentication.CompleteAsync(flow, null, cancel.Token);
-    await clock.WaitForDelayAsync(2);
-    clock.Advance(2);
+    await AdvancePollAsync(clock, 2);
     await inFlight.Task.WaitAsync(TestTimeout);
     if (expire)
-      clock.Advance(58);
+      clock.Advance(TimeSpan.FromSeconds(58));
     else
       await cancel.CancelAsync();
     release.TrySetResult();
@@ -143,7 +137,7 @@ public sealed class GitHubCopilotAuthenticationTests {
 
   [Fact]
   public async Task NoPollWhenFirstIntervalWouldReachExpiry() {
-    var clock = new DeviceClock();
+    var clock = new ManualProviderClock();
     using var client = Client((request, _) => {
       Assert.Equal("/login/device/code", request.RequestUri!.AbsolutePath);
       return Task.FromResult(Device(expires: 2));
@@ -151,8 +145,7 @@ public sealed class GitHubCopilotAuthenticationTests {
     var authentication = new GitHubCopilotAuthentication(client, clientId, clock);
     GitHubCopilotDeviceFlow flow = await authentication.BeginAsync(CancellationToken.None);
     Task<ProviderAuthentication?> completion = authentication.CompleteAsync(flow, null, CancellationToken.None);
-    await clock.WaitForDelayAsync(2);
-    clock.Advance(2);
+    await AdvancePollAsync(clock, 2);
     Assert.Null(await completion.WaitAsync(TestTimeout));
   }
 
@@ -162,7 +155,7 @@ public sealed class GitHubCopilotAuthenticationTests {
   [InlineData("http://github.com/login/device")]
   public async Task BrowserVerificationUrlMustBeTheFixedGitHubDevicePage(string verification) {
     using var client = Client((_, _) => Task.FromResult(Device(verification: verification)));
-    var authentication = new GitHubCopilotAuthentication(client, clientId, new DeviceClock());
+    var authentication = new GitHubCopilotAuthentication(client, clientId, new ManualProviderClock());
     ProviderOperationException error = await Assert.ThrowsAsync<ProviderOperationException>(() => authentication.BeginAsync(CancellationToken.None));
     Assert.Equal(ProviderFailure.InvalidProviderResponse, error.Failure);
   }
@@ -192,7 +185,7 @@ public sealed class GitHubCopilotAuthenticationTests {
         response.Headers.Location = new("https://untrusted.invalid/redirect");
       return Task.FromResult(response);
     });
-    var authentication = new GitHubCopilotAuthentication(client, clientId, new DeviceClock());
+    var authentication = new GitHubCopilotAuthentication(client, clientId, new ManualProviderClock());
     ProviderOperationException error = await Assert.ThrowsAsync<ProviderOperationException>(() => authentication.RefreshAsync(
         new(clientId, "43210", null), OldCredentials(), CancellationToken.None));
     Assert.Equal(failure, error.Failure);
@@ -206,7 +199,7 @@ public sealed class GitHubCopilotAuthenticationTests {
       AssertGitHubRequest(request, "https://api.github.com/copilot_internal/v2/token");
       return Task.FromResult(Json("{}", HttpStatusCode.Unauthorized));
     });
-    var authentication = new GitHubCopilotAuthentication(client, clientId, new DeviceClock());
+    var authentication = new GitHubCopilotAuthentication(client, clientId, new ManualProviderClock());
     ProviderCredentials previous = OldCredentials();
     ProviderCredentials rejected = await authentication.RefreshAsync(new(clientId, "43210", null), previous, CancellationToken.None);
     Assert.Equal(previous with { RequiresSignIn = true }, rejected);
@@ -231,7 +224,7 @@ public sealed class GitHubCopilotAuthenticationTests {
   [InlineData("{\"token\":\"synthetic\",\"expires_at\":253402300800}")]
   public async Task RefreshRejectsMalformedServiceCredentials(string body) {
     using var client = Client((_, _) => Task.FromResult(Json(body)));
-    var authentication = new GitHubCopilotAuthentication(client, clientId, new DeviceClock());
+    var authentication = new GitHubCopilotAuthentication(client, clientId, new ManualProviderClock());
     ProviderOperationException error = await Assert.ThrowsAsync<ProviderOperationException>(() => authentication.RefreshAsync(
         new(clientId, "43210", null), OldCredentials(), CancellationToken.None));
     Assert.Equal(ProviderFailure.InvalidProviderResponse, error.Failure);
@@ -244,7 +237,7 @@ public sealed class GitHubCopilotAuthenticationTests {
       AssertGitHubRequest(request, "https://api.github.com/copilot_internal/v2/token");
       return Task.FromResult(++attempts == 1 ? Copilot() : Json(new string(' ', 65_537)));
     });
-    var authentication = new GitHubCopilotAuthentication(client, clientId, new DeviceClock());
+    var authentication = new GitHubCopilotAuthentication(client, clientId, new ManualProviderClock());
     var registration = new ProviderRegistration(clientId, "43210", null);
     ProviderCredentials refreshed = await authentication.RefreshAsync(registration, OldCredentials(), CancellationToken.None);
     Assert.Equal(copilotToken, refreshed.AccessToken);
@@ -277,7 +270,7 @@ public sealed class GitHubCopilotAuthenticationTests {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestProfileSecrets.Open(database.Path);
     var gate = new AsyncLock();
-    var clock = new DeviceClock();
+    var clock = new ManualProviderClock();
     using var client = Client((request, _) => Task.FromResult(request.RequestUri!.AbsolutePath switch {
       "/login/device/code" => Device(),
       "/login/oauth/access_token" => OAuthToken(),
@@ -299,8 +292,7 @@ public sealed class GitHubCopilotAuthenticationTests {
       Assert.Equal(ProviderSignInStatus.Pending, first.Status);
       Assert.Equal(userCode, first.UserCode);
       Assert.DoesNotContain(deviceCode, first.ToString(), StringComparison.Ordinal);
-      await clock.WaitForDelayAsync(2);
-      clock.Advance(2);
+      await AdvancePollAsync(clock, 2);
       await refreshing.Task.WaitAsync(TestTimeout);
 
       ProviderSignIn joined = await signIns.BeginAsync(id).WaitAsync(TestTimeout);
@@ -389,50 +381,9 @@ public sealed class GitHubCopilotAuthenticationTests {
         respond(request, cancellationToken);
   }
 
-  private sealed class DeviceClock : TimeProvider {
-    private readonly object sync = new();
-    private readonly List<Delay> scheduled = [];
-    private readonly Channel<TimeSpan> delays = Channel.CreateUnbounded<TimeSpan>();
-    private long ticks;
-
-    public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch.AddTicks(Interlocked.Read(ref ticks));
-
-    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
-      Assert.Equal(Timeout.InfiniteTimeSpan, period);
-      lock (sync) {
-        var delay = new Delay(callback, state, ticks + dueTime.Ticks);
-        scheduled.Add(delay);
-        Assert.True(delays.Writer.TryWrite(dueTime));
-        return delay;
-      }
-    }
-
-    internal async Task WaitForDelayAsync(int seconds) {
-      using var timeout = new CancellationTokenSource(TestTimeout);
-      while (true) {
-        if (await delays.Reader.ReadAsync(timeout.Token) == TimeSpan.FromSeconds(seconds))
-          return;
-      }
-    }
-
-    internal void Advance(int seconds) {
-      Delay[] ready;
-      lock (sync) {
-        long now = Interlocked.Add(ref ticks, TimeSpan.FromSeconds(seconds).Ticks);
-        ready = scheduled.Where(delay => delay.Deadline <= now).ToArray();
-        scheduled.RemoveAll(delay => delay.Deadline <= now);
-      }
-      foreach (Delay delay in ready)
-        delay.Fire();
-    }
-
-    private sealed class Delay(TimerCallback callback, object? state, long deadline) : ITimer {
-      private TimerCallback? pending = callback;
-      internal long Deadline { get; } = deadline;
-      internal void Fire() => Interlocked.Exchange(ref pending, null)?.Invoke(state);
-      public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
-      public void Dispose() => Interlocked.Exchange(ref pending, null);
-      public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
-    }
+  private static async Task AdvancePollAsync(ManualProviderClock clock, int seconds) {
+    TimeSpan expected = TimeSpan.FromSeconds(seconds);
+    Assert.Equal(expected, await clock.NextDelayAsync(atMost: expected));
+    clock.Advance(expected);
   }
 }

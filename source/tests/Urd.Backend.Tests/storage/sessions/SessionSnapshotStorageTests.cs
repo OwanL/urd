@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Compaction;
@@ -12,29 +11,25 @@ namespace Urd.Backend.Tests.Storage;
 
 public sealed class SessionSnapshotStorageTests {
   [Fact]
-  public void LargeHistoriesReadOnlyTheIndexedFirstUserPreview() {
+  public void SnapshotReadsOnlyTheIndexedFirstUserPreviewForThisRevision() {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    SeedHistory(database, session, 0, 3000);
+    AppendTurn(other, 0, "other session");
+    AppendTurn(session, 0, "old revision");
     database.Execute($"UPDATE sessions SET history_revision = 1 WHERE session_id = '{session:D}';");
-    SeedHistory(database, session, 1, 3000);
-    SeedHistory(database, other, 0, 3000);
+    Guid first = AppendTurn(session, 1, "first");
+    AppendTurn(session, 1, "last");
 
-    // Omitted bodies are invalid UTF-8; selecting all history before trimming would fail.
+    // Poison every omitted body so reading history before trimming would fail.
     database.Execute($"""
-      UPDATE input_decisions SET original_text_utf8 = X'FF'
-      WHERE session_id = '{session:D}' AND input_id <> (
-          SELECT message_id FROM execution_messages WHERE session_id = '{session:D}'
-              AND history_revision = 1 AND role = 0 ORDER BY ordinal LIMIT 1);
-      UPDATE execution_output SET text_utf8 = X'FF' WHERE request_id IN (
-          SELECT q.request_id FROM execution_requests q JOIN execution_runs r ON r.run_id = q.run_id
-          WHERE r.session_id = '{session:D}');
+      UPDATE input_decisions SET original_text_utf8 = X'FF' WHERE input_id <> '{first:D}';
+      UPDATE execution_output SET text_utf8 = X'FF';
       """);
 
     SessionSnapshot snapshot = store.Snapshots.ReadPersisted(session);
-    Assert.Equal("input 1", snapshot.FirstUserPreview);
+    Assert.Equal("first", snapshot.FirstUserPreview);
     Assert.Empty(snapshot.PendingInputs);
     Assert.NotNull(snapshot.LastSettlement);
 
@@ -53,6 +48,18 @@ public sealed class SessionSnapshotStorageTests {
         ("$session", session), ("$revision", 1L));
     Assert.Contains(active, step => step.Contains("USING INDEX one_active_execution", StringComparison.Ordinal));
     Assert.DoesNotContain(active, step => step.Contains("SCAN", StringComparison.Ordinal));
+
+    Guid AppendTurn(Guid sessionId, long revision, string text) {
+      Guid input = Guid.NewGuid();
+      var run = new ExecutionIdentity(sessionId, Guid.NewGuid(), revision);
+      Assert.True(store.UserMessages.Submit(sessionId, revision, new(input, revision, text, TestLlmSelection.Default),
+          true, run.ExecutionId).NewlyAccepted);
+      Guid request = TranscriptWorkFixture.StartRequest(store, run);
+      Assert.True(store.LlmResponses.Append(run, new(request, Guid.NewGuid(), 0, "reply", true)));
+      Assert.True(store.LlmResponses.CompleteRequest(run, new(request, ExecutionOutcome.Completed)));
+      Assert.Equal(ExecutionOutcome.Completed, store.Executions.TryFinish(sessionId, run.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
+      return input;
+    }
   }
 
   [Fact]
@@ -282,48 +289,5 @@ public sealed class SessionSnapshotStorageTests {
         new(Guid.NewGuid(), 0, "failure", selection ?? TestLlmSelection.Default), accepting: true,
         proposedExecutionId: execution);
     return execution;
-  }
-
-  // Bulk fixture writes avoid the execution context builder, which deliberately reads full history.
-  private static void SeedHistory(TemporaryDatabase database, Guid session, long revision, int count) {
-    string submissionPrefix = Guid.NewGuid().ToString("D")[..24];
-    string executionPrefix = Guid.NewGuid().ToString("D")[..24];
-    string requestPrefix = Guid.NewGuid().ToString("D")[..24];
-    string outputPrefix = Guid.NewGuid().ToString("D")[..24];
-    string selection = JsonSerializer.Serialize(TestLlmSelection.Default);
-    database.Execute($"""
-      BEGIN;
-      WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x + 1 FROM n WHERE x < {count})
-      INSERT INTO input_decisions
-          (session_id, input_id, expected_history_revision, original_text_utf8, decision, run_id, refusal_reason,
-              llm_selection_json)
-      SELECT '{session:D}', '{submissionPrefix}' || printf('%012d', x), {revision}, CAST('input ' || x AS BLOB),
-          1, '{executionPrefix}' || printf('%012d', x), NULL, '{selection}' FROM n;
-      INSERT INTO execution_runs (session_id, run_id, history_revision, input_id, outcome)
-      SELECT session_id, run_id, expected_history_revision, input_id, 0 FROM input_decisions
-      WHERE session_id = '{session:D}' AND input_id LIKE '{submissionPrefix}%' ORDER BY input_id;
-      INSERT INTO execution_requests (request_id, run_id, response_id, next_chunk_index, response_final, outcome)
-      SELECT '{requestPrefix}' || substr(input_id, 25), run_id, '{outputPrefix}' || substr(input_id, 25), 1, 1, 0
-      FROM execution_runs WHERE session_id = '{session:D}' AND input_id LIKE '{submissionPrefix}%';
-      INSERT INTO execution_output
-      SELECT request_id, 0, CAST('output ' || CAST(substr(request_id, 25) AS INTEGER) AS BLOB), 1
-      FROM execution_requests WHERE request_id LIKE '{requestPrefix}%';
-      INSERT INTO execution_inputs (session_id, input_id, run_id, request_id, outcome)
-      SELECT r.session_id, r.input_id, r.run_id, q.request_id, 0
-      FROM execution_runs r LEFT JOIN execution_requests q ON q.run_id = r.run_id
-      WHERE r.session_id = '{session:D}' AND r.input_id LIKE '{submissionPrefix}%' ORDER BY r.ordinal;
-      INSERT INTO execution_messages (session_id, history_revision, run_id, role, message_id, input_id, request_id)
-      SELECT session_id, history_revision, run_id, role, message_id, input_id, request_id FROM (
-          SELECT r.ordinal AS run_ordinal, r.session_id, r.history_revision, r.run_id,
-              0 AS role, r.input_id AS message_id, r.input_id, q.request_id
-          FROM execution_runs r JOIN execution_requests q ON q.run_id = r.run_id
-          WHERE r.session_id = '{session:D}' AND r.input_id LIKE '{submissionPrefix}%'
-          UNION ALL
-          SELECT r.ordinal, r.session_id, r.history_revision, r.run_id, 1, q.response_id, NULL, q.request_id
-          FROM execution_runs r JOIN execution_requests q ON q.run_id = r.run_id
-          WHERE r.session_id = '{session:D}' AND r.input_id LIKE '{submissionPrefix}%'
-      ) ORDER BY run_ordinal, role;
-      COMMIT;
-      """);
   }
 }

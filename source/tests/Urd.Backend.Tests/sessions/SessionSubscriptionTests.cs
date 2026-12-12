@@ -331,10 +331,12 @@ public sealed class SessionSubscriptionTests {
     Assert.Null(snapshot.LastSettlement);
     SessionChange[] notifications = changes.ToArray();
     Assert.Contains(notifications, change => change.Status == "needs-attention");
-    Assert.Equal("faulted-can-close", notifications.Last(change => change.Status is not null).Status);
-    Assert.Null(notifications[^1].Status);
-    Assert.Equal(notifications[^2].Version, notifications[^1].Version);
-    Assert.Equal(notifications[^1].Version, notifications[^1].StructureVersion);
+    SessionChange fault = notifications.Last(change => change.Status is not null);
+    Assert.Equal("faulted-can-close", fault.Status);
+    // A working-time hint can follow the fault without changing the structure watermark.
+    Assert.Contains(notifications, change => change.Status is null && change.Version == fault.Version
+        && change.StructureVersion == fault.Version);
+    Assert.Equal(fault.Version, notifications[^1].StructureVersion);
   }
 
   [Fact]

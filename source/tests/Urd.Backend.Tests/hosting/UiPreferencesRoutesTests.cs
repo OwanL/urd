@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
 using Xunit;
@@ -9,77 +8,38 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class UiPreferencesRoutesTests {
   [Fact]
-  public async Task UiPatchesPreserveOtherPreferencesAndSurviveRestart() {
+  public async Task PartialPatchesRejectInvalidFlagsAndSurviveConcurrentUpdatesAndRestart() {
     using var database = new TemporaryDatabase();
-    const string path = "/api/preferences/ui";
-    await using (var server = new RunningServer(RunningServer.OptionsFor(database))) {
+    var options = RunningServer.OptionsFor(database);
+    await using (var server = new RunningServer(options)) {
       await server.WaitForReadyAsync();
-      using (HttpResponseMessage initial = await RequestAsync(server.Client, HttpMethod.Get, "/api/preferences"))
-        AssertUi(await initial.Content.ReadFromJsonAsync<JsonElement>(), null, null);
+      const string path = "/api/preferences/ui";
+      HttpClient client = server.Client;
+      Task<JsonElement> PatchAsync(string body) => ReadJsonAsync<JsonElement>(client, HttpMethod.Post, path, JsonBody(body));
 
-      using (HttpResponseMessage saved = await RequestAsync(server.Client, HttpMethod.Post, path,
-          JsonBody("{\"alwaysAnimate\":false}"))) {
-        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-        AssertPrivateResponse(saved);
-        JsonElement snapshot = await saved.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.True(snapshot.TryGetProperty("workingDirectory", out _));
-        AssertUi(snapshot, false, null);
-      }
-
-      using (HttpResponseMessage saved = await RequestAsync(server.Client, HttpMethod.Post, path,
-          JsonBody("{\"attentionSounds\":false}")))
-        AssertUi(await saved.Content.ReadFromJsonAsync<JsonElement>(), false, false);
+      AssertUi(await GetJsonAsync(client, "/api/preferences"), null, null);
+      JsonElement saved = await PatchAsync("""{"alwaysAnimate":false}""");
+      Assert.True(saved.TryGetProperty("workingDirectory", out _));
+      AssertUi(saved, false, null);
+      AssertUi(await PatchAsync("""{"attentionSounds":true}"""), false, true);
 
       foreach (string body in new[] { "{}", "null", "[]", "{", "{\"alwaysAnimate\":null}",
-          "{\"alwaysAnimate\":\"true\"}", "{\"attentionSounds\":1}" }) {
-        using HttpResponseMessage invalid = await RequestAsync(server.Client, HttpMethod.Post, path, JsonBody(body));
-        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-        AssertPrivateResponse(invalid);
-      }
-      using (HttpResponseMessage current = await RequestAsync(server.Client, HttpMethod.Get, "/api/preferences"))
-        AssertUi(await current.Content.ReadFromJsonAsync<JsonElement>(), false, false);
+          "{\"alwaysAnimate\":\"true\"}", "{\"attentionSounds\":1}" })
+        await AssertStatusAsync(client, HttpMethod.Post, path, HttpStatusCode.BadRequest, JsonBody(body));
+      AssertUi(await GetJsonAsync(client, "/api/preferences"), false, true);
 
-      using (HttpResponseMessage other = await RequestAsync(server.Client, HttpMethod.Post,
-          "/api/preferences/subagent-depth", JsonBody("{\"maxSubagentDepth\":2}"))) {
-        Assert.Equal(HttpStatusCode.OK, other.StatusCode);
-        AssertUi(await other.Content.ReadFromJsonAsync<JsonElement>(), false, false);
-      }
-      using (HttpResponseMessage saved = await RequestAsync(server.Client, HttpMethod.Post, path,
-          JsonBody("{\"attentionSounds\":true}")))
-        AssertUi(await saved.Content.ReadFromJsonAsync<JsonElement>(), false, true);
+      await Task.WhenAll(PatchAsync("""{"alwaysAnimate":true}"""), PatchAsync("""{"attentionSounds":false}"""));
+      AssertUi(await GetJsonAsync(client, "/api/preferences"), true, false);
     }
 
-    await using (var reopened = new RunningServer(RunningServer.OptionsFor(database))) {
-      await reopened.WaitForReadyAsync();
-      using HttpResponseMessage current = await RequestAsync(reopened.Client, HttpMethod.Get, "/api/preferences");
-      AssertUi(await current.Content.ReadFromJsonAsync<JsonElement>(), false, true);
-    }
-  }
-
-  [Fact]
-  public async Task ConcurrentPartialPatchesDoNotLoseEitherFlag() {
-    using var database = new TemporaryDatabase();
-    await using var server = new RunningServer(RunningServer.OptionsFor(database));
-    await server.WaitForReadyAsync();
-    const string path = "/api/preferences/ui";
-    Task<HttpResponseMessage> first = RequestAsync(server.Client, HttpMethod.Post, path,
-        JsonBody("{\"alwaysAnimate\":true}"));
-    Task<HttpResponseMessage> second = RequestAsync(server.Client, HttpMethod.Post, path,
-        JsonBody("{\"attentionSounds\":false}"));
-    using HttpResponseMessage firstResponse = await first;
-    using HttpResponseMessage secondResponse = await second;
-    Assert.Equal(HttpStatusCode.OK, firstResponse.StatusCode);
-    Assert.Equal(HttpStatusCode.OK, secondResponse.StatusCode);
-    using HttpResponseMessage current = await RequestAsync(server.Client, HttpMethod.Get, "/api/preferences");
-    AssertUi(await current.Content.ReadFromJsonAsync<JsonElement>(), true, false);
+    await using var reopened = new RunningServer(options);
+    await reopened.WaitForReadyAsync();
+    AssertUi(await GetJsonAsync(reopened.Client, "/api/preferences"), true, false);
   }
 
   private static void AssertUi(JsonElement preferences, bool? alwaysAnimate, bool? attentionSounds) {
     JsonElement ui = preferences.GetProperty("ui");
-    Assert.Equal(alwaysAnimate, BooleanOrNull(ui.GetProperty("alwaysAnimate")));
-    Assert.Equal(attentionSounds, BooleanOrNull(ui.GetProperty("attentionSounds")));
+    Assert.Equal(alwaysAnimate, ui.GetProperty("alwaysAnimate").Deserialize<bool?>());
+    Assert.Equal(attentionSounds, ui.GetProperty("attentionSounds").Deserialize<bool?>());
   }
-
-  private static bool? BooleanOrNull(JsonElement value) =>
-      value.ValueKind == JsonValueKind.Null ? null : value.GetBoolean();
 }

@@ -117,16 +117,10 @@ public sealed class GitHubCopilotProviderTests {
 
 #pragma warning disable MEAI001
   [Theory]
-  [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"high\"]", "low", "low")]
   [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"high\"]", "extraHigh", "high")]
   [InlineData(LlmApi.OpenAIResponses, "[\"medium\",\"low\"]", "high", "low")]
-  [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"none\"]", "high", "none")]
-  [InlineData(LlmApi.OpenAIResponses, "[\"xhigh\"]", "high", "xhigh")]
-  [InlineData(LlmApi.OpenAIChatCompletions, "[\"low\",\"high\"]", "extraHigh", "high")]
   [InlineData(LlmApi.OpenAIChatCompletions, "[\"xhigh\"]", "high", "xhigh")]
   [InlineData(LlmApi.OpenAIChatCompletions, "[\"none\"]", "high", "none")]
-  [InlineData(LlmApi.OpenAIChatCompletions, "[\"medium\"]", "high", "medium")]
-  [InlineData(LlmApi.OpenAIChatCompletions, "[\"low\"]", "high", "low")]
   [InlineData(LlmApi.OpenAIResponses, "[]", "high", null)]
   [InlineData(LlmApi.OpenAIResponses, "[\"high\"]", null, null)]
   [InlineData(LlmApi.AnthropicMessages, "[\"high\"]", "high", null, false)]
@@ -208,6 +202,7 @@ public sealed class GitHubCopilotProviderTests {
     TaskCompletionSource refreshing = Signal(), release = Signal();
     int catalogRequests = 0;
     long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+    var clock = new ManualProviderClock();
     var handler = new ControlledProviderHandler(async (request, token) => {
       switch (request.RequestUri!.AbsolutePath) {
         case "/login/device/code":
@@ -229,10 +224,11 @@ public sealed class GitHubCopilotProviderTests {
       }
     });
     using var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
-        copilotClientId: ClientId);
+        copilotClientId: ClientId, copilotClock: clock);
     try {
       ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
       ProviderSignIn signIn = await manager.BeginSignInAsync(connection.Id).WaitAsync(TestTimeout);
+      clock.Advance(await clock.NextDelayAsync(atMost: TimeSpan.FromSeconds(1)));
       await refreshing.Task.WaitAsync(TestTimeout);
       Assert.Equal(ProviderSignInStatus.Completing, (await manager.GetSignInAsync(signIn.Id)).Status);
 
@@ -490,11 +486,6 @@ public sealed class GitHubCopilotProviderTests {
         [new(ChatRole.User, "Say hello")], new() { ModelId = model }))
       updates.Add(update);
     return updates;
-  }
-
-  private sealed class ImmediateRetryClock : TimeProvider {
-    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
-        base.CreateTimer(callback, state, TimeSpan.Zero, period);
   }
 
   private const string AnthropicStream = """

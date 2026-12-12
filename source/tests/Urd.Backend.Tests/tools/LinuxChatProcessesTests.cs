@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
+using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
 using Xunit;
 
@@ -174,6 +175,28 @@ public sealed class LinuxChatProcessesTests {
     }
   }
 
+  [Theory]
+  [InlineData("sleep 10", "Command timed out.")]
+  [InlineData("printf 'partial'; sleep 10", "partial\n\nCommand timed out after 0.5 seconds")]
+  [InlineData(":", "(no output)")]
+  public async Task TimeoutReportsItsOutcomeAndPreservesOutput(string command, string expected) {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    await using var chat = NewChat();
+    var tool = new BashTool(chat, EnvironmentVariables());
+    var context = new ToolContext(folder.Path, Guid.NewGuid(), "timeout-test", false, _ => { });
+    ToolOutput result = await tool.RunAsync(JsonSerializer.SerializeToElement(new { command, timeout = 0.5 }),
+        context, CancellationToken.None).WaitAsync(Deadline);
+    bool timedOut = command != ":";
+    Assert.Equal(timedOut, result.IsError);
+    Assert.Equal(timedOut, result.Details!.Value.GetProperty("timedOut").GetBoolean());
+    if (command.StartsWith("printf", StringComparison.Ordinal))
+      Assert.StartsWith(expected, result.Text, StringComparison.Ordinal);
+    else
+      Assert.Equal(expected, result.Text);
+  }
+
   [Fact]
   public async Task UnconfirmedStopReturnsToolErrorAndChatShutdownStillWaitsForOwner() {
     if (!OperatingSystem.IsLinux())
@@ -197,12 +220,18 @@ public sealed class LinuxChatProcessesTests {
       info.ArgumentList.Add(releasePath);
       return info;
     }
-    await using var chat = new LinuxChatProcesses(Bash, FakeSupervisor);
+    var clock = new ManualProviderClock();
+    await using var chat = new LinuxChatProcesses(Bash, FakeSupervisor, clock);
     try {
       var tool = new BashTool(chat, EnvironmentVariables());
       var context = new ToolContext(folder.Path, Guid.NewGuid(), "unconfirmed-stop", false, _ => { });
-      ToolOutput result = await tool.RunAsync(JsonSerializer.SerializeToElement(new { command = "sleep 60", timeout = 0.2 }),
+      Task<ToolOutput> running = tool.RunAsync(JsonSerializer.SerializeToElement(new { command = "sleep 60", timeout = 0.2 }),
           context, CancellationToken.None).WaitAsync(Deadline);
+      TimeSpan cleanup = await clock.NextDelayAsync();
+      Assert.Equal(TimeSpan.FromSeconds(10), cleanup);
+      Assert.False(running.IsCompleted);
+      clock.Advance(cleanup);
+      ToolOutput result = await running;
       Assert.True(result.IsError);
       Assert.Contains("partial output", result.Text, StringComparison.Ordinal);
       Assert.Contains("cleanup could not be confirmed", result.Text, StringComparison.Ordinal);
@@ -213,7 +242,7 @@ public sealed class LinuxChatProcessesTests {
       Assert.True(IsPresent(owner));
 
       Task shutdown = chat.KillAllAsync();
-      await Task.Delay(50);
+      Assert.Equal(cleanup, await clock.NextDelayAsync());
       Assert.False(shutdown.IsCompleted);
       await File.WriteAllTextAsync(releasePath, "release");
       await shutdown.WaitAsync(Deadline);

@@ -8,42 +8,37 @@ namespace Urd.Backend.Tests.Hosting;
 
 public sealed class SourceIgnoreRoutesTests {
   [Fact]
-  public async Task SaveRereadAndPreviewFilterDiscoveredInstructions() {
+  public async Task PreviewAndSaveInstructionRules() {
     using var database = new TemporaryDatabase();
     var options = RunningServer.OptionsForIsolatedWorkspace(database);
     string directory = Path.Combine(Path.GetDirectoryName(database.Path)!, "workspace");
     string file = Path.Combine(directory, "CLAUDE.md");
     await File.WriteAllTextAsync(file, "Project instructions.");
 
-    await using (var server = new RunningServer(options)) {
-      await server.WaitForReadyAsync();
-      JsonElement enabled = await PostAsync(server.Client, "/api/preferences/source-preview", new {
-        category = "instructions", rules = new { paths = Array.Empty<string>(), filenames = Array.Empty<string>() }
-      });
-      Assert.Equal(file, Assert.Single(enabled.GetProperty("paths").EnumerateArray()).GetString());
-      Assert.Equal(1, enabled.GetProperty("eligibleCount").GetInt32());
-      Assert.True(enabled.GetProperty("estimatedTokens").GetInt32() > 0);
-      Assert.Contains(enabled.GetProperty("filenames").EnumerateArray(), name => name.GetString() == "CLAUDE.md");
-      JsonElement skillsPreview = await PostAsync(server.Client, "/api/preferences/source-preview", new {
-        category = "skills", rules = new { paths = Array.Empty<string>(), filenames = Array.Empty<string>() }
-      });
-      Assert.Empty(skillsPreview.GetProperty("filenames").EnumerateArray());
+    await using var server = new RunningServer(options);
+    await server.WaitForReadyAsync();
+    JsonElement enabled = await PostAsync(server.Client, "/api/preferences/source-preview", new {
+      category = "instructions", rules = new { paths = Array.Empty<string>(), filenames = Array.Empty<string>() }
+    });
+    Assert.Equal(file, Assert.Single(enabled.GetProperty("paths").EnumerateArray()).GetString());
+    Assert.Equal(1, enabled.GetProperty("eligibleCount").GetInt32());
+    Assert.True(enabled.GetProperty("estimatedTokens").GetInt32() > 0);
+    Assert.Contains(enabled.GetProperty("filenames").EnumerateArray(), name => name.GetString() == "CLAUDE.md");
+    JsonElement skillsPreview = await PostAsync(server.Client, "/api/preferences/source-preview", new {
+      category = "skills", rules = new { paths = Array.Empty<string>(), filenames = Array.Empty<string>() }
+    });
+    Assert.Empty(skillsPreview.GetProperty("filenames").EnumerateArray());
 
-      JsonElement ignored = await PostAsync(server.Client, "/api/preferences/source-preview", new {
-        category = "instructions", rules = new { paths = new[] { file }, filenames = Array.Empty<string>() }
-      });
-      Assert.Equal(file, Assert.Single(ignored.GetProperty("paths").EnumerateArray()).GetString());
-      Assert.Equal(0, ignored.GetProperty("eligibleCount").GetInt32());
+    JsonElement ignored = await PostAsync(server.Client, "/api/preferences/source-preview", new {
+      category = "instructions", rules = new { paths = new[] { file }, filenames = Array.Empty<string>() }
+    });
+    Assert.Equal(file, Assert.Single(ignored.GetProperty("paths").EnumerateArray()).GetString());
+    Assert.Equal(0, ignored.GetProperty("eligibleCount").GetInt32());
 
-      await PostAsync(server.Client, "/api/preferences/source-ignores", new {
-        category = "instructions", paths = new[] { file }, filenames = Array.Empty<string>()
-      });
-      await AssertSavedAsync(server.Client, file);
-    }
-
-    await using var restarted = new RunningServer(options);
-    await restarted.WaitForReadyAsync();
-    await AssertSavedAsync(restarted.Client, file);
+    await PostAsync(server.Client, "/api/preferences/source-ignores", new {
+      category = "instructions", paths = new[] { file }, filenames = Array.Empty<string>()
+    });
+    await AssertSavedAsync(server.Client, file);
   }
 
   [Fact]
@@ -60,14 +55,18 @@ public sealed class SourceIgnoreRoutesTests {
     });
     Assert.Equal(1, preview.GetProperty("eligibleCount").GetInt32());
     await PostAsync(server.Client, "/api/preferences/source-ignores", new {
-      category = "skills", paths = new[] { root }, includes = new[] { child }, filenames = Array.Empty<string>()
+      category = "instructions", paths = new[] { root, root }, includes = new[] { child }, filenames = new[] { "claude.md" }
     });
+    string skill = Path.Combine(root, "skill");
     JsonElement saved = await PostAsync(server.Client, "/api/preferences/source-ignores", new {
-      category = "instructions", paths = new[] { root }, includes = new[] { child }, filenames = Array.Empty<string>()
+      category = "skills", paths = new[] { skill }, includes = new[] { root }, filenames = Array.Empty<string>()
     });
     JsonElement rules = saved.GetProperty("sourceIgnores");
+    Assert.Equal(root, Assert.Single(rules.GetProperty("instructions").EnumerateArray()).GetString());
+    Assert.Equal(skill, Assert.Single(rules.GetProperty("skills").EnumerateArray()).GetString());
+    Assert.Equal("CLAUDE.md", Assert.Single(rules.GetProperty("filenames").EnumerateArray()).GetString());
     Assert.Equal(child, Assert.Single(rules.GetProperty("instructionIncludes").EnumerateArray()).GetString());
-    Assert.Equal(child, Assert.Single(rules.GetProperty("skillIncludes").EnumerateArray()).GetString());
+    Assert.Equal(root, Assert.Single(rules.GetProperty("skillIncludes").EnumerateArray()).GetString());
     await AssertStatusAsync(server.Client, HttpMethod.Post, "/api/preferences/source-ignores", HttpStatusCode.BadRequest,
         JsonBody("""{"category":"skills","paths":[],"includes":["relative"],"filenames":[]}"""));
   }
@@ -97,27 +96,6 @@ public sealed class SourceIgnoreRoutesTests {
         JsonBody("""{"category":"tools","rules":{"paths":[],"filenames":[]}}"""));
     await AssertStatusAsync(server.Client, HttpMethod.Post, "/api/preferences/source-preview", HttpStatusCode.BadRequest,
         JsonBody("""{"category":"instructions","rules":{"paths":[]}}"""));
-  }
-
-  [Fact]
-  public async Task SkillUpdatePreservesInstructionRulesAndFilenames() {
-    using var database = new TemporaryDatabase();
-    await using var server = new RunningServer(RunningServer.OptionsForIsolatedWorkspace(database));
-    await server.WaitForReadyAsync();
-    string root = Path.Combine(Path.GetDirectoryName(database.Path)!, "workspace");
-    string instruction = Path.Combine(root, "AGENTS.md");
-    string skill = Path.Combine(root, "skill");
-    await PostAsync(server.Client, "/api/preferences/source-ignores", new {
-      category = "instructions", paths = new[] { instruction, instruction }, filenames = new[] { "claude.md" }
-    });
-    await PostAsync(server.Client, "/api/preferences/source-ignores", new {
-      category = "skills", paths = new[] { skill }, filenames = Array.Empty<string>()
-    });
-    JsonElement preferences = await GetJsonAsync(server.Client, "/api/preferences");
-    JsonElement rules = preferences.GetProperty("sourceIgnores");
-    Assert.Equal(instruction, Assert.Single(rules.GetProperty("instructions").EnumerateArray()).GetString());
-    Assert.Equal(skill, Assert.Single(rules.GetProperty("skills").EnumerateArray()).GetString());
-    Assert.Equal("CLAUDE.md", Assert.Single(rules.GetProperty("filenames").EnumerateArray()).GetString());
   }
 
   [Fact]

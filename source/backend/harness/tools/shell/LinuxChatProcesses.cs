@@ -7,7 +7,8 @@ namespace Urd.Core.Tools;
 
 // A chat retains each independent supervisor until its entire call has been reaped.
 [SupportedOSPlatform("linux")]
-internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInfo>? startSupervisor = null) : IChatProcesses {
+internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInfo>? startSupervisor = null,
+    TimeProvider? shutdownClock = null) : IChatProcesses {
   private readonly object stateLock = new();
   private readonly List<LinuxShellProcess> calls = [];
   private Task? shutdown;
@@ -44,7 +45,7 @@ internal sealed class LinuxChatProcesses(string executable, Func<ProcessStartInf
       info.StandardInputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
       info.StandardOutputEncoding = Encoding.UTF8;
       Process supervisor = Process.Start(info) ?? throw new IOException("Could not start the Linux shell supervisor.");
-      var call = new LinuxShellProcess(supervisor, payload, receiveOutput);
+      var call = new LinuxShellProcess(supervisor, payload, receiveOutput, shutdownClock ?? TimeProvider.System);
       calls.Add(call);
       return call;
     }

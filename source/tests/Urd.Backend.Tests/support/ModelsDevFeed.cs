@@ -16,12 +16,6 @@ internal sealed class ModelsDevFeed(Func<int, CancellationToken, Task<string>> r
     return new(HttpStatusCode.OK) { Content = new StringContent(body) };
   }
 
-  internal static string WithDatedSnapshot => ChatCatalog.Replace(
-      "\"openai\":{\"models\":{",
-      """
-      "openai":{"models":{"gpt-5.4-2026-03-05":{"id":"gpt-5.4-2026-03-05","canonical_id":"openai/gpt-5.4-2026-03-05","type":"chat","name":"Fixture Dated","cost":{"text":{"input":{"price":4},"output":{"price":20}}}},
-      """, StringComparison.Ordinal);
-
   internal static async Task<ModelPriceCatalog> CreatePriceCatalogAsync(string databasePath) {
     var catalog = new ModelPriceCatalog(Path.ChangeExtension(databasePath, ".prices.json"),
         new ModelsDevFeed((_, _) => Task.FromResult(ChatCatalog)), TimeProvider.System);

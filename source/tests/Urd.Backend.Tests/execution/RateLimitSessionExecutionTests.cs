@@ -214,9 +214,12 @@ public sealed class RateLimitSessionExecutionTests {
   }
 
   [Theory]
-  [InlineData(HttpStatusCode.TooManyRequests, 60)]
-  [InlineData(HttpStatusCode.ServiceUnavailable, 1)]
-  public async Task StopDuringBackoffCancelsTheWaitAndClearsRetryStatus(HttpStatusCode status, int retryAfter) {
+  [InlineData(HttpStatusCode.TooManyRequests, 60, false)]
+  [InlineData(HttpStatusCode.ServiceUnavailable, 1, false)]
+  [InlineData(HttpStatusCode.TooManyRequests, 60, true)]
+  [InlineData(HttpStatusCode.ServiceUnavailable, 1, true)]
+  public async Task StoppingOrChangingBindingDuringBackoffPreventsRetry(HttpStatusCode status, int retryAfter,
+      bool changeBinding) {
     var clock = new ManualProviderClock();
     var handler = new ControlledProviderHandler((request, _) => Task.FromResult(Rejected(request, status, retryAfter)));
     await using var fixture = await Fixture.OpenAsync(handler, () => { }, clock);
@@ -225,25 +228,13 @@ public sealed class RateLimitSessionExecutionTests {
 
     DateTimeOffset? retryAt = status == HttpStatusCode.TooManyRequests ? clock.GetUtcNow() + delay : null;
     await WaitUntilAsync(async () => (await fixture.Session.ReadSnapshotAsync()).RateLimitRetryAt == retryAt);
-    await fixture.Session.StopExecutionAsync().WaitAsync(TestTimeout);
-    Assert.Equal(ExecutionOutcome.Cancelled, (await execution).Outcome);
-    clock.Advance(delay);
-    Assert.Null((await fixture.Session.ReadSnapshotAsync()).RateLimitRetryAt);
-    Assert.Single(handler.Requests);
-  }
-
-  [Theory]
-  [InlineData(HttpStatusCode.TooManyRequests, 60)]
-  [InlineData(HttpStatusCode.ServiceUnavailable, 1)]
-  public async Task BindingChangeDuringBackoffCancelsTheWaitWithoutSendingAnotherRequest(HttpStatusCode status, int retryAfter) {
-    var clock = new ManualProviderClock();
-    var handler = new ControlledProviderHandler((request, _) => Task.FromResult(Rejected(request, status, retryAfter)));
-    await using var fixture = await Fixture.OpenAsync(handler, () => { }, clock);
-    Task<SessionExecutionResult> execution = fixture.SendAsync();
-    TimeSpan delay = await clock.NextDelayAsync();
-
-    await fixture.ChangeEndpointAsync().WaitAsync(TestTimeout);
-    Assert.NotEqual(ExecutionOutcome.Completed, (await execution).Outcome);
+    if (changeBinding) {
+      await fixture.ChangeEndpointAsync().WaitAsync(TestTimeout);
+      Assert.NotEqual(ExecutionOutcome.Completed, (await execution).Outcome);
+    } else {
+      await fixture.Session.StopExecutionAsync().WaitAsync(TestTimeout);
+      Assert.Equal(ExecutionOutcome.Cancelled, (await execution).Outcome);
+    }
     clock.Advance(delay);
     Assert.Null((await fixture.Session.ReadSnapshotAsync()).RateLimitRetryAt);
     Assert.Single(handler.Requests);

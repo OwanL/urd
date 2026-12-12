@@ -12,18 +12,21 @@ internal sealed class WebReadOutput(WebReadPages pages, LocalReader reader = Loc
 
   public async Task<ToolOutput> Present(WebPageVisit visit, string requestedUrl, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
-    if (visit.BlockReason is string transport)
-      return Settled(visit, requestedUrl, WebReadStatus.Blocked, transport);
+    if (visit.ProxyFailure is { } failure) {
+      bool blocked = failure == WebProxyFailure.Destination || failure == WebProxyFailure.ReadOnly;
+      return Settled(visit, requestedUrl, blocked ? WebReadStatus.Blocked : WebReadStatus.Failed, failure.Message, "proxy");
+    }
     if (visit.StatusCode is not int code)
       return Settled(visit, requestedUrl, WebReadStatus.Failed, "The navigation produced no document response.");
     if (code is 401 or 403 or 407)
-      return Settled(visit, requestedUrl, WebReadStatus.Blocked, $"The server returned HTTP {code}.");
+      return Settled(visit, requestedUrl, WebReadStatus.Blocked, $"The website returned HTTP {code}.", "website");
     if (code == 429)
-      return Settled(visit, requestedUrl, WebReadStatus.RateLimited, "The server answered HTTP 429; a later read may succeed.");
+      return Settled(visit, requestedUrl, WebReadStatus.RateLimited, "The website returned HTTP 429; a later read may succeed.", "website");
     if (code >= 400)
-      return Settled(visit, requestedUrl, WebReadStatus.Failed, $"The server returned HTTP {code}.");
+      return Settled(visit, requestedUrl, WebReadStatus.Failed, $"The website returned HTTP {code}.", "website");
     if (Challenge(visit))
-      return Settled(visit, requestedUrl, WebReadStatus.Blocked, "The page presents a browser challenge; it is reported, not bypassed.");
+      return Settled(visit, requestedUrl, WebReadStatus.Blocked,
+        "The page presents a browser challenge; it is reported, not bypassed.", "website");
     return visit.Kind switch {
       WebReadKind.Html => await Html(visit, requestedUrl, cancellation).ConfigureAwait(false),
       WebReadKind.Json => await Text(visit, requestedUrl, WebReadKind.Json, Pretty(visit.Body), cancellation).ConfigureAwait(false),
@@ -119,10 +122,11 @@ internal sealed class WebReadOutput(WebReadPages pages, LocalReader reader = Loc
       WebReadStatus.Completed, document.Payload.Length, document.Truncated, false, null, 0, nextCursor));
   }
 
-  private static ToolOutput Settled(WebPageVisit visit, string requestedUrl, WebReadStatus status, string reason) {
+  private static ToolOutput Settled(WebPageVisit visit, string requestedUrl, WebReadStatus status, string reason,
+      string? failureSource = null) {
     string text = $"web_read {Label(status)}: {visit.FinalUrl}\n{reason}";
-    return new ToolOutput(text, [], Details(visit, requestedUrl, WebKindName(visit.Kind), status, 0, false, false, null, 0),
-      IsError: status is not (WebReadStatus.Completed or WebReadStatus.Empty));
+    return new ToolOutput(text, [], Details(visit, requestedUrl, WebKindName(visit.Kind), status, 0, false, false, null, 0,
+      failureSource: failureSource), IsError: status is not (WebReadStatus.Completed or WebReadStatus.Empty));
   }
 
   private static string Notices(WebPageVisit visit, bool extractionTruncated) {
@@ -200,11 +204,13 @@ internal sealed class WebReadOutput(WebReadPages pages, LocalReader reader = Loc
   private static string Bytes(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
   private static JsonElement? Details(WebPageVisit visit, string requestedUrl, string kind, WebReadStatus status,
-      int textBytes, bool extractionTruncated, bool previewOmitted, string? spillPath, int spillBytes, string? nextCursor = null) =>
+      int textBytes, bool extractionTruncated, bool previewOmitted, string? spillPath, int spillBytes, string? nextCursor = null,
+      string? failureSource = null) =>
     JsonSerializer.SerializeToElement(new {
       url = requestedUrl, finalUrl = visit.FinalUrl, title = visit.Title, statusCode = visit.StatusCode,
       kind, status = Label(status), textBytes, extractionTruncated, previewOmitted, spillPath, spillBytes,
-      settled = visit.TextSettled, nextCursor
+      settled = visit.TextSettled, nextCursor, failureSource,
+      phase = failureSource is null ? null : "response", reason = visit.ProxyFailure?.Code
     });
 
   // One web read's settlement, distinct from its extracted content bounds.

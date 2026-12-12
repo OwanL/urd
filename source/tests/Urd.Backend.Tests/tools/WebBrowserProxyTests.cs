@@ -41,7 +41,10 @@ public sealed class WebBrowserProxyTests {
     await AssertBlockedAsync(client, HttpMethod.Post, fixture, 405, "read-only", timeout.Token);
     await AssertBlockedAsync(client, HttpMethod.Get, new Uri(fixture, "large"), 413, "body-limit", timeout.Token);
     Assert.Equal("hello", await client.GetStringAsync(fixture, timeout.Token));
-    Assert.Equal(3, upstream.Requests);
+    using HttpResponseMessage website = await client.GetAsync(new Uri(fixture, "website-451"), timeout.Token);
+    Assert.Equal(451, (int)website.StatusCode);
+    Assert.False(website.Headers.Contains(WebBrowserProxyProtocol.FailureMarkerHeader));
+    Assert.Equal(4, upstream.Requests);
   }
 
   private static async Task AssertBlockedAsync(HttpClient client, HttpMethod method, Uri url, int status, string reason,
@@ -67,6 +70,11 @@ public sealed class WebBrowserProxyTests {
         var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
         redirect.Headers.Location = new UriBuilder(Uri.UriSchemeHttps, IPAddress.Loopback.ToString(), 12456).Uri;
         return Task.FromResult(redirect);
+      }
+      if (request.RequestUri.AbsolutePath == "/website-451") {
+        var website = new HttpResponseMessage(HttpStatusCode.UnavailableForLegalReasons) { Content = new StringContent("site refusal") };
+        website.Headers.TryAddWithoutValidation(WebBrowserProxyProtocol.FailureMarkerHeader, "destination");
+        return Task.FromResult(website);
       }
       HttpContent content = request.RequestUri.AbsolutePath == "/large"
           ? new StreamContent(new LargeStream()) : new StringContent("hello");

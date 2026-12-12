@@ -107,16 +107,19 @@ internal sealed class WebBrowserProxy : IAsyncDisposable {
 
   private async Task ForwardAsync(Stream stream, WebBrowserProxyRequest request, Uri? url, CancellationToken cancellation) {
     if (Interlocked.Increment(ref requests) > MaximumRequests) {
-      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.TooManyRequests, "request-limit", cancellation);
+      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.TooManyRequests,
+          WebProxyFailure.RequestLimit, cancellation);
       return;
     }
     if (!WebBrowserAddress.IsHttpUrl(url) || !WebBrowserAddress.CouldBePublic(url!)) {
-      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.UnavailableForLegalReasons, "destination", cancellation);
+      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.UnavailableForLegalReasons,
+          WebProxyFailure.Destination, cancellation);
       return;
     }
     if (request.Method is not ("GET" or "HEAD") || request.Headers.ContainsKey("Upgrade")
         || request.Headers.ContainsKey("Transfer-Encoding") || request.Headers.GetValueOrDefault("Content-Length", "0") != "0") {
-      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.MethodNotAllowed, "read-only", cancellation);
+      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.MethodNotAllowed,
+          WebProxyFailure.ReadOnly, cancellation);
       return;
     }
 
@@ -128,14 +131,15 @@ internal sealed class WebBrowserProxy : IAsyncDisposable {
       bool blocked = failure is WebBrowserDestinationException || failure.InnerException is WebBrowserDestinationException;
       await WebBrowserProxyProtocol.FailureAsync(stream,
           blocked ? HttpStatusCode.UnavailableForLegalReasons : HttpStatusCode.BadGateway,
-          blocked ? "destination" : "upstream", cancellation);
+          blocked ? WebProxyFailure.Destination : WebProxyFailure.Upstream, cancellation);
     }
   }
 
   private async Task ReplyAsync(Stream stream, Uri url, bool head, HttpResponseMessage response, CancellationToken cancellation) {
     if (response.Headers.Location is { } location && (int)response.StatusCode is >= 300 and < 400
         && (!Uri.TryCreate(url, location, out Uri? next) || !WebBrowserAddress.IsHttpUrl(next))) {
-      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.UnavailableForLegalReasons, "destination", cancellation);
+      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.UnavailableForLegalReasons,
+          WebProxyFailure.Destination, cancellation);
       return;
     }
     if (head || response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotModified) {
@@ -143,13 +147,15 @@ internal sealed class WebBrowserProxy : IAsyncDisposable {
       return;
     }
     if (response.Content.Headers.ContentEncoding.Count != 0) {
-      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.BadGateway, "content-encoding", cancellation);
+      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.BadGateway,
+          WebProxyFailure.ContentEncoding, cancellation);
       return;
     }
 
     using MemoryStream? body = await ReadBodyAsync(response.Content, cancellation);
     if (body is null) {
-      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.RequestEntityTooLarge, "body-limit", cancellation);
+      await WebBrowserProxyProtocol.FailureAsync(stream, HttpStatusCode.RequestEntityTooLarge,
+          WebProxyFailure.BodyLimit, cancellation);
       return;
     }
     await WebBrowserProxyProtocol.ResponseAsync(stream, response, body.Length, cancellation);

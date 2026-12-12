@@ -14,7 +14,7 @@ public sealed class WebReadOutputTests {
       Title: "Example article",
       Html: "<html><head><title>Example article</title></head><body><nav>junk navigation</nav>" +
         "<main><h1>Example article</h1><p>First paragraph with <a href=\"/related\">related page</a>.</p></main></body></html>",
-      Body: null, BlockReason: null, TextSettled: true);
+      Body: null, ProxyFailure: null, TextSettled: true);
     ToolOutput result = await Present(visit);
     Assert.False(result.IsError, result.Text);
     Assert.StartsWith("web_read completed: https://example.com/final\nTitle: Example article\n\n# Example article", result.Text, StringComparison.Ordinal);
@@ -28,6 +28,30 @@ public sealed class WebReadOutputTests {
     Assert.Equal("Example article", details.GetProperty("title").GetString());
     Assert.False(details.GetProperty("previewOmitted").GetBoolean());
     Assert.Equal(JsonValueKind.Null, details.GetProperty("spillPath").ValueKind);
+  }
+
+  [Theory]
+  [InlineData(429, "request-limit", "request limit", "failed", "rate-limited")]
+  [InlineData(502, "upstream", "retrieve", "failed", "failed")]
+  [InlineData(502, "content-encoding", "decode", "failed", "failed")]
+  [InlineData(413, "body-limit", "size limit", "failed", "failed")]
+  [InlineData(451, "destination", "public web", "blocked", "failed")]
+  [InlineData(405, "read-only", "read-only", "blocked", "failed")]
+  public async Task ProxyAndWebsiteFailuresWithTheSameStatusStayDistinct(int code, string reason,
+      string explanation, string proxyStatus, string websiteStatus) {
+    var visit = new WebPageVisit("https://example.com/final", code, "text/plain", "", null, null,
+      WebProxyFailure.FromCode(reason), true);
+    ToolOutput proxy = await Present(visit);
+    ToolOutput website = await Present(visit with { ProxyFailure = null });
+    Assert.Contains(explanation, proxy.Text, StringComparison.Ordinal);
+    Assert.DoesNotContain("website returned", proxy.Text, StringComparison.Ordinal);
+    Assert.Equal(proxyStatus, proxy.Details!.Value.GetProperty("status").GetString());
+    Assert.Equal("proxy", proxy.Details.Value.GetProperty("failureSource").GetString());
+    Assert.Equal(reason, proxy.Details.Value.GetProperty("reason").GetString());
+    Assert.Contains($"website returned HTTP {code}", website.Text, StringComparison.Ordinal);
+    Assert.Equal(websiteStatus, website.Details!.Value.GetProperty("status").GetString());
+    Assert.Equal("website", website.Details.Value.GetProperty("failureSource").GetString());
+    Assert.Null(website.Details.Value.GetProperty("reason").GetString());
   }
 
   [Fact]

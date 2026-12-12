@@ -37,8 +37,8 @@ internal sealed class WebNavigationCapture(ICDPSession session, string mainFrame
         await ContinueAsync(id);
         return;
       }
-      string contentType = Header(headers, "content-type");
-      string disposition = Header(headers, "content-disposition");
+      string contentType = Header(headers, "content-type") ?? "";
+      string disposition = Header(headers, "content-disposition") ?? "";
       bool attachment = disposition.StartsWith("attachment", StringComparison.OrdinalIgnoreCase);
       if (!attachment && WebPageVisit.Transport(contentType) != WebPageVisit.WebFetchKind.RawBody) {
         await ContinueAsync(id);
@@ -49,8 +49,9 @@ internal sealed class WebNavigationCapture(ICDPSession session, string mainFrame
       string value = body.GetProperty("body").GetString() ?? "";
       byte[] bytes = body.GetProperty("base64Encoded").GetBoolean() ? Convert.FromBase64String(value) : Encoding.UTF8.GetBytes(value);
       string url = data.GetProperty("request").GetProperty("url").GetString()!;
+      WebProxyFailure? proxyFailure = WebProxyFailure.FromCode(Header(headers, WebBrowserProxyProtocol.FailureMarkerHeader));
       var visit = new WebPageVisit(url, code.GetInt32(), contentType.Length == 0 ? "application/octet-stream" : contentType,
-        "", null, bytes, null, true);
+        "", null, bytes, proxyFailure, true);
       captured.TrySetResult(visit);
       await session.SendAsync("Fetch.fulfillRequest", new() {
         ["requestId"] = id, ["responseCode"] = 200,
@@ -71,9 +72,9 @@ internal sealed class WebNavigationCapture(ICDPSession session, string mainFrame
   private Task<JsonElement?> ContinueAsync(string id) => session.SendAsync("Fetch.continueRequest", new() { ["requestId"] = id })
     .WaitAsync(cancellation);
 
-  private static string Header(JsonElement headers, string name) {
+  private static string? Header(JsonElement headers, string name) {
     JsonElement header = headers.EnumerateArray().FirstOrDefault(item =>
       string.Equals(item.GetProperty("name").GetString(), name, StringComparison.OrdinalIgnoreCase));
-    return header.ValueKind == JsonValueKind.Undefined ? "" : header.GetProperty("value").GetString() ?? "";
+    return header.ValueKind == JsonValueKind.Undefined ? null : header.GetProperty("value").GetString() ?? "";
   }
 }

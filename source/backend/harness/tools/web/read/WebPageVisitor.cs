@@ -13,9 +13,9 @@ internal static class WebPageVisitor {
     string contentType = response?.Headers.GetValueOrDefault("content-type", "") ?? "";
     if (response is null)
       return new WebPageVisit(page.Url, null, contentType, "", null, null, null, true);
-    if (response.Status == 451 && response.Headers.ContainsKey("x-urd-web-blocked"))
-      return new WebPageVisit(page.Url, response.Status, contentType, "", null, null,
-        "The destination was refused by the public-web egress restriction.", true);
+    WebProxyFailure? proxyFailure = WebProxyFailure.FromCode(response.Headers.GetValueOrDefault(WebBrowserProxyProtocol.FailureMarkerHeader));
+    if (proxyFailure is not null)
+      return new WebPageVisit(page.Url, response.Status, contentType, "", null, null, proxyFailure, true);
     switch (WebPageVisit.Transport(contentType)) {
       case WebPageVisit.WebFetchKind.HtmlDocument: {
         bool settled = await SettleAsync(page, cancellation).ConfigureAwait(false);

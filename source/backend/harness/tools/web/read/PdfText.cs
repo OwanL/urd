@@ -26,7 +26,7 @@ internal static class PdfText {
         TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
       return await work.WaitAsync(limit.Token).ConfigureAwait(false);
     } catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) {
-      throw new TimeoutException("PDF extraction did not finish in time.");
+      throw WebTimeoutException.PdfExtraction();
     }
   }
 

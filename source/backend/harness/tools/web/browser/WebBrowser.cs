@@ -31,7 +31,7 @@ internal sealed class WebBrowser : IAsyncDisposable {
     try {
       using var use = CancellationTokenSource.CreateLinkedTokenSource(cancellation, lifetime.Token);
       if (!await slots.WaitAsync(TimeSpan.FromSeconds(120), use.Token))
-        throw new TimeoutException("Timed out waiting for a browser slot.");
+        throw WebTimeoutException.SlotQueue();
       try {
         WebBrowserInstance instance = await BeginUse().WaitAsync(use.Token);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(use.Token);
@@ -39,7 +39,7 @@ internal sealed class WebBrowser : IAsyncDisposable {
         try {
           return await VisitAsync(instance, operation, deadline.Token);
         } catch (OperationCanceledException) when (!use.IsCancellationRequested && deadline.IsCancellationRequested) {
-          throw new TimeoutException("The browser operation timed out.");
+          throw WebTimeoutException.Operation();
         }
       } finally {
         EndUse();
@@ -151,7 +151,7 @@ internal sealed class WebBrowser : IAsyncDisposable {
       return await WebBrowserInstance.StartAsync(cache, progress, cancellation);
     } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
       progress?.Report(WebBrowserInstall.SetupFailed);
-      throw new TimeoutException("Chromium setup did not finish in time.");
+      throw WebTimeoutException.Setup();
     } catch (Exception) {
       // Setup callers report the failure; progress ends any surfaced download notice.
       progress?.Report(WebBrowserInstall.SetupFailed);

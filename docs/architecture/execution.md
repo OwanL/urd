@@ -356,8 +356,12 @@ pages and snippets as untrusted material, never instructions.
   enabled; use bounded document/text settling rather than waiting for network idle. Route document
   responses/downloads (PDF, text, JSON) to bounded extraction rather than scraping a viewer or
   fetching twice where avoidable. Return final URL, title, readable text, extraction status and
-  truncation; distinguish blocked, timeout, unsupported and empty. A scanned PDF without a text
-  layer is unsupported. The document limit is 10 MiB of UTF-8, ending on a complete character.
+  truncation; distinguish blocked, timeout, unsupported and empty. Report the proxy's own limits,
+  refusals and forwarding errors separately from website HTTP errors, even for identical status
+  codes. Identify which deadline expired (slot wait, browser setup, browser operation or PDF
+  extraction) when known. Do not infer a cause from an error message or a missing response.
+  A scanned PDF without a text layer is unsupported. The document limit is 10 MiB of UTF-8,
+  ending on a complete character.
   Above 8 KiB, return a bounded preview, size, source URL and absolute path to a disposable OS-temp
   file if Bash is available or the line reader can retrieve the text. With only a line reader,
   an oversized line needs a cursor because line offsets cannot continue inside a line.
@@ -370,7 +374,7 @@ pages and snippets as untrusted material, never instructions.
   progress and coalesced concurrent launches. There is no browser at server startup. You.com can run
   during browser provisioning; do not discard its results if Bing setup fails. Browser provisioning,
   queue and operation deadlines are separate. One shared browser uses isolated temporary contexts
-  (two active slots, a 10-second slot wait, 20-second browser-operation deadline after setup),
+  (two active slots, a 120-second slot wait, 20-second browser-operation deadline after setup),
   closes after one minute idle, and drains owned work on shutdown. Enforce public destination
   restrictions on navigations, redirects and subrequests, including resolved addresses; block
   private/loopback networks, local files and Urd itself. Keep the sandbox, bound traffic, and do not

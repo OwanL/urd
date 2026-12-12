@@ -6,6 +6,8 @@ using System.Text;
 namespace Urd.Core.Tools;
 
 internal static class WebBrowserProxyProtocol {
+  internal const string FailureMarkerHeader = "x-urd-web-blocked";
+
   private static readonly HashSet<string> ForwardedRequestHeaders = new(StringComparer.OrdinalIgnoreCase) {
     "accept", "accept-language", "cache-control", "cookie", "if-modified-since", "if-none-match",
     "origin", "range", "referer", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform",
@@ -13,7 +15,7 @@ internal static class WebBrowserProxyProtocol {
   };
   private static readonly HashSet<string> OmittedResponseHeaders = new(StringComparer.OrdinalIgnoreCase) {
     "alt-svc", "connection", "content-length", "keep-alive", "proxy-authenticate", "proxy-authorization",
-    "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "www-authenticate", "x-urd-web-blocked"
+    "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade", "www-authenticate", FailureMarkerHeader
   };
 
   public static string AddressOf(EndPoint endpoint) => new UriBuilder(Uri.UriSchemeHttp, IPAddress.Loopback.ToString(),
@@ -46,9 +48,11 @@ internal static class WebBrowserProxyProtocol {
   public static Task ConnectedAsync(Stream stream, CancellationToken cancellation) =>
       stream.WriteAsync("HTTP/1.1 200 Connection Established\r\n\r\n"u8.ToArray(), cancellation).AsTask();
 
-  public static async Task FailureAsync(Stream stream, HttpStatusCode status, string reason, CancellationToken cancellation) {
-    byte[] body = Encoding.UTF8.GetBytes(reason);
-    string headers = $"Content-Type: text/plain; charset=utf-8\r\nX-Urd-Web-Blocked: {reason}\r\n";
+  public static async Task FailureAsync(Stream stream, HttpStatusCode status, WebProxyFailure reason,
+      CancellationToken cancellation) {
+    string code = reason.Code ?? throw new ArgumentException("A proxy response requires a stable reason code.", nameof(reason));
+    byte[] body = Encoding.UTF8.GetBytes(code);
+    string headers = $"Content-Type: text/plain; charset=utf-8\r\n{FailureMarkerHeader}: {code}\r\n";
     await WriteHeadersAsync(stream, status, body.Length, headers, cancellation);
     await stream.WriteAsync(body, cancellation);
   }

@@ -125,18 +125,33 @@ public sealed class WebReadToolTests {
   }
 
   [Fact]
-  public void FailuresSettleTimeLimitsCancellationAndTransportProblems() {
-    ToolOutput timedOut = WebReadTool.Fault(new TimeoutException(), CancellationToken.None);
-    Assert.True(timedOut.IsError);
-    Assert.StartsWith("web_read timed out:", timedOut.Text, StringComparison.Ordinal);
+  public void TimeoutsIdentifyTheDeadlineWithoutGuessingFromTheMessage() {
+    Check(WebTimeoutException.SlotQueue(), "slot-queue");
+    Check(WebTimeoutException.Setup(), "browser-setup");
+    Check(WebTimeoutException.Operation(), "browser-operation");
+    Check(WebTimeoutException.PdfExtraction(), "pdf-extraction");
+    Check(new TimeoutException(WebTimeoutException.SlotQueue().Message), null);
 
+    static void Check(TimeoutException error, string? phase) {
+      ToolOutput result = WebReadTool.Fault(error, CancellationToken.None);
+      Assert.True(result.IsError);
+      Assert.StartsWith("web_read timed out:", result.Text, StringComparison.Ordinal);
+      JsonElement details = result.Details!.Value;
+      Assert.Equal("timed-out", details.GetProperty("status").GetString());
+      Assert.Equal(phase, details.GetProperty("phase").GetString());
+      Assert.Equal(phase is null ? null : "urd", details.GetProperty("failureSource").GetString());
+    }
+  }
+
+  [Fact]
+  public void CancellationAndTransportFailuresAreNotTimeouts() {
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
-    Assert.Equal("web_read cancelled.", WebReadTool.Fault(new OperationCanceledException(), cancelled.Token).Text);
+    ToolOutput stopped = WebReadTool.Fault(new OperationCanceledException(), cancelled.Token);
+    Assert.True(stopped.CancellationObserved);
+    Assert.Equal("cancelled", stopped.Details!.Value.GetProperty("status").GetString());
     Assert.Equal("web_read cancelled.", WebReadTool.Fault(new OperationCanceledException(), CancellationToken.None).Text);
 
-    Assert.Equal("web_read timed out: Timed out waiting for a browser slot.",
-      WebReadTool.Fault(new TimeoutException("Timed out waiting for a browser slot."), CancellationToken.None).Text);
     ToolOutput failed = WebReadTool.Fault(new InvalidOperationException("boom"), CancellationToken.None);
     Assert.True(failed.IsError);
     Assert.Equal("web_read failed: boom", failed.Text);

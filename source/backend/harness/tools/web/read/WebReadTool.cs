@@ -51,14 +51,19 @@ internal sealed class WebReadTool(WebBrowser browser) : AgentTool {
   internal Task<ToolOutput> Present(WebPageVisit visit, string url, ToolContext context, CancellationToken cancellation) =>
     new WebReadOutput(pages, context.LocalReader).Present(visit, url, cancellation);
 
-  // Failure settlement for one read; the browser owns the visit deadline and egress refusals.
   internal static ToolOutput Fault(Exception error, CancellationToken cancellation) => error switch {
-    OperationCanceledException when cancellation.IsCancellationRequested =>
-      new ToolOutput("web_read cancelled.", [], IsError: true) { CancellationObserved = true },
-    TimeoutException timeout => new ToolOutput($"web_read timed out: {timeout.Message}", [], IsError: true),
-    OperationCanceledException => new ToolOutput("web_read cancelled.", [], IsError: true),
+    OperationCanceledException => new ToolOutput("web_read cancelled.", [],
+      JsonSerializer.SerializeToElement(new { status = "cancelled" }), IsError: true) {
+        CancellationObserved = cancellation.IsCancellationRequested
+      },
+    TimeoutException timeout => TimedOut(timeout.Message, (timeout as WebTimeoutException)?.Phase),
     _ => new ToolOutput($"web_read failed: {error.Message}", [], IsError: true)
   };
+
+  private static ToolOutput TimedOut(string message, string? phase) =>
+    new($"web_read timed out: {message}", [], JsonSerializer.SerializeToElement(new {
+      status = "timed-out", failureSource = phase is null ? null : "urd", phase, reason = "timeout"
+    }), IsError: true);
 
   internal static string ValidUrl(string value) {
     if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? destination) ||

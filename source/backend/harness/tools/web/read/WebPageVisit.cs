@@ -5,7 +5,7 @@ namespace Urd.Core.Tools;
 // One document captured through the restricted browser transport; the body is decoded exactly once.
 internal sealed record WebPageVisit(
   string FinalUrl, int? StatusCode, string ContentType, string Title,
-  string? Html, byte[]? Body, string? BlockReason, bool TextSettled) {
+  string? Html, byte[]? Body, WebProxyFailure? ProxyFailure, bool TextSettled) {
 
   public WebReadKind Kind {
     get {

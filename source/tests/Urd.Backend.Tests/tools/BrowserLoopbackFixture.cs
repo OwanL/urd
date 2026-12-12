@@ -9,13 +9,14 @@ using Xunit;
 
 namespace Urd.Backend.Tests.Tools;
 
-// xUnit creates a new instance per case. Only the Chromium install cache can be shared.
+// xUnit creates a new instance per case. Each case owns its own Chrome profile.
 public abstract class BrowserLoopbackFixture : IAsyncLifetime {
   protected static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(30);
 
   private readonly string profileRoot = Path.Combine(Path.GetTempPath(), "urd-browser-tests", Guid.NewGuid().ToString("N"));
   private readonly Guid owner = Guid.NewGuid();
   private readonly ConcurrentBag<string> spills = [];
+  private readonly BrowserTestDriver driver;
   private BrowserHost? host;
   private BrowserTool? tool;
 
@@ -24,9 +25,10 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
 
   private BrowserHost Host => host ??= new(profileRoot, _ => Task.FromResult(false),
       browserCache: Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"), savedLoginFill: SavedLoginFill,
-      secretProtector: TestProfileSecrets.Protector);
+      secretProtector: TestProfileSecrets.Protector, launchSource: driver);
 
-  protected BrowserLoopbackFixture() {
+  protected BrowserLoopbackFixture(BrowserTestDriver driver) {
+    this.driver = driver;
     Site.Add("/click", """
       <!doctype html><html><body>
       <button onclick="document.getElementById('out').textContent = 'clicked'">Act</button>

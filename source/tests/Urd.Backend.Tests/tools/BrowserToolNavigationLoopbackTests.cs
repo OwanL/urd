@@ -5,7 +5,8 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
-public sealed class BrowserToolNavigationLoopbackTests : BrowserLoopbackFixture {
+[Collection(nameof(BrowserTestDriver.Navigation))]
+public sealed class BrowserToolNavigationLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Theory]
   [InlineData("press")]
   [InlineData("click")]

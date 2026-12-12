@@ -6,7 +6,8 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
-public sealed class BrowserToolCancellationLoopbackTests : BrowserLoopbackFixture {
+[Collection(nameof(BrowserTestDriver.Navigation))]
+public sealed class BrowserToolCancellationLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
   public async Task CancellationDoesNotCompleteWhileADispatchedClickCanStillAct() {
     Site.Add("/disabled", """

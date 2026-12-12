@@ -16,7 +16,7 @@ internal sealed class PersistentContext : IAsyncDisposable {
   private readonly string profilePath;
   private readonly string cookiePath;
   private readonly string userAgentPath;
-  private IPlaywright? driver;
+  private IPlaywright? ownedDriver;
   private IBrowserContext? context;
   private bool ready;
   private bool closed;
@@ -34,7 +34,7 @@ internal sealed class PersistentContext : IAsyncDisposable {
   internal bool IsClosed => closed || context?.IsClosed != false;
 
   internal static async Task<PersistentContext> StartAsync(string profilePath, string cookiePath, string browserCache,
-      CancellationToken cancellation, IProfileSecretProtector? secretProtector = null) {
+      CancellationToken cancellation, IProfileSecretProtector? secretProtector = null, IBrowserLaunchSource? launchSource = null) {
     secretProtector ??= UnavailableProfileSecretProtector.Instance;
     if (!secretProtector.IsAvailable)
       throw new ProfileSecretException(ProfileSecretFailure.Unavailable);
@@ -46,7 +46,7 @@ internal sealed class PersistentContext : IAsyncDisposable {
     cancellation.ThrowIfCancellationRequested();
     var browser = new PersistentContext(profilePath, cookiePath, secretProtector);
     try {
-      await browser.LaunchAsync(executable, cookies, cancellation);
+      await browser.LaunchAsync(executable, cookies, launchSource, cancellation);
       return browser;
     } catch {
       try {
@@ -58,12 +58,14 @@ internal sealed class PersistentContext : IAsyncDisposable {
     }
   }
 
-  private async Task LaunchAsync(string executable, SessionCookie[]? cookies, CancellationToken cancellation) {
-    IPlaywright started = await Playwright.CreateAsync();
-    driver = started;
+  private async Task LaunchAsync(string executable, SessionCookie[]? cookies, IBrowserLaunchSource? launchSource,
+      CancellationToken cancellation) {
+    IPlaywright started = launchSource is null ? await Playwright.CreateAsync() : await launchSource.GetDriverAsync();
+    if (launchSource is null)
+      ownedDriver = started;
     cancellation.ThrowIfCancellationRequested();
     string? browserVersion = FileVersionInfo.GetVersionInfo(executable).ProductVersion;
-    string? userAgent = await ReadUserAgentAsync(browserVersion, cancellation);
+    string? userAgent = await ReadUserAgentAsync(browserVersion, cancellation) ?? launchSource?.ProbedUserAgent;
     IBrowserContext launched = await LaunchAsync(started, executable, userAgent);
     context = launched;
     if (userAgent is null) {
@@ -73,6 +75,8 @@ internal sealed class PersistentContext : IAsyncDisposable {
           .Replace("Headless", "", StringComparison.Ordinal);
       await launched.CloseAsync();
       await SaveUserAgentAsync(browserVersion, userAgent, cancellation);
+      if (launchSource is not null)
+        launchSource.ProbedUserAgent = userAgent;
       launched = await LaunchAsync(started, executable, userAgent);
       context = launched;
     }
@@ -156,8 +160,8 @@ internal sealed class PersistentContext : IAsyncDisposable {
         // The browser may already be gone.
       } finally {
         closed = true;
-        driver?.Dispose();
-        driver = null;
+        ownedDriver?.Dispose();
+        ownedDriver = null;
       }
     }
   }

@@ -5,7 +5,8 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
-public sealed class BrowserToolDiagnosticsLoopbackTests : BrowserLoopbackFixture {
+[Collection(nameof(BrowserTestDriver.Pages))]
+public sealed class BrowserToolDiagnosticsLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
   public async Task ConsoleErrorsAndFailedRequestsAreReportedOncePerDocument() {
     string url = Site.Url("/click");

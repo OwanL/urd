@@ -4,7 +4,8 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
-public sealed class BrowserToolDialogsLoopbackTests : BrowserLoopbackFixture {
+[Collection(nameof(BrowserTestDriver.Navigation))]
+public sealed class BrowserToolDialogsLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
   public async Task DialogInActionNavigationIsReportedBeforeTheNewDocumentLoads() {
     Site.Add("/depart", "<a href='/alert-load'>Depart</a>");

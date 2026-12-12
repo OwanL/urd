@@ -5,7 +5,8 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
-public sealed class BrowserToolSavedLoginLoopbackTests : BrowserLoopbackFixture {
+[Collection(nameof(BrowserTestDriver.Pages))]
+public sealed class BrowserToolSavedLoginLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
   public async Task FillSavedLoginUsesTheSelectedOwnersPageAndCanonicalHttpsOrigin() {
     var fill = new RecordingLoginFill("filled");

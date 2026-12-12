@@ -48,11 +48,14 @@ start() {
   jobs+=("$!")
 }
 
-start ui-check npm --prefix source/ui run check
+# The check script ends with tsc. Reuse its dependency graph and diagnostics for
+# unchanged inputs; formatting, type-aware lint and the test suites still run.
+start ui-check npm --prefix source/ui run check -- --incremental --tsBuildInfoFile "$test_output/ui.tsbuildinfo"
 start ui-unit npm --prefix source/ui test
 start vscode-unit npm --prefix source/vscode test
 start host-fixtures node --test scripts/host-bootstrap.test.cjs scripts/windows-*.test.mjs
-start release-fixtures bash scripts/test-release-fixtures.sh --no-restore
+start release-fixtures bash scripts/test-release-fixtures.sh --no-restore \
+  -p:IncludeSourceRevisionInInformationalVersion=false -p:EnableSourceLink=false
 
 build_backend() (
   cd source || exit

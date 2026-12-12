@@ -183,7 +183,7 @@ public sealed class ToolExecutionTests {
   [InlineData("cleanup")]
   public async Task HarnessFailureJoinsLaunchedSiblingsBeforeFencing(string failurePoint) {
     var database = new TemporaryDatabase();
-    UrdStore store = UrdStore.Open(database.Path);
+    UrdStore store = TestStore.Open(database);
     var firstEntered = Signal();
     var firstRelease = Signal();
     var failureReached = Signal();
@@ -633,7 +633,7 @@ public sealed class ToolExecutionTests {
   [Fact]
   public void AToolSettledWithoutStartingHasNoExecutionTimes() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid execution = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, execution, 0);

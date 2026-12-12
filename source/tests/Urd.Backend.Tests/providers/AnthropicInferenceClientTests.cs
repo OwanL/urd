@@ -175,10 +175,7 @@ public sealed class AnthropicInferenceClientTests {
         {"message":{"type":"message","id":"msg_usage","model":"resolved-alias","role":"assistant","content":[],"stop_reason":null,
           "usage":{"input_tokens":14,"cache_read_input_tokens":3,"output_tokens":1,{{fields}} } } }
         """);
-    using var handler = new FakeHandler(Replies(new FixtureStream(start + textBlock + End())));
-    using var transport = new HttpClient(handler);
-
-    UsageDetails usage = AddUsage(await CollectAsync(new(transport), State(), History(), Options()));
+    UsageDetails usage = AddUsage(await ReadStreamAsync(start + textBlock + End()));
 
     Assert.Equal(input, usage.InputTokenCount);
     Assert.Equal(3, usage.CachedInputTokenCount);
@@ -203,10 +200,7 @@ public sealed class AnthropicInferenceClientTests {
     string delta = Event("message_delta", $$"""
         {"delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7,"cache_creation_input_tokens":8,"cache_creation":{{breakdown}} } }
         """);
-    using var handler = new FakeHandler(Replies(new FixtureStream(start + textBlock + delta + messageStop)));
-    using var transport = new HttpClient(handler);
-
-    UsageDetails usage = AddUsage(await CollectAsync(new(transport), State(), History(), Options()));
+    UsageDetails usage = AddUsage(await ReadStreamAsync(start + textBlock + delta + messageStop));
 
     Assert.Equal(25, usage.InputTokenCount);
     Assert.Equal(3, usage.CachedInputTokenCount);
@@ -224,10 +218,7 @@ public sealed class AnthropicInferenceClientTests {
     string delta = Event("message_delta", """
         {"delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7,"cache_creation_input_tokens":9}}
         """);
-    using var handler = new FakeHandler(Replies(new FixtureStream(start + textBlock + delta + messageStop)));
-    using var transport = new HttpClient(handler);
-
-    UsageDetails usage = AddUsage(await CollectAsync(new(transport), State(), History(), Options()));
+    UsageDetails usage = AddUsage(await ReadStreamAsync(start + textBlock + delta + messageStop));
 
     Assert.Equal(26, usage.InputTokenCount);
     Assert.Equal(4, usage.AdditionalCounts!["cache_write_5m_tokens"]);
@@ -364,10 +355,7 @@ public sealed class AnthropicInferenceClientTests {
   public async Task RepeatedDiscardedDataOnlyReportsFirstLocation() {
     const string block = """{"type":"text","text":"","future":"lost"}""";
     const string delta = """{"type":"text_delta","text":"hello","future":true}""";
-    using var handler = new FakeHandler(Replies(new FixtureStream(messageStart + WarningBlock(block, delta) + End())));
-    using var transport = new HttpClient(handler);
-
-    List<ChatResponseUpdate> updates = await CollectAsync(new(transport), State(), History(), Options());
+    List<ChatResponseUpdate> updates = await ReadStreamAsync(messageStart + WarningBlock(block, delta) + End());
 
     Assert.All(updates[..^1], update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
     Assert.Equal(new ProviderResponseWarning(LlmApi.AnthropicMessages, ProviderResponseWarningLocation.AnthropicContentBlock),
@@ -382,10 +370,7 @@ public sealed class AnthropicInferenceClientTests {
   public async Task EmptyDiscardedFieldsDoNotWarn(string empty) {
     string block = $$"""{"type":"text","text":"","future":{{empty}}}""";
     string delta = $$"""{"type":"text_delta","text":"hello","future":{{empty}}}""";
-    using var handler = new FakeHandler(Replies(new FixtureStream(messageStart + WarningBlock(block, delta) + End())));
-    using var transport = new HttpClient(handler);
-
-    List<ChatResponseUpdate> updates = await CollectAsync(new(transport), State(), History(), Options());
+    List<ChatResponseUpdate> updates = await ReadStreamAsync(messageStart + WarningBlock(block, delta) + End());
 
     Assert.All(updates, update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
     Assert.Equal(ChatFinishReason.Stop, updates[^1].FinishReason);
@@ -396,10 +381,7 @@ public sealed class AnthropicInferenceClientTests {
   [InlineData("[]")]
   public async Task AbsentCitationsDoNotWarn(string citations) {
     string block = $$"""{"type":"text","text":"hello","citations":{{citations}}}""";
-    using var handler = new FakeHandler(Replies(new FixtureStream(messageStart + WarningBlock(block, "") + End())));
-    using var transport = new HttpClient(handler);
-
-    List<ChatResponseUpdate> updates = await CollectAsync(new(transport), State(), History(), Options());
+    List<ChatResponseUpdate> updates = await ReadStreamAsync(messageStart + WarningBlock(block, "") + End());
 
     Assert.All(updates, update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
     Assert.Equal(ChatFinishReason.Stop, updates[^1].FinishReason);
@@ -408,10 +390,7 @@ public sealed class AnthropicInferenceClientTests {
   [Fact]
   public async Task ValidAbsentAndNestedToolFieldsDoNotWarn() {
     string block = """{"type":"tool_use","id":"call","name":"lookup","caller":{"type":"direct"},"input":{"future":{"detail":"retained"}}}""";
-    using var handler = new FakeHandler(Replies(new FixtureStream(messageStart + WarningBlock(block, "") + End("tool_use"))));
-    using var transport = new HttpClient(handler);
-
-    List<ChatResponseUpdate> updates = await CollectAsync(new(transport), State(), History(), Options());
+    List<ChatResponseUpdate> updates = await ReadStreamAsync(messageStart + WarningBlock(block, "") + End("tool_use"));
 
     Assert.All(updates, update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
     var call = Assert.IsType<FunctionCallContent>(Assert.Single(updates[^1].Contents));
@@ -476,7 +455,7 @@ public sealed class AnthropicInferenceClientTests {
       _ => ""
     };
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var wire = new FixtureStream(start + text + ending, holdEof: variant == "cancelled");
     using var handler = new FakeHandler(Replies(wire));
     using var transport = new HttpClient(handler);
@@ -767,6 +746,12 @@ public sealed class AnthropicInferenceClientTests {
     Assert.True(block.TryGetProperty("cache_control", out var control), $"Missing breakpoint: {block.GetRawText()}");
     Assert.Equal("type", Assert.Single(control.EnumerateObject()).Name);
     Assert.Equal("ephemeral", control.GetProperty("type").GetString());
+  }
+
+  private static async Task<List<ChatResponseUpdate>> ReadStreamAsync(string events) {
+    using var handler = new FakeHandler(Replies(new FixtureStream(events)));
+    using var transport = new HttpClient(handler);
+    return await CollectAsync(new(transport), State(), History(), Options());
   }
 
   private static async Task<List<ChatResponseUpdate>> CollectAsync(AnthropicInferenceClient client, ProviderState state,

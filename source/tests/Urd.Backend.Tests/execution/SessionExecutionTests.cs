@@ -71,7 +71,7 @@ public sealed class SessionExecutionTests {
   [Fact]
   public async Task OutputWriteFailureCleansUpButFencesRatherThanSettlesOrReplacesTheExecution() {
     var database = new TemporaryDatabase();
-    var store = UrdStore.Open(database.Path);
+    var store = TestStore.Open(database);
     var cleaned = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     var client = new ScriptedChatClient(token => WriteFailureResponse(cleaned, token));
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid()), store, _ => client);

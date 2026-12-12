@@ -28,7 +28,7 @@ public sealed class LiveTreeInterruptionTests {
     var siblingRelease = Signal();
     var holdDescendant = Signal();
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var providers = await CreateProvidersAsync(store);
     ProviderConnection connection = Assert.Single(await providers.ListAsync());
     using var client = new ScriptedChatClient((request, token) => PrepassOr(request, () =>
@@ -95,7 +95,7 @@ public sealed class LiveTreeInterruptionTests {
     // the healthy descendant directly, not rely on the primary's tool wait to unwind first.
     var holdDelegation = new HoldDelegationTool(separateCancellation.Token);
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var providers = await CreateProvidersAsync(store);
     ProviderConnection connection = Assert.Single(await providers.ListAsync());
     using var quotaClient = providers.CreateChatClient(connection);
@@ -178,7 +178,7 @@ public sealed class LiveTreeInterruptionTests {
           "held branch" => Paused(heldEntered, releaseProvider, token, heldJoining, releaseSibling),
           _ => ToolBatch(token, Delegate("faulting", "faulting branch"), Delegate("held", "held branch"))
         }, token));
-    using (var store = UrdStore.Open(database.Path)) {
+    using (var store = TestStore.Open(database)) {
       using var providers = await CreateProvidersAsync(store);
       ProviderConnection connection = Assert.Single(await providers.ListAsync());
       var manager = new SessionManager(store, _ => client, [], Path.GetDirectoryName(database.Path)!,
@@ -254,7 +254,7 @@ public sealed class LiveTreeInterruptionTests {
     var release = Signal();
     int childRequests = 0;
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var providers = await CreateProvidersAsync(store);
     ProviderConnection connection = Assert.Single(await providers.ListAsync());
     using var client = new ScriptedChatClient((request, cancellation) => PrepassOr(request, () => {

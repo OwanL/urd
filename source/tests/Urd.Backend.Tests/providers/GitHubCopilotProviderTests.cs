@@ -13,6 +13,7 @@ namespace Urd.Backend.Tests.Providers;
 
 public sealed class GitHubCopilotProviderTests {
   private const string ClientId = "fixture-client";
+  private const string GitHubToken = "synthetic-github-access";
   private const string AccessToken = "synthetic-copilot-access";
   private const string Catalog = """
       {"data":[
@@ -60,9 +61,7 @@ public sealed class GitHubCopilotProviderTests {
     var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
         copilotClientId: ClientId, retryClock: new ImmediateRetryClock());
     try {
-      ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
-      store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
-          new(null, AccessToken, "synthetic-github-access", null, DateTimeOffset.UtcNow.AddHours(1), []));
+      ProviderConnection connection = await ConnectAsync(manager, store);
 
       ProviderModelCatalog catalog = await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
       Assert.Collection(catalog.Models,
@@ -154,9 +153,7 @@ public sealed class GitHubCopilotProviderTests {
     using var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
         copilotClientId: ClientId);
     try {
-      ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
-      store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
-          new(null, AccessToken, "synthetic-github-access", null, DateTimeOffset.UtcNow.AddHours(1), []));
+      ProviderConnection connection = await ConnectAsync(manager, store);
       ProviderModelCatalog discovered = await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
       Assert.Equal(adaptiveThinking, Assert.Single(discovered.Models).SupportsAdaptiveThinking);
       using IChatClient client = manager.CreateChatClient(connection, api);
@@ -279,9 +276,7 @@ public sealed class GitHubCopilotProviderTests {
     using var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
         prices: prices, copilotClientId: ClientId);
     try {
-      ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
-      store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
-          new(null, AccessToken, "synthetic-github-access", null, DateTimeOffset.UtcNow.AddHours(1), []));
+      ProviderConnection connection = await ConnectAsync(manager, store);
       await manager.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
       using IChatClient client = manager.CreateChatClient(connection, LlmApi.AnthropicMessages);
       var options = new ChatOptions {
@@ -301,7 +296,6 @@ public sealed class GitHubCopilotProviderTests {
 
   [Fact]
   public async Task ExpiredServiceTokenIsExchangedBeforeCatalogAccess() {
-    const string githubToken = "synthetic-github-access";
     const string refreshedToken = "tid=fixture;proxy-ep=proxy.business.githubcopilot.com;example";
     long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
     using var database = new TemporaryDatabase();
@@ -309,7 +303,7 @@ public sealed class GitHubCopilotProviderTests {
     Guid connectionId = Guid.Empty;
     var handler = new ControlledProviderHandler((request, _) => {
       if (request.RequestUri == new Uri("https://api.github.com/copilot_internal/v2/token")) {
-        Assert.Equal($"Bearer {githubToken}", request.Headers.Authorization?.ToString());
+        Assert.Equal($"Bearer {GitHubToken}", request.Headers.Authorization?.ToString());
         AssertCopilotIdentity(request);
         return Task.FromResult(Reply($$"""{"token":"{{refreshedToken}}","expires_at":{{expiresAt}}}""", "application/json"));
       }
@@ -325,7 +319,7 @@ public sealed class GitHubCopilotProviderTests {
       ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
       connectionId = connection.Id;
       ProviderState state = store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
-          new(null, "expired-service-token", githubToken, null, DateTimeOffset.UtcNow.AddMinutes(-1), []));
+          new(null, "expired-service-token", GitHubToken, null, DateTimeOffset.UtcNow.AddMinutes(-1), []));
       Assert.True(store.Providers.SaveCatalog(connection.Id, state.Generation,
           new(connection.Id, DateTimeOffset.UtcNow, [new("stale", "Stale", Api: LlmApi.OpenAIResponses)])));
 
@@ -335,7 +329,7 @@ public sealed class GitHubCopilotProviderTests {
       Assert.Equal(2, handler.Requests.Count);
       ProviderCredentials saved = store.Providers.Get(connection.Id).Credentials!;
       Assert.Equal(refreshedToken, saved.AccessToken);
-      Assert.Equal(githubToken, saved.RefreshToken);
+      Assert.Equal(GitHubToken, saved.RefreshToken);
       Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(expiresAt), saved.ExpiresAt);
     } finally {
       await manager.ShutdownAsync().WaitAsync(TestTimeout);
@@ -345,7 +339,6 @@ public sealed class GitHubCopilotProviderTests {
 
   [Fact]
   public async Task RefreshedEndpointDiscardsPreviousHealth() {
-    const string githubToken = "synthetic-github-access";
     const string refreshedToken = "tid=fixture;proxy-ep=proxy.business.githubcopilot.com;example";
     long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
     using var database = new TemporaryDatabase();
@@ -360,9 +353,7 @@ public sealed class GitHubCopilotProviderTests {
     var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
         copilotClientId: ClientId);
     try {
-      ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
-      store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
-          new(null, AccessToken, githubToken, null, DateTimeOffset.UtcNow.AddHours(1), []));
+      ProviderConnection connection = await ConnectAsync(manager, store);
       await manager.RefreshModelCatalogAsync(connection.Id);
       using IChatClient client = manager.CreateChatClient(connection, LlmApi.OpenAIResponses);
       await ReadAsync(client, "fixture-responses");
@@ -380,7 +371,6 @@ public sealed class GitHubCopilotProviderTests {
 
   [Fact]
   public async Task EndpointRefreshReleasesQueuedInferenceToNewHealth() {
-    const string githubToken = "synthetic-github-access";
     const string refreshedToken = "tid=fixture;proxy-ep=proxy.business.githubcopilot.com;example";
     long expiresAt = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
     int inferenceCalls = 0;
@@ -402,9 +392,7 @@ public sealed class GitHubCopilotProviderTests {
     var manager = new ProviderManager(store, () => new Uri("http://localhost/auth/callback"), handler,
         copilotClientId: ClientId);
     try {
-      ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
-      store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
-          new(null, AccessToken, githubToken, null, DateTimeOffset.UtcNow.AddHours(1), []));
+      ProviderConnection connection = await ConnectAsync(manager, store);
       await manager.RefreshModelCatalogAsync(connection.Id);
       using IChatClient client = manager.CreateChatClient(connection, LlmApi.OpenAIResponses);
       Task<List<ChatResponseUpdate>> inference = ReadAsync(client, "fixture-responses");
@@ -461,6 +449,13 @@ public sealed class GitHubCopilotProviderTests {
       await manager.ShutdownAsync().WaitAsync(TestTimeout);
       manager.Dispose();
     }
+  }
+
+  private static async Task<ProviderConnection> ConnectAsync(ProviderManager manager, UrdStore store) {
+    ProviderConnection connection = await manager.AddGitHubCopilotAsync("GitHub Copilot");
+    store.Providers.SetCredentials(connection.Id, 0, new(ClientId, "42", "octocat"),
+        new(null, AccessToken, GitHubToken, null, DateTimeOffset.UtcNow.AddHours(1), []));
+    return connection;
   }
 
   private static void AssertCopilotHeaders(HttpRequestMessage request) {

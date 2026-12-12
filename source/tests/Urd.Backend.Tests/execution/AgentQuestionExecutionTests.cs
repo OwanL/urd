@@ -411,21 +411,9 @@ public sealed class AgentQuestionExecutionTests {
   public async Task OrdinaryManualCompactionSettlementRunsThePendingWakingAskInQueueOrder() {
     var summaryEntered = Signal();
     var summaryRelease = Signal();
-    await using var fixture = await QuestionFixture.OpenAsync(async cancellation => {
-      summaryEntered.TrySetResult();
-      await summaryRelease.Task.WaitAsync(cancellation);
-      return await Summarize(cancellation);
-    });
+    await using var fixture = await QuestionFixture.OpenForHeldCompactionAsync(summaryEntered, summaryRelease);
     try {
-      fixture.Respond(Complete, Complete);
-      Guid bulk = await fixture.StartAsync("bulk: " + new string('x', 100_000));
-      Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(bulk)).Outcome);
-      Guid steer = await fixture.StartAsync("latest decision");
-      Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(steer)).Outcome);
-
-      long revision = (await fixture.Recipient.ReadSnapshotAsync()).HistoryRevision;
-      CompactionReceipt compaction = Assert.IsType<CompactionReceipt>(await fixture.Recipient.CompactAsync(
-          new ManualCompactionRequest(Guid.NewGuid(), revision, TestLlmSelection.Default with { ContextWindow = 8_192 })));
+      CompactionReceipt compaction = await fixture.StartManualCompactionAsync();
       await summaryEntered.Task.WaitAsync(TestTimeout);
 
       Task<AgentQuestionResult> head = fixture.Ask("queued head", wake: false);
@@ -466,21 +454,9 @@ public sealed class AgentQuestionExecutionTests {
   public async Task FailedPendingWakeAdmissionReleasesEveryUndeliveredAsk() {
     var summaryEntered = Signal();
     var summaryRelease = Signal();
-    await using var fixture = await QuestionFixture.OpenAsync(async cancellation => {
-      summaryEntered.TrySetResult();
-      await summaryRelease.Task.WaitAsync(cancellation);
-      return await Summarize(cancellation);
-    });
+    await using var fixture = await QuestionFixture.OpenForHeldCompactionAsync(summaryEntered, summaryRelease);
     try {
-      fixture.Respond(Complete, Complete);
-      Guid bulk = await fixture.StartAsync("bulk: " + new string('x', 100_000));
-      Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(bulk)).Outcome);
-      Guid steer = await fixture.StartAsync("latest decision");
-      Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(steer)).Outcome);
-
-      long revision = (await fixture.Recipient.ReadSnapshotAsync()).HistoryRevision;
-      CompactionReceipt compaction = Assert.IsType<CompactionReceipt>(await fixture.Recipient.CompactAsync(
-          new ManualCompactionRequest(Guid.NewGuid(), revision, TestLlmSelection.Default with { ContextWindow = 8_192 })));
+      CompactionReceipt compaction = await fixture.StartManualCompactionAsync();
       await summaryEntered.Task.WaitAsync(TestTimeout);
 
       Task<AgentQuestionResult> backgroundHead = fixture.Ask("background head", wake: false);
@@ -519,21 +495,9 @@ public sealed class AgentQuestionExecutionTests {
   public async Task StopDuringManualCompactionDoesNotAutoStartThePendingWakingAsk() {
     var summaryEntered = Signal();
     var summaryRelease = Signal();
-    await using var fixture = await QuestionFixture.OpenAsync(async cancellation => {
-      summaryEntered.TrySetResult();
-      await summaryRelease.Task.WaitAsync(cancellation);
-      return await Summarize(cancellation);
-    });
+    await using var fixture = await QuestionFixture.OpenForHeldCompactionAsync(summaryEntered, summaryRelease);
     try {
-      fixture.Respond(Complete, Complete);
-      Guid bulk = await fixture.StartAsync("bulk: " + new string('x', 100_000));
-      Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(bulk)).Outcome);
-      Guid steer = await fixture.StartAsync("latest decision");
-      Assert.Equal(ExecutionOutcome.Completed, (await fixture.FinishAsync(steer)).Outcome);
-
-      long revision = (await fixture.Recipient.ReadSnapshotAsync()).HistoryRevision;
-      CompactionReceipt compaction = Assert.IsType<CompactionReceipt>(await fixture.Recipient.CompactAsync(
-          new ManualCompactionRequest(Guid.NewGuid(), revision, TestLlmSelection.Default with { ContextWindow = 8_192 })));
+      CompactionReceipt compaction = await fixture.StartManualCompactionAsync();
       await summaryEntered.Task.WaitAsync(TestTimeout);
       Task<AgentQuestionResult> waking = fixture.Ask("waking ask", wake: true);
       await fixture.WaitForQueueAsync(1);
@@ -662,6 +626,13 @@ public sealed class AgentQuestionExecutionTests {
         responses.TryDequeue(out var response) ? response(cancellation)
             : throw new InvalidOperationException("No scripted response remains.");
 
+    internal static Task<QuestionFixture> OpenForHeldCompactionAsync(TaskCompletionSource entered,
+        TaskCompletionSource release) => OpenAsync(async cancellation => {
+      entered.TrySetResult();
+      await release.Task.WaitAsync(cancellation);
+      return await Summarize(cancellation);
+    });
+
     internal static async Task<QuestionFixture> OpenAsync(Func<CancellationToken, Task<ChatResponse>>? summarize = null,
         bool protectProbe = false) {
       var fixture = new QuestionFixture(summarize);
@@ -728,6 +699,17 @@ public sealed class AgentQuestionExecutionTests {
 
     internal Task<SessionExecutionResult> FinishAsync(Guid execution) =>
         Recipient.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout);
+
+    internal async Task<CompactionReceipt> StartManualCompactionAsync() {
+      Respond(Complete, Complete);
+      Guid bulk = await StartAsync("bulk: " + new string('x', 100_000));
+      Assert.Equal(ExecutionOutcome.Completed, (await FinishAsync(bulk)).Outcome);
+      Guid steer = await StartAsync("latest decision");
+      Assert.Equal(ExecutionOutcome.Completed, (await FinishAsync(steer)).Outcome);
+      long revision = (await Recipient.ReadSnapshotAsync()).HistoryRevision;
+      return Assert.IsType<CompactionReceipt>(await Recipient.CompactAsync(
+          new ManualCompactionRequest(Guid.NewGuid(), revision, TestLlmSelection.Default with { ContextWindow = 8_192 })));
+    }
 
     internal Task<AgentQuestionResult> Ask(string prompt, bool wake, CancellationToken cancellation = default) =>
         Questions.AskAgentAsync(senderContext with { CallId = Guid.NewGuid().ToString("N") },

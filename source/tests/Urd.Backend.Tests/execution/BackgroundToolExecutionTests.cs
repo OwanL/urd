@@ -183,7 +183,7 @@ public sealed class BackgroundToolExecutionTests {
   [Fact]
   public async Task BackgroundSaveFaultCancelsBlockedProviderAndDrainsSiblingBeforeFencing() {
     var database = new TemporaryDatabase();
-    UrdStore store = UrdStore.Open(database.Path);
+    UrdStore store = TestStore.Open(database);
     var failRelease = Signal();
     var cleanupEntered = Signal();
     var cleanupRelease = Signal();

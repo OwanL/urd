@@ -15,7 +15,7 @@ public sealed class HarnessToolTests {
   [Fact]
   public async Task ToolResolvesCallingSessionAndParent() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     SessionRecord parent = store.Sessions.CreatePrimary(Guid.NewGuid());
     SessionRecord child = store.Sessions.CreateSubagent(Guid.NewGuid(), parent.Id, "owner");
     var tool = new InspectTool();

@@ -14,10 +14,12 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Execution;
 
 public sealed class SendAttemptPlacementTests {
-  [Fact]
-  public async Task PlacesHistoryAfterClientPreparationAndBeforeTheEagerProviderCall() {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task HistoryIsPlacedBeforeTheProviderCallUnlessStoppedDuringPreparation(bool stop) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var factoryEntered = Signal();
     var factoryRelease = Signal();
     var providerObserved = new TaskCompletionSource<(long Attempt, long UserRows)>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -49,6 +51,21 @@ public sealed class SendAttemptPlacementTests {
       Assert.Equal(receipt, await session.SubmitUserMessageAsync(submission));
       Assert.Single(StoredDeliveries.Read(database));
 
+      if (stop) {
+        Assert.Equal(StopStatus.Requested,
+            (await session.RequestStopAsync(executionId.Value).WaitAsync(TestTimeout)).Status);
+        factoryRelease.TrySetResult();
+        await EndInterruptedExecutionAsync(session, executionId.Value);
+
+        Assert.Equal(0, client.Calls);
+        Assert.Equal(1L, ReadAttempt(database));
+        Assert.Empty((await ReadHistoryAsync(session)).Entries);
+        Assert.Equal(new NotSentInput(submission.SubmissionId, executionId.Value, submission.Text),
+            Assert.Single((await session.ReadNotSentInputsAsync()).Inputs));
+        Assert.Equal(0L, ReadProviderContextCount(database));
+        return;
+      }
+
       factoryRelease.TrySetResult();
       Assert.Equal((2L, 1L), await providerObserved.Task.WaitAsync(TestTimeout));
       Assert.Equal(ExecutionOutcome.Completed,
@@ -67,7 +84,7 @@ public sealed class SendAttemptPlacementTests {
   [Fact]
   public async Task PreparationFailureLeavesInputNotSentWithoutHistoryOrProviderContext() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Complete);
     var session = CreateSession(store, _ => throw new InvalidOperationException("Client preparation failed."));
     var submission = NewSubmission("before hook");
@@ -93,7 +110,7 @@ public sealed class SendAttemptPlacementTests {
     const int partialLength = 16 * 1024;
     string partial = new('x', partialLength);
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(token => FailAfterPartial(partial, token));
     var session = CreateSession(store, _ => client);
     var submission = NewSubmission("after hook");
@@ -115,51 +132,9 @@ public sealed class SendAttemptPlacementTests {
   }
 
   [Fact]
-  public async Task StopDuringPreparationPreventsProviderCallAndLeavesInputNotSent() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
-    var factoryEntered = Signal();
-    var factoryRelease = Signal();
-    using var client = new ScriptedChatClient(Complete);
-    var session = CreateSession(store, _ => {
-      factoryEntered.TrySetResult();
-      factoryRelease.Task.WaitAsync(TestTimeout).GetAwaiter().GetResult();
-      return client;
-    });
-    var submission = NewSubmission("stop before hook");
-    Guid? executionId = null;
-
-    try {
-      UserMessageReceipt receipt = await AcceptAsync(session, submission);
-      executionId = Assert.IsType<Guid>(receipt.ExecutionId);
-      await factoryEntered.Task.WaitAsync(TestTimeout);
-      StoredDelivery delivery = Assert.Single(StoredDeliveries.Read(database));
-      Assert.NotNull(delivery.RequestId);
-      Assert.Empty((await ReadHistoryAsync(session)).Entries);
-      Assert.Equal(receipt, await session.SubmitUserMessageAsync(submission));
-
-      Assert.Equal(StopStatus.Requested,
-          (await session.RequestStopAsync(executionId.Value).WaitAsync(TestTimeout)).Status);
-      factoryRelease.TrySetResult();
-      await EndInterruptedExecutionAsync(session, executionId.Value);
-
-      Assert.Equal(0, client.Calls);
-      Assert.Equal(1L, ReadAttempt(database));
-      Assert.Empty((await ReadHistoryAsync(session)).Entries);
-      Assert.Equal(new NotSentInput(submission.SubmissionId, executionId.Value, submission.Text),
-          Assert.Single((await session.ReadNotSentInputsAsync()).Inputs));
-      Assert.Equal(0L, ReadProviderContextCount(database));
-    } finally {
-      factoryRelease.TrySetResult();
-      if (executionId is { } id)
-        await session.WaitForExecutionFinishAsync(id).WaitAsync(TestTimeout);
-    }
-  }
-
-  [Fact]
   public async Task MarkerCommitFailureFencesUnsettledExecutionAndNotifiesObservers() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     database.Execute("""
       CREATE TABLE deferred_attempt_failure (
           request_id TEXT NOT NULL REFERENCES execution_requests(request_id) DEFERRABLE INITIALLY DEFERRED

@@ -178,46 +178,13 @@ public sealed class ProviderManagerTests {
     }
   }
 
-  [Fact]
-  public async Task DuplicateCatalogRefreshIsRejectedWithoutAnotherRequest() {
-    using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
-    var entered = Signal();
-    var release = Signal();
-    int calls = 0;
-    var handler = new ControlledProviderHandler(async (_, _) => {
-      if (Interlocked.Increment(ref calls) == 1) {
-        entered.TrySetResult();
-        await release.Task;
-      }
-      return CatalogResponse("fixture-model");
-    });
-    var manager = Manager(store, handler);
-    Task<ProviderModelCatalog>? first = null;
-    Task<ProviderModelCatalog>? duplicate = null;
-    try {
-      ProviderConnection connection = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
-      first = manager.RefreshModelCatalogAsync(connection.Id);
-      await entered.Task.WaitAsync(TestTimeout);
-      duplicate = manager.RefreshModelCatalogAsync(connection.Id);
-      Task completed = await Task.WhenAny(duplicate, Task.Delay(TestTimeout));
-      Assert.Same(duplicate, completed);
-      Exception? error = await Record.ExceptionAsync(() => duplicate);
-      Assert.Single(handler.Requests);
-      Assert.Equal("CatalogRefreshInProgress", Assert.IsType<ProviderOperationException>(error).Failure.ToString());
-    } finally {
-      release.TrySetResult();
-      await CloseAsync(manager, first, duplicate);
-    }
-  }
-
   [Theory]
   [InlineData(false, false)]
   [InlineData(true, false)]
   [InlineData(false, true)]
   public async Task CatalogRefreshObserverReceivesActiveAttemptOutcome(bool providerDeniesAccess, bool callerLeaves) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var caller = new CancellationTokenSource();
     var entered = Signal();
     var release = Signal();
@@ -258,25 +225,33 @@ public sealed class ProviderManagerTests {
   }
 
   [Fact]
-  public async Task DifferentConnectionsRefreshCatalogsInParallel() {
+  public async Task CatalogRefreshRejectsDuplicatesButAllowsOtherConnectionsInParallel() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
+    var entered = Signal();
     var bothEntered = Signal();
     var release = Signal();
     int calls = 0;
     var handler = new ControlledProviderHandler(async (_, _) => {
-      if (Interlocked.Increment(ref calls) == 2)
+      if (Interlocked.Increment(ref calls) == 1)
+        entered.TrySetResult();
+      else
         bothEntered.TrySetResult();
       await release.Task;
       return CatalogResponse("fixture-model");
     });
     var manager = Manager(store, handler);
-    Task<ProviderModelCatalog>? first = null;
-    Task<ProviderModelCatalog>? second = null;
+    Task<ProviderModelCatalog>? first = null, duplicate = null, second = null;
     try {
       ProviderConnection one = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
       ProviderConnection two = await manager.AddCustomAsync(Settings(AuthenticationMethod.None));
       first = manager.RefreshModelCatalogAsync(one.Id);
+      await entered.Task.WaitAsync(TestTimeout);
+      duplicate = manager.RefreshModelCatalogAsync(one.Id);
+      var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => duplicate.WaitAsync(TestTimeout));
+      Assert.Equal(ProviderFailure.CatalogRefreshInProgress, failure.Failure);
+      Assert.Single(handler.Requests);
+
       second = manager.RefreshModelCatalogAsync(two.Id);
       await bothEntered.Task.WaitAsync(TestTimeout);
       Assert.Equal(2, handler.Requests.Count);
@@ -284,14 +259,14 @@ public sealed class ProviderManagerTests {
       await Task.WhenAll(first, second).WaitAsync(TestTimeout);
     } finally {
       release.TrySetResult();
-      await CloseAsync(manager, first, second);
+      await CloseAsync(manager, first, duplicate, second);
     }
   }
 
   [Fact]
   public async Task FailedCatalogRefreshAllowsAnotherAttempt() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     int calls = 0;
     var handler = new ControlledProviderHandler((_, _) => Task.FromResult(
         Interlocked.Increment(ref calls) == 1

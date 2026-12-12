@@ -13,7 +13,7 @@ public sealed class ModelImageSupportTests {
   [Fact]
   public async Task LearnedToolImageRejectionOverridesProviderMetadataForOnlyThatConnection() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     await using var prices = await ModelsDevFeed.CreatePriceCatalogAsync(database.Path);
     using var handler = new ScriptedOpenAIHandler("""
       {"error":{"message":"This model does not support image inputs.","code":"invalid_value"}}
@@ -76,7 +76,7 @@ public sealed class ModelImageSupportTests {
   public async Task OnlyExplicitModelRejectionOfAnImageSetsAnUnconfiguredModelOff(
       bool hasImage, bool savedOverride, string message, bool learn) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     string errorBody = JsonSerializer.Serialize(new { error = new { message, code = "invalid_value" } });
     using var handler = new ScriptedOpenAIHandler(errorBody, "application/json", HttpStatusCode.BadRequest);
     var manager = new ProviderManager(store, () => new Uri("http://localhost:54321/"), handler);

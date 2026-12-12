@@ -290,7 +290,7 @@ public sealed class PausedExecutionRecoveryTests {
     });
     Guid sessionId, runId, providerId;
     UserMessageReceipt queued;
-    using (var store = UrdStore.Open(database.Path)) {
+    using (var store = TestStore.Open(database)) {
       using var providers = Providers(store);
       ProviderConnection connection = await providers.AddCustomAsync(new("paused child fixture", LlmApi.OpenAIResponses,
           new Uri("https://fixture.invalid/v1/"), AuthenticationMethod.None));

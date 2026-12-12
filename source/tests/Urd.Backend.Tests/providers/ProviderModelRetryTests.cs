@@ -15,7 +15,7 @@ public sealed class ProviderModelRetryTests {
   [InlineData(LlmApi.OpenAIChatCompletions)]
   public async Task NativeDiagnosticRetriesPreStream503WithSeparateUsageAttempts(LlmApi api) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     int calls = 0;
     string stream = api == LlmApi.OpenAIResponses ? ResponseStream() : ChatStream();
     var handler = new ControlledProviderHandler((request, _) => {
@@ -55,7 +55,7 @@ public sealed class ProviderModelRetryTests {
   [Fact]
   public async Task NativeDiagnosticDoesNotRetryStreamErrorMentioning503() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var handler = new ScriptedOpenAIHandler(ResponseStream("error").Replace("synthetic-private", "HTTP 503", StringComparison.Ordinal));
     var clock = new ImmediateRetryClock();
     var manager = new ProviderManager(store, () => new Uri("http://localhost/callback"), handler, retryClock: clock);

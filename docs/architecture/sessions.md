@@ -52,17 +52,17 @@ primary and subagent work. Title and pruning supply different inputs and answer 
 the order readable in one place so no caller has to remember the safeguards:
 
 1. Obtain the prepared request and record it before provider contact.
-2. Stream and validate the response using `LlmResponseRunner`. Apply the retry rules for this
-   request only. Record the outcome before dispatching any tools.
+2. Stream and validate the response using `LlmResponseRunner`. Provider retries replace only
+   the affected attempt. Record the outcome before dispatching any tools.
 3. Only an accepted, successful response can authorise calls. Use the accepted attempt's tool
    offer and context stamp. Claim each call before invocation and record its result before
    delivering it to the model. Preserve [scheduling differences](execution.md#tool-dispatch).
 4. Apply the session's answer rule. A title may need correction. An accepted title or pruning
    result returns to the caller; it cannot settle the parent execution.
 
-At a normal main turn boundary, `SessionLoop` decides what happens next using facts supplied
-by `SessionExecution` and storage. SQL still rejects stale or duplicate writes. A rejected
-write is not a decision to finish.
+`SessionLoop` returns the turn outcome. It does not claim input, own tasks, manage provider
+retries or recover interrupted work. At a main turn boundary `SessionExecution` uses that outcome
+and durable readiness to choose the next action. A rejected write is not a decision to finish.
 
 - **Continue** when another model turn is needed, for example to return tool results, deliver
   input that can wake the session or start an explicit continuation.
@@ -73,7 +73,7 @@ write is not a decision to finish.
   completion is not lost. Finishing a run does not close the session.
 
 For primary and subagent work, `SessionBase.CreateNextRequest()` generates the new request ID
-and returns an `LlmRequest` directly to the loop. The loop never receives a claim or calls
+and supplies a prepared `LlmRequest` to the loop. The loop never receives a claim or calls
 `Prepare()` separately.
 
 `SessionInputs.CollectPending(requestId)` coordinates user messages, agent questions and

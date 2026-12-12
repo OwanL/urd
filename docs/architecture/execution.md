@@ -116,22 +116,68 @@ changes coalesce into watched-state hints, not durable writes or elapsed-time ti
 
 ## Tool dispatch
 
-**Decided design, not yet implemented.** Each [session type](sessions.md#session-core) declares
-its allowed tool set to `SessionLoop`, rather than relying on a central switch. Title and pruning
-sessions allow `read` and `bash` when available; summary generation allows none. The catalogue supplies
-implementations. A session's declaration is an upper bound, not a grant: pruning may narrow the
-selection, and the common dispatch path still checks the offer and current authority. New session
-types must make an explicit choice.
+**Today:** `ToolCatalog` holds reusable tools. `ToolInvoker` passes arguments and one of two
+contexts to `RunAsync`. The [migration checks](../development/architecture-audit.md#tool-migration)
+cover the changes below.
 
-`SessionToolScheduler` determines background mode before claiming the call. Start each call
-immediately after its durable claim, in emitted order, so file operations enter their queues
-in order. Join foreground calls before returning from the batch. Title and pruning calls stay
-sequential and foreground only; sharing the invocation safeguards does not change scheduling.
+**Decided design:** keep definitions shared and create **one `AgentTool` instance per call**.
+The tool does the work. Urd handles scheduling, cancellation, diagnostics, result limits,
+pruning, recording and delivery.
 
-Tools should inherit the shared checks and reporting without requiring a list of concrete types
-in `ToolInvoker`. For example, a file tool declares what it can confirm about a save. Preserve
-the distinction between cancellation before invocation, a confirmed save racing Stop and an
-unknown external effect. A new file tool should not require a new branch in the invoker.
+### Before a call
+
+- `ToolCatalog` holds immutable definitions and the means to create each tool. Urd can offer
+  a name, description and schema without constructing a live tool. A saved declaration describes
+  what the model saw; it is not executable and grants no authority.
+- Declare built-in arguments once in typed C#. Generate the schema and validate supplied values
+  from the same declarations, without reflection or a second class per tool. Distinguish missing
+  values from explicit null. Keep rules involving multiple values with the operation or variant
+  (for example, Gemini's `end_line` cannot precede `start_line`). MCP retains its supplied schemas.
+- Each [session type](sessions.md#session-core) declares an upper bound on allowed tools. Starting
+  resource selection may narrow it. Title and pruning allow only `read` and `bash` when available;
+  summaries allow none. Check both the accepted attempt's offer and current permissions before use.
+
+**Saved definitions:** preserve existing declarations when generating schemas. On reopen, only
+refresh a known compatible definition through an explicit mapping, as in
+[`PreviousToolDeclarations`](../../source/backend/harness/tools/runtime/PreviousToolDeclarations.cs).
+A matching name alone is insufficient. Never ignore arbitrary description changes or silently
+reinterpret arguments.
+Keep selection and order, omit removed tools and reject unknown or incompatible bindings without
+side effects. Never rewrite historical calls. No new persisted contract format is required by this plan.
+
+### Running a call
+
+1. `SessionToolScheduler` reads scheduling rules from the definition and emitted arguments **before**
+   the durable claim. For example, `ask_agent(wake: false)` must be claimed as background work.
+   Title and pruning stay sequential and foreground only.
+2. Immediately after each successful claim, register the call for cancellation and invoke in emitted
+   order. `ToolInvoker` checks the binding, validates arguments and supplies a fresh tool with
+   read-only `Arguments` and `Runtime` properties. A rejected call needs no live tool. Preserve the
+   emitted arguments separately from any translation or removal of the harness `background` option.
+3. `await tool.RunAsync()` performs the work. `Runtime` carries this call's identity, working
+   directory, cancellation, progress, image support, effective background mode and any authorised
+   session operations. Preserve the invoking request's browser context stamp. Never expose the
+   session manager or database. Keep the file queue, process owner and browser host at their
+   existing lifetimes. In particular, move `WebReadPages` out of the per-call instance so the
+   next `web_read` can use its cursor. Determine available local readers from the current offer.
+4. Resolve the outcome before processing output. Format the invoked family's result, apply existing
+   size limits and spill rules, then call `pruner.Prune(tool, result)` once for eligible output.
+   The pruner reads the tool's metadata, arguments and runtime; tools have no pruning settings.
+   Save the returned result for delivery and replay, not a second representation. Preserve errors,
+   exit status, timeouts and uncertainty about effects. A recording failure must not rerun the tool.
+
+`FileMutationTool` owns the common `write` and `edit` algorithm. Enter the shared path queue
+before the first suspension, prepare content privately and publish through `AtomicFileSave`.
+Concrete tools supply the change, not queue management or cancellation handling. Inherit shared
+behaviour; compose model-family variants with the underlying operation.
+
+**Stop and recovery:** distinguish a call known not to have run, a confirmed save racing Stop and
+an operation whose effects are unknown. A cancellation request alone proves nothing about effects.
+Keep these guarantees without a list of concrete tool types in `ToolInvoker`. Rejoin a saved
+subagent rather than delegating again. Never construct a live tool just to prune a recovered or
+rejected result, replay a recorded result through the pruner or retry an uncertain effect.
+
+### Dispatch guarantees
 
 - **Authority:** tools run as the backend user; the working directory resolves relative paths, not
   access boundaries. Core file/shell tools do not have a general approval layer. Integrations keep
@@ -307,7 +353,7 @@ pages and snippets as untrusted material, never instructions.
   an oversized line needs a cursor because line offsets cannot continue inside a line.
   For cursor results, pass the original URL and returned cursor to page through the same extraction in
   chunks of up to 8 KiB without refetching. Line-heavy text can page sooner to fit output limits.
-  Cursors are replayable only while the session's tool retains the extraction (up to four recent
+  Cursors are replayable only while the session retains the extraction (up to four recent
   paged reads sharing 10 MiB). A missing file or expired cursor requires a fresh read. Neither
   preview omission nor paging is extraction truncation.
 - **Runtime:** install pinned Chromium atomically at first use in the app's managed cache, with

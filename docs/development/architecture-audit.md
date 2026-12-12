@@ -1,6 +1,13 @@
-# Urd architecture audit — proposed review plan
+# Urd architecture audit and implementation plan
 
 This is a plan for a design review, not a list of confirmed defects or approval to rewrite Urd. The goal is to make the next few years of changes easier to reason about. The [error-handling plan](error-handling-plan.md) provides the first concrete test of the design. Behavioural investigations can supply examples; they do not substitute for reading the code.
+
+## Agreed direction
+
+Follow a request through the [session and shared turn](../architecture/sessions.md#session-loop),
+[context preparation](../architecture/context.md#sessioncontextmanager), [execution owners](../architecture/execution.md#session-execution)
+and [tool dispatch](../architecture/execution.md#tool-dispatch). Those guides own the decisions.
+The source map below describes existing code; the checks here guide migration, not a second design.
 
 ## How we will judge the design
 
@@ -57,6 +64,8 @@ flowchart TD
 
 **Logging gap.** `DispatchPromptsAsync` passes the raw exception to `Trace.TraceError` rather than a structured diagnostic. Audit the configured listeners before drawing conclusions about what reaches disk. A failure here is different from a rejected enqueue or a later provider failure.
 
+## Migration and verification
+
 ### Session core — decided
 
 Keep the [existing session hierarchy](../architecture/sessions.md#session-core). The registry, shutdown and transcript sync need a common type for primary and subagent sessions. Title and pruning need the same turn safeguards, not that lifetime. Share `SessionLoop` by composition. The map above describes the current code, not the [target execution owners](../architecture/execution.md#session-execution).
@@ -65,11 +74,25 @@ Keep the [existing session hierarchy](../architecture/sessions.md#session-core).
 
 1. **Move session-specific choices first.** Move [title input selection](../../source/backend/harness/execution/SessionExecution.cs#L373) to the primary and subagent types. Check the first user prompt versus the child's assignment, not its inherited quote. Keep public commands stable; remove unnecessary forwarding through `SessionBase`.
 2. **Separate waking from reporting a tool outcome.** Today [title completion](../../source/backend/harness/execution/SessionExecution.cs#L418) goes through [ReportToolOutcome](../../source/backend/harness/execution/SessionExecutionDriver.cs#L54). Hold a title open during main output and steering. Completing it alone must not send another request. Race it with a late tool result and deliver that result once. Stop must join cleanup. Generation failure permits fallback; a failed title save must retain its cause and stop work promptly.
-3. **Prove the shared loop with primary and title.** Both already use `LlmResponseRunner` and `ToolInvoker`. Reject a response save in each path and verify that no tool runs. Keep one correction for an invalid title, isolated histories, tool offers and usage attribution. If sharing continuation requires mode flags or fabricated state, share the validated, recorded turn only and review before extending it. Keep one-shot summaries outside the loop.
+3. **Prove the shared loop with primary and title.** Both already use `LlmResponseRunner` and `ToolInvoker`. Reject a response save in each path and verify that no tool runs. Keep one correction for an invalid title, isolated histories, tool offers and usage attribution. Return the turn outcome to the execution owner; do not move waits, settlement or recovery into the loop. Keep one-shot summaries outside the loop.
 4. **Consolidate execution ownership.** The [driver](../../source/backend/harness/execution/SessionExecutionDriver.cs#L16) forwards activity and cancellation state to `SessionExecution`, yet both handle Stop. Move turn ordering, title policy and compaction coordination out first. Consolidate the lifetime responsibilities, migrate callers and then remove the driver. Test a child's final report, pending callbacks, a saved pause without a live owner, restart on either side of the send marker and a stale callback after resuming the same execution ID. Narrow the recorder and scheduler separately before renaming them.
 5. **Extend to pruning.** Preserve [prepass timing and inheritance](../architecture/context.md#pruning), ordinary context reuse, parallel category selection, instruction-only overflow retries and distinct `PruningCategory<T>` fallbacks. Compare first Send, follow-up and prepass costs against the original paths, including provider calls and storage transactions.
 
 Use the existing local suites as starting points: `StartingPrepassTests`, `SubagentRunTests`, `AuxiliaryRecordingTests`, `BackgroundToolExecutionTests`, `SessionStopTests`, `SessionShutdownTests`, `PausedExecutionRecoveryTests` and `AutomaticCompactionTests`. Check behaviour rather than the names of the internal owners.
+
+### Tool migration
+
+Test the [dispatch design](../architecture/execution.md#tool-dispatch) independently of the loop extraction. Use local, owned profiles. Start with `read` and its family variants before migrating other built-ins.
+
+1. **Separate definitions from calls.** Run two reads concurrently with different paths and cancellation tokens. Verify distinct instances and progress, shared resource ownership and unchanged queue order. Check `wake: false`, omitted `wake` and explicit null in `AskAgentSchedulingTests`; reject unavailable, unoffered and revoked calls without effects. Confirm title and pruning cannot invoke session operations. Page a `web_read` across calls without refetching or sharing cursors between sessions.
+2. **Compare declarations before switching generators.** [Matching](../../source/backend/harness/providers/openai/AgentToolDeclaration.cs#L10-L13) compares descriptions and raw schema text. Reopen old snapshots in `StartingContextSessionTests` and cover [existing compatibility failures](harness-audit.md#1-upgrading-a-built-in-tools-schema-or-description-breaks-that-tool-in-existing-sessions-until-compaction): required-to-optional `includeUserInput`, the `list_agents` wording change, legacy Bash timeout and family switches. Verify known safe mappings, rejection of incompatible definitions and unchanged history. Do not relax live authorisation to pass this test.
+3. **Exercise the boundaries.** Race Stop before invocation, during staging, after publication and during pruning. Check actual file contents and recorded outcomes. Cancel a queued mutation between two others; a later read must still wait. Check [alias wording](error-handling-plan.md#file-tool-aliases), held cleanup, failed result saves and resumed subagents without duplicate effects. Compare allocations and latency for a normal call and a full batch.
+
+**Question delivery:** reproduce [issue 13](harness-audit.md#13-answer_agent-is-offered-unconditionally-and-cancelled-questions-keep-stale-answer-cues) with both protected and pruned catalogues. Check `answer_agent` against the question presented to that request, including cancellation and compaction. Keep the execution-time rejection of late answers even if the offer is narrowed.
+
+### Send marker — verify before moving request ownership
+
+At `2c2215f1`, [request preparation](../../source/backend/harness/execution/SessionExecution.cs#L464-L493) marks the attempt before awaiting delegation eligibility and projecting messages. This leaves a possible cancellation gap, not proof of provider contact or a reproduced loss. Extend `SendAttemptPlacementTests` to hold that check, Stop and reopen. Verify pending input before the marker and retained placement after it. Keep cancellable preparation ahead of the [guarded commit](../architecture/execution.md#send-attempt-and-result-recording); check question presentation and context activation before moving it. A failed commit must prevent provider contact.
 
 ### Conversation history query — planned, not implemented
 
@@ -81,21 +104,22 @@ On synthetic histories using Urd’s .NET SQLite runtime (3.53.3), median CPU ti
 
 [Harness issue 7](harness-audit.md#7-large-inline-tool-outputs-up-to-50-kib-bypass-pruning-and-stay-in-model-history) found that Bash produced 124 of 147 large results. [ToolInvoker](../../source/backend/harness/execution/ToolInvoker.cs) limits output before pruning; [ToolResultPruner](../../source/backend/harness/tools/pruning/ToolResultPruner.cs) skips spills and errors. A failed search can therefore leave 50 KiB of repeated diagnostics in every subsequent request until compaction.
 
-Follow [tool dispatch](../architecture/execution.md#tool-dispatch), not [starting resource selection](../architecture/context.md#pruning). **Agreed interface:** after family-specific formatting, call `pruner.Prune(tool, result)` once with the fresh invocation's `tool` exposing `Arguments` and `Runtime`, without per-tool pruning settings or a second persisted result. Replay the saved result unchanged. Keep the outcome, exit status, timeout and any uncertainty about effects visible. Do not invent a live invocation for a recovered result or a call rejected before it ran.
+The [result interface and ordering](../architecture/execution.md#running-a-call) are settled. Only the reduction rules are under review, not [starting resource selection](../architecture/context.md#pruning).
 
 **Review exercise:** start with familiar terminal output. [OpenAI’s Codex guide](https://developers.openai.com/cookbook/examples/gpt-5/codex_prompting_guide#tool-response-truncation) recommends keeping the beginning and end with a marked gap. [Claude Code](https://code.claude.com/docs/en/tools-reference#output-limits) distinguishes a file-backed preview from a failure excerpt. Compare these with today's output on a search, a failed build and an unfamiliar command.
 
 Does grouping paths or counting identical lines help beyond simple truncation? Showing only examples of distinct permission failures omits evidence. How would the agent recover the missing paths if a temporary file disappears? Check direct, background and auxiliary delivery, recovery and [Raw inspection](../features/transcript.md). Measure follow-up calls, total input and task accuracy, not just preview size.
 
-### First design questions, not confirmed bugs
+## Provider request ownership
 
-**1. What does the provider need to know about its caller?** There are two distinct concepts hiding behind session IDs:
+**What does the provider need to know about its caller?** There are two distinct concepts hiding behind session IDs:
 
 - **Local ownership.** [UsageContext](../../source/backend/harness/usage/UsageContext.cs) carries session and execution IDs and purpose, but also the pause/resume callback, wait reporting and prompt-cache state. `ProviderRequests.GetStreamingResponseAsync` reads it to decide whether it can wait for resume. `SessionExecution` knows the model request ID; `UsageContext` does not.
 - **Participation in the conversation.** [SessionExecution.SendLlmRequestAsync](../../source/backend/harness/execution/SessionExecution.cs#L478) separately sets `OpenAIInferenceClient.SessionIdProperty`. [AnthropicRequest](../../source/backend/harness/providers/anthropic/AnthropicRequest.cs#L28) checks that OpenAI key to enable conversation caching without sending the ID to Copilot. [ChatGptSocketRun](../../source/backend/harness/providers/openai/ChatGptSocketRun.cs#L30) uses a session ID for the socket header and reuse scope. [ConversationRunner](../../source/backend/harness/execution/ConversationRunner.cs#L133) attributes auxiliary work to the parent without setting the conversation key.
 
 A seemingly tidy substitution of the accounting ID for the conversation key could change caching or disclose an ID on the wrong path. Review a provider-neutral way to express conversation participation explicitly, not by inferring it from local ownership. A small change would move the option behind a named conversation operation and leave the rest alone. A larger change would also move wait/resume callbacks out of usage accounting into the provider request contract. Compare the two against normal chat, auxiliary calls, compaction and standalone model tests. Preserve existing wire behaviour; never forward diagnostic metadata.
-#### Class comparison for owner review
+
+### Class comparison for owner review
 
 **Agreed:** `UsageAttribution` describes which session, execution and purpose incurred model usage. Attribution alone must not enable conversation caching or send a local identifier to a provider. Reserve “context” for model context where possible. The other names and class boundaries below remain provisional.
 
@@ -124,7 +148,7 @@ Compaction has a parent execution but no separate `LlmRequest` ID at the current
 
 ## Review passes
 
-First agree the [diagnostic requirements and example usage](error-handling-plan.md) with the owner. Then run the wider scan with those examples in mind. Identify which classes can supply the facts, where common behaviour belongs and where it would be duplicated. Do not impose a logging framework before the scan.
+Use the [diagnostic requirements and examples](error-handling-plan.md) when reviewing each area. Identify which classes can supply the facts, where common behaviour belongs and where it would be duplicated. Do not impose a logging framework before the scan.
 
 Record the revision being reviewed. Distinguish committed source, concurrent edits and the running build. Start with a short map of dependencies and state owners; follow real operations across projects rather than assigning each folder a score. Use history selectively to understand why exceptions exist. Do not change the code during discovery.
 

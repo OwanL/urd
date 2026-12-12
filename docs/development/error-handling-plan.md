@@ -53,10 +53,11 @@ Keep the failure reason separate from the wording. Render it once with the invok
 2. A hundred empty searches produce no diagnostic noise. A malformed call and a fault saving a result are distinguishable without disclosing input or output. A new tool benefits from the same handling by default.
 3. An agent can answer “what is failing?” then “what happened to this request?” across rotations without dumping a file or querying the profile database. Test with a noisy route, an incomplete chain and a partial final line. Bound rows and bytes and indicate omissions.
 4. Verify on synthetic profiles with sentinel secrets and forced logging failures. Measure overhead on the normal path and under bursts. Keep unrelated work, live data and the existing harness audit untouched.
+5. Force a starting-resource selection failure in each category. Identify the category, fallback and outcome without logging candidate content. Distinguish fallback from a save or cleanup fault.
 
 ## Still to decide
 
 - Scope and order of the first end-to-end change; which refactors pay for themselves.
 - Safe fields, privacy across outputs and storage budget.
-- Expected cancellation versus failure, uncertain effects, safe recovery and what the user should see.
+- Which cancellations and uncertain effects warrant diagnostics or user feedback. Preserve the [execution guarantees](../architecture/execution.md#running-a-call).
 - Reader and skill workflow, portability, verification and rollout.

@@ -1,8 +1,8 @@
 # Context
 
 Keep four jobs separate: discover available resources, prune the starting catalog, recover an
-eligible capability without rewriting history, and compact old model history. Shortening tool output
-is a separate tool concern. Neither selection nor past exposure grants execution authority. Original
+eligible capability without rewriting history, and compact old model history. [Shortening tool output](execution.md#running-a-call)
+is separate from selecting tools. Neither selection nor past exposure grants execution authority. Original
 readable history stays available until [edit or final close](sessions.md#ownership-and-retention).
 
 ## SessionContextManager
@@ -17,7 +17,7 @@ sharing the parent's conversation or enabling the same capabilities.
   captured for each request; do not maintain a second mutable copy of that history.
 - Title and pruning sessions start with focused prompts and limited tools. Each includes its
   own conversation and tool results on subsequent requests, without launching nested prepasses.
-- Summary generation uses the supplied summary prompt only. It has no tools, workspace
+- Summary generation uses the supplied summary prompt outside `SessionLoop`. It has no tools, workspace
   discovery, nested prepasses or ability to trigger another compaction.
 
 Keep the existing division of labour. `StartingContextBuilder` constructs a snapshot;

@@ -15,7 +15,7 @@ public sealed class ModelSelectorTests {
   [InlineData(ModelBucket.Large)]
   public async Task BucketChoiceResolvesOnlyItsExactConfiguredConnectionAndModel(ModelBucket bucket) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var manager = CreateManager(store, "bucket-model", "override-model");
     try {
       ProviderConnection bucketConnection = await AddConnectionAsync(manager, "bucket-provider");
@@ -56,7 +56,7 @@ public sealed class ModelSelectorTests {
   [Fact]
   public async Task InferredFamilyAppliesUntilAnExplicitOverrideIsSaved() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     const string model = "claude-sonnet-4.5";
     var manager = CreateManager(store, model);
     try {
@@ -89,7 +89,7 @@ public sealed class ModelSelectorTests {
   [InlineData("large", ModelBucket.Large)]
   public async Task SubagentUsesOnlyAvailableAssignmentsInItsBucketAndProviderScope(string bucket, ModelBucket tier) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var manager = CreateManager(store, "assigned", "gpt-99-luna", "gpt-99-terra", "gpt-99-sol");
     try {
       ProviderConnection allowed = await AddConnectionAsync(manager, "allowed");

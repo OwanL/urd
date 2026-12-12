@@ -5,6 +5,18 @@ eligible capability without rewriting history, and compact old model history. Sh
 is a separate tool concern. Neither selection nor past exposure grants execution authority. Original
 readable history stays available until [edit or final close](sessions.md#ownership-and-retention).
 
+## SessionContextManager
+
+**Decided design, not yet implemented.** `SessionContextManager` coordinates the model input
+for a [session](sessions.md#session-core): starting context, conversation history and compaction.
+The conversation loop should not decide whether to reuse the current starting context, restore a
+saved snapshot or build one for a new compaction boundary.
+
+Keep the existing division of labour. `StartingContextBuilder` constructs a snapshot;
+`StartingContextStorage` reads and activates it. Activation stays in the transaction that starts
+the request. The manager coordinates these operations rather than implementing discovery,
+pruning, storage or summarisation itself. This does not change where system prompts are authored.
+
 ## Starting context
 
 `InstructionResourceDiscovery` finds and loads instructions and skill metadata;

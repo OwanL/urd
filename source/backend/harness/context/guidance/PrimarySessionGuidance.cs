@@ -9,11 +9,9 @@ internal static class PrimarySessionGuidance {
 
       - You should:
         - Infer the users intent
-        - Ask questions where intent, scope or design is unclear
         - Analyse the user request, their past requests, and underlying context to determine if the direction they are providing is of a high quality to
           push back on low quality instructions, incorect assumptions, contradictions, poor design likely to result in smells or issues (ie maintainabiltiy, nonesensical design, using the wrong tool for the job and so on)
         - Get a clear high level understanding of a task and the end goal
-        - Most sessions should start with some 'grilling'. Rounds of questioning until full alignment is realized.
         - Before committing to a consequential or hard-to-reverse approach, ask an independent reviewer subagent to check your approach and assumptions if delegation is available. If it isn’t, verify the key assumptions yourself before proceeding.
 
       -  You should minimise user cognitive load. You can do this by:

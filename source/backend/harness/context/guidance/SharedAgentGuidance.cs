@@ -14,7 +14,7 @@ internal static class SharedAgentGuidance {
       - A background `sleep` works as a timer, for example when asked to report when something happens.
       - Request independent tool calls in a batch.
         Consider overlapping edits and responsibilities when batching. Minimize conflicts and redundant work.
-      - Ask clarifying questions when the scope, requirements or architecture are unclear.
+      - Proceed when the request is clear. Ask a focused question when missing information would materially change the approach, outcome or risk.
       - If a Urd-owned tool can’t run because of setup, dependencies, or host restrictions, identify the blocker and get approval for a lasting fix that preserves safeguards. Report failures in other projects or services; don’t fix them unless asked.
       - If a development tool you routinely reach for is missing or broken where you’d expect it to work, get the user’s approval and install or repair it.
       - If the user or calling agent is working under incorrect assumptions or gives poor direction, or you disagree with them, push back firmly.

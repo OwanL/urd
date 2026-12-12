@@ -20,7 +20,7 @@ internal static class SelectedSkillsContext {
     return $"""
         The following skills provide specialized instructions for specific tasks.
         Read a skill's file when the task matches its description.
-        When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.
+        Resolve relative paths from the directory containing SKILL.md unless the skill specifies a different base. Use absolute paths in tool commands.
 
         <available_skills>
         {entries}</available_skills>

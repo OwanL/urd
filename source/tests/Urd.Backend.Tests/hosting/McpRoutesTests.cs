@@ -1,12 +1,15 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
-using System.Net.Sockets;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.AI;
 using Urd.Core.Sessions;
 using Urd.Core.Security;
@@ -30,8 +33,8 @@ public sealed class McpRoutesTests {
       return;
 
     using var database = new TemporaryDatabase("urd-mcp-unsupported-credentials");
-    await using var publicPeer = new McpPeer();
-    await using var oauthPeer = new McpPeer(oauth: true);
+    await using var publicPeer = await McpPeer.StartAsync();
+    await using var oauthPeer = await McpPeer.StartAsync(oauth: true);
     await using var server = new RunningServer(RunningServer.OptionsFor(database),
         testProfileProtector: UnavailableProfileSecretProtector.Instance);
     await server.WaitForReadyAsync();
@@ -70,7 +73,7 @@ public sealed class McpRoutesTests {
       return;
 
     using var database = new TemporaryDatabase("urd-mcp-unsupported-reconnect");
-    await using var peer = new McpPeer(oauth: oauth);
+    await using var peer = await McpPeer.StartAsync(oauth: oauth);
     string encrypted = CreateTestProtector()!.Protect(Secret);
     var saved = new SavedMcpServer(Guid.NewGuid(), "Test MCP server", peer.Endpoint.AbsoluteUri,
         oauth ? "automatic" : "bearerToken", ["lookup"], null, oauth ? null : encrypted, oauth ? encrypted : null);
@@ -94,7 +97,7 @@ public sealed class McpRoutesTests {
   [Fact]
   public async Task ConnectPersistsReconnectsAndRemovesWithoutExposingCredential() {
     using var database = new TemporaryDatabase("urd-mcp-routes");
-    await using var peer = new McpPeer();
+    await using var peer = await McpPeer.StartAsync();
     Guid serverId;
     IDataProtector? testProtector = CreateTestProtector();
     await using (var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: testProtector)) {
@@ -132,7 +135,7 @@ public sealed class McpRoutesTests {
   [Fact]
   public async Task AutomaticAuthenticationCompletesOAuthWithoutExposingTokens() {
     using var database = new TemporaryDatabase("urd-mcp-oauth");
-    await using var peer = new McpPeer(oauth: true);
+    await using var peer = await McpPeer.StartAsync(oauth: true);
     await using var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: CreateTestProtector());
     await server.WaitForReadyAsync();
     JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
@@ -186,7 +189,7 @@ public sealed class McpRoutesTests {
   [Fact]
   public async Task RotatedRefreshTokenSurvivesFailedToolsList() {
     using var database = new TemporaryDatabase("urd-mcp-oauth-rotation");
-    await using var peer = new McpPeer(oauth: true, rotateTokens: true);
+    await using var peer = await McpPeer.StartAsync(oauth: true, rotateTokens: true);
     await using var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: CreateTestProtector());
     await server.WaitForReadyAsync();
     JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
@@ -229,7 +232,7 @@ public sealed class McpRoutesTests {
   [InlineData(true)]
   public async Task ExistingSessionUsesConnectedToolsAndStopsAdvertisingThemAfterRemoval(bool oauth) {
     using var database = new TemporaryDatabase("urd-mcp-chat");
-    await using var peer = new McpPeer(oauth: oauth, rotateTokens: oauth);
+    await using var peer = await McpPeer.StartAsync(oauth: oauth, rotateTokens: oauth);
     var requests = new ConcurrentQueue<ScriptedRequest>();
     int calls = 0;
     var model = new ScriptedChatClient((request, token) => {
@@ -384,7 +387,7 @@ public sealed class McpRoutesTests {
   public async Task ProfileSecretsProtectNewCredentialsAndSurviveReconnect() {
     using var database = new TemporaryDatabase("urd-mcp-profile-secret");
     using var store = TestProfileSecrets.Open(database.Path);
-    await using var peer = new McpPeer();
+    await using var peer = await McpPeer.StartAsync();
     using var profile = NewProfileProtector();
     var connections = NewConnections(store, database.Path, profile);
     try {
@@ -411,7 +414,7 @@ public sealed class McpRoutesTests {
   public async Task LegacySecretsAreRewrappedTogetherOrNotAtAll(bool failSecondField) {
     using var database = new TemporaryDatabase("urd-mcp-profile-migration");
     using var store = TestProfileSecrets.Open(database.Path);
-    await using var peer = new McpPeer();
+    await using var peer = await McpPeer.StartAsync();
     using var profile = NewProfileProtector();
     IDataProtector legacy = new EphemeralDataProtectionProvider().CreateProtector(nameof(McpRoutesTests));
     Guid id = Guid.NewGuid();
@@ -478,7 +481,7 @@ public sealed class McpRoutesTests {
   public async Task LanPauseAndRemovalBlockCallsFromAnAlreadyDiscoveredCatalog() {
     using var database = new TemporaryDatabase("urd-mcp-agent-admission");
     using var store = UrdStore.Open(database.Path);
-    await using var peer = new McpPeer();
+    await using var peer = await McpPeer.StartAsync();
     Guid id = Guid.NewGuid();
     Assert.True(store.McpServers.Save(new(id, "Test MCP server", peer.Endpoint.AbsoluteUri, "automatic", ["lookup"], null, null, null), false));
     var connections = new McpConnections(store, () => new Uri("http://127.0.0.1:4444/mcp/auth/callback"), Path.GetDirectoryName(database.Path)!);
@@ -520,7 +523,7 @@ public sealed class McpRoutesTests {
   [Fact]
   public async Task ShutdownCancelsPendingOAuth() {
     using var database = new TemporaryDatabase("urd-mcp-oauth-shutdown");
-    await using var peer = new McpPeer(oauth: true);
+    await using var peer = await McpPeer.StartAsync(oauth: true);
     await using var server = new RunningServer(RunningServer.OptionsFor(database), mcpCredentialProtector: CreateTestProtector());
     await server.WaitForReadyAsync();
     JsonElement started = await SendAsync(server.Client, HttpMethod.Post, "/api/mcp-servers", new {
@@ -580,50 +583,58 @@ public sealed class McpRoutesTests {
   private sealed record Request(string? Method, string? Authorization, JsonElement Parameters);
 
   private sealed class McpPeer : IAsyncDisposable {
-    private readonly HttpListener listener = new();
-    private readonly Task serving;
+    private readonly WebApplication server;
+    private readonly SemaphoreSlim requestGate = new(1, 1);
+    private ExceptionDispatchInfo? failure;
     private readonly bool oauth;
     private readonly bool rotateTokens;
     private int tokenGeneration;
-    private volatile bool stopping;
     internal bool RejectAccessToken { get; set; }
     internal bool FailToolsList { get; set; }
     internal ConcurrentQueue<string> RefreshTokens { get; } = new();
     internal ConcurrentQueue<Request> Requests { get; } = new();
     internal ConcurrentQueue<string> Paths { get; } = new();
-    internal Uri Endpoint { get; }
+    internal Uri Endpoint { get; private set; } = null!;
     internal Uri AuthorizationEndpoint => new(Endpoint, "/authorize");
     internal string? Verifier { get; private set; }
 
-    internal McpPeer(bool oauth = false, bool rotateTokens = false) {
+    private McpPeer(WebApplication server, bool oauth, bool rotateTokens) {
+      this.server = server;
       this.oauth = oauth;
       this.rotateTokens = rotateTokens;
-      var socket = new TcpListener(IPAddress.Loopback, 0);
-      socket.Start();
-      int port = ((IPEndPoint)socket.LocalEndpoint).Port;
-      socket.Stop();
-      Endpoint = new Uri($"http://127.0.0.1:{port}/mcp/");
-      listener.Prefixes.Add(Endpoint.GetLeftPart(UriPartial.Authority) + "/");
-      listener.Start();
-      serving = ServeAsync();
     }
 
-    private async Task ServeAsync() {
-      while (!stopping) {
-        HttpListenerContext context;
-        try {
-          context = await listener.GetContextAsync();
-        } catch (HttpListenerException) when (stopping) {
-          break;
-        } catch (ObjectDisposedException) when (stopping) {
-          break;
-        }
-        await RespondAsync(context);
+    internal static async Task<McpPeer> StartAsync(bool oauth = false, bool rotateTokens = false) {
+      var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+      builder.WebHost.UseKestrelCore().ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+      var server = builder.Build();
+      var peer = new McpPeer(server, oauth, rotateTokens);
+      server.Run(peer.ServeAsync);
+      try {
+        await server.StartAsync();
+        peer.Endpoint = new Uri(new Uri(server.Urls.Single()), "/mcp/");
+        return peer;
+      } catch {
+        await peer.DisposeAsync();
+        throw;
       }
     }
 
-    private async Task RespondAsync(HttpListenerContext context) {
-      string path = context.Request.Url!.AbsolutePath;
+    // Token rotation is sequential, and handler assertions must fail the test, not just return HTTP 500.
+    private async Task ServeAsync(HttpContext context) {
+      await requestGate.WaitAsync(context.RequestAborted);
+      try {
+        await RespondAsync(context);
+      } catch (Exception error) {
+        failure ??= ExceptionDispatchInfo.Capture(error);
+        throw;
+      } finally {
+        requestGate.Release();
+      }
+    }
+
+    private async Task RespondAsync(HttpContext context) {
+      string path = context.Request.Path.Value ?? "/";
       Paths.Enqueue(path);
       string origin = Endpoint.GetLeftPart(UriPartial.Authority);
       if (oauth && path != "/mcp/") {
@@ -640,14 +651,13 @@ public sealed class McpRoutesTests {
           _ => null
         };
         if (path == "/token") {
-          using var reader = new StreamReader(context.Request.InputStream);
-          var form = QueryHelpers.ParseQuery(await reader.ReadToEndAsync());
+          using var reader = new StreamReader(context.Request.Body);
+          var form = QueryHelpers.ParseQuery(await reader.ReadToEndAsync(context.RequestAborted));
           if (rotateTokens && form["grant_type"] == "refresh_token") {
             string refresh = Assert.Single(form["refresh_token"])!;
             RefreshTokens.Enqueue(refresh);
             if (refresh != $"refresh-{tokenGeneration}") {
               context.Response.StatusCode = 400;
-              context.Response.Close();
               return;
             }
             tokenGeneration++;
@@ -664,25 +674,24 @@ public sealed class McpRoutesTests {
         else {
           byte[] json = JsonSerializer.SerializeToUtf8Bytes(response);
           context.Response.ContentType = "application/json";
-          context.Response.ContentLength64 = json.Length;
-          await context.Response.OutputStream.WriteAsync(json);
+          context.Response.ContentLength = json.Length;
+          await context.Response.Body.WriteAsync(json, context.RequestAborted);
         }
-        context.Response.Close();
         return;
       }
       string accessToken = rotateTokens ? $"access-{tokenGeneration}" : Secret;
-      if (oauth && (RejectAccessToken || context.Request.Headers["Authorization"] != $"Bearer {accessToken}")) {
+      string? authorization = context.Request.Headers.Authorization;
+      if (oauth && (RejectAccessToken || authorization != $"Bearer {accessToken}")) {
         context.Response.StatusCode = 401;
-        context.Response.Headers.Add("WWW-Authenticate", $"Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource/mcp\"");
-        context.Response.Close();
+        context.Response.Headers.WWWAuthenticate = $"Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource/mcp\"";
         return;
       }
       string? method = null;
       JsonElement id = default;
       JsonElement parameters = default;
       string protocolVersion = "2025-03-26";
-      if (context.Request.HttpMethod == "POST") {
-        using JsonDocument document = await JsonDocument.ParseAsync(context.Request.InputStream);
+      if (context.Request.Method == "POST") {
+        using JsonDocument document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
         JsonElement root = document.RootElement;
         method = root.GetProperty("method").GetString();
         if (root.TryGetProperty("params", out JsonElement requestParameters)) parameters = requestParameters.Clone();
@@ -690,8 +699,8 @@ public sealed class McpRoutesTests {
         if (method == "initialize" && root.GetProperty("params").TryGetProperty("protocolVersion", out JsonElement version))
           protocolVersion = version.GetString() ?? protocolVersion;
       }
-      Requests.Enqueue(new Request(method, context.Request.Headers["Authorization"], parameters));
-      if (context.Request.HttpMethod != "POST") {
+      Requests.Enqueue(new Request(method, authorization, parameters));
+      if (context.Request.Method != "POST") {
         context.Response.StatusCode = 405;
       } else if (id.ValueKind == JsonValueKind.Undefined) {
         context.Response.StatusCode = 202;
@@ -710,17 +719,16 @@ public sealed class McpRoutesTests {
         };
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(response);
         context.Response.ContentType = "application/json";
-        context.Response.ContentLength64 = body.Length;
-        await context.Response.OutputStream.WriteAsync(body);
+        context.Response.ContentLength = body.Length;
+        await context.Response.Body.WriteAsync(body, context.RequestAborted);
       }
-      context.Response.Close();
     }
 
     public async ValueTask DisposeAsync() {
-      // Close aborts a pending accept and removes the listener prefix in one operation.
-      stopping = true;
-      listener.Close();
-      await serving;
+      await server.StopAsync();
+      await server.DisposeAsync();
+      requestGate.Dispose();
+      failure?.Throw();
     }
   }
 }

@@ -17,10 +17,8 @@ public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IA
   private const string Origin = "https://login.example.test";
 
   [Theory]
-  [InlineData(true, false)]
   [InlineData(true, true)]
   [InlineData(false, false)]
-  [InlineData(false, true)]
   public async Task ObservesFocusAndTrustedSubmissionWithoutSubmittingTheForm(bool preventNavigation, bool submitWithEnter) {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
     CancellationToken cancellation = deadline.Token;

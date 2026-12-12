@@ -59,8 +59,6 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
       <!doctype html><html><body style="margin:0">
       <button style="position:fixed;left:0;top:0;width:200px;height:100px"
           onclick="document.getElementById('out').textContent += 'A'">Origin</button>
-      <button style="position:fixed;right:0;bottom:0;width:200px;height:100px"
-          onclick="document.getElementById('out').textContent += 'B'">Corner</button>
       <div id="out"></div>
       </body></html>
       """);
@@ -125,7 +123,6 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
       <!doctype html><html><body>
       <button onclick="document.getElementById('out').textContent = 'mark applied'">Mark</button>
       <button onclick="flood()">Flood</button>
-      <button onclick="disableRows()">Disable rows</button>
       <output id="out">pending</output>
       <section id="list" aria-label="Rows"></section>
       <script>
@@ -134,11 +131,6 @@ public abstract class BrowserLoopbackFixture : IAsyncLifetime {
         for (let i = 1; i <= 600; i++)
           html += `<button>item-${String(i).padStart(4, '0')}: ${'ridge lantern '.repeat(6)}</button>`;
         document.getElementById('list').innerHTML = html;
-      }
-      function disableRows() {
-        const rows = document.getElementById('list').children;
-        for (let i = 0; i < 310; i++)
-          rows[i].disabled = true;
       }
       </script>
       </body></html>

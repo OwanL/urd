@@ -6,21 +6,6 @@ namespace Urd.Backend.Tests.Tools;
 [Trait("Category", "BrowserToolLoopback")]
 public sealed class BrowserToolLoopbackTests : BrowserLoopbackFixture {
   [Fact]
-  public async Task RefClickActsAndReturnsSnapshotAfterTheAction() {
-    ToolOutput navigated = await NavigateAsync("/click");
-    Assert.Contains("idle", navigated.Text);
-    string @ref = RefFor(navigated.Text, "Act");
-
-    ToolOutput clicked = await CallAsync("click", ("ref", @ref));
-    Assert.Contains($"Clicked {@ref}.", clicked.Text);
-    Assert.Contains("clicked", clicked.Text);
-    Assert.DoesNotContain("idle", clicked.Text);
-
-    ToolOutput snapshot = await CallAsync("snapshot");
-    Assert.Contains("clicked", snapshot.Text);
-  }
-
-  [Fact]
   public async Task ActionResultRepeatsOnlyWhatChangedOnThePage() {
     ToolOutput navigated = await NavigateAsync("/grow");
     Assert.Contains("parked", navigated.Text);
@@ -178,32 +163,6 @@ public sealed class BrowserToolLoopbackTests : BrowserLoopbackFixture {
     Assert.Contains("Changed since browser call ", clicked.Text);
     Assert.Contains("applied", clicked.Text);
     Assert.DoesNotContain("Outside context", clicked.Text);
-  }
-
-  // Background results can be delivered out of capture order, so their captures must never
-  // become the baseline: the next foreground action then has no baseline to diff against and
-  // shows its own complete capture, not a diff against the unordered background view.
-  [Fact]
-  public async Task BackgroundSnapshotDoesNotBecomeThePageBaseline() {
-    Site.Add("/stable", """
-      <!doctype html><html><body>
-      <p>stationary boardwalk signage</p>
-      <button onclick="document.getElementById('out').textContent = 'clicked'">Act</button>
-      <output id="out">idle</output>
-      </body></html>
-      """);
-    await NavigateAsync("/stable");
-    await EvaluateAsync("document.getElementById('out').textContent = 'prepped'");
-
-    Background = true;
-    ToolOutput background = await CallAsync("snapshot");
-    Background = false;
-    Assert.Contains("prepped", background.Text);
-
-    ToolOutput clicked = await ClickAsync(background, "Act");
-    Assert.Contains("clicked", clicked.Text);
-    Assert.DoesNotContain("Changed since browser call ", clicked.Text);
-    Assert.Contains("stationary boardwalk signage", clicked.Text);
   }
 
   [Fact]

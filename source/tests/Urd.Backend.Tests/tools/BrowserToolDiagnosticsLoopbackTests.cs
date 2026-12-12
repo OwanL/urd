@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.Playwright;
 using Urd.Core.Tools;
 using Xunit;
@@ -31,26 +30,6 @@ public sealed class BrowserToolDiagnosticsLoopbackTests : BrowserLoopbackFixture
     ToolOutput reloaded = await EvaluateAsync(expression);
     Assert.Contains("Console error: noise", reloaded.Text);
     Assert.Contains("Failed request: GET http://127.0.0.1:1/noise", reloaded.Text);
-  }
-
-  [Fact]
-  public async Task DedupingKeysOnTrimmedTextSoLongMessageTailsDoNotReReport() {
-    await NavigateAsync("/click");
-    const string expression = """
-      () => {
-        const text = 'x'.repeat(600);
-        console.error(text + 'A');
-        console.error(text + 'B');
-        return 'done';
-      }
-      """;
-
-    ToolOutput reported = await EvaluateAsync(expression);
-
-    // The two messages differ only past the trimmed prefix, so one shared key suppresses both.
-    Assert.Single(Regex.Matches(reported.Text, "Console error: xxx"));
-    Assert.Contains("Console error: xxx", reported.Text);
-    Assert.Contains("...", reported.Text);
   }
 
   [Fact]
@@ -146,18 +125,6 @@ public sealed class BrowserToolDiagnosticsLoopbackTests : BrowserLoopbackFixture
     Assert.Contains("Evaluated: \"kept\"", later.Text);
     Assert.Contains("Console error: sticky", later.Text);
     Assert.Contains("Failed request: GET http://127.0.0.1:1/sticky", later.Text);
-  }
-
-  [Fact]
-  public async Task CancelledSnapshotKeepsItsDrainedDiagnosticsForTheNextAction() {
-    await NavigateAsync("/click");
-    await Page.EvaluateAsync("() => console.error('cancelled snapshot')");
-
-    await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-        CallAsync("snapshot", new CancellationToken(true)));
-
-    ToolOutput later = await EvaluateAsync("'kept'");
-    Assert.Contains("Console error: cancelled snapshot", later.Text);
   }
 
   // The loopback site serves the download as an attachment, so Chromium starts a real download

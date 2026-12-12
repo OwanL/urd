@@ -421,6 +421,29 @@ internal sealed class SessionExecutionStorage(Database database, ToolResultCodec
     return root;
   });
 
+  // The rejoin has released its handle without starting a driver. The parent guard excludes
+  // interruption while we verify the original pending call and settle just its saved branch.
+  internal void CancelSavedDelegation(ExecutionIdentity owner, RecoveredDelegation call) {
+    database.Write(transaction => {
+      bool owned = database.Scalar<bool>(transaction, $"""
+        SELECT EXISTS (
+          SELECT 1 FROM execution_runs parent JOIN sessions s ON s.session_id = parent.session_id
+          {ExecutionPauseStorage.ChildEdges}
+          WHERE parent.session_id = $session AND parent.run_id = $run
+              AND parent.history_revision = $revision AND s.history_revision = $revision
+              AND parent.outcome IS NULL AND parent.stopping = 0
+              AND tool.request_id = $request AND tool.call_id = $call
+              AND child.session_id = $child AND r.run_id = $childRun AND child.history_revision = r.history_revision
+              AND r.outcome IS NULL AND r.stopping = 0);
+        """, ExecutionSql.Parameters(owner, ("$request", call.RequestId), ("$call", call.CallId),
+            ("$child", call.ChildId), ("$childRun", call.ExecutionId)));
+      if (!owned)
+        throw new InvalidOperationException("The execution no longer owns the saved delegation.");
+      CancelSavedTree(transaction, ReadOwnedTree(transaction, call.ChildId, call.ExecutionId));
+      return true;
+    });
+  }
+
   private void CancelSavedTree(SqliteTransaction transaction, IEnumerable<ExecutionIdentity> tree, bool checkpointed = false) {
     foreach (ExecutionIdentity run in tree.Reverse()) {
       var (saved, _) = Finish(transaction, run.SessionId, run.ExecutionId, ExecutionOutcome.Cancelled,

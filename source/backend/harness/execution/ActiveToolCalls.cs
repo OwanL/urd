@@ -11,9 +11,9 @@ internal sealed class ActiveToolCalls(CancellationToken executionStop) {
   private readonly Dictionary<(Guid RequestId, string CallId), LinkedListNode<Call>> calls = [];
   private readonly LinkedList<Call> startOrder = new();
 
-  internal Call Start(Guid requestId, LlmToolCall call, bool background, bool canCancel, ToolCallLabel? toolLabel, CancellationToken ownerStop) {
+  internal Call Start(Guid requestId, LlmToolCall call, bool background, ToolCallLabel? toolLabel, CancellationToken ownerStop) {
     var row = new ActiveToolCall(requestId, call.CallId, call.Name, ReadLabel(call), DateTimeOffset.UtcNow,
-        background, Stopping: false, CanCancel: canCancel);
+        background, Stopping: false, CanCancel: true);
     var invocation = new Call(row, toolLabel, executionStop, ownerStop);
     var node = new LinkedListNode<Call>(invocation);
     lock (gate) {
@@ -119,7 +119,7 @@ internal sealed class ActiveToolCalls(CancellationToken executionStop) {
       lock (gate)
         return Row with {
           Stopping = cancellationCallbacks is not null || IsStopping,
-          CanCancel = Row.CanCancel && !resultSelected && !IsStopping
+          CanCancel = !resultSelected && !IsStopping
         };
     }
 
@@ -127,7 +127,7 @@ internal sealed class ActiveToolCalls(CancellationToken executionStop) {
       lock (gate) {
         if (cancellationCallbacks is not null)
           return true;
-        if (!Row.CanCancel || resultSelected || IsStopping)
+        if (resultSelected || IsStopping)
           return false;
         stopped = Stopwatch.GetTimestamp();
         // CancelAsync marks the token before returning and runs callbacks off this lock.

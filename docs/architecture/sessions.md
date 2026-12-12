@@ -2,32 +2,37 @@
 
 ## Session core
 
-**Decided design, not yet implemented.** Share the model conversation through `SessionBase`.
-Only agents need the machinery for a stored chat and its active execution.
+**Decided design.** Keep the existing hierarchy. Share the model algorithm through
+`SessionLoop` rather than adding another base class. The loop and the
+[execution changes](execution.md#session-execution) are planned, not yet implemented.
 
 ```text
 SessionBase
-├── AgentSession
-│   ├── PrimarySession
-│   └── SubagentSession
-├── TitleSession
-├── PruningSession<T>
-└── CompactionSession
+├── PrimarySession
+└── SubagentSession
 ```
 
-`AgentSession` owns admission, stored history, starting context, agent questions, background
-calls and the current execution through focused collaborators. The registry and transcript
-publisher deal with agents, not every `SessionBase`. Make the manager's role explicit rather
-than discovering it by casting a subagent runner.
+The registry, transcript publisher and shutdown path use `SessionBase` for members of the
+session tree. Require `PrimarySession` where the tree root is needed rather than casting a
+`SessionBase` inside `WithTreeAsync`. `SessionBase` coordinates admission, stored history,
+starting context, questions and the current execution through focused collaborators. Pass
+the manager explicitly rather than discovering it by casting a subagent runner.
 
-`PrimarySession` owns user commands, the prompt queue, history editing, snoozing and control of
-the agent tree. `SubagentSession` owns its assignment, inherited resource selection and final
-report. It has its own history, but the parent tool call still owns the delegation and cleanup.
+- `PrimarySession` owns user commands, the prompt queue, history editing, snoozing and control
+  of the agent tree. A primary-only command such as `QueuePromptAsync` should call `SessionInputs`
+  directly, without a second name and forwarding method on `SessionBase`.
+- `SubagentSession` owns its assignment, inherited resource selection and final report. It has
+  its own history, but the parent tool call owns the delegation and cleanup.
 
-Title, pruning and summary work run under the parent execution. Keep their existing records
-and usage attribution without granting them a chat identity, external input queue, independent
-Stop or resume. `TitleSession` describes its prompt, tools, validation, one correction and
-fallback. It inherits common safeguards without having to manage the parent's tasks or logging.
+Keep differences on the session that understands them. For example, `SelectTitlePrompt` on
+`PrimarySession` selects the first user prompt; on `SubagentSession` it selects the assignment,
+not the quoted parent context. `SessionExecution` should not branch on session kind to decide.
+
+`TitleSession` and `PruningSession<T>` use `SessionLoop` without inheriting `SessionBase`.
+They keep their own records, limited tools and usage attribution under the parent's execution
+guard. They have no registry entry, external input queue, independent Stop or resume. The parent
+execution starts and joins title work without blocking main requests. `TitleSession` handles
+the prompt, validation, one correction and fallback. Tool turns do not consume the correction.
 
 Prepass describes when a session runs, not a separate inheritance layer. `StartingContextBuilder`
 discovers resources, excludes protected items and creates the relevant pruning sessions with
@@ -37,39 +42,46 @@ work or making network calls. The builder calls `RunAsync` separately, running i
 selections concurrently and waiting for them to finish. The parent retains cancellation
 authority. All three share one generic algorithm with [category-specific pruning rules](context.md#pruning).
 
-`CompactionSession` generates a summary; [history compaction](context.md#history-compaction)
-describes who decides what to replace. Keep this one-shot call a standalone operation if
-inheriting the loop would require a fabricated request identity, a second history or overriding
-the whole loop. Sharing diagnostics alone does not justify a subclass.
+Keep [history compaction](context.md#history-compaction) separate. Its one-shot summary
+forbids tools. Do not fabricate a request identity or a second history to use the loop.
 
-### Conversation loop
+### Session loop
 
-`SessionBase` owns the shared order of operations, not the implementation of every step.
-Keep the flow readable in one place. Delegate work such as preparing model input, streaming a
-response, saving it and running tools to focused methods or collaborators. Use inheritance
-for decisions that vary by session kind, such as how to handle a candidate answer. A session
-kind should not have to reproduce the loop or remember to enforce its safeguards.
+`SessionLoop` is a shared algorithm, not another task owner. `SessionExecution` uses it for
+primary and subagent work. Title and pruning supply different inputs and answer rules. Keep
+the order readable in one place so no caller has to remember the safeguards:
 
-At a normal turn boundary, `SessionBase` decides what happens next, not the SQL that inserts
-requests. Storage supplies durable facts and rejects stale or duplicate writes. A rejected write
-is not a decision to finish.
+1. Obtain the prepared request and record it before provider contact.
+2. Stream and validate the response using `LlmResponseRunner`. Apply the retry rules for this
+   request only. Record the outcome before dispatching any tools.
+3. Only an accepted, successful response can authorise calls. Use the accepted attempt's tool
+   offer and context stamp. Claim each call before invocation and record its result before
+   delivering it to the model. Preserve [scheduling differences](execution.md#tool-dispatch).
+4. Apply the session's answer rule. A title may need correction. An accepted title or pruning
+   result returns to the caller; it cannot settle the parent execution.
+
+At a normal main turn boundary, `SessionLoop` decides what happens next using facts supplied
+by `SessionExecution` and storage. SQL still rejects stale or duplicate writes. A rejected
+write is not a decision to finish.
 
 - **Continue** when another model turn is needed, for example to return tool results, deliver
   input that can wake the session or start an explicit continuation.
 - **Wait** when no turn is ready but the run still owns work, such as a background tool or
-  title generation. Register the wait under the session lock and recheck readiness on wake.
+  title generation. `SessionExecution` registers the wait under the session lock and rechecks
+  readiness on wake. A title finishing is a reason to recheck, not input for another request.
 - **Finish** when neither applies. Recheck under the lock before settling so a late input or
   completion is not lost. Finishing a run does not close the session.
 
-`SessionBase.CreateNextRequest()` generates the new request ID and returns an `LlmRequest`
-directly to the loop. The loop never receives a claim or calls `Prepare()` separately.
+For primary and subagent work, `SessionBase.CreateNextRequest()` generates the new request ID
+and returns an `LlmRequest` directly to the loop. The loop never receives a claim or calls
+`Prepare()` separately.
 
 `SessionInputs.CollectPending(requestId)` coordinates user messages, agent questions and
 background tool completions. Each source retains its own ordering, delivery and wake rules.
 To avoid unnecessary model turns, include all inputs eligible for the same request together.
 Do not wait for more inputs or change a request already in flight.
 
-For durable conversations, `CreateNextRequest()` assigns inputs and captures history in one
+`CreateNextRequest()` assigns inputs and captures history in one
 transaction, then reconstructs the messages after releasing both the database and session locks.
 Saving the request does not mean it has been sent to the model.
 
@@ -78,15 +90,12 @@ Before the first main model call, use the initial prompt or subagent task to sel
 respecting inherited selections. Ordinary follow-ups reuse the saved starting context. Successful
 compaction establishes a new boundary; selection runs on continuation, not at compaction time.
 
-Only a successfully recorded, accepted response can authorise its tool calls.
-A response without tool calls does not necessarily end the run: a title may need correction,
-or a primary may still have background work.
-
 ### Failure handling
 
 Handle a failure at the lowest level that understands it. Providers handle connection faults;
-tool invocation handles malformed arguments. `SessionBase` supplies inherited defaults for
-failures that reach the session, cancellation, recovery coordination and session diagnostics.
+tool invocation handles malformed arguments. `SessionLoop` applies the shared response checks
+and diagnostics. `SessionExecution` coordinates cancellation, recovery and cleanup. Keep the
+operation that failed: a title save is not a tool failure just because both wake the execution.
 Specialise only the behaviour that differs: a primary reports to the user, a subagent reports
 to its parent, and title and pruning sessions can fall back when selection or generation fails.
 A failure to save or clean up is not a failed selection and must not be hidden by a fallback.
@@ -96,11 +105,9 @@ not a reason to log the same exception again. See the [diagnostics plan](../deve
 
 ## Ownership and retention
 
-`PrimarySession` is an ongoing user chat; `SubagentSession` is one bounded invocation with its own
-model context. Today they share admission, history and [execution](execution.md) mechanics through
-`SessionBase`. The [planned hierarchy](#session-core) moves agent-specific responsibilities to
-`AgentSession`. Title generation, pruning and compaction remain owned operations. Independent
-agent-created chats, durable assignments and creator-cleanup rules are not selected.
+`PrimarySession` accepts ongoing user input. `SubagentSession` is one bounded invocation with
+its own model context. Title generation, pruning and compaction remain owned operations.
+Independent agent-created sessions, durable assignments and creator-cleanup rules are not selected.
 
 - **Durable facts:** stable IDs, settings, ordered history and revisions, input decisions and
   placement, request/tool results, [context snapshots](context.md), attachment references and

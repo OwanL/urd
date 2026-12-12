@@ -11,8 +11,7 @@ MEAI function-loop dependency. The disposable comparison saved only 20 owned pro
 the optional loop; that is not a production cost estimate. Revisit only if real integration
 recreates substantial machinery.
 
-See the [session core](sessions.md#session-core) for the planned split between shared conversation
-behaviour and agent lifetimes. Today, `LlmResponseRunner` supplies stream validation, timed output
+Today, `LlmResponseRunner` supplies stream validation, timed output
 flush and cleanup; `ToolInvoker` checks tool definitions against the supplied capabilities.
 The [session](sessions.md) owns admission. Its `SessionExecutionController` starts and tracks the
 current driver and decides how to stop the run, including when a paused run has no live driver.
@@ -23,6 +22,32 @@ parent's execution guard and only their supplied exploration capabilities. They 
 input or deliver completions to main history. Join all owned branches before settlement; a late
 title does not block main requests. See [providers](../features/providers.md) for route/auth and
 request retry policies.
+
+### Session execution
+
+**Decided design, not yet implemented.** Share [turn ordering](sessions.md#session-loop) through
+`SessionLoop` instead of maintaining separate loops in `SessionExecutionDriver` and
+`ConversationRunner`. Keep `LlmResponseRunner` and `ToolInvoker` for their existing jobs.
+
+| Owner | Responsibility |
+| --- | --- |
+| `SessionControl` (replaces `SessionExecutionController`) | Register and track the session's current execution, coordinate Stop across the tree and wait for completion. It can end a saved pause or read a saved result even without a live execution. |
+| `SessionExecution` | Own one execution's cancellation, wake signal, pending work, activity, cleanup and settlement. `CurrentExecution` returns this object. Remove `SessionExecutionDriver` after migrating its callers. |
+| `SessionWriter` (narrows `SessionExecutionRecorder`) | Guard writes for one execution, save and then publish accepted changes. Keep auxiliary writes scoped to their own records. |
+| `SessionToolScheduler` (replaces `SessionToolExecution`) | Manage foreground and background calls across batches, including cancellation and joining. `ToolInvoker` invokes one authorised call. |
+
+Register under the session lock, start after unlocking and retain the task through shutdown.
+Install waits under that same lock. Wake on eligible input, title completion or a tool result.
+Never join the notifying task from its own callback. Signal fatal failures immediately. Join owned
+work and Stop callbacks outside the lock, then recheck late input and Stop under the lock before
+settling. A restored execution can have the same ID: check the live owner as well as the saved
+identity and history revision. A stale callback cannot wake, write to or release its replacement.
+
+Narrow the recorder before renaming it. The session handles provider resume, the subagent path
+rejoins saved delegations and tool code creates invocation contexts. Keep the guarded write for
+individual cancellation during rejoin; an interrupt must preserve the saved delegation.
+An existing call may finish during Stop; a new call cannot start. Bind the
+writer to its original owner rather than looking up the latest writer from a delayed callback.
 
 ### Send-attempt and result recording
 
@@ -91,13 +116,17 @@ changes coalesce into watched-state hints, not durable writes or elapsed-time ti
 
 ## Tool dispatch
 
-**Decided design, not yet implemented.** Each [session type](sessions.md#session-core) explicitly
-declares its allowed tool set through `SessionBase`, rather than relying on a central switch.
-Share sets where appropriate: title and pruning sessions allow `read` and `bash` when available;
-summary generation allows none, even if it stays a standalone operation. The catalogue supplies
+**Decided design, not yet implemented.** Each [session type](sessions.md#session-core) declares
+its allowed tool set to `SessionLoop`, rather than relying on a central switch. Title and pruning
+sessions allow `read` and `bash` when available; summary generation allows none. The catalogue supplies
 implementations. A session's declaration is an upper bound, not a grant: pruning may narrow the
 selection, and the common dispatch path still checks the offer and current authority. New session
 types must make an explicit choice.
+
+`SessionToolScheduler` determines background mode before claiming the call. Start each call
+immediately after its durable claim, in emitted order, so file operations enter their queues
+in order. Join foreground calls before returning from the batch. Title and pruning calls stay
+sequential and foreground only; sharing the invocation safeguards does not change scheduling.
 
 Tools should inherit the shared checks and reporting without requiring a list of concrete types
 in `ToolInvoker`. For example, a file tool declares what it can confirm about a save. Preserve

@@ -34,7 +34,10 @@ export function QuestionPrompt({
   }
 
   useLayoutEffect(() => {
-    if (editing && focusEditor.current) field.current?.focus({ preventScroll: true });
+    if (editing && focusEditor.current) {
+      field.current?.focus({ preventScroll: true });
+      field.current?.scrollIntoView({ block: "nearest" });
+    }
     focusEditor.current = false;
   }, [editing]);
 

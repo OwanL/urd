@@ -50,7 +50,6 @@ import {
   pastedImages,
 } from "./user-images/ImagePaste.ts";
 import { useImageUploads } from "./user-images/useImageUploads.ts";
-import { UserQuestions } from "./ask-user/UserQuestions.tsx";
 import { BrowserViewer } from "./browser/BrowserViewer.tsx";
 import { useTranscriptPane } from "./transcript/useTranscriptPane.ts";
 import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
@@ -214,7 +213,6 @@ export function Chat({
     if (active) onComposerMount?.(sessionId, composerInput.current);
   }, [active, onComposerMount, sessionId]);
   const questionPanel = useRef<HTMLElement>(null);
-  const questionTray = useRef<HTMLDivElement>(null);
   const [hasQuestion, setHasQuestion] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const editTarget = chat.messageEdit?.target ?? null;
@@ -791,7 +789,20 @@ export function Chat({
             responseStatusContext={statusContext}
             emptyState={renderEmptyState()}
             renderPrepass={renderPrepass}
-            bottomDock={questionTray}
+            questions={{
+              client,
+              sessionId,
+              connected: ready,
+              notice: questionCursor,
+              browserOwners,
+              panelRef: questionPanel,
+              onQuestionAvailability: setHasQuestion,
+              onOpenBrowser: (ownerId) =>
+                setBrowserRequest((previous) => ({
+                  ownerId,
+                  sequence: (previous?.sequence ?? 0) + 1,
+                })),
+            }}
             notice={
               <TranscriptNotice
                 error={live.error}
@@ -818,21 +829,6 @@ export function Chat({
             onCancel={() => messageEditing.cancel(sessionId)}
           />
         )}
-      {active && (
-        <UserQuestions
-          client={client}
-          sessionId={sessionId}
-          connected={ready}
-          notice={questionCursor}
-          browserOwners={browserOwners}
-          panelRef={questionPanel}
-          trayRef={questionTray}
-          onQuestionAvailability={setHasQuestion}
-          onOpenBrowser={(ownerId) =>
-            setBrowserRequest((previous) => ({ ownerId, sequence: (previous?.sequence ?? 0) + 1 }))
-          }
-        />
-      )}
       <Composer
         browserLauncher={browserLauncher}
         input={composerInput}

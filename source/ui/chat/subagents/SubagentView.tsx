@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { RequestError } from "../../http/RequestError.ts";
 import { TranscriptNotice } from "../../sessions/transcript/TranscriptNotice.tsx";
 import type { TranscriptSync } from "../../sessions/transcript/TranscriptSync.ts";
@@ -6,7 +6,6 @@ import { TranscriptViewport } from "../transcript/TranscriptViewport.tsx";
 import { useTranscriptPane } from "../transcript/useTranscriptPane.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { SubagentViewSnapshot } from "../../sessions/SessionSnapshot.ts";
-import { UserQuestions } from "../ask-user/UserQuestions.tsx";
 import { MessageEditingContext } from "../message-editing/EditableMessage.tsx";
 import { SubagentComposer } from "./SubagentComposer.tsx";
 import { SubagentNavigationContext, type SubagentLink } from "./SubagentNavigation.ts";
@@ -95,7 +94,6 @@ export function SubagentView({
   }, [client, id, child?.parentId, connected, visible]);
 
   const current = view?.id === id ? view : null;
-  const questionTray = useRef<HTMLDivElement>(null);
   return (
     <section
       id={active ? "chat-view" : undefined}
@@ -155,7 +153,7 @@ export function SubagentView({
                 stagedDrafts={incoming?.drafts}
                 {...pane}
                 beforeNavigate={onTranscriptNavigate}
-                bottomDock={questionTray}
+                questions={{ client, sessionId: rootId, connected, notice: questionsNotice }}
                 notice={
                   <TranscriptNotice
                     error={transcript.error}
@@ -168,15 +166,6 @@ export function SubagentView({
             )}
           </MessageEditingContext.Provider>
         </SubagentNavigationContext.Provider>
-      )}
-      {active && (
-        <UserQuestions
-          client={client}
-          sessionId={rootId}
-          connected={connected}
-          notice={questionsNotice}
-          trayRef={questionTray}
-        />
       )}
       {id && (
         <SubagentComposer

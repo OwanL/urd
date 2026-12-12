@@ -86,6 +86,7 @@
 }
 
 .jump-latest {
+  position: relative;
   width: 34px;
   height: 34px;
   border: 1px solid var(--border-subtle);
@@ -94,6 +95,40 @@
   background: var(--surface-popover);
   box-shadow: 0 2px 6px #0006;
   color: var(--text-primary);
+}
+
+.jump-question-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--accent);
+  color: var(--surface-input);
+  box-shadow: 0 0 0 1.5px var(--surface-page);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.jump-question-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+  .jump-question-badge {
+    background: ButtonFace;
+    color: ButtonText;
+  }
 }
 
 @media (max-width: 480px) {
@@ -133,33 +168,14 @@
 .transcript-scrollport {
   position: absolute;
   inset: 0;
-  bottom: calc(-1 * var(--transcript-dock-inset, 0px));
-  /* Only the native track extends past the fade, not the messages or their hit targets. */
-  --visible-bottom: calc(100% - var(--transcript-dock-inset, 0px));
-  --track-start: calc(100% - var(--transcript-gutter, 0px));
-  clip-path: polygon(
-    0 0,
-    100% 0,
-    100% 100%,
-    var(--track-start) 100%,
-    var(--track-start) var(--visible-bottom),
-    0 var(--visible-bottom)
-  );
   container-type: size;
   scrollbar-gutter: stable;
   overscroll-behavior-y: contain;
 }
 
-.transcript-scrollport::after {
-  /* Extend the track beside the dock without scrolling the last message under it. */
-  content: "";
-  display: block;
-  height: var(--transcript-dock-inset, 0px);
-}
-
 .transcript-presentation {
   position: relative;
-  min-height: calc(100cqh - var(--transcript-dock-inset, 0px));
+  min-height: 100cqh;
 }
 
 .transcript-empty .transcript-presentation {

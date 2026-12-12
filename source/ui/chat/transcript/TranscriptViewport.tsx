@@ -1,4 +1,4 @@
-import type { ComponentChildren, RefObject, TargetedMouseEvent } from "preact";
+import type { ComponentChildren, TargetedMouseEvent } from "preact";
 import {
   useCallback,
   useContext,
@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "preact/hooks";
+import { Icon } from "../../controls/Icon.tsx";
 import { IconButton } from "../../controls/IconButton.tsx";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { TranscriptUnderfill } from "../../sessions/transcript/TranscriptSync.ts";
@@ -27,6 +28,7 @@ import type {
   TranscriptTarget,
   TranscriptWindow,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { UserQuestions, type UserQuestionsProps } from "../ask-user/UserQuestions.tsx";
 import { MessageEditingContext } from "../message-editing/EditableMessage.tsx";
 import type { ResponseStatusContext } from "../prepass/PrepassRows.tsx";
 import type { RenderPrepass } from "./RenderPrepass.ts";
@@ -90,7 +92,7 @@ export interface TranscriptViewportProps {
   emptyState?: ComponentChildren;
   // Seek/read failures must remain visible while reading away from the durable tail.
   notice?: ComponentChildren;
-  bottomDock?: RefObject<HTMLDivElement | null>;
+  questions?: UserQuestionsProps;
   children?: ComponentChildren;
   renderPrepass?: RenderPrepass | undefined;
   responseStatusContext?: ResponseStatusContext | undefined;
@@ -228,14 +230,20 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const interactive = active && visible;
-  const { bottomDock } = props;
+  const questionTray = useRef<HTMLDivElement>(null);
+  const [questionPreview, setQuestionPreview] = useState<string>();
+  const [questionVisible, setQuestionVisible] = useState(false);
 
   useLayoutEffect(() => {
-    const host = area.current;
-    const tray = bottomDock?.current;
-    if (!active || !scroll || !host || !tray) return;
-    return extendPortToDock(scroll, host, tray);
-  }, [active, bottomDock, scroll]);
+    const tray = questionTray.current;
+    if (!scroll || !tray || !interactive || !questionPreview) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setQuestionVisible(!!entry?.isIntersecting),
+      { root: scroll, rootMargin: "0px 0px -12px" },
+    );
+    observer.observe(tray);
+    return () => observer.disconnect();
+  }, [scroll, interactive, questionPreview]);
 
   useEffect(() => {
     const update = () => setVisible(!document.hidden);
@@ -630,12 +638,17 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   function remember(node: HTMLElement, surface: Surface): TranscriptPosition | null {
     const top = node.getBoundingClientRect().top;
     const bottom = visibleTranscriptArea(node).getBoundingClientRect().bottom;
-    const first = rowsIn(surface.viewport.node).find((element) => {
+    const rows = rowsIn(surface.viewport.node);
+    const first = rows.find((element) => {
       const bounds = element.getBoundingClientRect();
       return bounds.bottom > top && bounds.top < bottom;
     });
-    const item = first && surface.segment.items[Number(first.dataset.transcriptIndex)];
-    return first && item ? captureReadingPoint(first, item, top) : null;
+    // A long question can fill the entire viewport. Anchor to the last durable
+    // row above it so scrolling within the question also detaches from latest.
+    const row =
+      first ?? (questionTray.current && !questionTray.current.hidden ? rows.at(-1) : null);
+    const item = row && surface.segment.items[Number(row.dataset.transcriptIndex)];
+    return row && item ? captureReadingPoint(row, item, top) : null;
   }
 
   // DOM mutations, not scroll input, can require compensation. The native port
@@ -776,7 +789,14 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       align(scroll, committed);
       measureBottom(scroll);
     };
+    // The edge fades must not cover the native scrollbar.
+    let gutter = -1;
     const observer = new ResizeObserver(() => {
+      const nextGutter = scroll.offsetWidth - scroll.clientWidth;
+      if (nextGutter !== gutter) {
+        gutter = nextGutter;
+        viewport.style.setProperty("--transcript-gutter", `${gutter}px`);
+      }
       const next = viewport.clientHeight;
       if (width !== viewport.clientWidth) invalidate();
       else {
@@ -790,6 +810,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
     });
     observer.observe(body);
     observer.observe(viewport);
+    if (questionTray.current) observer.observe(questionTray.current);
     document.fonts.addEventListener("loadingdone", invalidate);
     return () => {
       observer.disconnect();
@@ -1208,6 +1229,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
   const jump =
     interactive && committed && (!coversTail(committed) || (!followsLatest && !atBottom));
 
+  const pendingQuestion = !questionVisible ? questionPreview : undefined;
+
   function renderSurface(surface: Surface, pending: boolean) {
     const { segment: content, range } = surface;
     const startsHistory = !content.window.hasBefore && range.start === 0;
@@ -1338,6 +1361,16 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
                 committed && renderSurface(committed, false),
                 staging && renderSurface(staging, true),
               ]}
+              {/* Keep one live question editor across staged swaps and trips through history. */}
+              {active && props.questions && (
+                <UserQuestions
+                  key={props.questions.sessionId}
+                  {...props.questions}
+                  trayRef={questionTray}
+                  onPreview={setQuestionPreview}
+                  hidden={!!committed && !coversTail(committed)}
+                />
+              )}
             </div>
           </ToolRowInteractionsProvider>
         </div>
@@ -1375,8 +1408,26 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         )}
         {jump && (
           <IconButton
-            icon="arrow-down"
+            glyph={
+              <>
+                <Icon name="arrow-down" />
+                {pendingQuestion && (
+                  <span class="jump-question-badge" aria-hidden="true">
+                    ?
+                  </span>
+                )}
+              </>
+            }
             label="Jump to latest"
+            aria-description={pendingQuestion ? "Answer needed" : undefined}
+            hint={
+              pendingQuestion && (
+                <>
+                  Jump to latest
+                  <span class="tooltip-detail jump-question-preview">{pendingQuestion}</span>
+                </>
+              )
+            }
             class="jump-latest"
             buttonRef={attachJumpButton}
             onClick={seekLatest}
@@ -1385,47 +1436,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       </div>
     </>
   );
-}
-
-function extendPortToDock(port: HTMLElement, area: HTMLElement, dock: HTMLElement) {
-  const parent = dock.parentElement;
-  let lastInset = 0;
-  let lastGutter = 0;
-  let lastDockGutter = 0;
-  function measure() {
-    const bounds = dock.getBoundingClientRect();
-    const { marginTop, marginBottom } = getComputedStyle(dock);
-    const bottomMargin = parseFloat(marginBottom);
-    const inset =
-      bounds.height + parseFloat(marginTop) + bottomMargin > 0
-        ? Math.max(0, bounds.bottom + bottomMargin - area.getBoundingClientRect().bottom)
-        : 0;
-    const gutter = port.offsetWidth - port.clientWidth;
-    const dockGutter = inset > 0 ? gutter : 0;
-    if (inset !== lastInset) {
-      area.style.setProperty("--transcript-dock-inset", `${inset}px`);
-      lastInset = inset;
-    }
-    if (gutter !== lastGutter) {
-      area.style.setProperty("--transcript-gutter", `${gutter}px`);
-      lastGutter = gutter;
-    }
-    if (dockGutter !== lastDockGutter) {
-      parent?.style.setProperty("--transcript-dock-gutter", `${dockGutter}px`);
-      lastDockGutter = dockGutter;
-    }
-  }
-  measure();
-  const observer = new ResizeObserver(measure);
-  observer.observe(area);
-  observer.observe(dock);
-  observer.observe(port);
-  return () => {
-    observer.disconnect();
-    area.style.removeProperty("--transcript-dock-inset");
-    area.style.removeProperty("--transcript-gutter");
-    parent?.style.removeProperty("--transcript-dock-gutter");
-  };
 }
 
 function measuredUnderfill(

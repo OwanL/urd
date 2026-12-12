@@ -10,6 +10,20 @@ Follow a request through the [session and shared turn](../architecture/sessions.
 and [tool dispatch](../architecture/execution.md#tool-dispatch). Those guides own the decisions.
 The source map below describes existing code; the checks here guide migration, not a second design.
 
+### Naming conventions
+
+Use the same words for the same operation in sessions, execution and storage. Prefer names
+that describe the work: `SubmitUserMessage`, `QueuePrompt`, `CollectPending`, `CreateNextRequest`
+and `Append`. Avoid `Claim`, `Admit`, `Admission` and `ClaimedRequest` in new APIs. Existing
+names in the source map describe today's code.
+
+- `Create` makes a new record, `Read` retrieves it, `Save` persists supplied data, `Update`
+  changes an existing record and `Delete` removes it.
+- `Start` records the beginning of work; `Complete` records its outcome. Creating a request
+  does not mean it has been sent.
+- Use `Try` when refusal is an expected result, as in `TryStart`. Keep storage failures
+  distinct from refusals.
+
 ## How we will judge the design
 
 Start with the [system boundaries](../architecture/overview.md) and existing [code review criteria](testing.md#code-shape-and-review). Use [chess-swing](https://github.com/OwanL/chess-swing) to calibrate what the code should feel like to read. There, `PieceType` tells you how a piece moves without making you read each rule. `BoardHeuristic` applies a shared calculation without the individual factors knowing about one another.

@@ -79,7 +79,8 @@ internal sealed class FoldedTranscriptPositionReader(Database database, Transcri
         Weight = pick.Weight(raw.Weight),
         PrefixWeight = raw.PrefixWeight + pick.WeightShift
       };
-      TranscriptFoldFacts? fold = raw.Entry.Kind is not (TranscriptEntryKind.User or TranscriptEntryKind.Compaction)
+      TranscriptFoldFacts? fold = (raw.Entry.Kind is not (TranscriptEntryKind.User or TranscriptEntryKind.Compaction)
+          || raw.Entry.Kind == TranscriptEntryKind.User && pick.Work is not null)
           && row.NullableLong("first_entry_ordinal") is long foldFirst
           ? new(foldFirst, row.Long("answer_entry_ordinal"), row.NullableLong("working_ms")) : null;
       return (Position: projected, RawWeight: raw.Weight, Fold: fold);

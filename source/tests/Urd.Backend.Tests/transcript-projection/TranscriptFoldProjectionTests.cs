@@ -7,6 +7,31 @@ using Xunit;
 namespace Urd.Backend.Tests.TranscriptProjection;
 
 public sealed class TranscriptFoldProjectionTests {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public void PresentedQuestionInsideCompletedWorkFoldsAndSeeksWithItsRun(bool initialQuestion) {
+    using var database = new TemporaryDatabase();
+    using var store = TestStore.Open(database);
+    Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    var (turn, questionRef) = TranscriptWorkFixture.AppendWithAgentQuestion(store, session, initialQuestion);
+    turn.Settle(store);
+    var target = new TranscriptProjectionTarget(TranscriptProjectionTargetKind.Anchor, new(questionRef, 0));
+    var closed = store.TranscriptSources.ReadProjected(session, 0, target, new(new HashSet<Guid>()), 30);
+    Assert.Equal(turn.First, closed.Projection.Target!.Entry);
+    Assert.DoesNotContain(closed.Entries, row => row.Entry.Entry == questionRef);
+    var opened = store.TranscriptSources.ReadProjected(session, 0, target, new(new HashSet<Guid> { turn.Run.ExecutionId }), 30);
+    Assert.Equal(questionRef, opened.Projection.Target!.Entry);
+    var questionRow = Assert.Single(opened.Entries, row => row.Entry.Entry == questionRef);
+    Assert.NotNull(questionRow.Fold);
+    Assert.NotNull(questionRow.Entry.AgentQuestion);
+    Assert.Null(Assert.Single(opened.Entries, row => row.Entry.Entry.Kind == TranscriptEntryKind.User
+        && row.Entry.Entry != questionRef).Fold);
+    var next = store.TranscriptSources.ReadProjected(session, 0,
+        new(TranscriptProjectionTargetKind.Neighbor, new(turn.First, 0), Direction: 1), new(new HashSet<Guid>()), 30);
+    Assert.Equal(turn.Answer, Assert.IsType<TranscriptPosition>(next.Projection.Target).Entry);
+  }
+
   [Fact]
   public async Task HiddenAnchorResolvesToMarkerAndOpeningShowsTheOriginalEntry() {
     using var database = new TemporaryDatabase();

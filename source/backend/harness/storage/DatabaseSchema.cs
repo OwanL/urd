@@ -4,7 +4,7 @@ namespace Urd.Core.Storage;
 
 // Creates or upgrades the durable schema before storage is opened to callers.
 public static class DatabaseSchema {
-  public const int CurrentVersion = 73;
+  public const int CurrentVersion = 74;
   private const int SchemaVersion = CurrentVersion;
 
   private const string RunWorkingTimeColumn = "working_ms INTEGER CHECK (working_ms >= 0)";
@@ -424,14 +424,15 @@ public static class DatabaseSchema {
     [66] = [
       "DROP TABLE transcript_fold_positions; DELETE FROM transcript_folds;",
       TranscriptFoldStorage.Backfill, TranscriptFoldStorage.IndexByAnswer, TranscriptFoldPositions.Schema,
-      TranscriptFoldPositions.Backfill
+      TranscriptFoldPositions.LegacyDisjointBackfill
     ],
     [67] = [PromptQueueStorage.Schema],
     [68] = [ClosedSessionDailyCountsTable],
     [69] = [ResumeReceiptInterruptColumn, PauseResumeOperationColumn, PauseResumeOperationIndex],
     [70] = ["ALTER TABLE provider_connections ADD COLUMN credentials_protected BLOB;", ProfileKeyBindingTable],
     [71] = [SessionOperationStorage.Schema],
-    [72] = [ProfileKeyBackendColumn]
+    [72] = [ProfileKeyBackendColumn],
+    [73] = [TranscriptFoldPositions.ReindexQuestions]
   };
 
   internal static void Initialize(SqliteConnection connection) {

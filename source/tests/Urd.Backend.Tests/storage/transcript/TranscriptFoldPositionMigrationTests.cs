@@ -117,6 +117,59 @@ public sealed class TranscriptFoldPositionMigrationTests {
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM pragma_foreign_key_check;")); // raw-sql: rebuilt indexes retain valid references
   }
 
+  [Fact]
+  public void Schema73RebuildRollsBackAndRetriesWithoutLosingFolds() {
+    using var database = new TemporaryDatabase();
+    Guid session, untouched;
+    using (UrdStore store = TestStore.Open(database)) {
+      session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+      untouched = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+      TranscriptWorkFixture.Append(store, untouched, 2).Settle(store);
+      TranscriptWorkFixture.AppendWithAgentQuestion(store, session).Turn.Settle(store);
+    }
+
+    List<StoredTranscriptFold> folds = StoredTranscriptFolds.Read(database);
+    List<FoldPosition> rebuilt = ReadPositions(database);
+    Assert.Single(rebuilt, position => string.Equals(position.Session, session.ToString("D"), StringComparison.OrdinalIgnoreCase));
+    List<(long Ordinal, long Role, string Message)> messages = database.ReadRows(
+        "SELECT ordinal, role, message_id FROM execution_messages ORDER BY ordinal;",
+        row => (row.GetInt64(0), row.GetInt64(1), row.GetString(2)));
+    long version = PositionVersion(session), untouchedVersion = PositionVersion(untouched);
+    // Reconstruct schema 73's index, which split the fold around the presented question.
+    database.Execute("DELETE FROM transcript_fold_positions;" + TranscriptFoldPositions.LegacyDisjointBackfill + """
+      PRAGMA user_version = 73;
+      CREATE TRIGGER reject_position_invalidation BEFORE UPDATE OF position_version ON sessions
+      BEGIN SELECT RAISE(ABORT, 'reject position invalidation'); END;
+      """);
+    List<FoldPosition> prior = ReadPositions(database);
+    Assert.Equal(2, prior.Count(position => string.Equals(position.Session, session.ToString("D"), StringComparison.OrdinalIgnoreCase)));
+    SqliteException error = Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
+    Assert.Contains("reject position invalidation", error.Message, StringComparison.Ordinal);
+    Assert.Equal(73L, database.Scalar("PRAGMA user_version;")); // raw-sql: the entire rebuild rolls back
+    Assert.Equal(prior, ReadPositions(database));
+    Assert.Equal(folds, StoredTranscriptFolds.Read(database));
+    Assert.Equal(messages, database.ReadRows("SELECT ordinal, role, message_id FROM execution_messages ORDER BY ordinal;",
+        row => (row.GetInt64(0), row.GetInt64(1), row.GetString(2))));
+    Assert.Equal(version, PositionVersion(session));
+
+    database.Execute("DROP TRIGGER reject_position_invalidation;");
+    using (UrdStore upgraded = UrdStore.Open(database.Path)) {
+      Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: verify the schema migration committed
+      Assert.Equal(rebuilt, ReadPositions(database));
+      Assert.Equal(folds, StoredTranscriptFolds.Read(database));
+      Assert.Equal(messages, database.ReadRows("SELECT ordinal, role, message_id FROM execution_messages ORDER BY ordinal;",
+          row => (row.GetInt64(0), row.GetInt64(1), row.GetString(2))));
+      Assert.Equal(version + 1, PositionVersion(session));
+      Assert.Equal(untouchedVersion, PositionVersion(untouched));
+      Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM pragma_foreign_key_check;")); // raw-sql: verify rebuilt index references
+    }
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    Assert.Equal(rebuilt, ReadPositions(database));
+    Assert.Equal(version + 1, PositionVersion(session));
+
+    long PositionVersion(Guid id) => StoredSessions.Read(database).Single(row => row.Id == id).PositionVersion;
+  }
+
   private static List<FoldPosition> ExpectedPositions(TemporaryDatabase database) {
     List<RawFold> raw = database.ReadRows("""
       SELECT f.first_entry_ordinal, f.session_id, f.history_revision, start.rank, start.prefix_weight,

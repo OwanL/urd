@@ -58,7 +58,26 @@ internal static class TranscriptFoldPositions {
     CREATE INDEX transcript_fold_positions_group ON transcript_fold_positions(fold_first_entry_ordinal);
     """;
 
-  internal static readonly string Backfill = Build("1");
+  private static readonly string IsAgentQuestion = $"""
+    m.role = {(int)TranscriptEntryKind.User} AND EXISTS (
+        SELECT 1 FROM execution_inputs i WHERE i.session_id = m.session_id
+            AND i.input_id = m.input_id AND i.run_id = m.run_id
+            AND i.provenance = {(int)InputProvenance.AgentQuestion})
+    """;
+  internal static readonly string LegacyDisjointBackfill = Build("1", includeQuestions: false);
+  private static readonly string AffectedSessions = $"""
+    SELECT DISTINCT f.session_id FROM transcript_folds f
+    JOIN sessions s ON s.session_id = f.session_id AND s.history_revision = f.history_revision
+    JOIN execution_messages m ON m.session_id = f.session_id AND m.history_revision = f.history_revision
+        AND m.run_id = f.run_id AND m.ordinal > f.first_entry_ordinal AND m.ordinal < f.answer_entry_ordinal
+    WHERE {IsAgentQuestion}
+    """;
+  internal static readonly string ReindexQuestions = $"""
+    DELETE FROM transcript_fold_positions WHERE session_id IN ({AffectedSessions});
+    {Build($"f.session_id IN ({AffectedSessions})")}
+    UPDATE sessions SET position_version = position_version + 1
+    WHERE session_id IN ({AffectedSessions});
+    """;
   private static readonly string Append = Build("f.session_id = $session AND f.run_id = $run", append: true);
   private static readonly string BySession = Build("f.session_id = $session");
 
@@ -73,14 +92,15 @@ internal static class TranscriptFoldPositions {
     """;
 
   // Visible rows separate disjoint spans. Only the first span reserves a disclosure in the closed layout.
-  private static string Build(string scope, bool append = false) => $"""
+  private static string Build(string scope, bool append = false, bool includeQuestions = true) => $"""
     WITH selected AS (
         SELECT f.* FROM transcript_folds f WHERE {scope}
     ), activity AS (
         SELECT f.first_entry_ordinal AS fold_first, f.session_id, f.history_revision, m.ordinal,
             CASE WHEN m.ordinal < f.answer_entry_ordinal AND m.run_id = f.run_id
-                AND m.role IN ({(int)TranscriptEntryKind.Text}, {(int)TranscriptEntryKind.Tool},
-                    {(int)TranscriptEntryKind.ToolCompletion}) THEN 0 ELSE 1 END AS visible
+                AND (m.role IN ({(int)TranscriptEntryKind.Text}, {(int)TranscriptEntryKind.Tool},
+                    {(int)TranscriptEntryKind.ToolCompletion})
+                    {(includeQuestions ? $"OR ({IsAgentQuestion})" : "")}) THEN 0 ELSE 1 END AS visible
         FROM selected f CROSS JOIN execution_messages m ON m.session_id = f.session_id
             AND m.history_revision = f.history_revision AND m.ordinal BETWEEN f.first_entry_ordinal AND f.answer_entry_ordinal
     ), edges AS (

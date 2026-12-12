@@ -33,6 +33,47 @@ internal sealed record TranscriptWorkFixture(ExecutionIdentity Run, TranscriptEn
         new(run.ExecutionId, answer, TranscriptEntryKind.Text, 0));
   }
 
+  internal static (TranscriptWorkFixture Turn, TranscriptEntryRef Question) AppendWithAgentQuestion(
+      UrdStore store, Guid session, bool initialQuestion = false) {
+    Guid sender = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    ExecutionIdentity run;
+    Guid firstRequest;
+    if (initialQuestion) {
+      run = new(session, Guid.NewGuid(), 0);
+      firstRequest = Guid.NewGuid();
+      var initial = new QuestionPresentation(Guid.NewGuid(), sender, "initial question", First: true, Wakes: true);
+      store.Executions.StartQuestionRun(run, firstRequest, initial, TestLlmSelection.Default);
+      Assert.True(store.Executions.StartRequest(run, firstRequest));
+    } else {
+      run = Begin(store, session);
+      firstRequest = StartRequest(store, run);
+    }
+
+    Guid first = ToolReply(firstRequest, "before", "working");
+    var question = new QuestionPresentation(Guid.NewGuid(), sender, "question?", First: true, Wakes: true);
+    Guid nextRequest = Guid.NewGuid();
+    Assert.NotNull(store.Executions.ClaimNextRequest(run, nextRequest, question));
+    Assert.True(store.Executions.StartRequest(run, nextRequest));
+    ToolReply(nextRequest, "after", "more work");
+
+    Guid finalRequest = StartRequest(store, run), answer = Guid.NewGuid();
+    Assert.True(store.LlmResponses.Append(run, new(finalRequest, answer, 0, "answer", true)));
+    Assert.True(store.LlmResponses.CompleteRequest(run, new(finalRequest, ExecutionOutcome.Completed)));
+    return (new(run, new(run.ExecutionId, first, TranscriptEntryKind.Text, 0),
+        new(run.ExecutionId, answer, TranscriptEntryKind.Text, 0)),
+        new(run.ExecutionId, question.QuestionId, TranscriptEntryKind.User, 0));
+
+    Guid ToolReply(Guid request, string callId, string commentary) {
+      Guid text = Guid.NewGuid();
+      var call = new LlmToolCall(callId, "fake", JsonSerializer.SerializeToElement(new { }));
+      Assert.True(store.LlmResponses.Append(run, new(request, text, 0, commentary, true)));
+      Assert.True(store.LlmResponses.CompleteRequest(run, new(request, ExecutionOutcome.Completed, ToolCalls: [call])));
+      Assert.True(store.Tools.TryStart(run, request, callId));
+      Assert.True(store.Tools.Complete(run, request, new(callId, ExecutionOutcome.Completed, new ToolOutput("result", []))));
+      return text;
+    }
+  }
+
   internal void Settle(UrdStore store, long? workingMs = null) {
     WorkingTimeCheckpoint? checkpoint = workingMs is { } duration
         ? new(duration, [new(SessionWorkingTimeCategory.Model, "generation", null, duration)]) : null;

@@ -145,7 +145,9 @@ and builds the UI, builds the Release backend, and runs the backend, Chromium,
 UI/server integration, VS Code and release fixture suites. The backend and UI
 builds overlap. The real-server suites use this run's UI bundle without replacing
 `source/ui/dist`. The runner reports each stage's time, total wall time, and a
-directory with all logs.
+directory with all logs. Only the local test build omits the Git revision from
+assembly versions and disables Source Link, so committing already-built source
+does not force a full rebuild. Release builds retain both.
 Windows-only fixtures skip on Linux. Actual release packaging and native desktop acceptance
 are still separate.
 

@@ -18,6 +18,8 @@ unset DOTNET_HOST_PATH
 output=bin/LocalTests/
 test_output="$root/source/tests/Urd.Backend.Tests/${output}Release/net10.0"
 export URD_TEST_SERVER_ASSEMBLY="$test_output/Urd.Backend.Tests.dll"
+# Reuse compiled JavaScript across Node workers, never test results or browser state.
+export NODE_COMPILE_CACHE="$root/source/tests/Urd.Backend.Tests/${output}node-cache"
 mkdir -p -- "$test_output"
 exec 9>"$test_output/.runner.lock"
 if ! flock -n 9; then
@@ -75,7 +77,9 @@ status=0
 wait "$ui_build" || status=1
 wait "$backend_build" || status=1
 if (( status == 0 )) && run stage-ui stage_ui; then
-  start backend-tests dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo
+  # Many independent collections wait on real I/O. Allow a second collection per
+  # core without removing xUnit's bound on concurrent tests.
+  start backend-tests dotnet test "$URD_TEST_SERVER_ASSEMBLY" --nologo -- xUnit.MaxParallelThreads=2x
   start ui-chromium npm --prefix source/ui run test:browser
   start ui-integration npm --prefix source/ui run test:integration
 else

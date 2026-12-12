@@ -37,10 +37,10 @@ kind should not have to reproduce the loop or remember to enforce its safeguards
 `SessionBase.CreateNextRequest()` returns an `LlmRequest` directly to the loop. The loop never
 receives a claim or calls `Prepare()` separately.
 
-Treat user messages, agent questions and background tool completions as session inputs. To avoid
-unnecessary model turns, include all inputs eligible for the same request together, preserving
-each kind's ordering, delivery and wake rules. Do not wait for more inputs or change a request
-already in flight.
+`SessionInputs.CollectPending(requestId)` coordinates user messages, agent questions and
+background tool completions. Each source retains its own ordering, delivery and wake rules.
+To avoid unnecessary model turns, include all inputs eligible for the same request together.
+Do not wait for more inputs or change a request already in flight.
 
 For durable conversations, assign inputs and capture history in one transaction, then prepare
 the request after releasing both the database and session locks. Keep that split inside

@@ -30,6 +30,8 @@ internal sealed partial class BrowserTool {
         lines.AddRange(failed.Select(text => $"Failed request: {text}"));
         if (withSnapshot) {
           lines.Add(active.Page.Url);
+          if (full && @ref is null)
+            lines.Add($"urd:browser/{active.Id:D}");
           try {
             string text = await snapshots.DescribeAsync(active.Page, interaction, Body(lines), full, @ref,
                 cancellation).ConfigureAwait(false);

@@ -77,6 +77,14 @@ In [LlmContextReader.ReadRows](../../source/backend/harness/storage/execution/Ll
 
 On synthetic histories using Urd’s .NET SQLite runtime (3.53.3), median CPU time for the query and row iteration fell from 1.16 to 0.84 ms at 16 requests and from 3.53 to 2.67 ms at 256 requests. Ordered rows matched. These are not end-to-end timings. Before shipping, recheck ordered results with provider responses, tool completions, continuation omissions and compaction boundaries. Measure the full claim separately to check the effect on time holding the writer lock.
 
+### Tool result pruning — proposed for review
+
+[Harness issue 7](harness-audit.md#7-large-inline-tool-outputs-up-to-50-kib-bypass-pruning-and-stay-in-model-history) found that Bash produced 124 of 147 large results. [ToolInvoker](../../source/backend/harness/execution/ToolInvoker.cs) limits output before pruning; [ToolResultPruner](../../source/backend/harness/tools/pruning/ToolResultPruner.cs) skips spills and errors. A failed search can therefore leave 50 KiB of repeated diagnostics in every subsequent request until compaction.
+
+Follow [tool dispatch](../architecture/execution.md#tool-dispatch), not [starting resource selection](../architecture/context.md#pruning). **Agreed interface:** after family-specific formatting, call `pruner.Prune(tool, result)` once with the fresh invocation's `tool` exposing `Arguments` and `Runtime`, without per-tool pruning settings or a second persisted result. Replay the saved result unchanged. Keep the outcome, exit status, timeout and any uncertainty about effects visible. Do not invent a live invocation for a recovered result or a call rejected before it ran.
+
+**Review exercise:** compare grouping repeated paths and counting identical lines with showing a few examples of distinct permission failures. The latter omits evidence. When is that acceptable, and how can the agent recover the missing paths if a temporary file disappears? Compare both with today's output on a search, a failed build and an unfamiliar command. Check direct, background and auxiliary delivery, recovery and [Raw inspection](../features/transcript.md). Measure follow-up calls, total input and task accuracy, not just preview size.
+
 ### First design questions, not confirmed bugs
 
 **1. What does the provider need to know about its caller?** There are two distinct concepts hiding behind session IDs:

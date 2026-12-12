@@ -31,13 +31,10 @@ public sealed class InstructionResourceIntegrationTests(ITestOutputHelper output
     int? selectorThreshold = null;
     var selectors = new List<ScriptedRequest>();
     ScriptedRequest? main = null;
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(new ScriptedChatClient(Route), [], store => providers = new(store,
+    await using var fixture = new ExecutionFixture(new ScriptedChatClient(Route), [], store => new(store,
         () => throw new InvalidOperationException("No callback expected."),
         new ScriptedOpenAIHandler(ModelCatalog(AuxiliaryModel), "application/json")));
-    ProviderConnection connection = await providers.AddCustomAsync(new("instruction-test-auxiliary", LlmApi.OpenAIResponses,
-        new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
-    await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+    ProviderConnection connection = await fixture.AddResponsesProviderAsync("instruction-test-auxiliary");
     new PreferenceManager(fixture.Store).SetBucketModels(ModelBucket.Small, [new(connection.Id, AuxiliaryModel)]);
     string project = Path.Combine(fixture.Session.WorkingDirectory!, "project");
     var expected = new Dictionary<string, string>(StringComparer.Ordinal);

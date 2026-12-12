@@ -42,6 +42,15 @@ internal sealed class ExecutionFixture : IAsyncDisposable {
   internal UrdStore Store => store;
   internal bool ExpectFencedExecution { get; init; }
 
+  internal async Task<ProviderConnection> AddResponsesProviderAsync(string name, bool refreshCatalog = true) {
+    Assert.NotNull(providers);
+    ProviderConnection connection = await providers.AddCustomAsync(new(name, LlmApi.OpenAIResponses,
+        new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
+    if (refreshCatalog)
+      await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+    return connection;
+  }
+
   internal async Task<Guid> StartExecutionAsync(string text) {
     long revision = (await Session.ReadSnapshotAsync()).HistoryRevision;
     UserMessageReceipt receipt = await Session.SubmitUserMessageAsync(new UserMessageSubmission(Guid.NewGuid(), revision, text, TestLlmSelection.Default));

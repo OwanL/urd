@@ -37,10 +37,8 @@ public sealed class StartingPrepassTests {
       if (request.Purpose == "title") title.TrySetResult(request.Options);
       return TextUpdates([PublishedTitle], token);
     });
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(client, [], store => providers = CreateProviders(store));
-    ProviderConnection connection = await providers.AddCustomAsync(new("prepass-auxiliary", LlmApi.OpenAIResponses,
-        new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
+    ProviderConnection connection = await fixture.AddResponsesProviderAsync("prepass-auxiliary", refreshCatalog: false);
     Assert.True(fixture.Store.Providers.SaveCatalog(connection.Id, 0, new(connection.Id, DateTimeOffset.UtcNow, [
       new(AuxiliaryModel, AuxiliaryModel, ReasoningEfforts: ["max"])
     ])));
@@ -68,9 +66,8 @@ public sealed class StartingPrepassTests {
     ScriptedRequest? main = null;
     var client = new ScriptedChatClient(Route);
     AgentTool[] tools = [Tool("read"), Tool("bash"), Tool("lookup"), Tool("grep"), Tool("vault")];
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(client, tools, store => providers = CreateProviders(store));
-    await ConfigureAuxiliaryModelAsync(fixture, providers);
+    await using var fixture = new ExecutionFixture(client, tools, CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
     new PreferenceManager(fixture.Store).SetProtectedItems(ProtectedResourceCategory.Tools, ["read", "bash", "vault"]);
     using IDisposable subscription = await fixture.Session.SubscribeAsync(_ => {
       if (fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Title is not null)
@@ -105,48 +102,43 @@ public sealed class StartingPrepassTests {
         main.Options!.Tools!.Select(tool => tool.Name).ToArray());
 
     mainRelease.TrySetResult();
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, execution, ExecutionOutcome.Completed);
 
     // The failed skills category retains only protected resources; the successful category pruned,
     // and both outcomes were persisted for the execution's boundary.
-    Assert.Equal(PublishedTitle, fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Title);
+    SessionSnapshot snapshot = fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id);
+    Assert.Equal(PublishedTitle, snapshot.Title);
     Assert.Equal(new[] {
       new StartingResourcePruningStatus("tools", "completed", 5, 4, null),
       new StartingResourcePruningStatus("skills", "fallback", 1, 0,
           $"{FailingPruningMessage}. Retained only protected resources."),
       new StartingResourcePruningStatus("instructions", "completed", 0, 0, null)
-    }, fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Pruning);
-    string[] toolCandidates = ReadCandidateIds("tools");
-    Assert.Equal(["lookup", "grep"], toolCandidates);
-    Assert.DoesNotContain("read", toolCandidates);
-    Assert.DoesNotContain("bash", toolCandidates);
-    Assert.DoesNotContain("vault", toolCandidates);
-    Assert.Equal(["lookup"], ReadResultIds("tools"));
-    Assert.Equal("completed", ReadDetailState("tools"));
-    string skillIdentity = Assert.Single(ReadCandidateIds("skills"));
-    Assert.Equal(Path.Combine(Path.GetDirectoryName(fixture.Database.Path)!, "fixture-skill", "SKILL.md"), skillIdentity);
-    Assert.Equal([], ReadResultIds("skills"));
-    Assert.Equal("fallback", ReadDetailState("skills"));
-    Assert.Equal([], ReadCandidateIds("instructions"));
-    Assert.Equal([], ReadResultIds("instructions"));
-    Assert.Equal("completed", ReadDetailState("instructions"));
-    Assert.Equal("completed", ReadDetailState("title"));
-    Assert.All(["tools", "skills", "instructions", "title"], category => Assert.Equal(0L, fixture.Database.Scalar(
-        $"SELECT used_session_model FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = '{category}';"))); // raw-sql: the configured auxiliary path never records the session-model stand-in
+    }, snapshot.Pruning);
+    var details = fixture.Database.ReadRows($"""
+        SELECT category, state, candidates_json, results_json, used_session_model
+        FROM session_prepass_details WHERE run_id = '{execution:D}';
+        """, row => (Category: row.String("category"), State: row.String("state"),
+            Candidates: row.NullableString("candidates_json"), Results: row.NullableString("results_json"),
+            UsedSessionModel: row.Long("used_session_model"))).ToDictionary(detail => detail.Category);
+    Assert.All(details.Values, detail => Assert.Equal(0L, detail.UsedSessionModel));
+    Assert.Equal("completed", details["title"].State);
+    CheckPruning("tools", "completed", ["lookup", "grep"], ["lookup"]);
+    string skill = Path.Combine(Path.GetDirectoryName(fixture.Database.Path)!, "fixture-skill", "SKILL.md");
+    CheckPruning("skills", "fallback", [skill], []);
+    CheckPruning("instructions", "completed", [], []);
     StartingContext context = Assert.IsType<StartingContext>(fixture.Store.StartingContexts.Read(fixture.Session.Id));
     Assert.Equal(new[] { "read", "bash", "lookup", "vault" }, context.Tools.Select(tool => tool.Name));
     Assert.DoesNotContain("fixture-skill", string.Join('\n', context.Instructions.Select(message => message.Text)), StringComparison.Ordinal);
 
-    string[] ReadCandidateIds(string category) => ReadJsonArray(category, "candidates_json");
-    string[] ReadResultIds(string category) => ReadJsonArray(category, "results_json");
-    string ReadDetailState(string category) => fixture.Database.ReadRows(
-        $"SELECT state FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = '{category}';",
-        row => row.GetString(0)).Single();
-    string[] ReadJsonArray(string category, string column) {
-      string json = fixture.Database.ReadRows(
-          $"SELECT {column} FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = '{category}';",
-          row => row.GetString(0)).Single();
+    void CheckPruning(string category, string state, string[] candidates, string[] results) {
+      var detail = details[category];
+      Assert.Equal(state, detail.State);
+      Assert.Equal(candidates, ReadIds(detail.Candidates));
+      Assert.Equal(results, ReadIds(detail.Results));
+    }
+
+    static string[] ReadIds(string? json) {
+      Assert.NotNull(json);
       using JsonDocument document = JsonDocument.Parse(json);
       return document.RootElement.EnumerateArray().Select(value => value.ValueKind == JsonValueKind.String
           ? value.GetString()! : value.GetProperty("Id").GetString()!).ToArray();
@@ -197,20 +189,14 @@ public sealed class StartingPrepassTests {
         _ => throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.")
       };
     });
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(client, [Tool("read"), Tool("lookup")],
-        store => providers = CreateProviders(store));
+    await using var fixture = new ExecutionFixture(client, [Tool("read"), Tool("lookup")], CreateProviders);
     await ConfigureSkillAsync(fixture);
-    ProviderConnection connection = await providers.AddCustomAsync(new("prepass-catalog", LlmApi.OpenAIResponses,
-        new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
-    await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+    ProviderConnection connection = await fixture.AddResponsesProviderAsync("prepass-catalog");
     if (staleConfiguredModel)
       new PreferenceManager(fixture.Store).SetBucketModels(ModelBucket.Small, [new(connection.Id, "stale-model")]);
     new PreferenceManager(fixture.Store).SetProtectedItems(ProtectedResourceCategory.Tools, ["read"]);
 
-    Guid execution = await fixture.StartExecutionAsync(launch);
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+    Guid execution = await SubmitAndSettleAsync(fixture, launch);
 
     Assert.Equal(1, client.Calls);
     ScriptedRequest main = Assert.Single(requests);
@@ -225,9 +211,7 @@ public sealed class StartingPrepassTests {
       Assert.Equal("fallback", status.State);
       Assert.Contains(unavailabilityReason, status.Error!, StringComparison.Ordinal);
     }
-    Assert.Equal(unavailabilityReason, fixture.Database.ReadRows(
-        $"SELECT error FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = 'title';",
-        row => row.GetString(0)).Single());
+    Assert.Equal(unavailabilityReason, TitleDetails(fixture, execution).Error);
     Assert.All(fixture.Database.ReadRows(
         $"SELECT used_session_model FROM session_prepass_details WHERE run_id = '{execution:D}';",
         row => row.GetInt64(0)), usedSessionModel => Assert.Equal(0L, usedSessionModel));
@@ -257,21 +241,14 @@ public sealed class StartingPrepassTests {
       "title" => throw new InvalidOperationException(titleFailure),
       _ => throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.")
     });
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(client, Array.Empty<AgentTool>(), store => providers = CreateProviders(store));
-    await ConfigureAuxiliaryModelAsync(fixture, providers);
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
 
     Guid execution = await SubmitAndSettleAsync(fixture, "orbit compass title");
-
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
     Assert.Equal("orbit compass title", fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Title);
-    Assert.Equal("fallback", fixture.Database.ReadRows(
-        $"SELECT state FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = 'title';",
-        row => row.GetString(0)).Single());
-    Assert.NotNull(fixture.Database.ReadRows(
-        $"SELECT error FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = 'title';",
-        row => row.GetString(0)).Single());
+    PrepassDetails title = TitleDetails(fixture, execution);
+    Assert.Equal("fallback", title.State);
+    Assert.NotNull(title.Error);
     Assert.Equal(1L, fixture.Database.Scalar("SELECT COUNT(*) FROM session_prepass_title;")); // raw-sql: the one-shot title claim survives failure
     Assert.Equal(1L, fixture.Database.Scalar("SELECT COUNT(*) FROM auxiliary_conversations WHERE purpose = 'title';")); // raw-sql: failed title work is not retried
   }
@@ -290,9 +267,8 @@ public sealed class StartingPrepassTests {
     const string later = "later message notes";
     string? titlePrompt = null;
     var client = new ScriptedChatClient(Route);
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(client, Array.Empty<AgentTool>(), store => providers = CreateProviders(store));
-    await ConfigureAuxiliaryModelAsync(fixture, providers);
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
     using IDisposable subscription = await fixture.Session.SubscribeAsync(_ => {
       if (fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Title is not null)
         titlePublished.TrySetResult();
@@ -332,8 +308,7 @@ public sealed class StartingPrepassTests {
       await titlePublished.Task.WaitAsync(TestTimeout);
       Assert.Equal(PublishedTitle, fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id).Title);
 
-      Assert.Equal(ExecutionOutcome.Completed,
-          (await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+      await AssertExecutionOutcomeAsync(fixture.Session, execution, ExecutionOutcome.Completed);
       _ = await SubmitAndSettleAsync(fixture, later);
 
       // Exactly one title conversation, generated from the first message only, and pruning
@@ -383,9 +358,8 @@ public sealed class StartingPrepassTests {
     var selectorRetired = Signal();
     int mainContacts = 0;
     var client = new ScriptedChatClient(Route);
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(client, Array.Empty<AgentTool>(), store => providers = CreateProviders(store));
-    await ConfigureAuxiliaryModelAsync(fixture, providers);
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
 
     try {
       Guid execution = await fixture.StartExecutionAsync("orbit compass stop during pruning");
@@ -447,9 +421,8 @@ public sealed class StartingPrepassTests {
       "title" => TextUpdates(["invalid\nmultiline title"], token),
       _ => throw new InvalidOperationException($"Unexpected purpose '{request.Purpose}'.")
     });
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(client, Array.Empty<AgentTool>(), store => providers = CreateProviders(store));
-    await ConfigureAuxiliaryModelAsync(fixture, providers);
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
 
     Guid execution = await SubmitAndSettleAsync(fixture, expectedTitle + " indicator");
 
@@ -457,9 +430,7 @@ public sealed class StartingPrepassTests {
     Assert.Equal(expectedTitle, snapshot.Title);
     Assert.Null(snapshot.UnsettledExecutionId);
     Assert.False(snapshot.AdmissionFenced);
-    Assert.Equal("fallback", fixture.Database.ReadRows(
-        $"SELECT state FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = 'title';",
-        row => row.GetString(0)).Single());
+    Assert.Equal("fallback", TitleDetails(fixture, execution).State);
     Assert.Equal([0L, 1L], fixture.Database.ReadRows("""
         SELECT r.request_index FROM auxiliary_requests r JOIN auxiliary_conversations c ON c.conversation_id = r.conversation_id
         WHERE c.purpose = 'title' ORDER BY r.request_index;
@@ -472,9 +443,8 @@ public sealed class StartingPrepassTests {
     var titleRelease = Signal();
     var mainCompleted = Signal();
     var client = new ScriptedChatClient(Route);
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(client, Array.Empty<AgentTool>(), store => providers = CreateProviders(store));
-    await ConfigureAuxiliaryModelAsync(fixture, providers);
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
     using IDisposable subscription = await fixture.Session.SubscribeAsync(_ => {
       if (StoredExecutions.ReadRequests(fixture.Database).FirstOrDefault()?.Outcome == ExecutionOutcome.Completed)
         mainCompleted.TrySetResult();
@@ -495,12 +465,9 @@ public sealed class StartingPrepassTests {
       await WaitForPauseAsync(fixture.Session, execution, settlement);
       SessionSnapshot snapshot = fixture.Store.Snapshots.ReadPersisted(fixture.Session.Id);
       Assert.Equal("orbit compass stop", snapshot.Title);
-      Assert.Equal("fallback", fixture.Database.ReadRows(
-          $"SELECT state FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = 'title';",
-          row => row.GetString(0)).Single());
-      Assert.Equal("Title generation was cancelled.", fixture.Database.ReadRows(
-          $"SELECT error FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = 'title';",
-          row => row.GetString(0)).Single());
+      PrepassDetails title = TitleDetails(fixture, execution);
+      Assert.Equal("fallback", title.State);
+      Assert.Equal("Title generation was cancelled.", title.Error);
       Assert.Equal([(long)ExecutionOutcome.Failed], fixture.Database.ReadRows("""
           SELECT r.outcome FROM auxiliary_requests r JOIN auxiliary_conversations c ON c.conversation_id = r.conversation_id
           WHERE c.purpose = 'title' ORDER BY r.request_index;
@@ -539,17 +506,15 @@ public sealed class StartingPrepassTests {
     var pruningTasks = new ConcurrentQueue<string>();
     ScriptedRequest? main = null;
     var client = new ScriptedChatClient(Route, RouteResponse);
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(client, Array.Empty<AgentTool>(), store => providers = CreateProviders(store));
-    await ConfigureAuxiliaryModelAsync(fixture, providers);
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
 
     await SubmitAndSettleAsync(fixture, "ancient-turn: " + new string('x', 40_000));
     _ = await SubmitAndSettleAsync(fixture, latestTurn);
     long revision = (await fixture.Session.ReadSnapshotAsync()).HistoryRevision;
     CompactionReceipt manual = Assert.IsType<CompactionReceipt>(await fixture.Session.CompactAsync(
         new ManualCompactionRequest(Guid.NewGuid(), revision, TestLlmSelection.Default with { ContextWindow = 8_192 })));
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(manual.ExecutionId).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, manual.ExecutionId, ExecutionOutcome.Completed);
 
     // Compaction alone performs no pruning: no new conversations and no boundary statuses.
     Assert.Single(pruningTasks);
@@ -597,9 +562,8 @@ public sealed class StartingPrepassTests {
     var pruningRelease = Signal();
     var pruningTasks = new ConcurrentQueue<string>();
     var client = new ScriptedChatClient(Route, RouteResponse);
-    ProviderManager providers = null!;
-    await using var fixture = new ExecutionFixture(client, Array.Empty<AgentTool>(), store => providers = CreateProviders(store));
-    await ConfigureAuxiliaryModelAsync(fixture, providers);
+    await using var fixture = new ExecutionFixture(client, [], CreateProviders);
+    await ConfigureAuxiliaryModelAsync(fixture);
 
     await SubmitAndSettleAsync(fixture, oldestMark + " " + new string('x', 40_000));
     long revision = (await fixture.Session.ReadSnapshotAsync()).HistoryRevision;
@@ -633,8 +597,7 @@ public sealed class StartingPrepassTests {
     } finally {
       pruningRelease.TrySetResult();
     }
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+    await AssertExecutionOutcomeAsync(fixture.Session, execution, ExecutionOutcome.Completed);
     Assert.Empty((await fixture.Session.ReadSnapshotAsync()).PendingInputs);
 
     // The automatic compaction boundary prunes from the summary alone: neither the new
@@ -674,14 +637,15 @@ public sealed class StartingPrepassTests {
     }
   }
 
-  private static async Task<Guid> SubmitAndSettleAsync(ExecutionFixture fixture, string text, LlmSelection? selection = null) {
-    long revision = (await fixture.Session.ReadSnapshotAsync()).HistoryRevision;
-    UserMessageReceipt receipt = await fixture.Session.SubmitUserMessageAsync(
-        new UserMessageSubmission(Guid.NewGuid(), revision, text, selection ?? TestLlmSelection.Default));
-    Assert.Equal(MessageAcceptance.Accepted, receipt.Acceptance);
-    Guid execution = Assert.IsType<Guid>(receipt.ExecutionId);
-    Assert.Equal(ExecutionOutcome.Completed,
-        (await fixture.Session.WaitForExecutionFinishAsync(execution).WaitAsync(TestTimeout)).Outcome);
+  private static PrepassDetails TitleDetails(ExecutionFixture fixture, Guid execution) {
+    var title = Assert.IsType<PrepassDetails>(fixture.Store.PrepassDetails.Read(fixture.Session.Id, 0, Guid.Empty, "title", 0, 0));
+    Assert.Equal(execution, title.ExecutionId);
+    return title;
+  }
+
+  private static async Task<Guid> SubmitAndSettleAsync(ExecutionFixture fixture, string text) {
+    Guid execution = await fixture.StartExecutionAsync(text);
+    await AssertExecutionOutcomeAsync(fixture.Session, execution, ExecutionOutcome.Completed);
     return execution;
   }
 
@@ -716,11 +680,9 @@ public sealed class StartingPrepassTests {
     Assert.Empty(resources.Instructions);
   }
 
-  private static async Task ConfigureAuxiliaryModelAsync(ExecutionFixture fixture, ProviderManager providers) {
+  private static async Task ConfigureAuxiliaryModelAsync(ExecutionFixture fixture) {
     await ConfigureSkillAsync(fixture);
-    ProviderConnection connection = await providers.AddCustomAsync(new("prepass-auxiliary", LlmApi.OpenAIResponses,
-        new Uri("https://fixture.invalid/v1"), AuthenticationMethod.None)).WaitAsync(TestTimeout);
-    await providers.RefreshModelCatalogAsync(connection.Id).WaitAsync(TestTimeout);
+    ProviderConnection connection = await fixture.AddResponsesProviderAsync("prepass-auxiliary");
     new PreferenceManager(fixture.Store).SetBucketModels(ModelBucket.Small, [new(connection.Id, AuxiliaryModel)]);
   }
 

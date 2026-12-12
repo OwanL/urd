@@ -14,10 +14,7 @@ public sealed class PrepassStorageTests {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-    Guid execution = Guid.NewGuid();
-    var identity = new ExecutionIdentity(session, execution, 0);
-    store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "request", TestLlmSelection.Default),
-        true, execution, null);
+    ExecutionIdentity identity = TranscriptWorkFixture.Begin(store, session);
 
     Assert.True(store.Prepass.TryClaimTitle(identity));
     Assert.False(store.Prepass.TryClaimTitle(identity));
@@ -28,13 +25,13 @@ public sealed class PrepassStorageTests {
     Assert.True(store.Prepass.WritePruningProgress(identity, Guid.Empty,
         new StartingResourcePruningStatus("skills", "running", 2, 1), null, null));
 
-    store.Executions.RequestStop(session, execution, ownsExecution: true);
+    store.Executions.RequestStop(session, identity.ExecutionId, ownsExecution: true);
     Assert.False(store.Prepass.WritePruningProgress(identity, Guid.Empty,
         new StartingResourcePruningStatus("tools", "running", 4, 3), null, null));
     Assert.True(store.Prepass.WritePruningProgress(identity, Guid.Empty,
         new StartingResourcePruningStatus("tools", "completed", 4, 3), null, null));
     Assert.Equal(ExecutionOutcome.Cancelled,
-        store.Executions.TryFinish(session, execution, ExecutionOutcome.Completed)!.Outcome);
+        store.Executions.TryFinish(session, identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
 
     SessionSnapshot snapshot = store.Snapshots.ReadPersisted(session);
     Assert.Equal("First request", snapshot.Title);
@@ -52,7 +49,7 @@ public sealed class PrepassStorageTests {
     Assert.True(store.Prepass.WritePruningProgress(retryIdentity, Guid.Empty,
         new StartingResourcePruningStatus("skills", "running", 2, 2), null, null));
     Assert.Equal(ExecutionOutcome.Cancelled,
-        store.Executions.TryFinish(session, execution, ExecutionOutcome.Completed)!.Outcome);
+        store.Executions.TryFinish(session, identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
     Assert.Contains(store.Snapshots.ReadPersisted(session).Pruning!,
         status => status.Category == "skills" && status.State == "running");
   }
@@ -61,13 +58,10 @@ public sealed class PrepassStorageTests {
   public void PreviewTailsHandleSplitUnicodeAndTitleFailureSurvivesReopen() {
     using var database = new TemporaryDatabase();
     Guid session;
-    Guid execution = Guid.NewGuid();
     string longError = new('x', 1100);
     using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-      var identity = new ExecutionIdentity(session, execution, 0);
-      store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "request", TestLlmSelection.Default),
-          true, execution, null);
+      ExecutionIdentity identity = TranscriptWorkFixture.Begin(store, session);
       Assert.True(store.Prepass.TryClaimTitle(identity));
       Assert.True(store.Prepass.RecordModel(identity, "title", TestLlmSelection.UsedSessionResolution));
       Assert.Equal(1L, database.Scalar("SELECT used_session_model FROM session_prepass_details WHERE category = 'title';")); // raw-sql: the session-model stand-in is recorded with the model
@@ -87,34 +81,31 @@ public sealed class PrepassStorageTests {
 
     using UrdStore reopened = UrdStore.Open(database.Path);
     Assert.Null(reopened.Snapshots.ReadPersisted(session).Title);
-    string output = database.ReadRows("SELECT output_text FROM session_prepass_details WHERE category = 'title';",
-        row => row.GetString(0)).Single();
-    string reasoning = database.ReadRows("SELECT reasoning_text FROM session_prepass_details WHERE category = 'title';",
-        row => row.GetString(0)).Single();
-    Assert.Equal(8192, output.EnumerateRunes().Count());
-    Assert.StartsWith("a", output, StringComparison.Ordinal);
-    Assert.EndsWith("b", output, StringComparison.Ordinal);
-    Assert.Equal(8192, reasoning.EnumerateRunes().Count());
-    Assert.Equal(1L, database.Scalar("SELECT output_truncated FROM session_prepass_details WHERE category = 'title';")); // raw-sql: stored bounds and terminal state are the subject under test
-    Assert.Equal(1L, database.Scalar("SELECT reasoning_truncated FROM session_prepass_details WHERE category = 'title';")); // raw-sql: stored bounds and terminal state are the subject under test
-    Assert.Equal("failed", database.Scalar("SELECT state FROM session_prepass_details WHERE category = 'title';")); // raw-sql: stored bounds and terminal state are the subject under test
-    Assert.Equal(1L, database.Scalar("SELECT finished_at IS NOT NULL FROM session_prepass_details WHERE category = 'title';")); // raw-sql: stored bounds and terminal state are the subject under test
-    Assert.Equal(1024L, database.Scalar("SELECT length(error) FROM session_prepass_details WHERE category = 'title';")); // raw-sql: stored bounds and terminal state are the subject under test
-    Assert.Contains(TestLlmSelection.Default.ModelId,
-        database.ReadRows("SELECT llm_selection_json FROM session_prepass_details WHERE category = 'title';",
-            row => row.GetString(0)).Single(), StringComparison.Ordinal);
+    // Check the stored bounds directly, before the detail reader trims its own display page.
+    var title = Assert.Single(database.ReadRows("""
+        SELECT output_text, reasoning_text, output_truncated, reasoning_truncated, state,
+            finished_at IS NOT NULL, length(error), llm_selection_json
+        FROM session_prepass_details WHERE category = 'title';
+        """, row => (Output: row.GetString(0), Reasoning: row.GetString(1), OutputTruncated: row.GetInt64(2),
+            ReasoningTruncated: row.GetInt64(3), State: row.GetString(4), Finished: row.GetBoolean(5),
+            ErrorLength: row.GetInt64(6), Selection: row.GetString(7))));
+    Assert.Equal(new string('a', 8191) + "b", title.Output);
+    Assert.Equal(new string('r', 8192), title.Reasoning);
+    Assert.Equal(1L, title.OutputTruncated);
+    Assert.Equal(1L, title.ReasoningTruncated);
+    Assert.Equal("failed", title.State);
+    Assert.True(title.Finished);
+    Assert.Equal(1024L, title.ErrorLength);
+    Assert.Contains(TestLlmSelection.Default.ModelId, title.Selection, StringComparison.Ordinal);
   }
 
   [Fact]
   public void UsedSessionModelSurvivesSameRunUpdatesAndResetsPerRun() {
     using var database = new TemporaryDatabase();
     Guid session;
-    Guid execution = Guid.NewGuid();
     using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
-      var identity = new ExecutionIdentity(session, execution, 0);
-      store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "request", TestLlmSelection.Default),
-          true, execution, null);
+      ExecutionIdentity identity = TranscriptWorkFixture.Begin(store, session);
       Assert.True(store.Prepass.WritePruningProgress(identity, Guid.Empty,
           new StartingResourcePruningStatus("tools", "running", 2, 2), null, null));
       Assert.True(store.Prepass.RecordModel(identity, "pruning.tools", TestLlmSelection.UsedSessionResolution));
@@ -125,9 +116,9 @@ public sealed class PrepassStorageTests {
       Assert.Equal(1L, database.Scalar("SELECT used_session_model FROM session_prepass_details WHERE category = 'tools';")); // raw-sql: the last recorded model fact survives same-run updates
 
       // A new run's detail starts without the previous run's recorded model fact.
-      store.Executions.RequestStop(session, execution, ownsExecution: true);
+      store.Executions.RequestStop(session, identity.ExecutionId, ownsExecution: true);
       Assert.Equal(ExecutionOutcome.Cancelled,
-          store.Executions.TryFinish(session, execution, ExecutionOutcome.Completed)!.Outcome);
+          store.Executions.TryFinish(session, identity.ExecutionId, ExecutionOutcome.Completed)!.Outcome);
       Guid retry = Guid.NewGuid();
       var retryIdentity = new ExecutionIdentity(session, retry, 0);
       store.UserMessages.Submit(session, 0, new(Guid.NewGuid(), 0, "retry", TestLlmSelection.Default), true, retry, null);
@@ -164,36 +155,33 @@ public sealed class PrepassStorageTests {
   [Fact]
   public async Task ConcurrentStoresPublishingTheSameTitleDoNotCollide() {
     using var database = new TemporaryDatabase();
-    var first = ClaimedTitle(database.Path);
-    var second = ClaimedTitle(database.Path);
-    using UrdStore storeA = TestStore.Open(database);
+    ExecutionIdentity first, second;
+    using (UrdStore setup = TestStore.Open(database)) {
+      first = ClaimTitle(setup);
+      second = ClaimTitle(setup);
+    }
+    using UrdStore storeA = UrdStore.Open(database.Path);
     using UrdStore storeB = UrdStore.Open(database.Path);
 
     string?[] published = await Task.WhenAll(
-        Task.Run(() => storeA.Prepass.PublishTitle(first.Identity, "Shared launch")),
-        Task.Run(() => storeB.Prepass.PublishTitle(second.Identity, "Shared launch"))).WaitAsync(TestTimeout);
-    Assert.Equal(storeA.Snapshots.ReadPersisted(first.Session).Title, published[0]);
-    Assert.Equal(storeB.Snapshots.ReadPersisted(second.Session).Title, published[1]);
+        Task.Run(() => storeA.Prepass.PublishTitle(first, "Shared launch")),
+        Task.Run(() => storeB.Prepass.PublishTitle(second, "Shared launch"))).WaitAsync(TestTimeout);
+    Assert.Equal(storeA.Snapshots.ReadPersisted(first.SessionId).Title, published[0]);
+    Assert.Equal(storeB.Snapshots.ReadPersisted(second.SessionId).Title, published[1]);
     string[] titles = published.Select(title => Assert.IsType<string>(title)).ToArray();
     Assert.Equal(["Shared launch", "Shared launch (2)"], [.. titles.OrderBy(title => title, StringComparer.Ordinal)]);
   }
 
   private static string Published(UrdStore store, string title) {
-    var execution = new ExecutionIdentity(store.Sessions.CreatePrimary(Guid.NewGuid()).Id, Guid.NewGuid(), 0);
-    store.UserMessages.Submit(execution.SessionId, 0,
-        new(Guid.NewGuid(), 0, "requested", TestLlmSelection.Default), true, execution.ExecutionId, null);
-    Assert.True(store.Prepass.TryClaimTitle(execution));
+    ExecutionIdentity execution = ClaimTitle(store);
     string published = Assert.IsType<string>(store.Prepass.PublishTitle(execution, title));
     Assert.Equal(published, store.Snapshots.ReadPersisted(execution.SessionId).Title);
     return published;
   }
 
-  private static (Guid Session, ExecutionIdentity Identity) ClaimedTitle(string databasePath) {
-    using UrdStore store = UrdStore.Open(databasePath);
-    var identity = new ExecutionIdentity(store.Sessions.CreatePrimary(Guid.NewGuid()).Id, Guid.NewGuid(), 0);
-    store.UserMessages.Submit(identity.SessionId, 0,
-        new(Guid.NewGuid(), 0, "requested", TestLlmSelection.Default), true, identity.ExecutionId, null);
+  private static ExecutionIdentity ClaimTitle(UrdStore store) {
+    ExecutionIdentity identity = TranscriptWorkFixture.Begin(store, store.Sessions.CreatePrimary(Guid.NewGuid()).Id);
     Assert.True(store.Prepass.TryClaimTitle(identity));
-    return (identity.SessionId, identity);
+    return identity;
   }
 }

@@ -2,6 +2,7 @@
   <PropertyGroup>
     <AssemblyName>Urd.Server</AssemblyName>
     <RootNamespace>Urd.Server</RootNamespace>
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../backend/Urd.Core.csproj" />

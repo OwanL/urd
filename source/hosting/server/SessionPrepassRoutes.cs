@@ -8,7 +8,7 @@ internal static class SessionPrepassRoutes {
   private static readonly HashSet<string> Categories = ["tools", "skills", "instructions", "title"];
 
   internal static void MapSessionPrepassRoutes(this RouteGroupBuilder routes, SessionManager sessions) {
-    routes.MapGet("/{sessionId}/prepass/{boundaryId}/{category}", (HttpContext http, Guid sessionId,
+    routes.MapGetWithQuery("/{sessionId}/prepass/{boundaryId}/{category}", (HttpContext http, Guid sessionId,
         Guid boundaryId, string category, [AsParameters] PrepassDetailsQuery query) =>
         ReadAsync(http, sessions, sessionId, boundaryId, category, query));
   }

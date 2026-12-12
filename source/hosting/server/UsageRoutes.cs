@@ -22,7 +22,7 @@ internal static class UsageRoutes {
       }
     });
 
-    app.MapGet("/api/usage", (HttpContext http, Guid? sessionId, DateTimeOffset? from,
+    app.MapGetWithQuery("/api/usage", (HttpContext http, Guid? sessionId, DateTimeOffset? from,
         DateTimeOffset? to, bool? detail) => {
       if (http.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true)
         return Results.BadRequest();

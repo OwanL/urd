@@ -12,11 +12,12 @@ SessionBase
 └── PruningSession<T>
 ```
 
-Prepass describes when a session runs, not a separate inheritance layer. Use named factories
-`PruningSession.ForTools`, `PruningSession.ForSkills` and `PruningSession.ForInstructions` to
-configure the same generic selection algorithm. `StartingContextBuilder` discovers resources
-and excludes protected items. It passes typed candidates to the pruning session, which selects
-what to retain. Preserve the [category-specific pruning rules](context.md#pruning).
+Prepass describes when a session runs, not a separate inheritance layer. `StartingContextBuilder`
+discovers resources, excludes protected items and creates the relevant pruning sessions with
+typed candidates. Use factory names that explicitly indicate creation. Creating a session does
+not run it. The builder runs independent selections concurrently and waits for them to finish;
+the parent retains cancellation authority. Tools, skills and instructions share one generic
+algorithm with [category-specific pruning rules](context.md#pruning).
 
 This decision concerns shared behaviour, not independent lifetimes. It does not grant title or
 pruning work separate registration, persistence or resume semantics.

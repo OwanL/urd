@@ -48,28 +48,44 @@ internal static class TestServerMain {
     }
   }
 
-  private static Task<int> RunAsync(ServerOptions options, CancellationToken stopping) =>
+  private static Task<int> RunAsync(ServerOptions options, CancellationToken stopping, int id = 0) =>
       Program.RunServerAsync(options, (origin, _) => {
         Console.Out.WriteLine(JsonSerializer.Serialize(new {
-          @event = "urd-ready",
+          @event = "urd-ready", id,
           origin = origin.GetLeftPart(UriPartial.Authority)
         }));
       }, null, stopping, warmInstructions: true, testProfileProtector: TestProfileSecrets.Protector);
 
-  // Each blank line requests a fresh profile. Any server exit ends the whole group.
+  // The parent serializes commands, not requests to the independent HTTP servers.
   private static async Task<int> RunGroupAsync(string root) {
-    var servers = new List<Task>();
+    var servers = new Dictionary<int, (CancellationTokenSource Stop, Task<int> Run)>();
+    int lastId = 0;
     while (true) {
       var request = Task.Run(Console.ReadLine);
-      Task completed = await Task.WhenAny(servers.Append(request));
+      Task completed = await Task.WhenAny(servers.Values.Select(server => (Task)server.Run).Append(request));
       if (completed != request) {
         await completed;
-        return 1;
+        throw new InvalidOperationException("A test server stopped without a stop request.");
       }
-      if (await request != "")
+      string? command = await request;
+      if (command is null)
         return 0;
-      var options = new ServerOptions(Path.Combine(root, $"profile-{servers.Count}"), 0);
-      servers.Add(RunAsync(options, CancellationToken.None));
+      if (command == "start") {
+        int id = ++lastId;
+        var options = new ServerOptions(Path.Combine(root, $"profile-{id}"), 0);
+        var stop = new CancellationTokenSource();
+        servers.Add(id, (stop, RunAsync(options, stop.Token, id)));
+        continue;
+      }
+      if (command.Split(' ') is not ["stop", var value] || !int.TryParse(value, out int target) ||
+          !servers.Remove(target, out var closing))
+        throw new InvalidOperationException("Invalid test server command.");
+      using (closing.Stop) {
+        await closing.Stop.CancelAsync();
+        if (await closing.Run != 0)
+          throw new InvalidOperationException($"Test server {target} failed to stop.");
+      }
+      await Console.Out.WriteLineAsync(JsonSerializer.Serialize(new { @event = "urd-stopped", id = target }));
     }
   }
 }

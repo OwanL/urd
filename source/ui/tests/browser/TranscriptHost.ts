@@ -14,6 +14,14 @@ import type { PromptQueueReceipt } from "../../sessions/inputs/PromptQueue.ts";
 import { startLocalModelServer, type FixtureReply } from "../support/LocalModelServer.ts";
 import { ServerProcess } from "../support/ServerProcess.ts";
 
+let servers: ReturnType<typeof ServerProcess.group> | undefined;
+
+export function shareTranscriptServerProcess() {
+  const group = ServerProcess.group();
+  servers = group;
+  after(() => group.stop());
+}
+
 // Use the production bundle, SDK, SQLite and event publisher. Only the provider is scripted.
 export async function startTranscriptHost(t: { after(cleanup: () => void | Promise<void>): void }) {
   const directory = await mkdtemp(join(tmpdir(), "urd-transcript-workdir-"));
@@ -24,7 +32,7 @@ export async function startTranscriptHost(t: { after(cleanup: () => void | Promi
   t.after(() => auxiliary.close());
   const child = await startLocalModelServer();
   t.after(() => child.close());
-  const server = await ServerProcess.start();
+  const server = await (servers ?? ServerProcess).start();
   t.after(() => server.stop());
   const connection = await model.install(server.origin);
   const auxConnection = await auxiliary.install(server.origin);

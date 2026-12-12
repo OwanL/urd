@@ -4,7 +4,7 @@ namespace Urd.Core.TranscriptProjection.Cache;
 
 // At most one decoded pack is retained per builder. No intermediate pack authorizes a read.
 internal sealed class TranscriptCachePublication(TranscriptCache cache, TranscriptCacheToken token) {
-  // Flush early enough for the final record and Brotli overhead to fit in the pack.
+  // Leave room for one more bounded record and its Brotli overhead.
   private const int PackTarget = 224 * 1024;
   private readonly List<TranscriptCacheRecord> pending = [];
   private int worstCaseCompressedBytes;
@@ -14,26 +14,18 @@ internal sealed class TranscriptCachePublication(TranscriptCache cache, Transcri
   internal bool Failed => failed;
 
   internal void Add(TranscriptMarkdownBlock block, byte[] body) {
-    if (failed)
+    // Hold the last pack until we know whether it can commit with the manifest.
+    if (failed || (worstCaseCompressedBytes >= PackTarget && !Flush()))
       return;
     pending.Add(new(block.Id, block.Order, block.Source.Start, block.Source.End, block.ContentStamp, body));
     count++;
     worstCaseCompressedBytes += BrotliEncoder.GetMaxCompressedLength(body.Length);
-    if (worstCaseCompressedBytes >= PackTarget)
-      Flush();
   }
 
-  internal bool Complete() {
-    if (failed || !Flush())
-      return false;
-    failed = !TranscriptCache.TryCache(() => cache.CompleteMessage(token, count));
-    return !failed;
-  }
+  internal bool Complete() => !failed && Flush(count);
 
-  private bool Flush() {
-    if (failed)
-      return false;
-    failed = pending.Count != 0 && !TranscriptCache.TryCache(() => cache.Publish(token, pending));
+  private bool Flush(int? finalCount = null) {
+    failed = !TranscriptCache.TryCache(() => cache.Publish(token, pending, finalCount));
     pending.Clear();
     worstCaseCompressedBytes = 0;
     return !failed;

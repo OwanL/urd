@@ -178,16 +178,20 @@ internal sealed class TranscriptCache : IDisposable {
 
   // Starts a new generation only when source identity changes. Tokens from before an
   // invalidation cannot publish, even if an identity is later reused.
-  internal TranscriptCacheToken Open(TranscriptCacheSource source) {
+  internal TranscriptCacheToken Open(TranscriptCacheSource source) => Open(source, beginMessage: false)!;
+
+  private TranscriptCacheToken? Open(TranscriptCacheSource source, bool beginMessage, long? expectedGeneration = null) {
     lock (gate) {
-      using SqliteTransaction transaction = connection.BeginTransaction(deferred: true);
+      using SqliteTransaction transaction = connection.BeginTransaction(deferred: !beginMessage);
       using SqliteCommand query = Command(transaction, "SELECT identity, generation FROM sources WHERE session=$s AND entry=$e", source);
       using SqliteDataReader reader = query.ExecuteReader();
       bool exists = reader.Read();
       string? identity = exists ? reader.GetString(0) : null;
       long generation = exists ? reader.GetInt64(1) : 0;
       reader.Close();
-      if (!exists || identity != source.Identity) {
+      if (expectedGeneration is { } expected && (!exists || generation != expected || identity != source.Identity))
+        return null;
+      if (beginMessage || !exists || identity != source.Identity) {
         generation++;
         if (exists) {
           Execute(transaction, "DELETE FROM blocks WHERE session=$s AND entry=$e", source);
@@ -206,19 +210,10 @@ internal sealed class TranscriptCache : IDisposable {
   }
 
   // Begin hides the old manifest and fences other builders. A crash before completion is a miss.
-  internal TranscriptCacheToken? BeginMessage(TranscriptCacheToken token) {
-    lock (gate) {
-      using SqliteTransaction transaction = connection.BeginTransaction();
-      using SqliteCommand update = Command(transaction, "UPDATE sources SET generation=generation+1,complete=0 WHERE session=$s AND entry=$e AND identity=$i AND generation=$g", token.Source);
-      update.Parameters.AddWithValue("$g", token.Generation);
-      if (update.ExecuteNonQuery() != 1)
-        return null;
-      Execute(transaction, "DELETE FROM blocks WHERE session=$s AND entry=$e", token.Source);
-      DeleteEmptyPacks(transaction);
-      transaction.Commit();
-      return token with { Generation = token.Generation + 1 };
-    }
-  }
+  internal TranscriptCacheToken BeginMessage(TranscriptCacheSource source) => Open(source, beginMessage: true)!;
+
+  internal TranscriptCacheToken? BeginMessage(TranscriptCacheToken token) =>
+      Open(token.Source, beginMessage: true, expectedGeneration: token.Generation);
 
   // Fence even a completed generation before deleting its manifest and packs.
   internal bool AbandonMessage(TranscriptCacheToken token) {
@@ -242,25 +237,31 @@ internal sealed class TranscriptCache : IDisposable {
     ArgumentOutOfRangeException.ThrowIfNegative(expectedCount);
     lock (gate) {
       using SqliteTransaction transaction = connection.BeginTransaction();
-      using SqliteCommand command = Command(transaction, """
-        UPDATE sources SET complete=1,total=$count,layout_total=(SELECT COUNT(*) FROM blocks WHERE session=$s AND entry=$e AND anchorable=1) WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=0
-        AND (SELECT COUNT(*) FROM blocks WHERE session=$s AND entry=$e)=$count
-        AND (SELECT COUNT(DISTINCT ordinal) FROM blocks WHERE session=$s AND entry=$e)=$count
-        AND NOT EXISTS (SELECT 1 FROM blocks WHERE session=$s AND entry=$e AND (ordinal < 0 OR ordinal >= $count))
-        """, token.Source);
-      command.Parameters.AddWithValue("$g", token.Generation);
-      command.Parameters.AddWithValue("$count", expectedCount);
-      if (command.ExecuteNonQuery() != 1)
+      if (!CompleteMessage(transaction, token, expectedCount))
         return false;
-      Execute(transaction, """
-        WITH ranked AS (SELECT block, ROW_NUMBER() OVER (ORDER BY ordinal) - 1 AS rank
-          FROM blocks WHERE session=$s AND entry=$e AND anchorable=1)
-        UPDATE blocks SET layout_order=(SELECT rank FROM ranked WHERE ranked.block=blocks.block)
-        WHERE session=$s AND entry=$e AND anchorable=1
-        """, token.Source);
       transaction.Commit();
       return true;
     }
+  }
+
+  private bool CompleteMessage(SqliteTransaction transaction, TranscriptCacheToken token, int expectedCount) {
+    using SqliteCommand command = Command(transaction, """
+      UPDATE sources SET complete=1,total=$count,layout_total=(SELECT COUNT(*) FROM blocks WHERE session=$s AND entry=$e AND anchorable=1) WHERE session=$s AND entry=$e AND identity=$i AND generation=$g AND complete=0
+      AND (SELECT COUNT(*) FROM blocks WHERE session=$s AND entry=$e)=$count
+      AND (SELECT COUNT(DISTINCT ordinal) FROM blocks WHERE session=$s AND entry=$e)=$count
+      AND NOT EXISTS (SELECT 1 FROM blocks WHERE session=$s AND entry=$e AND (ordinal < 0 OR ordinal >= $count))
+      """, token.Source);
+    command.Parameters.AddWithValue("$g", token.Generation);
+    command.Parameters.AddWithValue("$count", expectedCount);
+    if (command.ExecuteNonQuery() != 1)
+      return false;
+    Execute(transaction, """
+      WITH ranked AS (SELECT block, ROW_NUMBER() OVER (ORDER BY ordinal) - 1 AS rank
+        FROM blocks WHERE session=$s AND entry=$e AND anchorable=1)
+      UPDATE blocks SET layout_order=(SELECT rank FROM ranked WHERE ranked.block=blocks.block)
+      WHERE session=$s AND entry=$e AND anchorable=1
+      """, token.Source);
+    return true;
   }
 
   internal int? TotalLayoutBlocks(TranscriptCacheToken token) {
@@ -299,9 +300,9 @@ internal sealed class TranscriptCache : IDisposable {
   }
 
   // A batch is one immutable pack. Compression happens before the cache lock.
-  internal bool Publish(TranscriptCacheToken token, IReadOnlyList<TranscriptCacheRecord> records) {
+  internal bool Publish(TranscriptCacheToken token, IReadOnlyList<TranscriptCacheRecord> records, int? finalCount = null) {
     if (records.Count == 0)
-      return true;
+      return finalCount is null || CompleteMessage(token, finalCount.Value);
     using var pack = new MemoryStream();
     Span<byte> compressed = stackalloc byte[BrotliEncoder.GetMaxCompressedLength(MaxBody)];
     var pages = new List<(TranscriptCacheRecord Record, int Offset, int Length, byte[] Hash)>();
@@ -357,8 +358,10 @@ internal sealed class TranscriptCache : IDisposable {
         decoded.Value = page.Record.Body.Length;
         hash.Value = page.Hash;
         insert.ExecuteNonQuery();
-
       }
+      // An invalid manifest must roll back the last pack and its evictions too.
+      if (finalCount is { } count && !CompleteMessage(transaction, token, count))
+        return false;
       transaction.Commit();
       pendingTouches.Clear();
       return true;

@@ -1,8 +1,9 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Tooltip } from "../../controls/Tooltip.tsx";
 import { pageTitle, readBrowserPages, type BrowserPage } from "./BrowserPage.ts";
 import { Icon } from "../../controls/Icon.tsx";
+import { OpenBrowserPage, type BrowserLinkRequest } from "./BrowserLink.tsx";
 import { BrowserPageView } from "./BrowserPageView.tsx";
 import { BrowserWindow } from "./BrowserWindow.tsx";
 import { SavedLogin } from "./SavedLogin.tsx";
@@ -13,8 +14,6 @@ interface BrowserViewerProps {
   active: boolean;
   refresh: number;
   browserRefresh: number;
-  openRequest: { ownerId: string; sequence: number } | null;
-  onOwnersChange(owners: readonly string[]): void;
   onReturnToQuestion: (() => void) | undefined;
   children(launcher: ComponentChildren): ComponentChildren;
 }
@@ -24,8 +23,6 @@ export function BrowserViewer({
   active,
   refresh,
   browserRefresh,
-  openRequest,
-  onOwnersChange,
   onReturnToQuestion,
   children,
 }: BrowserViewerProps) {
@@ -42,9 +39,28 @@ export function BrowserViewer({
   const hasPages = pages.length > 0;
   const viewerOpen = active && open && hasPages;
 
+  const pendingLink = useRef<BrowserLinkRequest | null>(null);
+  const [linkRevision, setLinkRevision] = useState(0);
+  const openLink = useCallback((request: BrowserLinkRequest) => {
+    pendingLink.current?.finish();
+    pendingLink.current = request;
+    setLinkRevision((revision) => revision + 1);
+  }, []);
+
+  function finishLink(notice?: string) {
+    pendingLink.current?.finish(notice);
+    pendingLink.current = null;
+  }
+
+  // A link can outlive its tab. Check a fresh list and carry the intent through any
+  // intervening page refresh, but never substitute the agent's currently active tab.
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      finishLink();
+      return;
+    }
     const controller = new AbortController();
+    const link = pendingLink.current;
     readBrowserPages(sessionId, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
@@ -56,33 +72,29 @@ export function BrowserViewer({
         }
         setPages(nextPages);
         setSavedLoginsAvailable(result.savedLogins === true);
-        onOwnersChange([
-          ...new Set(nextPages.filter((page) => page.active).map((page) => page.ownerId)),
-        ]);
         setReadFailure(null);
         if (!nextPages.length) setOpen(false);
         setSelectedPageId((current) => {
           if (nextPages.some((page) => page.id === current)) return current;
           return (nextPages.find((page) => page.active) ?? nextPages[0])?.id ?? null;
         });
+        if (!link || link !== pendingLink.current) return;
+        if (!link.button.isConnected) return finishLink();
+        if (!nextPages.some((page) => page.id === link.pageId))
+          return finishLink("This tab is no longer open.");
+        setSelectedPageId(link.pageId);
+        setFromQuestion(link.source === "question");
+        setOpen(true);
+        finishLink();
       })
       .catch((failure) => {
-        if (!controller.signal.aborted)
-          setReadFailure(failure instanceof Error ? failure.message : "Browser pages unavailable.");
+        if (controller.signal.aborted) return;
+        if (link && link === pendingLink.current)
+          return finishLink("Couldn’t check this tab. Try again.");
+        setReadFailure(failure instanceof Error ? failure.message : "Browser pages unavailable.");
       });
     return () => controller.abort();
-  }, [sessionId, active, refresh, browserRefresh, onOwnersChange]);
-
-  const handledRequest = useRef<number | null>(null);
-  useEffect(() => {
-    if (!openRequest || !active || handledRequest.current === openRequest.sequence) return;
-    const page = pages.find((item) => item.ownerId === openRequest.ownerId && item.active);
-    if (!page) return;
-    handledRequest.current = openRequest.sequence;
-    setSelectedPageId(page.id);
-    setFromQuestion(true);
-    setOpen(true);
-  }, [openRequest, pages, active]);
+  }, [sessionId, active, refresh, browserRefresh, linkRevision]);
 
   useLayoutEffect(() => {
     if (open || !returnFocus.current) return;
@@ -91,6 +103,7 @@ export function BrowserViewer({
   }, [open]);
 
   const minimize = (focus = () => trigger.current?.focus({ preventScroll: true })) => {
+    finishLink();
     returnFocus.current = focus;
     setOpen(false);
   };
@@ -138,6 +151,7 @@ export function BrowserViewer({
         onClick={() => {
           if (open) minimize();
           else {
+            finishLink();
             setFromQuestion(false);
             setOpen(true);
           }
@@ -158,7 +172,9 @@ export function BrowserViewer({
 
   return (
     <>
-      <div class="chat-pane">{children(launcher)}</div>
+      <OpenBrowserPage.Provider value={openLink}>
+        <div class="chat-pane">{children(launcher)}</div>
+      </OpenBrowserPage.Provider>
       <BrowserWindow
         id={panelId}
         open={viewerOpen}
@@ -176,7 +192,10 @@ export function BrowserViewer({
             />
           ) : undefined
         }
-        onSelect={setSelectedPageId}
+        onSelect={(id) => {
+          finishLink();
+          setSelectedPageId(id);
+        }}
         onMinimize={() => minimize()}
         onQuestion={
           fromQuestion && onReturnToQuestion ? () => minimize(onReturnToQuestion) : undefined

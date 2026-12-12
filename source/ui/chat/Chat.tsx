@@ -200,11 +200,6 @@ export function Chat({
   useLayoutEffect(() => {
     if (appliedSnapshot) observeSnapshot(appliedSnapshot, null, appliedSnapshotOrder);
   }, [appliedSnapshot, appliedSnapshotOrder, observeSnapshot]);
-  const [browserRequest, setBrowserRequest] = useState<{
-    ownerId: string;
-    sequence: number;
-  } | null>(null);
-  const [browserOwners, setBrowserOwners] = useState<readonly string[]>([]);
   const [workingDirectoryLocked, setWorkingDirectoryLocked] = useState(false);
   const [workingDirectoryNotice, setWorkingDirectoryNotice] = useState<string | null>(null);
   const workingDirectoryGate = useRef(false);
@@ -794,14 +789,8 @@ export function Chat({
               sessionId,
               connected: ready,
               notice: questionCursor,
-              browserOwners,
               panelRef: questionPanel,
               onQuestionAvailability: setHasQuestion,
-              onOpenBrowser: (ownerId) =>
-                setBrowserRequest((previous) => ({
-                  ownerId,
-                  sequence: (previous?.sequence ?? 0) + 1,
-                })),
             }}
             notice={
               <TranscriptNotice
@@ -1024,9 +1013,7 @@ export function Chat({
         active={active}
         refresh={refresh}
         browserRefresh={browserRefresh}
-        openRequest={browserRequest}
         onReturnToQuestion={hasQuestion ? () => questionPanel.current?.focus() : undefined}
-        onOwnersChange={setBrowserOwners}
       >
         {renderChat}
       </BrowserViewer>

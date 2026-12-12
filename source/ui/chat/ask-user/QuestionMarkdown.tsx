@@ -11,10 +11,12 @@ export function QuestionMarkdown({
   text,
   blocks,
   inline = false,
+  pending = false,
 }: {
   text: string;
   blocks?: readonly TranscriptMarkdown[] | null | undefined;
   inline?: boolean;
+  pending?: boolean;
 }) {
   if (!blocks?.length) return <>{text}</>;
   if (inline)
@@ -24,7 +26,12 @@ export function QuestionMarkdown({
   return (
     <>
       {blocks.map((block, index) => (
-        <MarkdownContent key={index} markdown={block} renderImage={unavailableImage} />
+        <MarkdownContent
+          key={index}
+          markdown={block}
+          browserLinks={pending ? "question" : undefined}
+          renderImage={unavailableImage}
+        />
       ))}
     </>
   );

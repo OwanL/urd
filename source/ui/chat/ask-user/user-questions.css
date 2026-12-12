@@ -20,11 +20,6 @@
   color: var(--accent);
 }
 
-.user-question-current > button {
-  grid-column: 2 / -1;
-  justify-self: start;
-}
-
 .user-question-title,
 .user-question-options {
   display: flex;
@@ -78,7 +73,7 @@
   font-size: 12px;
 }
 
-.user-questions button:not(.icon-button) {
+.user-questions button:not(.icon-button, .browser-link) {
   min-height: 30px;
   max-width: 100%;
   padding: 3px 8px;
@@ -98,7 +93,7 @@
   color: var(--text-secondary);
 }
 
-.user-questions button:hover:not(:disabled) {
+.user-questions button:hover:not(:disabled, .browser-link) {
   background: var(--surface-hover);
   border-color: var(--text-secondary);
   color: var(--text-primary);
@@ -183,7 +178,7 @@
 }
 
 @media (pointer: coarse) {
-  .user-questions button:not(.icon-button) {
+  .user-questions button:not(.icon-button, .browser-link) {
     min-height: 40px;
   }
 }

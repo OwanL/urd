@@ -6,15 +6,18 @@ import type {
   TranscriptMarkdownText,
   TranscriptMarkdown,
 } from "../../sessions/transcript/TranscriptProtocol.ts";
+import { BrowserLink, browserPageId, type BrowserLinkSource } from "../browser/BrowserLink.tsx";
 import { transcriptMarkdownValue } from "./TranscriptMarkdownModel.ts";
 import "../../markdown-rendering/markdown-renderer.css";
 import "./markdown.css";
 
 function renderTranscriptMarkdown({
   markdown,
+  browserLinks,
   renderImage,
 }: {
   markdown: TranscriptMarkdown;
+  browserLinks?: BrowserLinkSource | undefined;
   renderImage: (key: string | undefined, alt: string, canOpen: boolean) => ComponentChildren;
 }) {
   const children = new Map<number, number[]>();
@@ -125,7 +128,15 @@ function renderTranscriptMarkdown({
       case "strong":
         return <strong {...attributes}>{content()}</strong>;
       case "link": {
-        const href = safeMarkdownLink(value(id, "destination"));
+        const destination = value(id, "destination");
+        const pageId = browserLinks && browserPageId(destination);
+        if (browserLinks && pageId)
+          return (
+            <BrowserLink key={id} pageId={pageId} source={browserLinks}>
+              {content()}
+            </BrowserLink>
+          );
+        const href = safeMarkdownLink(destination);
         return href === undefined ? (
           <span {...attributes}>{content()}</span>
         ) : (
@@ -216,6 +227,7 @@ export const MarkdownContent = memo(
   renderTranscriptMarkdown,
   (prior, next) =>
     prior.markdown === next.markdown &&
+    prior.browserLinks === next.browserLinks &&
     // Plain markup can be promoted from staging without rebuilding its tree. Images
     // must still receive the live scrollport and activation state through renderImage.
     (prior.renderImage === next.renderImage ||

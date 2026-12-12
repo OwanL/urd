@@ -126,8 +126,6 @@ function Fixture() {
           active
           refresh={0}
           browserRefresh={browserRefresh}
-          openRequest={null}
-          onOwnersChange={() => {}}
           onReturnToQuestion={undefined}
         >
           {(launcher) => (

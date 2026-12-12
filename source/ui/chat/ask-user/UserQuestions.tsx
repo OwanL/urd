@@ -29,10 +29,8 @@ export interface UserQuestionsProps {
   sessionId: string;
   connected: boolean;
   notice: string | null;
-  browserOwners?: readonly string[];
   panelRef?: RefObject<HTMLElement | null>;
   onQuestionAvailability?(available: boolean): void;
-  onOpenBrowser?(ownerId: string): void;
 }
 
 export function UserQuestions({
@@ -40,12 +38,10 @@ export function UserQuestions({
   sessionId,
   connected,
   notice,
-  browserOwners,
   panelRef,
   hidden,
   trayRef,
   onQuestionAvailability,
-  onOpenBrowser,
 }: UserQuestionsProps & {
   hidden?: boolean;
   trayRef?: RefObject<HTMLDivElement | null>;
@@ -185,11 +181,6 @@ export function UserQuestions({
                 }}
                 onAnswer={(text) => void answer(text)}
               />
-              {onOpenBrowser && browserOwners?.includes(question.askingSessionId) && (
-                <button type="button" onClick={() => onOpenBrowser(question.askingSessionId)}>
-                  Open browser
-                </button>
-              )}
               {questions.length > 1 && (
                 <div class="user-question-pages">
                   <button type="button" aria-label="Previous question" onClick={() => move(-1)}>

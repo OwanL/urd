@@ -20,13 +20,16 @@ public sealed class TranscriptHistoryRoutesTests {
   }
 
   [Fact]
-  public async Task PrepassDetailsRouteValidatesInputsAndChecksRevisionBeforeBoundaryLookup() {
+  public async Task TranscriptDetailsValidateInputsAndCheckRevisionBeforeBoundaryLookup() {
     using var database = new TemporaryDatabase();
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
     Guid sessionId = await CreateSessionAsync(server.Client);
-    string path = $"/api/sessions/{sessionId}/prepass/{Guid.Empty:D}";
+    string session = $"/api/sessions/{sessionId}";
+    await AssertStatusAsync(server.Client, HttpMethod.Get,
+        $"{session}/compactions/{Guid.NewGuid()}?expectedHistoryRevision=", HttpStatusCode.BadRequest);
 
+    string path = $"{session}/prepass/{Guid.Empty:D}";
     await AssertStatusAsync(server.Client, HttpMethod.Get, $"{path}/unknown?historyRevision=0", HttpStatusCode.BadRequest);
     await AssertStatusAsync(server.Client, HttpMethod.Get, $"{path}/tools?historyRevision=0&candidateOffset=-1", HttpStatusCode.BadRequest);
     await AssertStatusAsync(server.Client, HttpMethod.Get, $"{path}/tools?historyRevision=1", HttpStatusCode.Conflict);

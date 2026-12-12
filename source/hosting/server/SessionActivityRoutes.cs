@@ -6,7 +6,7 @@ namespace Urd.Server;
 // Live execution-tree reads and call-scoped cancellation; Core owns identity and cancellation.
 internal static class SessionActivityRoutes {
   internal static void MapSessionActivityRoutes(this RouteGroupBuilder routes, SessionManager sessions) {
-    routes.MapGet("/{sessionId}/activity", (HttpContext http, Guid sessionId, Guid executionId) =>
+    routes.MapGetWithQuery("/{sessionId}/activity", (HttpContext http, Guid sessionId, Guid executionId) =>
         ReadAsync(http, sessions, sessionId, executionId));
     routes.MapPost("/{sessionId}/activity/cancel", (HttpContext http, Guid sessionId) =>
         CancelAsync(http, sessions, sessionId));

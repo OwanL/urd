@@ -21,7 +21,7 @@ internal static class ProviderRoutes {
         Results.Ok(await providers.ListAvailableAsync(http.RequestAborted))));
     routes.MapGet("/health", (Delegate)((HttpContext http) => ProviderHealthRead.ReadAsync(providers, store.Sessions,
         http.RequestAborted)));
-    routes.MapGet("/model-reference", async (HttpContext http, IHostApplicationLifetime lifetime, DateTimeOffset? since) => {
+    routes.MapGetWithQuery("/model-reference", async (HttpContext http, IHostApplicationLifetime lifetime, DateTimeOffset? since) => {
       using var observation = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted, lifetime.ApplicationStopping);
       return Results.Ok(new { changed = await providers.ObserveModelReferenceAsync(since, observation.Token) });
     });
@@ -85,7 +85,7 @@ internal static class ProviderRoutes {
         return Results.BadRequest();
       return Results.Ok(await providers.SaveModelSettingsAsync(settings));
     });
-    routes.MapPost("/{connectionId:guid}/models/refresh", async (HttpContext http, Guid connectionId, bool? waitForActive) => {
+    routes.MapPostWithQuery("/{connectionId:guid}/models/refresh", async (HttpContext http, Guid connectionId, bool? waitForActive) => {
       await HttpJson.RequireEmptyAsync(http.Request, http.RequestAborted);
       ProviderModelCatalog catalog = waitForActive == true
           ? await providers.RefreshOrObserveModelCatalogAsync(connectionId, http.RequestAborted)

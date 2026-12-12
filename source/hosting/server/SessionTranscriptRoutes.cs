@@ -8,15 +8,15 @@ internal static class SessionTranscriptRoutes {
   private const int MaxToolCallTranscriptCharacters = 65_536;
 
   internal static void MapSessionTranscriptRoutes(this RouteGroupBuilder routes, SessionManager sessions) {
-    routes.MapGet("/{sessionId}/tool-calls/{requestId}/{callId}", (HttpContext http, Guid sessionId,
+    routes.MapGetWithQuery("/{sessionId}/tool-calls/{requestId}/{callId}", (HttpContext http, Guid sessionId,
         Guid requestId, string callId, [AsParameters] ToolCallTranscriptQuery query) =>
         ReadToolCallTranscriptAsync(http, sessions, sessionId, requestId, callId, query));
-    routes.MapGet("/{sessionId:guid}/markdown-images/{executionId:guid}/{messageId:guid}/{key}",
+    routes.MapGetWithQuery("/{sessionId:guid}/markdown-images/{executionId:guid}/{messageId:guid}/{key}",
         (HttpContext http, Guid sessionId, Guid executionId, Guid messageId, string key, long historyRevision) =>
             ReadMarkdownImageAsync(http, sessions, sessionId, executionId, messageId, key, historyRevision));
-    routes.MapGet("/{sessionId}/content", (HttpContext http, Guid sessionId, [AsParameters] ContentQuery query) =>
+    routes.MapGetWithQuery("/{sessionId}/content", (HttpContext http, Guid sessionId, [AsParameters] ContentQuery query) =>
         ReadContentAsync(http, sessions, sessionId, query));
-    routes.MapGet("/{sessionId}/compactions/{compactionId}", (HttpContext http, Guid sessionId,
+    routes.MapGetWithQuery("/{sessionId}/compactions/{compactionId}", (HttpContext http, Guid sessionId,
         Guid compactionId, long expectedHistoryRevision) =>
         WithTranscriptAsync(http, sessions, sessionId, async (transcript, _) => {
           CompactionSummary? summary = await transcript.ReadCompactionAsync(compactionId,

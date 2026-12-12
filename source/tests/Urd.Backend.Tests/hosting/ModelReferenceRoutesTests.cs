@@ -1,4 +1,4 @@
-using System.Net.Http.Json;
+using System.Net;
 using System.Text.Json;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Providers;
@@ -36,26 +36,20 @@ public sealed class ModelReferenceRoutesTests {
     string modelsRoute = $"/api/providers/{connection.Id}/models";
     const string referenceRoute = "/api/providers/model-reference";
 
-    JsonElement cached = await ReadAsync(server, modelsRoute);
+    JsonElement cached = await GetJsonAsync(server.Client, modelsRoute);
     Assert.False(cached.TryGetProperty("referenceCapturedAt", out _));
     Assert.False(Assert.Single(cached.GetProperty("models").EnumerateArray()).TryGetProperty("releaseDate", out _));
     release.TrySetResult();
     await prices.RefreshAsync().WaitAsync(TestTimeout);
 
     // The request has not started yet, so it must detect publication by the catalog's old stamp.
-    Assert.True((await ReadAsync(server, referenceRoute)).GetProperty("changed").GetBoolean());
-    JsonElement updated = await ReadAsync(server, modelsRoute);
+    Assert.True((await GetJsonAsync(server.Client, referenceRoute)).GetProperty("changed").GetBoolean());
+    JsonElement updated = await GetJsonAsync(server.Client, modelsRoute);
     Assert.Equal(cached.GetProperty("refreshedAt").GetString(), updated.GetProperty("refreshedAt").GetString());
     Assert.Equal("2026-11-17", Assert.Single(updated.GetProperty("models").EnumerateArray()).GetProperty("releaseDate").GetString());
     string stamp = Uri.EscapeDataString(updated.GetProperty("referenceCapturedAt").GetString()!);
-    Assert.False((await ReadAsync(server, $"{referenceRoute}?since={stamp}")).GetProperty("changed").GetBoolean());
+    Assert.False((await GetJsonAsync(server.Client, $"{referenceRoute}?since={stamp}")).GetProperty("changed").GetBoolean());
+    await AssertStatusAsync(server.Client, HttpMethod.Get, $"{referenceRoute}?since=", HttpStatusCode.BadRequest);
     Assert.Equal(1, feed.Calls);
-  }
-
-  private static async Task<JsonElement> ReadAsync(RunningServer server, string path) {
-    using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, path);
-    response.EnsureSuccessStatusCode();
-    AssertPrivateResponse(response);
-    return await response.Content.ReadFromJsonAsync<JsonElement>();
   }
 }

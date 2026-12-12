@@ -2,14 +2,15 @@
 
 ## Session core
 
-**Decided design, not yet implemented.** Four session types derive directly from `SessionBase`:
+**Decided design, not yet implemented.** Five session types derive directly from `SessionBase`:
 
 ```text
 SessionBase
 ├── PrimarySession
 ├── SubagentSession
 ├── TitleSession
-└── PruningSession<T>
+├── PruningSession<T>
+└── CompactionSession
 ```
 
 Prepass describes when a session runs, not a separate inheritance layer. `StartingContextBuilder`
@@ -20,8 +21,10 @@ work or making network calls. The builder calls `RunAsync` separately, running i
 selections concurrently and waiting for them to finish. The parent retains cancellation
 authority. All three share one generic algorithm with [category-specific pruning rules](context.md#pruning).
 
-This decision concerns shared behaviour, not independent lifetimes. It does not grant title or
-pruning work separate registration, persistence or resume semantics.
+`CompactionSession` generates a summary; [history compaction](context.md#history-compaction)
+describes who decides what to replace. This hierarchy concerns shared behaviour, not independent
+lifetimes. It does not grant title, pruning or compaction work separate registration, persistence
+or resume semantics.
 
 ### Conversation loop
 

@@ -10,7 +10,9 @@ readable history stays available until [edit or final close](sessions.md#ownersh
 **Decided design, not yet implemented.** `SessionContextManager` coordinates the model input
 for a [session](sessions.md#session-core): starting context, conversation history and compaction.
 The conversation loop should not decide whether to reuse the current starting context, restore a
-saved snapshot or build one for a new compaction boundary.
+saved snapshot or build one for a new compaction boundary. SQLite remains the source of truth
+for durable conversation history. Reconstruct the messages for each request from the records
+captured for that request; do not maintain a second mutable session history.
 
 Keep the existing division of labour. `StartingContextBuilder` constructs a snapshot;
 `StartingContextStorage` reads and activates it. Activation stays in the transaction that starts
@@ -163,6 +165,13 @@ serialization, full reload/recovery and real cache reuse. See [providers](../fea
 and [prompt-cache accounting](../features/usage.md).
 
 ## History compaction
+
+**Decided design, not yet implemented.** `SessionContextManager` coordinates compaction.
+`HistoryCompactor` chooses a safe cut and checks that the proposed replacement reduces context
+size. `CompactionSession` has one job: ask the model for a summary of the selected history.
+It uses shared provider handling and diagnostics, with no tools, starting-context pruning or
+recursive compaction. The parent keeps its existing history until the replacement passes the
+checks and is committed. The following behaviour must be preserved.
 
 Summarize older model context without removing the user's transcript. Manual, threshold and
 classified overflow compaction use the allowed Small bucket, filtered by the primary's provider

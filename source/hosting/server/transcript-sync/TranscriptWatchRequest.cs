@@ -10,14 +10,15 @@ internal sealed record TranscriptWatchRequest(int Version, Guid Session = defaul
     TranscriptWatchTarget? Target = null, double? ViewportHeight = null, double? ViewportWidth = null,
     long? FoldGeneration = null, Guid[]? OpenWork = null, TranscriptRetainedBoard[]? RetainedBoards = null,
     long Command = 0, bool Retry = false,
-    TranscriptRetainedBlocks? RetainedBlocks = null, Guid? Root = null, TranscriptWatchCoverage? Coverage = null) {
+    TranscriptRetainedBlocks? RetainedBlocks = null, Guid? Root = null, TranscriptWatchCoverage? Coverage = null,
+    bool RowSplices = false) {
   internal const int CurrentVersion = 4;
   internal bool ClearsWatch => Target is null && Session == Guid.Empty && RequestId == Guid.Empty;
 
   internal bool IsValid() {
     if (Version != CurrentVersion || Command is not (> 0 and <= 9_007_199_254_740_991))
       return false;
-    return ClearsWatch ? RetainedBoards is null && OpenWork is null && FoldGeneration is null
+    return ClearsWatch ? !RowSplices && RetainedBoards is null && OpenWork is null && FoldGeneration is null
         && ViewportHeight is null && ViewportWidth is null && !Retry && RetainedBlocks is null && Root is null && Coverage is null
         : ValidWatch() && (RetainedBlocks is null || RetainedBlocks.IsValid());
   }

@@ -114,7 +114,10 @@ internal sealed partial class TranscriptSyncPublisher {
       Publication? last, TranscriptBlockWindow? viewport, TranscriptControlFrame control, long? readVersion) {
     var chat = watch.Chat;
     var versions = viewport is null ? last!.Versions : TranscriptViewportUpdate.Versions(viewport);
-    var stamp = viewport is null ? last!.RowStamp : TranscriptFrameEncoding.Stamp(viewport.Rows);
+    var rowVersions = last?.RowVersions;
+    if (viewport is not null && watch.Request.RowSplices)
+      rowVersions = new string[viewport.Rows.Count];
+    var stamp = viewport is null ? last!.RowStamp : TranscriptFrameEncoding.Stamp(viewport.Rows, rowVersions);
     int formatter = viewport?.FormatterVersion ?? watch.FormatterVersion;
     bool windowChanged = last is null || (viewport is not null && (source != last.Source || stamp != last.RowStamp
         || !versions.SequenceEqual(last.Versions)));
@@ -131,7 +134,7 @@ internal sealed partial class TranscriptSyncPublisher {
             watch.Request.RetainedBlocks is { } retained && retained.HistoryRevision == source.HistoryRevision
                 && retained.FormatterVersion == formatter ? retained.Blocks : null);
       else if (windowChanged)
-        update = TranscriptViewportUpdate.Replace(viewport!, versions, last.Versions);
+        update = TranscriptViewportUpdate.Replace(viewport!, versions, last.Versions, rowVersions, last.RowVersions);
       bool includeSnapshot = last is null || last.Control.SnapshotStamp != control.SnapshotStamp
           || last.Control.SnapshotVersion != control.SnapshotVersion;
       var data = TranscriptFrame.BatchData(cursor, formatter, update, watch.Target, control, includeSnapshot) with {
@@ -155,7 +158,7 @@ internal sealed partial class TranscriptSyncPublisher {
         Reset(watch, cursor, "slowSubscriber");
         return;
       }
-      watch.Latest = new(cursor, source, versions, stamp, control,
+      watch.Latest = new(cursor, source, versions, stamp, rowVersions, control,
           viewport?.Rows.Select(row => row.EntryOrder).ToArray() ?? last!.Ordinals,
           viewport?.Anchor ?? last?.Anchor, viewport?.State.EntryCount ?? last!.EntryCount,
           viewport is not null ? ReadChildIds(viewport) : last!.Children);

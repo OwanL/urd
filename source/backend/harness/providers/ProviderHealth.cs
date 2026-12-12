@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 namespace Urd.Core.Providers;
 
 // Coordinates inference admissions for one saved connection. No probes run without a waiting request.
-internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
+internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter, Action? onAttention = null) {
   private const int TripThreshold = 3;
   private static readonly TimeSpan failureWindow = TimeSpan.FromSeconds(30);
   private static readonly TimeSpan outageWindow = TimeSpan.FromMinutes(10);
@@ -53,6 +53,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       Action<ProviderWaitReason?, DateTimeOffset?>? observeWait = null) {
     bool isRetry = retryAttempt is not null;
     Waiter waiter;
+    bool notify;
     lock (gate) {
       cancellationToken.ThrowIfCancellationRequested();
       ThrowIfInvalidated();
@@ -68,6 +69,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
       if (AdmissionDelay(now, isRetry, immediateFallback) == TimeSpan.Zero)
         return Task.FromResult(Admit());
 
+      notify = !NeedsAttention;
       waiter = new(agentId, retryAttempt, immediateFallback, publishRetry is not null, observeWait, cancellationToken);
       waiter.Node = waiting.AddLast(waiter);
       waiter.Observe(WaitReason(), ScheduledRetryAt(now));
@@ -79,6 +81,7 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
         ExpireWaiters();
       ScheduleWake(now);
     }
+    if (notify) onAttention?.Invoke();
     return WaitForAdmissionAsync(waiter, publishRetry);
   }
 
@@ -217,11 +220,16 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
     lastUsefulProgressAt = clock.GetUtcNow();
   }
 
+  // Wake idle observers only on entry. While down or queued they already track recovery.
+  private bool NeedsAttention => state == ProviderHealthState.Down || waiting.Count != 0;
+
   private void FinishAttempt(bool probe, long? stage, bool succeeded, ProviderOperationException? failure) {
+    bool notify;
     lock (gate) {
       inFlight--;
       if (invalidated) return;
       long now = clock.GetTimestamp();
+      bool wasActive = NeedsAttention;
       // The result belongs to the state at completion, not to the last state an observer read.
       AdvanceRamp(now);
       if (probe)
@@ -247,7 +255,9 @@ internal sealed class ProviderHealth(TimeProvider clock, Func<double> jitter) {
         }
       }
       Dispatch(now);
+      notify = !wasActive && NeedsAttention;
     }
+    if (notify) onAttention?.Invoke();
   }
 
   private void RecordFailure(long now, bool probe, ProviderOperationException failure) {

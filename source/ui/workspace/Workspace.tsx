@@ -43,7 +43,6 @@ import { TranscriptHandoffStatus } from "./TranscriptHandoffStatus.tsx";
 import { useBreadcrumbFocus } from "./useBreadcrumbFocus.ts";
 import { followLatest } from "../sessions/transcript/TranscriptPosition.ts";
 import { createTranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
-import type { SessionEventCallbacks } from "../sessions/SessionEvents.ts";
 import { SnoozeClient } from "./snooze/SnoozeClient.ts";
 import { SnoozedChatsButton } from "./snooze/SnoozedChatsButton.tsx";
 import { rememberSnoozedChats } from "./snooze/SnoozedWorkspace.ts";
@@ -205,10 +204,6 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
         : noTabs,
     [layout, tabView?.readFailed, openTabs, activeId, pinnedTabs],
   );
-  const onTranscript = useMemo<NonNullable<SessionEventCallbacks["transcript"]>>(
-    () => sync.receive.bind(sync),
-    [sync],
-  );
   const events = useSessionEvents(
     workspace.access,
     navigation.forget,
@@ -218,7 +213,7 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     activeId,
     requestSnoozeRefresh,
     playAttentionSound,
-    onTranscript,
+    sync,
     tabSync,
     navigation.membership,
     metricsCandidates,
@@ -391,7 +386,11 @@ export function Workspace({ providerClient: providers, setup = "complete" }: Wor
     )
       newChat.input.current?.focus({ preventScroll: true });
   }, [showingNewChat, newChat.input]);
-  const providerHealth = useProviderHealth(providers, connected);
+  const providerHealth = useProviderHealth(
+    providers,
+    connected ? events.streamId : null,
+    events.healthRevision,
+  );
   const disconnected = events.connectionState === "disconnected";
   const connectionLabel = disconnected
     ? "Disconnected from"

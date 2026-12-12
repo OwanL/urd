@@ -60,7 +60,8 @@ public sealed class ProviderManager : IDisposable {
     this.retryClock = retryClock ?? TimeProvider.System;
     copilotModels = new(client);
     requests = new(gate, storage, modelSettings, new(client, connectSocket: connectSocket, diagnose: diagnose), new(client),
-        GetCredentialsAsync, ThrowIfStopping, EnsureAvailable, RequireCurrentGrant, store.Usage, prices, this.retryClock, diagnose);
+        GetCredentialsAsync, ThrowIfStopping, EnsureAvailable, RequireCurrentGrant, store.Usage, prices, this.retryClock, diagnose,
+        () => HealthAttention?.Invoke());
     signIns = new(storage, authentication, gate, callbackUri, id => requests.Cancel(id), copilot, RefreshCopilotCatalogAsync);
   }
 
@@ -74,6 +75,8 @@ public sealed class ProviderManager : IDisposable {
     ObjectDisposedException.ThrowIf(disposed, this);
     return new ProviderChatClient(requests, expectedBinding, modelApi);
   }
+
+  internal event Action? HealthAttention;
 
   // Reads in-memory inference state only; an unused connection has an empty healthy snapshot.
   public ProviderHealthSnapshot ReadHealth(Guid connectionId) => requests.ReadHealth(connectionId);

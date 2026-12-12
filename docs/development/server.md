@@ -377,7 +377,14 @@ host profile; the API does not carry active selection, drafts or reading positio
 ### Browser event stream
 
 `GET /api/events` opens a transient server-sent event stream. Its `connected` event provides
-stream and process-boot IDs. Register a page's open and watched session IDs with
+stream and process-boot IDs and advertises `rowSplices` and `providerHealthHints`. Treat absent
+capabilities as unsupported on that stream.
+
+For event streams the host prefers gzip when the client gives gzip and Brotli equal weight:
+frequent flushes compress much better with gzip. Ordinary responses keep the framework preference
+for Brotli.
+
+Register a page's open and watched session IDs with
 `POST /api/events/{streamId}` using `{open, watched}`. For each registration the server
 subscribes before returning success and sends an initial `status` for every registered open
 session, including its published `title` (or null) and `hasPendingUserQuestion`. An unknown ID
@@ -442,11 +449,21 @@ registration independently times out and reconnects with the latest open/watched
 not durable history. Legacy change notices do not carry message payloads. On reconnect, the
 browser rereads saved IDs and shared layout. The existing local API marker and gates apply.
 
+A host-wide `provider-health` hint with empty data wakes health reads when a provider goes down
+or starts queueing requests. Hints can coalesce and are not replayed. Read `/api/providers/health`
+when connecting or returning to the page, and continue refreshing while an incident is active.
+Without `providerHealthHints`, keep polling even when healthy.
+
 #### Transcript watch
 
 `POST /api/events/{streamId}/transcript` sets or clears the page's single transcript watch.
-Use `version: 4` and an increasing `command`. A watch names a registered primary session or
-supplies its registered primary `root` when watching an owned child. This includes retained
+Use `version: 4` and an increasing `command`. If advertised, set `rowSplices: true` on a watch to accept
+`window.rowRange` in deltas. Like `replaceRange` for blocks, it gives `start` and `deleteCount`
+against the previous sequence's rows. Insert the multipart batch's concatenated `window.rows`
+there. Without `rowRange`, `window.rows` replaces the whole list. Snapshots always supply all rows.
+
+A watch names a registered primary session or supplies its registered primary `root` when
+watching an owned child. This includes retained
 children after their run has ended. It supplies a target (tail, source anchor, indexed fraction
 or adjacent cursor), optional viewport and fold information, and bounded reuse hints. The
 server checks current ownership and registration before reading or publishing. The stream

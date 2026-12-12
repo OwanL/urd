@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import {
-  SessionEvents,
-  type AttentionKind,
-  type SessionEventCallbacks,
-} from "../sessions/SessionEvents.ts";
+import { SessionEvents, type AttentionKind } from "../sessions/SessionEvents.ts";
+import type { TranscriptSync } from "../sessions/transcript/TranscriptSync.ts";
 import { WorkingSessionMetricsStore } from "./WorkingSessionMetricsStore.ts";
 import type { WorkspaceCommandAccess } from "./WorkspaceCommands.ts";
 import type { WorkspaceTabSync } from "./WorkspaceTabSync.ts";
@@ -31,7 +28,7 @@ export function useSessionEvents(
   active: string | null,
   refreshSnoozed: () => void,
   playAttention: (kind: AttentionKind) => void,
-  onTranscript: NonNullable<SessionEventCallbacks["transcript"]>,
+  transcript?: Pick<TranscriptSync, "receive" | "enableRowSplices">,
   tabs?: Pick<WorkspaceTabSync, "refresh" | "returnTab">,
   membership?: { refresh(): void; pause(): void },
   metricsCandidates: readonly string[] = noMetricsCandidates,
@@ -39,6 +36,7 @@ export function useSessionEvents(
   const [metricsStore] = useState(() => new WorkingSessionMetricsStore());
   const [browserRefresh, setBrowserRefresh] = useState<Record<string, number>>({});
   const [activity, setActivity] = useState(emptySessionActivity);
+  const [healthRevision, setHealthRevision] = useState<number | null>(null);
   const [provisioning, setProvisioning] = useState<string | null>(null);
   const [connectionState, setConnectionState] = useState<SessionConnectionState>("connecting");
   const [hasConnected, setHasConnected] = useState(false);
@@ -92,8 +90,10 @@ export function useSessionEvents(
       metricsStore.clear();
     }
     const events = new SessionEvents(new URL(window.location.href), {
-      connected(_boot, nextStreamId) {
+      connected(_boot, nextStreamId, capabilities) {
         connectedStream = nextStreamId;
+        if (capabilities.rowSplices) transcript?.enableRowSplices(nextStreamId);
+        setHealthRevision(capabilities.providerHealthHints ? 0 : null);
         reconnectView();
       },
       registered(stream, open) {
@@ -135,7 +135,10 @@ export function useSessionEvents(
         }));
       },
       transcript(name, frame, characters) {
-        if (visible && !isClosed(frame.session)) onTranscript(name, frame, characters);
+        if (visible && !isClosed(frame.session)) transcript?.receive(name, frame, characters);
+      },
+      providerHealthAttention() {
+        if (visible) setHealthRevision((revision) => (revision ?? 0) + 1);
       },
       snoozeChanged() {
         if (visible) refreshSnoozed();
@@ -242,7 +245,7 @@ export function useSessionEvents(
     metricsStore,
     playAttention,
     tabs,
-    onTranscript,
+    transcript,
   ]);
 
   useEffect(() => {
@@ -258,6 +261,7 @@ export function useSessionEvents(
     streamId,
     registered: registered?.stream === streamId ? registered.open : null,
     browserRefresh,
+    healthRevision,
     provisioning,
     unread: activity.unread,
     questionNotices: activity.questionNotices,

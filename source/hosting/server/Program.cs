@@ -152,6 +152,7 @@ internal static class Program {
       transcriptSync = new TranscriptSyncPublisher(store, manager,
           (id, failure) => errorLog.Write("transcript-sync-read", new { session = id, error = failure.GetType().Name }));
       eventHub = new SessionEventHub(manager, sessionMetrics, transcriptSync);
+      providers.HealthAttention += eventHub.ProviderHealthAttention;
       var lanAccess = new LanAccess();
       Action requestShutdown = () => app?.Lifetime.StopApplication();
       buildManagement = createBuildManagement is null
@@ -224,6 +225,8 @@ internal static class Program {
       }
     }
     Volatile.Write(ref servedOrigin, null);
+    if (providers is not null && eventHub is not null)
+      providers.HealthAttention -= eventHub.ProviderHealthAttention;
     eventHub?.Dispose();
     if (sessionMetrics is not null && store is not null)
       store.Usage.Changed -= sessionMetrics.InvalidateUsage;

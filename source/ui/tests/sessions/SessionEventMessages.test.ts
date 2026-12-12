@@ -8,10 +8,12 @@ void test("parses chunked SSE events and sends the browser registration", async 
   const calls: Array<{ url: URL; options: RequestInit | undefined }> = [];
   const connected: string[] = [];
   const streamIds: string[] = [];
+  const features: unknown[] = [];
   const changes: Array<[string, string]> = [];
   const statuses: Array<[string, string, string | null, boolean]> = [];
   const created: string[] = [];
   let membershipChanges = 0;
+  let healthAlerts = 0;
   const errors: string[] = [];
   let disconnected = 0;
 
@@ -26,12 +28,13 @@ void test("parses chunked SSE events and sends the browser registration", async 
           start(controller) {
             streamController = controller;
             const wire = [
-              '\uFEFFevent: connected\r\ndata: {"stream":"stream-a","boot":"boot-a"}\r\n\r\n',
+              '\uFEFFevent: connected\r\ndata: {"stream":"stream-a","boot":"boot-a","providerHealthHints":true}\r\n\r\n',
               'event: status\ndata: {"session":"s1","boot":"boot-a","version":4,\ndata: "status":"running","title":null}\n\n',
               'event: status\ndata: {"session":"s2","boot":"boot-a","version":1,"status":"waiting","title":"Saved 雪","hasPendingUserQuestion":true}\n\n',
               'event: status\ndata: {"session":"s2","boot":"boot-a","version":2,"status":"waiting","title":"Saved 雪","hasPendingUserQuestion":false}\n\n',
               'event: change\ndata: {"session":"s1","boot":"boot-a","version":3}\n\n',
               'event: session-created\ndata: {"session":"session-雪"}\n\n',
+              "event: provider-health\ndata: {}\n\n",
               "event: sessions-changed\ndata: {}\n\n",
             ].join("");
             const bytes = encoder.encode(wire);
@@ -50,7 +53,8 @@ void test("parses chunked SSE events and sends the browser registration", async 
   );
 
   const events = new SessionEvents(new URL("https://server.example/path"), {
-    connected(boot, streamId) {
+    connected(boot, streamId, capabilities) {
+      features.push(capabilities);
       connected.push(boot);
       streamIds.push(streamId);
     },
@@ -63,6 +67,9 @@ void test("parses chunked SSE events and sends the browser registration", async 
     },
     created(session) {
       created.push(session);
+    },
+    providerHealthAttention() {
+      healthAlerts++;
     },
     sessionsChanged() {
       membershipChanges++;
@@ -85,6 +92,8 @@ void test("parses chunked SSE events and sends the browser registration", async 
       calls.some((call) => call.options?.method === "POST"),
   );
 
+  assert.deepEqual(features, [{ providerHealthHints: true, rowSplices: false }]);
+  assert.equal(healthAlerts, 1);
   assert.deepEqual(connected, ["boot-a"]);
   assert.deepEqual(streamIds, ["stream-a"]);
   assert.deepEqual(changes, [["s1", "1:boot-a:3:1"]]);

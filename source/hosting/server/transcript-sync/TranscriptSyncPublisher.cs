@@ -472,7 +472,7 @@ internal sealed partial class TranscriptSyncPublisher(UrdStore store, SessionMan
   }
 
   internal sealed record Publication(TranscriptFrameCursor Cursor, TranscriptSyncSource Source,
-      TranscriptBlockVersion[] Versions, string RowStamp,
+      TranscriptBlockVersion[] Versions, string RowStamp, string[]? RowVersions,
       TranscriptControlFrame Control, long[] Ordinals, TranscriptSourceAnchor? Anchor, long EntryCount,
       HashSet<Guid> Children);
 

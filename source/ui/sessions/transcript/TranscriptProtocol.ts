@@ -140,7 +140,13 @@ interface TranscriptWindowMetadata {
   readonly workVersion?: number | null;
 }
 
+export interface TranscriptReplaceRange {
+  readonly start: number;
+  readonly deleteCount: number;
+}
+
 interface TranscriptWindowPart extends TranscriptWindowMetadata {
+  readonly rowRange?: TranscriptReplaceRange;
   readonly blockCount: number;
   readonly blocks: readonly (TranscriptBlock | TranscriptBlockVersion)[];
 }
@@ -177,6 +183,7 @@ export interface TranscriptWatch {
   readonly viewportHeight: number;
   readonly viewportWidth: number;
   readonly coverage?: TranscriptCoverageRequest;
+  readonly rowSplices?: true;
   readonly foldGeneration?: number;
   readonly openWork?: readonly string[];
   readonly retainedBoards?: readonly {
@@ -225,7 +232,7 @@ export interface TranscriptFrame extends TranscriptCursor {
   readonly baseSequence?: number;
   readonly watermark?: string;
   readonly rowStamp?: string;
-  readonly replaceRange?: { readonly start: number; readonly deleteCount: number };
+  readonly replaceRange?: TranscriptReplaceRange;
   readonly snapshot?: SessionSnapshot | null;
   readonly snapshotVersion?: number;
   readonly questionsVersion?: number;

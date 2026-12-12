@@ -835,6 +835,47 @@ void test("Transcript hidden-budget eviction drops old bodies and stops the watc
   }
 });
 
+void test("row splices replace mutable facts independently of blocks and reject a bad base range", () => {
+  const { sync, frame, apply, watch } = fixture();
+  try {
+    sync.enableRowSplices("stream");
+    sync.select("chat", "stream");
+    const first = board(frame(1), body(1), body(2), body(3));
+    sync.receive("transcriptSnapshot", first, 100);
+    apply("chat");
+    const request = watch();
+    assert.equal(request.rowSplices, true);
+    const changed = { ...row(2), preparationInWork: ["tools"] };
+    const delta = {
+      ...frame(2),
+      replaceRange: { start: 3, deleteCount: 0 },
+      window: {
+        ...first.window,
+        blocks: [],
+        rows: [changed],
+        rowRange: { start: 1, deleteCount: 1 },
+      },
+    };
+    const metadata = { ...delta, window: { ...delta.window, rows: [] } };
+    sync.receive("transcriptDelta", { ...metadata, partIndex: 0, partCount: 2 }, 100);
+    assert.equal(sync.read("chat").staging, null);
+    sync.receive("transcriptDelta", { ...delta, partIndex: 1, partCount: 2 }, 100);
+    apply("chat");
+    const updated = sync.read("chat").ready?.window;
+    assert.deepEqual(updated?.rows, [row(1), changed, row(3)]);
+    assert.equal(updated?.rows[0], first.window.rows[0]);
+    assert.equal(watch(), request);
+    const window = { ...delta.window, rowRange: { start: 3, deleteCount: 1 } };
+    sync.receive("transcriptDelta", { ...delta, sequence: 3, baseSequence: 2, window }, 100);
+    assert.notEqual(watch(), request);
+    assert.equal(sync.read("chat").ready?.window, updated);
+    sync.select("chat", "older-host");
+    assert.ok(!("rowSplices" in watch()));
+  } finally {
+    sync.select(null, null);
+  }
+});
+
 void test("Transcript admission counts shared warm and spliced bodies once but retains their settled cost", () => {
   const { sync, frame, apply, watch } = fixture();
   const source = { start: 0, end: 1_300_000 };

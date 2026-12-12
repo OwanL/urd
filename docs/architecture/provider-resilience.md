@@ -70,7 +70,7 @@ one machine, not distributed coordination.
 - `ProviderManager.ReadHealth(connectionId)` reports state, down-since (retained through recovery),
   last useful wire progress or completed reply, a scheduled future probe time or `ProbeEligible`, classified
   reason and optional HTTP status, total waiting requests and counts by attributed agent/session ID.
-  Health contains no provider error text, is not persisted and is not yet exposed over HTTP.
+  Health contains no provider error text and is not persisted. The browser reads a grouped view over HTTP.
 
 ### Provider pause and subagent start fallback
 
@@ -143,7 +143,9 @@ one machine, not distributed coordination.
 
 - A global warning beside the workspace controls appears after a provider is continuously
   `Down` for at least 30 seconds. Its popover shows provider status, failure, down time, retry or
-  probe state, and affected chats with agent counts. A connected workspace polls every two seconds.
+  probe state, and affected chats with agent counts. A visible workspace reads health on connection
+  and when the event stream signals a new outage or queue. It polls every two seconds only while
+  a provider is down, requests are waiting, or a failed read needs a retry.
   A successful probe entering `Recovering` clears that provider's warning on the next read even
   though ramp limits and `DownSince` remain. A probe eligible to run has no countdown.
 - Retry and queue feedback appears at the transcript tail, for example: “Waiting on Anthropic:

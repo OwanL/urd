@@ -44,8 +44,10 @@ public sealed class TranscriptWatchPublisherTests {
     }
   }
 
-  [Fact]
-  public async Task ToolRowFactsPushWithoutChangingTheTranscriptCursor() {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task ToolRowFactsPushWithoutChangingTheTranscriptCursor(bool rowSplices) {
     await using var host = new TranscriptWatchFixture(Timeout.InfiniteTimeSpan);
     var session = await host.Sessions.CreatePrimaryAsync();
     var run = TranscriptWorkFixture.Begin(host.Store, session.Id);
@@ -56,8 +58,9 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.True(host.Store.LlmResponses.CompleteRequest(run,
         new(requestId, ExecutionOutcome.Completed, ToolCalls: [call])));
 
-    var request = await WatchTailAsync(host, session.Id);
+    var request = await WatchTailAsync(host, session.Id, rowSplices);
     JsonElement initial = await ReadFrameAsync(host.Page, "transcriptSnapshot", request.RequestId, host.Deadline.Token);
+    Assert.False(initial.GetProperty("window").TryGetProperty("rowRange", out _));
     string watermark = initial.GetProperty("watermark").GetString()!;
     string rowStamp = initial.GetProperty("rowStamp").GetString()!;
 
@@ -68,6 +71,10 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.Equal(initial.GetProperty("sequence").GetInt64(), update.GetProperty("baseSequence").GetInt64());
     Assert.Equal(watermark, update.GetProperty("watermark").GetString());
     Assert.NotEqual(rowStamp, update.GetProperty("rowStamp").GetString());
+    var window = update.GetProperty("window");
+    Assert.Equal(rowSplices, window.TryGetProperty("rowRange", out _));
+    int total = initial.GetProperty("window").GetProperty("rows").GetArrayLength();
+    Assert.Equal(rowSplices ? 1 : total, window.GetProperty("rows").GetArrayLength());
   }
 
   [Fact]
@@ -140,7 +147,7 @@ public sealed class TranscriptWatchPublisherTests {
     Guid provider = TranscriptWorkFixture.StartRequest(host.Store, run), message = Guid.NewGuid();
     Assert.True(host.Store.LlmResponses.Append(run, new(provider, message, 0, "original", false)));
 
-    var request = await WatchTailAsync(host, session.Id);
+    var request = await WatchTailAsync(host, session.Id, rowSplices: true);
     JsonElement initial = await ReadAsync("transcriptSnapshot", request.RequestId);
     long applied = initial.GetProperty("sequence").GetInt64();
     string? watermark = initial.GetProperty("watermark").GetString();
@@ -158,6 +165,9 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.Equal(epoch, delta.GetProperty("epoch").GetGuid());
     Assert.NotEqual(watermark, delta.GetProperty("watermark").GetString());
     Assert.True(delta.GetProperty("replaceRange").GetProperty("start").GetInt32() > 0);
+    var window = delta.GetProperty("window");
+    Assert.True(window.GetProperty("rowRange").GetProperty("start").GetInt32() > 0);
+    Assert.True(window.GetProperty("rows").GetArrayLength() < initial.GetProperty("window").GetProperty("rows").GetArrayLength());
 
     JsonElement heartbeat = await ReadAsync("transcriptHeartbeat", request.RequestId);
     Assert.Equal(applied, heartbeat.GetProperty("sequence").GetInt64());
@@ -302,10 +312,10 @@ public sealed class TranscriptWatchPublisherTests {
     Assert.Equal(displayed, Assert.Single(retract.GetProperty("invalidatedSessions").EnumerateArray()).GetGuid());
   }
 
-  private static async Task<TranscriptWatchRequest> WatchTailAsync(TranscriptWatchFixture host, Guid session) {
+  private static async Task<TranscriptWatchRequest> WatchTailAsync(TranscriptWatchFixture host, Guid session, bool rowSplices = false) {
     await host.Page.UpdateAsync(host.Sessions, [session], [session], host.Deadline.Token);
     var request = new TranscriptWatchRequest(TranscriptWatchRequest.CurrentVersion, session, Guid.NewGuid(),
-        TranscriptWatchTarget.Tail, Command: 1);
+        TranscriptWatchTarget.Tail, Command: 1, RowSplices: rowSplices);
     Assert.Equal(204, await host.Page.SetTranscriptAsync(request, host.Deadline.Token));
     return request;
   }

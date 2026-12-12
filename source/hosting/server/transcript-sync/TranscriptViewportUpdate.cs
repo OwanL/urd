@@ -24,15 +24,28 @@ internal sealed record TranscriptViewportUpdate(TranscriptBlockWindow Board, Tra
       TranscriptBlockVersion[]? known = null) => Build(window, versions, null, versions.Length, known);
 
   internal static TranscriptViewportUpdate Replace(TranscriptBlockWindow window, TranscriptBlockVersion[] versions,
-      TranscriptBlockVersion[] previous) {
+      TranscriptBlockVersion[] previous, string[]? rowVersions = null, string[]? previousRows = null) {
+    var (range, count) = Changes(versions, previous);
+    var update = Build(window, versions, range, count, null);
+    if (rowVersions is null || previousRows is null)
+      return update;
+
+    // Several blocks can share a row, and a row's mutable facts can change without a block edit.
+    var (rowRange, rowCount) = Changes(rowVersions, previousRows);
+    if (rowCount == window.Rows.Count)
+      return update;
+    var rows = window.Rows.Skip(rowRange.Start).Take(rowCount).ToArray();
+    return update with { Window = update.Window with { Rows = rows, RowRange = rowRange } };
+  }
+
+  private static (TranscriptReplaceRange Range, int Count) Changes<T>(T[] current, T[] previous) where T : IEquatable<T> {
     int prefix = 0, suffix = 0;
-    int common = Math.Min(previous.Length, versions.Length);
-    while (prefix < common && versions[prefix] == previous[prefix])
+    int common = Math.Min(previous.Length, current.Length);
+    while (prefix < common && current[prefix].Equals(previous[prefix]))
       prefix++;
-    while (suffix < common - prefix && versions[^(suffix + 1)] == previous[^(suffix + 1)])
+    while (suffix < common - prefix && current[^(suffix + 1)].Equals(previous[^(suffix + 1)]))
       suffix++;
-    var range = new TranscriptReplaceRange(prefix, previous.Length - prefix - suffix);
-    return Build(window, versions, range, versions.Length - prefix - suffix, null);
+    return (new(prefix, previous.Length - prefix - suffix), current.Length - prefix - suffix);
   }
 
   private static TranscriptViewportUpdate Build(TranscriptBlockWindow window, TranscriptBlockVersion[] versions,
@@ -61,4 +74,5 @@ internal sealed record TranscriptBlockBody(string Id, string ContentStamp, long 
 internal sealed record TranscriptReplaceRange(int Start, int DeleteCount);
 internal sealed record TranscriptViewportPart(TranscriptPositionState State, int FormatterVersion,
     IReadOnlyList<TranscriptBlockVersion> Blocks, IReadOnlyList<TranscriptRowFacts> Rows,
-    bool HasBefore, bool HasAfter, int BlockCount, long WorkVersion);
+    bool HasBefore, bool HasAfter, int BlockCount, long WorkVersion,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TranscriptReplaceRange? RowRange = null);

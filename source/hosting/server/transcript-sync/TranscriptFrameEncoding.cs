@@ -68,11 +68,17 @@ internal static class TranscriptFrameEncoding {
     }
   }
 
-  internal static string Stamp<T>(IEnumerable<T> rows) {
+  // Derive optional row versions from the same bounded encoding used for the whole-board stamp.
+  internal static string Stamp<T>(IReadOnlyList<T> rows, string[]? versions = null) {
     using var buffer = new FrameBuffer();
     using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-    foreach (T row in rows) {
-      buffer.Measure(row);
+    Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+    for (int index = 0; index < rows.Count; index++) {
+      buffer.Measure(rows[index]);
+      if (versions is not null) {
+        SHA256.HashData(buffer.Written, digest);
+        versions[index] = Convert.ToHexString(digest);
+      }
       hash.AppendData(buffer.Written);
       hash.AppendData("\n"u8);
     }

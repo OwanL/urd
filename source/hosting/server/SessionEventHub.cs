@@ -80,6 +80,8 @@ internal sealed class SessionEventHub : IDisposable {
     Broadcast(new SessionSseEvent("sessions-changed", null, new { }));
   }
 
+  internal void ProviderHealthAttention() => Broadcast(new SessionSseEvent("provider-health", null, new { }));
+
   internal void WorkspaceTabsChanged() => Broadcast(new SessionSseEvent("workspace-tabs-changed", null, new { }));
 
   private void OnWorkspaceTabReturned(Guid sessionId, long revision) =>

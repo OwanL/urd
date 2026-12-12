@@ -14,7 +14,8 @@ internal sealed class ProviderRequests(
     AsyncLock gate, ProviderStorage storage, ModelSettingsStorage modelSettings, OpenAIInferenceClient inference,
     AnthropicInferenceClient anthropic, Func<Guid, long, CancellationToken, Task<ProviderState>> getCredentials,
     Action throwIfStopping, Action<ProviderState> ensureAvailable, Action<ProviderState> requireCurrentGrant,
-    UsageStorage usage, ModelPriceCatalog? prices, TimeProvider retryClock, Action<ProviderDiagnostic>? diagnose) {
+    UsageStorage usage, ModelPriceCatalog? prices, TimeProvider retryClock, Action<ProviderDiagnostic>? diagnose,
+    Action onHealthAttention) {
   internal const string RetractPartialResponseProperty = "urd.retract_partial_response";
   internal const string RateLimitStatusProperty = "urd.rate_limit_retry_status";
   private static readonly ChatResponseUpdate responseRetraction = new();
@@ -391,7 +392,7 @@ internal sealed class ProviderRequests(
     using var held = await gate.AcquireAsync(cancellationToken);
     cancellationToken.ThrowIfCancellationRequested();
     throwIfStopping();
-    return healthByConnection.GetOrAdd(connectionId, _ => new(retryClock, Random.Shared.NextDouble));
+    return healthByConnection.GetOrAdd(connectionId, _ => new(retryClock, Random.Shared.NextDouble, onHealthAttention));
   }
 
   private async Task<bool> IsCurrentHealthAsync(Guid connectionId, ProviderHealth health, CancellationToken cancellationToken) {

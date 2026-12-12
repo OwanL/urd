@@ -39,8 +39,13 @@ interface ChangeNotice extends SessionChangeDetails {
   readonly notice: string;
 }
 
+interface StreamCapabilities {
+  readonly rowSplices: boolean;
+  readonly providerHealthHints: boolean;
+}
+
 export interface SessionEventCallbacks {
-  connected(boot: string, streamId: string): void;
+  connected(boot: string, streamId: string, capabilities: StreamCapabilities): void;
   registered?(streamId: string, open: readonly string[]): void;
   change?(session: string, notice: string, details: SessionChangeDetails): void;
   status(
@@ -60,6 +65,7 @@ export interface SessionEventCallbacks {
   disconnected(): void;
   error?(message: string): void;
   provisioning?(stage: BrowserProvisioningStage, detail: string | null): void;
+  providerHealthAttention?(): void;
   snoozeChanged?(): void;
   workspaceTabsChanged?(): void;
   workspaceTabReturned?(sessionId: string, revision: number): void;
@@ -276,7 +282,13 @@ export class SessionEvents {
       this.connectionNumber++;
       this.registration = null;
       this.updatePending = true;
-      this.call(() => this.callbacks.connected(event.boot as string, event.stream as string));
+      const capabilities = {
+        rowSplices: event.rowSplices === true,
+        providerHealthHints: event.providerHealthHints === true,
+      };
+      this.call(() =>
+        this.callbacks.connected(event.boot as string, event.stream as string, capabilities),
+      );
       if (this.isCurrent(generation)) void this.sendUpdates(generation);
       return;
     }
@@ -318,6 +330,11 @@ export class SessionEvents {
       this.call(() =>
         this.callbacks.provisioning?.(event.state as BrowserProvisioningStage, detail),
       );
+      return;
+    }
+
+    if (message.event === "provider-health") {
+      this.call(() => this.callbacks.providerHealthAttention?.());
       return;
     }
 

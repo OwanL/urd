@@ -6,7 +6,12 @@ import { nextSnapshotOrder, type SessionSnapshot } from "../SessionSnapshot.ts";
 import type { ToolDraft } from "../SessionEvents.ts";
 import type { SessionMetricsValue } from "../SessionMetrics.ts";
 import type { TranscriptEntryRef } from "./Messages.ts";
-import { TranscriptFrames, retainedBlockBytes, type TranscriptBatch } from "./TranscriptFrames.ts";
+import {
+  TranscriptFrames,
+  retainedBytes,
+  type TranscriptBatch,
+  type TranscriptRecord,
+} from "./TranscriptFrames.ts";
 import {
   followLatest,
   forgetTranscriptPosition,
@@ -73,7 +78,7 @@ export interface TranscriptChatView {
 const byteBudget = 12 * 1024 * 1024;
 const hiddenBudget = 4 * 1024 * 1024;
 const recentChats = 4;
-const reusedByWindow = new WeakMap<TranscriptWindow, readonly TranscriptBlock[]>();
+const reusedByWindow = new WeakMap<TranscriptWindow, readonly TranscriptRecord[]>();
 const latest = { kind: "tail" } as const;
 const initialView: TranscriptChatView = {
   ready: null,
@@ -142,6 +147,7 @@ export class TranscriptSync {
   private readonly listeners = new Map<string, Set<() => void>>();
   private session: string | null = null;
   private stream: string | null = null;
+  private rowSpliceStream: string | null = null;
   private registered = false;
   private displayed: string | null = null;
   private root: string | undefined;
@@ -171,6 +177,11 @@ export class TranscriptSync {
     this.loadPosition = readPosition;
     this.writePosition = writePosition;
     this.makeId = makeId;
+  }
+
+  // Older v4 hosts reject unknown watch properties. Support belongs to one connection.
+  enableRowSplices(stream: string): void {
+    this.rowSpliceStream = stream;
   }
 
   read(session: string): TranscriptChatView {
@@ -651,7 +662,7 @@ export class TranscriptSync {
 
   private accept(
     watch: Watch,
-    { frame, window, bytes, reusedBlocks }: TranscriptBatch,
+    { frame, window, bytes, reused }: TranscriptBatch,
     watermark: string,
   ): void {
     const prior = watch.received;
@@ -696,7 +707,7 @@ export class TranscriptSync {
     const nextWindow =
       confirmed?.window ??
       (window ? { ...window, openWork: view.openWork } : (prior?.window ?? null));
-    if (window && nextWindow && !confirmed) reusedByWindow.set(nextWindow, reusedBlocks);
+    if (window && nextWindow && !confirmed) reusedByWindow.set(nextWindow, reused);
     if (!confirmed) this.admit(watch, bytes, window ? nextWindow : null);
     watch.watermark = watermark;
     const snapshot = frame.snapshot ?? prior?.snapshot ?? null;
@@ -789,12 +800,13 @@ export class TranscriptSync {
     }
     if (nextWindow) boards.set(nextWindow, extra);
     let bytes = nextWindow ? 0 : extra;
-    const seen = new Set<TranscriptBlock>();
+    const seen = new Set<TranscriptRecord>();
     for (const [window, size] of boards) {
       bytes += size;
-      for (const block of reusedByWindow.get(window) ?? [])
-        if (seen.has(block)) bytes -= retainedBlockBytes(block);
+      for (const record of reusedByWindow.get(window) ?? [])
+        if (seen.has(record)) bytes -= retainedBytes(record);
       for (const block of window.blocks) seen.add(block);
+      for (const row of window.rows) seen.add(row);
     }
     this.trimReady(byteBudget - bytes, false, true);
     if (bytes > byteBudget)
@@ -951,6 +963,7 @@ export class TranscriptSync {
         : null;
     const request: TranscriptWatch = {
       version: 4,
+      ...(stream === this.rowSpliceStream ? { rowSplices: true } : {}),
       command: ++this.command,
       session,
       ...(this.root ? { root: this.root } : {}),

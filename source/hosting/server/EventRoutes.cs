@@ -35,7 +35,9 @@ internal static class EventRoutes {
       http.Response.Headers["X-Accel-Buffering"] = "no";
       http.Response.Headers["X-Content-Type-Options"] = "nosniff";
       JsonSerializerOptions json = http.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
-      await WriteEventAsync(http, "connected", new { stream = page.Id, boot = page.Boot }, json);
+      await WriteEventAsync(http, "connected", new {
+        stream = page.Id, boot = page.Boot, rowSplices = true, providerHealthHints = true
+      }, json);
 
       while (!http.RequestAborted.IsCancellationRequested) {
         SessionSseRead next = await page.ReadNextAsync(http.RequestAborted);

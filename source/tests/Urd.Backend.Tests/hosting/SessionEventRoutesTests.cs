@@ -34,6 +34,8 @@ public sealed class SessionEventRoutesTests {
     JsonElement connected = await ReadEventAsync(reader, "connected");
     Guid streamId = connected.GetProperty("stream").GetGuid();
     Assert.NotEqual(Guid.Empty, connected.GetProperty("boot").GetGuid());
+    Assert.True(connected.GetProperty("rowSplices").GetBoolean());
+    Assert.True(connected.GetProperty("providerHealthHints").GetBoolean());
 
     using HttpResponseMessage created = await RequestAsync(server.Client, HttpMethod.Post, "/api/sessions", JsonBody("{}"));
     Assert.Equal(HttpStatusCode.Created, created.StatusCode);

@@ -11,7 +11,8 @@ public sealed class ProviderHealthTests {
   [Fact]
   public async Task ThreeFailuresWithinRollingWindowTripEvenWithSuccessBetweenThem() {
     var clock = new ManualProviderClock();
-    var health = new ProviderHealth(clock, () => 1);
+    int alerts = 0;
+    var health = new ProviderHealth(clock, () => 1, () => alerts++);
     (await Enter(health)).Fail(unavailable);
     clock.Advance(TimeSpan.FromSeconds(29));
     (await Enter(health)).Fail(unavailable);
@@ -19,7 +20,9 @@ public sealed class ProviderHealthTests {
     clock.Advance(TimeSpan.FromSeconds(1));
     (await Enter(health)).Fail(unavailable);
     Assert.Equal(ProviderHealthState.Healthy, health.Read().State); // First failure expired at 30 seconds.
+    Assert.Equal(0, alerts);
     (await Enter(health)).Fail(unavailable);
+    Assert.Equal(1, alerts);
     var snapshot = health.Read();
     Assert.Equal(ProviderHealthState.Down, snapshot.State);
     Assert.Equal(ProviderFailure.ProviderUnavailable, snapshot.Reason);
@@ -104,7 +107,8 @@ public sealed class ProviderHealthTests {
   [InlineData(true)]
   public async Task HealthySuccessExtendsTheDeadlineForARetryStillInCooldown(bool queuedAtSuccess) {
     var clock = new ManualProviderClock();
-    var health = new ProviderHealth(clock, () => 1);
+    int alerts = 0;
+    var health = new ProviderHealth(clock, () => 1, () => alerts++);
     using var concurrent = await Enter(health);
     (await Enter(health)).Fail(Failure(503, retryAfter: TimeSpan.FromMinutes(30)));
     Task<ProviderHealth.Attempt>? retry = queuedAtSuccess ? QueueRetry() : null;
@@ -112,6 +116,7 @@ public sealed class ProviderHealthTests {
     clock.Advance(TimeSpan.FromMinutes(1));
     concurrent.Succeed();
     retry ??= QueueRetry();
+    Assert.Equal(1, alerts);
     Assert.Equal(ProviderHealthState.Healthy, health.Read().State);
     Assert.Equal(1, health.Read().WaitingCount);
 

@@ -134,7 +134,7 @@ public sealed class DatabaseSchemaExecutionTests {
     using var database = new TemporaryDatabase();
     Guid input = Guid.NewGuid(), request = Guid.Empty;
     ExecutionIdentity execution;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       execution = store.SubmitPrompt(input: input);
       if (schema == 49)
         request = store.Executions.CreateNextRequest(execution)!.RequestId;

@@ -11,7 +11,7 @@ public sealed class DatabaseSchemaHistoryTests {
   public void Schema37UpgradePreservesSenderAttributionAndInputOrdinalHighWater() {
     using var database = new TemporaryDatabase();
     Guid sender = Guid.NewGuid(), recipient = Guid.NewGuid(), input = Guid.NewGuid(), run = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(sender);
       store.Sessions.CreatePrimary(recipient);
       Assert.True(store.UserMessages.Submit(recipient, 0, new(input, 0, "retained question", TestLlmSelection.Default),
@@ -77,7 +77,7 @@ public sealed class DatabaseSchemaHistoryTests {
   public void Schema59RunHistoryIndexMigrationPreservesTranscriptOnFailureAndRetry() {
     using var database = new TemporaryDatabase();
     Guid input = Guid.NewGuid();
-    using UrdStore original = UrdStore.Open(database.Path);
+    using UrdStore original = TestStore.Open(database);
     var execution = original.SubmitPrompt(input: input);
     original.StartFirstRequest(execution);
     Guid session = execution.SessionId;

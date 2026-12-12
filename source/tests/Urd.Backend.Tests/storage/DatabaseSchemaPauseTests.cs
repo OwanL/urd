@@ -27,7 +27,7 @@ public sealed class DatabaseSchemaPauseTests {
     Guid provider = Guid.NewGuid();
     ExecutionIdentity identity;
     ContinuationReceipt receipt;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       identity = store.SubmitPrompt("paused prompt");
       var cause = new PauseCause(PauseReason.Quota, provider, "fixture", () => true);
       store.Pauses.Register(identity, cause, "main");
@@ -77,7 +77,7 @@ public sealed class DatabaseSchemaPauseTests {
     Guid interrupt = Guid.NewGuid();
     ExecutionIdentity identity;
     ContinuationReceipt receipt;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       identity = store.SubmitPrompt("paused prompt");
       Assert.True(store.Prepass.WritePruningProgress(identity, Guid.Empty, new("tools", "running", 2, 2), null, null));
       Assert.True(store.Prepass.RecordPreview(identity, "pruning.tools", "retained output", "retained reasoning").Accepted);
@@ -110,7 +110,7 @@ public sealed class DatabaseSchemaPauseTests {
     Guid checkpoint = Guid.NewGuid();
     ExecutionIdentity execution;
     ContinuationReceipt receipt;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       execution = store.SubmitPrompt();
       Assert.Contains(execution.ExecutionId, store.Executions.RequestInterrupt(execution));
       receipt = store.ResumePause(execution);

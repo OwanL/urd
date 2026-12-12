@@ -30,6 +30,20 @@ public sealed class WebReadOutputTests {
   }
 
   [Fact]
+  public async Task LargeReadWithFileAccessStillSpillsTheWholeExtraction() {
+    string text = new string('x', WebReadLimits.InlineTextBytes) + "😀";
+    ToolOutput result = await Present(new WebPageVisit("https://example.com/final", 200, "text/plain", "", null,
+      System.Text.Encoding.UTF8.GetBytes(text), null, true));
+    string path = Assert.IsType<ToolOutputSpill>(result.Spill).Path;
+    try {
+      Assert.Contains(path, result.Text, StringComparison.Ordinal);
+      Assert.Equal(text, await File.ReadAllTextAsync(path));
+    } finally {
+      File.Delete(path);
+    }
+  }
+
+  [Fact]
   public async Task PdfTextIsExtractedAndScannedPdfsAreUnsupported() {
     var readable = new WebPageVisit("https://example.com/final", 200, "application/pdf", "", null,
       WebReadTestPdf.WithTextLayer(), null, true);
@@ -46,5 +60,5 @@ public sealed class WebReadOutputTests {
   }
 
   private static Task<ToolOutput> Present(WebPageVisit visit) =>
-    WebReadOutput.Present(visit, "https://example.com/source", CancellationToken.None);
+    new WebReadOutput().Present(visit, "https://example.com/source", CancellationToken.None);
 }

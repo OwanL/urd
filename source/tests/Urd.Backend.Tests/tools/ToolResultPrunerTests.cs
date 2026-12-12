@@ -52,7 +52,8 @@ public sealed class ToolResultPrunerTests {
   [InlineData("read")]
   [InlineData("Read")]
   [InlineData("read_file")]
-  public void ReadAliasesBypassPruning(string name) {
+  [InlineData("web_read")]
+  public void ReadResultsBypassPruning(string name) {
     ToolOutput output = new(RepeatedLines(), []);
     Assert.Same(output, Prune(name, output));
   }

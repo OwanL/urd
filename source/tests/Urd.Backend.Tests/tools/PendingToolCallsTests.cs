@@ -56,6 +56,7 @@ public sealed class PendingToolCallsTests {
     try {
       ToolOutput output = await cancel.RunAsync(Arguments, context, CancellationToken.None).WaitAsync(TestTimeout);
       Assert.Equal(2, output.Details!.Value.GetProperty("cancellationRequested").GetInt32());
+      Assert.Contains("background tool call", output.Text, StringComparison.Ordinal);
       Assert.False(caller.IsCancellationRequested);
       Assert.True(sibling.IsCancellationRequested);
       Assert.True(otherRequest.IsCancellationRequested);
@@ -67,6 +68,7 @@ public sealed class PendingToolCallsTests {
       Assert.Equal("list_pending_calls", list.Name);
       Assert.Equal("cancel_pending_calls", cancel.Name);
       Assert.All(new AgentTool[] { list, cancel }, tool => {
+        Assert.Contains("background tool calls", tool.Description, StringComparison.Ordinal);
         Assert.Equal("object", tool.ParametersSchema.GetProperty("type").GetString());
         Assert.Empty(tool.ParametersSchema.GetProperty("properties").EnumerateObject());
       });

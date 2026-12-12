@@ -43,8 +43,9 @@ authored guidance separate from user/project resources.
   default. Apply current ignore/include rules and safety checks even to protected files. Order
   selected documents by scope depth and path. Skills are `SKILL.md` metadata (name, description and
   path) from the project and packaged directory. Their bodies are read on demand, with referenced
-  paths resolved relative to that skill. A selected project skill can shadow an unprotected packaged
-  skill of the same name; protection uses stable paths, not display names.
+  paths relative to the skill directory unless the skill specifies another base. A selected project
+  skill can shadow an unprotected packaged skill of the same name; protection uses stable paths,
+  not display names.
 - **Index:** a shared path-only SQLite catalog beside the session DB
   (`<DataRoot>/urd.sqlite.instructions.sqlite`) survives restart. Serve last-known paths while
   single-flight reconciliation works in the background; watch active roots incrementally. If
@@ -59,7 +60,9 @@ authored guidance separate from user/project resources.
   [attempt recording](execution.md#send-attempt-and-result-recording). Do not publish a partly
   selected snapshot. Planning compaction reads the active context without discovery/selection.
   Ordinary continuation and reopening reuse the snapshot. Stored exposure does not authorize
-  incompatible or disabled tools.
+  incompatible or disabled tools. On restore, recognize the exact previous declarations for
+  `list_pending_calls`, `cancel_pending_calls` and `web_read` so the scope clarifications and
+  optional paging argument work without compaction. Do not rewrite the saved boundary or calls.
 
 ## Pruning
 
@@ -104,12 +107,13 @@ No standalone manual re-prune.
   with a separate saved bucket/exact-model choice. Children use their assigned bucket under the
   primary's live provider policy. Skip unavailable choices with a warning, never substitute the main
   model. Ordinary failed tool selection keeps all tools; failed skill or instruction selection keeps
-  only protected resources. Successful siblings still apply. Confirmed instruction overflow retries
-  by dropping the largest unprotected UTF-8 bodies (one, then two, then four, always trying the
-  smallest alone); show cumulative omissions even on success. If selection still fails, the
-  protected-only rule applies. Cancellation does not start the main request; a save/cleanup fault
-  fences it rather than falling back. Keep per-category outcomes inspectable and distinguish a
-  fallback from successful selection.
+  only protected resources. Successful siblings still apply. On instruction overflow, first retry
+  without optional text/references; if it still overflows, split candidates sequentially in halves
+  while preserving original IDs. Validate each answer only against submitted IDs and combine
+  selections in original order. A single entry that still overflows triggers the protected-only
+  fallback with a clear warning; successful selection never hides dropped candidates. Cancellation
+  does not start the main request; a save/cleanup fault fences it rather than falling back. Keep
+  per-category outcomes inspectable and distinguish a fallback from successful selection.
 
 ## First-message title
 

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Urd.Core.Tools;
 using Xunit;
@@ -6,6 +7,69 @@ namespace Urd.Backend.Tests.Tools;
 
 // Argument validation and failure settlement for web_read; content settlement lives in WebReadOutputTests.
 public sealed class WebReadToolTests {
+  private const string Url = "https://example.com/source";
+  private static readonly ToolContext restricted = new ToolContext(".", Guid.NewGuid(), "web-read-test", false, _ => { }) {
+    CanReadLocalFiles = false
+  };
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task WithoutFileAccessPagesRoundTripTheSameExtractionWithoutRefetching(bool manyLines) {
+    string text = manyLines ? "start" + new string('\n', 4200) + "end"
+        : new string('a', 8191) + "😀" + new string('界', 2728) + "  \r\n\nend";
+    var browser = new WebBrowser();
+    await browser.DisposeAsync(); // Any attempted navigation fails.
+    var tool = new WebReadTool(browser);
+    ToolOutput first = await Start(tool, text);
+    string cursor = Cursor(first);
+    Assert.Null(first.Spill);
+    Assert.Equal(JsonValueKind.Null, first.Details!.Value.GetProperty("spillPath").ValueKind);
+    Assert.False(first.Details.Value.GetProperty("extractionTruncated").GetBoolean());
+    Assert.Contains(cursor, first.Text, StringComparison.Ordinal);
+    ToolOutput[] parallel = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => Continue(tool, cursor))));
+    Assert.All(parallel, page => Assert.Equal(parallel[0].Text, page.Text));
+    ToolOutput second = parallel[0];
+    ToolOutput last = await Continue(tool, Cursor(second));
+    Assert.Equal(JsonValueKind.Null, last.Details!.Value.GetProperty("nextCursor").ValueKind);
+    Assert.Equal(text, Body(first) + Body(second) + Body(last));
+
+    static string Body(ToolOutput page) {
+      Assert.False(page.IsError, page.Text);
+      Assert.True(ToolOutputLimit.Fits(page.Text));
+      string body = page.Text.Split("\n\n", 2)[1];
+      Assert.InRange(Encoding.UTF8.GetByteCount(body), 1, WebReadLimits.InlineTextBytes);
+      return body;
+    }
+  }
+
+  [Fact]
+  public async Task CursorsRequireTheOriginalUrlAndToolAndExpireAfterEviction() {
+    var browser = new WebBrowser();
+    await browser.DisposeAsync();
+    var tool = new WebReadTool(browser);
+    string text = new string('a', WebReadLimits.InlineTextBytes + 1);
+    string cursor = Cursor(await Start(tool, text));
+    Assert.True((await Continue(tool, cursor, "https://example.com/final")).IsError);
+    Assert.True((await Continue(new WebReadTool(browser), cursor)).IsError);
+    Assert.True((await Continue(tool, "/etc/passwd")).IsError);
+    Assert.False((await Continue(tool, cursor)).IsError);
+    for (int i = 0; i < 4; i++)
+      await Start(tool, text);
+    ToolOutput expired = await Continue(tool, cursor);
+    Assert.True(expired.IsError);
+    Assert.Contains("expired", expired.Text, StringComparison.Ordinal);
+  }
+
+  private static Task<ToolOutput> Start(WebReadTool tool, string text) =>
+    tool.Present(new WebPageVisit("https://example.com/final", 200, "text/plain", "", null,
+      Encoding.UTF8.GetBytes(text), null, true), Url, restricted, CancellationToken.None);
+
+  private static Task<ToolOutput> Continue(WebReadTool tool, string cursor, string url = Url) =>
+    tool.RunAsync(JsonSerializer.SerializeToElement(new { url, cursor }), restricted, CancellationToken.None);
+
+  private static string Cursor(ToolOutput page) => page.Details!.Value.GetProperty("nextCursor").GetString()!;
+
   [Fact]
   public async Task NonPublicUrlsAreRejectedWithoutContactingTheBrowser() {
     var tool = new WebReadTool(new WebBrowser());
@@ -54,6 +118,7 @@ public sealed class WebReadToolTests {
     Assert.Contains("temp file", tool.Description, StringComparison.Ordinal);
     JsonElement schema = tool.ParametersSchema;
     Assert.True(schema.GetProperty("properties").GetProperty("url").GetProperty("type").GetString() == "string");
+    Assert.Equal("string", schema.GetProperty("properties").GetProperty("cursor").GetProperty("type").GetString());
     var required = schema.GetProperty("required");
     Assert.Equal("url", required.EnumerateArray().Single().GetString());
   }

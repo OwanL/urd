@@ -4,13 +4,13 @@ using System.Text.Json;
 
 namespace Urd.Core.Tools;
 
-// Turns one captured page into the bounded model result; large extracted text spills to a temp file.
-internal static class WebReadOutput {
+// Turns one captured page into the bounded model result.
+internal sealed class WebReadOutput(WebReadPages? pages = null) {
   private static readonly JsonSerializerOptions indented = new() { WriteIndented = true };
   private static readonly string[] challengeMarkers =
     ["cf-chl-", "challenge-platform", "browser-verification"];
 
-  public static async Task<ToolOutput> Present(WebPageVisit visit, string requestedUrl, CancellationToken cancellation) {
+  public async Task<ToolOutput> Present(WebPageVisit visit, string requestedUrl, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
     if (visit.BlockReason is string transport)
       return Settled(visit, requestedUrl, WebReadStatus.Blocked, transport);
@@ -33,7 +33,7 @@ internal static class WebReadOutput {
     };
   }
 
-  private static async Task<ToolOutput> Html(WebPageVisit visit, string requestedUrl, CancellationToken cancellation) {
+  private async Task<ToolOutput> Html(WebPageVisit visit, string requestedUrl, CancellationToken cancellation) {
     (string markdown, bool truncated) = HtmlBound(visit);
     if (markdown.Length == 0)
       return Settled(visit, requestedUrl, WebReadStatus.Empty, "The page returned no readable text.");
@@ -48,17 +48,19 @@ internal static class WebReadOutput {
       truncated = true;
     }
     WebPageExtraction extraction = WebPageExtractor.Extract(html, visit.FinalUrl);
-    return (extraction.Markdown, truncated || extraction.Truncated);
+    // The final Markdown block can cross the document limit before extraction stops.
+    (string markdown, bool clipped) = Bound(extraction.Markdown);
+    return (markdown, truncated || extraction.Truncated || clipped);
   }
 
-  private static async Task<ToolOutput> Pdf(WebPageVisit visit, string requestedUrl, CancellationToken cancellation) {
+  private async Task<ToolOutput> Pdf(WebPageVisit visit, string requestedUrl, CancellationToken cancellation) {
     (string text, bool hasTextLayer, bool truncated) = await PdfText.ReadAsync(visit.Body ?? [], cancellation).ConfigureAwait(false);
     if (!hasTextLayer)
       return Settled(visit, requestedUrl, WebReadStatus.Unsupported, "The PDF has no text layer; scanned PDFs are unsupported.");
     return await Text(visit, requestedUrl, WebReadKind.Pdf, text, cancellation, truncated).ConfigureAwait(false);
   }
 
-  private static async Task<ToolOutput> Text(WebPageVisit visit, string requestedUrl, WebReadKind kind,
+  private async Task<ToolOutput> Text(WebPageVisit visit, string requestedUrl, WebReadKind kind,
       string text, CancellationToken cancellation, bool extractionTruncated = false) {
     (text, bool truncated) = Bound(text.Trim());
     if (text.Length == 0)
@@ -66,17 +68,24 @@ internal static class WebReadOutput {
     return await Deliverable(visit, requestedUrl, kind, text, extractionTruncated || truncated, cancellation).ConfigureAwait(false);
   }
 
-  // Small reads stay inline; everything larger spills the full text to a disposable temp file and
-  // returns a bounded preview, so the model can search or read the file without refetching.
-  private static async Task<ToolOutput> Deliverable(WebPageVisit visit, string requestedUrl, WebReadKind kind,
+  // Large reads retain the same extraction either in session memory or in a disposable file.
+  private async Task<ToolOutput> Deliverable(WebPageVisit visit, string requestedUrl, WebReadKind kind,
       string text, bool extractionTruncated, CancellationToken cancellation) {
     byte[] payload = Encoding.UTF8.GetBytes(text);
-    string header = $"web_read completed: {visit.FinalUrl}" +
+    if (pages is not null)
+      visit = visit with { Title = HeaderField(visit.Title) };
+    string header = $"web_read completed: {(pages is null ? visit.FinalUrl : HeaderField(visit.FinalUrl))}" +
       (visit.Title.Length == 0 ? "" : $"\nTitle: {visit.Title}");
     if (payload.Length <= WebReadLimits.InlineTextBytes) {
       string inline = $"{header}\n\n{text}\n{Notices(visit, extractionTruncated)}".TrimEnd();
-      return new ToolOutput(inline, [], Details(visit, requestedUrl, WebKindName(kind), WebReadStatus.Completed,
-        payload.Length, extractionTruncated, false, null, 0));
+      if (pages is null || ToolOutputLimit.Fits(inline))
+        return new ToolOutput(inline, [], Details(visit, requestedUrl, WebKindName(kind), WebReadStatus.Completed,
+          payload.Length, extractionTruncated, false, null, 0));
+    }
+    if (pages is not null) {
+      var document = new WebReadDocument(requestedUrl, visit with { Html = null, Body = null }, WebKindName(kind),
+        header, payload, extractionTruncated);
+      return pages.Start(document);
     }
     string path = Path.Combine(Path.GetTempPath(), $"urd-web-read-{Guid.NewGuid():N}{SpillExtension(kind)}");
     try {
@@ -94,6 +103,19 @@ internal static class WebReadOutput {
     return new ToolOutput(spilled, [], Details(visit, requestedUrl, WebKindName(kind), WebReadStatus.Completed,
       payload.Length, extractionTruncated, true, path, payload.Length),
       Spill: new ToolOutputSpill(path, PreviewEnd: previewEnd, Suffix: spilled[previewEnd..]));
+  }
+
+  private static string HeaderField(string value) {
+    string preview = Slice(value, WebReadLimits.PreviewTextBytes);
+    return preview.ReplaceLineEndings(" ") + (preview.Length == value.Length ? "" : "…");
+  }
+
+  internal static ToolOutput Page(WebReadDocument document, string text, string? nextCursor) {
+    string navigation = nextCursor is null ? "End of text." : $"Continue with the original url and cursor: {nextCursor}";
+    string notices = Notices(document.Visit, document.Truncated).TrimEnd();
+    string header = $"{document.Header}\n[{navigation}]" + (notices.Length == 0 ? "" : $"\n{notices}");
+    return new ToolOutput($"{header}\n\n{text}", [], Details(document.Visit, document.Url, document.Kind,
+      WebReadStatus.Completed, document.Payload.Length, document.Truncated, false, null, 0, nextCursor));
   }
 
   private static ToolOutput Settled(WebPageVisit visit, string requestedUrl, WebReadStatus status, string reason) {
@@ -180,11 +202,11 @@ internal static class WebReadOutput {
   private static string Bytes(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
   private static JsonElement? Details(WebPageVisit visit, string requestedUrl, string kind, WebReadStatus status,
-      int textBytes, bool extractionTruncated, bool previewOmitted, string? spillPath, int spillBytes) =>
+      int textBytes, bool extractionTruncated, bool previewOmitted, string? spillPath, int spillBytes, string? nextCursor = null) =>
     JsonSerializer.SerializeToElement(new {
       url = requestedUrl, finalUrl = visit.FinalUrl, title = visit.Title, statusCode = visit.StatusCode,
       kind, status = Label(status), textBytes, extractionTruncated, previewOmitted, spillPath, spillBytes,
-      settled = visit.TextSettled
+      settled = visit.TextSettled, nextCursor
     });
 
   // One web read's settlement, distinct from its extracted content bounds.

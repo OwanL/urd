@@ -42,7 +42,9 @@ internal static class ToolInvoker {
       } else {
         string directory = workingDirectory ?? (tool.RequiresWorkingDirectory
             ? throw new InvalidOperationException("The chat has no saved working folder.") : string.Empty);
-        var context = new ToolContext(directory, requestId, call.CallId, supportsImages, reportProgress ?? (static _ => { }));
+        var context = new ToolContext(directory, requestId, call.CallId, supportsImages, reportProgress ?? (static _ => { })) {
+          CanReadLocalFiles = tool is WebReadTool && workingDirectory is not null && CanReadLocalFiles(allowedTools, offeredDefinitions)
+        };
         output = await tool.RunAsync(arguments, context, cancellation);
       }
     } catch (OperationCanceledException exception) when (cancellation.IsCancellationRequested &&
@@ -84,6 +86,11 @@ internal static class ToolInvoker {
       limited = ToolResultPruner.Prune(call.Name, call.Arguments, limited);
     return new(call.CallId, outcome, limited);
   }
+
+  // A session may have a working directory but no usable reader in this request's selected tools.
+  internal static bool CanReadLocalFiles(IReadOnlyList<AgentTool> tools, IReadOnlyList<AIFunctionDeclaration> offered) =>
+      tools.Any(tool => tool is ReadTool or ReadFileToolVariant or BashTool &&
+          offered.Any(definition => definition.Name == tool.Name && AgentToolDeclaration.Matches(tool, definition)));
 
   private static JsonElement StripBackgroundOption(JsonElement arguments) {
     if (!arguments.TryGetProperty("background", out JsonElement option))

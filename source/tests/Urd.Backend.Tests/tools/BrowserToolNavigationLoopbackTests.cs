@@ -126,12 +126,14 @@ public sealed class BrowserToolNavigationLoopbackTests : BrowserLoopbackFixture 
     }, contentType: "text/javascript");
     ToolOutput before = await NavigateAsync("/depart");
     string @ref = RefFor(before.Text, "Depart");
+    // The held script can be requested while Playwright is reporting the commit.
+    // Subscribe before the click so the navigation cannot pass between those events.
+    Task committed = Page.WaitForURLAsync(Site.Url("/stalled"), new() {
+      WaitUntil = WaitUntilState.Commit, Timeout = 5000
+    });
     Task<ToolOutput> click = CallAsync("click", ("ref", @ref));
     try {
-      await requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
-      await Page.WaitForURLAsync(Site.Url("/stalled"), new() {
-        WaitUntil = WaitUntilState.Commit, Timeout = 5000
-      });
+      await Task.WhenAll(requested.Task.WaitAsync(TimeSpan.FromSeconds(5)), committed);
       ToolOutput result = await click.WaitAsync(TimeSpan.FromSeconds(15));
       Assert.Contains($"Clicked {@ref}.", result.Text);
       Assert.Contains("Navigation did not reach DOMContentLoaded within 10 seconds", result.Text);

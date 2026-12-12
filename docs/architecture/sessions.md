@@ -34,8 +34,19 @@ response, saving it and running tools to focused methods or collaborators. Use i
 for decisions that vary by session kind, such as how to handle a candidate answer. A session
 kind should not have to reproduce the loop or remember to enforce its safeguards.
 
-`SessionBase.CreateNextRequest()` returns an `LlmRequest` directly to the loop. The loop never
-receives a claim or calls `Prepare()` separately.
+At a normal turn boundary, `SessionBase` decides what happens next, not the SQL that inserts
+requests. Storage supplies durable facts and rejects stale or duplicate writes. A rejected write
+is not a decision to finish.
+
+- **Continue** when another model turn is needed, for example to return tool results, deliver
+  input that can wake the session or start an explicit continuation.
+- **Wait** when no turn is ready but the run still owns work, such as a background tool or
+  title generation. Register the wait under the session lock and recheck readiness on wake.
+- **Finish** when neither applies. Recheck under the lock before settling so a late input or
+  completion is not lost. Finishing a run does not close the session.
+
+`SessionBase.CreateNextRequest()` generates the new request ID and returns an `LlmRequest`
+directly to the loop. The loop never receives a claim or calls `Prepare()` separately.
 
 `SessionInputs.CollectPending(requestId)` coordinates user messages, agent questions and
 background tool completions. Each source retains its own ordering, delivery and wake rules.
@@ -48,7 +59,7 @@ the request after releasing both the database and session locks. Keep that split
 
 Only a successfully recorded, accepted response can authorise its tool calls.
 A response without tool calls does not necessarily end the run: a title may need correction,
-or a primary may still have background work. Finishing a run does not close the session.
+or a primary may still have background work.
 
 ### Failure handling
 

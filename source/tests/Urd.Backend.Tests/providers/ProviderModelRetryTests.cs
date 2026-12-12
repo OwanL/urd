@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using Urd.Backend.Tests.Support;
@@ -31,7 +30,7 @@ public sealed class ProviderModelRetryTests {
       response.RequestMessage = request;
       return Task.FromResult(response);
     });
-    var clock = new RetryClock();
+    var clock = new ImmediateRetryClock();
     var manager = new ProviderManager(store, () => new Uri("http://localhost/callback"), handler, retryClock: clock);
     try {
       ProviderConnection connection = await manager.AddCustomAsync(new("Fixture", api,
@@ -58,7 +57,7 @@ public sealed class ProviderModelRetryTests {
     using var database = new TemporaryDatabase();
     using UrdStore store = UrdStore.Open(database.Path);
     using var handler = new ScriptedOpenAIHandler(ResponseStream("error").Replace("synthetic-private", "HTTP 503", StringComparison.Ordinal));
-    var clock = new RetryClock();
+    var clock = new ImmediateRetryClock();
     var manager = new ProviderManager(store, () => new Uri("http://localhost/callback"), handler, retryClock: clock);
     try {
       ProviderConnection connection = await manager.AddCustomAsync(new("Fixture", LlmApi.OpenAIResponses,
@@ -69,15 +68,6 @@ public sealed class ProviderModelRetryTests {
     } finally {
       await manager.ShutdownAsync().WaitAsync(TestTimeout);
       manager.Dispose();
-    }
-  }
-
-  private sealed class RetryClock : TimeProvider {
-    internal ConcurrentQueue<TimeSpan> Delays { get; } = new();
-
-    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
-      Delays.Enqueue(dueTime);
-      return base.CreateTimer(callback, state, TimeSpan.Zero, period);
     }
   }
 }

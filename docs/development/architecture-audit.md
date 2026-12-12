@@ -83,7 +83,9 @@ On synthetic histories using Urd’s .NET SQLite runtime (3.53.3), median CPU ti
 
 Follow [tool dispatch](../architecture/execution.md#tool-dispatch), not [starting resource selection](../architecture/context.md#pruning). **Agreed interface:** after family-specific formatting, call `pruner.Prune(tool, result)` once with the fresh invocation's `tool` exposing `Arguments` and `Runtime`, without per-tool pruning settings or a second persisted result. Replay the saved result unchanged. Keep the outcome, exit status, timeout and any uncertainty about effects visible. Do not invent a live invocation for a recovered result or a call rejected before it ran.
 
-**Review exercise:** compare grouping repeated paths and counting identical lines with showing a few examples of distinct permission failures. The latter omits evidence. When is that acceptable, and how can the agent recover the missing paths if a temporary file disappears? Compare both with today's output on a search, a failed build and an unfamiliar command. Check direct, background and auxiliary delivery, recovery and [Raw inspection](../features/transcript.md). Measure follow-up calls, total input and task accuracy, not just preview size.
+**Review exercise:** start with familiar terminal output. [OpenAI’s Codex guide](https://developers.openai.com/cookbook/examples/gpt-5/codex_prompting_guide#tool-response-truncation) recommends keeping the beginning and end with a marked gap. [Claude Code](https://code.claude.com/docs/en/tools-reference#output-limits) distinguishes a file-backed preview from a failure excerpt. Compare these with today's output on a search, a failed build and an unfamiliar command.
+
+Does grouping paths or counting identical lines help beyond simple truncation? Showing only examples of distinct permission failures omits evidence. How would the agent recover the missing paths if a temporary file disappears? Check direct, background and auxiliary delivery, recovery and [Raw inspection](../features/transcript.md). Measure follow-up calls, total input and task accuracy, not just preview size.
 
 ### First design questions, not confirmed bugs
 

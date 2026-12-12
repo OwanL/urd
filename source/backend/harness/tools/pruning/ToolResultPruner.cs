@@ -6,9 +6,9 @@ namespace Urd.Core.Tools;
 // Produces the one result used for both persistence and model context.
 internal static class ToolResultPruner {
   internal static ToolOutput Prune(string name, JsonElement arguments, ToolOutput output) {
-    // Browser diffs depend on the preceding page text being delivered verbatim.
+    // Browser diffs and paged reads depend on the preceding text being delivered verbatim.
     if (output.IsError || output.Images.Count != 0
-        || name is "browser" or "read" or "Read" or "read_file" or "ask_user"
+        || name is "browser" or "web_read" or "read" or "Read" or "read_file" or "ask_user"
         || output.Spill is not null)
       return output;
 

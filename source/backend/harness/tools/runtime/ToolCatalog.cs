@@ -29,8 +29,8 @@ internal sealed class ToolCatalog {
 
   internal string CapabilityName(string name) => names.TryGetValue(name, out var entry) ? Tools[entry.Slot].Name : name;
 
-  // Preserve order, pruning and frozen same-name declarations. Never revive a removed tool
-  // or give a stale declaration new meaning simply because the caller switched families.
+  // Preserve order, pruning and frozen declarations except for explicitly compatible upgrades.
+  // Never revive a removed tool or give an unknown declaration new meaning.
   internal IReadOnlyList<AIFunctionDeclaration> Restore(IReadOnlyList<AIFunctionDeclaration> saved, ModelFamily family) {
     IReadOnlyList<AgentTool> selected = ForFamily(family);
     var restored = new List<AIFunctionDeclaration>(saved.Count);
@@ -39,8 +39,9 @@ internal sealed class ToolCatalog {
         continue;
       AgentTool target = selected[entry.Slot];
       if (target.Name == definition.Name) {
-        bool refreshTimeout = target is BashTool && BashTool.HasLegacyTimeout(definition.JsonSchema);
-        restored.Add(refreshTimeout ? AgentToolDeclaration.Create(target) : definition);
+        bool refresh = target is BashTool && BashTool.HasLegacyTimeout(definition.JsonSchema)
+            || PreviousToolDeclarations.For(target) is { } previous && AgentToolDeclaration.Matches(previous, definition);
+        restored.Add(refresh ? AgentToolDeclaration.Create(target) : definition);
       } else if (AgentToolDeclaration.Matches(entry.Surface, definition)) {
         restored.Add(AgentToolDeclaration.Create(target));
       }

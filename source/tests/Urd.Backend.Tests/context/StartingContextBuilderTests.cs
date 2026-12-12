@@ -24,6 +24,7 @@ public sealed class StartingContextBuilderTests {
     Assert.Equal(shared, subagent.Instructions[0].Text);
 
     Assert.Equal(PrimarySessionGuidance.Text, primary.Instructions[1].Text);
+    Assert.DoesNotContain("grilling", primary.Instructions[1].Text, StringComparison.OrdinalIgnoreCase);
     Assert.StartsWith($"Working directory: {workingDirectory}\n", primary.Instructions[2].Text, StringComparison.Ordinal);
 
     Assert.Equal(3, subagent.Instructions.Count);

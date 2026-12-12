@@ -29,7 +29,11 @@ internal abstract class AgentTool {
 // Invocation identity and chat defaults; the working directory is not a sandbox.
 internal sealed record ToolContext(
   string WorkingDirectory, Guid RequestId, string CallId,
-  bool ModelAcceptsImages, Action<ToolOutput> ReportProgress);
+  bool ModelAcceptsImages, Action<ToolOutput> ReportProgress) {
+  internal LocalReader LocalReader { get; init; }
+}
+
+internal enum LocalReader { None, Lines, Shell }
 
 // A tool's text and optional images, with structured detail retained for consumers.
 internal record ToolOutput(

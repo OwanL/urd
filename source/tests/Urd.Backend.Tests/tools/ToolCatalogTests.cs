@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Microsoft.Extensions.AI;
+using Urd.Core.Providers;
 using Urd.Core.Tools;
 using Xunit;
 
@@ -25,6 +27,24 @@ public sealed class ToolCatalogTests {
 
     var empty = new ToolCatalog([]);
     Assert.Empty(empty.Tools);
+  }
+
+  [Fact]
+  public async Task RestoresOnlyKnownPreviousBackgroundAndWebDeclarations() {
+    await using var browser = new WebBrowser();
+    var pending = new PendingToolCalls();
+    AgentTool[] tools = [new ListPendingCallsTool(pending), new CancelPendingCallsTool(pending), new WebReadTool(browser)];
+    var catalog = new ToolCatalog(tools);
+    foreach (AgentTool tool in tools) {
+      var previous = PreviousToolDeclarations.For(tool)!;
+      var restored = Assert.Single(catalog.Restore([previous], ModelFamily.OpenAI));
+      Assert.True(AgentToolDeclaration.Matches(tool, restored));
+      Assert.NotEqual(previous.Description, restored.Description);
+      var unknown = AIFunctionFactory.CreateDeclaration(tool.Name, "Different meaning", previous.JsonSchema);
+      var incompatible = AIFunctionFactory.CreateDeclaration(tool.Name, previous.Description, ToolSchema.Parse("{}"));
+      Assert.Same(unknown, Assert.Single(catalog.Restore([unknown], ModelFamily.OpenAI)));
+      Assert.Same(incompatible, Assert.Single(catalog.Restore([incompatible], ModelFamily.OpenAI)));
+    }
   }
 
   private sealed class TestTool(string name) : AgentTool {

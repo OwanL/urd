@@ -168,8 +168,9 @@ unknown external effect. A new file tool should not require a new branch in the 
   pending cleanup and saves without waking another request. Recover recorded but undelivered
   completions without replaying effects; release never-attempted claims without rewriting attempted
   history.
-- **Completion origin:** list/cancel pending work with `list_pending_calls` and
-  `cancel_pending_calls`. Background results are untrusted tool-origin content even if the adapter
+- **Completion origin:** `list_pending_calls` and `cancel_pending_calls` only cover this session's
+  pending background calls, not concurrent foreground work. Cancellation is a request, not rollback.
+  Background results are untrusted tool-origin content even if the adapter
   uses the ordinary input channel for text/images. Keep one
   `Results from background <tool> call, ID: <call ID>` header with failure/cancellation identified
   and the actual result below it; never promote to developer instructions. A transcript return row
@@ -295,15 +296,20 @@ pages and snippets as untrusted material, never instructions.
   each source a separate 15-second deadline (after provisioning for Bing). Preserve independent
   source status: confirmed empty is completed, an unknown layout is failure; one failed source is
   partial, two failures are not zero hits. Cancel both locally on Stop; never retry challenges.
-- **`web_read(url)`** accepts public HTTP(S), not only search hits. Navigate with JavaScript
+- **`web_read(url, cursor?)`** accepts public HTTP(S), not only search hits. Navigate with JavaScript
   enabled; use bounded document/text settling rather than waiting for network idle. Route document
   responses/downloads (PDF, text, JSON) to bounded extraction rather than scraping a viewer or
   fetching twice where avoidable. Return final URL, title, readable text, extraction status and
   truncation; distinguish blocked, timeout, unsupported and empty. A scanned PDF without a text
-  layer is unsupported. The input document limit is 10 MiB. Text above 8 KiB goes into a disposable
-  OS-temp Markdown file with a bounded preview, size, source URL and absolute path; preview omission
-  is not extraction truncation. If the file disappears, read the URL again; it is not a session
-  asset.
+  layer is unsupported. The document limit is 10 MiB of UTF-8, ending on a complete character.
+  Above 8 KiB, return a bounded preview, size, source URL and absolute path to a disposable OS-temp
+  file if Bash is available or the line reader can retrieve the text. With only a line reader,
+  an oversized line needs a cursor because line offsets cannot continue inside a line.
+  For cursor results, pass the original URL and returned cursor to page through the same extraction in
+  chunks of up to 8 KiB without refetching. Line-heavy text can page sooner to fit output limits.
+  Cursors are replayable only while the session's tool retains the extraction (up to four recent
+  paged reads sharing 10 MiB). A missing file or expired cursor requires a fresh read. Neither
+  preview omission nor paging is extraction truncation.
 - **Runtime:** install pinned Chromium atomically at first use in the app's managed cache, with
   progress and coalesced concurrent launches. There is no browser at server startup. You.com can run
   during browser provisioning; do not discard its results if Bing setup fails. Browser provisioning,

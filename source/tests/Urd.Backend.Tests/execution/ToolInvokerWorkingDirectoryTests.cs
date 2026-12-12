@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Providers;
@@ -20,6 +21,21 @@ public sealed class ToolInvokerWorkingDirectoryTests {
 
     Assert.Equal(ExecutionOutcome.Completed, result.Outcome);
     Assert.Equal(string.Empty, workingDirectory);
+  }
+
+  [Theory]
+  [InlineData(ModelFamily.OpenAI)]
+  [InlineData(ModelFamily.Anthropic)]
+  [InlineData(ModelFamily.Google)]
+  public void LocalFileAccessRequiresAnOfferedAndUsableReader(ModelFamily family) {
+    var catalog = new ToolCatalog([new ReadTool(new FileMutationQueue())]);
+    AgentTool reader = Assert.Single(catalog.ForFamily(family));
+    AIFunctionDeclaration offered = AgentToolDeclaration.Create(reader);
+    Assert.Equal(LocalReader.Lines, ToolInvoker.ResolveReader([reader], [offered]));
+    Assert.Equal(LocalReader.None, ToolInvoker.ResolveReader([reader], []));
+    Assert.Equal(LocalReader.None, ToolInvoker.ResolveReader([], [offered]));
+    var stale = AIFunctionFactory.CreateDeclaration(reader.Name, "Old reader", offered.JsonSchema);
+    Assert.Equal(LocalReader.None, ToolInvoker.ResolveReader([reader], [stale]));
   }
 
   [Fact]

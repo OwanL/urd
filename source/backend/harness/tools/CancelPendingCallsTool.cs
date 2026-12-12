@@ -8,7 +8,7 @@ internal sealed class CancelPendingCallsTool(PendingToolCalls pending) : AgentTo
   public override string Name => "cancel_pending_calls";
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => """
-    Request cancellation of all pending tool calls except this call.
+    Request cancellation of all pending background tool calls in this session except this call.
     This acknowledges requests, not completed cleanup or rollback; calls may already have had partial effects.
     """;
   public override JsonElement ParametersSchema { get; } = ToolSchema.Parse("""
@@ -21,7 +21,7 @@ internal sealed class CancelPendingCallsTool(PendingToolCalls pending) : AgentTo
 
   public override Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
     int count = pending.RequestCancelOthers(context.RequestId, context.CallId);
-    return Task.FromResult(new ToolOutput($"Cancellation requested for {count} pending tool call(s). This is not cleanup completion or rollback.", [],
+    return Task.FromResult(new ToolOutput($"Cancellation requested for {count} pending background tool call(s). This is not cleanup completion or rollback.", [],
       JsonSerializer.SerializeToElement(new { cancellationRequested = count })));
   }
 }

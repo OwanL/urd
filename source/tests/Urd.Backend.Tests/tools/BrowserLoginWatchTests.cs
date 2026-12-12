@@ -53,6 +53,8 @@ public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IA
     await page.Locator("[name=password]").FillAsync("secret").WaitAsync(cancellation);
     Assert.Equal(Origin + "/", page.Url);
 
+    Task navigation = preventNavigation ? Task.CompletedTask :
+        page.WaitForURLAsync(url => new Uri(url).GetLeftPart(UriPartial.Path) == Origin + "/done");
     if (submitWithEnter)
       await page.Locator("[name=password]").PressAsync("Enter").WaitAsync(cancellation);
     else
@@ -63,9 +65,8 @@ public sealed class BrowserLoginWatchTests(BrowserLoginFormFixture browser) : IA
     Assert.Equal("secret", submitted.Password);
     Assert.DoesNotContain("alice", submitted.ToString(), StringComparison.Ordinal);
     Assert.DoesNotContain("secret", submitted.ToString(), StringComparison.Ordinal);
-    if (!preventNavigation)
-      await page.WaitForURLAsync(url => new Uri(url).AbsolutePath == "/done").WaitAsync(cancellation);
-    else
+    await navigation.WaitAsync(cancellation);
+    if (preventNavigation)
       Assert.Equal(Origin + "/", page.Url);
   }
 

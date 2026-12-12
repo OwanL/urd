@@ -34,10 +34,17 @@ response, saving it and running tools to focused methods or collaborators. Use i
 for decisions that vary by session kind, such as how to handle a candidate answer. A session
 kind should not have to reproduce the loop or remember to enforce its safeguards.
 
-For a new request, the loop calls `CreateNextRequest()` and gets an `LlmRequest` directly.
-It never receives a claim or calls `Prepare()` separately. For durable conversations, assign
-inputs and capture history in one transaction, then prepare the request after releasing both
-the database and session locks. Keep that split inside `CreateNextRequest()`.
+`SessionBase.CreateNextRequest()` returns an `LlmRequest` directly to the loop. The loop never
+receives a claim or calls `Prepare()` separately.
+
+Treat user messages, agent questions and background tool completions as session inputs. To avoid
+unnecessary model turns, include all inputs eligible for the same request together, preserving
+each kind's ordering, delivery and wake rules. Do not wait for more inputs or change a request
+already in flight.
+
+For durable conversations, assign inputs and capture history in one transaction, then prepare
+the request after releasing both the database and session locks. Keep that split inside
+`CreateNextRequest()`.
 
 Only a successfully recorded, accepted response can authorise its tool calls.
 A response without tool calls does not necessarily end the run: a title may need correction,

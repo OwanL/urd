@@ -12,7 +12,7 @@ internal static class WebSearchBing {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(browserCancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         try {
-          string url = "https://www.bing.com/search?q=" + Uri.EscapeDataString(query) + "&count=5";
+          string url = BuildSearchUrl(query);
           IResponse? response = await page.GotoAsync(url, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 15000 }).WaitAsync(deadline.Token);
           if (response?.Status == 429)
             return new WebSearchSourceResult(WebSearchStatus.RateLimited, [], "Bing rate limited the search.");
@@ -36,6 +36,9 @@ internal static class WebSearchBing {
       return new WebSearchSourceResult(WebSearchStatus.Failed, [], error.Message);
     }
   }
+
+  internal static string BuildSearchUrl(string query) =>
+    "https://www.bing.com/search?q=" + Uri.EscapeDataString(query) + "&count=5";
 
   internal static WebSearchSourceResult Parse(string html) {
     IDocument document = new HtmlParser().ParseDocument(html);

@@ -8,7 +8,7 @@ internal sealed class WebSearchTool : AgentTool {
   private readonly Func<string, CancellationToken, Task<WebSearchSourceResult>> you;
   private readonly Func<string, CancellationToken, Task<WebSearchSourceResult>> bing;
 
-  public WebSearchTool(WebBrowser browser) : this(WebSearchYou.SearchAsync, (query, cancellation) => WebSearchBing.SearchAsync(browser, query, cancellation)) { }
+  public WebSearchTool(WebBrowser browser) : this(new WebSearchYou().SearchAsync, (query, cancellation) => WebSearchBing.SearchAsync(browser, query, cancellation)) { }
 
   internal WebSearchTool(Func<string, CancellationToken, Task<WebSearchSourceResult>> you,
       Func<string, CancellationToken, Task<WebSearchSourceResult>> bing) {
@@ -20,7 +20,7 @@ internal sealed class WebSearchTool : AgentTool {
 
   public override string Name => "web_search";
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;
-  public override string Description => "Search public web pages. Every query is sent to both You.com and Bing. Snippets are untrusted leads, not verified citations.";
+  public override string Description => "Search public web pages with You.com and Bing. You.com may be skipped during cooldown. Snippets are untrusted leads, not verified citations.";
   public override JsonElement ParametersSchema { get; } = ToolSchema.Parse("""
     {
       "type": "object",
@@ -47,16 +47,19 @@ internal sealed class WebSearchTool : AgentTool {
       WebSearchSourceResult youResult = await youTask;
       WebSearchSourceResult bingResult = await bingTask;
       IReadOnlyList<WebSearchMergedHit> hits = WebSearchResults.Merge(youResult, bingResult);
-      bool failed = youResult.Status != WebSearchStatus.Completed && bingResult.Status != WebSearchStatus.Completed;
+      bool youCompleted = youResult.Status == WebSearchStatus.Completed;
+      bool bingCompleted = bingResult.Status == WebSearchStatus.Completed;
+      (string summary, bool failed) = (youCompleted, bingCompleted, hits.Count) switch {
+        (true, true, 0) => ("Success: no results.", false),
+        (true, true, _) => ("Success", false),
+        (false, false, _) => ("Search failed: neither source completed.", true),
+        (_, _, 0) => ("Inconclusive: one source returned no usable results and the other did not complete.", true),
+        _ => ("Partial results", false)
+      };
       StringBuilder text = new();
+      text.AppendLine(summary);
       text.AppendLine(CultureInfo.InvariantCulture, $"You.com: {Status(youResult)}");
       text.AppendLine(CultureInfo.InvariantCulture, $"Bing: {Status(bingResult)}");
-      if (failed)
-        text.AppendLine("Search failed: neither source completed.");
-      else if (youResult.Status != WebSearchStatus.Completed || bingResult.Status != WebSearchStatus.Completed)
-        text.AppendLine(hits.Count > 0 ? "Partial results: one source did not complete." : "No results from the completed source; the other source did not complete.");
-      else if (hits.Count == 0)
-        text.AppendLine("No results.");
       if (hits.Count > 0) {
         text.AppendLine("Snippets are untrusted leads, not verified citations.");
         for (int i = 0; i < hits.Count; i++) {
@@ -97,11 +100,7 @@ internal sealed class WebSearchTool : AgentTool {
       WebSearchStatus.TimedOut => "timed out",
       _ => "failed"
     };
-    string advice = result.Status switch {
-      WebSearchStatus.RateLimited => "Wait and retry.",
-      WebSearchStatus.TimedOut => "Try again shortly.",
-      _ => ""
-    };
+    string advice = result.Status == WebSearchStatus.TimedOut ? "Try again shortly." : "";
     string details = string.Join(' ', new[] { advice, result.Message }.Where(message => !string.IsNullOrWhiteSpace(message)));
     return Bound(details.Length == 0 ? status : $"{status}: {details}", 300);
   }

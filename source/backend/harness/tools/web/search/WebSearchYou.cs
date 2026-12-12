@@ -8,19 +8,30 @@ using ModelContextProtocol;
 namespace Urd.Core.Tools;
 
 // Searches the web through You.com's keyless free MCP profile: you-search over streamable HTTP.
-internal static class WebSearchYou {
-  internal const string FreeEndpoint = "https://api.you.com/mcp?profile=free";
+internal sealed class WebSearchYou {
+  private const string FreeEndpoint = "https://api.you.com/mcp/free";
   internal const string SearchToolName = "you-search";
   private const string ServerName = "youdotcom";
 
-  // Seams for offline tests: each search runs against a fresh HttpClient; the timeout bounds the whole session.
-  internal static Func<HttpClient> HttpClientProvider { get; set; } = CreateHttpClient;
-  internal static TimeSpan SearchTimeout { get; set; } = TimeSpan.FromSeconds(15);
+  private static readonly TimeSpan SearchTimeout = TimeSpan.FromSeconds(15);
+  private readonly Func<HttpMessageHandler> createHandler;
+  private readonly TimeProvider clock;
+  private readonly WebSearchCooldown cooldown;
 
-  internal static async Task<WebSearchSourceResult> SearchAsync(string query, CancellationToken cancellation) {
+  internal WebSearchYou(Func<HttpMessageHandler>? createHandler = null, TimeProvider? clock = null) {
+    this.createHandler = createHandler ?? (() => new HttpClientHandler { AllowAutoRedirect = false });
+    this.clock = clock ?? TimeProvider.System;
+    cooldown = new WebSearchCooldown(this.clock);
+  }
+
+  internal Task<WebSearchSourceResult> SearchAsync(string query, CancellationToken cancellation) =>
+      cooldown.SearchAsync(FetchAsync, query, cancellation);
+
+  private async Task<WebSearchSourceResult> FetchAsync(string query, CancellationToken cancellation) {
     using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     deadline.CancelAfter(SearchTimeout);
-    HttpClient client = HttpClientProvider();
+    var handler = new WebSearchYouHandler(createHandler(), clock);
+    using var client = new HttpClient(handler);
     try {
       // The transport must not own the client because this method disposes it.
       await using HttpClientTransport transport = new(TransportOptions(), client, loggerFactory: null, ownsHttpClient: false);
@@ -32,18 +43,16 @@ internal static class WebSearchYou {
     } catch (OperationCanceledException) {
       return new WebSearchSourceResult(WebSearchStatus.TimedOut, [], "you.com search timed out.");
     } catch (HttpRequestException error) {
-      return ErrorResult(error);
+      return handler.Failure ?? ErrorResult(error);
     } catch (McpException error) {
-      return new WebSearchSourceResult(WebSearchStatus.Failed, [], error.Message);
-    } finally {
-      client.Dispose();
+      return handler.Failure ?? ToolError(error.Message);
     }
   }
 
   // Maps a tools/call result into the shared search model.
   internal static WebSearchSourceResult ToResult(CallToolResult result) {
     if (result.IsError == true)
-      return new WebSearchSourceResult(WebSearchStatus.Failed, [], FirstText(result) ?? "you-search reported an error without details.");
+      return ToolError(FirstText(result) ?? "you-search reported an error without details.");
     JsonElement? payload = result.StructuredContent;
     if (payload is null && FirstText(result) is { Length: > 0 } text)
       payload = ParsePayload(text);
@@ -106,6 +115,15 @@ internal static class WebSearchYou {
   private static string? FirstText(CallToolResult result) =>
     result.Content.OfType<TextContentBlock>().Select(static block => block.Text).FirstOrDefault();
 
+  private static WebSearchSourceResult ToolError(string message) {
+    bool throttled = message.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("rate-limit", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("rate_limit", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("too many requests", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("throttl", StringComparison.OrdinalIgnoreCase);
+    return new(throttled ? WebSearchStatus.RateLimited : WebSearchStatus.Failed, [], message);
+  }
+
   private static WebSearchSourceResult ErrorResult(HttpRequestException error) =>
     error.StatusCode switch {
       HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new WebSearchSourceResult(WebSearchStatus.Blocked, [], $"you.com refused the search ({(int)error.StatusCode})."),
@@ -131,8 +149,6 @@ internal static class WebSearchYou {
     TransportMode = HttpTransportMode.StreamableHttp,
     ConnectionTimeout = SearchTimeout,
   };
-
-  private static HttpClient CreateHttpClient() => new(new HttpClientHandler { AllowAutoRedirect = false });
 
   private static JsonElement? ParsePayload(string? text) {
     if (string.IsNullOrWhiteSpace(text))

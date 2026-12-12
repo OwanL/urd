@@ -7,6 +7,7 @@ namespace Urd.Backend.Tests.Tools;
 
 public sealed class WebSearchTests {
   private static readonly string[] ExpectedMerged = ["First", "Second", "Fourth", "Third"];
+
   [Fact]
   public void MergesRanksAndPreservesBothSourcesWithoutCollapsingDistinctDocuments() {
     string redirect = "https://www.bing.com/ck/a?u=a1" + Convert.ToBase64String(Encoding.UTF8.GetBytes("https://EXAMPLE.com:443/a?item=1&utm_source=bing#part")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -63,9 +64,23 @@ public sealed class WebSearchTests {
     release.SetResult();
     ToolOutput output = await pending;
     Assert.False(output.IsError);
-    Assert.Contains("Partial results", output.Text);
+    Assert.StartsWith("Partial results", output.Text);
     Assert.Contains("Bing: blocked", output.Text);
     Assert.Contains("https://example.com/", output.Text);
+  }
+
+  [Fact]
+  public async Task BothCompletedSourcesReportSuccessAndPreserveMergedRanks() {
+    var tool = new WebSearchTool(
+      (_, _) => Task.FromResult(Completed(new WebSearchHit("You result", "https://example.com/you", "", null, 3))),
+      (_, _) => Task.FromResult(Completed(new WebSearchHit("Bing result", "https://example.com/bing", "", null, 2))));
+
+    ToolOutput output = await Run(tool, "query");
+
+    Assert.False(output.IsError);
+    Assert.StartsWith("Success", output.Text);
+    Assert.Contains("You.com #3", output.Text);
+    Assert.Contains("Bing #2", output.Text);
   }
 
   [Fact]
@@ -78,7 +93,7 @@ public sealed class WebSearchTests {
     ToolOutput output = await Run(tool, "query");
 
     Assert.False(output.IsError);
-    Assert.Contains("Partial results", output.Text);
+    Assert.StartsWith("Partial results", output.Text);
     Assert.Contains("https://example.com/", output.Text);
     string bingStatus = Assert.Single(output.Text.ReplaceLineEndings("\n").Split('\n'),
         line => line.StartsWith("Bing: ", StringComparison.Ordinal));
@@ -87,24 +102,38 @@ public sealed class WebSearchTests {
   }
 
   [Theory]
-  [InlineData(true, true, "No results.")]
-  [InlineData(true, false, "No results from the completed source; the other source did not complete.")]
-  [InlineData(false, true, "No results from the completed source; the other source did not complete.")]
-  [InlineData(false, false, "Search failed: neither source completed.")]
-  public async Task DistinguishesFailedEmptyAndIncompleteSearches(bool youCompleted, bool bingCompleted, string summary) {
+  [InlineData(true, true, "Success: no results.", false)]
+  [InlineData(true, false, "Inconclusive", true)]
+  [InlineData(false, true, "Inconclusive", true)]
+  [InlineData(false, false, "Search failed", true)]
+  public async Task DistinguishesEmptyInconclusiveAndFailedSearches(bool youCompleted, bool bingCompleted,
+      string summary, bool isError) {
     WebSearchSourceResult you = youCompleted ? Completed() : new(WebSearchStatus.RateLimited, [], "Limit reached.");
     WebSearchSourceResult bing = bingCompleted ? Completed() : new(WebSearchStatus.TimedOut, [], "Bing timed out.");
     var tool = new WebSearchTool((_, _) => Task.FromResult(you), (_, _) => Task.FromResult(bing));
 
     ToolOutput output = await Run(tool, "query");
 
-    Assert.Equal(!youCompleted && !bingCompleted, output.IsError);
-    Assert.DoesNotContain("Partial results", output.Text);
-    Assert.Contains(summary, output.Text);
-    if (!youCompleted)
-      Assert.Contains("You.com: rate-limited: Wait and retry.", output.Text);
+    Assert.Equal(isError, output.IsError);
+    Assert.StartsWith(summary, output.Text);
+    if (!youCompleted) {
+      Assert.Contains("You.com: rate-limited: Limit reached.", output.Text);
+      Assert.DoesNotContain("Wait and retry", output.Text);
+    }
     if (!bingCompleted)
-      Assert.Contains("Bing: timed out: Try again shortly.", output.Text);
+      Assert.Contains("Bing: timed out: Try again shortly. Bing timed out.", output.Text);
+  }
+
+  [Fact]
+  public async Task FilteredHitsDoNotMakeAnIncompleteSearchSuccessful() {
+    var tool = new WebSearchTool(
+      (_, _) => Task.FromResult(Completed(new WebSearchHit("Invalid", "not a URL", "", null, 1))),
+      (_, _) => Task.FromResult(new WebSearchSourceResult(WebSearchStatus.Blocked, [])));
+
+    ToolOutput output = await Run(tool, "query");
+
+    Assert.True(output.IsError);
+    Assert.StartsWith("Inconclusive", output.Text);
   }
 
   [Fact]

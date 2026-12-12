@@ -11,6 +11,8 @@ internal sealed class SessionToolCatalog(AgentToolSettings? toolSettings,
     IUserQuestions userQuestions) {
 
   private readonly FileMutationQueue files = new();
+  // All sessions use the same keyless You.com quota.
+  private readonly WebSearchTool search = new(browser);
   private readonly GitBash? gitBash = toolSettings is null ? null : ResolveGitBash(toolSettings);
   private readonly Dictionary<string, string>? environment = toolSettings?.Environment.ToDictionary(
       pair => pair.Key, pair => pair.Value, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -36,7 +38,7 @@ internal sealed class SessionToolCatalog(AgentToolSettings? toolSettings,
 
   internal ToolCatalog Create(SessionKind kind, PendingToolCalls pending, bool processTools, out IChatProcesses? processes) {
     processes = null;
-    AgentTool[] shared = [new WebSearchTool(browser), new WebReadTool(browser),
+    AgentTool[] shared = [search, new WebReadTool(browser),
       new ListPendingCallsTool(pending), new CancelPendingCallsTool(pending), new SubagentTool(), new ListAgentsTool(),
       new AskAgentTool(), new AnswerAgentTool()];
     if (kind == SessionKind.Primary)

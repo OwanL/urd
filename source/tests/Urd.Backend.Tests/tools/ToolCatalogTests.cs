@@ -33,10 +33,15 @@ public sealed class ToolCatalogTests {
   public async Task RestoresOnlyKnownPreviousBackgroundAndWebDeclarations() {
     await using var browser = new WebBrowser();
     var pending = new PendingToolCalls();
-    AgentTool[] tools = [new ListPendingCallsTool(pending), new CancelPendingCallsTool(pending), new WebReadTool(browser)];
+    AgentTool[] tools = [new ListPendingCallsTool(pending), new CancelPendingCallsTool(pending),
+      new WebReadTool(browser), new WebSearchTool(browser)];
     var catalog = new ToolCatalog(tools);
     foreach (AgentTool tool in tools) {
       var previous = PreviousToolDeclarations.For(tool)!;
+      if (tool is WebSearchTool) {
+        const string original = "Search public web pages. Every query is sent to both You.com and Bing. Snippets are untrusted leads, not verified citations.";
+        Assert.True(AgentToolDeclaration.Matches(AgentToolDeclaration.WithBackground(tool.Name, original, tool.ParametersSchema), previous));
+      }
       var restored = Assert.Single(catalog.Restore([previous], ModelFamily.OpenAI));
       Assert.True(AgentToolDeclaration.Matches(tool, restored));
       Assert.NotEqual(previous.Description, restored.Description);

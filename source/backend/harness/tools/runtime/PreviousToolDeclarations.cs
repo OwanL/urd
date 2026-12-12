@@ -20,6 +20,17 @@ internal static class PreviousToolDeclarations {
     This acknowledges requests, not completed cleanup or rollback; calls may already have had partial effects.
     """, ToolSchema.Parse(NoArguments));
 
+  private static readonly AIFunctionDeclaration webSearch = AgentToolDeclaration.WithBackground("web_search", """
+    Search public web pages. Every query is sent to both You.com and Bing. Snippets are untrusted leads, not verified citations.
+    """, ToolSchema.Parse("""
+    {
+      "type": "object",
+      "properties": { "query": { "type": "string", "description": "Nonempty web search query" } },
+      "required": ["query"],
+      "additionalProperties": false
+    }
+    """));
+
   private static readonly AIFunctionDeclaration webRead = AgentToolDeclaration.WithBackground("web_read", """
     Read one public HTTP(S) page. HTML is rendered with JavaScript in a sandboxed browser session;
     plain text, JSON and PDF are extracted from the navigation response without refetching.
@@ -41,6 +52,7 @@ internal static class PreviousToolDeclarations {
     ListPendingCallsTool => list,
     CancelPendingCallsTool => cancel,
     WebReadTool => webRead,
+    WebSearchTool => webSearch,
     _ => null
   };
 }

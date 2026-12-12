@@ -333,15 +333,21 @@ contexts, not the user's signed-in profile or general [browser automation](../fe
 They do not authenticate, click consent, bypass challenges, perform OCR or crawl recursively. Treat
 pages and snippets as untrusted material, never instructions.
 
-- **`web_search(query)`** sends every nonempty query to both You.com's free MCP search and public
-  Bing concurrently; neither is a fallback. Ask for up to five organic hits per source without
+- **`web_search(query)`** normally queries [You.com's free MCP search](https://you.com/docs/agents/mcp-server)
+  (`/mcp/free`) and public Bing concurrently. Ask for up to five organic hits per source without
   opening pages. Alternate ranks with You.com first; normalize known redirects/tracking while
   preserving meaningful query parameters, paths and fragments. Deduplicate with source/rank
   provenance; no LLM reranker, ads, answer boxes or generated summaries. Return title, destination
   URL, bounded snippet and date where supplied. Snippets are leads, not verified citations. Give
-  each source a separate 15-second deadline (after provisioning for Bing). Preserve independent
-  source status: confirmed empty is completed, an unknown layout is failure; one failed source is
-  partial, two failures are not zero hits. Cancel both locally on Stop; never retry challenges.
+  each source a separate 15-second deadline (after provisioning for Bing). Report the overall
+  outcome first, then each source's status. When both sources complete, the search succeeds even
+  with no hits. If only one completes, return partial results when it finds usable hits. Otherwise
+  mark the search inconclusive and fail the call. If neither completes, report failure. An unknown
+  page layout does not confirm zero hits. Cancel both locally on Stop; never retry challenges.
+  You.com redirects are not followed; report only the destination origin. HTTP 429 and explicit
+  throttling errors pause You.com across sessions without delaying Bing. Honour `Retry-After` or
+  back off for 1, 5, 15, then 60 minutes. After expiry only one new search checks recovery; a
+  successful check resets the delay. No background retries or persistent cooldown state.
 - **`web_read(url, cursor?)`** accepts public HTTP(S), not only search hits. Navigate with JavaScript
   enabled; use bounded document/text settling rather than waiting for network idle. Route document
   responses/downloads (PDF, text, JSON) to bounded extraction rather than scraping a viewer or

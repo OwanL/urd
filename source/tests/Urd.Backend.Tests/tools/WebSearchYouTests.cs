@@ -1,6 +1,8 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
 using Xunit;
 
@@ -29,7 +31,7 @@ public sealed class WebSearchYouTests {
     WebSearchSourceResult result = await SearchAsync(handler, "mcp specification", EmptyResults);
 
     Assert.Equal(WebSearchStatus.Completed, result.Status);
-    Assert.Contains(handler.Requests, request => request.Uri.ToString() == WebSearchYou.FreeEndpoint);
+    Assert.All(handler.Requests, request => Assert.Equal("https://api.you.com/mcp/free", request.Uri.AbsoluteUri));
     string discover = Assert.Single(handler.Requests, request => request.Body.Contains("\"method\":\"server/discover\"")).Body;
     Assert.Contains("\"name\":\"urd\"", discover);
     string call = Assert.Single(handler.Requests, request => request.Body.Contains("\"method\":\"tools/call\"")).Body;
@@ -37,6 +39,78 @@ public sealed class WebSearchYouTests {
     Assert.Contains("\"query\":\"mcp specification\"", call);
     Assert.Contains("\"count\":5", call);
     Assert.Contains("\"extraction\":\"none\"", call);
+  }
+
+  [Theory]
+  [InlineData("Too many requests. Please try again later.")]
+  [InlineData("Free search rate limit exceeded.")]
+  [InlineData("Your request has been throttled.")]
+  public async Task RecognizesThrottlingInToolErrors(string message) {
+    WebSearchSourceResult result = await SearchAsync($$"""
+      {"result":{"content":[{"type":"text","text":"{{message}}"}],"isError":true},"jsonrpc":"2.0","id":2}
+      """);
+
+    Assert.Equal(WebSearchStatus.RateLimited, result.Status);
+  }
+
+  [Fact]
+  public async Task ReportsRedirectOriginWithoutDisclosingOrFollowingItsTarget() {
+    FakeMcpHandler handler = new();
+    handler.RespondToCall = () => new HttpResponseMessage(HttpStatusCode.TemporaryRedirect) {
+      Headers = { Location = new Uri("https://secret@other.example/secret?key=secret#secret") }
+    };
+    var result = await new WebSearchYou(() => handler).SearchAsync("query", default);
+
+    Assert.Equal(WebSearchStatus.Failed, result.Status);
+    Assert.Contains("307", result.Message);
+    Assert.Contains("https://other.example", result.Message);
+    Assert.DoesNotContain("secret", result.Message);
+    Assert.All(handler.Requests, request => Assert.Equal("api.you.com", request.Uri.Host));
+  }
+
+  [Fact]
+  public async Task ThrottledDiscoveryDoesNotSendTheQueryOrRetry() {
+    var handler = new FakeMcpHandler { RespondToDiscovery = () => new HttpResponseMessage(HttpStatusCode.TooManyRequests) };
+    var you = new WebSearchYou(() => handler);
+    var first = await you.SearchAsync("first", default);
+    var next = await you.SearchAsync("next", default);
+
+    Assert.Equal(WebSearchStatus.RateLimited, first.Status);
+    Assert.Contains("skipped", next.Message);
+    Assert.Single(handler.Requests);
+  }
+
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task RespectsRetryAfterWhileBingKeepsSearching(bool useDate) {
+    var clock = new ManualProviderClock();
+    RetryConditionHeaderValue retryAfter = useDate ? new(clock.GetUtcNow().AddMinutes(2)) : new(TimeSpan.FromMinutes(2));
+    int attempts = 0;
+    var you = new WebSearchYou(() => {
+      attempts++;
+      return new FakeMcpHandler {
+        RespondToCall = () => attempts == 1 ? new HttpResponseMessage(HttpStatusCode.TooManyRequests) {
+          Headers = { RetryAfter = retryAfter }
+        } : FakeMcpHandler.JsonResponse(EmptyResults)
+      };
+    }, clock);
+    var tool = new WebSearchTool(you.SearchAsync, (_, _) => Task.FromResult(new WebSearchSourceResult(WebSearchStatus.Completed,
+        [new WebSearchHit("Bing result", "https://example.com/", "", null, 1)])));
+    var context = new ToolContext("", Guid.NewGuid(), "call", false, _ => { });
+    var arguments = JsonSerializer.SerializeToElement(new { query = "query" });
+    var limited = await tool.RunAsync(arguments, context, default);
+    Assert.Contains("You.com: rate-limited", limited.Text);
+    clock.Advance(TimeSpan.FromSeconds(119));
+    var partial = await tool.RunAsync(arguments, context, default);
+    Assert.False(partial.IsError);
+    Assert.Contains("skipped", partial.Text);
+    Assert.Contains("Bing result", partial.Text);
+    Assert.Equal(1, attempts);
+    clock.Advance(TimeSpan.FromSeconds(1));
+    var recovered = await tool.RunAsync(arguments, context, default);
+    Assert.Contains("You.com: completed", recovered.Text);
+    Assert.Equal(2, attempts);
   }
 
   [Fact]
@@ -72,26 +146,12 @@ public sealed class WebSearchYouTests {
   private const string EmptyResults =
     "{\"result\":{\"content\":[],\"structuredContent\":{\"results\":{\"web\":[]},\"metadata\":{}},\"isError\":false},\"jsonrpc\":\"2.0\",\"id\":2}";
 
-  private static Task<WebSearchSourceResult> SearchAsync(string callReply) {
-    FakeMcpHandler handler = new();
-    return SearchAsync(handler, "web search", TimeSpan.FromSeconds(10), _ => FakeMcpHandler.JsonResponse(callReply));
-  }
+  private static Task<WebSearchSourceResult> SearchAsync(string callReply) =>
+      SearchAsync(new FakeMcpHandler(), "web search", callReply);
 
-  private static Task<WebSearchSourceResult> SearchAsync(FakeMcpHandler handler, string query, string callReply) =>
-    SearchAsync(handler, query, TimeSpan.FromSeconds(10), _ => FakeMcpHandler.JsonResponse(callReply));
-
-  private static async Task<WebSearchSourceResult> SearchAsync(FakeMcpHandler handler, string query, TimeSpan timeout, Func<FakeMcpHandler, HttpResponseMessage> respondToCall) {
-    handler.RespondToCall = () => respondToCall(handler);
-    TimeSpan previousTimeout = WebSearchYou.SearchTimeout;
-    Func<HttpClient> previousProvider = WebSearchYou.HttpClientProvider;
-    try {
-      WebSearchYou.SearchTimeout = timeout;
-      WebSearchYou.HttpClientProvider = () => new HttpClient(handler);
-      return await WebSearchYou.SearchAsync(query, CancellationToken.None);
-    } finally {
-      WebSearchYou.SearchTimeout = previousTimeout;
-      WebSearchYou.HttpClientProvider = previousProvider;
-    }
+  private static Task<WebSearchSourceResult> SearchAsync(FakeMcpHandler handler, string query, string callReply) {
+    handler.RespondToCall = () => FakeMcpHandler.JsonResponse(callReply);
+    return new WebSearchYou(() => handler).SearchAsync(query, default);
   }
 
   // A socket-free streamable-HTTP fixture: records POSTs and answers each MCP method with a canned body.
@@ -102,6 +162,7 @@ public sealed class WebSearchYouTests {
       "\"jsonrpc\":\"2.0\",\"id\":1}";
 
     internal List<(Uri Uri, string Body)> Requests { get; } = [];
+    internal Func<HttpResponseMessage> RespondToDiscovery { get; init; } = () => JsonResponse(DiscoverReply);
     internal Func<HttpResponseMessage> RespondToCall { get; set; } = () => new HttpResponseMessage(HttpStatusCode.NotImplemented);
 
     internal static HttpResponseMessage JsonResponse(string body) =>
@@ -111,7 +172,7 @@ public sealed class WebSearchYouTests {
       string body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
       Requests.Add((request.RequestUri!, body));
       if (body.Contains("\"method\":\"server/discover\""))
-        return JsonResponse(DiscoverReply);
+        return RespondToDiscovery();
       if (body.Contains("\"method\":\"tools/call\""))
         return RespondToCall();
       return new HttpResponseMessage(HttpStatusCode.Accepted) { Content = new StringContent("") };

@@ -4,7 +4,8 @@ namespace Urd.Core.Tools;
 
 internal enum WebSearchStatus { Completed, Blocked, RateLimited, TimedOut, Failed }
 internal sealed record WebSearchHit(string Title, string Url, string Snippet, string? Published, int Rank);
-internal sealed record WebSearchSourceResult(WebSearchStatus Status, IReadOnlyList<WebSearchHit> Hits, string? Message = null);
+internal sealed record WebSearchSourceResult(WebSearchStatus Status, IReadOnlyList<WebSearchHit> Hits,
+    string? Message = null, TimeSpan? RetryAfter = null);
 internal sealed record WebSearchProvenance(string Source, int Rank);
 internal sealed record WebSearchMergedHit(WebSearchHit Hit, List<WebSearchProvenance> Sources);
 

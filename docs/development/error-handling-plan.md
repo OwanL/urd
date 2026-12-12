@@ -41,6 +41,12 @@ A file tool can return `InvalidArgument(Offset, BelowMinimum)`. The shared invoc
 
 Classify once at validation. If the provider already rejected the call, do not record the same rejection at every layer. Recovery decisions and outcomes are separate facts. Never serialise the full outcome, exception or invocation context as the diagnostic.
 
+### File tool aliases
+
+Low-priority acceptance case ([harness audit issue 18](harness-audit.md#18-file-tool-variants-leak-generic-oldtext-parameter-names-in-error-messages)) for [tool dispatch](../architecture/execution.md#tool-dispatch): test missing and duplicate matches through Claude `Edit`, Gemini `replace` and generic `edit`. The first two report `old_string`; generic `edit` keeps `oldText`. Preserve match lines, correction hints and the guarantee that nothing was written. Check that read and write failures also name the invoked tool and Gemini read hints still use `start_line`.
+
+Keep the failure reason separate from the wording. Render it once with the invoked variant's names, without parsing exception text, changing literal user content or logging the failure twice.
+
 ## Acceptance cases for the design
 
 1. From logs alone, explain which output item pushed the response over 16 MiB, what happened to the provisional response, whether a replacement succeeded and what became of pending calls. Preserve the existing limit, at most one tool-free replacement for this case, and no tool replay. Missing evidence must not look like success.

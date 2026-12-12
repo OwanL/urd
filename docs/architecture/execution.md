@@ -145,6 +145,14 @@ unknown external effect. A new file tool should not require a new branch in the 
   historical calls. Image support governs outgoing context, not what can be saved; do not turn image
   bytes into base64 prose. Use the managed attachment store and preserve the exact model-facing
   result across reopen.
+- **Model-family aliases (decided, partially implemented):** the invoked variant translates
+  arguments in and formats results out. Use the family's tool and argument names in success
+  messages, errors and continuation hints. Follow an established family-specific result format
+  where one exists; otherwise keep the shared format. The underlying operation supplies facts
+  such as match locations and whether a save succeeded. Format those facts before result pruning;
+  never rewrite arbitrary output text, file contents or the recorded outcome. Save and replay
+  the result as delivered, without applying aliases again. See the
+  [file-tool acceptance case](../development/error-handling-plan.md#file-tool-aliases).
 - **Batches:** authorize up to 16 calls from one successful response, start in emitted order and run
   in parallel. Save each result independently and return direct results in call order. Sibling
   failures do not cancel the batch. Express dependencies as separate replies or a chained Bash

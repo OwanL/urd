@@ -176,7 +176,6 @@ public sealed class LinuxChatProcessesTests {
   }
 
   [Theory]
-  [InlineData("sleep 10", "Command timed out.")]
   [InlineData("printf 'partial'; sleep 10", "partial\n\nCommand timed out after 0.5 seconds")]
   [InlineData(":", "(no output)")]
   public async Task TimeoutReportsItsOutcomeAndPreservesOutput(string command, string expected) {

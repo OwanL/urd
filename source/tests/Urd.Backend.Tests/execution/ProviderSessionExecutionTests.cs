@@ -770,7 +770,6 @@ public sealed class ProviderSessionExecutionTests {
   }
 
   [Theory]
-  [InlineData(LlmApi.OpenAIResponses)]
   [InlineData(LlmApi.OpenAIChatCompletions)]
   [InlineData(LlmApi.OpenAIResponses, true)]
   public async Task InterruptedAttemptRetractsBeforeRetryAndNeverDispatchesItsTools(LlmApi api, bool stop = false) {

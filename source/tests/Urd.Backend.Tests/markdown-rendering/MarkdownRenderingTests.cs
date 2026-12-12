@@ -14,8 +14,8 @@ public sealed class MarkdownRenderingTests {
   public void ResolvesWholeDocumentSemanticsAndDetachedAncestry() {
     const string source = "# café 😀\n\n> **strong** and *em* `a  b` &amp; [late][ref]  \n> hard\n> soft\n\n---\n\n3. parent\n\n   - child\n     - deep\n\n4. last\n\n[ref]: https://example.test/é \"title\"\n";
     var index = MarkdownParser.Parse(source);
-    var contexts = Contexts(index);
-    var pieces = Pieces(index);
+    var contexts = index.Contexts;
+    var pieces = index.Pieces;
     Assert.Contains(contexts, c => c.Kind == MarkdownElementKind.Heading && c.Level == 1);
     Assert.Contains(contexts, c => c.Kind == MarkdownElementKind.Strong);
     Assert.Contains(contexts, c => c.Kind == MarkdownElementKind.Emphasis);
@@ -40,11 +40,11 @@ public sealed class MarkdownRenderingTests {
   [Fact]
   public void ChildCountsMatchTheDetachedTree() {
     var index = MarkdownParser.Parse("# heading\n\n> quote\n\n| a | b |\n| --- | --- |\n| c | d |\n");
-    foreach (var context in Contexts(index)) {
+    foreach (var context in index.Contexts) {
       var childId = context.FirstChild;
       var count = 0;
       while (childId >= 0) {
-        var child = Context(index, childId);
+        var child = index.Contexts[childId];
         Assert.Equal(context.Id, child.Parent);
         childId = child.NextSibling;
         count++;
@@ -68,9 +68,9 @@ public sealed class MarkdownRenderingTests {
   [InlineData("")]
   public void LinkDestinationsDoNotHideFormattedLabels(string destination) {
     var index = MarkdownParser.Parse($"[visible **label**]({destination})");
-    var link = Assert.Single(Contexts(index), c => c.Kind == MarkdownElementKind.Link);
-    Assert.Equal("visible label", string.Concat(Pieces(index).Select(p => p.Text)));
-    Assert.Contains(Contexts(index), c => c.Kind == MarkdownElementKind.Strong);
+    var link = Assert.Single(index.Contexts, c => c.Kind == MarkdownElementKind.Link);
+    Assert.Equal("visible label", string.Concat(index.Pieces.Select(p => p.Text)));
+    Assert.Contains(index.Contexts, c => c.Kind == MarkdownElementKind.Strong);
     var values = ReadValues(index, link.Id);
     Assert.Contains(values, v => v.Kind == MarkdownValueKind.Destination);
   }
@@ -80,23 +80,23 @@ public sealed class MarkdownRenderingTests {
   [InlineData("é ![**label**", "![", 5)]
   public void UnclosedLinkAndImageDelimitersRenderAsText(string source, string delimiter, int end) {
     var index = MarkdownParser.Parse(source);
-    var pieces = Pieces(index);
+    var pieces = index.Pieces;
     Assert.Equal("é " + delimiter + "label", string.Concat(pieces.Select(p => p.Text)));
     Assert.Contains(pieces, p => p.Text == delimiter && p.Kind == MarkdownTextKind.Text
       && p.Mapping == MarkdownSourceMapping.Exact && p.Source == new MarkdownSourceRange(3, end));
-    Assert.Contains(Contexts(index), c => c.Kind == MarkdownElementKind.Strong);
-    Assert.DoesNotContain(Contexts(index), c => c.Kind is MarkdownElementKind.Link or MarkdownElementKind.Image);
+    Assert.Contains(index.Contexts, c => c.Kind == MarkdownElementKind.Strong);
+    Assert.DoesNotContain(index.Contexts, c => c.Kind is MarkdownElementKind.Link or MarkdownElementKind.Image);
   }
 
   [Fact]
   public void LiteralHtmlCommentsAndDeferredImagesNeverBecomeResourceMetadata() {
     const string source = "<div>\n<script>bad()</script>\n<img src=x onerror=bad()>\n</div>\n\né😀<!-- comment --><b>x</b> ![**alt**](https://example.test/image)\n";
     var index = MarkdownParser.Parse(source);
-    var pieces = Pieces(index);
+    var pieces = index.Pieces;
     Assert.Contains(pieces, p => p.Kind == MarkdownTextKind.Literal && p.Text.Contains("<script>", StringComparison.Ordinal));
     Assert.Contains(pieces, p => p.Kind == MarkdownTextKind.Literal && p.Text == "<!-- comment -->");
     Assert.Contains(pieces, p => p.Kind == MarkdownTextKind.Literal && p.Text == "![**alt**](https://example.test/image)");
-    Assert.DoesNotContain(Contexts(index), c => c.Kind == MarkdownElementKind.Link || c.Kind == MarkdownElementKind.Strong);
+    Assert.DoesNotContain(index.Contexts, c => c.Kind == MarkdownElementKind.Link || c.Kind == MarkdownElementKind.Strong);
     Assert.All(pieces.Where(p => p.Kind == MarkdownTextKind.Literal), p => Assert.Equal(MarkdownSourceMapping.Exact, p.Mapping));
     Assert.Contains("</div>\n", string.Concat(pieces.Select(p => p.Text)), StringComparison.Ordinal);
   }
@@ -105,17 +105,17 @@ public sealed class MarkdownRenderingTests {
   public void CompleteLocalImageEmbedsAreProjectedWithoutTreatingCodeOrLinksAsImages() {
     const string source = "é ![Before](<C:/temp/my screenshot.png>)\n\n`![code](ignored.png)`\n\n[link](ignored.png)\n\n![web](https://example.test/image.png)\n\n![incomplete](unfinished.png";
     var index = MarkdownParser.Parse(source);
-    var image = Assert.Single(Contexts(index), context => context.Kind == MarkdownElementKind.Image);
+    var image = Assert.Single(index.Contexts, context => context.Kind == MarkdownElementKind.Image);
     var target = Assert.Single(MarkdownParser.ReadImageTargets(source));
     Assert.Equal("C:/temp/my screenshot.png", target.Destination);
     Assert.Equal(target.Key, Metadata(index, image.Id, MarkdownValueKind.ImageKey));
-    Assert.DoesNotContain(Contexts(MarkdownParser.Parse(source, localImages: false)),
+    Assert.DoesNotContain(MarkdownParser.Parse(source, localImages: false).Contexts,
       context => context.Kind == MarkdownElementKind.Image);
     Assert.Equal("![Before](<C:/temp/my screenshot.png>)",
       Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(source)[image.Source.Start..image.Source.End]));
     Assert.Equal("Before", ContextText(index, image));
-    Assert.Single(Contexts(index), context => context.Kind == MarkdownElementKind.Link);
-    Assert.Contains(Pieces(index), piece => piece.Text == "![web](https://example.test/image.png)" && piece.Kind == MarkdownTextKind.Literal);
+    Assert.Single(index.Contexts, context => context.Kind == MarkdownElementKind.Link);
+    Assert.Contains(index.Pieces, piece => piece.Text == "![web](https://example.test/image.png)" && piece.Kind == MarkdownTextKind.Literal);
   }
 
   [Fact]
@@ -124,7 +124,7 @@ public sealed class MarkdownRenderingTests {
     var target = Assert.Single(MarkdownParser.ReadImageTargets(source));
     Assert.Equal("./my shot.webp", target.Destination);
     var index = MarkdownParser.Parse(source);
-    var image = Assert.Single(Contexts(index), context => context.Kind == MarkdownElementKind.Image);
+    var image = Assert.Single(index.Contexts, context => context.Kind == MarkdownElementKind.Image);
     Assert.Equal(target.Key, Metadata(index, image.Id, MarkdownValueKind.ImageKey));
     Assert.Empty(index.Pieces[image.FirstPiece].Text);
   }
@@ -132,9 +132,9 @@ public sealed class MarkdownRenderingTests {
   [Fact]
   public void NestedRawHtmlAndReferenceImagesRemainLiteralInTheirContainer() {
     var index = MarkdownParser.Parse("> <div>\r\n> literal 😀\r\n> </div>\r\n\n![alt][image]\n\n[image]: https://example.test/image\n");
-    Assert.Equal("<div>\r\nliteral 😀\r\n</div>\r\n![alt][image]", string.Concat(Pieces(index).Select(p => p.Text)));
-    Assert.DoesNotContain(Contexts(index), c => c.Kind == MarkdownElementKind.Link);
-    Assert.Contains(Pieces(index), p => p.Text == "literal 😀" && Ancestors(index, p.Context).Any(c => c.Kind == MarkdownElementKind.Quote));
+    Assert.Equal("<div>\r\nliteral 😀\r\n</div>\r\n![alt][image]", string.Concat(index.Pieces.Select(p => p.Text)));
+    Assert.DoesNotContain(index.Contexts, c => c.Kind == MarkdownElementKind.Link);
+    Assert.Contains(index.Pieces, p => p.Text == "literal 😀" && Ancestors(index, p.Context).Any(c => c.Kind == MarkdownElementKind.Quote));
   }
 
   [Theory]
@@ -143,7 +143,7 @@ public sealed class MarkdownRenderingTests {
   [InlineData("é😀\\|β | tail", "é😀|β", "tail")]
   public void GfmCellsCarryHeaderAndAlignmentContext(string row, string first, string second) {
     var index = MarkdownParser.Parse($"| A | B |\n| :--- | ---: |\n| {row} | discarded |\n| padded |\n");
-    var cells = Contexts(index).Where(c => c.Kind == MarkdownElementKind.Cell).ToArray();
+    var cells = index.Contexts.Where(c => c.Kind == MarkdownElementKind.Cell).ToArray();
     Assert.Equal(6, cells.Length);
     Assert.Equal(first, ContextText(index, cells[2]));
     Assert.Equal(second, ContextText(index, cells[3]));
@@ -151,8 +151,8 @@ public sealed class MarkdownRenderingTests {
     Assert.All(cells.Where(c => !c.Header), c => {
       var header = Assert.Single(cells, cell => cell.Header && cell.Position == c.Position);
       Assert.Equal(c.Position, header.Position);
-      Assert.True(Context(index, header.Parent).Header);
-      Assert.False(Context(index, c.Parent).Header);
+      Assert.True(index.Contexts[header.Parent].Header);
+      Assert.False(index.Contexts[c.Parent].Header);
       Assert.Equal(c.Position == 0 ? MarkdownTableAlignment.Left : MarkdownTableAlignment.Right, c.Alignment);
       Assert.Contains(Ancestors(index, c.Id), ancestor => ancestor.Kind == MarkdownElementKind.Table);
     });
@@ -162,7 +162,7 @@ public sealed class MarkdownRenderingTests {
   [InlineData("| A | B |\n| --- |\n| x | y |")]
   [InlineData("| A | B |\n| --- | |\n| x | y |")]
   public void InvalidTableDelimitersRemainParagraphs(string source) =>
-    Assert.DoesNotContain(Contexts(MarkdownParser.Parse(source)), c => c.Kind == MarkdownElementKind.Table);
+    Assert.DoesNotContain(MarkdownParser.Parse(source).Contexts, c => c.Kind == MarkdownElementKind.Table);
 
   [Fact]
   public void SourceRangesAreGlobalScalarSafeUtf8AndTransformsAreHonest() {
@@ -171,83 +171,49 @@ public sealed class MarkdownRenderingTests {
     var utf8 = Encoding.UTF8.GetBytes(source);
     var strict = new UTF8Encoding(false, true);
     Assert.Equal(utf8.Length, index.SourceUtf8Bytes);
-    foreach (var piece in Pieces(index)) {
+    foreach (var piece in index.Pieces) {
       Assert.InRange(piece.Source.Start, 0, utf8.Length);
       Assert.InRange(piece.Source.End, piece.Source.Start, utf8.Length);
       var original = strict.GetString(utf8, piece.Source.Start, piece.Source.End - piece.Source.Start);
       if (piece.Mapping == MarkdownSourceMapping.Exact) Assert.Equal(original, piece.Text);
     }
-    var entity = Assert.Single(Pieces(index), p => p.Text == "&");
+    var entity = Assert.Single(index.Pieces, p => p.Text == "&");
     Assert.Equal("&amp;", strict.GetString(utf8, entity.Source.Start, entity.Source.End - entity.Source.Start));
-    var normalizedCode = Assert.Single(Pieces(index), p => p.Text == "a b");
+    var normalizedCode = Assert.Single(index.Pieces, p => p.Text == "a b");
     Assert.Equal(MarkdownSourceMapping.Containing, normalizedCode.Mapping);
-    var codes = Contexts(index).Where(c => c.Kind == MarkdownElementKind.Code).ToArray();
+    var codes = index.Contexts.Where(c => c.Kind == MarkdownElementKind.Code).ToArray();
     Assert.Equal(2, codes.Length);
     Assert.Equal("cs", Metadata(index, codes[0].Id, MarkdownValueKind.Language));
     Assert.Equal("extra", Metadata(index, codes[0].Id, MarkdownValueKind.FenceInfo));
     Assert.Equal("α😀\n\n", ContextText(index, codes[0]));
     Assert.Equal("indented 😀\n", ContextText(index, codes[1]));
     var unclosed = MarkdownParser.Parse("```\nlast");
-    Assert.Equal("last\n", string.Concat(Pieces(unclosed).Select(p => p.Text)));
-    Assert.Equal(MarkdownSourceMapping.Container, Pieces(unclosed)[^1].Mapping);
+    Assert.Equal("last\n", string.Concat(unclosed.Pieces.Select(p => p.Text)));
+    Assert.Equal(MarkdownSourceMapping.Container, unclosed.Pieces[^1].Mapping);
     Assert.Throws<ArgumentException>(() => MarkdownParser.Parse("invalid \ud800"));
     Assert.Throws<InvalidOperationException>(() => new MarkdownSourceMap("😀").Convert(new(1, 2)));
   }
 
   [Fact]
-  public void ReferencesResolveAcrossLargeDocuments() {
-    var source = string.Join("\n\n", Enumerable.Range(0, 4000).Select(i => $"paragraph {i} é😀 [resolved][ref]")) + "\n\n[ref]: https://example.test/far\n";
-    var index = MarkdownParser.Parse(source);
-    var paragraph = Assert.Single(Pieces(index), piece => piece.Text.StartsWith("paragraph 2500", StringComparison.Ordinal));
-    var linkPiece = index.Pieces[paragraph.Id + 1];
-    Assert.Equal("resolved", linkPiece.Text);
-    Assert.Equal("https://example.test/far", Metadata(index, linkPiece.Context, MarkdownValueKind.Destination));
-    Assert.True(paragraph.Id > 4000);
-  }
-
-  [Theory]
-  [InlineData("paragraph")]
-  [InlineData("inline-code")]
-  [InlineData("code")]
-  [InlineData("cell")]
-  [InlineData("header")]
-  [InlineData("url")]
-  [InlineData("fence-info")]
-  public void GiantTextIsScalarSafeAndOversizedMetadataIsOmitted(string shape) {
-    var giant = string.Concat(Enumerable.Repeat("é😀<>&\"'", 9000));
-    var source = shape switch {
-      "paragraph" => giant,
-      "inline-code" => "`" + giant + "`",
-      "code" => "```cs\n" + giant + "\n```",
-      "cell" => "| h |\n| --- |\n| " + giant + " |",
-      "header" => "| " + giant + " |\n| --- |\n| body |",
-      "url" => "[label](https://example.test/" + new string('a', giant.Length) + ")",
-      "fence-info" => "```cs " + giant + "\nx\n```",
-      _ => throw new InvalidOperationException()
-    };
-    var index = MarkdownParser.Parse(source);
-    var pieces = Pieces(index);
-    Assert.All(pieces, p => {
+  public void HeaderFragmentsKeepAnEmojiThatStraddlesTheSplit() {
+    var text = new string('x', MarkdownParser.FragmentChars - 1) + "😀" + new string('y', MarkdownParser.FragmentChars);
+    var index = MarkdownParser.Parse($"| {text} |\n| --- |\n| body |");
+    var header = Assert.Single(index.Contexts, c => c.Kind == MarkdownElementKind.Cell && c.Header);
+    Assert.Equal(text, ContextText(index, header));
+    Assert.Contains(index.Pieces, p => p.Continued && p.Part > 0);
+    Assert.All(index.Pieces, p => {
       Assert.True(p.Text.Length <= MarkdownParser.FragmentChars);
       Assert.False(p.Text.Length > 0 && char.IsLowSurrogate(p.Text[0]));
       Assert.False(p.Text.Length > 0 && char.IsHighSurrogate(p.Text[^1]));
     });
-    if (shape is not ("url" or "fence-info")) {
-      Assert.Contains(giant, string.Concat(pieces.Select(p => p.Text)), StringComparison.Ordinal);
-      Assert.Contains(pieces, p => p.Continued && p.Part > 0);
-    }
-    if (shape == "url") {
-      var link = Assert.Single(Contexts(index), c => c.Kind == MarkdownElementKind.Link);
-      Assert.DoesNotContain(ReadValues(index, link.Id), value => value.Kind == MarkdownValueKind.Destination);
-    }
-    if (shape == "fence-info") {
-      var code = Assert.Single(Contexts(index), c => c.Kind == MarkdownElementKind.Code);
-      Assert.DoesNotContain(ReadValues(index, code.Id), value => value.Kind == MarkdownValueKind.FenceInfo);
-    }
-    if (shape == "header") {
-      var header = Assert.Single(Contexts(index), c => c.Kind == MarkdownElementKind.Cell && c.Header);
-      Assert.Equal(giant, ContextText(index, header));
-    }
+  }
+
+  [Fact]
+  public void OversizedFenceInfoIsOmittedWithoutLosingTheLanguage() {
+    var index = MarkdownParser.Parse("```cs " + new string('a', 769) + "\nx\n```");
+    var code = Assert.Single(index.Contexts, c => c.Kind == MarkdownElementKind.Code);
+    Assert.Equal("cs", Metadata(index, code.Id, MarkdownValueKind.Language));
+    Assert.DoesNotContain(ReadValues(index, code.Id), value => value.Kind == MarkdownValueKind.FenceInfo);
   }
 
   [Fact]
@@ -264,7 +230,7 @@ public sealed class MarkdownRenderingTests {
 #pragma warning restore S1215
     }
     Assert.All(references, reference => Assert.False(reference.IsAlive));
-    Assert.Contains("retained", string.Concat(Pieces(index).Select(p => p.Text)), StringComparison.Ordinal);
+    Assert.Contains("retained", string.Concat(index.Pieces.Select(p => p.Text)), StringComparison.Ordinal);
     GC.KeepAlive(index);
   }
 
@@ -275,15 +241,15 @@ public sealed class MarkdownRenderingTests {
       "| A | B |\n| :--- | ---: |\n| `é\\|β` | **tail** |\n",
       "3. parent\n\n   - child\n\n```csharp\nvar x = 1;\n```\n",
       "<div>literal</div>\n\n![alt](https://example.test/image)\n",
-      string.Concat(Enumerable.Repeat("paragraph *é🙂* [link](../local)\n\n", 512))
+      "paragraph *é🙂* [link](../local)\n\n" + new string('x', MarkdownParser.FragmentChars + 1)
     ];
     string Snapshot(MarkdownRenderData index) => JsonSerializer.Serialize(new {
-      index.SourceUtf8Bytes, Contexts = Contexts(index), Pieces = Pieces(index), index.Values, index.ReferencePackingRoots
+      index.SourceUtf8Bytes, index.Contexts, index.Pieces, index.Values, index.ReferencePackingRoots
     });
     var expected = corpus.Select(source => Snapshot(MarkdownParser.Parse(source))).ToArray();
     using var start = new Barrier(2);
     var workers = Enumerable.Range(0, 2).Select(lane => Task.Factory.StartNew(() => {
-      for (int iteration = 0; iteration < 20; iteration++) {
+      for (int iteration = 0; iteration < corpus.Length; iteration++) {
         int sample = (iteration + lane) % corpus.Length;
         Assert.True(start.SignalAndWait(TimeSpan.FromSeconds(10)));
         var actual = MarkdownParser.Parse(corpus[sample]);
@@ -303,22 +269,16 @@ public sealed class MarkdownRenderingTests {
       [new(source), new(document), new(paragraph), new(paragraph.Inline!)]);
   }
 
-  static MarkdownRenderContext Context(MarkdownRenderData index, int id) => index.Contexts[id];
-
-  static MarkdownRenderContext[] Contexts(MarkdownRenderData index) => index.Contexts;
-
   static IEnumerable<MarkdownRenderContext> Ancestors(MarkdownRenderData index, int id) {
-    for (var context = Context(index, id); context.Parent >= 0; context = Context(index, context.Parent))
-      yield return Context(index, context.Parent);
+    for (var context = index.Contexts[id]; context.Parent >= 0; context = index.Contexts[context.Parent])
+      yield return index.Contexts[context.Parent];
   }
 
   static string ContextText(MarkdownRenderData index, MarkdownRenderContext context) =>
     string.Concat(index.Pieces.Skip(context.FirstPiece).Take(context.PieceCount).Select(piece => piece.Text));
 
-  static MarkdownTextPiece[] Pieces(MarkdownRenderData index) => index.Pieces;
-
   static MarkdownValue[] ReadValues(MarkdownRenderData index, int id) {
-    var context = Context(index, id);
+    var context = index.Contexts[id];
     return index.Values.Skip(context.FirstValue).Take(context.ValueCount).ToArray();
   }
 

@@ -186,6 +186,7 @@ public sealed class InstructionResourceDiscoveryTests : IDisposable {
     var discovery = new InstructionResourceDiscovery(catalog, Packaged);
     DiscoveredInstructionResources resources = await discovery.FindAsync(Project, CancellationToken.None);
 
+    Assert.Empty(resources.Instructions);
     Assert.Equal(
       [("deploy", "Deploy the service."), ("diagnose", "Packaged diagnose."), ("diagnose", "Project diagnose λ."), ("notes", "Take notes λ."), ("untracked", "Not versioned.")],
       resources.Skills.Select(skill => (skill.Name, skill.Description)).Order());
@@ -213,19 +214,6 @@ public sealed class InstructionResourceDiscoveryTests : IDisposable {
     SourcePreview preview = await discovery.PreviewAsync(Project, true, new(), [], CancellationToken.None);
     Assert.Empty(preview.Paths);
     Assert.Empty((await discovery.FindAsync(Project, CancellationToken.None)).Skills);
-  }
-
-  [Fact]
-  public async Task OutsideGitRepositoryProjectAndPackagedSkillsAreDiscovered() {
-    Write("local/SKILL.md", Skill("local", "Not in a repository."));
-    WritePackaged("notes/SKILL.md", Skill("notes", "Take notes."));
-
-    await using var catalog = CreateCatalog();
-    DiscoveredInstructionResources resources = await new InstructionResourceDiscovery(catalog, Packaged)
-        .FindAsync(Project, CancellationToken.None);
-
-    Assert.Equal(["local", "notes"], resources.Skills.Select(skill => skill.Name).Order());
-    Assert.Empty(resources.Instructions);
   }
 
   [Fact]

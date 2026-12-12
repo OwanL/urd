@@ -254,8 +254,9 @@ public sealed class TranscriptWholeMessageTests {
   private static int AppendChunks(UrdStore store, ExecutionIdentity run, Guid request,
       Guid reply, string source, bool closed) {
     int index = 0;
-    for (int offset = 0; offset < source.Length; offset += 8000) {
-      int length = Math.Min(8000, source.Length - offset);
+    // These large-message fixtures are ASCII, so each character occupies one storage byte.
+    for (int offset = 0; offset < source.Length; offset += StorageText.MaximumBytes) {
+      int length = Math.Min(StorageText.MaximumBytes, source.Length - offset);
       Assert.True(store.LlmResponses.Append(run, new(request, reply, index++, source.Substring(offset, length),
           closed && offset + length == source.Length)));
     }

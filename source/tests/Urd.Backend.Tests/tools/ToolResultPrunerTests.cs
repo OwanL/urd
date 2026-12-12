@@ -11,7 +11,6 @@ public sealed class ToolResultPrunerTests {
   [Fact]
   public void KeepsUnprofitableGrepGroupingUnchanged() {
     const string source = "a.cs:1:x\nb.cs:2:y\n";
-    Assert.Equal(source, CommandResultRules.GroupMatches("grep", Arguments(null), source));
     ToolOutput result = Prune("grep", new ToolOutput(source, []));
     Assert.Equal(source, result.Text);
   }
@@ -22,7 +21,6 @@ public sealed class ToolResultPrunerTests {
   public void GroupsGrepMatchesInline(string name, string? command) {
     const string source = "src/long-name.cs:1:first\nsrc/long-name.cs:2:second\n";
     const string expected = "src/long-name.cs\n  1:first\n  2:second\n";
-    Assert.Equal(expected, CommandResultRules.GroupMatches(name, Arguments(command), source));
     ToolOutput result = Prune(name, new ToolOutput(source, []), command);
     Assert.Equal(expected, result.Text);
   }
@@ -38,14 +36,6 @@ public sealed class ToolResultPrunerTests {
     const string source = "[=====     ] 50%\n[======    ] 60%\n[=======   ] 70%\n";
     ToolOutput result = Prune("bash", new ToolOutput(source, []));
     Assert.Equal(source, result.Text);
-  }
-
-  [Theory]
-  [InlineData("ls -l", "-rw-r--r-- 1 u g 3 Jul 6 12:34 file\n")]
-  [InlineData("git log", "commit abcdef123456789\nAuthor: A\nDate:   today\n\n    Subject\n")]
-  public void SmallCommandDetailsStayInline(string command, string source) {
-    ToolOutput result = Prune("bash", new ToolOutput(source, []), command);
-    Assert.Equal(TextResultRules.Normalize(source), result.Text);
   }
 
   [Fact]

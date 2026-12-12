@@ -118,6 +118,20 @@ public sealed class ResponsesSocketStreamTests {
   }
 
   [Fact]
+  public async Task CompletedMessageAllowsMetadataBeyondSixteenMiB() {
+    var item = new { type = "reasoning", encrypted_content = new string('x', 16 * 1024 * 1024 - 64) };
+    var socket = new ScriptedSocket(
+        Frame.Text("{\"type\":\"response.created\",\"response\":{\"id\":\"ok\"}}"),
+        Frame.Text(JsonSerializer.Serialize(new {
+          type = "response.completed", response = new { id = "ok", status = "completed", output = new[] { item } }
+        })));
+    bool completed = false;
+    using var stream = new ResponsesSocketStream(socket, _ => completed = true);
+    await stream.CopyToAsync(Stream.Null);
+    Assert.True(completed);
+  }
+
+  [Fact]
   public async Task OversizedMessageIsRejected() {
     var socket = new ScriptedSocket(new Frame(new byte[ResponsesSocketStream.MaximumMessageBytes + 1], true));
     using var stream = new ResponsesSocketStream(socket, _ => { });

@@ -3,7 +3,7 @@ namespace Urd.Core.Providers;
 // The framework parser can retain arbitrarily long incomplete events. Bound input between
 // dispatched events, with at most one small read of lookahead from the previous event.
 internal sealed class AnthropicSseInput(Stream source) : Stream {
-  internal const int MaximumEventBytes = 2 * LlmProviderContext.MaximumBytes;
+  internal const int MaximumEventBytes = 2 * LlmProviderContext.MaximumOutputBytes;
   private const int MaximumReadBytes = 16 * 1024;
   private int remaining = MaximumEventBytes;
 

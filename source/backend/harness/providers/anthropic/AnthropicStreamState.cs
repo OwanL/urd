@@ -1,4 +1,5 @@
 using System.Net.ServerSentEvents;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
@@ -30,7 +31,7 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
   private readonly string? requiredTool = (options.ToolMode as RequiredChatToolMode)?.RequiredFunctionName;
   private readonly bool singleCall = options.AllowMultipleToolCalls == false;
   private AnthropicContentBlock? active;
-  private int remainingBytes = LlmProviderContext.MaximumBytes;
+  private int remainingBytes = LlmProviderContext.MaximumOutputBytes;
   private string? messageId, model, stopReason;
   private bool stopped, hasMessageDelta, finalOutputReported;
 
@@ -120,7 +121,7 @@ internal sealed class AnthropicStreamState(LlmProviderScope scope, ChatOptions o
   private ChatResponseUpdate? StopBlock(JsonElement data) {
     RequireBlockIndex(data, open: true);
     JsonElement block = active!.Complete();
-    remainingBytes -= Encoding.UTF8.GetByteCount(block.GetRawText());
+    remainingBytes -= JsonMarshal.GetRawUtf8Value(block).Length;
     if (remainingBytes < 0) throw Invalid("Anthropic content exceeds the retained context limit");
     if (active.Type == "tool_use") {
       var call = AnthropicContentBlock.ReadCall(block);

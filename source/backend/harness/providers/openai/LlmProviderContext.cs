@@ -1,4 +1,5 @@
 using System.ClientModel.Primitives;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
@@ -11,7 +12,9 @@ using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 namespace Urd.Core.Providers;
 
 internal static class LlmProviderContext {
-  internal const int MaximumBytes = 4 * 1024 * 1024;
+  internal const int MaximumOutputBytes = 16 * 1024 * 1024;
+  // Leave room for framing in the native response and the stored JSON envelope.
+  internal const int MaximumEnvelopeBytes = MaximumOutputBytes + 1024 * 1024;
   internal const string AssistantPhase = "urd.assistant.phase";
   private const string ResponseKey = "urd.providerResponse";
 
@@ -34,12 +37,13 @@ internal static class LlmProviderContext {
       writer.WriteStartObject();
       writer.WriteNumber("version", 1);
       writer.WriteStartArray("items");
+      long outputBytes = 0;
       foreach (ResponseItem item in items) {
         BinaryData data = ModelReaderWriter.Write(item);
-        CheckSize(data.ToMemory().Length);
+        outputBytes += data.ToMemory().Length;
+        CheckSize(outputBytes, MaximumOutputBytes);
         writer.WriteRawValue(data.ToMemory().Span);
         writer.Flush();
-        CheckSize(stream.Length);
       }
       writer.WriteEndArray();
       writer.WriteEndObject();
@@ -77,14 +81,13 @@ internal static class LlmProviderContext {
     }
 
     BinaryData data = ModelReaderWriter.Write(native);
-    CheckSize(data.ToMemory().Length);
-    using var payload = JsonDocument.Parse(data);
+    CheckSize(data.ToMemory().Length, MaximumOutputBytes);
     using var envelope = new MemoryStream();
     using (var writer = new Utf8JsonWriter(envelope)) {
       writer.WriteStartObject();
       writer.WriteNumber("version", 1);
       writer.WritePropertyName("message");
-      payload.RootElement.WriteTo(writer);
+      writer.WriteRawValue(data.ToMemory().Span);
       writer.WriteEndObject();
     }
     return Freeze(scope, envelope);
@@ -98,10 +101,12 @@ internal static class LlmProviderContext {
       writer.WriteStartObject();
       writer.WriteNumber("version", 1);
       writer.WriteStartArray("blocks");
+      long outputBytes = 0;
       foreach (JsonElement block in blocks) {
+        outputBytes += JsonMarshal.GetRawUtf8Value(block).Length;
+        CheckSize(outputBytes, MaximumOutputBytes);
         block.WriteTo(writer);
         writer.Flush();
-        CheckSize(stream.Length);
       }
       writer.WriteEndArray();
       writer.WriteEndObject();
@@ -110,7 +115,7 @@ internal static class LlmProviderContext {
   }
 
   private static LlmProviderResponse Freeze(LlmProviderScope scope, MemoryStream stream) {
-    CheckSize(stream.Length);
+    CheckSize(stream.Length, MaximumEnvelopeBytes);
     var response = new LlmProviderResponse(scope, Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length));
     _ = Restore(response);
     return response;
@@ -118,7 +123,7 @@ internal static class LlmProviderContext {
 
   private static ChatMessage Read(LlmProviderResponse response, bool nativeReplay) {
     try {
-      CheckSize(Encoding.UTF8.GetByteCount(response.Json));
+      CheckSize(Encoding.UTF8.GetByteCount(response.Json), MaximumEnvelopeBytes);
       using JsonDocument document = JsonDocument.Parse(response.Json);
       JsonElement root = document.RootElement;
       Require(root.GetProperty("version").GetInt32() == 1);
@@ -283,9 +288,9 @@ internal static class LlmProviderContext {
       throw new InvalidDataException("Invalid provider context.");
   }
 
-  private static void CheckSize(long size) {
-    if (size > MaximumBytes)
-      throw new InvalidDataException("Provider context exceeds the 4 MiB limit.");
+  private static void CheckSize(long size, int limit) {
+    if (size > limit)
+      throw new InvalidDataException($"Provider context exceeds the {limit / (1024 * 1024)} MiB limit.");
   }
 }
 

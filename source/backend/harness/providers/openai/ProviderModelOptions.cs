@@ -10,6 +10,7 @@ namespace Urd.Core.Providers;
 
 internal static class ProviderModelOptions {
   internal const string StrictProperty = "strict";
+  private const int MaximumNamespacedToolBytes = 4 * 1024 * 1024;
 
   internal static ChatOptions Prepare(ProviderConnection connection, ChatOptions options) {
     ArgumentNullException.ThrowIfNull(options);
@@ -92,7 +93,7 @@ internal static class ProviderModelOptions {
       writer.WriteEndArray();
       writer.WriteEndObject();
     }
-    if (buffer.Length > LlmProviderContext.MaximumBytes) throw Invalid();
+    if (buffer.Length > MaximumNamespacedToolBytes) throw Invalid();
     // Raw SDK tools retain the namespace schema even when the pinned SDK has no concrete namespace type.
     return ModelReaderWriter.Read<ResponseTool>(BinaryData.FromBytes(buffer.ToArray()))!;
   }

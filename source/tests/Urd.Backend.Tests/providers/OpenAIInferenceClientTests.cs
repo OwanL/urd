@@ -345,6 +345,23 @@ public sealed class OpenAIInferenceClientTests {
   }
 
   [Fact]
+  public async Task ChatCompletionsRetainsSixteenMiBMessageBeforeStorageFraming() {
+    // Measure the SDK's native message overhead with one ASCII character.
+    var sample = await ReadChat(ChatText("x"), Options());
+    using var envelope = JsonDocument.Parse(LlmProviderContext.GetResponse(sample[^1])!.Json);
+    int overhead = envelope.RootElement.GetProperty("message").GetRawText().Length - 1;
+    string text = new('x', 16 * 1024 * 1024 - overhead);
+    var updates = await ReadChat(ChatText(text), Options());
+    var response = Assert.IsType<LlmProviderResponse>(LlmProviderContext.GetResponse(updates[^1]));
+    Assert.Equal(text, LlmProviderContext.Replay(response).Text);
+  }
+
+  [Fact]
+  public async Task ChatCompletionsRejectsStreamedTextOverSixteenMiB() =>
+      await Rejected(ChatText(new string('x', 16 * 1024 * 1024 + 1)), ProviderFailure.InvalidProviderResponse,
+          State(LlmApi.OpenAIChatCompletions), reason: "streamed content size limit exceeded");
+
+  [Fact]
   public async Task BenignChatMetadataAndAbsentOptionalContentDoNotWarn() {
     string wire = ChatChunk(new { role = "assistant", content = "hello", future = Array.Empty<int>(), reasoning_opaque = "" })
         .Replace("\"choices\":", "\"system_fingerprint\":\"fixture\",\"choices\":", StringComparison.Ordinal)

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol;
@@ -8,7 +9,7 @@ using ModelContextProtocol;
 namespace Urd.Core.Tools;
 
 // Searches the web through You.com's keyless free MCP profile: you-search over streamable HTTP.
-internal sealed class WebSearchYou {
+internal sealed partial class WebSearchYou {
   private const string FreeEndpoint = "https://api.you.com/mcp/free";
   internal const string SearchToolName = "you-search";
   private const string ServerName = "youdotcom";
@@ -65,10 +66,7 @@ internal sealed class WebSearchYou {
   internal static WebSearchSourceResult ToResult(JsonElement payload) {
     if (!payload.TryGetProperty("results", out JsonElement results) || results.ValueKind is not JsonValueKind.Object)
       return new WebSearchSourceResult(WebSearchStatus.Failed, [], "you-search response is missing results.");
-    if (!results.TryGetProperty("web", out JsonElement web))
-      return new WebSearchSourceResult(WebSearchStatus.Completed, []);
-
-    if (web.ValueKind is not JsonValueKind.Array)
+    if (!results.TryGetProperty("web", out JsonElement web) || web.ValueKind is not JsonValueKind.Array)
       return new WebSearchSourceResult(WebSearchStatus.Failed, [], "you-search returned an invalid web results array.");
     List<WebSearchHit> hits = [];
     int rank = 0;
@@ -115,14 +113,17 @@ internal sealed class WebSearchYou {
   private static string? FirstText(CallToolResult result) =>
     result.Content.OfType<TextContentBlock>().Select(static block => block.Text).FirstOrDefault();
 
-  private static WebSearchSourceResult ToolError(string message) {
-    bool throttled = message.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("rate-limit", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("rate_limit", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("too many requests", StringComparison.OrdinalIgnoreCase)
-        || message.Contains("throttl", StringComparison.OrdinalIgnoreCase);
-    return new(throttled ? WebSearchStatus.RateLimited : WebSearchStatus.Failed, [], message);
-  }
+  // MCP can report a limit as a tool error over HTTP 200. Only an affirmative diagnostic
+  // should pause all sessions, not an unrelated error quoting the search terms.
+  private static WebSearchSourceResult ToolError(string message) =>
+      new(ThrottleNotice().IsMatch(message.TrimStart()) ? WebSearchStatus.RateLimited : WebSearchStatus.Failed, [], message);
+
+  [GeneratedRegex(@"^(?:(?:error|you-search|http 429|429)[: ]+)?(?:"
+      + @"too many requests|(?:free search |daily )?rate[ _-]limit[ _-](?:has been |was )?(?:exceeded|reached)|"
+      + @"you(?: have|'ve)? (?:reached|exceeded) (?:your |the )?(?:daily )?rate limit|"
+      + @"(?:(?:you|(?:your )?requests?) )?(?:(?:is|are|was|were|has been|have been) )?"
+      + @"(?:being )?(?:throttled|rate[ -]limited))\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+  private static partial Regex ThrottleNotice();
 
   private static WebSearchSourceResult ErrorResult(HttpRequestException error) =>
     error.StatusCode switch {

@@ -24,22 +24,33 @@ internal sealed class WebSearchCooldown(TimeProvider clock) {
       }
     }
 
+    WebSearchSourceResult? result = null;
     try {
-      var result = await search(query, cancellation).ConfigureAwait(false);
+      result = await search(query, cancellation).ConfigureAwait(false);
+      if (result.Status != WebSearchStatus.RateLimited)
+        return result;
       lock (gate) {
-        if (result.Status == WebSearchStatus.RateLimited) {
-          Pause(result.RetryAfter, probe);
-          return result with { Message = PauseMessage() };
-        }
-        // A late completion from before the limit cannot release the pause.
-        if (probe && result.Status == WebSearchStatus.Completed && Remaining() <= TimeSpan.Zero)
-          level = 0;
+        Pause(result.RetryAfter, probe);
+        return result with { Message = PauseMessage() };
       }
-      return result;
     } finally {
-      if (probe) {
-        lock (gate)
-          checking = false;
+      if (probe)
+        FinishCheck(result?.Status, cancellation.IsCancellationRequested);
+    }
+  }
+
+  private void FinishCheck(WebSearchStatus? status, bool cancelled) {
+    lock (gate) {
+      checking = false;
+      if (cancelled || status == WebSearchStatus.RateLimited)
+        return;
+      if (status == WebSearchStatus.Completed) {
+        // An earlier request may have extended Retry-After during this check.
+        if (Remaining() <= TimeSpan.Zero)
+          level = 0;
+      } else {
+        // An outage isn't evidence of another quota limit.
+        ExtendPause(TimeSpan.FromMinutes(1));
       }
     }
   }
@@ -51,7 +62,12 @@ internal sealed class WebSearchCooldown(TimeProvider clock) {
       if (retryAfter is null || retryAfter <= TimeSpan.Zero)
         retryAfter = TimeSpan.FromMinutes(delaysInMinutes[level - 1]);
     }
-    if (retryAfter is { } wait && wait > Remaining()) {
+    if (retryAfter is { } wait)
+      ExtendPause(wait);
+  }
+
+  private void ExtendPause(TimeSpan wait) {
+    if (wait > Remaining()) {
       started = clock.GetTimestamp();
       delay = wait;
     }

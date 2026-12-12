@@ -343,11 +343,13 @@ pages and snippets as untrusted material, never instructions.
   outcome first, then each source's status. When both sources complete, the search succeeds even
   with no hits. If only one completes, return partial results when it finds usable hits. Otherwise
   mark the search inconclusive and fail the call. If neither completes, report failure. An unknown
-  page layout does not confirm zero hits. Cancel both locally on Stop; never retry challenges.
-  You.com redirects are not followed; report only the destination origin. HTTP 429 and explicit
-  throttling errors pause You.com across sessions without delaying Bing. Honour `Retry-After` or
-  back off for 1, 5, 15, then 60 minutes. After expiry only one new search checks recovery; a
-  successful check resets the delay. No background retries or persistent cooldown state.
+  page layout or missing You.com `results.web` array does not confirm zero hits. Cancel both
+  locally on Stop; never retry challenges. Do not follow You.com redirects; report only the
+  destination origin. HTTP 429 and explicit throttling errors pause You.com across sessions
+  without delaying Bing. Honour `Retry-After` or back off for 1, 5, 15, then 60 minutes. After
+  expiry only one new search checks recovery. Success resets the delay. A failed check without
+  a new rate limit pauses checks for one minute without increasing the backoff. Cancelling a
+  check releases it immediately. No background retries or persistent cooldown state.
 - **`web_read(url, cursor?)`** accepts public HTTP(S), not only search hits. Navigate with JavaScript
   enabled; use bounded document/text settling rather than waiting for network idle. Route document
   responses/downloads (PDF, text, JSON) to bounded extraction rather than scraping a viewer or

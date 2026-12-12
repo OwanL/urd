@@ -41,9 +41,26 @@ public sealed class WebSearchYouTests {
     Assert.Contains("\"extraction\":\"none\"", call);
   }
 
+  [Fact]
+  public async Task MissingWebResultsCannotConfirmAnEmptySearch() {
+    var missing = await SearchAsync("""
+      {"result":{"content":[],"structuredContent":{"results":{}}},"jsonrpc":"2.0","id":2}
+      """);
+    var empty = await SearchAsync(EmptyResults);
+
+    Assert.Equal(WebSearchStatus.Failed, missing.Status);
+    Assert.Equal(WebSearchStatus.Completed, empty.Status);
+    Assert.Empty(empty.Hits);
+  }
+
   [Theory]
   [InlineData("Too many requests. Please try again later.")]
+  [InlineData("You are being rate-limited. Try again later.")]
+  [InlineData("rate_limit_exceeded")]
   [InlineData("Free search rate limit exceeded.")]
+  [InlineData("Rate limit has been exceeded.")]
+  [InlineData("You exceeded the rate limit.")]
+  [InlineData("You have reached your daily rate limit.")]
   [InlineData("Your request has been throttled.")]
   public async Task RecognizesThrottlingInToolErrors(string message) {
     WebSearchSourceResult result = await SearchAsync($$"""
@@ -51,6 +68,24 @@ public sealed class WebSearchYouTests {
       """);
 
     Assert.Equal(WebSearchStatus.RateLimited, result.Status);
+  }
+
+  [Theory]
+  [InlineData("Your request was not throttled.")]
+  [InlineData("You are not rate-limited.")]
+  [InlineData("Rate limit has not been exceeded.")]
+  [InlineData("You have not reached your daily rate limit.")]
+  [InlineData("Could not retrieve rate limit settings.")]
+  [InlineData("Invalid query: too many requests per second")]
+  [InlineData("Throttling is disabled.")]
+  public async Task IncidentalMentionsDoNotPauseOtherSearches(string message) {
+    var replies = new Queue<string>([$$"""
+      {"result":{"content":[{"type":"text","text":"{{message}}"}],"isError":true},"jsonrpc":"2.0","id":2}
+      """, EmptyResults]);
+    var you = new WebSearchYou(() => new FakeMcpHandler { RespondToCall = () => FakeMcpHandler.JsonResponse(replies.Dequeue()) });
+
+    Assert.Equal(WebSearchStatus.Failed, (await you.SearchAsync("first", default)).Status);
+    Assert.Equal(WebSearchStatus.Completed, (await you.SearchAsync("next", default)).Status);
   }
 
   [Fact]

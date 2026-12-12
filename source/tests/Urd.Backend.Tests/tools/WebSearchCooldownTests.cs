@@ -32,6 +32,42 @@ public sealed class WebSearchCooldownTests {
   }
 
   [Fact]
+  public async Task FailedRecoveryChecksPauseForOneMinuteWithoutEscalatingTheLimit() {
+    await Run(limited);
+    clock.Advance(TimeSpan.FromMinutes(1));
+    foreach (var status in new[] { WebSearchStatus.TimedOut, WebSearchStatus.Blocked, WebSearchStatus.Failed }) {
+      var failure = new WebSearchSourceResult(status, [], "cause");
+      Assert.Equal(failure, await Run(failure));
+      clock.Advance(TimeSpan.FromSeconds(59));
+      Assert.Equal(WebSearchStatus.RateLimited, (await Run(success)).Status);
+      clock.Advance(TimeSpan.FromSeconds(1));
+    }
+    await Run(limited);
+    clock.Advance(TimeSpan.FromMinutes(4));
+    Assert.Equal(WebSearchStatus.RateLimited, (await Run(success)).Status);
+    clock.Advance(TimeSpan.FromMinutes(1));
+    Assert.Equal(success, await Run(success));
+  }
+
+  [Fact]
+  public async Task FailedCheckDoesNotShortenALateRetryAfter() {
+    TaskCompletionSource<WebSearchSourceResult> late = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    var earlier = cooldown.SearchAsync((_, _) => late.Task, "first", default);
+    await Run(limited with { RetryAfter = TimeSpan.FromSeconds(1) });
+    clock.Advance(TimeSpan.FromSeconds(1));
+    TaskCompletionSource<WebSearchSourceResult> probe = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    var checking = cooldown.SearchAsync((_, _) => probe.Task, "probe", default);
+    late.SetResult(limited with { RetryAfter = TimeSpan.FromMinutes(3) });
+    await earlier;
+    probe.SetResult(new WebSearchSourceResult(WebSearchStatus.TimedOut, []));
+    await checking;
+    clock.Advance(TimeSpan.FromMinutes(1));
+    Assert.Equal(WebSearchStatus.RateLimited, (await Run(success)).Status);
+    clock.Advance(TimeSpan.FromMinutes(2));
+    Assert.Equal(success, await Run(success));
+  }
+
+  [Fact]
   public async Task ConcurrentLimitsShareOneStepAndRespectTheLongestRetryAfter() {
     TaskCompletionSource<WebSearchSourceResult> pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
     var earlier = cooldown.SearchAsync((_, _) => pending.Task, "first", default);

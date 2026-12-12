@@ -14,26 +14,28 @@ internal sealed class ExecutionFixture : IAsyncDisposable {
   private readonly ScriptedChatClient client;
   private readonly ProviderManager? providers;
 
-  internal ExecutionFixture(ScriptedChatClient client, IReadOnlyList<AIFunction>? tools = null)
-      : this(client, TestAgentTool.CreateToolCatalog(tools), providers: null) { }
+  // Tool-free sessions don't need a project tree, watcher or instruction index.
+  internal ExecutionFixture(ScriptedChatClient client, bool withWorkspace = false)
+      : this(client, new ToolCatalog([]), providers: null, withWorkspace: withWorkspace) { }
 
-  internal ExecutionFixture(ScriptedChatClient client, IReadOnlyList<AgentTool> tools)
-      : this(client, new ToolCatalog(tools), providers: null) { }
+  internal ExecutionFixture(ScriptedChatClient client, IReadOnlyList<AIFunction> tools)
+      : this(client, TestAgentTool.CreateToolCatalog(tools), providers: null, withWorkspace: true) { }
 
   // The optional provider factory supplies auxiliary model resolution over saved providers;
   // the fixture owns the manager's shutdown and disposal.
   internal ExecutionFixture(ScriptedChatClient client, IReadOnlyList<AgentTool> tools,
-      Func<UrdStore, ProviderManager?>? providers)
-      : this(client, new ToolCatalog(tools), providers) { }
+      Func<UrdStore, ProviderManager?>? providers = null)
+      : this(client, new ToolCatalog(tools), providers, withWorkspace: true) { }
 
-  private ExecutionFixture(ScriptedChatClient client, ToolCatalog tools, Func<UrdStore, ProviderManager?>? providers) {
+  private ExecutionFixture(ScriptedChatClient client, ToolCatalog tools,
+      Func<UrdStore, ProviderManager?>? providers, bool withWorkspace) {
     this.client = client;
     Database = new TemporaryDatabase();
     store = TestStore.Open(Database);
     this.providers = providers?.Invoke(store);
     IChatClient executionClient = PrepassTolerantChatClient.WrapIfNeeded(client, disposeInner: false);
-    Session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(),
-        Path.GetDirectoryName(Database.Path)), store, _ => executionClient, tools,
+    string? directory = withWorkspace ? Path.GetDirectoryName(Database.Path) : null;
+    Session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), directory), store, _ => executionClient, tools,
         modelSelector: this.providers is null ? null : new ModelSelector(this.providers));
   }
 

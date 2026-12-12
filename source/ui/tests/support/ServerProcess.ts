@@ -51,18 +51,31 @@ export class ServerProcess {
 
   static group() {
     let host: ReturnType<typeof ServerProcess.launch> | undefined;
-    let pending: Promise<URL>;
+    let pending = Promise.resolve();
+    let lastId = 0;
+    async function enqueue<T>(command: () => Promise<T>) {
+      const result = pending.then(command);
+      pending = result.then(
+        () => {},
+        () => {},
+      );
+      return result;
+    }
     return {
-      // Serialize only readiness so each caller gets a different, untouched server.
-      start() {
-        if (!host) {
-          host = ServerProcess.launch(undefined, true);
-          pending = host.then(({ server }) => server.origin);
-        } else {
-          const current = host;
-          pending = pending.then(async () => (await current).next());
-        }
-        return pending.then((origin) => ({ origin }));
+      async start() {
+        const id = ++lastId;
+        const current = (host ??= ServerProcess.launch(undefined, true));
+        const origin = await enqueue(async () => {
+          const { server, next } = await current;
+          return id === 1 ? server.origin : next(id);
+        });
+        return {
+          origin,
+          stop: () =>
+            enqueue(async () => {
+              await (await current).next(id, origin);
+            }),
+        };
       },
       async stop() {
         if (!host) return;
@@ -121,9 +134,9 @@ export class ServerProcess {
     });
     if (grouped) child.stdin.on("error", () => child.kill("SIGKILL"));
     else child.stdin.end();
-    const next = () =>
+    const next = (id: number, stopping?: URL) =>
       new Promise<URL>((resolve, reject) => {
-        const timer = setTimeout(() => finish(new Error("Server readiness timed out")), 30_000);
+        const timer = setTimeout(() => finish(new Error(`Server ${id} command timed out`)), 30_000);
         const onError = (error: Error) => finish(error);
         const onClose = (code: number | null, signal: NodeJS.Signals | null) =>
           finish(new Error(`Server exited before readiness (${code ?? signal})`));
@@ -138,9 +151,11 @@ export class ServerProcess {
             typeof ready !== "object" ||
             ready === null ||
             !("event" in ready) ||
-            ready.event !== "urd-ready"
+            ready.event !== (stopping ? "urd-stopped" : "urd-ready") ||
+            (grouped && (!("id" in ready) || ready.id !== id))
           )
             return;
+          if (stopping) return finish(undefined, stopping);
           try {
             if (!("origin" in ready) || typeof ready.origin !== "string")
               throw new Error("Readiness did not include an origin");
@@ -175,11 +190,11 @@ export class ServerProcess {
         if (grouped) {
           if (child.exitCode !== null || child.signalCode !== null)
             onClose(child.exitCode, child.signalCode);
-          else child.stdin.write("\n");
+          else child.stdin.write(stopping ? `stop ${id}\n` : "start\n");
         }
       });
     try {
-      const origin = await next();
+      const origin = await next(1);
       if (child.pid === undefined) throw new Error("Server process did not expose a PID");
       const server = new ServerProcess(origin, child, closed, dataRoot, ownsDataRoot, child.pid);
       return { server, next };

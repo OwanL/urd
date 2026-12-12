@@ -4,6 +4,9 @@ import { describe } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 // Register shared fixture teardown on the root, not on the first suite to import it.
 import "./ViteBrowserFixture.ts";
+import { shareTranscriptServerProcess } from "../browser/TranscriptHost.ts";
+
+shareTranscriptServerProcess();
 
 const directory = fileURLToPath(new URL("../browser/", import.meta.url));
 // FirstSendFixture owns a module-level server and scripted replies. The npm

@@ -29,6 +29,7 @@ async function setup(t: TestContext) {
   const titles = await startLocalModelServer();
   t.after(() => titles.close());
   const server = await servers.start();
+  t.after(() => server.stop());
   const directory = await mkdtemp(join(tmpdir(), "urd-agent-communication-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
 

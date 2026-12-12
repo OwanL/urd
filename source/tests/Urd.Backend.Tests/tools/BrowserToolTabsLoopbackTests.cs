@@ -39,12 +39,21 @@ public sealed class BrowserToolTabsLoopbackTests : BrowserLoopbackFixture {
     string firstId = PageIdFor(listing.Text, firstUrl);
 
     await EvaluateAsync("document.getElementById('out').textContent = 'changed while unselected'");
-    await NavigateAsync("/click", newTab: true);
+    string secondUrl = Site.Url("/click");
+    ToolOutput secondNavigation = await NavigateAsync("/click", newTab: true);
+    ToolOutput secondListing = await CallAsync("tabs");
+    string secondId = PageIdFor(secondListing.Text, secondUrl);
+    Assert.NotEqual(firstId, secondId);
+    Assert.Contains($"urd:browser/{secondId}", secondNavigation.Text);
+
+    ToolOutput snapshot = await CallAsync("snapshot");
+    Assert.Contains($"{secondUrl}\nurd:browser/{secondId}", snapshot.Text);
 
     ToolOutput selected = await CallAsync("tabs", ("select", firstId));
     Assert.Contains("Changed since browser call ", selected.Text);
     Assert.Contains("changed while unselected", selected.Text);
     Assert.DoesNotContain("parked:", selected.Text);
+    Assert.DoesNotContain("urd:browser/", selected.Text);
 
     ToolOutput unchanged = await CallAsync("tabs", ("select", firstId));
     Assert.Contains("Page unchanged since browser call ", unchanged.Text);

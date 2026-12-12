@@ -1,8 +1,13 @@
 using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Urd.Core.Harness.Mcp;
 using Xunit;
 
@@ -14,7 +19,7 @@ public sealed class RemoteMcpProbeTests {
   [InlineData(RemoteMcpAuthentication.Bearer, "bearer-secret", null, "Authorization", "Bearer bearer-secret")]
   [InlineData(RemoteMcpAuthentication.CustomHeader, "header-secret", "X-Api-Key", "X-Api-Key", "header-secret")]
   public async Task ListsToolsAndSendsConfiguredAuthentication(RemoteMcpAuthentication authentication, string? secret, string? headerName, string? expectedHeader, string? expectedValue) {
-    await using var peer = new McpPeer();
+    await using var peer = await McpPeer.StartAsync();
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     var result = await RemoteMcpProbe.ProbeAsync(new RemoteMcpProbeOptions {
       Endpoint = peer.Endpoint,
@@ -39,7 +44,7 @@ public sealed class RemoteMcpProbeTests {
 
   [Fact]
   public async Task ConnectsWithoutListingToolsWhenTheServerDoesNotOfferThem() {
-    await using var peer = new McpPeer(offersTools: false);
+    await using var peer = await McpPeer.StartAsync(offersTools: false);
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     var result = await RemoteMcpProbe.ProbeAsync(new RemoteMcpProbeOptions { Endpoint = peer.Endpoint }, deadline.Token);
     Assert.True(result.Success, result.Error);
@@ -65,8 +70,8 @@ public sealed class RemoteMcpProbeTests {
 
   [Fact]
   public async Task DoesNotFollowRedirectWithCredentials() {
-    await using var destination = new McpPeer();
-    await using var redirect = new McpPeer(destination.Endpoint);
+    await using var destination = await McpPeer.StartAsync();
+    await using var redirect = await McpPeer.StartAsync(destination.Endpoint);
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     var result = await RemoteMcpProbe.ProbeAsync(new RemoteMcpProbeOptions {
       Endpoint = redirect.Endpoint,
@@ -84,48 +89,43 @@ public sealed class RemoteMcpProbeTests {
   private sealed record Request(string? Method, NameValueCollection Headers);
 
   private sealed class McpPeer : IAsyncDisposable {
-    private readonly HttpListener listener = new();
-    private readonly Task serving;
+    private readonly WebApplication server;
     private readonly Uri? redirect;
     private readonly bool offersTools;
-    private volatile bool stopping;
 
-    public McpPeer(Uri? redirect = null, bool offersTools = true) {
+    private McpPeer(WebApplication server, Uri? redirect, bool offersTools) {
+      this.server = server;
       this.redirect = redirect;
       this.offersTools = offersTools;
-      var socket = new TcpListener(IPAddress.Loopback, 0);
-      socket.Start();
-      int port = ((IPEndPoint)socket.LocalEndpoint).Port;
-      socket.Stop();
-      Endpoint = new Uri($"http://127.0.0.1:{port}/mcp/");
-      listener.Prefixes.Add(Endpoint.AbsoluteUri);
-      listener.Start();
-      serving = ServeAsync();
     }
 
-    public Uri Endpoint { get; }
-    public ConcurrentQueue<Request> Requests { get; } = new();
-
-    private async Task ServeAsync() {
-      while (!stopping) {
-        HttpListenerContext context;
-        try {
-          context = await listener.GetContextAsync();
-        } catch (HttpListenerException) when (stopping) {
-          break;
-        } catch (ObjectDisposedException) when (stopping) {
-          break;
-        }
-        await RespondAsync(context);
+    public static async Task<McpPeer> StartAsync(Uri? redirect = null, bool offersTools = true) {
+      WebApplicationBuilder builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+      builder.WebHost.UseKestrelCore().ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+      var server = builder.Build();
+      var peer = new McpPeer(server, redirect, offersTools);
+      server.Run(peer.RespondAsync);
+      try {
+        await server.StartAsync();
+        IServerAddressesFeature addresses = server.Services.GetRequiredService<IServer>()
+          .Features.Get<IServerAddressesFeature>() ?? throw new InvalidOperationException("The MCP peer has no address.");
+        peer.Endpoint = new Uri(new Uri(addresses.Addresses.Single()), "/mcp/");
+        return peer;
+      } catch {
+        await server.DisposeAsync();
+        throw;
       }
     }
 
-    private async Task RespondAsync(HttpListenerContext context) {
+    public Uri Endpoint { get; private set; } = null!;
+    public ConcurrentQueue<Request> Requests { get; } = new();
+
+    private async Task RespondAsync(HttpContext context) {
       string? method = null;
       JsonElement id = default;
       string protocolVersion = "2025-03-26";
-      if (context.Request.HttpMethod == "POST") {
-        using JsonDocument document = await JsonDocument.ParseAsync(context.Request.InputStream);
+      if (HttpMethods.IsPost(context.Request.Method)) {
+        using JsonDocument document = await JsonDocument.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
         JsonElement root = document.RootElement;
         method = root.GetProperty("method").GetString();
         if (root.TryGetProperty("id", out JsonElement requestId))
@@ -133,19 +133,22 @@ public sealed class RemoteMcpProbeTests {
         if (method == "initialize" && root.GetProperty("params").TryGetProperty("protocolVersion", out JsonElement version))
           protocolVersion = version.GetString() ?? protocolVersion;
       }
-      Requests.Enqueue(new Request(method, context.Request.Headers));
+      var headers = new NameValueCollection(StringComparer.OrdinalIgnoreCase);
+      foreach (var header in context.Request.Headers)
+        headers[header.Key] = header.Value.ToString();
+      Requests.Enqueue(new Request(method, headers));
       if (redirect is not null) {
         context.Response.StatusCode = 302;
-        context.Response.RedirectLocation = redirect.AbsoluteUri;
-      } else if (context.Request.HttpMethod != "POST") {
+        context.Response.Headers["Location"] = redirect.AbsoluteUri;
+      } else if (!HttpMethods.IsPost(context.Request.Method)) {
         context.Response.StatusCode = 405;
       } else if (id.ValueKind == JsonValueKind.Undefined) {
         context.Response.StatusCode = 202;
       } else if (method == "server/discover") {
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Method not found" } });
         context.Response.ContentType = "application/json";
-        context.Response.ContentLength64 = body.Length;
-        await context.Response.OutputStream.WriteAsync(body);
+        context.Response.ContentLength = body.Length;
+        await context.Response.Body.WriteAsync(body, context.RequestAborted);
       } else {
         object result = method switch {
           "initialize" => new { protocolVersion, capabilities = offersTools ? (object)new { tools = new { } } : new { }, serverInfo = new { name = "test-server", title = "Test MCP server", version = "1.0" } },
@@ -154,18 +157,11 @@ public sealed class RemoteMcpProbeTests {
         };
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc = "2.0", id, result });
         context.Response.ContentType = "application/json";
-        context.Response.ContentLength64 = body.Length;
-        await context.Response.OutputStream.WriteAsync(body);
+        context.Response.ContentLength = body.Length;
+        await context.Response.Body.WriteAsync(body, context.RequestAborted);
       }
-      context.Response.Close();
     }
 
-    public async ValueTask DisposeAsync() {
-      // Stop can abort a pending accept before IsListening changes.
-      stopping = true;
-      listener.Stop();
-      listener.Close();
-      await serving;
-    }
+    public ValueTask DisposeAsync() => server.DisposeAsync();
   }
 }

@@ -18,7 +18,7 @@ public sealed class AuxiliaryRecordingTests {
     var mainWaiting = Signal();
     var mainRelease = Signal();
     var main = new ScriptedChatClient(token => Paused(mainWaiting, mainRelease, token));
-    await using var fixture = new ExecutionFixture(main);
+    await using var fixture = new ExecutionFixture(main, withWorkspace: true);
     Guid execution = await fixture.StartExecutionAsync("main input");
     await mainWaiting.Task.WaitAsync(TestTimeout);
     var bothStarted = Signal();

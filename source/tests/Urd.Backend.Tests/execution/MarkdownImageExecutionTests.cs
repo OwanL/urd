@@ -23,7 +23,7 @@ public sealed class MarkdownImageExecutionTests {
     var continueReply = Signal();
     var continueReference = Signal();
     var finishReply = Signal();
-    await using var fixture = new ExecutionFixture(new ScriptedChatClient(Reply));
+    await using var fixture = new ExecutionFixture(new ScriptedChatClient(Reply), withWorkspace: true);
     byte[] png = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=");
     // Two differently colored frames in a looping 40 × 20 GIF.

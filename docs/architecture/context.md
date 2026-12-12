@@ -113,9 +113,10 @@ No standalone manual re-prune.
 
 ## First-message title
 
-**Decided design, not yet implemented.** The primary or subagent session starts and owns its
-`TitleSession`. It can start alongside initial context preparation, but `SessionContextManager`
-never triggers it. The parent cancels and joins the work; `TitleSession` handles title validation,
+**Decided design, not yet implemented.** The primary or subagent session selects the title
+prompt. Its `SessionExecution` starts `TitleSession` alongside initial context preparation;
+`SessionContextManager` never triggers it. The parent execution cancels and joins the work.
+`TitleSession` uses the [shared loop](sessions.md#session-loop) and handles title validation,
 correction and fallback. Rebuilding context cannot start another title attempt.
 
 Preserve the current `TitleGenerator` behaviour. Run once alongside initial pruning, using only
@@ -173,10 +174,10 @@ and [prompt-cache accounting](../features/usage.md).
 ## History compaction
 
 **Decided design, not yet implemented.** `SessionContextManager` coordinates compaction.
-`HistoryCompactor` chooses a safe cut and checks that the proposed replacement reduces context
-size. The proposed `CompactionSession` has one job: ask the model for a summary of the selected
-history. Whether a [session or standalone operation](sessions.md#session-core), it uses shared
-provider handling and diagnostics, with no tools, starting-context pruning or recursive compaction.
+`HistoryCompactor` chooses a safe cut, requests a summary and checks that the proposed
+replacement reduces context size. Keep summary generation a standalone, one-shot operation
+under the parent execution. It uses shared provider handling and diagnostics without entering
+`SessionLoop`, offering tools, pruning starting context or triggering another compaction.
 The parent keeps its existing history until the replacement passes the checks and is committed.
 The following behaviour must be preserved.
 

@@ -9,7 +9,7 @@ public sealed class DatabaseSchemaProviderTests {
   [Fact]
   public void McpServerStoragePersistsOpaqueProtectedPayloads() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var bearer = new SavedMcpServer(Guid.NewGuid(), "Bearer", "https://bearer.example.invalid/mcp",
         "bearerToken", ["search"], null, "opaque-credential-ciphertext", null);
     var automatic = new SavedMcpServer(Guid.NewGuid(), "Automatic", "https://automatic.example.invalid/mcp",
@@ -135,7 +135,7 @@ public sealed class DatabaseSchemaProviderTests {
     Guid session;
     var selection = TestLlmSelection.Default with { ReasoningEffort = "extraHigh" };
     var model = new ConfiguredModel(selection.Connection.Id, selection.ModelId, selection.ReasoningEffort);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       new PreferenceManager(store).SetBucketModels(ModelBucket.Small, [model]);
       session = store.SubmitPrompt(selection: selection).SessionId;
     }

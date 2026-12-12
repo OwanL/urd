@@ -2,11 +2,13 @@
 
 ## Model loop
 
-Use `Microsoft.Extensions.AI.Abstractions` and request-only `IChatClient` for shared model I/O, with
-thin adapters and native request/response data where needed. The common interface is not a durable
+Today, shared model I/O uses `Microsoft.Extensions.AI.Abstractions` and request-only `IChatClient`.
+The [provider design](provider-resilience.md#provider-architecture) gives the harness a typed
+`LlmModel.StreamAsync` entry point over that same pipeline. Keep native request/response data
+where needed. The common interface is not a durable
 format; default serialization can drop native items. Core owns one narrow loop: validate and
 record a model response before dispatching its tools, then record results and continue.
-No mandatory client facade, global serial executor, provider-specific session engines or full
+No parallel inference pipeline, global serial executor, provider-specific session engines or full
 MEAI function-loop dependency. The disposable comparison saved only 20 owned probe lines with
 the optional loop; that is not a production cost estimate. Revisit only if real integration
 recreates substantial machinery.

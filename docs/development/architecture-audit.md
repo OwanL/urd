@@ -5,7 +5,8 @@ This is a plan for a design review, not a list of confirmed defects or approval 
 ## Agreed direction
 
 Follow a request through the [session and shared turn](../architecture/sessions.md#session-loop),
-[context preparation](../architecture/context.md#sessioncontextmanager), [execution owners](../architecture/execution.md#session-execution)
+[context preparation](../architecture/context.md#sessioncontextmanager), [provider architecture](../architecture/provider-resilience.md#provider-architecture),
+[execution owners](../architecture/execution.md#session-execution)
 and [tool dispatch](../architecture/execution.md#tool-dispatch). Those guides own the decisions.
 The source map below describes existing code; the checks here guide migration, not a second design.
 
@@ -118,39 +119,15 @@ Can the agent still find a lone match among permission failures, identify every 
 
 ## Provider request ownership
 
-**What does the provider need to know about its caller?** There are two distinct concepts hiding behind session IDs:
+**Decided:** [provider architecture](../architecture/provider-resilience.md#provider-architecture).
+Keep the [current provider contracts](../features/providers.md) as acceptance criteria. Migrate in this order:
 
-- **Local ownership.** [UsageContext](../../source/backend/harness/usage/UsageContext.cs) carries session and execution IDs and purpose, but also the pause/resume callback, wait reporting and prompt-cache state. `ProviderRequests.GetStreamingResponseAsync` reads it to decide whether it can wait for resume. `SessionExecution` knows the model request ID; `UsageContext` does not.
-- **Participation in the conversation.** [SessionExecution.SendLlmRequestAsync](../../source/backend/harness/execution/SessionExecution.cs#L478) separately sets `OpenAIInferenceClient.SessionIdProperty`. [AnthropicRequest](../../source/backend/harness/providers/anthropic/AnthropicRequest.cs#L28) checks that OpenAI key to enable conversation caching without sending the ID to Copilot. [ChatGptSocketRun](../../source/backend/harness/providers/openai/ChatGptSocketRun.cs#L30) uses a session ID for the socket header and reuse scope. [ConversationRunner](../../source/backend/harness/execution/ConversationRunner.cs#L133) attributes auxiliary work to the parent without setting the conversation key.
+1. **Test existing safeguards first.** In `ProviderManagerTests`, cover concurrent refreshes, a caller leaving a shared refresh, credentials changing mid-request and late results after removal. Verify independent connections still work in parallel.
+2. **Extract configured providers.** Move route-specific decisions out of [ProviderManager](../../source/backend/harness/providers/ProviderManager.cs) without duplicating its locks, caches or request engine. Exercise Copilot protocol changes, two Ollama endpoints and a catalogue refresh during a running selection.
+3. **Compare both inference entry points.** Run the same scripted streams through `LlmModel` and `IChatClient`. Check partial output with and without retraction, native drafts, terminal rejection, manual pause/resume and cancellation cleanup. Count usage per attempt, not per logical request. Check existing public `UsageContext` callers before changing compatibility.
+4. **Remove transport details from sessions.** Replace [session-owned socket options](../../source/backend/harness/execution/SessionExecution.cs#L478-L487) and [Anthropic's OpenAI-key check](../../source/backend/harness/providers/anthropic/AnthropicRequest.cs#L28) with explicit conversation participation. Verify unchanged wire behaviour, no diagnostic metadata and no invented request IDs for summaries or standalone tests. Extend `ChatGptSocketRunTests` to check reuse, invalidation and fallback across sends but never across sessions, connection generations or concurrent auxiliary work.
 
-A seemingly tidy substitution of the accounting ID for the conversation key could change caching or disclose an ID on the wrong path. Review a provider-neutral way to express conversation participation explicitly, not by inferring it from local ownership. A small change would move the option behind a named conversation operation and leave the rest alone. A larger change would also move wait/resume callbacks out of usage accounting into the provider request contract. Compare the two against normal chat, auxiliary calls, compaction and standalone model tests. Preserve existing wire behaviour; never forward diagnostic metadata.
-
-### Class comparison for owner review
-
-**Agreed:** `UsageAttribution` describes which session, execution and purpose incurred model usage. Attribution alone must not enable conversation caching or send a local identifier to a provider. Reserve “context” for model context where possible. The other names and class boundaries below remain provisional.
-
-The initial sketch used `ProviderRequest.ForTitle`. [ProviderRequest](../../source/backend/harness/providers/ProviderRequest.cs) already owns cancellation and cleanup. Leave it alone. Titles are one of several purposes of the auxiliary runner; the provider should not need a new factory for each one.
-
-| Today | Suggested shape |
-| --- | --- |
-| `UsageContext` contains attribution plus resume, wait reporting and prompt-cache monitoring. | `UsageAttribution` keeps session ID, execution ID and purpose. `UsageObservation` still records usage per attempt, not per logical request. |
-| `SessionExecution`, `ConversationRunner` and `HistoryCompactor` populate internal options separately. | One internal `InferenceContext` carries the usage attribution, logical request ID when available, explicit conversation participation and existing optional callbacks/cache observation. Attach and remove it at the `IChatClient` boundary. No storage, retries or logger on this type. |
-| `ProviderRequests` reads resume behaviour from usage accounting. `UsageStream.PrepareOptions` extracts the context. | `ProviderRequests` reads the call context and hands accounting only the attribution. Keep the current options copy and strip internal metadata before transport. Check public `UsageContext` callers before changing compatibility. |
-| `AnthropicRequest` checks an OpenAI option. `OpenAIInferenceClient` reads the same key for diagnostics and conversation behaviour. | Pass Anthropic an explicit cache choice. Give ChatGPT its conversation session ID only for a conversation. Allow diagnostics to use local identity without changing the wire request. |
-
-Illustrative construction at existing sites, omitting callbacks. Use the existing `ExecutionIdentity` instead of passing adjacent GUIDs. Only `ForConversation` enables conversation behaviour; attribution alone never does.
-
-```csharp
-// SessionExecution
-var context = InferenceContext.ForConversation(Identity, request.RequestId);
-
-// ConversationRunner: title, pruning, etc.
-var context = InferenceContext.ForAuxiliary(parent.Identity, requestId, purpose);
-```
-
-Compaction has a parent execution but no separate `LlmRequest` ID at the current call site. Standalone tests may have neither. Do not invent IDs. Compare this proposal with the smaller option of moving only the conversation marker to a neutral owner: less churn, but accounting would still participate in pause/resume. Avoid growing `InferenceContext` into a bag of unrelated services. Verify that the same session can run main and auxiliary work without sharing conversation transport behaviour.
-
-**2. Who discards an unsuccessful reply?** A transport retry uses `LlmResponseRunner` and `LlmResponseAccumulator.RetractAsync` while the stream is live. Oversized output takes a different path in `SessionExecution.SendLlmRequestAsync` after the runner returns. Both already call `SessionExecutionRecorder.RetractResponseAsync`; both also handle activity and output estimates. Compare what must be reset together with what is unique to a live stream. Do not merge different retry policies just because cleanup overlaps. Existing checks: `InterruptedAttemptRetractsBeforeRetryAndNeverDispatchesItsTools` and `OversizedResponseDuringBackgroundWorkGetsOneReplacement`.
+**Open implementation question: who discards an unsuccessful reply?** A transport retry uses `LlmResponseRunner` and `LlmResponseAccumulator.RetractAsync` while the stream is live. Oversized output takes a different path in `SessionExecution.SendLlmRequestAsync` after the runner returns. Both already call `SessionExecutionRecorder.RetractResponseAsync`; both also handle activity and output estimates. Compare what must be reset together with what is unique to a live stream. Do not merge different retry policies just because cleanup overlaps. Existing checks: `InterruptedAttemptRetractsBeforeRetryAndNeverDispatchesItsTools` and `OversizedResponseDuringBackgroundWorkGetsOneReplacement`.
 
 ## Review passes
 

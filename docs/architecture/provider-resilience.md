@@ -6,6 +6,67 @@ contracts are in [providers](../features/providers.md), [execution](execution.md
 and [sessions](sessions.md#stop-recovery-and-shutdown). The design is for one server process on
 one machine, not distributed coordination.
 
+## Provider architecture
+
+**Decided design, not yet implemented.** A `Provider` represents one configured connection.
+Two Ollama endpoints are two `CustomProvider` instances. Sessions use a model without knowing
+how it authenticates, connects or translates messages.
+
+```text
+Provider
+├── OpenAIApiProvider      API key
+├── ChatGptProvider        subscription
+├── GitHubCopilotProvider  protocol selected per model
+└── CustomProvider         compatible endpoints, including Ollama
+```
+
+`ModelSelector` chooses a model and settings. `Provider.GetModel` binds that frozen,
+secret-free `LlmSelection` to a lightweight `LlmModel`. It does not select again, capture
+credentials or take ownership of shared resources. The harness streams a prepared request:
+
+```csharp
+var model = provider.GetModel(selection);
+await foreach (var update in model.StreamAsync(request, cancellation)) {
+  // Process the update through the shared response runner.
+}
+```
+
+### Who owns what
+
+- `ProviderManager` owns configured providers, persistence, shared transport pools and shutdown.
+  Keep one place to admit work, coordinate simultaneous refreshes and reject stale results.
+  Edits, replacement, disconnection, removal and shutdown must invalidate obsolete bindings.
+- `Provider` exposes a `Models` snapshot, catalogue refresh and `GetModel`. Share the refresh
+  algorithm and its safeguards. Implementations supply authentication, model discovery,
+  transport choices and protocol selection. A refresh cannot change a running selection.
+- `ProviderRequests` runs the **same** inference pipeline for `LlmModel.StreamAsync` and the
+  public `IChatClient` adapter. It coordinates health, retries, fallback, pause and cancellation.
+  Each attempt checks current credentials and authority. For Copilot, resolve the endpoint
+  from current credentials and reject protocol drift rather than silently switching APIs.
+- Protocol clients translate one exchange and report failures. Reuse `OpenAIInferenceClient`
+  for Responses and Chat Completions, and `AnthropicInferenceClient` for Messages. Compose
+  these clients and existing authentication helpers; no second hierarchy or nested retry loop.
+
+### Connection and request lifetimes
+
+| Scope | What survives |
+| --- | --- |
+| Configured connection | Catalogue and health coordinated by the manager. No connection-wide conversation state. |
+| Session | Provider-owned recovery state carried across sequential executions. A pending ChatGPT HTTPS fallback belongs only to that session, connection ID and generation. |
+| Execution | Reusable transport and continuation for main requests. Release on execution end; invalidate continuity on parking, compaction or response replacement. The harness signals these events without naming a socket or provider. |
+| Provider attempt | One usage observation, including on retry. No provisional response authorises tool calls. |
+
+Keep `UsageAttribution` (session, execution and purpose) separate from permission to use
+conversation caching or send an identifier. Title, pruning and summary calls may charge the
+parent without consuming its continuation or fallback. Pass pause/resume, wait reporting and
+cache observation separately from accounting. Strip internal metadata before transport.
+
+Preserve the [retry and acceptance rules](#provider-requests-and-health). Retract provisional
+output, including tool drafts, before retrying; do not replay partial output to a consumer
+that cannot retract it. Withhold terminal success until the manager accepts the attempt.
+[Session execution](execution.md#send-attempt-and-result-recording) retains compaction and
+the one-off tool-free replacement for oversized output with pending work.
+
 ## Today
 
 - [`ProviderOperationException.cs`](../../source/backend/harness/providers/ProviderOperationException.cs)

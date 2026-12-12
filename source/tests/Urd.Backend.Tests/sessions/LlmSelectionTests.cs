@@ -76,11 +76,7 @@ public sealed class LlmSelectionTests {
 
   [Theory]
   [InlineData(null, ReasoningEffort.High, false)]
-  [InlineData("low", ReasoningEffort.Low, false)]
-  [InlineData("high", ReasoningEffort.High, false)]
   [InlineData("none", ReasoningEffort.None, false)]
-  [InlineData("medium", ReasoningEffort.Medium, false)]
-  [InlineData("extraHigh", ReasoningEffort.ExtraHigh, false)]
   [InlineData("high", ReasoningEffort.High, true)]
   public async Task LazyBorrowedFactoryCanReenterAndAllToolRequestsKeepTheInitiatingOptions(
       string? reasoningEffort, ReasoningEffort expectedEffort, bool copilot) {

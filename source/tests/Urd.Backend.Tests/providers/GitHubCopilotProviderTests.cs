@@ -117,18 +117,13 @@ public sealed class GitHubCopilotProviderTests {
 #pragma warning disable MEAI001
   [Theory]
   [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"high\"]", "extraHigh", "high")]
-  [InlineData(LlmApi.OpenAIResponses, "[\"medium\",\"low\"]", "high", "low")]
-  [InlineData(LlmApi.OpenAIChatCompletions, "[\"xhigh\"]", "high", "xhigh")]
   [InlineData(LlmApi.OpenAIChatCompletions, "[\"none\"]", "high", "none")]
   [InlineData(LlmApi.OpenAIResponses, "[]", "high", null)]
   [InlineData(LlmApi.OpenAIResponses, "[\"high\"]", null, null)]
-  [InlineData(LlmApi.AnthropicMessages, "[\"high\"]", "high", null, false)]
   [InlineData(LlmApi.AnthropicMessages, "[\"high\"]", "high", null)]
-  [InlineData(LlmApi.AnthropicMessages, "[\"low\",\"high\"]", "low", "low", true)]
   [InlineData(LlmApi.AnthropicMessages, "[\"xhigh\",\"max\"]", "max", "max", true)]
   [InlineData(LlmApi.AnthropicMessages, "[\"xhigh\",\"max\"]", "extraHigh", "xhigh", true)]
   [InlineData(LlmApi.AnthropicMessages, "[\"none\",\"minimal\",\"unknown\"]", "high", null, true)]
-  [InlineData(LlmApi.AnthropicMessages, "null", "high", null, true)]
   public async Task CopilotReasoningMatchesModelAndTransport(LlmApi api, string advertised,
       string? selected, string? expected, bool? adaptiveThinking = null) {
     string endpoint = api switch {

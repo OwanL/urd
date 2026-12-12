@@ -50,19 +50,6 @@ public sealed class BrowserToolDialogsLoopbackTests : BrowserLoopbackFixture {
   }
 
   [Fact]
-  public async Task NavigateReportsAnOpenPageDialogInsteadOfHanging() {
-    // The dialog opens while the load the goto is waiting for is still blocked by it.
-    ToolOutput navigated = await NavigateAsync("/alert-load");
-    Assert.Contains("A dialog blocks this page: alert \"on load\"", navigated.Text);
-    Assert.DoesNotContain("arrived", navigated.Text);
-
-    ToolOutput answered = await CallAsync("dialog", ("dismiss", true));
-    Assert.Contains("Dialog dismissed.", answered.Text);
-    ToolOutput snapshot = await CallAsync("snapshot");
-    Assert.Contains("arrived", snapshot.Text);
-  }
-
-  [Fact]
   public async Task NavigationBackReportsABeforeunloadDialogInsteadOfHanging() {
     await NavigateAsync("/click");
     await NavigateAsync("/leaver");

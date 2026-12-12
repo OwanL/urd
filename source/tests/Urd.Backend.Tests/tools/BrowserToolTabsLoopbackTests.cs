@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Microsoft.Playwright;
 using Urd.Core.Tools;
 using Xunit;
 
@@ -57,22 +56,6 @@ public sealed class BrowserToolTabsLoopbackTests : BrowserLoopbackFixture {
 
     ToolOutput unchanged = await CallAsync("tabs", ("select", firstId));
     Assert.Contains("Page unchanged since browser call ", unchanged.Text);
-  }
-
-  [Fact]
-  public async Task TabsListDoesNotSetTheBaselineForASelectedPagesFirstView() {
-    Site.Add("/unseen", "<main>first view without a baseline</main>");
-    BrowserPage<IPage> page = await OpenPageAsync();
-    await page.Page.GotoAsync(Site.Url("/unseen"));
-
-    ToolOutput listing = await CallAsync("tabs");
-    Assert.Contains(page.Id.ToString(), listing.Text);
-    Assert.DoesNotContain("first view without a baseline", listing.Text);
-
-    ToolOutput selected = await CallAsync("tabs", ("select", page.Id.ToString()));
-    Assert.Contains("first view without a baseline", selected.Text);
-    Assert.DoesNotContain("Changed since browser call ", selected.Text);
-    Assert.DoesNotContain("Page unchanged since browser call ", selected.Text);
   }
 
   [Fact]

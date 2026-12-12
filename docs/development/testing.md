@@ -61,9 +61,15 @@ answer-input variation.
 Browser tests check screenshot coordinates in Chromium and block a resize during a
 controlled click, not repeated real-browser resize races. Web rendering uses one
 intercepted page, not a burst of concurrent reads. Login submission covers clicks
-with navigation and Enter with navigation prevented. Snapshot and diagnostic tests
-sample changes and deduplication, not every size or cancellation boundary. Manual
-compaction and model switching are checked separately, not as a combined ChatGPT flow.
+with navigation and Enter with navigation prevented. Tests check dialogs during
+click-triggered navigation, not direct navigation to the same alert. Tab selection
+covers diffs and unchanged pages, not the first view after listing an unseen tab.
+Snapshot and diagnostic tests sample changes and deduplication, not every size or
+cancellation boundary.
+
+Provider integrations sample reasoning levels and retry paths. Interrupted tool drafts
+are retried on Chat Completions and stopped on Responses. Manual compaction and model
+switching are checked separately, not as a combined ChatGPT flow.
 
 Routine transcript tests use smaller histories and indexed query-plan checks, not a
 100,000-entry latency workload. Formatting fixtures cross background-format and cache-pack

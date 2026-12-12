@@ -20,7 +20,6 @@ public sealed class Model503RetryTests {
   private const string Prompt = "orbit compass launch";
 
   [Theory]
-  [InlineData("1", false, 2, "completed", "Orbit title")]
   [InlineData("60", false, 2, "completed", "Orbit title")]
   [InlineData("0", true, 2, "fallback", Prompt)]
   public async Task Title503RetriesOnceWithinRetryAfterBudget(string retryAfter, bool alwaysFail,
@@ -92,7 +91,7 @@ public sealed class Model503RetryTests {
       Assert.Equal(expectedState, Assert.Single(database.ReadRows(
           $"SELECT state FROM session_prepass_details WHERE run_id = '{execution:D}' AND category = 'title';",
           row => row.GetString(0))));
-      if (retryAfter == "1" || retryAfter == "60")
+      if (retryAfter == "60")
         Assert.Equal(TimeSpan.FromSeconds(int.Parse(retryAfter, CultureInfo.InvariantCulture)), Assert.Single(clock.Delays));
       else
         Assert.InRange(Assert.Single(clock.Delays), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1));

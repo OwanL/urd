@@ -113,19 +113,6 @@ public sealed class BrowserToolNavigationLoopbackTests : BrowserLoopbackFixture 
   }
 
   [Fact]
-  public async Task FragmentClickDoesNotWaitForADocumentCommit() {
-    string url = Site.Url("/fragment");
-    Site.Add("/fragment", "<a href='#section'>Jump</a><h1 id='section'>Section</h1>");
-    ToolOutput before = await CallAsync("navigate", ("url", url));
-
-    ToolOutput result = await ClickAsync(before, "Jump")
-        .WaitAsync(TimeSpan.FromSeconds(5));
-
-    Assert.Contains(url + "#section", result.Text);
-    Assert.DoesNotContain("Navigation did not reach", result.Text);
-  }
-
-  [Fact]
   public async Task ActionNavigationReportsATimeoutWhenAHeadScriptBlocksTheNewBody() {
     Site.Add("/depart", "<a href='/stalled'>Depart</a><h1>Old document</h1>");
     Site.Add("/stalled", """

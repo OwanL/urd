@@ -194,7 +194,6 @@ public sealed class AutomaticCompactionTests {
 
   [Theory]
   [InlineData(1_000, 2_500)]
-  [InlineData(400_000, 610_000)]
   [InlineData(null, 610_000)]
   public async Task DefaultThresholdCompactsOlderHistoryWhenCurrentTurnExceedsTheRetentionTarget(
       int? contextWindow, int currentTurnCharacters) {

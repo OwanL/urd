@@ -106,9 +106,11 @@ On synthetic histories using Urd’s .NET SQLite runtime (3.53.3), median CPU ti
 
 The [result interface and ordering](../architecture/execution.md#running-a-call) are settled. Only the reduction rules are under review, not [starting resource selection](../architecture/context.md#pruning).
 
-**Review exercise:** start with familiar terminal output. [OpenAI’s Codex guide](https://developers.openai.com/cookbook/examples/gpt-5/codex_prompting_guide#tool-response-truncation) recommends keeping the beginning and end with a marked gap. [Claude Code](https://code.claude.com/docs/en/tools-reference#output-limits) distinguishes a file-backed preview from a failure excerpt. Compare these with today's output on a search, a failed build and an unfamiliar command.
+**First cases:** a read-only recount at the original cutoff found 711 of the 1,455 live Bash calls still retained. Grouped by first command after setup, `grep`/`rg`/`git grep` led 118 calls (14 results ≥16 KiB), `sed`/`cat`/`nl` led 93 (11 large) and `find` led 91 (8 large). These are fixture priorities, not attribution: 41 of 43 large calls appeared to combine commands. Include pipelines and mixed output; do not infer the format from the first command alone.
 
-Does grouping paths or counting identical lines help beyond simple truncation? Showing only examples of distinct permission failures omits evidence. How would the agent recover the missing paths if a temporary file disappears? Check direct, background and auxiliary delivery, recovery and [Raw inspection](../features/transcript.md). Measure follow-up calls, total input and task accuracy, not just preview size.
+**Compare before deciding:** on synthetic examples both below and above the existing limits, compare today's output, plain excerpts and command-specific summaries. [OpenAI’s Codex guide](https://developers.openai.com/cookbook/examples/gpt-5/codex_prompting_guide#tool-response-truncation) recommends keeping the beginning and end with a marked gap. [Claude Code](https://code.claude.com/docs/en/tools-reference#output-limits) distinguishes a file-backed preview from a failure excerpt. Test grouping every match by path against showing only counts and examples. Use numbered source excerpts to catch changes to text or line numbers.
+
+Can the agent still find a lone match among permission failures, identify every affected path and recover omitted details if a temporary file disappears? Check direct, background and auxiliary delivery, recovery and [Raw inspection](../features/transcript.md). Measure follow-up calls, total input and task accuracy, not just preview size.
 
 ## Provider request ownership
 

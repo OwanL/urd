@@ -81,6 +81,8 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
     ExecutionOutcome? outcome = (ExecutionOutcome?)reader.NullableInt("outcome");
     string name = reader.String("name");
     bool returnedPublished = reader.Bool("returned_published");
+    // A saved subagent report can be inspected while the parent is still streaming.
+    bool canInspectCompletion = returnedPublished || (started && name is (SubagentTool.ToolName or "subagent_silent"));
     string? output = null;
     bool outputTruncated = false;
     bool projectionFinal = false;
@@ -89,7 +91,7 @@ internal sealed class ToolStorage(Database database, ToolResultCodec results) {
       projectionFinal = true;
       using var startedReader = new StringReader(ToolResultCodec.BackgroundStarted(requestId, callId));
       output = ToolTranscriptPreview.ReadText(startedReader, characterLimit, out outputTruncated);
-    } else if (hasResult && (!returned || (background && returnedPublished && outcome is not null))) {
+    } else if (hasResult && (!returned || (background && canInspectCompletion && outcome is not null))) {
       using var resultBlob = new SqliteBlob(transaction.Connection!, "execution_tools", "result_json", rowId, readOnly: true);
       using var resultReader = new StreamReader(resultBlob);
       // Until a receiver is saved, image placeholders can still become the model's omission notice.

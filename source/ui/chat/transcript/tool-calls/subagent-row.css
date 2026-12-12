@@ -229,6 +229,32 @@ button.subagent-title:hover .subagent-title-text {
   white-space: nowrap;
 }
 
+.subagent-report-error {
+  color: var(--danger);
+}
+
+.subagent-report-action {
+  margin-inline-start: 6px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.subagent-report-action:hover:not(:disabled) {
+  background: var(--surface-hover);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.subagent-report-action:disabled {
+  color: var(--text-secondary);
+  cursor: wait;
+}
+
 .subagent-activity-tool {
   display: flex;
   align-items: center;

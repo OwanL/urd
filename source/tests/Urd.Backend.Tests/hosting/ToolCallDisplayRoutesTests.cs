@@ -82,31 +82,78 @@ public sealed class ToolCallDisplayRoutesTests {
   }
 
   [Theory]
-  [InlineData("subagent", false)]
   [InlineData("subagent", true)]
-  [InlineData("ask_agent", false)]
-  [InlineData("answer_agent", true)]
-  public async Task AgentOutputMarkdownUsesTheTranscriptWireModelWithoutChangingRawOutput(string name, bool full) {
+  [InlineData("subagent_silent", true)]
+  [InlineData("read", false)]
+  public async Task FinishedUnpublishedBackgroundSubagentReportIsInspectionOnly(string toolName, bool visible) {
     using var database = new TemporaryDatabase();
+    const string report = "**Saved child report**";
     SeedToolCall(database, out Guid sessionId, out _, out Guid requestId, out string callId,
-        out _, out _, out _, out _);
+        out _, out _, out Guid completionEntryId, out _);
+    database.Execute($"""
+        UPDATE execution_tools SET name = {Sql(toolName)}, result_json = json_set(result_json, '$.text', {Sql(report)})
+        WHERE request_id = '{requestId:D}';
+        UPDATE execution_tool_completions SET published = 0
+        WHERE request_id = '{requestId:D}' AND call_id = {Sql(callId)};
+        DELETE FROM execution_messages WHERE message_id = '{completionEntryId:D}';
+        """);
+    string placeholder = ToolResultCodec.BackgroundStarted(requestId, callId);
+    string completionHeader = $"Results from background {toolName} call, ID: {callId}\n";
+
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+    string endpoint = $"/api/sessions/{sessionId:D}/tool-calls/{requestId:D}/{callId}";
+    using (HttpResponseMessage started = await RequestAsync(server.Client, HttpMethod.Get,
+        endpoint + "?expectedHistoryRevision=0&returned=false&full=true")) {
+      Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+      using JsonDocument body = JsonDocument.Parse(await started.Content.ReadAsStringAsync());
+      Assert.Equal(placeholder, body.RootElement.GetProperty("output").GetString());
+      Assert.False(body.RootElement.TryGetProperty("outputMarkdown", out _));
+    }
+
+    using (HttpResponseMessage inspection = await RequestAsync(server.Client, HttpMethod.Get,
+        endpoint + "?expectedHistoryRevision=0&returned=true&full=false")) {
+      Assert.Equal(HttpStatusCode.OK, inspection.StatusCode);
+      using JsonDocument body = JsonDocument.Parse(await inspection.Content.ReadAsStringAsync());
+      Assert.Equal(visible ? completionHeader + report : null, body.RootElement.GetProperty("output").GetString());
+      Assert.Equal(visible, body.RootElement.TryGetProperty("outputMarkdown", out _));
+    }
+
+    Assert.Equal(1L, database.Scalar($"""
+        SELECT COUNT(*) FROM execution_tool_completions
+        WHERE completion_id = '{completionEntryId:D}' AND published = 0 AND claimed_request_id IS NULL;
+        """));
+    Assert.Equal(0L, database.Scalar($"SELECT COUNT(*) FROM execution_messages WHERE message_id = '{completionEntryId:D}';"));
+  }
+
+  [Fact]
+  public async Task AgentOutputMarkdownUsesTheTranscriptWireModelWithoutChangingRawOutput() {
+    using var database = new TemporaryDatabase();
     const string report = "**Bold** and `code`";
-    database.Execute($"UPDATE execution_tools SET name = {Sql(name)}, result_json = "
-        + $"json_set(result_json, '$.text', {Sql(report)}) WHERE request_id = '{requestId:D}';");
+    var cases = new[] { (name: "subagent", full: false), (name: "subagent", full: true),
+        (name: "ask_agent", full: false), (name: "answer_agent", full: true) };
+    var calls = new List<(string name, bool full, Guid sessionId, Guid requestId, string callId)>();
+    foreach (var (name, full) in cases) {
+      SeedToolCall(database, out Guid sessionId, out _, out Guid requestId, out string callId,
+          out _, out _, out _, out _, toolName: name, output: report);
+      calls.Add((name, full, sessionId, requestId, callId));
+    }
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
 
-    string endpoint = $"/api/sessions/{sessionId:D}/tool-calls/{requestId:D}/{callId}"
-        + $"?expectedHistoryRevision=0&returned=true&full={full.ToString().ToLowerInvariant()}";
-    using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, endpoint);
-    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-    JsonElement transcript = body.RootElement;
-    Assert.Equal($"Results from background {name} call, ID: {callId}\n{report}", transcript.GetProperty("output").GetString());
-    JsonElement markdown = Assert.Single(transcript.GetProperty("outputMarkdown").EnumerateArray());
-    Assert.Equal("markdown", markdown.GetProperty("kind").GetString());
-    Assert.Contains(markdown.GetProperty("contexts").EnumerateArray(), context => context.GetProperty("kind").GetString() == "strong");
-    Assert.Contains(markdown.GetProperty("text").EnumerateArray(), piece => piece.GetProperty("text").GetString() == "code");
+    foreach (var (name, full, sessionId, requestId, callId) in calls) {
+      string endpoint = $"/api/sessions/{sessionId:D}/tool-calls/{requestId:D}/{callId}"
+          + $"?expectedHistoryRevision=0&returned=true&full={full.ToString().ToLowerInvariant()}";
+      using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, endpoint);
+      Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+      using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+      JsonElement transcript = body.RootElement;
+      Assert.Equal($"Results from background {name} call, ID: {callId}\n{report}", transcript.GetProperty("output").GetString());
+      JsonElement markdown = Assert.Single(transcript.GetProperty("outputMarkdown").EnumerateArray());
+      Assert.Equal("markdown", markdown.GetProperty("kind").GetString());
+      Assert.Contains(markdown.GetProperty("contexts").EnumerateArray(), context => context.GetProperty("kind").GetString() == "strong");
+      Assert.Contains(markdown.GetProperty("text").EnumerateArray(), piece => piece.GetProperty("text").GetString() == "code");
+    }
   }
 
   [Fact]
@@ -208,7 +255,8 @@ public sealed class ToolCallDisplayRoutesTests {
 
   private static void SeedToolCall(TemporaryDatabase database, out Guid sessionId, out Guid runId,
       out Guid requestId, out string callId, out Guid startEntryId, out Guid promptEntryId,
-      out Guid completionEntryId, out int outputLength, Guid? parentId = null, string? seededCallId = null) {
+      out Guid completionEntryId, out int outputLength, Guid? parentId = null, string? seededCallId = null,
+      string toolName = "read", string? output = null) {
     sessionId = Guid.NewGuid();
     runId = Guid.NewGuid();
     requestId = Guid.NewGuid();
@@ -216,16 +264,16 @@ public sealed class ToolCallDisplayRoutesTests {
     startEntryId = Guid.NewGuid();
     promptEntryId = Guid.NewGuid();
     completionEntryId = Guid.NewGuid();
-    const int resultTextLength = 70000;
-    outputLength = resultTextLength;
+    output ??= new string('x', 70000);
+    outputLength = output.Length;
     string workingDirectory = Path.Combine(Path.GetTempPath(), "urd-tool-call-routes");
     string selection = JsonSerializer.Serialize(TestLlmSelection.Default);
     string arguments = "{\"path\":\"file.txt\"}";
     string excerpt = "{\"path\":\"file.txt\",\"private\":\"do-not-send\"}";
     string result = JsonSerializer.Serialize(new {
-      text = new string('x', resultTextLength), images = Array.Empty<object>(), details = (string?)null, isError = false
+      text = output, images = Array.Empty<object>(), details = (string?)null, isError = false
     });
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       if (parentId is { } parent) {
         store.Sessions.CreatePrimary(parent, workingDirectory);
         store.Sessions.CreateSubagent(sessionId, parent, "owning-call", workingDirectory);
@@ -250,11 +298,11 @@ public sealed class ToolCallDisplayRoutesTests {
       INSERT INTO execution_tools
           (run_id, request_id, call_index, call_id, name, arguments_json, arguments_excerpt,
            started, background, outcome, result_json, started_at, ended_at)
-      VALUES ('{runId:D}', '{requestId:D}', 0, '{callId}', 'read', {Sql(arguments)}, {Sql(excerpt)},
+      VALUES ('{runId:D}', '{requestId:D}', 0, '{callId}', {Sql(toolName)}, {Sql(arguments)}, {Sql(excerpt)},
           1, 1, 0, {Sql(result)}, '2026-11-12T00:00:00+00:00', '2026-11-12T00:00:01+00:00');
       INSERT INTO execution_messages (session_id, history_revision, run_id, role, message_id, request_id, call_id, tool_name)
-      VALUES ('{sessionId:D}', 0, '{runId:D}', 2, '{startEntryId:D}', '{requestId:D}', '{callId}', 'read'),
-          ('{sessionId:D}', 0, '{runId:D}', 3, '{completionEntryId:D}', '{requestId:D}', '{callId}', 'read');
+      VALUES ('{sessionId:D}', 0, '{runId:D}', 2, '{startEntryId:D}', '{requestId:D}', '{callId}', {Sql(toolName)}),
+          ('{sessionId:D}', 0, '{runId:D}', 3, '{completionEntryId:D}', '{requestId:D}', '{callId}', {Sql(toolName)});
       INSERT INTO execution_tool_completions
           (completion_id, session_id, history_revision, request_id, call_id, created_at, published)
       VALUES ('{completionEntryId:D}', '{sessionId:D}', 0, '{requestId:D}', '{callId}',

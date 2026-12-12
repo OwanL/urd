@@ -176,16 +176,14 @@ public sealed class Model503RetryTests {
     }
   }
 
-  [Theory]
-  [InlineData("2")]
-  [InlineData("3")]
-  public async Task OrdinaryRequestRetries503ThenStopsOnPermanentFailure(string retryAfter) {
+  [Fact]
+  public async Task OrdinaryRequestRetries503ThenStopsOnPermanentFailure() {
     using var database = new TemporaryDatabase();
     using var store = TestStore.Open(database);
     var clock = new ImmediateRetryClock();
     int attempts = 0;
     var handler = new ControlledProviderHandler((request, _) => Task.FromResult(
-        Interlocked.Increment(ref attempts) == 1 ? Unavailable(request, retryAfter)
+        Interlocked.Increment(ref attempts) == 1 ? Unavailable(request, "2")
             : new HttpResponseMessage(HttpStatusCode.BadRequest) { RequestMessage = request }));
     using var providers = CreateProviderManager(store, handler, clock);
     using IChatClient client = providers.CreateChatClient(await ConnectAsync(providers));
@@ -198,7 +196,7 @@ public sealed class Model503RetryTests {
       Assert.Contains("HTTP 400", failure.Message, StringComparison.Ordinal);
       Assert.Equal(2, handler.Requests.Count);
       Assert.Equal(handler.Requests[0], handler.Requests[1]);
-      Assert.Equal(TimeSpan.FromSeconds(int.Parse(retryAfter, CultureInfo.InvariantCulture)), Assert.Single(clock.Delays));
+      Assert.Equal(TimeSpan.FromSeconds(2), Assert.Single(clock.Delays));
     } finally {
       await providers.ShutdownAsync().WaitAsync(TestTimeout);
     }

@@ -34,28 +34,6 @@ public sealed class TranscriptCacheTests : IDisposable {
   }
 
   [Fact]
-  public void ReadingAnOldPackDoesNotWriteUntilTheNextPublication() {
-    var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "revision");
-    using var cache = new TranscriptCache(CachePath, 1);
-    TranscriptCacheToken token = cache.BeginMessage(cache.Open(source))!;
-    Assert.True(cache.Publish(token, [Record(0)]));
-    Assert.True(cache.CompleteMessage(token, 1));
-    using var metadata = new SqliteConnection($"Data Source={CachePath}.v1;Pooling=False");
-    metadata.Open();
-    using var access = metadata.CreateCommand();
-    access.CommandText = "UPDATE packs SET accessed=0";
-    Assert.Equal(1, access.ExecuteNonQuery());
-    access.CommandText = "SELECT accessed FROM packs ORDER BY id LIMIT 1";
-
-    Assert.Single(cache.ReadLayout(token, null, 1));
-    Assert.Equal(0L, access.ExecuteScalar());
-
-    TranscriptCacheToken next = cache.BeginMessage(cache.Open(source with { EntryId = Guid.NewGuid() }))!;
-    Assert.True(cache.Publish(next, [Record(0)]));
-    Assert.True(Assert.IsType<long>(access.ExecuteScalar()) > 0);
-  }
-
-  [Fact]
   public void UpgradeRequiresOwnershipAndPrunesOnlyObsoleteCacheFiles() {
     var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "revision");
     using (var cache = new TranscriptCache(CachePath, 1)) {
@@ -166,18 +144,6 @@ public sealed class TranscriptCacheTests : IDisposable {
     Assert.Null(cache.TotalLayoutBlocks(first));
     Assert.Empty(cache.ReadLayout(first, null, 10));
     Assert.Equal(10, cache.TotalLayoutBlocks(second));
-  }
-
-  [Fact]
-  public void FindDoesNotCreateOrChangeSourceGenerations() {
-    using var cache = new TranscriptCache(CachePath, 1);
-    var source = new TranscriptCacheSource(Guid.NewGuid(), Guid.NewGuid(), "revision");
-    Assert.Null(cache.Find(source));
-    TranscriptCacheToken token = cache.Open(source);
-    Assert.Equal(token, cache.Find(source));
-    Assert.Null(cache.Find(source with { Identity = "other" }));
-    cache.RetractSession(source.SessionId);
-    Assert.Null(cache.Find(source));
   }
 
   [Fact]

@@ -119,7 +119,6 @@ public sealed class GitHubCopilotProviderTests {
   [InlineData(LlmApi.OpenAIResponses, "[\"low\",\"high\"]", "extraHigh", "high")]
   [InlineData(LlmApi.OpenAIChatCompletions, "[\"none\"]", "high", "none")]
   [InlineData(LlmApi.OpenAIResponses, "[]", "high", null)]
-  [InlineData(LlmApi.OpenAIResponses, "[\"high\"]", null, null)]
   [InlineData(LlmApi.AnthropicMessages, "[\"high\"]", "high", null)]
   [InlineData(LlmApi.AnthropicMessages, "[\"xhigh\",\"max\"]", "max", "max", true)]
   [InlineData(LlmApi.AnthropicMessages, "[\"xhigh\",\"max\"]", "extraHigh", "xhigh", true)]

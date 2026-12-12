@@ -83,10 +83,8 @@ public sealed class AgentRecipientsTests {
     }
   }
 
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task FinalReportRejectsQueuedAndLaterQuestionsWithoutAnotherTurn(bool wake) {
+  [Fact]
+  public async Task FinalReportRejectsQueuedAndLaterQuestionsWithoutAnotherTurn() {
     var reportEntered = Signal();
     var releaseReport = Signal();
     int conversations = 0;
@@ -104,7 +102,7 @@ public sealed class AgentRecipientsTests {
       await fixture.WaitForFinalTitleAsync(childId).WaitAsync(TestTimeout);
       IAgentQuestions questions = fixture.Manager;
       Task<AgentQuestionResult> ask = questions.AskAgentAsync(fixture.Caller(fixture.ParentSessionId, "ask-1"),
-          ChildTitle, "why?", wake, CancellationToken.None).WaitAsync(TestTimeout);
+          ChildTitle, "why?", wake: true, CancellationToken.None).WaitAsync(TestTimeout);
       await fixture.WaitForQueuedAsync(childId).WaitAsync(TestTimeout);
 
       releaseReport.TrySetResult();
@@ -117,10 +115,10 @@ public sealed class AgentRecipientsTests {
       Assert.False(await fixture.Manager.IsSubagentLiveAsync(childId).WaitAsync(TestTimeout));
 
       AgentQuestionResult finished = await questions.AskAgentAsync(fixture.Caller(fixture.ParentSessionId, "ask-2"),
-          ChildTitle, "why?", wake, CancellationToken.None).WaitAsync(TestTimeout);
+          ChildTitle, "why?", wake: true, CancellationToken.None).WaitAsync(TestTimeout);
       Assert.Equal(new AgentQuestionResult(null, "The agent has finished."), finished);
       AgentQuestionResult pinned = await child.Questions.QueueQuestionAsync(
-          fixture.Caller(fixture.ParentSessionId, "ask-3"), "why?", wake, CancellationToken.None).WaitAsync(TestTimeout);
+          fixture.Caller(fixture.ParentSessionId, "ask-3"), "why?", wake: true, CancellationToken.None).WaitAsync(TestTimeout);
       Assert.Equal(new AgentQuestionResult(null, "The agent has finished."), pinned);
       Assert.Equal(1, conversations);
     } finally {

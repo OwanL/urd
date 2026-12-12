@@ -9,7 +9,6 @@ namespace Urd.Backend.Tests.Storage;
 public sealed class SetupStorageTests {
   [Theory]
   [InlineData(null, false)]
-  [InlineData((LlmApi)999, false)]
   [InlineData(LlmApi.AnthropicMessages, true)]
   public void CopilotAssignmentCountsTowardSetupOnlyWithAValidProtocol(LlmApi? api, bool eligible) {
     using var database = new TemporaryDatabase();

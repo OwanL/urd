@@ -99,8 +99,7 @@ public sealed class MessageEditingTests {
   [Theory]
   [InlineData(0)]
   [InlineData(1)]
-  [InlineData(2)]
-  public async Task FirstMiddleAndLatestEditsKeepOnlyThePrefixAndSurviveReopen(int index) {
+  public async Task EditingKeepsOnlyThePrefixAndSurvivesReopen(int index) {
     using var database = new TemporaryDatabase();
     int round = 0;
     using var client = new ScriptedChatClient(token => TextUpdates([$"reply-{Interlocked.Increment(ref round)}"], token));

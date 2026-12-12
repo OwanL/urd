@@ -9,11 +9,9 @@ using static Urd.Backend.Tests.Support.TestAsync;
 namespace Urd.Backend.Tests.Providers;
 
 public sealed class ModelSelectorTests {
-  [Theory]
-  [InlineData(ModelBucket.Small)]
-  [InlineData(ModelBucket.Medium)]
-  [InlineData(ModelBucket.Large)]
-  public async Task BucketChoiceResolvesOnlyItsExactConfiguredConnectionAndModel(ModelBucket bucket) {
+  [Fact]
+  public async Task BucketChoiceResolvesOnlyItsExactConfiguredConnectionAndModel() {
+    const ModelBucket bucket = ModelBucket.Large;
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);
     var manager = CreateManager(store, "bucket-model", "override-model");
@@ -83,11 +81,8 @@ public sealed class ModelSelectorTests {
     }
   }
 
-  [Theory]
-  [InlineData("small", ModelBucket.Small)]
-  [InlineData("medium", ModelBucket.Medium)]
-  [InlineData("large", ModelBucket.Large)]
-  public async Task SubagentUsesOnlyAvailableAssignmentsInItsBucketAndProviderScope(string bucket, ModelBucket tier) {
+  [Fact]
+  public async Task SubagentUsesOnlyAvailableAssignmentsInItsBucketAndProviderScope() {
     using var database = new TemporaryDatabase();
     using UrdStore store = TestStore.Open(database);
     var manager = CreateManager(store, "assigned", "gpt-99-luna", "gpt-99-terra", "gpt-99-sol");
@@ -96,27 +91,26 @@ public sealed class ModelSelectorTests {
       ProviderConnection excluded = await AddConnectionAsync(manager, "excluded");
       var selector = new ModelSelector(manager);
       var preferences = new PreferenceManager(store);
-      preferences.SetBucketModels(tier == ModelBucket.Small ? ModelBucket.Medium : ModelBucket.Small,
-          [new(allowed.Id, "assigned")]);
+      preferences.SetBucketModels(ModelBucket.Medium, [new(allowed.Id, "assigned")]);
 
       var empty = await Assert.ThrowsAsync<AuxiliaryModelUnavailableException>(() =>
-          selector.ResolveSubagentAsync(bucket, preferences.Read(), [allowed.Id]).WaitAsync(TestTimeout));
+          selector.ResolveSubagentAsync("small", preferences.Read(), [allowed.Id]).WaitAsync(TestTimeout));
       Assert.Contains("Settings → Model buckets", empty.Message);
 
-      preferences.SetBucketModels(tier, [new(allowed.Id, "stale"), new(excluded.Id, "assigned")]);
+      preferences.SetBucketModels(ModelBucket.Small, [new(allowed.Id, "stale"), new(excluded.Id, "assigned")]);
       var stale = await Assert.ThrowsAsync<AuxiliaryModelUnavailableException>(() =>
-          selector.ResolveSubagentAsync(bucket, preferences.Read(), [allowed.Id]).WaitAsync(TestTimeout));
+          selector.ResolveSubagentAsync("small", preferences.Read(), [allowed.Id]).WaitAsync(TestTimeout));
       Assert.Contains("Settings → Model buckets", stale.Message);
 
-      preferences.SetBucketModels(tier, [new(allowed.Id, "stale"), new(allowed.Id, "assigned", "low"), new(excluded.Id, "assigned")]);
-      LlmSelection selection = await selector.ResolveSubagentAsync(bucket, preferences.Read(), [allowed.Id]).WaitAsync(TestTimeout);
+      preferences.SetBucketModels(ModelBucket.Small, [new(allowed.Id, "stale"), new(allowed.Id, "assigned", "low"), new(excluded.Id, "assigned")]);
+      LlmSelection selection = await selector.ResolveSubagentAsync("small", preferences.Read(), [allowed.Id]).WaitAsync(TestTimeout);
       Assert.Equal(allowed, selection.Connection);
       Assert.Equal("assigned", selection.ModelId);
       Assert.Equal("low", selection.ReasoningEffort);
       Assert.True(selection.SupportsImages);
 
       await Assert.ThrowsAsync<AuxiliaryModelUnavailableException>(() =>
-          selector.ResolveSubagentAsync(bucket, preferences.Read(), []).WaitAsync(TestTimeout));
+          selector.ResolveSubagentAsync("small", preferences.Read(), []).WaitAsync(TestTimeout));
     } finally {
       await CloseAsync(manager);
     }

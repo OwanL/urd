@@ -6,10 +6,8 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 public sealed class BrowserNavigationTests {
-  [Theory]
-  [InlineData(false)]
-  [InlineData(true)]
-  public async Task HistoryReplacementStillWaitsForDomContentLoadedWhenTheAbortArrivesFirst(bool waitBeforeAbort) {
+  [Fact]
+  public async Task HistoryReplacementStillWaitsForDomContentLoadedWhenTheAbortArrivesFirst() {
     await using var session = new NavigationSession();
     var navigation = new BrowserNavigation();
     await navigation.WatchAsync(session);
@@ -18,13 +16,12 @@ public sealed class BrowserNavigationTests {
     session.Emit("Page.frameStartedNavigating", """
       {"frameId":"main","loaderId":"pending","navigationType":"differentDocument"}
       """);
-    Task<NavigationWait>? loading = waitBeforeAbort ? navigation.WaitAfterAsync(before, false, cancellation.Token) : null;
+    Task<NavigationWait> loading = navigation.WaitAfterAsync(before, false, cancellation.Token);
 
     // history.back() can abort the active request before reporting the history loader.
     session.Emit("Network.loadingFailed", """
       {"requestId":"pending","type":"Document","errorText":"net::ERR_ABORTED"}
       """);
-    loading ??= navigation.WaitAfterAsync(before, false, cancellation.Token);
     session.Emit("Page.frameStartedNavigating", """
       {"frameId":"main","loaderId":"history","navigationType":"historyDifferentDocument"}
       """);

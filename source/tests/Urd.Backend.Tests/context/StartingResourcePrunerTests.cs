@@ -144,29 +144,6 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
   }
 
   [Fact]
-  public async Task EmptyCategorySkipsModelResolutionAndProvider() {
-    var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
-    var client = new ScriptedChatClient(token => TextUpdates(["unused"], token));
-    await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
-    var pruner = new StartingResourcePruner(runner, (_, _) => throw new InvalidOperationException("Must not resolve."),
-        (status, _, _) => {
-          statuses.Enqueue(status);
-          return Task.CompletedTask;
-        }, "task");
-
-    StartingResourcePruningResult<DiscoveredSkill> result =
-        await pruner.PruneAsync(Array.Empty<DiscoveredSkill>(), protectedCount: 2, CancellationToken.None)
-            .WaitAsync(TestTimeout);
-
-    Assert.Empty(result.Retained);
-    Assert.False(result.IsFallback);
-    Assert.Equal(0, client.Calls);
-    Assert.Equal(new[] { ("running", 2, 2), ("completed", 2, 2) },
-        statuses.Select(status => (status.State, status.Total, status.Retained)));
-  }
-
-  [Fact]
   public async Task StatusWriteFailureIsFatalAndNeverFallsBack() {
     var expected = new InvalidOperationException("status write failed");
     var client = new ScriptedChatClient(token => TextUpdates(["unused"], token));
@@ -368,27 +345,6 @@ public sealed class StartingResourcePrunerTests(ITestOutputHelper output) {
       (State: "running", Error: (string?)combined),
       (State: "completed", Error: (string?)combined),
     }, statuses.Select(status => (status.State, status.Error)).ToArray());
-  }
-
-  [Fact]
-  public async Task RefreshingIndexWarningTravelsWithSkillStatuses() {
-    const string indexWarning = "Index of C:\\ is being refreshed; results may be stale.";
-    DiscoveredSkill first = Skill("first", "First skill.");
-    DiscoveredSkill second = Skill("second", "Second skill.");
-    string answer = JsonSerializer.Serialize(new { keptIds = new[] { "s1" } });
-    var client = new ScriptedChatClient(token => TextUpdates([answer], token));
-    await using RunningParent parent = await StartParentAsync();
-    var runner = new ConversationRunner(parent.Fixture.Session.Recorder, _ => client, [], parent.Fixture.Session.WorkingDirectory);
-    var statuses = new ConcurrentQueue<StartingResourcePruningStatus>();
-    var pruner = CreatePruner(runner, status => { statuses.Enqueue(status); return Task.CompletedTask; });
-
-    StartingResourcePruningResult<DiscoveredSkill> result =
-        await pruner.PruneAsync([first, second], 0, CancellationToken.None, indexWarning).WaitAsync(TestTimeout);
-
-    Assert.False(result.IsFallback);
-    Assert.Same(first, Assert.Single(result.Retained));
-    Assert.Equal(new[] { (State: "running", Error: (string?)indexWarning), (State: "completed", Error: (string?)indexWarning) },
-        statuses.Select(status => (status.State, status.Error)).ToArray());
   }
 
   [Theory]

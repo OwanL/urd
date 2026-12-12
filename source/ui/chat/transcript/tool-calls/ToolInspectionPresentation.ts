@@ -202,6 +202,7 @@ export function buildToolInspectionPresentation(
         ? data.file_path
         : null;
   if (["bash", "shell"].includes(name) && typeof data.command === "string") {
+    const timeout = data.timeoutSeconds ?? data.timeout;
     let badge: string | null = null;
     if (output !== null && output.length <= MAX_PARSE && status === "failed") {
       const match = output.match(
@@ -218,11 +219,8 @@ export function buildToolInspectionPresentation(
       kind: "command",
       command: data.command,
       timeout:
-        typeof data.timeout === "number" &&
-        Number.isFinite(data.timeout) &&
-        data.timeout > 0 &&
-        data.timeout !== 120
-          ? data.timeout
+        typeof timeout === "number" && Number.isFinite(timeout) && timeout > 0 && timeout !== 120
+          ? timeout
           : null,
       badge,
     };

@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 
@@ -9,6 +10,7 @@ namespace Urd.Core.Tools;
 internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<string, string> environment,
     TimeProvider? clock = null) {
   internal const int DefaultTimeoutSeconds = 120;
+  internal const int MaximumTimeoutSeconds = 3600;
 
   internal async Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) {
     cancellation.ThrowIfCancellationRequested();
@@ -96,11 +98,23 @@ internal sealed class BashCommand(IChatProcesses processes, IReadOnlyDictionary<
   }
 
   private static double TimeoutSeconds(JsonElement arguments) {
-    if (!arguments.TryGetProperty("timeout", out JsonElement value))
+    // Calls issued before the rename used timeout, also in seconds.
+    if (arguments.TryGetProperty("timeout", out JsonElement value)) {
+      if (arguments.TryGetProperty("timeoutSeconds", out _))
+        throw new ArgumentException("Supply only timeoutSeconds, not both timeout and timeoutSeconds.");
+    } else if (!arguments.TryGetProperty("timeoutSeconds", out value)) {
       return DefaultTimeoutSeconds;
+    }
+
     if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out double seconds)
-        || !double.IsFinite(seconds) || seconds <= 0 || seconds * 1000 > int.MaxValue)
-      throw new ArgumentException("timeout must be a finite positive number of seconds, at most 2147483.647.");
-    return seconds;
+        || !double.IsFinite(seconds) || seconds <= 0)
+      throw new ArgumentException("timeoutSeconds must be a finite positive number of seconds.");
+    if (seconds <= MaximumTimeoutSeconds)
+      return seconds;
+
+    string hint = seconds <= MaximumTimeoutSeconds * 1000
+        ? string.Create(CultureInfo.InvariantCulture, $"Did you mean {seconds / 1000} seconds ({seconds} milliseconds)?")
+        : "Use seconds, not milliseconds.";
+    throw new ArgumentException($"timeoutSeconds cannot exceed {MaximumTimeoutSeconds} seconds. {hint}");
   }
 }

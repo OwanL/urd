@@ -65,6 +65,13 @@ void test("diffs edits exactly when bounded and caps all rendered lines", () => 
   assert.equal(multi.kind, "edit");
   assert.equal(multi.danger, true);
 });
+void test("Bash shows custom timeouts in seconds and omits the default", () => {
+  for (const timeoutSeconds of [0.5, 120, 3600]) {
+    const call = build("bash", json({ command: "ls", timeoutSeconds }), null, "completed");
+    assert.equal(call.kind, "command");
+    assert.equal(call.timeout, timeoutSeconds === 120 ? null : timeoutSeconds);
+  }
+});
 void test("command suffix is removed only for failed calls", () => {
   const input = json({ command: "ls", timeout: 3 });
   const failed = build("bash", input, "out\n\nCommand exited with code 2.", "failed");

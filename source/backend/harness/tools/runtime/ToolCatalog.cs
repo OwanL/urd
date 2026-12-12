@@ -38,10 +38,12 @@ internal sealed class ToolCatalog {
       if (!names.TryGetValue(definition.Name, out var entry))
         continue;
       AgentTool target = selected[entry.Slot];
-      if (target.Name == definition.Name)
-        restored.Add(definition);
-      else if (AgentToolDeclaration.Matches(entry.Surface, definition))
+      if (target.Name == definition.Name) {
+        bool refreshTimeout = target is BashTool && BashTool.HasLegacyTimeout(definition.JsonSchema);
+        restored.Add(refreshTimeout ? AgentToolDeclaration.Create(target) : definition);
+      } else if (AgentToolDeclaration.Matches(entry.Surface, definition)) {
         restored.Add(AgentToolDeclaration.Create(target));
+      }
     }
     return restored.AsReadOnly();
   }

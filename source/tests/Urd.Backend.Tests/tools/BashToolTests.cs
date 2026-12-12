@@ -171,7 +171,7 @@ public sealed class BashToolTests {
   }
 
   private static JsonElement Arguments(string command, double? timeout = null) => timeout is { } seconds
-      ? JsonSerializer.SerializeToElement(new { command, timeout = seconds })
+      ? JsonSerializer.SerializeToElement(new { command, timeoutSeconds = seconds })
       : JsonSerializer.SerializeToElement(new { command });
 
   private static ToolContext Context(string directory, Action<ToolOutput>? progress = null) =>

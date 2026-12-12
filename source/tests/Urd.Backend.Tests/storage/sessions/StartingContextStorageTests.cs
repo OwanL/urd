@@ -4,7 +4,9 @@ using Microsoft.Extensions.AI;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Context;
 using Urd.Core.Execution;
+using Urd.Core.Providers;
 using Urd.Core.Storage;
+using Urd.Core.Tools;
 using Xunit;
 
 namespace Urd.Backend.Tests.Storage;
@@ -60,6 +62,48 @@ public sealed class StartingContextStorageTests {
     Assert.True(properties.TryGetProperty("includeUserInput", out _));
     Assert.True(properties.TryGetProperty("background", out _));
     Assert.Null(restored.InstructionPaths);
+  }
+
+  [Fact]
+  public async Task ReopeningLegacyBashOffersTheCurrentTimeoutWithoutRewritingHistory() {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var database = new TemporaryDatabase();
+    Guid session;
+    using (UrdStore store = TestStore.Open(database))
+      session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
+    const string schema = """
+      {
+        "type": "object",
+        "properties": {
+          "command": { "type": "string", "description": "Bash command to execute" },
+          "timeout": { "type": "number", "description": "Wall-clock timeout in seconds (defaults to 120)", "exclusiveMinimum": 0 },
+          "background": { "type": "boolean", "description": "Run in the background and deliver the result separately; omitted or false waits for the result." }
+        },
+        "required": ["command"]
+      }
+      """;
+    Save(database.Path, session, Context("system", "developer", Tool("bash", "Previous Bash", schema)));
+
+    using UrdStore reopened = UrdStore.Open(database.Path);
+    await using var processes = new LinuxChatProcesses("/bin/bash");
+    var bash = new BashTool(processes, new Dictionary<string, string>());
+    var catalog = new ToolCatalog([bash]);
+    StartingContext saved = Assert.IsType<StartingContext>(reopened.StartingContexts.Read(session));
+    var offered = catalog.Restore(saved.Tools, ModelFamily.Other);
+    JsonElement properties = Assert.Single(offered).JsonSchema.GetProperty("properties");
+    Assert.False(properties.TryGetProperty("timeout", out _));
+    Assert.Equal(3600, properties.GetProperty("timeoutSeconds").GetProperty("maximum").GetInt32());
+    Assert.True(Assert.Single(saved.Tools).JsonSchema.GetProperty("properties").TryGetProperty("timeout", out _));
+
+    var call = new LlmToolCall("legacy", "bash", JsonElement.Parse("""{"command":":","timeout":120000}"""));
+    var result = await ToolInvoker.InvokeAsync(Guid.NewGuid(), call, catalog.Tools, offered,
+        Path.GetDirectoryName(database.Path), false, false, static () => false, CancellationToken.None);
+    Assert.NotNull(result);
+    Assert.Contains("120 seconds", result.Output.Text, StringComparison.Ordinal);
+
+    var incompatible = Tool("bash", "Other Bash", schema.Replace("in seconds", "in milliseconds", StringComparison.Ordinal));
+    Assert.Same(incompatible, Assert.Single(catalog.Restore([incompatible], ModelFamily.Other)));
   }
 
   [Fact]

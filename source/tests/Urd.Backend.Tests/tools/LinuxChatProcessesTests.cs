@@ -176,6 +176,51 @@ public sealed class LinuxChatProcessesTests {
   }
 
   [Theory]
+  [InlineData("\"timeoutSeconds\": 120000", "120 seconds")]
+  [InlineData("\"timeoutSeconds\": 3600.1", "3600")]
+  [InlineData("\"timeoutSeconds\": 0", "positive")]
+  [InlineData("\"timeoutSeconds\": -1", "positive")]
+  [InlineData("\"timeoutSeconds\": 1e999", "finite")]
+  [InlineData("\"timeoutSeconds\": 3600001", "Use seconds, not milliseconds")]
+  [InlineData("\"timeoutSeconds\": \"120\"", "positive")]
+  [InlineData("\"timeout\": 120000", "milliseconds")]
+  [InlineData("\"timeout\": 60, \"timeoutSeconds\": 60", "timeoutSeconds")]
+  public async Task InvalidTimeoutRejectsTheCallBeforeStartingBash(string options, string hint) {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    await using var chat = NewChat();
+    var tool = new BashTool(chat, EnvironmentVariables());
+    var context = new ToolContext(folder.Path, Guid.NewGuid(), "timeout-test", false, _ => { });
+    JsonElement arguments = JsonElement.Parse($$"""{"command": ": > started", {{options}}}""");
+    ToolOutput result = await tool.RunAsync(arguments, context, CancellationToken.None).WaitAsync(Deadline);
+    Assert.False(File.Exists(Path.Combine(folder.Path, "started")));
+    Assert.True(result.IsError);
+    Assert.Contains("timeoutSeconds", result.Text, StringComparison.Ordinal);
+    Assert.Contains(hint, result.Text, StringComparison.Ordinal);
+  }
+
+  [Theory]
+  [InlineData("""{"command":"sleep 10"}""", 120)]
+  [InlineData("""{"command":"sleep 10","timeoutSeconds":3600}""", 3600)]
+  [InlineData("""{"command":"sleep 10","timeout":300}""", 300)]
+  public async Task BashSchedulesTheExpectedDeadline(string arguments, int seconds) {
+    if (!OperatingSystem.IsLinux())
+      return;
+    using var folder = new LinuxShellTestFolder();
+    await using var chat = NewChat();
+    var clock = new ManualProviderClock();
+    var command = new BashCommand(chat, EnvironmentVariables(), clock);
+    var context = new ToolContext(folder.Path, Guid.NewGuid(), "timeout-test", false, _ => { });
+    Task<ToolOutput> running = command.RunAsync(JsonElement.Parse(arguments), context, CancellationToken.None);
+    TimeSpan delay = await clock.NextDelayAsync();
+    clock.Advance(delay);
+    ToolOutput result = await running.WaitAsync(Deadline);
+    Assert.Equal(TimeSpan.FromSeconds(seconds), delay);
+    Assert.True(result.Details!.Value.GetProperty("timedOut").GetBoolean());
+  }
+
+  [Theory]
   [InlineData("printf 'partial'; sleep 10", "partial\n\nCommand timed out after 0.5 seconds")]
   [InlineData(":", "(no output)")]
   public async Task TimeoutReportsItsOutcomeAndPreservesOutput(string command, string expected) {
@@ -185,7 +230,7 @@ public sealed class LinuxChatProcessesTests {
     await using var chat = NewChat();
     var tool = new BashTool(chat, EnvironmentVariables());
     var context = new ToolContext(folder.Path, Guid.NewGuid(), "timeout-test", false, _ => { });
-    ToolOutput result = await tool.RunAsync(JsonSerializer.SerializeToElement(new { command, timeout = 0.5 }),
+    ToolOutput result = await tool.RunAsync(JsonSerializer.SerializeToElement(new { command, timeoutSeconds = 0.5 }),
         context, CancellationToken.None).WaitAsync(Deadline);
     bool timedOut = command != ":";
     Assert.Equal(timedOut, result.IsError);
@@ -224,7 +269,7 @@ public sealed class LinuxChatProcessesTests {
     try {
       var tool = new BashTool(chat, EnvironmentVariables());
       var context = new ToolContext(folder.Path, Guid.NewGuid(), "unconfirmed-stop", false, _ => { });
-      Task<ToolOutput> running = tool.RunAsync(JsonSerializer.SerializeToElement(new { command = "sleep 60", timeout = 0.2 }),
+      Task<ToolOutput> running = tool.RunAsync(JsonSerializer.SerializeToElement(new { command = "sleep 60", timeoutSeconds = 0.2 }),
           context, CancellationToken.None).WaitAsync(Deadline);
       TimeSpan cleanup = await clock.NextDelayAsync();
       Assert.Equal(TimeSpan.FromSeconds(10), cleanup);

@@ -176,8 +176,12 @@ checks can detect some outside changes but cannot serialize external writers. Pa
 not a security boundary against an adversary who controls a directory.
 
 Bash calls have a 120-second wall-clock timeout by default, including when scheduled as background
-tools. An explicit `timeout` in seconds overrides it. On timeout, retain output and report the
-timeout without retrying or converting the call into background work.
+tools. `timeoutSeconds` accepts positive numbers up to 3600, including fractional seconds.
+Reject invalid limits before starting Bash; never guess the units or clamp the value. Reopened
+chats with the previous Bash schema get the current declaration without rewriting history. Older
+calls can still use `timeout` in seconds under the same limit, but cannot supply both names.
+On timeout, retain output and report the timeout without retrying or converting the call into
+background work.
 
 On Linux, each call has a supervisor that owns its process tree. Timeout requests cleanup and waits
 up to 10 seconds for the supervisor to confirm the tree is empty. If cleanup is still unconfirmed,

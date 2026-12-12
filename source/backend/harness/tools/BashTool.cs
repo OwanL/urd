@@ -8,7 +8,7 @@ internal sealed class BashTool(IChatProcesses processes, IReadOnlyDictionary<str
   public override ToolRelevance RelevantWhen => ToolRelevance.Always;
   public override string Description => $"""
     Run a {(OperatingSystem.IsWindows() ? "Git Bash" : "Bash")} command in the working directory, including directory listings and scoped file searches.
-    Commands time out after {BashCommand.DefaultTimeoutSeconds} seconds by default. Set timeout explicitly for builds, tests or other commands expected to take longer.
+    Commands time out after {BashCommand.DefaultTimeoutSeconds} seconds by default. For longer commands, set timeoutSeconds (maximum {BashCommand.MaximumTimeoutSeconds}).
     Long output is truncated and saved to a temp file.
     """;
   public override JsonElement ParametersSchema => schema;
@@ -18,11 +18,30 @@ internal sealed class BashTool(IChatProcesses processes, IReadOnlyDictionary<str
       "type": "object",
       "properties": {
         "command": { "type": "string", "description": "Bash command to execute" },
-        "timeout": { "type": "number", "description": "Wall-clock timeout in seconds (defaults to {{BashCommand.DefaultTimeoutSeconds}})", "exclusiveMinimum": 0 }
+        "timeoutSeconds": {
+          "type": "number", "description": "Wall-clock limit in seconds, not milliseconds (default {{BashCommand.DefaultTimeoutSeconds}})",
+          "exclusiveMinimum": 0, "maximum": {{BashCommand.MaximumTimeoutSeconds}}
+        }
       },
       "required": ["command"]
     }
     """);
+
+  // Match only the previous model-facing schema, including the shared background option.
+  private static readonly JsonElement legacyTimeoutSchema = ToolSchema.Parse("""
+    {
+      "type": "object",
+      "properties": {
+        "command": { "type": "string", "description": "Bash command to execute" },
+        "timeout": { "type": "number", "description": "Wall-clock timeout in seconds (defaults to 120)", "exclusiveMinimum": 0 },
+        "background": { "type": "boolean", "description": "Run in the background and deliver the result separately; omitted or false waits for the result." }
+      },
+      "required": ["command"]
+    }
+    """);
+
+  internal static bool HasLegacyTimeout(JsonElement saved) => JsonElement.DeepEquals(saved, legacyTimeoutSchema);
+
   private readonly BashCommand command = new(processes, environment);
 
   public override Task<ToolOutput> RunAsync(JsonElement arguments, ToolContext context, CancellationToken cancellation) =>

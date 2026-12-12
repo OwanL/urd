@@ -7,12 +7,18 @@ readable history stays available until [edit or final close](sessions.md#ownersh
 
 ## SessionContextManager
 
-**Decided design, not yet implemented.** `SessionContextManager` coordinates the model input
-for a [session](sessions.md#session-core): starting context, conversation history and compaction.
-The conversation loop should not decide whether to reuse the current starting context, restore a
-saved snapshot or build one for a new compaction boundary. SQLite remains the source of truth
-for durable conversation history. Reconstruct the messages for each request from the records
-captured for that request; do not maintain a second mutable session history.
+**Decided design, not yet implemented.** Each of the [five session types](sessions.md#session-core)
+uses `SessionContextManager` to assemble its own model input. Sharing the manager does not mean
+sharing the parent's conversation or enabling the same capabilities.
+
+- Primary and subagent sessions combine starting context with model-visible history. The manager
+  decides whether to reuse, restore or rebuild starting context and coordinates compaction.
+  SQLite remains the source of truth for durable history. Reconstruct messages from the records
+  captured for each request; do not maintain a second mutable copy of that history.
+- Title and pruning sessions start with focused prompts and limited tools. Each includes its
+  own conversation and tool results on subsequent requests, without launching nested prepasses.
+- A compaction session uses the supplied summary prompt only. It has no tools, workspace
+  discovery, nested prepasses or ability to trigger another compaction.
 
 Keep the existing division of labour. `StartingContextBuilder` constructs a snapshot;
 `StartingContextStorage` reads and activates it. Activation stays in the transaction that starts

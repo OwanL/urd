@@ -7,12 +7,16 @@ internal static class TestStore {
   private static readonly Lazy<byte[]> EmptySchema = new(CreateEmptySchema);
 
   internal static UrdStore Open(TemporaryDatabase database) {
-    if (!File.Exists(database.Path)) {
-      byte[] schema = EmptySchema.Value;
-      using var copy = File.Open(database.Path, FileMode.CreateNew, FileAccess.Write);
-      copy.Write(schema);
-    }
+    Prepare(database.Path);
     return UrdStore.Open(database.Path);
+  }
+
+  internal static void Prepare(string path) {
+    if (File.Exists(path))
+      return;
+    byte[] schema = EmptySchema.Value;
+    using var copy = File.Open(path, FileMode.CreateNew, FileAccess.Write);
+    copy.Write(schema);
   }
 
   private static byte[] CreateEmptySchema() {

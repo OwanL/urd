@@ -25,7 +25,7 @@ public sealed class ModelReferenceRoutesTests {
     await using var prices = new ModelPriceCatalog(Path.Combine(options.DataRoot, "model-prices.json"), feed, TimeProvider.System);
     var connection = new ProviderConnection(Guid.NewGuid(), "Fixture", ProviderRoute.Custom, LlmApi.OpenAIResponses,
         new("https://api.openai.com/v1/"), AuthenticationMethod.None);
-    using (UrdStore store = UrdStore.Open(profile.Path)) {
+    using (UrdStore store = TestStore.Open(profile)) {
       ProviderState state = store.Providers.Add(connection);
       Assert.True(store.Providers.SaveCatalog(connection.Id, state.Generation, new(connection.Id, DateTimeOffset.UtcNow,
           [new("gpt-6.2-sol", "Fixture")])));

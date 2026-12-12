@@ -11,7 +11,7 @@ public sealed class MarkdownImageImportsTests {
   [Fact]
   public async Task LiteralImageMarkerStopsTriggeringPrefixParsesUntilClose() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var snapshots = new List<string>();
     using var imports = new MarkdownImageImports(store.MarkdownImageFiles, source => {
       snapshots.Add(source);

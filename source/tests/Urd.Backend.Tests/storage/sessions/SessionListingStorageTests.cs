@@ -14,7 +14,7 @@ public sealed class SessionListingStorageTests {
     Guid[] created = Enumerable.Range(1, 125).Reverse().Select(Id).ToArray();
     SessionIdPage first;
     Guid inserted = Id(200);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       foreach (Guid id in created)
         store.Sessions.CreatePrimary(id);
       first = store.Sessions.ListPrimaryIds(null);
@@ -40,7 +40,7 @@ public sealed class SessionListingStorageTests {
     Guid primary = Guid.NewGuid(), child = Guid.NewGuid(), nested = Guid.NewGuid();
     string primaryDirectory = Path.Combine(Path.GetTempPath(), "primary");
     string childDirectory = Path.Combine(Path.GetTempPath(), "child");
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       AssertSession(store.Sessions.CreatePrimary(primary, primaryDirectory), primary, SessionKind.Primary, null, null, primaryDirectory);
       Assert.Throws<ArgumentException>(() => store.Sessions.CreateSubagent(child, child, "call-1"));
       AssertSession(store.Sessions.CreateSubagent(child, primary, "call-1", childDirectory), child, SessionKind.Subagent, primary, "call-1", childDirectory);
@@ -59,7 +59,7 @@ public sealed class SessionListingStorageTests {
   public void PrimaryPagesExcludeInterleavedSubagents(int count) {
     using var database = new TemporaryDatabase();
     Guid[] primaryIds = Enumerable.Range(1, count).Select(Id).ToArray();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       foreach (Guid primary in primaryIds) {
         store.Sessions.CreatePrimary(primary);
         store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "spawn");
@@ -83,7 +83,7 @@ public sealed class SessionListingStorageTests {
   [Fact]
   public void FirstPageBootstrapsLatestHumanRunOrContinuationAcrossPrimarySessions() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid older = Guid.NewGuid(), newer = Guid.NewGuid(), child = Guid.NewGuid();
     store.Sessions.CreatePrimary(older);
     store.Sessions.CreatePrimary(newer);

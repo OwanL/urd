@@ -339,7 +339,7 @@ public sealed class SubagentRunTests {
   public async Task PrimaryLookupRejectsChildRecords() {
     var client = new ScriptedChatClient(_ => throw new InvalidOperationException("unused"));
     var database = new TemporaryDatabase();
-    var store = UrdStore.Open(database.Path);
+    var store = TestStore.Open(database);
     SessionRecord parent = store.Sessions.CreatePrimary(Guid.NewGuid());
     SessionRecord child = store.Sessions.CreateSubagent(Guid.NewGuid(), parent.Id, "spawn");
     var manager = new SessionManager(store, _ => client);
@@ -1593,7 +1593,7 @@ public sealed class SubagentRunTests {
     internal string DatabaseDirectory { get; }
 
     private SubagentRunFixture(ScriptedChatClient client, IReadOnlyList<AgentTool>? tools) {
-      store = UrdStore.Open(database.Path);
+      store = TestStore.Open(database);
       DatabaseDirectory = Path.GetDirectoryName(database.Path)!;
       providers = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"),
           new ScriptedOpenAIHandler(BucketCatalog, "application/json"));

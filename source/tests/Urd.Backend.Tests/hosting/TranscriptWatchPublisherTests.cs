@@ -242,7 +242,7 @@ public sealed class TranscriptWatchPublisherTests {
   [Fact]
   public async Task ReadyPrefixIsReconciledWhenBackgroundFormattingCompletes() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("No provider request."));
     using var started = new ManualResetEventSlim();
     using var release = new ManualResetEventSlim();

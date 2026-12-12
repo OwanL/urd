@@ -242,7 +242,7 @@ public sealed class UsageStorageTests {
     private readonly UrdStore store;
 
     internal Fixture() {
-      store = UrdStore.Open(file.Path);
+      store = TestStore.Open(file);
     }
 
     internal UsageStorage Usage => store.Usage;

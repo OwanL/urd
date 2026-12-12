@@ -89,6 +89,13 @@ changes coalesce into watched-state hints, not durable writes or elapsed-time ti
 
 ## Tool dispatch
 
+**Decided design, not yet implemented.** Each [session type](sessions.md#session-core) explicitly
+declares its allowed tool set through `SessionBase`, rather than relying on a central switch.
+Share sets where appropriate: title and pruning sessions allow `read` and `bash` when available;
+compaction allows none. The catalogue supplies implementations. A session's declaration is an
+upper bound, not a grant: pruning may narrow the selection, and the common dispatch path still
+checks the offer and current authority. New session types must make an explicit choice.
+
 - **Authority:** tools run as the backend user; the working directory resolves relative paths, not
   access boundaries. Core file/shell tools do not have a general approval layer. Integrations keep
   their own authorization rules. Dispatch only a declaration offered to the request and still valid

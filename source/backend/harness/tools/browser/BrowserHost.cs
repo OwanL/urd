@@ -22,6 +22,7 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
   private readonly string profilePath;
   private readonly string cookiePath;
   private readonly string browserCache;
+  private readonly IBrowserLaunchSource? launchSource;
   private readonly string downloadRoot;
   private readonly Task sweeper;
   private readonly CancellationTokenSource shutdown = new();
@@ -33,9 +34,11 @@ internal sealed partial class BrowserHost : IAsyncDisposable {
   private bool disposed;
 
   internal BrowserHost(string dataRoot, Func<Guid, Task<bool>> hasPendingQuestion, string? browserCache = null,
-      IBrowserLoginFill? savedLoginFill = null, IProfileSecretProtector? secretProtector = null) {
+      IBrowserLoginFill? savedLoginFill = null, IProfileSecretProtector? secretProtector = null,
+      IBrowserLaunchSource? launchSource = null) {
     ArgumentNullException.ThrowIfNull(hasPendingQuestion);
     string root = Path.GetFullPath(dataRoot);
+    this.launchSource = launchSource;
     this.browserCache = Path.GetFullPath(browserCache ?? WebBrowserInstall.DefaultCache);
     profilePath = Path.Combine(root, "playwright-profile");
     cookiePath = SessionCookieFile.PathFor(root);

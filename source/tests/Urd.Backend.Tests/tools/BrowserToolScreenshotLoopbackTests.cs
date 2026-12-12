@@ -4,7 +4,8 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
-public sealed class BrowserToolScreenshotLoopbackTests : BrowserLoopbackFixture {
+[Collection(nameof(BrowserTestDriver.Snapshots))]
+public sealed class BrowserToolScreenshotLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
   public async Task ClickAtUsesTheLatestScreenshotAndRejectsStaleAndOutsideCoordinates() {
     await NavigateAsync("/targets");

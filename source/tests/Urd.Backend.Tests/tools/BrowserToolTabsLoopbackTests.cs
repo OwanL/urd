@@ -5,7 +5,8 @@ using Xunit;
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "BrowserToolLoopback")]
-public sealed class BrowserToolTabsLoopbackTests : BrowserLoopbackFixture {
+[Collection(nameof(BrowserTestDriver.Pages))]
+public sealed class BrowserToolTabsLoopbackTests(BrowserTestDriver driver) : BrowserLoopbackFixture(driver) {
   [Fact]
   public async Task TabsTreatsEmptyAndOmittedIdsAsListRequests() {
     string url = Site.Url("/click");

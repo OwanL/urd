@@ -25,7 +25,7 @@ internal sealed partial class BrowserHost {
   private async Task<PersistentContext> RunLaunchAsync(Task predecessor) {
     await Task.Yield();
     await predecessor;
-    return await PersistentContext.StartAsync(profilePath, cookiePath, browserCache, shutdown.Token, secretProtector);
+    return await PersistentContext.StartAsync(profilePath, cookiePath, browserCache, shutdown.Token, secretProtector, launchSource);
   }
 
   private static async Task ExitBrowserAsync(Task<PersistentContext> pending) {

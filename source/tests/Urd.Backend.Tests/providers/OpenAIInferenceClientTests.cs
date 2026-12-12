@@ -179,8 +179,7 @@ public sealed class OpenAIInferenceClientTests {
   [Theory]
   [InlineData("response.failed", ProviderFailure.ProviderUnavailable)]
   [InlineData("response.incomplete", ProviderFailure.IncompleteResponse)]
-  [InlineData(null, ProviderFailure.IncompleteResponse)]
-  public async Task ResponsesFailureOrMissingTerminalNeverReleasesCalls(string? terminal, ProviderFailure failure) =>
+  public async Task ResponsesFailureNeverReleasesCalls(string terminal, ProviderFailure failure) =>
       await Rejected(Responses([Message, Call], terminal), failure, options: Options(tools: true));
 
   [Fact]
@@ -206,16 +205,8 @@ public sealed class OpenAIInferenceClientTests {
         : ChatCalls().Replace("data: [DONE]\n\n", "", StringComparison.Ordinal);
     if (api == LlmApi.OpenAIChatCompletions)
       wire = wire.Replace("\"finish_reason\":\"tool_calls\"", "\"finish_reason\":null", StringComparison.Ordinal);
-    using var handler = new ScriptedOpenAIHandler(wire);
-    using var http = new HttpClient(handler);
-    List<ChatResponseUpdate> updates = [];
-    var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
-      await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
-          State(api), History(), Options(tools: true), default)) updates.Add(update);
-    });
+    var error = await Rejected(wire, ProviderFailure.IncompleteResponse, State(api), Options(tools: true));
     Assert.Equal(ProviderFailureKind.Transient, error.FailureKind);
-    Assert.DoesNotContain(updates.SelectMany(update => update.Contents), content => content is FunctionCallContent);
-    Assert.All(updates, update => Assert.Null(update.FinishReason));
   }
 
   [Theory]
@@ -227,22 +218,26 @@ public sealed class OpenAIInferenceClientTests {
     using var http = new HttpClient(handler);
     using var stop = new CancellationTokenSource(TestTimeout);
     List<ChatResponseUpdate> observed = [];
+    var clock = new ManualProviderClock();
     Task request = ReadAsync();
     await handler.ReachedEnd.Task.WaitAsync(TestTimeout);
+    TimeSpan trailerDeadline = await clock.NextDelayAsync();
     if (cancel) {
       await stop.CancelAsync();
       await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
     } else {
+      clock.Advance(trailerDeadline);
       var failure = await Assert.ThrowsAsync<ProviderOperationException>(() => request);
       Assert.Equal(ProviderFailure.IncompleteResponse, failure.Failure);
     }
+    Assert.Equal(TimeSpan.FromSeconds(1), trailerDeadline);
     Assert.Equal(1, handler.StreamDisposals);
     Assert.DoesNotContain(observed.SelectMany(update => update.Contents), content => content is FunctionCallContent);
     Assert.All(observed, update => Assert.Null(update.FinishReason));
     Assert.All(observed, update => Assert.Null(LlmProviderContext.GetResponse(update)));
 
     async Task ReadAsync() {
-      await foreach (var update in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
+      await foreach (var update in new OpenAIInferenceClient(http, readClock: clock).GetStreamingResponseAsync(
           State(LlmApi.OpenAIChatCompletions), History(), Options(tools: true), stop.Token))
         observed.Add(update);
     }
@@ -406,36 +401,18 @@ public sealed class OpenAIInferenceClientTests {
           ProviderFailure.InvalidProviderResponse, State(LlmApi.OpenAIChatCompletions), Options(tools: true));
 
   [Theory]
-  [InlineData(
-      "{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"private-token\"}}",
-      ProviderFailure.ContextWindowExceeded)]
-  [InlineData(
-      "{\"error\":{\"code\":\"invalid_request_error\",\"message\":\"context_length_exceeded private-token\"}}",
-      ProviderFailure.ProviderUnavailable)]
-  [InlineData(
-      "{\"error\":{\"message\":\"context_length_exceeded private-token\"}}",
-      ProviderFailure.ProviderUnavailable)]
-  public async Task HttpFailuresClassifyOnlyAnExplicitContextWindowCode(string body, ProviderFailure failure) {
-    using var handler = new ScriptedOpenAIHandler(body, "application/json", HttpStatusCode.BadRequest);
-    using var http = new HttpClient(handler);
-
-    var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
-      await foreach (var _ in new OpenAIInferenceClient(http).GetStreamingResponseAsync(
-          State(), History(), Options(), default)) { /* Exhaust the stream to observe its terminal failure. */ }
-    });
-
-    Assert.Equal(failure, error.Failure);
-    Assert.StartsWith($"{failure} (HTTP 400)", error.Message);
-    Assert.Null(error.InnerException);
-  }
-
-  [Theory]
   [InlineData(HttpStatusCode.Unauthorized, ProviderFailure.AuthenticationRequired)]
   [InlineData(HttpStatusCode.Forbidden, ProviderFailure.PlanAccessDenied)]
   [InlineData(HttpStatusCode.InternalServerError, ProviderFailure.ProviderUnavailable)]
   [InlineData(HttpStatusCode.BadRequest, ProviderFailure.ProviderUnavailable)]
-  public async Task ErrorsAreSecretSafeAndNeverRetried(HttpStatusCode status, ProviderFailure failure) {
-    using var handler = new ScriptedOpenAIHandler("{\"error\":{\"message\":\"private-token\"}}", "application/json", status);
+  [InlineData(HttpStatusCode.BadRequest, ProviderFailure.ProviderUnavailable, null, "context_length_exceeded private-token")]
+  [InlineData(HttpStatusCode.BadRequest, ProviderFailure.ProviderUnavailable, "invalid_request_error", "context_length_exceeded private-token")]
+  [InlineData(HttpStatusCode.BadRequest, ProviderFailure.ContextWindowExceeded, "context_length_exceeded")]
+  public async Task HttpErrorsUseStatusAndExplicitCodesWithoutRetrying(HttpStatusCode status, ProviderFailure failure,
+      string? code = null, string message = "private-token") {
+    string body = code is null ? JsonSerializer.Serialize(new { error = new { message } })
+        : JsonSerializer.Serialize(new { error = new { code, message } });
+    using var handler = new ScriptedOpenAIHandler(body, "application/json", status);
     using var http = new HttpClient(handler);
 
     var error = await Assert.ThrowsAsync<ProviderOperationException>(async () => {
@@ -517,7 +494,7 @@ public sealed class OpenAIInferenceClientTests {
             new SocketException((int)SocketError.ConnectionReset)));
   }
 
-  private static async Task Rejected(string wire, ProviderFailure failure, ProviderState? state = null,
+  private static async Task<ProviderOperationException> Rejected(string wire, ProviderFailure failure, ProviderState? state = null,
       ChatOptions? options = null, string? reason = null) {
     using var handler = new ScriptedOpenAIHandler(wire);
     using var http = new HttpClient(handler);
@@ -538,6 +515,7 @@ public sealed class OpenAIInferenceClientTests {
     Assert.All(observed, update => Assert.Null(update.FinishReason));
     Assert.All(observed, update => Assert.Null(LlmProviderContext.GetResponse(update)));
     Assert.All(observed, update => Assert.Null(ProviderResponseWarning.GetWarning(update)));
+    return error;
   }
 
   private static ChatOptions Options(bool tools = false) => new() {

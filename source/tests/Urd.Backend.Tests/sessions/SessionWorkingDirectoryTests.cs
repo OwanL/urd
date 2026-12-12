@@ -17,7 +17,7 @@ public sealed class SessionWorkingDirectoryTests {
     string original = Path.GetTempPath();
     string alternate = Path.Combine(Path.GetDirectoryName(database.Path)!, "alternate");
     Directory.CreateDirectory(alternate);
-    UrdStore store = UrdStore.Open(database.Path);
+    UrdStore store = TestStore.Open(database);
     Guid sessionId = Guid.NewGuid();
     var session = new PrimarySession(store.Sessions.CreatePrimary(sessionId, original), store,
         _ => throw new InvalidOperationException("No request should start."));
@@ -52,7 +52,7 @@ public sealed class SessionWorkingDirectoryTests {
   [Fact]
   public async Task OverrideDrivesToolsAndStartingContextWithoutChangingTheDefault() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     string original = Path.GetTempPath();
     string alternate = Path.GetDirectoryName(database.Path)!;
     string? toolDirectory = null;
@@ -85,7 +85,7 @@ public sealed class SessionWorkingDirectoryTests {
   [Fact]
   public async Task AcceptedInputLocksDirectoryEvenWhenProviderSetupFailsBeforeVisibleHistory() {
     using var database = new TemporaryDatabase();
-    UrdStore store = UrdStore.Open(database.Path);
+    UrdStore store = TestStore.Open(database);
     string alternate = Path.GetDirectoryName(database.Path)!;
     string original = Directory.CreateDirectory(Path.Combine(alternate, "workspace")).FullName;
     var session = new PrimarySession(store.Sessions.CreatePrimary(Guid.NewGuid(), original), store,

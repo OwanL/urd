@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Microsoft.Data.Sqlite;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Execution;
 using Urd.Core.Sessions;
@@ -149,7 +148,7 @@ public sealed class TranscriptFoldStorageTests {
     using var database = new TemporaryDatabase();
     Guid session;
     long first, answer, version;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       CompleteFold(store, session);
       StoredTranscriptFold fold = Assert.Single(StoredTranscriptFolds.Read(database));
@@ -157,29 +156,21 @@ public sealed class TranscriptFoldStorageTests {
       answer = fold.AnswerEntryOrdinal;
       version = store.Positions.Summary(session, 0).PositionVersion;
     }
-    database.RemoveMarkdownImageDimensions();
-    database.RemovePromptQueueSchema();
-    database.RemoveUsageRollupSchema();
-    database.RemoveFoldSchema();
-    database.Execute("""
-      PRAGMA user_version = 60;
+    database.RecreateSchema(60, """
       CREATE TRIGGER reject_fold_publication BEFORE UPDATE OF position_version ON sessions
       BEGIN SELECT RAISE(ABORT, 'reject fold publication'); END;
       """);
-    SqliteException failure = Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
-    Assert.Contains("reject fold publication", failure.Message, StringComparison.Ordinal);
-    Assert.Equal(60L, database.Scalar("PRAGMA user_version;")); // raw-sql: failure keeps the input schema version
-    Assert.Null(database.Scalar("SELECT name FROM sqlite_schema WHERE name = 'transcript_folds';")); // raw-sql: fold table creation rolled back
+    database.AssertMigrationFails(60, "reject fold publication");
+    Assert.Null(database.SchemaObjectType("transcript_folds"));
     Assert.Null(database.Scalar("SELECT name FROM pragma_table_info('execution_runs') WHERE name = 'working_ms';")); // raw-sql: run column addition rolled back
     Assert.Equal(version, database.Scalar($"SELECT position_version FROM sessions WHERE session_id = '{session:D}';")); // raw-sql: the blocked migration leaves the old layout version intact
     Assert.Equal(1L, database.Scalar($"SELECT COUNT(*) FROM execution_messages WHERE ordinal = {answer};")); // raw-sql: the exclusive answer row survives rollback
     database.Execute("DROP TRIGGER reject_fold_publication;");
-    using UrdStore reopened = UrdStore.Open(database.Path);
+    using UrdStore reopened = database.OpenCurrent();
     StoredTranscriptFold backfilled = Assert.Single(StoredTranscriptFolds.Read(database));
     Assert.Equal(first, backfilled.FirstEntryOrdinal);
     Assert.Equal(answer, backfilled.AnswerEntryOrdinal);
     Assert.Null(backfilled.WorkingMilliseconds);
-    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the input schema version
     Assert.Equal(version + 2, reopened.Positions.Summary(session, 0).PositionVersion);
   }
 

@@ -22,7 +22,7 @@ public sealed class SessionCloseTests {
     using var client = new ScriptedChatClient(Complete);
     Guid closedId;
     Guid openId;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       await using var manager = new SessionManager(store, _ => client);
       PrimarySession session = await manager.CreatePrimaryAsync();
       closedId = session.Id;
@@ -119,7 +119,7 @@ public sealed class SessionCloseTests {
     using var database = new TemporaryDatabase();
     Guid id = Guid.NewGuid();
     Guid childId = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(id);
       store.Sessions.CreateSubagent(childId, id, "bounded-call");
       UserMessageReceipt receipt = store.UserMessages.Submit(id, 0, new(Guid.NewGuid(), 0,

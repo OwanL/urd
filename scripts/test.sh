@@ -54,9 +54,11 @@ start release-fixtures bash scripts/test-release-fixtures.sh --no-restore
 
 build_backend() (
   cd source || exit
+  # Keep Git revision changes alone from invalidating every local assembly and PDB.
   dotnet build Urd.slnx --configuration Release --nologo --no-restore -p:BaseOutputPath="$output" \
     -p:IntermediateOutputPath=obj/LocalTests/compiled/ \
-    '-p:DefaultItemExcludesInProjectFolder="bin/**;obj/**"' -p:UrdCopyUiAssets=false
+    '-p:DefaultItemExcludesInProjectFolder="bin/**;obj/**"' -p:UrdCopyUiAssets=false \
+    -p:IncludeSourceRevisionInInformationalVersion=false -p:EnableSourceLink=false
 )
 
 stage_ui() {

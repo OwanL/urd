@@ -16,19 +16,14 @@ public sealed class ProfileSecretStorageTests {
   public void Schema70UpgradeCanRetryWithoutLosingLegacyData() {
     using var database = new TemporaryDatabase();
     ProviderConnection connection = Connection(AuthenticationMethod.ApiKey);
-    using (UrdStore store = UrdStore.Open(database.Path))
-      store.Providers.Add(connection);
-    database.RemoveProfileSecretSchema();
+    database.Seed(store => store.Providers.Add(connection));
+    database.RecreateSchema(70, "CREATE VIEW profile_key_binding AS SELECT 1;");
     SeedLegacyCredentials(database, connection.Id, LegacyJson);
-    database.Execute("PRAGMA user_version = 70; CREATE VIEW profile_key_binding AS SELECT 1;");
-
-    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
-    Assert.Equal(70L, database.Scalar("PRAGMA user_version;")); // raw-sql: schema step and version update must roll back
+    database.AssertMigrationFails(70, "profile_key_binding");
     Assert.Null(database.Scalar("SELECT 1 FROM pragma_table_info('provider_connections') WHERE name = 'credentials_protected';")); // raw-sql: the first ALTER rolls back too
     database.Execute("DROP VIEW profile_key_binding;");
 
-    using UrdStore upgraded = UrdStore.Open(database.Path);
-    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances the same profile
+    using UrdStore upgraded = database.OpenCurrent();
     Assert.Null(upgraded.ProfileSecrets.ReadKeyBinding());
     Assert.False(upgraded.ProfileSecrets.HasProtectedSecrets());
     ProviderState state = upgraded.Providers.Get(connection.Id);
@@ -39,61 +34,37 @@ public sealed class ProfileSecretStorageTests {
     Assert.Null(raw.CredentialsProtected);
   }
 
+  [Fact]
+  public void Schema72UpgradeLeavesUnboundProfileUnbound() {
+    using var database = new TemporaryDatabase();
+    database.Seed();
+    database.RecreateSchema(72);
+    using UrdStore upgraded = database.OpenCurrent();
+    Assert.Null(upgraded.ProfileSecrets.ReadKeyBinding());
+  }
+
   [Theory]
   [InlineData(false)]
   [InlineData(true)]
-  public void Schema72UpgradeDefaultsExistingBindingsToNative(bool bound) {
+  public void Schema72UpgradeDefaultsExistingBindingToNative(bool failFirst) {
     using var database = new TemporaryDatabase();
     ProfileKeyBinding binding = Binding();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
-      if (bound) {
-        store.ProfileSecrets.BindKey(binding);
-        store.ProfileSecrets.MarkCookiesProtected();
-      }
-    }
-    database.RemoveProfileKeyBackend();
-    database.Execute("PRAGMA user_version = 72;");
-
-    using UrdStore upgraded = UrdStore.Open(database.Path);
-    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: confirm the migration commits the schema version for both fixtures.
-    if (!bound) {
-      Assert.Null(upgraded.ProfileSecrets.ReadKeyBinding());
-      return;
-    }
-    ProfileKeyBinding retained = Assert.IsType<ProfileKeyBinding>(upgraded.ProfileSecrets.ReadKeyBinding());
-    Assert.Equal(binding.ProfileId, retained.ProfileId);
-    Assert.Equal(binding.SlotId, retained.SlotId);
-    Assert.Equal(binding.Fingerprint, retained.Fingerprint);
-    Assert.Equal(ProfileKeyBackend.Native, retained.Backend);
-    Assert.True(upgraded.ProfileSecrets.CookiesProtected());
-    Assert.Equal("native", database.Scalar("SELECT backend FROM profile_key_binding;")); // raw-sql: verify the migration persisted the discriminator, not just the reader's interpretation.
-  }
-
-  [Fact]
-  public void Schema72UpgradeFailurePreservesBindingAndCanRetry() {
-    using var database = new TemporaryDatabase();
-    ProfileKeyBinding binding = Binding();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    database.Seed(store => {
       store.ProfileSecrets.BindKey(binding);
       store.ProfileSecrets.MarkCookiesProtected();
+    });
+    database.RecreateSchema(72, failFirst ? "ALTER TABLE profile_key_binding ADD COLUMN backend TEXT;" : "");
+    if (failFirst) {
+      database.AssertMigrationFails(72, "duplicate column name: backend");
+      Assert.Equal(binding.ProfileId.ToString("D"), database.Scalar("SELECT profile_id FROM profile_key_binding;")); // raw-sql: binding survives rollback
+      Assert.Equal(1L, database.Scalar("SELECT cookies_protected FROM profile_key_binding;")); // raw-sql: cookie marker survives rollback
+      database.Execute("ALTER TABLE profile_key_binding DROP COLUMN backend;");
     }
-    // A conflicting column forces the migration to fail before its version is committed.
-    database.RemoveProfileKeyBackend();
-    database.Execute("ALTER TABLE profile_key_binding ADD COLUMN backend TEXT; PRAGMA user_version = 72;");
-    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
-    Assert.Equal(72L, database.Scalar("PRAGMA user_version;")); // raw-sql: the failed migration must leave the previous schema version intact.
-    Assert.Equal(binding.ProfileId.ToString("D"), database.Scalar("SELECT profile_id FROM profile_key_binding;")); // raw-sql: UrdStore cannot open this fixture until the conflict is removed.
-    Assert.Equal(1L, database.Scalar("SELECT cookies_protected FROM profile_key_binding;")); // raw-sql: confirm the cookie marker survives before repairing the fixture.
 
-    database.RemoveProfileKeyBackend();
-    using UrdStore upgraded = UrdStore.Open(database.Path);
-    ProfileKeyBinding retained = Assert.IsType<ProfileKeyBinding>(upgraded.ProfileSecrets.ReadKeyBinding());
-    Assert.Equal(binding.ProfileId, retained.ProfileId);
-    Assert.Equal(binding.SlotId, retained.SlotId);
-    Assert.Equal(binding.Fingerprint, retained.Fingerprint);
-    Assert.Equal(ProfileKeyBackend.Native, retained.Backend);
+    using UrdStore upgraded = database.OpenCurrent();
+    AssertBinding(upgraded, binding);
     Assert.True(upgraded.ProfileSecrets.CookiesProtected());
-    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: the retry must advance the same database to the new version.
+    Assert.Equal("native", database.Scalar("SELECT backend FROM profile_key_binding;")); // raw-sql: persisted discriminator, not the reader's fallback
   }
 
   [Theory]
@@ -102,24 +73,20 @@ public sealed class ProfileSecretStorageTests {
   public void BindingBackendIsImmutable(ProfileKeyBackend original, ProfileKeyBackend replacement) {
     using var database = new TemporaryDatabase();
     ProfileKeyBinding binding = Binding() with { Backend = original };
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.ProfileSecrets.BindKey(binding);
       store.ProfileSecrets.BindKey(binding);
       Assert.Equal(ProfileSecretFailure.InvalidData, Assert.Throws<ProfileSecretException>(() =>
           store.ProfileSecrets.BindKey(binding with { Backend = replacement })).Failure);
     }
     using UrdStore reopened = UrdStore.Open(database.Path);
-    ProfileKeyBinding retained = Assert.IsType<ProfileKeyBinding>(reopened.ProfileSecrets.ReadKeyBinding());
-    Assert.Equal(original, retained.Backend);
-    Assert.Equal(binding.ProfileId, retained.ProfileId);
-    Assert.Equal(binding.SlotId, retained.SlotId);
-    Assert.Equal(binding.Fingerprint, retained.Fingerprint);
+    AssertBinding(reopened, binding);
   }
 
   [Fact]
   public void InvalidBackendCannotBeBound() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Assert.Throws<ArgumentException>(() => store.ProfileSecrets.BindKey(Binding() with { Backend = (ProfileKeyBackend)999 }));
     Assert.Null(store.ProfileSecrets.ReadKeyBinding());
   }
@@ -127,7 +94,7 @@ public sealed class ProfileSecretStorageTests {
   [Fact]
   public void InvalidStoredBackendIsConstrainedAndRejectedOnRead() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     store.ProfileSecrets.BindKey(Binding());
     Assert.Throws<SqliteException>(() => database.Execute("UPDATE profile_key_binding SET backend = 'invalid';"));
     database.Execute("PRAGMA ignore_check_constraints = ON; UPDATE profile_key_binding SET backend = 'invalid';");
@@ -143,7 +110,7 @@ public sealed class ProfileSecretStorageTests {
     var catalog = new ProviderModelCatalog(first.Id, null, [new("model", "Model")]);
     ProfileKeyBinding binding = Binding();
     using var protector = new ProfileSecretProtector(binding.ProfileId, new byte[32]);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Providers.Add(first);
       store.Providers.Add(second);
       SeedLegacyCredentials(database, first.Id, LegacyJson);
@@ -170,11 +137,7 @@ public sealed class ProfileSecretStorageTests {
     }
 
     using (UrdStore bootstrap = UrdStore.Open(database.Path)) {
-      ProfileKeyBinding retained = Assert.IsType<ProfileKeyBinding>(bootstrap.ProfileSecrets.ReadKeyBinding());
-      Assert.Equal(binding.ProfileId, retained.ProfileId);
-      Assert.Equal(binding.SlotId, retained.SlotId);
-      Assert.Equal(binding.Fingerprint, retained.Fingerprint);
-      bootstrap.ProfileSecrets.BindKey(retained);
+      bootstrap.ProfileSecrets.BindKey(AssertBinding(bootstrap, binding));
       Assert.Throws<ProfileSecretException>(() => bootstrap.ProfileSecrets.BindKey(Binding()));
       bootstrap.ProfileSecrets.MigrateProviderCredentials(protector);
       Assert.True(bootstrap.ProfileSecrets.HasProtectedSecrets());
@@ -267,7 +230,7 @@ public sealed class ProfileSecretStorageTests {
   [InlineData("unknown", false)]
   public void UnboundMcpSecretsPreventNewBinding(string value, bool oauthTokens) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     SeedMcpSecret(database, value, oauthTokens);
     Assert.True(store.ProfileSecrets.HasProtectedSecrets());
     Assert.Equal(ProfileSecretFailure.MissingKey, Assert.Throws<ProfileSecretException>(() => store.ProfileSecrets.BindKey(Binding())).Failure);
@@ -277,7 +240,7 @@ public sealed class ProfileSecretStorageTests {
   [Fact]
   public void LegacyMcpDataProtectionEnvelopeDoesNotPreventBinding() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     string legacy = new EphemeralDataProtectionProvider().CreateProtector("Urd.McpSecretProtection.v1").Protect("synthetic-token");
     SeedMcpSecret(database, legacy, oauthTokens: false);
     Assert.False(store.ProfileSecrets.HasProtectedSecrets());
@@ -292,6 +255,15 @@ public sealed class ProfileSecretStorageTests {
         INSERT INTO mcp_servers (server_id, name, url, authentication, {column}, tools_json)
         VALUES ('{Guid.NewGuid():D}', 'Synthetic MCP', 'https://mcp.example.invalid', '{auth}', '{value}', '[]');
         """);
+  }
+
+  private static ProfileKeyBinding AssertBinding(UrdStore store, ProfileKeyBinding expected) {
+    var retained = Assert.IsType<ProfileKeyBinding>(store.ProfileSecrets.ReadKeyBinding());
+    Assert.Equal(expected.ProfileId, retained.ProfileId);
+    Assert.Equal(expected.SlotId, retained.SlotId);
+    Assert.Equal(expected.Fingerprint, retained.Fingerprint);
+    Assert.Equal(expected.Backend, retained.Backend);
+    return retained;
   }
 
   private static ProfileKeyBinding Binding() => new(Guid.NewGuid(), "synthetic-profile-slot", new byte[32]);

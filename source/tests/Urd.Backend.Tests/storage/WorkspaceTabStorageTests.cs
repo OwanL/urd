@@ -74,36 +74,13 @@ public sealed class WorkspaceTabStorageTests {
   [Fact]
   public void UpgradeFailureRollsBackAndCanBeRetried() {
     using var database = new TemporaryDatabase();
-    Guid session = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path))
-      store.Sessions.CreatePrimary(session);
-    database.RemoveMarkdownImageDimensions();
-    database.RemovePromptQueueSchema();
-    database.RemoveUsageRollupSchema();
-    database.RemoveFoldSchema();
-    database.Execute("""
-      ALTER TABLE preferences DROP COLUMN hidden_models_json;
-      ALTER TABLE preferences DROP COLUMN ui_preferences_json;
-      DROP TRIGGER session_preparation_closed;
-      DROP TRIGGER session_preparation_id_reserved;
-      DROP TABLE session_preparations;
-      DROP TABLE session_working_time_buckets;
-      DROP TABLE auxiliary_preview_checkpoints;
-      DROP TRIGGER execution_run_id_not_reserved;
-      DROP TABLE execution_resume_receipts;
-      DROP TABLE execution_pauses;
-      DROP TABLE workspace_tabs;
-      DROP TABLE workspace_tab_revision;
-      DROP INDEX execution_messages_run_history_order;
-      CREATE VIEW workspace_tabs AS SELECT 1;
-      PRAGMA user_version = 51;
-      """); // raw-sql: recreate schema 51 with a migration conflict
-    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
-    Assert.Equal(51L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade retains version
-    Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name = 'workspace_tab_revision';")); // raw-sql: failed upgrade rolls back
-    database.Execute("DROP VIEW workspace_tabs;"); // raw-sql: permit retry
-    using UrdStore upgraded = UrdStore.Open(database.Path);
+    Guid session = database.SeedPrimary();
+    database.RecreateSchema(51, "CREATE VIEW workspace_tabs AS SELECT 1;");
+    database.AssertMigrationFails(51, "workspace_tabs");
+    Assert.Null(database.SchemaObjectType("workspace_tab_revision"));
+
+    database.Execute("DROP VIEW workspace_tabs;");
+    using UrdStore upgraded = database.OpenCurrent();
     Assert.Equal(new[] { session }, upgraded.WorkspaceTabs.Read().Tabs);
-    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry advances version
   }
 }

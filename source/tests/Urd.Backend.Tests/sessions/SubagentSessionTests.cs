@@ -35,7 +35,7 @@ public sealed class SubagentSessionTests {
     IChatClient executionClient = PrepassTolerantChatClient.WrapIfNeeded(client, disposeInner: false);
 
     var database = new TemporaryDatabase();
-    var store = UrdStore.Open(database.Path);
+    var store = TestStore.Open(database);
     var providers = new ProviderManager(store, () => new Uri("http://localhost:54321/api/providers/callback"),
         new ScriptedOpenAIHandler(Catalog(AuxiliaryModel), "application/json"));
     ProviderConnection auxiliaryConnection = await providers.AddCustomAsync(new("subagent-title-auxiliary",
@@ -106,7 +106,7 @@ public sealed class SubagentSessionTests {
   [Fact]
   public void ChildKeepsItsOwnSelectionOnceItHasOneAndOtherwiseInheritsItsParents() {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     Guid parentId = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     var child = new SubagentSession(store.Sessions.CreateSubagent(Guid.NewGuid(), parentId, "owning-call", null),
         store, _ => throw new InvalidOperationException("No model calls."));

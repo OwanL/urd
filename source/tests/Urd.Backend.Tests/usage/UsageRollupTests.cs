@@ -1,4 +1,4 @@
-using Microsoft.Data.Sqlite;
+using Urd.Backend.Tests.Storage;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Sessions;
 using Urd.Core.Storage;
@@ -130,7 +130,7 @@ public sealed class UsageRollupTests {
     using var database = new TemporaryDatabase();
     Guid primary, helper, nested, closed;
     UsageSummary openReport, globalReport;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       helper = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "helper").Id;
       nested = store.Sessions.CreateSubagent(Guid.NewGuid(), helper, "nested").Id;
@@ -144,29 +144,21 @@ public sealed class UsageRollupTests {
       globalReport = store.ReadUsage(null, Started, Started);
     }
 
-    database.RemoveMarkdownImageDimensions();
-    database.RemovePromptQueueSchema();
-
-    database.RemoveUsageRollupSchema();
     Guid blocker = Guid.NewGuid();
     // This local row fits in Int64, but the ancestor total must fail after the local backfill.
-    database.Execute($"""
-      PRAGMA user_version = 63;
+    database.RecreateSchema(63, $"""
       INSERT INTO usage_requests (id, session_id, started_at, provider, model, purpose, cost_nano_usd,
           is_estimate, record_json)
       VALUES ('{blocker:D}', '{helper:D}', '2026-11-28T12:00:00.0000000+00:00', 'p', 'm', 'test',
           9223372036854775807, 0, 'null');
       """);
-    SqliteException failure = Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path));
-    Assert.Contains("integer overflow", failure.Message, StringComparison.Ordinal);
-    Assert.Equal(63L, database.Scalar("PRAGMA user_version;")); // raw-sql: failure retains source version
+    database.AssertMigrationFails(63, "integer overflow");
     Assert.Equal(0L, database.Scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name = 'session_usage_rollups' OR name GLOB 'usage_rollup_*';")); // raw-sql: no table or triggers survive failed backfill
     Assert.Equal(4L, database.Scalar("SELECT COUNT(*) FROM usage_requests;")); // raw-sql: the historical ledger and blocking input survive rollback
     Assert.Equal(1L, database.Scalar("SELECT COUNT(*) FROM closed_session_usage;")); // raw-sql: retained closure data survives rollback
     database.Execute($"DELETE FROM usage_requests WHERE id = '{blocker:D}';");
 
-    using (UrdStore upgraded = UrdStore.Open(database.Path)) {
-      Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: retry upgrades the original profile
+    using (UrdStore upgraded = database.OpenCurrent()) {
       AssertLifetime(upgraded, primary, openReport.Totals);
       AssertLifetime(upgraded, helper, new(0m, 1, 0, 1, 0));
       AssertLifetime(upgraded, nested, new(0.000000002m, 1, 0, 0, 1));

@@ -144,7 +144,7 @@ public sealed class ContinuationFlowTests {
   [Fact]
   public void ContinueKeepsTheAssistantCallWhenTheActualTailIsAFailedToolResult() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid execution = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, execution, 0);
@@ -183,7 +183,7 @@ public sealed class ContinuationFlowTests {
   [InlineData(ExecutionOutcome.Completed)]
   public void ContinueDistinguishesObservedIncompleteCallsFromAuthorizedUnstartedCalls(ExecutionOutcome responseOutcome) {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid session = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid execution = Guid.NewGuid(), response = Guid.NewGuid();
     var identity = new ExecutionIdentity(session, execution, 0);

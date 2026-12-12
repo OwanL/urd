@@ -187,7 +187,7 @@ public sealed class InstructionResourceIntegrationTests(ITestOutputHelper output
     Directory.CreateDirectory(directory);
     string instruction = Path.Combine(directory, "AGENTS.md");
     await File.WriteAllTextAsync(instruction, "Integration instruction marker");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var preferences = new PreferenceManager(store);
     preferences.SetWorkingDirectory(directory);
     // Without a model selector pruning cannot run, so only protected instructions reach the session.

@@ -16,7 +16,7 @@ public sealed class SessionShutdownTests {
   [Fact]
   public async Task ShutdownFencesBothHandlesBeforeCancellingAndJoinsReentrantCallbacksAndWaiters() {
     var database = new TemporaryDatabase();
-    UrdStore store = UrdStore.Open(database.Path);
+    UrdStore store = TestStore.Open(database);
     PrimarySession[] sessions = [];
     SessionManager manager = null!;
     var entered = new[] { Signal(), Signal() };
@@ -238,7 +238,7 @@ public sealed class SessionShutdownTests {
     using var client = new ScriptedChatClient(Response);
     Guid sessionId, run;
     ContinuationReceipt receipt;
-    using (var store = UrdStore.Open(database.Path)) {
+    using (var store = TestStore.Open(database)) {
       var manager = new SessionManager(store, _ => client);
       PrimarySession session = await manager.CreatePrimaryAsync();
       sessionId = session.Id;
@@ -301,7 +301,7 @@ public sealed class SessionShutdownTests {
   [InlineData(true)]
   public async Task InterruptPersistenceFailuresStillCancelAndDrainEverySessionAndRemainSticky(bool failEveryInterrupt) {
     var database = new TemporaryDatabase();
-    UrdStore store = UrdStore.Open(database.Path);
+    UrdStore store = TestStore.Open(database);
     var entered = new[] { Signal(), Signal() };
     var cleanupEntered = new[] { Signal(), Signal() };
     var cleanupRelease = new[] { Signal(), Signal() };

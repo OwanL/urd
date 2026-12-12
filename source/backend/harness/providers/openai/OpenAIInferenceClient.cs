@@ -19,7 +19,7 @@ namespace Urd.Core.Providers;
 // One streaming exchange. The manager owns credentials, cancellation and the borrowed transport.
 internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? readTimeout = null,
     Func<string, Guid, CancellationToken, Task<WebSocket>>? connectSocket = null,
-    Action<ProviderDiagnostic>? diagnose = null) {
+    Action<ProviderDiagnostic>? diagnose = null, TimeProvider? readClock = null) {
   internal const string SessionIdProperty = "urd.conversation.session-id";
   private static readonly TimeSpan defaultReadTimeout = TimeSpan.FromMinutes(2);
   private static readonly Uri openAIEndpoint = new("https://api.openai.com/v1/");
@@ -28,7 +28,7 @@ internal sealed class OpenAIInferenceClient(HttpClient httpClient, TimeSpan? rea
       IEnumerable<ChatMessage> messages, ChatOptions options,
       [EnumeratorCancellation] CancellationToken cancellationToken, PromptCacheCapture? promptCache = null,
       TimeProvider? clock = null, Action<SocketLoss>? reportSocketLoss = null) {
-    using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, cancellationToken);
+    using var readStop = new ProviderCancellation(Timeout.InfiniteTimeSpan, readClock, cancellationToken);
     Guid? sessionId = TakeSessionId(ref options);
     ChatGptSocketRun? socketRun = TakeSocketRun(ref options);
     var progress = new InferenceStreamProgress(readStop, readTimeout ?? defaultReadTimeout,

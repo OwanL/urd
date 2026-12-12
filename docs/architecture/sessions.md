@@ -53,9 +53,14 @@ background tool completions. Each source retains its own ordering, delivery and 
 To avoid unnecessary model turns, include all inputs eligible for the same request together.
 Do not wait for more inputs or change a request already in flight.
 
-For durable conversations, assign inputs and capture history in one transaction, then prepare
-the request after releasing both the database and session locks. Keep that split inside
-`CreateNextRequest()`.
+For durable conversations, `CreateNextRequest()` assigns inputs and captures history in one
+transaction, then reconstructs the messages after releasing both the database and session locks.
+Saving the request does not mean it has been sent to the model.
+
+[Pruning](context.md#pruning) is a starting-context prepass, not a step on every request.
+Before the first main model call, use the initial prompt or subagent task to select resources,
+respecting inherited selections. Ordinary follow-ups reuse the saved starting context. Successful
+compaction establishes a new boundary; selection runs on continuation, not at compaction time.
 
 Only a successfully recorded, accepted response can authorise its tool calls.
 A response without tool calls does not necessarily end the run: a title may need correction,

@@ -16,6 +16,8 @@ namespace Urd.Core.Providers;
 internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AITool>? tools, ProviderRoute route,
     ProviderCredentials? credentials, ToolDraftBuffer? drafts = null) {
   private readonly HashSet<string> allowedFunctions = tools?.Select(tool => tool.Name).ToHashSet(StringComparer.Ordinal) ?? [];
+  private readonly int outputLimit = scope.Api == LlmApi.OpenAIResponses
+      ? LlmProviderContext.MaximumResponsesBytes : LlmProviderContext.MaximumBytes;
   private readonly SortedDictionary<int, string> completedItems = [];
   private readonly HashSet<int> chatCallIndexes = [];
   private readonly List<FunctionCallContent> chatCalls = [];
@@ -268,10 +270,10 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
 
     int bytes = Encoding.UTF8.GetByteCount(json);
     long total = (long)previousBytes + bytes;
-    if (total > LlmProviderContext.MaximumBytes) {
+    if (total > outputLimit) {
       throw new ProviderOperationException(ProviderFailure.InvalidProviderResponse,
-          $"Completed output exceeded 4 MiB at {type} item {index} ({total} bytes total).") {
-        OutputLimit = new(stage, type, index, bytes, total, LlmProviderContext.MaximumBytes)
+          $"Completed output exceeded {outputLimit / (1024 * 1024)} MiB at {type} item {index} ({total} bytes total).") {
+        OutputLimit = new(stage, type, index, bytes, total, outputLimit)
       };
     }
     return (int)total;
@@ -279,8 +281,8 @@ internal sealed class ProviderStreamState(LlmProviderScope scope, IEnumerable<AI
 
   private void Count(string? value) => contentBytes = Add(contentBytes, Encoding.UTF8.GetByteCount(value ?? ""),
       "streamed content size limit exceeded");
-  private static int Add(int total, int count, string reason) =>
-      count <= LlmProviderContext.MaximumBytes - total ? total + count : throw Invalid(reason);
+  private int Add(int total, int count, string reason) =>
+      count <= outputLimit - total ? total + count : throw Invalid(reason);
   private static string Encode(ResponseItem item) => ModelReaderWriter.Write(item).ToString();
   private static ProviderOperationException Invalid(string reason, string? identifier = null) {
     if (IsSafeIdentifier(identifier)) reason += $" '{identifier}'";

@@ -12,12 +12,30 @@ namespace Urd.Backend.Tests.Providers;
 public sealed class CompletedOutputLimitDiagnosticTests {
   private const string privateContent = "private-output-sentinel";
 
+  [Fact]
+  public async Task ManyReasoningItemsAtSixteenMiBCanBeReplayed() {
+    // 1024 ASCII items of 16 KiB each, before the storage envelope and array separators.
+    string item = ReasoningItem(new string('x', 16 * 1024 - ReasoningItem("").Length));
+    string stream = Responses(Enumerable.Repeat(item, 1024).ToArray(), text: "", itemDone: false);
+    using var handler = new ScriptedOpenAIHandler(stream);
+    using var http = new HttpClient(handler);
+    var inference = new OpenAIInferenceClient(http);
+    LlmProviderResponse? response = null;
+    await foreach (var update in inference.GetStreamingResponseAsync(State(), History(), Options(), default))
+      response = LlmProviderContext.GetResponse(update) ?? response;
+
+    Assert.NotNull(response);
+    Assert.Equal(1024, LlmProviderContext.Replay(response).Contents.Count);
+  }
+
   [Theory]
   [InlineData(true, "output-item-done")]
   [InlineData(false, "response-completed")]
   public async Task CumulativeLimitReportsSizesWithoutContent(bool itemDone, string stage) {
-    string item = ReasoningItem(privateContent + new string('x', LlmProviderContext.MaximumBytes / 2));
-    var (error, diagnostic) = await ReadFailure(Responses([item, item], text: "", itemDone: itemDone));
+    const int limitBytes = 16 * 1024 * 1024;
+    string item = ReasoningItem(privateContent + new string('x', limitBytes / 2));
+    var (error, diagnostic) = await ReadFailure(Responses([item, item], text: "", itemDone: itemDone,
+        terminal: itemDone ? null : "response.completed"));
     Assert.Equal(ProviderFailure.InvalidProviderResponse, error.Failure);
     var limit = Assert.IsType<CompletedOutputLimit>(diagnostic.CompletedOutputLimit);
     Assert.Equal(error.OutputLimit, limit);
@@ -27,7 +45,8 @@ public sealed class CompletedOutputLimitDiagnosticTests {
     Assert.True(limit.ItemBytes < limit.LimitBytes);
     Assert.Equal(2L * limit.ItemBytes, limit.CumulativeBytes);
     Assert.True(limit.CumulativeBytes > limit.LimitBytes);
-    Assert.Equal(LlmProviderContext.MaximumBytes, limit.LimitBytes);
+    Assert.Equal(limitBytes, limit.LimitBytes);
+    Assert.Contains("exceeded 16 MiB", error.Message, StringComparison.Ordinal);
     Assert.DoesNotContain(privateContent, error.Message, StringComparison.Ordinal);
     Assert.DoesNotContain(privateContent, JsonSerializer.Serialize(diagnostic), StringComparison.Ordinal);
   }

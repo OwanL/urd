@@ -21,6 +21,18 @@ what to retain. Preserve the [category-specific pruning rules](context.md#prunin
 This decision concerns shared behaviour, not independent lifetimes. It does not grant title or
 pruning work separate registration, persistence or resume semantics.
 
+### Conversation loop
+
+`SessionBase` owns the shared order of operations, not the implementation of every step.
+Keep the flow readable in one place. Delegate work such as preparing model input, streaming a
+response, saving it and running tools to focused methods or collaborators. Use inheritance
+for decisions that vary by session kind, such as how to handle a candidate answer. A session
+kind should not have to reproduce the loop or remember to enforce its safeguards.
+
+For example, only a successfully recorded, accepted response can authorise its tool calls.
+A response without tool calls does not necessarily end the run: a title may need correction,
+or a primary may still have background work. Finishing a run does not close the session.
+
 ### Failure handling
 
 Handle a failure at the lowest level that understands it. Providers handle connection faults;

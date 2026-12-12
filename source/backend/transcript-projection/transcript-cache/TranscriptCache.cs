@@ -83,6 +83,8 @@ internal sealed class TranscriptCache : IDisposable {
       configure.CommandText = "PRAGMA journal_mode=DELETE;";
       if (!string.Equals(configure.ExecuteScalar() as string, "delete", StringComparison.OrdinalIgnoreCase))
         throw new InvalidDataException("Couldn't configure the transcript cache journal.");
+      using var transaction = database.BeginTransaction(deferred: true);
+      configure.Transaction = transaction;
       configure.CommandText = """
       CREATE TABLE IF NOT EXISTS sources (
         session TEXT NOT NULL, entry TEXT NOT NULL, identity TEXT NOT NULL,
@@ -102,6 +104,7 @@ internal sealed class TranscriptCache : IDisposable {
       CREATE INDEX IF NOT EXISTS packs_lru ON packs(accessed);
       """;
       configure.ExecuteNonQuery();
+      transaction.Commit();
       return database;
     } catch {
       database.Dispose();

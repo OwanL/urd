@@ -64,7 +64,7 @@ public sealed class AskAgentSchedulingTests {
 
   private static async Task<ScheduleRun> RunSessionAsync(FunctionCallContent[] calls) {
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     SessionRecord record = store.Sessions.CreatePrimary(Guid.NewGuid());
     var probe = new ModeProbeTool();
     var questions = new RecordingQuestions();

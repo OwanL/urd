@@ -27,9 +27,10 @@ internal static class EventRoutes {
       return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
     try {
-      http.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
       http.Response.StatusCode = StatusCodes.Status200OK;
       http.Response.ContentType = "text/event-stream; charset=utf-8";
+      // Disabling buffering can select the compressor, so set the media type first.
+      http.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
       http.Response.Headers.CacheControl = "no-cache, no-store, no-transform";
       http.Response.Headers["X-Accel-Buffering"] = "no";
       http.Response.Headers["X-Content-Type-Options"] = "nosniff";

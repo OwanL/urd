@@ -23,6 +23,36 @@ public sealed class ResponseCompressionTests {
       await AssertCompressedTranscriptAsync(server.Client, session, encoding);
   }
 
+  [Fact]
+  public async Task EventsPreferGzipOnTiesAndRespectAcceptEncodingQuality() {
+    using var database = new TemporaryDatabase();
+    await using var server = new RunningServer(RunningServer.OptionsFor(database));
+    await server.WaitForReadyAsync();
+
+    (string Accepted, string? Expected)[] cases = [
+      ("br, gzip", "gzip"),
+      ("gzip;q=0.5, br;q=0.5", "gzip"),
+      ("gzip;q=0.4, br;q=0.8", "br"),
+      ("gzip;q=0.8, br;q=0.4", "gzip"),
+      ("gzip;q=0, br", "br"),
+      ("gzip, br;q=0", "gzip"),
+      ("gzip;q=0, br;q=0", null),
+      ("gzip;q=0, *", "br"),
+      ("br;q=0, *", "gzip"),
+      ("gzip;q=0.4, *;q=0.8", "br"),
+      ("gzip;q=0, br;q=0, *", null),
+      ("identity, gzip;q=0.4, br;q=0.4", null)
+    ];
+    foreach ((string accepted, string? expected) in cases) {
+      using var request = new HttpRequestMessage(HttpMethod.Get, "/api/events");
+      request.Headers.Add("X-Urd-Client", "browser");
+      request.Headers.Add("Accept-Encoding", accepted);
+      using var response = await server.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+      Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+      Assert.Equal(expected, response.Content.Headers.ContentEncoding.SingleOrDefault());
+    }
+  }
+
   private static async Task AssertCompressedTranscriptAsync(HttpClient client, Guid session, string encoding) {
     using var request = new HttpRequestMessage(HttpMethod.Get, "/api/events");
     request.Headers.Add("X-Urd-Client", "browser");
@@ -57,7 +87,15 @@ public sealed class ResponseCompressionTests {
     using var database = new TemporaryDatabase();
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
-    (string? Accepted, string? Expected)[] cases = [("gzip", "gzip"), ("br", "br"), ("gzip;q=0, br;q=0", null), (null, null)];
+    (string? Accepted, string? Expected)[] cases = [
+      ("gzip", "gzip"),
+      ("br", "br"),
+      ("br, gzip", "br"),
+      ("gzip;q=0.4, br;q=0.8", "br"),
+      ("gzip;q=0.8, br;q=0.4", "gzip"),
+      ("gzip;q=0, br;q=0", null),
+      (null, null)
+    ];
     foreach ((string? accepted, string? expected) in cases) {
       using var request = new HttpRequestMessage(HttpMethod.Get, "/api/sessions");
       request.Headers.Add("X-Urd-Client", "browser");

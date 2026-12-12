@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Console;
 using Urd.Core.Providers;
 using Urd.Core.Preferences;
@@ -294,6 +295,7 @@ internal static class Program {
     builder.Services.AddRouting();
     builder.Services.AddResponseCompression(options =>
         options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(["text/event-stream"]));
+    builder.Services.Replace(ServiceDescriptor.Singleton<IResponseCompressionProvider, EventStreamResponseCompressionProvider>());
     builder.Services.ConfigureHttpJsonOptions(json => {
       json.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
       json.SerializerOptions.RespectRequiredConstructorParameters = true;

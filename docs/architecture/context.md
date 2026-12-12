@@ -105,8 +105,14 @@ No standalone manual re-prune.
 
 ## First-message title
 
-Run `TitleGenerator` once alongside initial pruning, with only the first prompt/task and optional
-independent `read` / `bash` exploration. It has its own model choice using the prepass rules. Commit
+**Decided design, not yet implemented.** The primary or subagent session starts and owns its
+`TitleSession`. It can start alongside initial context preparation, but `SessionContextManager`
+never triggers it. The parent cancels and joins the work; `TitleSession` handles title validation,
+correction and fallback. Rebuilding context cannot start another title attempt.
+
+Preserve the current `TitleGenerator` behaviour. Run once alongside initial pruning, using only
+the first prompt/task and optional independent `read` / `bash` exploration. Choose the model
+separately using the prepass rules. Commit
 the attempt before contact; no re-generation on subsequent messages, compaction or reopen, and no
 manual naming. Once pruning settles, title work does not delay main requests/output; it publishes
 via guarded metadata and remains cancellable/joined before settlement.

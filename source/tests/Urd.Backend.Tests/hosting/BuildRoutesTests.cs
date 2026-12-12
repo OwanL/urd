@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -18,38 +17,16 @@ public sealed class BuildRoutesTests {
     using var database = new TemporaryDatabase();
     await using var server = new RunningServer(RunningServer.OptionsFor(database));
     await server.WaitForReadyAsync();
-    using HttpResponseMessage denied = await RequestAsync(server.Client, HttpMethod.Get, "/api/builds", marker: false);
-    Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
-    using HttpResponseMessage response = await RequestAsync(server.Client, HttpMethod.Get, "/api/builds");
-    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    AssertPrivateResponse(response);
-    JsonElement status = await response.Content.ReadFromJsonAsync<JsonElement>();
+    await AssertStatusAsync(server.Client, HttpMethod.Get, "/api/builds", HttpStatusCode.Forbidden, marker: false);
+    JsonElement status = await GetJsonAsync(server.Client, "/api/builds");
     Assert.False(status.GetProperty("supervised").GetBoolean());
     Assert.Equal("idle", status.GetProperty("buildJob").GetProperty("state").GetString());
-    using HttpResponseMessage rejected = await RequestAsync(server.Client, HttpMethod.Post, "/api/builds/switch",
-        JsonBody("{\"buildId\":\"other\"}"));
-    Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
-    Assert.NotNull((await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
-    using HttpResponseMessage malformed = await RequestAsync(server.Client, HttpMethod.Post, "/api/builds/confirm",
-        JsonBody("{\"unexpected\":true}"));
-    Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
-    Assert.NotNull((await malformed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
-  }
-
-  [Fact]
-  public async Task ConfirmHttpRequiresEmptyBodyAndPromotesTrial() {
-    using var fixture = new Fixture();
-    fixture.Store.Update(_ => new("old", null, fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1))));
-    await using var management = fixture.Management();
-    await using WebApplication app = await StartAsync(management);
-    using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
-    using HttpResponseMessage invalid = await RequestAsync(client, HttpMethod.Post, "/api/builds/confirm", JsonBody("{\"extra\":1}"));
-    Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
-    using HttpResponseMessage confirmed = await RequestAsync(client, HttpMethod.Post, "/api/builds/confirm", JsonBody("{}"));
-    Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
-    JsonElement status = await confirmed.Content.ReadFromJsonAsync<JsonElement>();
-    Assert.Equal("new", status.GetProperty("currentBuildId").GetString());
-    Assert.Equal("promoted", status.GetProperty("lastOutcome").GetProperty("status").GetString());
+    JsonElement rejected = await ReadJsonAsync<JsonElement>(server.Client, HttpMethod.Post, "/api/builds/switch",
+        JsonBody("{\"buildId\":\"other\"}"), HttpStatusCode.BadRequest);
+    Assert.NotNull(rejected.GetProperty("error").GetString());
+    JsonElement malformed = await ReadJsonAsync<JsonElement>(server.Client, HttpMethod.Post, "/api/builds/confirm",
+        JsonBody("{\"unexpected\":true}"), HttpStatusCode.BadRequest);
+    Assert.NotNull(malformed.GetProperty("error").GetString());
   }
 
   [Fact]
@@ -73,23 +50,10 @@ public sealed class BuildRoutesTests {
   }
 
   [Fact]
-  public async Task StatusReportsRunningCandidateBeforePromotion() {
+  public async Task ConfirmRequiresEmptyBodyThenPromotesTrialAndDeletesBackups() {
     using var fixture = new Fixture();
     fixture.AddBuild("old");
     fixture.AddBuild("new");
-    fixture.Store.Update(_ => new("old", null, fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1))));
-    await using var management = fixture.Management();
-
-    BuildsStatus status = await management.StatusAsync();
-    Assert.Equal("new", status.CurrentBuildId);
-    Assert.Equal("new", Assert.Single(status.Builds, build => build.IsCurrent).BuildId);
-    Assert.Equal("old", Assert.Single(status.Builds, build => build.IsPrevious).BuildId);
-    Assert.Equal("old", fixture.Store.Read().CurrentBuildId);
-  }
-
-  [Fact]
-  public async Task ConfirmCommitsAndDeletesBackup() {
-    using var fixture = new Fixture();
     BuildTrialState trial = fixture.Trial(DateTimeOffset.UtcNow.AddMinutes(1));
     string cookieBackupPath = BuildHostRestore.CookieBackupPath(trial.DbBackupPath);
     trial = trial with { CookieBackup = new BuildCookieBackup(true, cookieBackupPath) };
@@ -97,7 +61,20 @@ public sealed class BuildRoutesTests {
     await File.WriteAllTextAsync(trial.DbBackupPath, "backup");
     await File.WriteAllTextAsync(cookieBackupPath, "cookies");
     await using var management = fixture.Management();
-    Assert.Equal(200, StatusCode(await management.ConfirmAsync()));
+    await using WebApplication app = await StartAsync(management);
+    using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+    JsonElement invalid = await ReadJsonAsync<JsonElement>(client, HttpMethod.Post, "/api/builds/confirm",
+        JsonBody("{\"extra\":1}"), HttpStatusCode.BadRequest);
+    Assert.NotNull(invalid.GetProperty("error").GetString());
+    BuildsStatus status = await management.StatusAsync();
+    Assert.Equal("new", status.CurrentBuildId);
+    Assert.Equal("new", Assert.Single(status.Builds, build => build.IsCurrent).BuildId);
+    Assert.Equal("old", Assert.Single(status.Builds, build => build.IsPrevious).BuildId);
+    Assert.Equal("old", fixture.Store.Read().CurrentBuildId);
+
+    JsonElement confirmed = await ReadJsonAsync<JsonElement>(client, HttpMethod.Post, "/api/builds/confirm", JsonBody("{}"));
+    Assert.Equal("new", confirmed.GetProperty("currentBuildId").GetString());
+    Assert.Equal("promoted", confirmed.GetProperty("lastOutcome").GetProperty("status").GetString());
     BuildHostState state = fixture.Store.Read();
     Assert.Equal("new", state.CurrentBuildId);
     Assert.Equal("old", state.PreviousBuildId);
@@ -144,11 +121,16 @@ public sealed class BuildRoutesTests {
     Assert.False(fixture.ShutdownRequested);
   }
 
-  [Fact]
-  public async Task SwitchPublishesTrialOnlyAfterBackup() {
+  [Theory]
+  [InlineData(false)]
+  [InlineData(true)]
+  public async Task SwitchPublishesTrialOnlyAfterDatabaseAndCookieBackup(bool hasCookies) {
     using var fixture = new Fixture();
     fixture.AddBuild("candidate");
     fixture.Store.Update(_ => new("new"));
+    byte[] raw = "urd-secret-v1:sample-payload"u8.ToArray();
+    if (hasCookies)
+      await File.WriteAllBytesAsync(fixture.CookiePath, raw);
     await using var management = fixture.Management();
     Assert.Equal(202, StatusCode(management.Switch("candidate")));
     Assert.True(fixture.ShutdownRequested);
@@ -160,21 +142,10 @@ public sealed class BuildRoutesTests {
     Assert.Equal("new", trial.PreviousBuildId);
     Assert.Equal(BuildHostProtocol.Pending, trial.Phase);
     Assert.True(File.Exists(trial.DbBackupPath));
-    Assert.Equal(new BuildCookieBackup(false, null), trial.CookieBackup);
-  }
-
-  [Fact]
-  public async Task SwitchCapturesExistingCookieSidecarWithOwnerOnlyPermissions() {
-    using var fixture = new Fixture();
-    fixture.AddBuild("candidate");
-    fixture.Store.Update(_ => new("new"));
-    byte[] raw = "urd-secret-v1:sample-payload"u8.ToArray();
-    await File.WriteAllBytesAsync(fixture.CookiePath, raw);
-    await using var management = fixture.Management();
-    Assert.Equal(202, StatusCode(management.Switch("candidate")));
-    using var store = UrdStore.Open(fixture.DatabasePath);
-    Assert.Equal(BuildHostProtocol.SwitchRequestedExitCode, management.FinishShutdown(store));
-    BuildTrialState trial = Assert.IsType<BuildTrialState>(fixture.Store.Read().ActiveTrial);
+    if (!hasCookies) {
+      Assert.Equal(new BuildCookieBackup(false, null), trial.CookieBackup);
+      return;
+    }
     Assert.NotNull(trial.CookieBackup);
     Assert.True(trial.CookieBackup.Existed);
     Assert.NotNull(trial.CookieBackup.BackupPath);
@@ -197,19 +168,15 @@ public sealed class BuildRoutesTests {
     await using var management = fixture.Management();
     await using WebApplication app = await StartAsync(management);
     using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
-    using HttpResponseMessage denied = await RequestAsync(client, HttpMethod.Post, "/api/builds/delete",
+    await AssertStatusAsync(client, HttpMethod.Post, "/api/builds/delete", HttpStatusCode.Forbidden,
         JsonBody("{\"buildId\":\"old\"}"), marker: false);
-    Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
-    using HttpResponseMessage invalid = await RequestAsync(client, HttpMethod.Post, "/api/builds/delete", JsonBody("{}"));
-    Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    await AssertStatusAsync(client, HttpMethod.Post, "/api/builds/delete", HttpStatusCode.BadRequest, JsonBody("{}"));
     BuildsStatus before = await management.StatusAsync();
     Assert.Equal("old", Assert.Single(before.Builds, build => build.CanDelete).BuildId);
     Assert.Equal("old", Assert.Single(before.Builds, build => build.IsLatest).BuildId);
 
-    using HttpResponseMessage deleted = await RequestAsync(client, HttpMethod.Post, "/api/builds/delete", JsonBody("{\"buildId\":\"old\"}"));
-    Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
-    AssertPrivateResponse(deleted);
-    BuildEntry[] entries = (await deleted.Content.ReadFromJsonAsync<BuildsStatus>())!.Builds.ToArray();
+    var deleted = await ReadJsonAsync<BuildsStatus>(client, HttpMethod.Post, "/api/builds/delete", JsonBody("{\"buildId\":\"old\"}"));
+    BuildEntry[] entries = deleted.Builds.ToArray();
     Assert.Equal(new[] { "new", "host" }, entries.Select(entry => entry.BuildId));
     Assert.True(entries[0].IsLatest);
     Assert.False(Directory.Exists(fixture.BuildDirectory("old")));

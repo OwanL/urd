@@ -9,7 +9,7 @@ public sealed class SessionIdentityTests {
   [Fact]
   public async Task ManagerReturnsCanonicalHandleAndMissingLookupNeverInserts() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     using var client = new ScriptedChatClient(_ =>
         throw new InvalidOperationException("Identity operations must not start a request."));
     var manager = new SessionManager(store, _ => client);

@@ -16,7 +16,7 @@ public sealed class SourcePreviewSessionTests {
     Directory.CreateDirectory(directory);
     string file = Path.Combine(directory, "CLAUDE.md");
     await File.WriteAllTextAsync(file, "Project instructions.");
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var preferences = new PreferenceManager(store);
     preferences.SetWorkingDirectory(directory);
     await using var sessions = new SessionManager(store, _ => throw new InvalidOperationException("Preview does not use a model."),

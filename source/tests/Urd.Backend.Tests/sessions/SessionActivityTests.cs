@@ -22,7 +22,7 @@ public sealed class SessionActivityTests {
     var draining = Signal();
     var finishDrain = Signal();
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var client = new ScriptedChatClient(StreamAsync);
     await using var manager = new SessionManager(store, _ => client, [], Path.GetDirectoryName(database.Path)!);
     PrimarySession session = await manager.CreatePrimaryAsync();
@@ -83,7 +83,7 @@ public sealed class SessionActivityTests {
     var waiting = Signal();
     int request = 0;
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var client = new ScriptedChatClient(Response);
     var tool = new TestAgentTool("hold", async (_, _, cancellation) => {
       await finish.Task.WaitAsync(cancellation);

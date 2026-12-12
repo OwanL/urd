@@ -20,7 +20,7 @@ public sealed class SessionAttentionTests {
 
     using var database = new TemporaryDatabase();
     using var client = new ScriptedChatClient(Response);
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     await using var manager = new SessionManager(store, _ => client);
     var attention = new TaskCompletionSource<AttentionKind>(TaskCreationOptions.RunContinuationsAsynchronously);
     manager.Attention += _ => throw new InvalidOperationException("Observer failure");
@@ -55,7 +55,7 @@ public sealed class SessionAttentionTests {
 
     using var database = new TemporaryDatabase();
     using var client = new ScriptedChatClient(Response);
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     await using var manager = new SessionManager(store, _ => client);
     var attention = new TaskCompletionSource<AttentionKind>(TaskCreationOptions.RunContinuationsAsynchronously);
     manager.Attention += kind => attention.TrySetResult(kind);
@@ -89,7 +89,7 @@ public sealed class SessionAttentionTests {
 
     using var database = new TemporaryDatabase();
     using var client = new ScriptedChatClient(Response);
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     await using var manager = new SessionManager(store, _ => client);
     var attention = new List<AttentionKind>();
     manager.Attention += attention.Add;

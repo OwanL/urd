@@ -10,7 +10,7 @@ public sealed class BrowserViewerOwnersTests {
   [Fact]
   public async Task LooksUpSavedPrimaryWithoutOpeningItAndRejectsOtherIds() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid child = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "finished").Id;
     await using var manager = new SessionManager(store, _ => throw new InvalidOperationException("Must not run."));
@@ -28,7 +28,7 @@ public sealed class BrowserViewerOwnersTests {
   [Fact]
   public async Task IncludesOnlyLiveDescendantsWithPersistedAncestryToPrimary() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     SessionRecord child = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "child");
@@ -65,7 +65,7 @@ public sealed class BrowserViewerOwnersTests {
   [Fact]
   public async Task RejectsCyclesInPersistedAncestry() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid primary = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     SessionRecord first = store.Sessions.CreateSubagent(Guid.NewGuid(), primary, "first");
     SessionRecord second = store.Sessions.CreateSubagent(Guid.NewGuid(), first.Id, "second");

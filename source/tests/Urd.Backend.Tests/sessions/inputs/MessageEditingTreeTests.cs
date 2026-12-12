@@ -20,7 +20,7 @@ public sealed class MessageEditingTreeTests {
   public async Task EditSignalsNestedWorkDespiteHeldRootCallbackAndJoinsBeforeReplacingOnlyItsChat() {
     var work = new HeldWork();
     using var database = new TemporaryDatabase();
-    using var store = UrdStore.Open(database.Path);
+    using var store = TestStore.Open(database);
     using var providers = CreateProviders(store);
     using var client = new ScriptedChatClient(work.Respond);
     var manager = new SessionManager(store, _ => client, [work.RootTool, work.DescendantTool],

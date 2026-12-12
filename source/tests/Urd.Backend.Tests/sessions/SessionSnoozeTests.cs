@@ -14,7 +14,7 @@ public sealed class SessionSnoozeTests {
     using var database = new TemporaryDatabase();
     DateTimeOffset until = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).AddHours(1);
     Guid id;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       using var client = new ScriptedChatClient(Complete);
       await using var manager = new SessionManager(store, _ => client);
       PrimarySession session = await manager.CreatePrimaryAsync();
@@ -194,7 +194,7 @@ public sealed class SessionSnoozeTests {
   public async Task OverdueSessionIsVisibleAndUnfencedAfterRestart() {
     using var database = new TemporaryDatabase();
     Guid id;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       id = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
       DateTimeOffset until = DateTimeOffset.UtcNow.AddMinutes(-1);
       store.Sessions.SetSnoozedUntil(id, until);

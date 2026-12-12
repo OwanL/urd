@@ -107,7 +107,7 @@ public sealed class MessageEditingTests {
     MessageEditSubmission edit;
     MessageEditReceipt receipt;
     Guid sessionId;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var manager = new SessionManager(store, _ => client);
       try {
         PrimarySession session = await manager.CreatePrimaryAsync();
@@ -168,7 +168,7 @@ public sealed class MessageEditingTests {
     Guid sessionId;
     Guid savedRun = Guid.NewGuid();
     MessageRef target;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       await using (var manager = new SessionManager(store, _ => client)) {
         PrimarySession session = await manager.CreatePrimaryAsync();
         sessionId = session.Id;

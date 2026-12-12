@@ -28,7 +28,7 @@ public sealed class StartingContextSessionTests {
           : Complete(token);
     });
 
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var manager = new SessionManager(store, _ => client, [tool], workingDirectory);
       sessionId = (await manager.CreatePrimaryAsync()).Id;
       Assert.Null(store.StartingContexts.Read(sessionId));
@@ -75,7 +75,7 @@ public sealed class StartingContextSessionTests {
     StartingContext saved = null!;
     using var firstClient = new ScriptedChatClient(Complete);
 
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var manager = new SessionManager(store, _ => firstClient, [originalTool, legacyTool], originalDirectory);
       try {
         PrimarySession session = await manager.CreatePrimaryAsync();
@@ -138,7 +138,7 @@ public sealed class StartingContextSessionTests {
       })),
       _ => Complete(token)
     });
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     var manager = new SessionManager(store, _ => client, [new EditTool(new FileMutationQueue())], directory);
     try {
       PrimarySession session = await manager.CreatePrimaryAsync();

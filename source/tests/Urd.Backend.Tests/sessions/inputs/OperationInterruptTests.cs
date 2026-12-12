@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using Urd.Backend.Tests.Storage;
 using Urd.Backend.Tests.Support;
 using Urd.Core.Context;
 using Urd.Core.Execution;
@@ -19,21 +20,18 @@ public sealed class OperationInterruptTests {
     var prompt = Message("a saved queue entry from schema 71");
     var legacy = Message("an old admission with no operation generation");
     Guid oldRun = Guid.NewGuid();
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(sessionId);
       store.UserMessages.Submit(sessionId, 0, legacy, accepting: true, oldRun);
       Assert.Equal(ExecutionOutcome.Failed, store.Executions.TryFinish(sessionId, oldRun, ExecutionOutcome.Failed)?.Outcome);
       store.PromptQueue.Enqueue(sessionId, prompt);
     }
-    database.RemoveOperationInterruptSchema();
-    database.Execute("CREATE VIEW prompt_queue_control AS SELECT 1; PRAGMA user_version = 71;"); // raw-sql: fail the last step of the schema 72 migration
-    Assert.Throws<SqliteException>(() => UrdStore.Open(database.Path).Dispose());
-    Assert.Equal(71L, database.Scalar("PRAGMA user_version;")); // raw-sql: failed upgrade retains the original version
-    Assert.Null(database.Scalar("SELECT name FROM sqlite_schema WHERE name = 'session_operation_interrupts';")); // raw-sql: earlier migration statements rolled back
-    database.Execute("DROP VIEW prompt_queue_control;"); // raw-sql: remove the deliberate migration fault
+    database.RecreateSchema(71, "CREATE VIEW prompt_queue_control AS SELECT 1;");
+    database.AssertMigrationFails(71, "prompt_queue_control");
+    Assert.Null(database.SchemaObjectType("session_operation_interrupts"));
+    database.Execute("DROP VIEW prompt_queue_control;");
 
-    using UrdStore reopened = UrdStore.Open(database.Path);
-    Assert.Equal(TemporaryDatabase.CurrentSchemaVersion, database.Scalar("PRAGMA user_version;")); // raw-sql: the same profile upgrades on retry
+    using UrdStore reopened = database.OpenCurrent();
     var entered = Signal();
     var release = Signal();
     using var client = new ScriptedChatClient(token => Paused(entered, release, token));
@@ -87,7 +85,7 @@ public sealed class OperationInterruptTests {
     var prevented = new OperationInterruptReceipt(operation.Id, OperationInterruptStatus.Prevented);
     Guid sessionId = Guid.NewGuid();
     using var client = new ScriptedChatClient(Complete);
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var session = new PrimarySession(store.Sessions.CreatePrimary(sessionId), store, _ => client);
       Assert.Equal(prevented, await session.InterruptOperationAsync(operation));
     }
@@ -186,7 +184,7 @@ public sealed class OperationInterruptTests {
     using var client = new ScriptedChatClient(token => Paused(started, release, token));
     OperationInterruptReceipt held;
     Guid checkpoint;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var session = new PrimarySession(store.Sessions.CreatePrimary(sessionId), store, _ => client);
       held = await session.InterruptOperationAsync(interrupt);
       Assert.Equal(OperationInterruptStatus.Requested, held.Status);
@@ -301,7 +299,7 @@ public sealed class OperationInterruptTests {
     var prompt = Message("enqueue after restart");
     var operation = new SessionOperation(SessionOperationKind.Prompt, prompt.SubmissionId);
     OperationInterruptReceipt interrupted;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var session = new PrimarySession(store.Sessions.CreatePrimary(sessionId), store, _ => client);
       interrupted = await session.InterruptOperationAsync(operation);
       Assert.Equal(PromptQueueResumeStatus.Released, (await session.ResumePromptQueueAsync(
@@ -593,7 +591,7 @@ public sealed class OperationInterruptTests {
     Guid checkpoint;
     var resume = new SessionOperation(SessionOperationKind.QueueResume, Guid.NewGuid());
     PromptQueueResumeReceipt released;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       var session = new PrimarySession(store.Sessions.CreatePrimary(sessionId), store, _ => client);
       var held = await session.InterruptOperationAsync(new(SessionOperationKind.Prompt, prompt.SubmissionId));
       checkpoint = Assert.IsType<Guid>(held.InterruptId);

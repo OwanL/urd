@@ -343,7 +343,7 @@ public sealed class SessionStopTests {
     using var database = new TemporaryDatabase();
     Guid sessionId = Guid.NewGuid(), run = Guid.NewGuid();
     LlmSelection selection = TestLlmSelection.Default;
-    using (UrdStore store = UrdStore.Open(database.Path)) {
+    using (UrdStore store = TestStore.Open(database)) {
       store.Sessions.CreatePrimary(sessionId);
       Assert.True(store.UserMessages.Submit(sessionId, 0, new(Guid.NewGuid(), 0, "paused", selection),
           accepting: true, run).NewlyAccepted);

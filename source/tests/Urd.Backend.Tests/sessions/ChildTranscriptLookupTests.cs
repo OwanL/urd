@@ -9,7 +9,7 @@ public sealed class ChildTranscriptLookupTests {
   [Fact]
   public async Task FindsLiveAndRetainedDescendantsWithoutOpeningThem() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid root = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     SessionRecord child = store.Sessions.CreateSubagent(Guid.NewGuid(), root, "child");
     SessionRecord nested = store.Sessions.CreateSubagent(Guid.NewGuid(), child.Id, "nested");
@@ -36,7 +36,7 @@ public sealed class ChildTranscriptLookupTests {
   [Fact]
   public async Task RejectsWrongRootsMissingRecordsAndCyclesEvenForLiveHandles() {
     using var database = new TemporaryDatabase();
-    using UrdStore store = UrdStore.Open(database.Path);
+    using UrdStore store = TestStore.Open(database);
     Guid root = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     Guid other = store.Sessions.CreatePrimary(Guid.NewGuid()).Id;
     SessionRecord child = store.Sessions.CreateSubagent(Guid.NewGuid(), other, "child");

@@ -45,7 +45,41 @@ public sealed class BrowserCaptureCancellationTests {
     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => capture);
   }
 
+  [Fact]
+  public async Task ResizeWaitsForDispatchedScreenshotClick() {
+    IPage page = DispatchProxy.Create<IPage, HeldPage>();
+    IMouse mouse = DispatchProxy.Create<IMouse, HeldMouse>();
+    ((HeldPage)page).Mouse = mouse;
+    var held = (HeldMouse)mouse;
+    await using BrowserInteraction interaction = BrowserInteraction.For(page);
+    ScreenshotRecord basis = new(interaction.Epoch, 800, 600, []);
+    Task click = interaction.ClickScreenshotAsync(basis, 30, 40, CancellationToken.None);
+    Task resize = Task.CompletedTask;
+    try {
+      await held.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+      resize = interaction.ResizeAsync(400, 300);
+      Assert.False(resize.IsCompleted);
+    } finally {
+      held.Release.TrySetResult();
+      await Task.WhenAll(click, resize).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+    Assert.False(interaction.IsCurrent(basis));
+  }
+
+  public class HeldMouse : DispatchProxy {
+    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    protected override object Invoke(MethodInfo? targetMethod, object?[]? args) {
+      if (targetMethod?.Name != nameof(IMouse.ClickAsync))
+        throw new NotSupportedException(targetMethod?.Name);
+      Started.TrySetResult();
+      return Release.Task;
+    }
+  }
+
   public class HeldPage : DispatchProxy {
+    public IMouse? Mouse { get; set; }
     public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource<byte[]> Screenshot { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public TaskCompletionSource<string> Snapshot { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -63,6 +97,7 @@ public sealed class BrowserCaptureCancellationTests {
         return Snapshot.Task;
       }
       return name switch {
+        "get_Mouse" => Mouse,
         "get_Url" => "https://example.test/",
         "SetViewportSizeAsync" => Task.CompletedTask,
         _ => throw new NotSupportedException(name)

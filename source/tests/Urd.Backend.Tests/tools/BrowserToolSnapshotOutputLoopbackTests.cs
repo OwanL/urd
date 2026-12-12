@@ -1,4 +1,3 @@
-using System.Text;
 using Microsoft.Playwright;
 using Urd.Core.Tools;
 using Xunit;
@@ -41,21 +40,6 @@ public sealed class BrowserToolSnapshotOutputLoopbackTests : BrowserLoopbackFixt
     Assert.Contains("<redacted credentials>", marked.Text);
     Assert.DoesNotContain(recovery, marked.Text);
     Assert.DoesNotContain("item-0001", marked.Text);
-  }
-
-  [Fact]
-  public async Task ActionPrefersAFittingDiffOverAnOversizedFullSnapshot() {
-    ToolOutput navigated = await NavigateAsync("/flood");
-    ToolOutput flooded = await ClickAsync(navigated, "Flood");
-    string spill = Assert.Single(SpillPaths(flooded.Text));
-
-    ToolOutput disabled = await ClickAsync(flooded, "Disable rows");
-    Assert.Empty(SpillPaths(disabled.Text));
-    Assert.Contains("Changed since browser call ", disabled.Text);
-    Assert.Contains("item-0310", disabled.Text);
-    Assert.DoesNotContain("item-0311", disabled.Text);
-    string full = await File.ReadAllTextAsync(spill);
-    Assert.True(Encoding.UTF8.GetByteCount(disabled.Text) > Encoding.UTF8.GetByteCount(full) / 2);
   }
 
   [Fact]

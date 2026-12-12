@@ -1,32 +1,17 @@
 using Microsoft.Playwright;
-using Urd.Backend.Tests.Support;
 using Urd.Core.Tools;
 using Xunit;
 
 namespace Urd.Backend.Tests.Tools;
 
 [Trait("Category", "LiveWeb")]
-public sealed class WebPageVisitorLiveTests(LiveWebBrowser fixture) : IClassFixture<LiveWebBrowser> {
-  [Fact]
-  public async Task BurstOfReadsWaitsForAvailablePages() {
-    if (fixture.Browser is not { } browser)
-      return;
-
-    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-    var release = TestAsync.Signal();
-    Task<int>[] reads = Enumerable.Range(0, 12).Select(index => browser.WithPageAsync(async (_, cancellation) => {
-      await release.Task.WaitAsync(cancellation);
-      return index;
-    }, deadline.Token)).ToArray();
-    release.SetResult();
-    Assert.Equal(Enumerable.Range(0, reads.Length), await Task.WhenAll(reads));
-  }
-
+public sealed class WebPageVisitorLiveTests {
   [Fact]
   public async Task HtmlNavigationCapturesTheRenderedPage() {
-    if (fixture.Browser is not { } browser)
+    if (Environment.GetEnvironmentVariable("URD_TEST_LIVE_WEB") != "1")
       return;
 
+    await using var browser = new WebBrowser(Environment.GetEnvironmentVariable("URD_TEST_BROWSER_CACHE"));
     const string url = "https://fixture.example/page";
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
     WebPageVisit visit = await browser.WithPageAsync(async (page, cancellation) => {

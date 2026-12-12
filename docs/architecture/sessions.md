@@ -19,8 +19,19 @@ and excludes protected items. It passes typed candidates to the pruning session,
 what to retain. Preserve the [category-specific pruning rules](context.md#pruning).
 
 This decision concerns shared behaviour, not independent lifetimes. It does not grant title or
-pruning work separate registration, persistence or resume semantics. How the base and its
-collaborators divide the work is still open.
+pruning work separate registration, persistence or resume semantics.
+
+### Failure handling
+
+Handle a failure at the lowest level that understands it. Providers handle connection faults;
+tool invocation handles malformed arguments. `SessionBase` supplies inherited defaults for
+failures that reach the session, cancellation, recovery coordination and session diagnostics.
+Specialise only the behaviour that differs: a primary reports to the user, a subagent reports
+to its parent, and title and pruning sessions can fall back when selection or generation fails.
+A failure to save or clean up is not a failed selection and must not be hidden by a fallback.
+
+Record each diagnostic failure once. A later recovery decision or outcome is a separate fact,
+not a reason to log the same exception again. See the [diagnostics plan](../development/error-handling-plan.md).
 
 ## Ownership and retention
 

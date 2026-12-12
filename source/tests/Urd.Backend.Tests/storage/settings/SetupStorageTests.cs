@@ -49,7 +49,9 @@ public sealed class SetupStorageTests {
 
     var probing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     using var resume = new ManualResetEventSlim();
-    Task<SetupStatus> completion = Task.Run(() => store.CheckSetup(complete: true, directory => {
+    // The directory probe blocks until the concurrent storage operation completes.
+    // Give it its own thread rather than queuing it behind other blocked pool work.
+    Task<SetupStatus> completion = Task.Factory.StartNew(() => store.CheckSetup(complete: true, directory => {
       bool exists = Directory.Exists(directory);
       if (directory == existing) {
         probing.TrySetResult();
@@ -57,7 +59,7 @@ public sealed class SetupStorageTests {
           throw new TimeoutException("Setup's directory probe was not released.");
       }
       return exists;
-    }));
+    }), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     Task concurrentWork = Task.Run(async () => {
       await probing.Task.WaitAsync(TimeSpan.FromSeconds(5));
       Assert.False(store.IsSetupComplete());

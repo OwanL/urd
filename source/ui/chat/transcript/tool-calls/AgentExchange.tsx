@@ -5,13 +5,12 @@ import type {
   TranscriptEntryRef,
   TranscriptToolFacts,
   ToolCallLabel,
-  ToolCallTranscript,
 } from "../../../sessions/transcript/Messages.ts";
 import type { SessionClient } from "../../../sessions/SessionClient.ts";
 import { Icon } from "../../../controls/Icon.tsx";
 import { ToolRow } from "./ToolRow.tsx";
 import { isToolCallFailed } from "./ToolRowPresentation.ts";
-import { agentAskTexts, agentAnswerText } from "./AgentCallText.ts";
+import { agentAskTexts, agentAnswerText, type AgentCallTexts } from "./AgentCallText.ts";
 import "./agent-exchange.css";
 
 // Agent questions and ask/answer calls render as exchanges; their completion rows stay ordinary.
@@ -50,50 +49,78 @@ export function AgentQuestionExchange({
   );
 }
 
-// Answered and unanswered questions wait for the call transcript rather than
-// repeating stale detail text as their answer.
-interface AgentCallTranscriptState {
-  readonly transcript: ToolCallTranscript | null;
-  readonly ready: boolean;
+interface LoadedExchange {
+  readonly client: SessionClient;
+  readonly key: string;
+  readonly texts: AgentCallTexts;
+  readonly settled: boolean;
 }
 
-function useAgentCallTranscript(
+const maxCachedExchanges = 16;
+const recentExchanges = new WeakMap<SessionClient, Map<string, LoadedExchange>>();
+
+function exchangeCache(client: SessionClient) {
+  let cache = recentExchanges.get(client);
+  if (!cache) {
+    cache = new Map();
+    recentExchanges.set(client, cache);
+  }
+  return cache;
+}
+
+function useAgentCallExchange(
   client: SessionClient,
   sessionId: string,
   entry: TranscriptEntryRef,
   tool: TranscriptToolFacts,
-): AgentCallTranscriptState {
-  // Re-read once the call settles so the exchanged answer becomes available.
+  isAnswer: boolean,
+): LoadedExchange | undefined {
+  const { requestId, callId } = tool;
+  const { executionId, entryId, historyRevision } = entry;
+  const key = JSON.stringify([sessionId, executionId, entryId, historyRevision, requestId, callId]);
+  const cache = exchangeCache(client);
+  // A replacement surface must measure with the text already shown by the old one,
+  // not briefly anchor the viewport against a much shorter excerpt.
+  const [loaded, setLoaded] = useState(() => cache.get(key));
   const settled = tool.isClosed && tool.outcome !== null;
-  const [state, setState] = useState<AgentCallTranscriptState>({ transcript: null, ready: false });
   useEffect(() => {
+    const retained = cache.get(key);
+    // Re-read a formerly open call for its settled result, but keep its text meanwhile.
+    if (retained && (retained.settled || !settled)) {
+      setLoaded(retained);
+      return;
+    }
     const controller = new AbortController();
     void client
       .readToolCallTranscript(
         sessionId,
-        tool.requestId,
-        tool.callId,
-        { expectedHistoryRevision: entry.historyRevision, returned: false, full: false },
+        requestId,
+        callId,
+        { expectedHistoryRevision: historyRevision, returned: false, full: false },
         controller.signal,
       )
       .then((transcript) => {
-        if (!controller.signal.aborted) setState({ transcript, ready: true });
+        if (!transcript || controller.signal.aborted) return;
+        const latest = cache.get(key);
+        if (!settled && latest?.settled) {
+          setLoaded(latest);
+          return;
+        }
+        const texts = isAnswer
+          ? { prompt: null, answer: agentAnswerText(transcript) }
+          : agentAskTexts(transcript);
+        const exchange = { client, key, texts, settled };
+        cache.delete(key);
+        cache.set(key, exchange);
+        if (cache.size > maxCachedExchanges) cache.delete(cache.keys().next().value!);
+        setLoaded(exchange);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setState({ transcript: null, ready: true });
+        // Keep the last known exchange if rereading the result fails.
       });
     return () => controller.abort();
-  }, [
-    client,
-    sessionId,
-    entry.executionId,
-    entry.entryId,
-    entry.historyRevision,
-    tool.requestId,
-    tool.callId,
-    settled,
-  ]);
-  return state;
+  }, [cache, client, sessionId, key, historyRevision, requestId, callId, isAnswer, settled]);
+  return loaded?.client === client && loaded.key === key ? loaded : cache.get(key);
 }
 
 // ask_agent and answer_agent calls render through the exchange layout: their
@@ -148,19 +175,20 @@ function AgentToolExchangeBody({
   tool: TranscriptToolFacts;
   label: ToolCallLabel;
 }) {
-  const { transcript, ready } = useAgentCallTranscript(client, sessionId, entry, tool);
-  const loaded = transcript !== null && ready ? transcript : null;
-  if (label.icon === "answerAgent") {
-    const answer = (loaded ? agentAnswerText(loaded) : null) ?? label.detail;
+  const isAnswer = label.icon === "answerAgent";
+  const exchange = useAgentCallExchange(client, sessionId, entry, tool, isAnswer);
+  const texts = exchange?.texts;
+  if (isAnswer) {
+    const answer = texts?.answer ?? label.detail;
     return (
       <div class="agent-exchange-body">
         {answer !== null && <p class="agent-exchange-text">{answer}</p>}
       </div>
     );
   }
-  const texts = loaded ? agentAskTexts(loaded) : null;
   const prompt = texts?.prompt ?? label.detail;
-  const settled = tool.isClosed && tool.outcome !== null;
+  const result =
+    tool.isClosed && tool.outcome !== null && exchange?.settled ? exchange.texts : null;
   // Background asks show only the question; their completion rows stay ordinary.
   if (tool.background) {
     return (
@@ -172,20 +200,20 @@ function AgentToolExchangeBody({
   return (
     <div class="agent-exchange-body">
       {prompt !== null && <p class="agent-exchange-text agent-exchange-question">{prompt}</p>}
-      {loaded !== null && settled && tool.outcome === "completed" && (
+      {result && tool.outcome === "completed" && (
         <>
           <div class="agent-exchange-label">
             <Icon name="return" />
             Answer
           </div>
-          <p class="agent-exchange-text">{texts?.answer ?? ""}</p>
+          <p class="agent-exchange-text">{result.answer ?? ""}</p>
         </>
       )}
-      {loaded !== null && settled && tool.outcome !== "completed" && (
+      {result && tool.outcome !== "completed" && (
         <>
           <div class="agent-exchange-label">Not answered</div>
-          {isToolCallFailed(tool) && texts?.answer != null && (
-            <p class="agent-exchange-text agent-exchange-error">{texts.answer}</p>
+          {isToolCallFailed(tool) && result.answer !== null && (
+            <p class="agent-exchange-text agent-exchange-error">{result.answer}</p>
           )}
         </>
       )}

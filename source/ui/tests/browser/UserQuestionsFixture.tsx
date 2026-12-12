@@ -1,5 +1,4 @@
-import { createRef, render } from "preact";
-import { UserQuestions } from "../../chat/ask-user/UserQuestions.tsx";
+import { render } from "preact";
 import { TranscriptViewport } from "../../chat/transcript/TranscriptViewport.tsx";
 import { ToolInspection } from "../../chat/transcript/tool-calls/ToolInspection.tsx";
 import type { ToolCallTranscript } from "../../sessions/transcript/Messages.ts";
@@ -83,9 +82,9 @@ function history(count: number): TranscriptWindow {
   };
 }
 
-const questionTray = createRef<HTMLDivElement>();
 const tall = history(26);
 const short = history(1);
+const earlier = { ...history(24), hasAfter: true };
 let questions: UserQuestion[] = [];
 let notice = 0;
 let releaseAnswer: (() => void) | null = null;
@@ -103,32 +102,26 @@ const client = {
   },
 } as unknown as SessionClient;
 
-function show(next: UserQuestion[], height: "tall" | "short" = "tall") {
+function show(next: UserQuestion[], view: "tall" | "short" | "earlier" = "tall") {
   questions = next;
   notice++;
   render(
     <>
       <TranscriptViewport
-        key={height}
         client={client}
         sessionId="fixture"
-        window={height === "tall" ? tall : short}
+        window={{ tall, short, earlier }[view]}
         active
         position={undefined}
-        target={{ kind: "tail" }}
+        target={view === "earlier" ? { kind: "fraction", fraction: 0 } : { kind: "tail" }}
         onPositionChange={() => {}}
-        onSeek={() => {}}
+        onSeek={(target) => {
+          if (view === "earlier" && target.kind === "tail") show(questions);
+        }}
         onApplied={() => {}}
         onIncomplete={() => {}}
         validateViewport={() => true}
-        bottomDock={questionTray}
-      />
-      <UserQuestions
-        client={client}
-        sessionId="fixture"
-        connected
-        notice={String(notice)}
-        trayRef={questionTray}
+        questions={{ client, sessionId: "fixture", connected: true, notice: String(notice) }}
       />
       <div id="composer">
         <textarea aria-label="Message" />

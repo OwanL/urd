@@ -28,7 +28,7 @@ Scrolling records and saves the exact source anchor and pixel reading point with
 
 A same-chat reading seek retains confirmed indicators and execution controls while its destination is measured. Stop names the confirmed execution and expected action; the server rejects a stale target. Actions that depend on the applied viewport, including input placement, still require the current watch. Unconfirmed cached boards, disconnects and history invalidations do not supply those values.
 
-A pending Ask User tray stays pinned above the composer. The native scrollport extends beside the tray and reserves matching space after the last row, keeping the scrollbar reachable down to the composer without changing the scroll range. Coverage and visibility use the message area above the tray.
+Pending Ask User questions scroll after the last message. A single editor lives outside the virtualized rows so a window replacement preserves the selected question and draft. A window that does not cover the tail hides the editor. Jump to latest shows a `?` badge while the pending question is out of view.
 
 When a bounded board contains the destination but does not fill the viewport, the page requests more coverage toward the measured shortfall and remeasures at the same destination. A short transcript at its real edges is already complete. The 192-block safety ceiling is separate from cache reuse; Markdown, frame bytes and client memory retain their existing bounds. Coverage that cannot fit those budgets reports a limit, does not publish a clipped offer as complete, and keeps any usable board already on screen.
 

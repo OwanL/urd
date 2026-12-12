@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
+import { Icon } from "../../controls/Icon.tsx";
 import { RequestError } from "../../http/RequestError.ts";
 import type { SessionClient } from "../../sessions/SessionClient.ts";
 import type { UserQuestion } from "../../sessions/inputs/UserQuestion.ts";
@@ -23,14 +24,13 @@ function discardSettledDrafts(sessionId: string, questions: readonly UserQuestio
       drafts.delete(key);
 }
 
-interface UserQuestionsProps {
+export interface UserQuestionsProps {
   client: SessionClient;
   sessionId: string;
   connected: boolean;
   notice: string | null;
   browserOwners?: readonly string[];
   panelRef?: RefObject<HTMLElement | null>;
-  trayRef?: RefObject<HTMLDivElement | null>;
   onQuestionAvailability?(available: boolean): void;
   onOpenBrowser?(ownerId: string): void;
 }
@@ -42,10 +42,16 @@ export function UserQuestions({
   notice,
   browserOwners,
   panelRef,
+  onPreview,
+  hidden,
   trayRef,
   onQuestionAvailability,
   onOpenBrowser,
-}: UserQuestionsProps) {
+}: UserQuestionsProps & {
+  onPreview?(text: string | undefined): void;
+  hidden?: boolean;
+  trayRef?: RefObject<HTMLDivElement | null>;
+}) {
   const [questions, setQuestions] = useState<UserQuestion[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [, setDraftVersion] = useState(0);
@@ -154,26 +160,13 @@ export function UserQuestions({
   }
 
   const open = !!(question || readFailed || answerError);
-  const internalTray = useRef<HTMLDivElement>(null);
-  const tray = trayRef ?? internalTray;
-  useLayoutEffect(() => {
-    const host = tray.current!;
-    const body = panel.current;
-    if (!open || !body) {
-      host.style.height = "0px";
-      return;
-    }
-    const measure = () => {
-      host.style.height = `${body.offsetHeight}px`;
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(body);
-    return () => observer.disconnect();
-  }, [open, tray]);
+  useEffect(() => {
+    onPreview?.(question?.question);
+    return () => onPreview?.(undefined);
+  }, [onPreview, question?.question]);
 
   return (
-    <div ref={tray} class="user-question-tray" data-open={open} inert={!open}>
+    <div ref={trayRef ?? null} class="user-question-tray" hidden={hidden || !open}>
       {open && (
         <section
           ref={(element) => {
@@ -186,6 +179,7 @@ export function UserQuestions({
         >
           {question && (
             <div class="user-question-current" aria-busy={sending}>
+              <Icon name="question" />
               <QuestionPrompt
                 key={question.id}
                 question={question}

@@ -15,13 +15,12 @@
 .chat-view:has(> [data-mode="maximized"]) > .chat-pane {
   visibility: hidden;
 }
-/* An open question card shares this corner. Leave room beside it, not above the composer. */
-.chat-pane > .user-question-tray[data-open="true"] {
-  margin-right: max(64px, var(--transcript-dock-gutter, 0px));
+/* Keep the final answer controls clear of the browser launcher. */
+.chat-pane:has(.browser-launcher) .user-question-tray {
+  margin-inline-end: 64px;
 }
 .chat-pane > .message-editor {
   position: relative;
-  margin-inline-end: var(--transcript-dock-gutter, 0px);
 }
 .browser-launcher {
   position: relative;
